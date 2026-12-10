@@ -39,8 +39,8 @@ U = jnp.asarray(rng.standard_normal((200, 5)) / np.sqrt(200))
 
 def loss(d, U):
     K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
-    fit, logdet = stx.compute((stx.quad(stx.inv(K), y), stx.logdet(K)))
-    return 0.5 * (fit.value + logdet.value)
+    fit, logdet = stx.compute((stx.quadratic_form(stx.inv(K), y), stx.logdet(K)))
+    return 0.5 * (fit + logdet)
 
 
 def dense_loss(d, U):
@@ -57,7 +57,38 @@ np.testing.assert_allclose(tangent, jax.jvp(dense_loss, (d, U), direction)[1], r
 ```
 
 A plan depends only on structure, so the same plan serves the primal and both
-derivatives, and [`stx.compute`][structax.compute] can sit inside `jax.jit`. A weight written as a Python
+derivatives, and `stx.compute` can sit inside `jax.jit`. `stx.explain` with
+`derivative="reverse"` shows what the reverse pass reuses before anything runs:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(0)
+d, y = jnp.asarray(rng.uniform(1.0, 2.0, 200)), jnp.asarray(rng.standard_normal(200))
+U = jnp.asarray(rng.standard_normal((200, 5)) / np.sqrt(200))
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+queries = (stx.quadratic_form(stx.inv(K), y), stx.logdet(K))
+report = stx.explain(queries, derivative="reverse", brief=True, names={K: "K"})
+print(report[report.index("Reverse mode") :])
+```
+
+```text
+Reverse mode (cost includes a 3× estimate for backend VJP work)
+quadratic_form(inv(K), y)
+  quadratic_form_pullback  (K)
+logdet(K)
+  logdet_pullback  (K)
+Reused from the forward plan: Cholesky factor
+Reused tensor contractions: product
+```
+
+Each query has one pullback rule, and the reverse pass runs on the Cholesky factor of
+the $5 \times 5$ core that the primal already computed. A weight written as a Python
 number, as in `2.0 * A`, is part of the structure; pass a weight you differentiate
 with respect to as an array.
 
@@ -86,8 +117,8 @@ x = jnp.asarray(rng.standard_normal(4))
 
 def structured(a, b):
     M = stx.dense(a) @ stx.inv(stx.dense(b))
-    action, trace = stx.compute((stx.apply(M, x), stx.trace(M)))
-    return action.value.sum() + trace.value
+    action, trace = stx.compute((M @ x, stx.trace(M)))
+    return action.sum() + trace
 
 
 def dense(a, b):
@@ -129,9 +160,9 @@ def operator(d):
 
 def structured(d):
     B = operator(d)
-    queries = (stx.apply(stx.dense(a) @ stx.inv(B), x), stx.logdet(B))
-    action, logdet = stx.compute(queries, limits=stx.Limits(form=0))
-    return action.value.sum() + logdet.value
+    queries = (stx.dense(a) @ stx.inv(B) @ x, stx.logdet(B))
+    action, logdet = stx.compute(queries, limits=stx.Limits(max_dense_entries=0))
+    return action.sum() + logdet
 
 
 def dense(d):
@@ -142,8 +173,11 @@ def dense(d):
 np.testing.assert_allclose(jax.grad(structured)(d), jax.grad(dense)(d), rtol=1e-9)
 B = operator(d)
 M = stx.dense(a) @ stx.inv(B)
-queries = (stx.apply(M, x), stx.logdet(B))
-print(stx.explain(queries, limits=stx.Limits(form=0), names={B: "B", M: "M"}, brief=True))
+queries = (M @ x, stx.logdet(B))
+tree = stx.explain(
+    queries, limits=stx.Limits(max_dense_entries=0), names={B: "B", M: "M"}, brief=True
+)
+print(tree)
 ```
 
 ```text
@@ -163,10 +197,10 @@ logdet(B)
     logdet_congruent  (B)
       logabsdet_banded_triangular  (the basis of B)
         diagonal_structured  (the basis of B)
-        logabsdet_leaf  (within the basis of B)
+        logabsdet_leaf  (intermediate of the basis of B)
 ```
 
-A matrix function of a Hermitian operator, such as [`stx.exp`][structax.exp] or [`stx.sqrt`][structax.sqrt], is
+A matrix function of a Hermitian operator, such as `stx.expm` or `stx.sqrtm`, is
 differentiated through its unitary eigenbasis with divided differences of the function
 (the Daleckii–Krein formula; see [Higham, *Functions of Matrices*, SIAM 2008,
 §3.2](https://doi.org/10.1137/1.9780898717778)), also when it is one factor of a
@@ -188,8 +222,8 @@ s, x = (g + g.T) / 4, jnp.asarray(rng.standard_normal(4))
 
 
 def structured(s, c):
-    E = stx.exp(stx.dense(s, stx.hermitian))
-    return stx.compute(stx.apply(stx.dense(c) @ E, x)).value
+    E = stx.expm(stx.dense(s, stx.hermitian))
+    return stx.compute(stx.dense(c) @ E @ x)
 
 
 def dense(s, c):
@@ -202,15 +236,15 @@ gradient = jax.grad(lambda s: structured(s, c).sum())(s)
 np.testing.assert_allclose(gradient, jax.grad(lambda s: dense(s, c).sum())(s), rtol=1e-9)
 
 # Without the Hermitian promise, the derivative can use the saved Schur form.
-general_gradient = jax.grad(
-    lambda s: stx.compute(stx.apply(stx.dense(c) @ stx.exp(stx.dense(s)), x)).value.sum()
-)(s)
+general_gradient = jax.grad(lambda s: stx.compute(stx.dense(c) @ stx.expm(stx.dense(s)) @ x).sum())(
+    s
+)
 np.testing.assert_allclose(general_gradient, jax.grad(lambda s: dense(s, c).sum())(s), rtol=1e-9)
 ```
 
 The derivative is planned before execution and reuses the saved eigen or Schur form.
 Only first derivatives are available; a second derivative of a plan raises
-[`stx.Unsupported`][structax.Unsupported].
+`stx.Unsupported`.
 
 Least-squares solutions and pseudoinverses are differentiated with the three-term
 formula of [Golub and Pereyra, *The Differentiation of Pseudo-Inverses and Nonlinear
@@ -222,7 +256,7 @@ written as further least-squares queries with the operator held fixed.
 A named method that evaluates $f(A)\,b$ approximately has the derivative of its own
 approximation, which is planned like any other query.
 
-[`LanczosFunction`][structax.LanczosFunction] and [`ArnoldiFunction`][structax.ArnoldiFunction] build an orthonormal Krylov basis $Q_k$ and
+`stx.LanczosFunction` and `stx.ArnoldiFunction` build an orthonormal Krylov basis $Q_k$ and
 return $Q_k f(Q_k^{\mathsf H} A Q_k) Q_k^{\mathsf H} b$. The derivative holds $Q_k$
 fixed and differentiates that expression, with Fréchet divided differences of $f$ on
 the small projection (repeated nodes included); no Lanczos or Arnoldi iteration and no
@@ -232,9 +266,9 @@ the directions outside the subspace are projected out; at early breakdown, and f
 zero right-hand side, whose held subspace is empty, that loss can be large. Primal
 convergence alone does not certify that the derivative has converged: when you need
 derivatives in more directions, take more steps. The small projection may be formed
-under [`Limits(form=0)`][structax.Limits]; $A$ never is.
+under `Limits(max_dense_entries=0)`; $A$ never is.
 
-[`phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))`][structax.phi_action] differentiates through the
+`stx.phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))` differentiates through the
 block Fréchet identity
 
 $$
@@ -244,13 +278,13 @@ $$
 
 applied at the Taylor degree and scaling of the primal, with operator actions and vector
 storage throughout. It approximates the analytic derivative to that Taylor accuracy, and
-the adaptive stopping choices are held fixed; raise `max_terms` or `scale` when the
+the adaptive stopping choices are held fixed; raise `max_terms` or `num_substeps` when the
 derivative needs more accuracy than the value. Complex inputs use real-Hilbert
 pullbacks.
 
 ## Samples and estimators
 
-[`stx.sample(K, key)`][structax.sample] returns $L z$, where $z$ is drawn from `key` and $L L^{H} = K$ is the
+`stx.sample(K, key)` returns $L z$, where $z$ is drawn from `key` and $L L^{H} = K$ is the
 square root the plan chose. A draw is defined by that factor, so its derivative is the
 derivative of the factor: for a dense positive definite $K$ the plan takes the Cholesky
 factor, and the derivative is that of the Cholesky factorization with $z$ held fixed.
@@ -273,7 +307,7 @@ key, w = jax.random.key(0), jnp.asarray(rng.standard_normal(5))
 
 
 def draw(t):
-    return stx.compute(stx.sample(stx.dense(base + t * bump, stx.positive_definite), key)).value
+    return stx.compute(stx.sample(stx.dense(base + t * bump, stx.positive_definite), key))
 
 
 def dense_draw(t):
@@ -291,16 +325,16 @@ print(stx.plan(stx.sample(stx.dense(base, stx.positive_definite), key)).explain(
 
 ```text
 sample(K)
-  sample_from_root  (K)
+  sample_from_sqrt_factor  (K)
     cholesky  (K)
-    apply_leaf  (the root of K)
+    apply_leaf  (the square-root factor of K)
 ```
 
 The same key gives the same $z$ in the primal and in both derivatives, which is the
 reparameterization gradient.
 
 A named estimator likewise gives the derivative of its own estimate from the same key.
-[`stx.Hutchinson`][structax.Hutchinson] differentiates its probe average. HutchPP, XTrace and XDiag hold their
+`stx.Hutchinson` differentiates its probe average. HutchPP, XTrace and XDiag hold their
 sketch bases fixed, so their derivatives estimate $\operatorname{tr}(\mathrm{d}A)$ or
 $\operatorname{diag}(\mathrm{d}A)$ without differentiating a QR factorization or an
 inverse iteration. These estimates are unbiased, and forward and reverse mode are
@@ -308,9 +342,9 @@ transposes on every direction.
 
 ### SLQ log determinants
 
-[`stx.SLQ(probes, steps=k)`][structax.SLQ] by default differentiates the value it returns: the finite
+`stx.SLQ(num_probes, num_steps=k)` by default differentiates the value it returns: the finite
 Gauss quadrature for that key and those $k$ Lanczos steps. For an operator of order $n$
-the derivative stores $O(nk)$ entries per probe and works under [`Limits(form=0)`][structax.Limits].
+the derivative stores $O(nk)$ entries per probe and works under `Limits(max_dense_entries=0)`.
 
 ??? info "Why this is the derivative"
 
@@ -331,28 +365,28 @@ the derivative stores $O(nk)$ entries per probe and works under [`Limits(form=0)
     See [Tropp, *Matrix Analysis*, lecture notes 2022, Theorem 14.13](https://tropp.caltech.edu/notes/Tro22-Matrix-Analysis-LN.pdf).
 
 To differentiate the log determinant itself instead, set `derivative="logdet"`. With
-`solve=None` this uses Jacobi's formula
+`inner_method=None` this uses Jacobi's formula
 $\mathrm{d}\log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ exactly; with
-`solve=method` it estimates that trace on the same probes. For a single probe, the two
-gradients can have opposite signs. When [`stx.Approx`][structax.Approx] selects SLQ, it sets
-`derivative="logdet"` and supplies the solve method.
+`inner_method=method` it estimates that trace on the same probes. For a single probe,
+the two gradients can have opposite signs. When `method=stx.Auto()` selects SLQ, it
+sets `derivative="logdet"` and supplies the inner method.
 
-The solve method and the derivative mode are independent:
+The inner method and the derivative mode are independent:
 
 | SLQ settings | Derivative | Inverse actions in the primal |
 |---|---|---|
 | Defaults | Finite fixed-key quadrature | Exact solves |
-| `solve=cg` | Finite fixed-key quadrature | CG solves |
+| `inner_method=cg` | Finite fixed-key quadrature | CG solves |
 | `derivative="logdet"` | Exact Jacobi trace | Exact solves |
-| `derivative="logdet", solve=cg` | Jacobi trace estimated on the same probes | CG solves |
+| `derivative="logdet", inner_method=cg` | Jacobi trace estimated on the same probes | CG solves |
 
-When K has no inverse terms, `solve` does no work in the primal [`logdet(K)`][structax.logdet].
+When K has no inverse terms, `inner_method` does no work in the primal `logdet(K)`.
 For `logdet(inv(K))`, it evaluates the inverse actions used by Lanczos. In either derivative mode,
 inverse variations use mathematical solve identities; no iteration is differentiated.
 
 ## Roots and optima
 
-Both [`find_root`][structax.implicit.find_root] and [`minimize`][structax.implicit.minimize] accept `atol=1e-10` and `max_iterations=50`. The tolerance
+Both `find_root` and `minimize` accept `atol=1e-10` and `max_iterations=50`. The tolerance
 bounds the absolute residual norm for `find_root` and the gradient norm for `minimize`.
 
 `structax.implicit.find_root(residual, x0, *args, jacobian=...)` solves
@@ -392,21 +426,27 @@ def jacobian(x, theta):
 
 
 def solve(theta):
-    return find_root(residual, jnp.zeros(50), theta, jacobian=jacobian, limits=stx.Limits(form=0))
+    no_dense = stx.Limits(max_dense_entries=0)
+    return find_root(residual, jnp.zeros(50), theta, jacobian=jacobian, limits=no_dense)
 
 
-answer = solve(0.3)
-expected = -jnp.linalg.solve(*jax.jacobian(residual, (0, 1))(answer.value, 0.3))
-np.testing.assert_allclose(jax.jvp(solve, (0.3,), (1.0,))[1].value, expected, rtol=1e-9)
-np.testing.assert_allclose(jax.grad(lambda t: w @ solve(t).value)(0.3), w @ expected, rtol=1e-9)
-print(answer.status_name)
+x = solve(0.3)
+expected = -jnp.linalg.solve(*jax.jacobian(residual, (0, 1))(x, 0.3))
+np.testing.assert_allclose(jax.jvp(solve, (0.3,), (1.0,))[1], expected, rtol=1e-9)
+np.testing.assert_allclose(jax.grad(lambda t: w @ solve(t))(0.3), w @ expected, rtol=1e-9)
+answer = find_root.results(residual, jnp.zeros(50), 0.3, jacobian=jacobian)
+print(answer.status_name, int(answer.diagnostics.iterations) < 50)
 ```
 
 ```text
-OK
+OK True
 ```
 
-`minimize(objective, x0, *args, hessian=...)` finds a stationary point of a real scalar
+`find_root` returns the root itself, NaN if it was not found;
+`find_root.results(...)` returns it with its status and diagnostics, as `stx.results`
+does for queries.
+
+`minimize(objective, x0, *args, hessian=...)` finds a minimum of a real scalar
 objective in the same way, with the Hessian in place of the Jacobian. Below, a
 regularized logistic-type loss has Hessian $A^{T} D A + \lambda I$, which is
 written as an operator so that the solves use it as it stands. The derivative of the
@@ -437,7 +477,7 @@ def hessian(x, lam):
 
 
 def fit(lam):
-    return minimize(objective, jnp.zeros(8), jnp.asarray(lam), hessian=hessian).value
+    return minimize(objective, jnp.zeros(8), jnp.asarray(lam), hessian=hessian)
 
 
 x = fit(0.7)
@@ -446,9 +486,11 @@ np.testing.assert_allclose(jax.jvp(fit, (0.7,), (1.0,))[1], expected, rtol=1e-8)
 np.testing.assert_allclose(jax.grad(lambda t: objective(fit(t), t))(0.7), 0.5 * x @ x, rtol=1e-8)
 ```
 
-A root that is not found has status `NOT_CONVERGED` or `UNRESOLVED`, a NaN value and
-NaN derivatives. `find_root` and `minimize` also accept PyTorch tensors, with reverse mode
-through `torch.autograd`. See the [implicit reference](../reference/implicit.md).
+`minimize` checks by default that the point it returns is a minimum, not only a
+stationary point, from the Hessian you supplied; `verify_minimum=False` skips that
+check. A root that is not found has status `NOT_CONVERGED` or `UNRESOLVED`, a NaN value
+and NaN derivatives. `find_root` and `minimize` also accept PyTorch tensors, with reverse mode
+through `torch.autograd`.
 
 ## PyTorch
 
@@ -467,24 +509,25 @@ U = (torch.randn(n, r, dtype=torch.float64) / n**0.5).requires_grad_()
 y = torch.randn(n, dtype=torch.float64)
 
 K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
-fit, logdet = stx.compute((stx.quad(stx.inv(K), y), stx.logdet(K)))
-grads = torch.autograd.grad(0.5 * (fit.value + logdet.value), (d, U))
+fit, logdet = stx.compute((stx.quadratic_form(stx.inv(K), y), stx.logdet(K)))
+grads = torch.autograd.grad(0.5 * (fit + logdet), (d, U))
 
 dense = torch.diag(d) + U @ U.T
 loss = 0.5 * (y @ torch.linalg.solve(dense, y) + torch.linalg.slogdet(dense)[1])
 for got, want in zip(grads, torch.autograd.grad(loss, (d, U))):
     torch.testing.assert_close(got, want, rtol=1e-10, atol=1e-12)
-print(fit.status_name, logdet.status_name)
+print(bool(fit.detach() > 0), grads[0].shape, grads[1].shape)
 ```
 
 ```text
-OK OK
+True torch.Size([100]) torch.Size([100, 4])
 ```
 
-[`find_root(..., linear_method=stx.GMRES())`][structax.implicit.find_root] selects the Newton linear solver.
-[`minimize(..., method=None, linear_method=stx.CG())`][structax.implicit.minimize] uses Newton steps, while
-[`method=BFGS()`][structax.implicit.BFGS] or [`method=LBFGS(history_size=10)`][structax.implicit.LBFGS] selects a quasi-Newton optimizer.
+`find_root(..., inner_method=stx.GMRES())` selects the Newton linear solver.
+`minimize(..., method=None, inner_method=stx.CG())` uses Newton steps, while
+`method=BFGS()` or `method=LBFGS(history_size=10)` selects a quasi-Newton optimizer.
 `derivative_method=` controls implicit differentiation independently; `"direct"`
 selects exact solves with the same default formation budget as an unspecified
 direct derivative. `ndims=` identifies independent leading batch axes for
-`find_root`, `minimize`, and [`fixed_point`][structax.implicit.fixed_point].
+`find_root`, `minimize` and `fixed_point`. See the
+[implicit reference](../reference/implicit.md).

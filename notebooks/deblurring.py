@@ -41,11 +41,13 @@
 #
 # **Hardware:** CPU. A GPU is optional, for larger grids or higher dimensions.
 #
-# **You'll use:** `stx.convolve` with periodic and `"same"` boundaries
+# **You'll use:** `stx.structures.convolution` with periodic and `"same"` boundaries
 # ([Structures](../reference/structures.md)), operator algebra such as
-# `H.H @ H + lam * stx.identity(N)` ([Operators](../reference/operators.md)), `stx.CG`
-# with a structured preconditioner ([Methods](../reference/methods.md)), and
-# `stx.solve` and `stx.explain` ([Queries](../reference/queries.md)).
+# `stx.inv(H.H @ H + lam * stx.identity(N)) @ H.H @ y`
+# ([Operators](../reference/operators.md)), `@stx.compute` and its plan
+# ([Planning and limits](../guide/planning-and-limits.md)), and `stx.solve` with
+# `stx.CG` and a structured preconditioner, read through `stx.results`
+# ([Methods](../reference/methods.md), [Queries](../reference/queries.md)).
 
 # %%
 import jax
@@ -56,7 +58,7 @@ from scipy import ndimage, signal
 import structax as stx
 
 jax.config.update("jax_enable_x64", True)
-NO_FORM = stx.Limits(form=0)
+no_dense = stx.Limits(max_dense_entries=0)  # never form an N × N matrix
 
 # %% [markdown]
 # ## A blurred, noisy test image
@@ -82,41 +84,45 @@ print("image", image.shape, "| kernel", kernel.shape, "| unknowns", N)
 # %% [markdown]
 # ## Periodic boundaries: one division in the Fourier basis
 #
-# `stx.convolve(kernel, (n, n))` is the periodic two-dimensional convolution, a
-# block-circulant matrix with circulant blocks. Every such matrix is diagonalized by
-# the two-dimensional discrete Fourier transform $F$, and so are its adjoint and the
-# identity. The normal operator is written exactly as in the equation above, and the
-# planner recognizes the shared basis. `deblur` takes $\lambda$ as an array, so
-# `jax.jit` compiles the plan once for every value.
+# `stx.structures.convolution(kernel, (n, n))` is the periodic two-dimensional
+# convolution, a block-circulant matrix with circulant blocks. Every such matrix is
+# diagonalized by the two-dimensional discrete Fourier transform $F$, and so are its
+# adjoint and the identity. The restoration is written exactly as the equation above,
+# $x = (H^\mathsf{H} H + \lambda I)^{-1} H^\mathsf{H} y$, and the planner recognizes
+# the shared basis. `deblur` takes $\lambda$ as an array, so `jax.jit` compiles the plan
+# once for every value.
 
 # %%
-H = stx.convolve(jnp.asarray(kernel), (n, n))
+H = stx.structures.convolution(jnp.asarray(kernel), (n, n))
 
 
 def normal_operator(lam):
     return H.H @ H + lam * stx.identity(N)
 
 
-@jax.jit
-def deblur(y, lam):
-    rhs = stx.compute(H.H @ y.ravel(), limits=NO_FORM).unwrap()
-    return stx.compute(stx.solve(normal_operator(lam), rhs), limits=NO_FORM)
+@stx.compute(limits=no_dense)
+def restore(y, lam):
+    return stx.inv(normal_operator(lam)) @ H.H @ y.ravel()
 
 
+deblur = jax.jit(restore)
 lam = 1e-3
 restoration = deblur(jnp.asarray(y), jnp.asarray(lam))
-x = restoration.value.real  # the FFT plan works in complex arithmetic
-print("status:", restoration.status_name)
-print("imaginary part below 1e-12:", bool(abs(restoration.value.imag).max() < 1e-12))
-query = stx.solve(normal_operator(jnp.asarray(lam)), jnp.asarray(y.ravel()))
-print(stx.explain(query, limits=NO_FORM, brief=True))
+x = restoration.real  # the FFT plan works in complex arithmetic
+print("imaginary part below 1e-12:", bool(abs(restoration.imag).max() < 1e-12))
+print(restore.plan(jnp.asarray(y), jnp.asarray(lam)).explain(brief=True))
 
 # %% [markdown]
-# **What Structax did.** `factor_shared_unitary_basis` found that $H^\mathsf{H}$, $H$
-# and $\lambda I$ share the basis $F$, and merged their eigenvalues into one diagonal,
+# **What Structax did.** The explanation calls the whole product $K$. Its first steps
+# apply $H^\mathsf{H}$ through its own Fourier factorization: a two-dimensional FFT
+# (`apply_kron`, one transform per axis), the diagonal of kernel coefficients
+# (`apply_leaf`) and the inverse FFT. For the inverse, `factor_shared_unitary_basis`
+# found that $H^\mathsf{H}$, $H$ and $\lambda I$ share the basis $F$, and merged their
+# eigenvalues into one diagonal,
 # $H^\mathsf{H} H + \lambda I = F^\mathsf{H} (\lvert \hat h \rvert^2 + \lambda) F$. The
 # solve is a forward FFT, a division and an inverse FFT: $O(N \log N)$ work, and
-# nothing of size $N \times N$ is formed. Under `Limits(form=0)` nothing could be.
+# nothing of size $N \times N$ is formed. Under `Limits(max_dense_entries=0)` nothing
+# could be.
 
 # %% check="The same by hand, with NumPy's FFT"
 padded = np.zeros((n, n))
@@ -137,7 +143,7 @@ print(
 
 # %%
 lams = jnp.geomspace(1e-6, 1e-1, 11)
-restorations = jax.jit(jax.vmap(deblur, in_axes=(None, 0)))(jnp.asarray(y), lams).value.real
+restorations = jax.jit(jax.vmap(restore, in_axes=(None, 0)))(jnp.asarray(y), lams).real
 errors = np.linalg.norm(np.asarray(restorations) - image.ravel(), axis=1)
 errors /= np.linalg.norm(image)
 print(f"relative error of the data: {np.linalg.norm(y - image) / np.linalg.norm(image):.2f}")
@@ -209,7 +215,7 @@ show(figure)
 
 # %%
 y_same = signal.convolve(image, kernel, mode="same") + noise
-H_same = stx.convolve(jnp.asarray(kernel), (n, n), boundary="same")
+H_same = stx.structures.convolution(jnp.asarray(kernel), (n, n), boundary="same")
 A = H_same.H @ H_same + lam * stx.identity(N)
 periodic = stx.assume(normal_operator(lam), stx.positive_definite)
 
@@ -219,8 +225,9 @@ def cg_solver(rtol, preconditioner):
 
     @jax.jit
     def solve(y):
-        rhs = stx.compute(H_same.H @ y.ravel(), limits=NO_FORM).unwrap()
-        return stx.compute(stx.solve(A, rhs, method=method), limits=NO_FORM)
+        rhs = stx.compute(H_same.H @ y.ravel(), limits=no_dense)
+        # The iteration count and the residual are the point here: keep the diagnostics.
+        return stx.results(stx.solve(A, rhs, method=method), limits=no_dense)
 
     return solve
 
@@ -257,7 +264,7 @@ def blur(picture):
 
 solution = solution.reshape(n, n)
 residual = blur(blur(solution)) + lam * solution - blur(y_same)
-rhs = stx.compute(H_same.H @ jnp.asarray(y_same.ravel())).unwrap().real
+rhs = stx.compute(H_same.H @ jnp.asarray(y_same.ravel())).real
 print("Hᴴ y matches SciPy to 1e-12:", bool(abs(rhs - blur(y_same).ravel()).max() < 1e-12))
 print(
     "normal-equation residual below 1e-9 ‖Hᴴ y‖:",
@@ -312,4 +319,4 @@ show(figure)
 # - [Signals](signals.md): Toeplitz and Hankel operators from Fourier sums.
 # - [Poisson equation](poisson.md): another operator diagonalized by a fast transform.
 # - [Planning and limits](../guide/planning-and-limits.md): named methods such as
-#   `stx.CG`, and what `Limits(form=0)` forbids.
+#   `stx.CG`, and what `Limits(max_dense_entries=0)` forbids.

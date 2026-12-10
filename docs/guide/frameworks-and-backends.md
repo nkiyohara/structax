@@ -1,22 +1,205 @@
 # Frameworks and backends
 
-Structax runs on JAX by default, and the same operators, queries and rules run on
-PyTorch tensors and NumPy arrays. The adapters in `structax.interop` connect it to the
-libraries around them: they turn model parameters into flat coordinates, wrap linear
-layers as operators, and convert sparse matrices and Lineax operators. Core Structax
-never imports an adapter, and each one needs only its own library.
+Structax runs on JAX, PyTorch, and NumPy. The arrays you pass choose the backend: the
+same operators, queries and rules plan and run on JAX arrays, PyTorch tensors and NumPy
+arrays. The adapters in `structax.interop` connect it to the libraries around them:
+they turn model parameters into flat coordinates, wrap linear layers as operators, and
+convert sparse matrices and Lineax operators. Core Structax never imports an adapter,
+and each one needs only its own library.
+
+## Compiling a function that computes
+
+`@stx.compute` turns a function that returns queries into one that returns their
+values. It stacks under each framework's compiler: Structax plans while the compiler
+traces, and the compiled program contains only the array operations of the plan.
+
+=== "JAX"
+
+    ```python
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+
+    import structax as stx
+
+    jax.config.update("jax_enable_x64", True)
+
+
+    @jax.jit
+    @stx.compute
+    def gaussian_terms(d, U, y):
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
+        K_inv = stx.inv(K)
+        return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
+
+
+    rng = np.random.default_rng(0)
+    n, k = 1000, 10
+    d = jnp.asarray(rng.uniform(1.0, 2.0, n))
+    U = jnp.asarray(rng.standard_normal((n, k)))
+    y = jnp.asarray(rng.standard_normal(n))
+
+    x, logdet, variances = gaussian_terms(d, U, y)
+    gradient = jax.grad(lambda d: gaussian_terms(d, U, y)[1])(d)
+    print(x.shape, variances.shape, gradient.shape)
+    ```
+
+    ```text
+    (1000,) (1000,) (1000,)
+    ```
+
+    `jax.grad`, `jax.vmap` and `jax.jvp` go through the decorated function too.
+
+=== "Equinox"
+
+    ```python
+    import equinox as eqx
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+
+    import structax as stx
+
+    jax.config.update("jax_enable_x64", True)
+
+
+    class Prior(eqx.Module):
+        log_d: jax.Array
+        U: jax.Array
+
+        def covariance(self):
+            return stx.diag(jnp.exp(self.log_d), stx.positive_definite) + stx.low_rank(self.U)
+
+
+    @eqx.filter_jit
+    @stx.compute
+    def gaussian_terms(prior, y):
+        K = prior.covariance()
+        return stx.inv(K) @ y, stx.logdet(K)
+
+
+    rng = np.random.default_rng(0)
+    n, k = 1000, 10
+    prior = Prior(jnp.asarray(rng.uniform(0.0, 0.7, n)), jnp.asarray(rng.standard_normal((n, k))))
+    y = jnp.asarray(rng.standard_normal(n))
+
+    x, logdet = gaussian_terms(prior, y)
+    grads = eqx.filter_grad(lambda p: gaussian_terms(p, y)[1])(prior)
+    print(x.shape, grads.log_d.shape, grads.U.shape)
+    ```
+
+    ```text
+    (1000,) (1000,) (1000, 10)
+    ```
+
+=== "PyTorch"
+
+    ```python
+    import torch
+
+    import structax as stx
+
+
+    @torch.compile
+    @stx.compute
+    def gaussian_terms(d, U, y):
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
+        K_inv = stx.inv(K)
+        return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
+
+
+    torch.manual_seed(0)
+    n, k = 1000, 10
+    d = (1 + torch.rand(n, dtype=torch.float64)).requires_grad_()
+    U = torch.randn(n, k, dtype=torch.float64)
+    y = torch.randn(n, dtype=torch.float64)
+
+    x, logdet, variances = gaussian_terms(d, U, y)
+    logdet.backward()
+    print(tuple(x.shape), tuple(variances.shape), tuple(d.grad.shape))
+    ```
+
+    ```text
+    (1000,) (1000,) (1000,)
+    ```
+
+    To compile one set of queries without a decorated function, plan them and call
+    `Plan.compile()`. The compiled plan runs the numerical program through
+    `torch.compile` (or `jax.jit` for JAX arrays) and accepts any queries of the same
+    structure:
+
+    ```python
+    import torch
+
+    import structax as stx
+
+    torch.manual_seed(0)
+    n, k = 1000, 10
+    U = torch.randn(n, k, dtype=torch.float64)
+    y = torch.randn(n, dtype=torch.float64)
+
+
+    def queries(d):
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+        return stx.inv(K) @ y, stx.logdet(K)
+
+
+    compiled = stx.plan(queries(1 + torch.rand(n, dtype=torch.float64))).compile()
+    for scale in (1.0, 2.0, 3.0):
+        x, logdet = compiled(queries(scale + torch.rand(n, dtype=torch.float64)))
+    print(type(compiled).__name__, tuple(x.shape))
+    ```
+
+    ```text
+    CompiledPlan (1000,)
+    ```
+
+=== "NumPy / SciPy"
+
+    ```python
+    import numpy as np
+
+    import structax as stx
+
+
+    @stx.compute
+    def gaussian_terms(d, U, y):
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
+        K_inv = stx.inv(K)
+        return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
+
+
+    rng = np.random.default_rng(0)
+    n, k = 1000, 10
+    d, U = rng.uniform(1.0, 2.0, n), rng.standard_normal((n, k))
+    y = rng.standard_normal(n)
+
+    with stx.use_backend("numpy"):
+        x, logdet, variances = gaussian_terms(d, U, y)
+    print(type(x).__name__, x.shape, variances.shape)
+    ```
+
+    ```text
+    ndarray (1000,) (1000,)
+    ```
+
+    NumPy plans run eagerly and have no derivatives.
+
+The decorated function keeps the `ComputeFunction` methods `.results(...)`,
+`.plan(...)`, `.explain(...)`, `.cost(...)` and `.diagram(...)`, which take the same
+arguments as the function; see [Planning and limits](planning-and-limits.md#diagrams).
 
 ## Adapters at a glance
 
 | Framework | Use | What it gives you | Install |
 |---|---|---|---|
-| JAX PyTrees, Flax Linen | [`interop.jax.space(tree)`][structax.interop.jax.space], [`interop.jax.linear(fn, x)`][structax.interop.jax.linear] | Flat coordinates for any PyTree of parameters (Linen's `variables["params"]` included), Jacobians and Hessians as operators, linear maps with exact adjoints | `structax` |
-| Flax NNX | [`interop.flax.space(model)`][structax.interop.flax.space], [`interop.flax.linear(module, x)`][structax.interop.flax.linear] | The same for an `nnx.Module`, with [`state(vector)`][structax.interop.flax.Space.state] for `nnx.update` | `structax[flax]` |
-| Equinox | [`interop.equinox.space(model, filter_spec)`][structax.interop.equinox.space], [`interop.equinox.linear(module, x)`][structax.interop.equinox.linear] | The same for an `eqx.Module`, selected by an Equinox filter | `structax[equinox]` |
-| PyTorch | Tensors directly; [`interop.torch.space(model)`][structax.interop.torch.space], [`interop.torch.linear(module, x)`][structax.interop.torch.linear], [`interop.torch.from_torch_sparse(t)`][structax.interop.torch.from_torch_sparse] | Plans that run on PyTorch with `torch.autograd`; parameter coordinates of an `nn.Module`; sparse tensors as operators | `structax[torch]` |
-| NumPy | [`with stx.use_backend("numpy"):`][structax.use_backend] | Eager plans on NumPy arrays, returning NumPy arrays; no derivatives | `structax` |
-| SciPy | [`interop.scipy.from_scipy(m)`][structax.interop.scipy.from_scipy], [`interop.scipy.to_scipy(a)`][structax.interop.scipy.to_scipy], [`from_scipy_linear_operator`][structax.interop.scipy.from_scipy_linear_operator], [`to_scipy_linear_operator`][structax.interop.scipy.to_scipy_linear_operator] | A SciPy sparse matrix or `LinearOperator` as an operator, and back | `structax` |
-| Lineax | [`interop.lineax.from_lineax(op)`][structax.interop.lineax.from_lineax], [`interop.lineax.to_lineax(K)`][structax.interop.lineax.to_lineax] | Lineax operators as Structax operators, and Structax plans as Lineax operators | `structax[lineax]` |
+| JAX PyTrees, Flax Linen | `interop.jax.pytree_coordinates(tree)`, `interop.jax.linear(fn, x)` | Flat coordinates for any PyTree of parameters (Linen's `variables["params"]` included), Jacobians and Hessians as operators, linear maps with exact adjoints | `structax` |
+| Flax NNX | `interop.flax.module_coordinates(model)`, `interop.flax.linear(module, x)` | The same for an `nnx.Module`, with `state(vector)` for `nnx.update` | `structax[flax]` |
+| Equinox | `interop.equinox.module_coordinates(model, filter_spec)`, `interop.equinox.linear(module, x)` | The same for an `eqx.Module`, selected by an Equinox filter | `structax[equinox]` |
+| PyTorch | Tensors directly; `interop.torch.module_coordinates(model)`, `interop.torch.linear(module, x)`, `interop.torch.from_torch_sparse(t)` | Plans that run on PyTorch with `torch.autograd`; parameter coordinates of an `nn.Module`; sparse tensors as operators | `structax[torch]` |
+| NumPy | `with stx.use_backend("numpy"):` | Eager plans on NumPy arrays, returning NumPy arrays; no derivatives | `structax` |
+| SciPy | `interop.scipy.from_scipy_sparse(m)`, `interop.scipy.to_scipy_sparse(a)`, `from_scipy_linear_operator`, `to_scipy_linear_operator` | A SciPy sparse matrix or `LinearOperator` as an operator, and back | `structax` |
+| Lineax | `interop.lineax.from_lineax(op)`, `interop.lineax.to_lineax(K)` | Lineax operators as Structax operators, and Structax plans as Lineax operators | `structax[lineax]` |
 
 The [interop reference](../reference/interop.md) lists every function. The
 [examples](../examples/index.md) show each framework in tabs, on the same task.
@@ -34,7 +217,7 @@ TPUs are untested.
 
 To keep part of a program on the CPU, for example a function of a non-Hermitian matrix
 on a JAX GPU, create its arrays and run it under `jax.default_device`. A factorization
-kept with [`stx.factor`][structax.api.factor.factor] stays on the CPU with its arrays:
+kept with `stx.factor` stays on the CPU with its arrays:
 
 ```python
 import jax
@@ -46,14 +229,14 @@ jax.config.update("jax_enable_x64", True)
 cpu = jax.devices("cpu")[0]
 with jax.default_device(cpu):
     A = stx.dense(jnp.array([[2.0, 1.0], [0.0, 3.0]]))
-    F = stx.factor(A, serve=(stx.solve,))
-    x = stx.compute(stx.solve(F, jnp.ones(2)))
-    E = stx.compute(stx.apply(stx.exp(A), jnp.ones(2)))
-print(x.status_name, E.status_name, x.value.devices() == {cpu})
+    F = stx.factor(A, for_queries=(stx.solve,))
+    x = stx.compute(stx.inv(F) @ jnp.ones(2))
+    E = stx.compute(stx.expm(A) @ jnp.ones(2))
+print(x.devices() == {cpu}, E.devices() == {cpu})
 ```
 
 ```text
-OK OK True
+True True
 ```
 
 Move a result to another device with `jax.device_put`.
@@ -62,7 +245,7 @@ Move a result to another device with `jax.device_put`.
 
 - **The arrays choose the backend.** JAX arrays plan and run with JAX, PyTorch tensors
   with PyTorch. A NumPy array is taken as a JAX input, except inside
-  [`stx.use_backend("numpy")`][structax.use_backend].
+  `stx.use_backend("numpy")`.
 - **One backend per plan.** An expression that mixes arrays of two backends is
   refused with "Cannot mix array backends".
 - **Precision is yours.** JAX computes in float32 unless you enable
@@ -76,7 +259,7 @@ Move a result to another device with `jax.device_put`.
 
 ### NumPy
 
-Inside [`stx.use_backend("numpy")`][structax.use_backend], operators built from NumPy arrays are planned and run
+Inside `stx.use_backend("numpy")`, operators built from NumPy arrays are planned and run
 eagerly with NumPy, and the values come back as NumPy arrays.
 
 ```python
@@ -90,22 +273,22 @@ a, b = g @ g.T + 6 * np.eye(6), rng.standard_normal(6)
 
 with stx.use_backend("numpy"):
     A = stx.dense(a, stx.positive_definite)
-    x, logdet = stx.compute((stx.solve(A, b), stx.logdet(A)))
+    x, logdet = stx.compute((stx.inv(A) @ b, stx.logdet(A)))
 
-np.testing.assert_allclose(x.value, np.linalg.solve(a, b), rtol=1e-12)
-np.testing.assert_allclose(logdet.value, np.linalg.slogdet(a)[1], rtol=1e-12)
-print(type(x.value).__name__, x.status_name)
+np.testing.assert_allclose(x, np.linalg.solve(a, b), rtol=1e-12)
+np.testing.assert_allclose(logdet, np.linalg.slogdet(a)[1], rtol=1e-12)
+print(type(x).__name__)
 ```
 
 ```text
-ndarray OK
+ndarray
 ```
 
 ### SciPy sparse matrices
 
-[`from_scipy`][structax.interop.scipy.from_scipy] wraps a SciPy sparse matrix by its coordinate entries without forming it.
+`from_scipy_sparse` wraps a SciPy sparse matrix by its coordinate entries without forming it.
 By default the result is applied entry by entry, which suits a named iteration. With
-`static_pattern=True` it becomes a [`static_sparse`][structax.static_sparse] operator, whose fixed pattern allows a
+`static_pattern=True` it becomes a `stx.sparsity.static_sparse` operator, whose fixed pattern allows a
 symbolic analysis and a sparse Cholesky factorization.
 
 ```python
@@ -115,7 +298,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 import structax as stx
-from structax.interop.scipy import from_scipy
+from structax.interop.scipy import from_scipy_sparse
 
 jax.config.update("jax_enable_x64", True)
 n = 30
@@ -123,24 +306,28 @@ T = sp.diags([-np.ones(n - 1), 2 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])
 L = (sp.kron(T, sp.eye(n)) + sp.kron(sp.eye(n), T)).tocsr()  # 900 x 900, 4,380 entries
 b = np.random.default_rng(0).standard_normal(n * n)
 
-iterative = from_scipy(L, stx.positive_definite)
-direct = from_scipy(L, stx.positive_definite, static_pattern=True)
-x_cg = stx.compute(stx.solve(iterative, b, method=stx.CG(rtol=1e-10)))
-x_chol, logdet = stx.compute((stx.solve(direct, b), stx.logdet(direct)))
-
-expected = spla.spsolve(L.tocsc(), b)
-np.testing.assert_allclose(x_cg.value, expected, rtol=1e-7)
-np.testing.assert_allclose(x_chol.value, expected, rtol=1e-10)
-np.testing.assert_allclose(logdet.value, np.linalg.slogdet(L.toarray())[1], rtol=1e-12)
-print(x_cg.status_name, x_chol.status_name)
+iterative = from_scipy_sparse(L, stx.positive_definite)
+direct = from_scipy_sparse(L, stx.positive_definite, static_pattern=True)
+x_cg = stx.results(stx.solve(iterative, b, method=stx.CG(rtol=1e-10)))
+x_chol, logdet = stx.results((stx.inv(direct) @ b, stx.logdet(direct)))
+print(x_cg.status_name, x_chol.status_name, logdet.status_name)
 ```
 
 ```text
-OK OK
+OK OK OK
 ```
 
-`from_scipy` builds JAX arrays by default. To stay in NumPy, pass `asarray=np.asarray`
-inside [`stx.use_backend("numpy")`][structax.use_backend]; without it, the operator holds JAX arrays and the
+??? success "Checked against SciPy"
+
+    ```python
+    expected = spla.spsolve(L.tocsc(), b)
+    np.testing.assert_allclose(x_cg.value, expected, rtol=1e-7)
+    np.testing.assert_allclose(x_chol.value, expected, rtol=1e-10)
+    np.testing.assert_allclose(logdet.value, np.linalg.slogdet(L.toarray())[1], rtol=1e-12)
+    ```
+
+`from_scipy_sparse` builds JAX arrays by default. To stay in NumPy, pass `asarray=np.asarray`
+inside `stx.use_backend("numpy")`; without it, the operator holds JAX arrays and the
 plan refuses to mix them with NumPy ones. Pass `asarray=torch.as_tensor` for PyTorch.
 
 ```python
@@ -148,7 +335,7 @@ import numpy as np
 import scipy.sparse as sp
 
 import structax as stx
-from structax.interop.scipy import from_scipy
+from structax.interop.scipy import from_scipy_sparse
 
 n = 30
 T = sp.diags([-np.ones(n - 1), 2 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])
@@ -156,19 +343,19 @@ L = (sp.kron(T, sp.eye(n)) + sp.kron(sp.eye(n), T)).tocsr()
 b = np.random.default_rng(0).standard_normal(n * n)
 
 with stx.use_backend("numpy"):
-    A = from_scipy(L, stx.positive_definite, static_pattern=True, asarray=np.asarray)
-    x, logdet = stx.compute((stx.solve(A, b), stx.logdet(A)))
+    A = from_scipy_sparse(L, stx.positive_definite, static_pattern=True, asarray=np.asarray)
+    x, logdet = stx.compute((stx.inv(A) @ b, stx.logdet(A)))
 
-np.testing.assert_allclose(L @ x.value, b, atol=1e-10)
-print(type(x.value).__name__, x.status_name, logdet.status_name)
+np.testing.assert_allclose(L @ x, b, atol=1e-10)
+print(type(x).__name__, type(logdet).__name__)
 ```
 
 ```text
-ndarray OK OK
+ndarray ndarray
 ```
 
-Without JAX x64, `from_scipy` refuses float64 values rather than round them.
-[`to_scipy(a, format="coo")`][structax.interop.scipy.to_scipy] exports a `Sparse` or [`StaticSparse`][structax.structures.sparse_direct.StaticSparse] operator back to a
+Without JAX x64, `from_scipy_sparse` refuses float64 values rather than round them.
+`to_scipy_sparse(a, format="coo")` exports a sparse or static sparse operator back to a
 SciPy `coo_array`, `csr_array` or `csc_array` without forming a dense matrix. The
 [sparse matrices example](../examples/sparse-matrices.md) solves, takes log
 determinants and computes variances on a sparse matrix with each backend.
@@ -176,10 +363,10 @@ determinants and computes variances on a sparse matrix with each backend.
 ## JAX PyTrees and Flax Linen
 
 `structax.interop.jax` works with ordinary JAX PyTrees (dicts, lists, tuples,
-NamedTuples and registered dataclasses) and needs no other library. [`space(tree)`][structax.interop.jax.space]
-flattens the inexact leaves into one parameter vector, gives Jacobians and Hessians in
-those coordinates as operators, and [`unravel(vector)`][structax.interop.jax.Space.unravel] restores the tree, with
-non-array leaves left as they were. [`linear(fn, in_example, *args)`][structax.interop.jax.linear] wraps a linear map
+NamedTuples and registered dataclasses) and needs no other library.
+`pytree_coordinates(tree)` flattens the inexact leaves into one parameter vector, gives Jacobians and Hessians in
+those coordinates as operators, and `unravel(vector)` restores the tree, with
+non-array leaves left as they were. `linear(fn, in_example, *args)` wraps a linear map
 between PyTrees, with its adjoint from `jax.linear_transpose`.
 
 ```python
@@ -187,11 +374,11 @@ import jax
 import jax.numpy as jnp
 
 import structax as stx
-from structax.interop.jax import linear, space
+from structax.interop.jax import linear, pytree_coordinates
 
 jax.config.update("jax_enable_x64", True)
 params = {"w": jnp.array([2.0, -1.0]), "b": jnp.array(0.5), "tag": "fixed"}
-coords = space(params)
+coords = pytree_coordinates(params)
 
 
 def loss(p, target):
@@ -201,33 +388,34 @@ def loss(p, target):
 target = jnp.array([1.0, 2.0])
 H = stx.assume(coords.hessian(loss, target), stx.positive_definite)
 g = jax.grad(lambda v: loss(coords.unravel(v), target))(coords.vector)
-step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-12)), limits=stx.Limits(form=0))
-updated = coords.unravel(coords.vector - step.unwrap())
+limits = stx.Limits(max_dense_entries=0)
+step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-12)), limits=limits, errors="raise")
+updated = coords.unravel(coords.vector - step)
 
 A = linear(
     lambda x, scale: {"a": scale * x["a"] + x["b"], "b": x["a"] + 3 * x["b"]},
     {"a": jnp.zeros(2), "b": jnp.zeros(2)},
     jnp.array(2.0),
 )
-y = stx.compute(stx.solve(A, jnp.ones(4), method=stx.GMRES(rtol=1e-12)), limits=stx.Limits(form=0))
-print(updated["tag"], step.status_name, y.status_name)
+y = stx.results(stx.solve(A, jnp.ones(4), method=stx.GMRES(rtol=1e-12)), limits=limits)
+print(updated["tag"], y.status_name)
 ```
 
 ```text
-fixed OK OK
+fixed OK
 ```
 
 Pass the arrays a function depends on through `args`, as `target` and `scale` are
 here, rather than closing over them, so that they stay inputs of the plan. For Flax
-Linen, pass `space(variables["params"])` and call `model.apply({"params": p}, x)` in
+Linen, pass `pytree_coordinates(variables["params"])` and call `model.apply({"params": p}, x)` in
 the function.
 
 ## Flax NNX
 
-[`structax.interop.flax.space(model)`][structax.interop.flax.space] selects a module's `nnx.Param`s (or any NNX
-filter) as flat coordinates. [`space.jacobian(f, *args)`][structax.interop.flax.Space.jacobian] is the Jacobian of
+`structax.interop.flax.module_coordinates(model)` selects a module's `nnx.Param`s (or any NNX
+filter) as flat coordinates. `coords.jacobian(f, *args)` is the Jacobian of
 `f(model, *args)` in those coordinates, known only by its products, and
-[`space.state(vector)`][structax.interop.flax.Space.state] gives the state to pass to `nnx.update`. Here it takes one damped
+`coords.state(vector)` gives the state to pass to `nnx.update`. Here it takes one damped
 Gauss–Newton step for a small regression network.
 
 ```python
@@ -237,7 +425,7 @@ from flax import nnx
 
 import structax as stx
 from structax import curvature
-from structax.interop.flax import space
+from structax.interop.flax import module_coordinates
 
 jax.config.update("jax_enable_x64", True)
 
@@ -259,19 +447,20 @@ model = MLP(nnx.Rngs(0))
 X = jax.random.normal(jax.random.key(1), (40, 3), dtype=jnp.float64)
 y = jnp.sin(X).sum(axis=1)
 
-coords = space(model)  # every nnx.Param, as one vector of 81 coordinates
+coords = module_coordinates(model)  # every nnx.Param, as one vector of 81 coordinates
 J = coords.jacobian(lambda m, X: m(X), X)  # 40 x 81, known only by its products
 H = curvature.gauss_newton(J, damping=1.0)
 g = coords.ravel(nnx.grad(loss)(model, X, y))
-step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-10)), limits=stx.Limits(form=0))
+limits = stx.Limits(max_dense_entries=0)
+step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-10)), limits=limits, errors="raise")
 
 before = loss(model, X, y)
-nnx.update(model, coords.state(coords.vector - step.unwrap()))
-print(J.shape, step.status_name, bool(loss(model, X, y) < before))
+nnx.update(model, coords.state(coords.vector - step))
+print(J.shape, bool(loss(model, X, y) < before))
 ```
 
 ```text
-(40, 81) OK True
+(40, 81) True
 ```
 
 ??? success "Check against a dense Gauss–Newton step"
@@ -281,17 +470,18 @@ print(J.shape, step.status_name, bool(loss(model, X, y) < before))
 
     dense_J = jax.jacfwd(lambda v: coords.unravel(v)(X))(coords.vector)
     dense_H = dense_J.T @ dense_J + np.eye(coords.size)
-    np.testing.assert_allclose(step.value, np.linalg.solve(dense_H, g), rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(step, np.linalg.solve(dense_H, g), rtol=1e-6, atol=1e-9)
     ```
 
 The parameters are float64 because CG is held to its tolerance: with float32 parameters
-a tight `rtol` cannot be met and the status says `NOT_CONVERGED`. [`interop.flax.linear`][structax.interop.flax.linear]
+a tight `rtol` cannot be met: the status says `NOT_CONVERGED`, and `errors="raise"`
+raises. `interop.flax.linear`
 wraps a linear NNX module, such as an `nnx.Conv` or an `nnx.Linear` with
 `use_bias=False`, as an operator.
 
 ## Equinox
 
-[`structax.interop.equinox.linear`][structax.interop.equinox.linear] wraps a linear Equinox module.
+`structax.interop.equinox.linear` wraps a linear Equinox module.
 
 ```python
 import equinox as eqx
@@ -308,7 +498,7 @@ layer = eqx.tree_at(lambda m: m.weight, layer, jnp.array([[[-1.0, 4.0, -1.0]]]))
 C = linear(layer, jnp.zeros((1, 20)))  # 20 x 20, applied by the layer
 b = jnp.asarray(np.random.default_rng(0).standard_normal(20))
 
-x = stx.compute(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
+x = stx.results(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
 np.testing.assert_allclose(layer(x.value.reshape(1, 20)).ravel(), b, rtol=1e-10)
 print(C.shape, x.status_name)
 ```
@@ -317,7 +507,7 @@ print(C.shape, x.status_name)
 (20, 20) OK
 ```
 
-[`structax.interop.equinox.space(model, filter_spec)`][structax.interop.equinox.space] selects parameters with an Equinox
+`structax.interop.equinox.module_coordinates(model, filter_spec)` selects parameters with an Equinox
 filter and gives their Jacobians and Hessians as operators. The
 [second-order training example](../examples/second-order-training.md) trains a model
 with it.
@@ -325,7 +515,7 @@ with it.
 ## PyTorch
 
 Operators built from PyTorch tensors plan and run with PyTorch, and their derivatives
-go through `torch.autograd`. [`structax.interop.torch.linear(module, in_example)`][structax.interop.torch.linear] wraps a
+go through `torch.autograd`. `structax.interop.torch.linear(module, in_example)` wraps a
 linear module as an operator in flattened coordinates; its parameters and buffers are
 inputs of the plan. Here a convolution is inverted with GMRES, which needs only its
 action.
@@ -343,7 +533,7 @@ with torch.no_grad():
 C = linear(layer, torch.zeros(1, 20, dtype=torch.float64))  # 20 x 20, applied by the layer
 b = torch.randn(20, dtype=torch.float64)
 
-x = stx.compute(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
+x = stx.results(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
 torch.testing.assert_close(layer(x.value.reshape(1, 20)).ravel(), b)
 print(C.shape, x.status_name)
 ```
@@ -352,28 +542,28 @@ print(C.shape, x.status_name)
 (20, 20) OK
 ```
 
-[`structax.interop.torch.space(model)`][structax.interop.torch.space] gives flat parameter coordinates for an
-`nn.Module`, with `vector`, [`ravel`][structax.interop.torch.Space.ravel], [`unravel`][structax.interop.torch.Space.unravel], and Jacobians and Hessians as
+`structax.interop.torch.module_coordinates(model)` gives flat parameter coordinates for an
+`nn.Module`, with `vector`, `ravel`, `unravel`, and Jacobians and Hessians as
 operators. The PyTorch tab of the
 [second-order training example](../examples/second-order-training.md) takes
-Gauss–Newton steps with its Jacobian. [`from_torch_sparse(tensor, *properties)`][structax.interop.torch.from_torch_sparse]
+Gauss–Newton steps with its Jacobian. `from_torch_sparse(tensor, *properties)`
 wraps 2D COO, CSR and CSC tensors and keeps their device, dtype and gradients; pass
 `static_pattern=True` for sparse direct plans.
 
 ??? warning "Module configuration is captured at construction"
 
-    `linear` and the Jacobians and Hessians of `space` work on a copy of the module's
+    `linear` and the Jacobians and Hessians of `module_coordinates` work on a copy of the module's
     configuration, including its training mode, taken when you build them. Calling
     `model.train()` or `model.eval()` afterwards does not change an operator you already
     built; build it again. The parameters and buffers are tensor inputs of the
-    operator. `space(model).vector`, `ravel` and `unravel` need no copy and work for
+    operator. `module_coordinates(model).vector`, `ravel` and `unravel` need no copy and work for
     any module.
 
 ??? warning "Modules that hold a lock or another resource"
 
     A module that owns an object that cannot be copied, such as a `threading.Lock`,
     names a replacement for the snapshot:
-    `space(model, resource_copies=[(model.lock, threading.Lock())])`. `linear` takes the
+    `module_coordinates(model, resource_copies=[(model.lock, threading.Lock())])`. `linear` takes the
     same argument, and it works for third-party classes. Each replacement belongs to
     that snapshot alone.
 
@@ -384,13 +574,13 @@ wraps 2D COO, CSR and CSC tensors and keeps their device, dtype and gradients; p
     `self.f = lambda x: self.scale * x` would keep the original module alive and read
     its current `scale`. Structax refuses a copy that still shares a callback's closure
     with the source. Put the calculation in a method, rebuild the callback in the
-    module's `__setstate__`, or pass the coefficient as an explicit input to [`stx.linear`][structax.linear].
+    module's `__setstate__`, or pass the coefficient as an explicit input to `stx.linear`.
 
 ## Lineax
 
-[`structax.interop.lineax.from_lineax`][structax.interop.lineax.from_lineax] keeps the structure of Lineax matrices,
+`structax.interop.lineax.from_lineax` keeps the structure of Lineax matrices,
 diagonals, tridiagonals and their sums, products and scalings, and turns the symmetric
-and positive semidefinite tags into promises. [`to_lineax`][structax.interop.lineax.to_lineax] goes the other way: a Lineax
+and positive semidefinite tags into promises. `to_lineax` goes the other way: a Lineax
 solver applies the Structax plan for `K @ x`, never forms `K` beyond `limits`, and
 works under `jax.grad`. The result carries tags from the promises on `K`.
 
@@ -412,7 +602,7 @@ B, b = stx.dense(c, stx.positive_definite), jnp.asarray(rng.standard_normal(600)
 
 def solution(t):
     K = stx.kron(stx.dense(a + t * jnp.eye(30), stx.positive_definite), B)
-    operator = to_lineax(K, limits=stx.Limits(form=0))  # 600 x 600, never formed
+    operator = to_lineax(K, limits=stx.Limits(max_dense_entries=0))  # 600 x 600, never formed
     return lx.linear_solve(operator, b, lx.CG(rtol=1e-12, atol=1e-12)).value
 
 
@@ -438,9 +628,9 @@ an existing GPU/TPU installation untouched).
 Two structural advantages become especially pronounced on GPU:
 
 - **VRAM bounds.** Dense float64 matrices exhaust 48 GB VRAM around $n \approx 75{,}000$.
-  With [`Limits(form=0)`][structax.Limits] (or a small core cap), Structax never forms the ambient matrix.
+  With `Limits(max_dense_entries=0)` (or a small cap), Structax never forms the ambient matrix.
 - **Parallel scans.** Associative prefix scans such as
-  [`LinearGaussianSSM.filter(y, parallel=True)`][structax.state_space.LinearGaussianSSM.filter] reduce depth from $O(T)$ to $O(\log T)$
+  `LinearGaussianStateSpace.filter(y, parallel=True)` reduce depth from $O(T)$ to $O(\log T)$
   and saturate GPU cores.
 
 Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (median of
@@ -452,8 +642,8 @@ Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (me
 | Diagonal + rank-50 solve and log determinant | $n = 100{,}000$ | 2.1 ms | OOM (dense needs 80 GB) |
 | Diagonal + rank-50 solve and log determinant | $n = 1{,}000{,}000$ | 36 ms | OOM (dense needs 8 TB) |
 | Sum of two Kronecker products, solve and logdet | $n = 16{,}384$ ($128^2$) | 11 ms | 1,351 ms (dense JAX, 2.1 GB) |
-| 2D 5-point Laplacian solve ([`Limits(form=0)`][structax.Limits]) | $n = 1{,}000{,}000$ ($1000^2$) | 3.5 ms (exact DST) | 141 ms (matrix-free CG) |
-| [`LinearGaussianSSM.filter`][structax.state_space.LinearGaussianSSM.filter] ($d = 4$, `parallel=True`) | $T = 32{,}768$ | 9.0 ms | 3,891 ms (sequential scan, 430×) |
+| 2D 5-point Laplacian solve (`Limits(max_dense_entries=0)`) | $n = 1{,}000{,}000$ ($1000^2$) | 3.5 ms (exact DST) | 141 ms (matrix-free CG) |
+| `LinearGaussianStateSpace.filter` ($d = 4$, `parallel=True`) | $T = 32{,}768$ | 9.0 ms | 3,891 ms (sequential scan, 430×) |
 
 **Current JAX CUDA caveat:** JAX does not yet ship CUDA lowerings for `schur` or
 `hessenberg`. Non-Hermitian matrix functions (Schur–Parlett), Bartels–Stewart Sylvester
@@ -463,5 +653,6 @@ factorizations, parallel scans, sampling and derivatives run natively on GPU.
 
 ## Lean
 
-`structax.interop.lean` exports the theorems a plan relies on as Lean 4 source.
-[Lean proofs](../concepts/lean-proofs.md) shows how to check them.
+`structax.interop.lean.prove(plan, root)` assembles a Lean 4 certificate for a plan,
+with the theorems of its rules and the premises it rests on.
+[Lean proofs](../concepts/lean-proofs.md) shows how to check one.

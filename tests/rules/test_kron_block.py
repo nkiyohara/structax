@@ -12,22 +12,16 @@ import structax as stx
 from structax import preconditioning as pc
 from structax.ir.program import Region
 from structax.operators import Product
+from structax.rules.identities import factor_out_kronecker
 from structax.rules.kron_block import (
     distribute_kron_lowrank_over_diagonal,
-    kron_diagonal_to_stack,
+    kron_diagonal_to_mapped_direct_sum,
     query_kron_blocks,
 )
-from structax.rules.rewrites import factor_out_kronecker
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
 PD = stx.positive_definite
-
-
-@pytest.fixture(autouse=False)
-def enable_x64():
-    with jax.enable_x64():
-        yield
 
 
 def inputs(m, n, *, complex_data=False):
@@ -78,13 +72,12 @@ def instructions(body, *, nested=False):
 def factor_sizes(plan, *, nested_only=False):
     return {
         tuple(map(int, inst.inputs[0].shape))
-        for inst, nested in instructions(plan.program.body)
+        for inst, nested in instructions(plan._program.body)
         if inst.op in ("cholesky", "eigh", "lu", "svd") and (nested or not nested_only)
     }
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize(
     ("m", "n", "form", "axis", "complex_data"),
     [
@@ -98,24 +91,23 @@ def factor_sizes(plan, *, nested_only=False):
 def test_joint_lowrank_plan(m, n, form, axis, complex_data):
     *parts, y = inputs(m, n, complex_data=complex_data)
     queries = solve_and_logdet(coefficient(*parts), y)
-    limits = stx.Limits() if form is None else stx.Limits(form=form)
+    limits = stx.Limits() if form is None else stx.Limits(max_dense_entries=form)
     plan = stx.plan(queries, rules=RULES, limits=limits)
     steps = [
         step for step in plan.rewrite_steps if step.rule is distribute_kron_lowrank_over_diagonal
     ]
     assert steps and {step.choice[1] for step in steps} == {axis}
     assert f"[axis {axis} of K.terms[0]]" in plan.explain()
-    assert kron_diagonal_to_stack in plan.rules_used
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
     small = min(m, n)
     sizes = factor_sizes(plan)
     assert (small, small) in sizes
     assert max(map(prod, sizes)) <= small**2
     assert factor_sizes(plan, nested_only=True) <= {(1, 1)}
-    check_solve_and_logdet(plan(queries), dense_coefficient(*parts), y)
+    check_solve_and_logdet(plan.results(queries), dense_coefficient(*parts), y)
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize("axis", [0, 1])
 def test_direct_sum_queries(axis):
     rng = np.random.default_rng(2)
@@ -147,24 +139,26 @@ def test_direct_sum_queries(axis):
     queries = (
         *solve_and_logdet(k, y),
         stx.diagonal(stx.inv(k)),
-        stx.sample(k, jax.random.key(axis), count=count),
+        stx.sample(k, jax.random.key(axis), num_samples=count),
     )
-    plan = stx.plan(queries, rules=RULES, limits=stx.Limits(form=n**2))
-    assert kron_diagonal_to_stack in plan.rules_used and query_kron_blocks in plan.rules_used
-    solve, logdet, inverse_diagonal, sample = plan(queries)
+    plan = stx.plan(queries, rules=RULES, limits=stx.Limits(max_dense_entries=n**2))
+    assert (
+        kron_diagonal_to_mapped_direct_sum in plan.rules_used
+        and query_kron_blocks in plan.rules_used
+    )
+    solve, logdet, inverse_diagonal, sample = plan.results(queries)
     check_solve_and_logdet((solve, logdet), matrix, y)
     assert inverse_diagonal.ok and sample.ok
     np.testing.assert_allclose(inverse_diagonal.value, np.diag(np.linalg.inv(matrix)), rtol=2e-14)
     np.testing.assert_allclose(np.cov(sample.value), matrix, atol=0.04 * np.max(np.abs(matrix)))
-    np.testing.assert_array_equal(plan(queries)[-1].value, sample.value)
+    np.testing.assert_array_equal(plan(queries)[-1], sample.value)
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
     block = jnp.eye(3) + 0.05
     noise = jnp.arange(12) + 1.0
     rhs = jnp.ones(12)
-    limits = stx.Limits(form=9)
+    limits = stx.Limits(max_dense_entries=9)
 
     def queries(weight):
         a = weight * stx.kron(stx.identity(4), stx.dense(block)) + stx.diag(noise)
@@ -172,22 +166,21 @@ def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
 
     array_queries = queries(jnp.asarray(1.5))
     plan = stx.plan(array_queries, limits=limits)
-    assert kron_diagonal_to_stack in plan.rules_used
-    python_results = stx.compute(queries(1.5), limits=limits)
-    for array, python in zip(plan(array_queries), python_results, strict=True):
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
+    python_results = stx.results(queries(1.5), limits=limits)
+    for array, python in zip(plan.results(array_queries), python_results, strict=True):
         assert array.ok and python.ok
         np.testing.assert_allclose(array.value, python.value, rtol=2e-14)
 
     new_queries = queries(jnp.asarray(2.5))
     assert stx.plan(new_queries, limits=limits) is plan
-    solve, determinant = plan(new_queries)
+    solve, determinant = plan.results(new_queries)
     expected = np.kron(np.eye(4), 2.5 * np.asarray(block)) + np.diag(noise)
     assert solve.ok and determinant.ok
     np.testing.assert_allclose(solve.value, np.linalg.solve(expected, rhs), rtol=2e-14)
     np.testing.assert_allclose(determinant.value, np.linalg.slogdet(expected), rtol=2e-14)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize("axis", [0, 1])
 def test_indefinite_blocks_violate_positive_definiteness(axis):
     diagonal = stx.diag(jnp.ones(6))
@@ -195,13 +188,12 @@ def test_indefinite_blocks_violate_positive_definiteness(axis):
     parts = (block, diagonal) if axis else (diagonal, block)
     k = stx.assume(stx.kron(*parts) + stx.diag(jnp.full(30, 0.25)), PD)
     queries = stx.logdet(k), stx.sample(k, jax.random.key(0))
-    results = stx.compute(queries, rules=RULES, limits=stx.Limits(form=25))
+    results = stx.results(queries, rules=RULES, limits=stx.Limits(max_dense_entries=25))
     for result in results:
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_multiple_weighted_updates_are_products_and_rank_must_decrease():
     rng = np.random.default_rng(17)
 
@@ -226,13 +218,11 @@ def test_multiple_weighted_updates_are_products_and_rank_must_decrease():
         np.testing.assert_allclose(rewritten.matvec(y), k.matvec(y), rtol=2e-14, atol=2e-14)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.slow
 def test_jax_jit_grad_and_jvp():
     _check_jax_jit_grad_and_jvp(6, 5)
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_jax_jit_grad_and_jvp_smoke():
     _check_jax_jit_grad_and_jvp(2, 2, distributed=False)
 
@@ -248,7 +238,7 @@ def _check_jax_jit_grad_and_jvp(m, n, *, distributed=True):
             matrix = stx.kron(stx.diag(d, PD), axis) + stx.diag(noise, PD)
         queries = solve_and_logdet(matrix, y)
         x, logdet = stx.compute(queries, rules=RULES)
-        return y @ x.value + logdet.value
+        return y @ x + logdet
 
     def reference(noise):
         matrix = (
@@ -267,20 +257,18 @@ def _check_jax_jit_grad_and_jvp(m, n, *, distributed=True):
     np.testing.assert_allclose(tangent, expected_grad @ direction, rtol=2e-13)
 
 
-@pytest.mark.usefixtures("enable_x64")
 def test_torch_cpu():
     torch = pytest.importorskip("torch")
     *parts, y = inputs(6, 5)
     arrays = [torch.tensor(part, device="cpu") for part in parts]
     queries = solve_and_logdet(coefficient(*arrays), torch.tensor(y, device="cpu"))
     plan = stx.plan(queries, rules=RULES)
-    assert kron_diagonal_to_stack in plan.rules_used
-    results = plan(queries)
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
+    results = plan.results(queries)
     assert all(isinstance(result.value, torch.Tensor) for result in results)
     check_solve_and_logdet(results, dense_coefficient(*parts), y)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.slow
 def test_kron_block_composes_with_grouped_lowrank_updates():
     _check_grouped_lowrank_updates(6, 5)
@@ -301,19 +289,12 @@ def _check_grouped_lowrank_updates(m, n):
         np.diag(e) + v1 @ v1.T + v2 @ v2.T,
     ) + np.diag(noise)
     queries = solve_and_logdet(k, y)
-    plan = stx.plan(queries, limits=stx.Limits(form=100))
-    assert kron_diagonal_to_stack in plan.rules_used
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=100))
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
     assert "grouped update" in plan.explain()
-    check_solve_and_logdet(plan(queries), expected, y)
+    check_solve_and_logdet(plan.results(queries), expected, y)
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 def test_circulant_kronecker_adi_uses_public_helpers():
     column = np.array([4.0, -0.5, -0.5])
     left = column[(np.arange(3)[:, None] - np.arange(3)) % 3]
@@ -324,13 +305,14 @@ def test_circulant_kronecker_adi_uses_public_helpers():
     rhs = jnp.arange(1.0, 7.0)
     method = pc.ADI(shifts=(jnp.asarray(np.linalg.eigvalsh(left)), -1.0), rtol=1e-12)
     query = stx.solve(operator, rhs, method=method)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "solve_adi" in plan.explain()
     matrix = np.kron(left, np.eye(2)) + np.kron(np.eye(3), np.diag(right))
-    np.testing.assert_allclose(plan(query).unwrap(), np.linalg.solve(matrix, rhs), atol=1e-12)
+    np.testing.assert_allclose(
+        plan(query, errors="raise"), np.linalg.solve(matrix, rhs), atol=1e-12
+    )
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize(
     *representative_cases(
         (
@@ -349,7 +331,6 @@ def test_joint_lowrank_plan_smoke(m, n, form, axis, complex_data):
     test_joint_lowrank_plan(m, n, form, axis, complex_data)
 
 
-@pytest.mark.usefixtures("enable_x64")
 @pytest.mark.parametrize(*representative_cases(("axis", [0, 1])))
 def test_direct_sum_queries_smoke(axis):
     test_direct_sum_queries(axis)

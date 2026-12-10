@@ -5,16 +5,17 @@ from operator import add, matmul
 from typing import Any
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..checks import backward_error, resolved, tolerance
 from ..errors import Unsupported
-from ..ir import ask, check, guard, hold, verify
+from ..fields import literal_one
+from ..ir import ask, guard, hold, require, verify_promise
 from ..ir.trace import current
 from ..methods import Method
 from ..operators import (
     Block,
     BlockDiagonal,
     Diagonal,
-    Hadamard,
     Inverse,
     Kronecker,
     Leaf,
@@ -25,49 +26,54 @@ from ..operators import (
     Triangular,
     selected_kronecker_positions,
 )
+from ..operators.capabilities import has_specialized_apply
 from ..operators.helpers import weight_value
+from ..planner.internal_queries import ResidualAction
 from ..properties import positive_definite
-from ..queries import (
-    Apply,
-    Quad,
-    ResidualAction,
-    apply,
-    diagonal,
-    solve,
-    working_precision,
-)
-from . import core, shapes
+from ..queries import Apply, QuadraticForm, apply, diagonal, solve, working_precision
+from . import core
+from . import forms as factored_forms
 from .closure_parts import Array, weighted_dense_parts
 from .core import reduction
 from .forwarding import as_original
 from .lowrank import push_through_choices, thin_parts
 
 
-@reduction(ResidualAction, proof="Matrix.mulVec")
+@reduction(ResidualAction, proof="Structax.Closure.apply_leaf")
 def original_action(a: Operator, vector: Array) -> Array:
     """Apply the original expression by definition, solving its inverse parts separately."""
 
     def image(part, x):
-        if type(part).apply_parts is not Operator.apply_parts:
-            return part.apply_parts(x, image)
+        if isinstance(part, TensorNetwork) and not part._entrywise_operands:
+            if part is a:
+                raise Unsupported("the original tensor coefficient needs a wire contraction")
+            return ask(
+                ResidualAction(operator=part, vector=x), per_column=x.shape[1:] == vector.shape[1:]
+            )
+        if type(part)._apply_parts is not Operator._apply_parts:
+            return part._apply_parts(x, image)
         try:
             return part.matvec(x)
         except Unsupported:
             pass
 
         aligned = x.shape[1:] == vector.shape[1:]
-        value = ask(apply(part, x), columns=aligned)
-        if isinstance(part, Inverse) and current().check:
+        value = ask(apply(part, x), per_column=aligned)
+        if isinstance(part, Inverse) and current().verify_residuals:
             inner = part.operand
             restored = image(inner, value)
             error = backward_error(restored, value, x, inner.norm_bound())
             holds = error <= tolerance(max(inner.shape, key=int), value.dtype)
-            status = check(holds if aligned else kernels.all(holds), per_column=aligned)
+            status = require(holds if aligned else kernels.all(holds), per_column=aligned)
             value = guard(value, status)
         return value
 
     # The complete coefficient must be evaluated independently of its factorization.
-    if isinstance(a, (Inverse, Hadamard)) or type(a).apply_parts is not Operator.apply_parts:
+    if (
+        isinstance(a, Inverse)
+        or isinstance(a, TensorNetwork)
+        or type(a)._apply_parts is not Operator._apply_parts
+    ):
         return image(a, vector)
     return a.matvec(vector)
 
@@ -75,7 +81,7 @@ def original_action(a: Operator, vector: Array) -> Array:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: not a.has_specialized_apply(),
+    where=lambda a: not has_specialized_apply(a),
     proof="Structax.Closure.apply_leaf",
 )
 def apply_leaf(a: Leaf, vector: Array) -> Array:
@@ -86,14 +92,12 @@ def apply_leaf(a: Leaf, vector: Array) -> Array:
 @reduction(Apply, batchable=True, proof="Structax.Closure.add_mulVec")
 def apply_sum(a: Sum, vector: Array) -> Array:
     """(Σ wₜ Aₜ) x = Σ wₜ (Aₜ x)."""
-    dtype = apply(a, vector).result(frozenset())[1]
-    return reduce(
-        add,
-        (
-            weight_value(w, dtype) * as_original(ask(apply(term, vector), columns=True), dtype)
-            for w, term in zip(a.weights, a.terms, strict=True)
-        ),
-    )
+    dtype = apply(a, vector).output_spec(frozenset())[1]
+    images = []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        image = as_original(ask(apply(term, vector), per_column=True), dtype)
+        images.append(image if literal_one(weight) else weight_value(weight, dtype) * image)
+    return reduce(add, images)
 
 
 @reduction(
@@ -108,7 +112,7 @@ def apply_product(a: Product, vector: Array) -> Array:
     """(A B) x = A (B x)."""
     result = vector
     for part in reversed(a.factors):
-        result = ask(apply(part, result), columns=True)
+        result = ask(apply(part, result), per_column=True)
     return result
 
 
@@ -137,7 +141,7 @@ def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
     left, right = a.factors[choice : choice + 2]
     before, after = a.factors[:choice], a.factors[choice + 2 :]
     if after:
-        vector = ask(apply(reduce(matmul, after), vector), columns=True)
+        vector = ask(apply(reduce(matmul, after), vector), per_column=True)
     stored, weight = weighted_dense_parts(right)
     column = kernels.reshape(stored.oriented(stored.matrix), shape=(stored.shape[0],))
     column = weight * column
@@ -145,11 +149,11 @@ def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
     if column.dtype != dtype:
         column = kernels.astype(column, dtype=dtype)
     # This solve is shared by all RHS, so its status is shared, not column-aligned.
-    projected = ask(apply(left, column), columns=False)
+    projected = ask(apply(left, column), per_column=False)
     if vector.ndim == 2:
         projected = kernels.reshape(projected, shape=(left.shape[0], 1))
     result = projected * vector
-    return ask(apply(reduce(matmul, before), result), columns=True) if before else result
+    return ask(apply(reduce(matmul, before), result), per_column=True) if before else result
 
 
 def _selected_kron_choices(a):
@@ -172,54 +176,61 @@ def apply_selected_kronecker(a: Product, vector: Array, *, choice: int) -> Array
     left, grid, right = a.factors[choice : choice + 3]
     before, after = a.factors[:choice], a.factors[choice + 3 :]
     if after:
-        vector = ask(apply(reduce(matmul, after), vector), columns=True)
+        vector = ask(apply(reduce(matmul, after), vector), per_column=True)
     result = grid.apply_selected(left, right, vector, lambda part, x: ask(apply(part, x)))
-    return ask(apply(reduce(matmul, before), result), columns=True) if before else result
+    return ask(apply(reduce(matmul, before), result), per_column=True) if before else result
 
 
 # Factor callbacks flatten structural axes with RHS columns, collapsing their status.
 @reduction(Apply, batchable=False, proof="Structax.Closure.kron_mulVec")
 def apply_kron(a: Kronecker, vector: Array) -> Array:
     """(A₁ ⊗ … ⊗ Aₖ) x: apply each factor along its own axis of x reshaped to a grid."""
-    return a.apply_parts(vector, lambda part, x: ask(apply(part, x)))
+    return a._apply_parts(vector, lambda part, x: ask(apply(part, x)))
 
 
 @reduction(Apply, batchable=True, proof="Structax.Closure.blockDiag_mulVec")
 def apply_block_diagonal(a: BlockDiagonal | Block, vector: Array) -> Array:
     """(A ⊕ B) [x; y] = [A x; B y]. A block matrix applies its rows of blocks likewise."""
-    return a.apply_parts(vector, lambda part, x: ask(apply(part, x), columns=True))
+    return a._apply_parts(vector, lambda part, x: ask(apply(part, x), per_column=True))
 
 
 @reduction(
     Apply,
+    where=lambda a: bool(a._entrywise_operands),
     batchable=True,
-    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
     proof="Structax.Closure.hadamard_mulVec",
 )
-def apply_hadamard(a: Hadamard, forms: Any, vector: Array) -> Array:
+def apply_hadamard(a: TensorNetwork, forms: Any, vector: Array) -> Array:
     """(A ∘ B) x through the stored matrix of the entrywise product, which is formed from
     stored A and B."""
-    (matrix,) = shapes.dense.parts(forms[0])
+    (matrix,) = factored_forms.dense.parts(forms[0])
     return matrix.matvec(vector)
 
 
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: shapes.diagonal_expression(a.left) or shapes.diagonal_expression(a.right),
+    where=lambda a: (
+        bool(a._entrywise_operands)
+        and (
+            factored_forms.diagonal_expression(a._entrywise_operands[0])
+            or factored_forms.diagonal_expression(a._entrywise_operands[1])
+        )
+    ),
     proof="Structax.Closure.apply_hadamard_diagonal",
 )
-def apply_hadamard_diagonal(a: Hadamard, vector: Array) -> Array:
+def apply_hadamard_diagonal(a: TensorNetwork, vector: Array) -> Array:
     """A diagonal Hadamard operand annihilates all off-diagonal entries."""
-    entries = ask(diagonal(a.left)) * ask(diagonal(a.right))
+    entries = ask(diagonal(a._entrywise_operands[0])) * ask(diagonal(a._entrywise_operands[1]))
     return entries * vector if vector.ndim == 1 else entries[:, None] * vector
 
 
-def _hadamard_lowrank_parts(a: Hadamard) -> tuple[Operator, Operator, Operator]:
-    parts = thin_parts(a.right)
-    base = a.left
+def _hadamard_lowrank_parts(a: TensorNetwork) -> tuple[Operator, Operator, Operator]:
+    parts = thin_parts(a._entrywise_operands[1])
+    base = a._entrywise_operands[0]
     if parts is None:
-        parts, base = thin_parts(a.left), a.right
+        parts, base = thin_parts(a._entrywise_operands[0]), a._entrywise_operands[1]
     left, right = parts
     return base, left, right
 
@@ -228,17 +239,23 @@ def _hadamard_lowrank_parts(a: Hadamard) -> tuple[Operator, Operator, Operator]:
     Apply,
     # The rank axis is flattened with RHS columns; child statuses are not aligned.
     batchable=False,
-    where=lambda a: thin_parts(a.left) is not None or thin_parts(a.right) is not None,
+    where=lambda a: (
+        bool(a._entrywise_operands)
+        and (
+            thin_parts(a._entrywise_operands[0]) is not None
+            or thin_parts(a._entrywise_operands[1]) is not None
+        )
+    ),
     forms=lambda a: (
-        shapes.Request(_hadamard_lowrank_parts(a)[1], shapes.dense),
-        shapes.Request(_hadamard_lowrank_parts(a)[2].T, shapes.dense),
+        factored_forms.FormRequest(_hadamard_lowrank_parts(a)[1], factored_forms.dense),
+        factored_forms.FormRequest(_hadamard_lowrank_parts(a)[2].T, factored_forms.dense),
     ),
     proof="Structax.Closure.apply_hadamard_lowrank",
 )
-def apply_hadamard_lowrank(a: Hadamard, forms: Any, vector: Array) -> Array:
+def apply_hadamard_lowrank(a: TensorNetwork, forms: Any, vector: Array) -> Array:
     """A Hadamard low-rank product is a sum of diagonally scaled actions of A."""
     base, _, _ = _hadamard_lowrank_parts(a)
-    left_form, right_form = (shapes.dense.parts(form)[0] for form in forms)
+    left_form, right_form = (factored_forms.dense.parts(form)[0] for form in forms)
     u = left_form.oriented(left_form.matrix)
     v = right_form.oriented(right_form.matrix)
     dtype = working_precision(a, vector)
@@ -246,12 +263,12 @@ def apply_hadamard_lowrank(a: Hadamard, forms: Any, vector: Array) -> Array:
     if rank == 0:
         return kernels.zeros((a.shape[0], *vector.shape[1:]), dtype=dtype)
     if vector.ndim == 1:
-        acted = ask(apply(base, v * vector[:, None]), columns=True)
+        acted = ask(apply(base, v * vector[:, None]), per_column=True)
         return kernels.sum(u * acted, axis=1)
     cols = int(vector.shape[1])
     scaled = kernels.reshape(v[:, :, None] * vector[:, None, :], shape=(v.shape[0], rank * cols))
     acted = kernels.reshape(
-        ask(apply(base, scaled), columns=True),
+        ask(apply(base, scaled), per_column=True),
         shape=(a.shape[0], rank, cols),
     )
     return kernels.sum(u[:, :, None] * acted, axis=1)
@@ -268,14 +285,14 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
     """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`."""
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
-    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     if positive_definite in core.properties_of(d):
         positive = kernels.all(
             kernels.isfinite(values)
             & (kernels.real(values) > 0)
             & kernels.eq(kernels.imag(values), 0)
         )
-        valid = kernels.maximum(valid, verify(positive_definite, d, positive))
+        valid = kernels.maximum(valid, verify_promise(positive_definite, d, positive))
     divisor = values if len(vector.shape) == 1 else values[:, None]
     return guard(vector / divisor, valid)
 
@@ -294,13 +311,13 @@ def solve_triangular(a: Inverse, vector: Array) -> Array:
     value = kernels.solve_triangular(
         t.matrix, vector, lower=t.lower, unit=t.unit, orientation=t.orientation
     )
-    if t.unit:
+    if t.unit or not int(t.shape[0]):
         return value
     diagonal = kernels.abs(kernels.diagonal(t.matrix))
     stored = kernels.tril(t.matrix) if t.lower else kernels.triu(t.matrix)
     row_axis = 0 if t.orientation in ("adjoint", "transpose") else 1
     scale = kernels.max(kernels.abs(stored), axis=row_axis)
-    return guard(value, check(resolved(diagonal, scale)))
+    return guard(value, require(resolved(diagonal, scale)))
 
 
 @reduction(
@@ -315,15 +332,17 @@ def solve_permutation(a: Inverse, vector: Array) -> Array:
 
 
 @reduction(
-    Quad,
+    QuadraticForm,
     batchable=True,
     method=Method,
     offer=lambda q: Apply(operator=q.operator, vector=q.vector, method=q.method, key=q.key),
-    proof="Matrix.dotProduct_mulVec",
+    proof="Structax.Closure.quad_from_apply",
 )
-def quad_from_apply(a: Operator, vector: Array, method: Method | None, key: Array | None) -> Array:
+def quadratic_form_from_apply(
+    a: Operator, vector: Array, method: Method | None, key: Array | None
+) -> Array:
     """bᴴ A b = bᴴ (A b)."""
-    product = ask(apply(a, vector, method=method, key=key), columns=True)
+    product = ask(apply(a, vector, method=method, key=key), per_column=True)
     # Named iterations must keep their delegated action available to joint fusion.
     if method is None:
         hold("product", product)
@@ -341,8 +360,8 @@ def solve_weighted(a: Inverse, vector: Array) -> Array:
     (weight,), (part,) = a.operand.weights, a.operand.terms
     weight = weight_value(weight, working_precision(a, vector))
     return guard(
-        ask(solve(part, vector), columns=True) / weight,
-        check(kernels.isfinite(weight) & kernels.ne(weight, 0)),
+        ask(solve(part, vector), per_column=True) / weight,
+        require(kernels.isfinite(weight) & kernels.ne(weight, 0)),
     )
 
 
@@ -359,7 +378,7 @@ rules = (
     solve_diagonal,
     solve_triangular,
     solve_permutation,
-    quad_from_apply,
+    quadratic_form_from_apply,
     apply_kron,
     apply_block_diagonal,
 )

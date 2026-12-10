@@ -3,17 +3,20 @@
 from collections.abc import Mapping
 from copy import copy
 from dataclasses import dataclass, field, fields
-from functools import cache, cached_property
+from functools import cached_property
 from struct import pack
-from typing import Any
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
+_fields_by_type = {}
 
-@cache
+
 def dataclass_fields(cls):
     """The immutable field descriptors of a dataclass, shared by traversals."""
-    return fields(cls)
+    if cls not in _fields_by_type:
+        _fields_by_type[cls] = fields(cls)
+    return _fields_by_type[cls]
 
 
 def static(**options: Any) -> Any:
@@ -86,14 +89,50 @@ class Structured:
     answers. Every other value is a leaf."""
 
 
+@dataclass(frozen=True, slots=True)
+class PyTreeLayout:
+    """How a backend reconstructed a node's dynamic fields.
+
+    JAX identifies literals by field name and path. Torch uses leaf positions.
+    The tree definition preserves the original slots when a transform puts a
+    container in a leaf. Sharing maps repeated leaves to the same child.
+    """
+
+    literals: frozenset[Any]
+    tree: Any = None
+    sharing: Any = None
+
+
+class RetainedLayout(NamedTuple):
+    """Carry another backend's layout without changing this backend's tree identity."""
+
+    layout: PyTreeLayout | None
+
+    def __eq__(self, other):
+        return isinstance(other, RetainedLayout)
+
+    def __ne__(self, other):
+        return not self == other
+
+    def __hash__(self):
+        return hash(RetainedLayout)
+
+
+def pytree_layout_of(node: Any, backend: Literal["jax", "torch"]) -> PyTreeLayout | None:
+    """The layout this backend last stored on the node, if any."""
+    return getattr(node, "_pytree_layouts", {}).get(backend)
+
+
+def attach_pytree_layout(node: Any, backend: Literal["jax", "torch"], layout: PyTreeLayout) -> None:
+    """Replace the layout mapping so shallow copies keep their own layout history."""
+    layouts = getattr(node, "_pytree_layouts", {})
+    object.__setattr__(node, "_pytree_layouts", {**layouts, backend: layout})
+
+
 def copy_structure(node):
     """Shallow copy for field edits, forgetting the source PyTree's literal and alias paths."""
     result = copy(node)
-    result.__dict__.pop("_jax_literals", None)
-    result.__dict__.pop("_jax_tree", None)
-    result.__dict__.pop("_torch_literals", None)
-    result.__dict__.pop("_torch_tree", None)
-    result.__dict__.pop("_sharing", None)
+    result.__dict__.pop("_pytree_layouts", None)
     return result
 
 
@@ -112,7 +151,7 @@ def map_nodes(tree, update):
     node's fields then mapped in turn. Static fields are left as they are."""
     if isinstance(tree, Structured):
         node = update(tree)
-        # A Stack carries whole storage arrays in a logical single-block node.
+        # A MappedDirectSum carries whole storage arrays in a logical single-block node.
         # Walking that storage must not rerun single-block constructor checks.
         result = copy_structure(node)
         for f in dataclass_fields(type(node)):

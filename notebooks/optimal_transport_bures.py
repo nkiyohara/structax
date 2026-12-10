@@ -60,8 +60,14 @@ jax.config.update("jax_enable_x64", True)
 # with the Gibbs kernel $K = e^{-C/\varepsilon}$. On a tensor grid the squared distance
 # splits over the two coordinates, so $K = K_1 \otimes K_1$ with
 # $(K_1)_{ij} = e^{-(g_i - g_j)^2/\varepsilon}$. `stx.kron` keeps the two $s \times s$
-# factors, and `stx.Limits(form=0)` forbids every plan that would form an $N \times N$
-# matrix: each Sinkhorn step applies $K$ factor by factor.
+# factors, and `stx.Limits(max_dense_entries=0)` forbids every plan that would form an
+# $N \times N$ matrix: each Sinkhorn step applies $K$ factor by factor.
+#
+# `matrix_scaling` returns the scaled plan as a `ScalingSolution`: the log potentials,
+# the marginals it was balanced to (`row_sums`, `col_sums`), and `matvec` and `rmatvec`,
+# which apply $P^\star$ and its transpose without forming it. Called as
+# `matrix_scaling.results(...)`, it also keeps the status and the diagnostics, which
+# this section inspects to confirm that Sinkhorn converged.
 #
 # On a GPU runtime, `s = 128` needs no other change to the solver: the factors then hold
 # 32,768 entries where the dense kernel would hold $2.7 \times 10^8$, so skip the dense
@@ -69,6 +75,7 @@ jax.config.update("jax_enable_x64", True)
 
 # %%
 s = 32
+no_dense = stx.Limits(max_dense_entries=0)
 grid = np.linspace(0.0, 1.0, s)
 points = np.stack(np.meshgrid(grid, grid, indexing="ij"), axis=-1).reshape(-1, 2)
 
@@ -86,25 +93,27 @@ X = jnp.asarray(points)
 
 @jax.jit
 def sinkhorn(a, b, eps):
+    """The scaled plan diag(u) (K₁ ⊗ K₁) diag(v), with its status and diagnostics."""
     factor = stx.dense(jnp.exp(-((grid[:, None] - grid) ** 2) / eps))
-    return stx.scaling.matrix_scaling(
-        a, b, kernel=stx.kron(factor, factor), limits=stx.Limits(form=0), rtol=1e-12
-    )
+    kernel = stx.kron(factor, factor)
+    return stx.scaling.matrix_scaling.results(a, b, kernel=kernel, limits=no_dense, rtol=1e-12)
 
 
 def transport_cost(plan):
     # ⟨P, C⟩ = Σ a|x|² + Σ b|y|² − 2⟨X, P X⟩, with one matrix-free product P X.
     return (
-        plan.rows @ jnp.sum(X**2, 1) + plan.cols @ jnp.sum(X**2, 1) - 2 * jnp.sum(X * plan.apply(X))
+        plan.row_sums @ jnp.sum(X**2, 1)
+        + plan.col_sums @ jnp.sum(X**2, 1)
+        - 2 * jnp.sum(X * plan.matvec(X))
     )
 
 
 eps = 0.01
 result = sinkhorn(jnp.asarray(a), jnp.asarray(b), eps)
 plan = result.value
-print("status:", stx.Status(int(result.status)).name)
+print("status:", result.status_name)
 print(f"entries of K: {s**4:,}; entries stored in its two factors: {2 * s * s:,}")
-print("row sums equal a to 1e-12:", bool(jnp.abs(plan.apply(jnp.ones(s * s)) - a).max() < 1e-12))
+print("row sums equal a to 1e-12:", bool(jnp.abs(plan.matvec(jnp.ones(s * s)) - a).max() < 1e-12))
 print(
     "column sums equal b to 1e-12:", bool(jnp.abs(plan.rmatvec(jnp.ones(s * s)) - b).max() < 1e-12)
 )
@@ -139,7 +148,7 @@ print(
 # %%
 epsilons = np.geomspace(0.1, 0.004, 9)
 sweep = [sinkhorn(jnp.asarray(a), jnp.asarray(b), e) for e in epsilons]
-print("all converged:", all(r.status == stx.Status.OK for r in sweep))
+print("all converged:", all(r.status_name == "OK" for r in sweep))
 iterations = np.array([int(r.value.iterations) for r in sweep])
 costs = np.array([float(transport_cost(r.value)) for r in sweep])
 print("iterations grow as ε falls:", bool(np.all(np.diff(iterations) > 0)))
@@ -171,7 +180,7 @@ def moments(weights):
 (m1, S1), (m2, S2) = moments(a), moments(b)
 source = Gaussian.from_covariance(stx.dense(jnp.asarray(S1), stx.positive_definite), m1)
 target = Gaussian.from_covariance(stx.dense(jnp.asarray(S2), stx.positive_definite), m2)
-bures = float(source.wasserstein2_squared(target).value)
+bures = float(source.wasserstein2_squared(target))
 print(f"Bures–Wasserstein W₂² of the moments: {bures:.4f}")
 print(f"Sinkhorn transport cost at ε = {epsilons[-1]}: {costs[-1]:.4f}")
 print("above the Bures value at every ε:", bool(np.all(costs > bures)))
@@ -283,7 +292,7 @@ def interpolant(t):
 def w2_squared(m, S, n, R):
     first = Gaussian.from_covariance(stx.dense(S, stx.positive_definite), m)
     second = Gaussian.from_covariance(stx.dense(R, stx.positive_definite), n)
-    return first.wasserstein2_squared(second).value
+    return first.wasserstein2_squared(second)
 
 
 times = np.linspace(0.0, 1.0, 11)
@@ -338,7 +347,9 @@ show(figure)
 # $\bigl(\Sigma_1^{1/2}\Sigma_2\Sigma_1^{1/2}\bigr)^{1/2}
 # = \bigl(U_1^{1/2}U_2U_1^{1/2}\bigr)^{1/2} \otimes \bigl(V_1^{1/2}V_2V_1^{1/2}\bigr)^{1/2}$,
 # and Structax finds that factorization itself. With $p = 32$ and $q = 48$ the
-# covariance has $1536^2$ entries, and `stx.Limits(form=0)` confirms that none is formed.
+# covariance has $1536^2$ entries, and `stx.Limits(max_dense_entries=0)` confirms that
+# none is formed. The status is the point of this check, so the distance is asked for
+# with `.results`.
 
 # %%
 p, q = 32, 48
@@ -357,13 +368,12 @@ M1, M2 = rng.standard_normal((p, q)), rng.standard_normal((p, q))
 def matrix_normal_w2(U1, V1, M1, U2, V2, M2):
     def law(U, V, M):
         cov = stx.kron(stx.dense(U, stx.positive_definite), stx.dense(V, stx.positive_definite))
-        return Gaussian.from_covariance(cov, M.reshape(-1), limits=stx.Limits(form=0))
+        return Gaussian.from_covariance(cov, M.reshape(-1), limits=no_dense)
 
-    answer = law(U1, V1, M1).wasserstein2_squared(law(U2, V2, M2))
-    return answer.value, answer.status
+    return law(U1, V1, M1).wasserstein2_squared.results(law(U2, V2, M2))
 
 
-value, status = matrix_normal_w2(*map(jnp.asarray, (U1, V1, M1, U2, V2, M2)))
+answer = matrix_normal_w2(*map(jnp.asarray, (U1, V1, M1, U2, V2, M2)))
 
 
 def cross(S, R):
@@ -377,10 +387,10 @@ reference = (
     + np.trace(U2) * np.trace(V2)
     - 2 * cross(U1, U2) * cross(V1, V2)
 )
-print("status:", stx.Status(int(status)).name)
+print("status:", answer.status_name)
 print(
     "matches the factored formula to 1e-12:",
-    bool(abs(float(value) - reference) < 1e-12 * reference),
+    bool(abs(float(answer.value) - reference) < 1e-12 * reference),
 )
 
 # %% [markdown]
@@ -412,14 +422,13 @@ y = np.concatenate([row, col])
 def exact_posterior(Km, Kn, mean, H, y):
     cov = stx.kron(stx.dense(Km, stx.positive_definite), stx.dense(Kn, stx.positive_definite))
     posterior = Gaussian.from_covariance(cov, mean).condition(stx.dense(H), y, rank=m + n - 1)
-    moment = posterior.mean()
-    columns = stx.compute(stx.apply(posterior.covariance, jnp.eye(m * n))).value
-    return moment.value, moment.status, columns, posterior.rank
+    columns = stx.compute(posterior.covariance @ jnp.eye(m * n))
+    return posterior.mean.results(), columns, posterior.rank
 
 
-mean, status, cov, rank = exact_posterior(*map(jnp.asarray, (Km, Kn, prior_mean, H, y)))
-mean, cov = np.asarray(mean), np.asarray(cov)
-print("status:", stx.Status(int(status)).name)
+moment, cov, rank = exact_posterior(*map(jnp.asarray, (Km, Kn, prior_mean, H, y)))
+mean, cov = np.asarray(moment.value), np.asarray(cov)
+print("status:", moment.status_name)
 print(f"posterior rank: {rank}; (m − 1)(n − 1) = {(m - 1) * (n - 1)}")
 print("marginals of the mean are exact to 1e-14:", bool(np.abs(H @ mean - y).max() < 1e-14))
 print("variance of H x is zero to 1e-14:", bool(np.abs(H @ cov @ H.T).max() < 1e-14))

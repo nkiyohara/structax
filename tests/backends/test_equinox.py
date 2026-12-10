@@ -16,12 +16,12 @@ class Model(eqx.Module):
     operator: stx.Operator
 
     def __call__(self, vector):
-        return stx.compute(self.operator @ vector).value
+        return stx.compute(self.operator @ vector)
 
 
 def model():
     diagonal = stx.diag(jnp.array([1.0, 2.0]))
-    selection = stx.select(jnp.array([1, 0]), 2)
+    selection = stx.selection(jnp.array([1, 0]), 2)
     sparse = stx.sparse(jnp.array([0.3, 0.4]), jnp.array([0, 3]), jnp.array([1, 2]), (4, 4))
     return Model(stx.kron(diagonal, selection) + jnp.array(0.5) * sparse)
 
@@ -78,18 +78,18 @@ def test_mlp_gauss_newton_step_and_plan_reuse():
     x, target = jnp.array([0.2, 0.8]), jnp.array([0.4, 0.1])
 
     def query(model, x, target):
-        params = sxe.space(model)
+        params = sxe.module_coordinates(model)
         error = residual(model, x, target)
         jac = params.jacobian(residual, x, target)
-        gradient = stx.compute(jac.H @ error).value
+        gradient = stx.compute(jac.H @ error)
         precision = jac.H @ jac + stx.identity(params.size)
         return stx.solve(precision, -gradient, method=stx.CG(preconditioner=None))
 
     def step(model, x, target):
-        change = stx.compute(query(model, x, target)).value
-        return eqx.apply_updates(model, sxe.space(model).unravel(change))
+        change = stx.compute(query(model, x, target))
+        return eqx.apply_updates(model, sxe.module_coordinates(model).unravel(change))
 
-    params = sxe.space(module)
+    params = sxe.module_coordinates(module)
     np.testing.assert_array_equal(params.ravel(module), params.vector)
     trainable, frozen = eqx.partition(module, eqx.is_inexact_array)
     _, rebuild = ravel_pytree(trainable)
@@ -118,7 +118,7 @@ def quadratic(model, scale, x):
 def test_filtered_hessian_sampling_and_outer_gradients():
     module = Affine(jnp.array([0.2, 0.5]), jnp.array([0.7, 0.1]))
     mask = Affine(True, False)
-    params = sxe.space(module, mask)
+    params = sxe.module_coordinates(module, mask)
     jax_key = jax.random.key(5)
     x = jnp.array([2.0, 3.0])
     direction = jnp.array([1.0, -2.0])
@@ -127,14 +127,16 @@ def test_filtered_hessian_sampling_and_outer_gradients():
     np.testing.assert_array_equal(params.ravel(module), module.weight)
 
     def product(scale):
-        return stx.compute(params.hessian(quadratic, scale, x) @ direction).value
+        return stx.compute(params.hessian(quadratic, scale, x) @ direction)
 
     np.testing.assert_allclose(eqx.filter_jit(product)(jnp.array(3.0)), 3 * x**2 * direction)
     scale_grad = eqx.filter_grad(lambda scale: jnp.sum(product(scale)))
     np.testing.assert_allclose(scale_grad(jnp.array(3.0)), jnp.sum(x**2 * direction))
 
     precision = stx.assume(params.hessian(quadratic, jnp.array(3.0), x), stx.positive_definite)
-    draw = stx.compute(stx.sample(stx.inv(precision), jax_key), limits=stx.Limits(form=4))
+    draw = stx.results(
+        stx.sample(stx.inv(precision), jax_key), limits=stx.Limits(max_dense_entries=4)
+    )
     assert draw.ok
     updated = eqx.apply_updates(module, params.unravel(draw.value))
     np.testing.assert_allclose(updated.weight, module.weight + draw.value)
@@ -147,10 +149,10 @@ def test_linear_module_action_and_adjoint():
     y = jnp.array([0.1, 0.7])
 
     def apply(m, vector):
-        return stx.compute(sxe.linear(m, x) @ vector).value
+        return stx.compute(sxe.linear(m, x) @ vector)
 
     operator = sxe.linear(module, x)
     np.testing.assert_allclose(eqx.filter_jit(apply)(module, x), module(x), atol=1e-6)
-    np.testing.assert_allclose(stx.compute(operator.H @ y).value, module.weight.T @ y, atol=1e-6)
+    np.testing.assert_allclose(stx.compute(operator.H @ y), module.weight.T @ y, atol=1e-6)
     gradient = eqx.filter_grad(lambda m: jnp.vdot(y, apply(m, x)))(module)
     np.testing.assert_allclose(gradient.weight, jnp.outer(y, x), atol=1e-6)

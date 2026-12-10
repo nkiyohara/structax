@@ -2,6 +2,7 @@ from functools import cache
 from types import SimpleNamespace
 
 import numpy as np
+from support.matrices import random_spd
 
 import structax as stx
 
@@ -10,16 +11,17 @@ rng = np.random.default_rng(0)
 m, n = 6, 5
 
 
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return x @ x.T + size * np.eye(size)
-
-
 def general(rows, cols=None):
     return rng.standard_normal((rows, cols or rows))
 
 
-a, b, c, d, e = spd(m), spd(n), spd(m), spd(n), general(m)
+a, b, c, d, e = (
+    random_spd(m, seed=rng),
+    random_spd(n, seed=rng),
+    random_spd(m, seed=rng),
+    random_spd(n, seed=rng),
+    general(m),
+)
 
 u = general(m * n, 2)
 

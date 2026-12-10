@@ -36,16 +36,18 @@ are then queries on $J$. Asked for together, they share one block Cholesky facto
 and the forward and backward sweeps of that factor are the filter and the smoother.
 You write the model's precision once and never derive the recursions.
 
-Each Structax computation below is wrapped in `jax.jit`, so its plan is chosen and
-compiled once and later calls with new data reuse the compiled program.
+Each computation below is a function decorated with `@stx.compute`, written in the
+notation of the equations: $J^{-1} b$, $\operatorname{diag}(J^{-1})$, $\log\det J$.
+It returns plain arrays. Wrapped in `jax.jit`, its plan is chosen and compiled once,
+and later calls with new data reuse the compiled program.
 
 **Hardware:** CPU. A GPU is optional, for larger problem sizes.
 
-**You'll use:** `stx.block_tridiagonal` ([Structures](../reference/structures.md));
-the queries `stx.solve`, `stx.diagonal(stx.inv(...))`, `stx.logdet` and `stx.sample`
-([Queries](../reference/queries.md)); shared factors in `stx.explain`
-([Planning and limits](../guide/planning-and-limits.md)); and `jax.grad` through a log
-likelihood ([Derivatives](../guide/derivatives.md)).
+**You'll use:** `stx.structures.block_tridiagonal`
+([Structures](../reference/structures.md)); `stx.inv`, `stx.diagonal`, `stx.logdet`
+and `stx.sample` ([Queries](../reference/queries.md)); `@stx.compute` with its
+`.explain` and `.diagram` ([Planning and limits](../guide/planning-and-limits.md));
+and `jax.grad` through a log likelihood ([Derivatives](../guide/derivatives.md)).
 
 ```python
 import jax
@@ -96,46 +98,40 @@ b = (y @ Ri @ H).reshape(-1)
 key = jax.random.key(1)
 
 
-def smoother_queries(diag, lower, b, key):
-    J = stx.block_tridiagonal(diag, lower, stx.positive_definite, upper=None)
-    return J, (
-        stx.solve(J, b),
-        stx.diagonal(stx.inv(J)),
-        stx.logdet(J),
-        stx.sample(stx.inv(J), key),
-    )
+@stx.compute
+def smoother(diag, lower, b, key):
+    J = stx.structures.block_tridiagonal(diag, lower, None, stx.positive_definite)
+    J_inv = stx.inv(J)
+    return J_inv @ b, stx.diagonal(J_inv), stx.logdet(J), stx.sample(J_inv, key)
 
 
-smoother = jax.jit(lambda *args: stx.compute(smoother_queries(*args)[1]))
-mean, variance, logdet, draw = (result.unwrap() for result in smoother(diag, lower, b, key))
-
-J, queries = smoother_queries(diag, lower, b, key)
-print(stx.explain(queries, names={J: "J"}, brief=True))
+mean, variance, logdet, draw = jax.jit(smoother)(diag, lower, b, key)
+print(smoother.plan(diag, lower, b, key).explain(brief=True))
 print("shapes:", mean.shape, variance.shape, draw.shape)
 ```
 
 ```text
-solve(J, y)
-  through_a_form  (J)
-    block_tridiagonal_cholesky  (J)  [shared by solve(J, y), diagonal(inv(J)), logdet(J), sample(inv(J))]
-    apply_product  (J)
-      solve_block_bidiagonal  (the root of J)
-      solve_block_bidiagonal  (the root of J, adjoint)
-diagonal(inv(J))
-  diagonal_inv_block_tridiagonal  (inv(J))
-    block_tridiagonal_cholesky  (J)  [shared]
-logdet(J)
-  through_a_form  (J)
-    block_tridiagonal_cholesky  (J)  [shared]
-    logdet_congruent  (J)
-      logabsdet_from_slogdet  (the root of J)
-        slogdet_block_bidiagonal  (the root of J)
-          slogdet_leaf  (within the root of J)
-sample(inv(J))
-  sample_from_root  (inv(J))
-    root_inverse  (inv(J))
-      block_tridiagonal_cholesky  (J)  [shared]
-    solve_block_bidiagonal  (the root of J, adjoint)
+solve(K, y)
+  through_a_form  (K)
+    block_tridiagonal_cholesky  (K)  [shared by solve(K, y), diagonal(inv(K)), logdet(K), sample(inv(K))]
+    apply_product  (K)
+      solve_block_bidiagonal  (the square-root factor of K)
+      solve_block_bidiagonal  (the square-root factor of K, adjoint)
+diagonal(inv(K))
+  diagonal_inv_block_tridiagonal  (inv(K))
+    block_tridiagonal_cholesky  (K)  [shared]
+logdet(K)
+  through_a_form  (K)
+    block_tridiagonal_cholesky  (K)  [shared]
+    logdet_congruent  (K)
+      logabsdet_from_slogdet  (the square-root factor of K)
+        slogdet_block_bidiagonal  (the square-root factor of K)
+          slogdet_leaf  (intermediate of the square-root factor of K)
+sample(inv(K))
+  sample_from_sqrt_factor  (inv(K))
+    sqrt_factor_inverse  (inv(K))
+      block_tridiagonal_cholesky  (K)  [shared]
+    solve_block_bidiagonal  (the square-root factor of K, adjoint)
 shapes: (8000,) (8000,) (8000,)
 ```
 
@@ -143,7 +139,34 @@ shapes: (8000,) (8000,) (8000,)
 bidiagonal, serves all four queries in $O(n d^3)$. The smoothed mean is a forward and
 a backward block substitution, the same sweeps a Kalman filter and an RTS smoother
 make. The variances come from the block-tridiagonal inverse recursion, and a posterior
-draw is one backward substitution $L^{-\top}\xi$.
+draw is one backward substitution $L^{-\top}\xi$. (The explanation calls the operator
+$K$, its generic name for the matrix of a query.)
+
+`.diagram` shows the same plan one level down, as the program that runs: a Mermaid
+flowchart of about a hundred array operations, each with its flop count in symbolic
+sizes. Paste `str(diagram)` into a Mermaid viewer to see all of it. The work sits in
+five scans over the $p$ diagonal blocks, each block $m \times m$ (the diagram's own
+symbols; here $p = 2000$ and $m = 4$): one factors $J$, two make the forward and
+backward substitutions, one runs the inverse recursion and one turns noise into a
+draw. Every count is linear in $p$, which is the Kalman smoother's cost.
+
+```python
+diagram = smoother.diagram(diag, lower, b, key)
+print(repr(diagram))
+for line in diagram.source.splitlines():
+    if "scan<br/>" in line:
+        name, flops = line.split('"')[1].split("<br/>")[:2]
+        print(f"  {name.strip('_'):26s} {flops}")
+```
+
+```text
+Diagram(format='mermaid', nodes=104)
+  semiseparable_factor_scan  7/3·m³·p + m²·p FLOPs
+  semiseparable_scan         2·m²·p + m·p FLOPs
+  semiseparable_scan         2·m²·p + m·p FLOPs
+  semiseparable_scan         4·m³·p + m²·p FLOPs
+  semiseparable_scan         2·m²·p + m·p FLOPs
+```
 
 The smoothed trajectory should track the truth within its own credible band, for the
 measured coordinates and the hidden ones alike, and it should beat the raw
@@ -227,8 +250,8 @@ as the truth itself, given the data.
 
 The prior part of $J$ is $L^\top \Lambda L$, where $\Lambda$ is block diagonal with
 $P_0^{-1}$ and $Q^{-1}$, and $L$ maps the states to their innovations
-$x_t - A x_{t-1}$. $L$ is block lower bidiagonal, with $I$ on the diagonal and $-A$
-below it, and `stx.block_bidiagonal` builds it directly; solving with $L$ runs the
+$x_t - A x_{t-1}$. $L$ is block lower bidiagonal, with $I$ on the diagonal and $-A$ below it,
+and `stx.structures.block_bidiagonal` builds it directly; solving with $L$ runs the
 model forward. Its blocks may also be structured operators, such as `diag + low_rank`
 (see this
 [example](../guide/operators-and-queries.md#a-block-bidiagonal-operator-with-structured-blocks)).
@@ -252,17 +275,20 @@ for _ in range(n - 1):
 y = np.array(states) @ H.T + np.sqrt(r) * rng.normal(size=(n, m))
 
 
+@stx.compute
+def precision_terms(diag, lower, b):
+    J = stx.structures.block_tridiagonal(diag, lower, None, stx.positive_definite)
+    return stx.inv(J) @ b, stx.logdet(J)
+
+
 def log_likelihood(q):
     diag = jnp.tile((jnp.eye(d) + A.T @ A) / q + H.T @ H / r, (n, 1, 1))
     diag = diag.at[0].add(jnp.eye(d) - jnp.eye(d) / q).at[-1].add(-A.T @ A / q)
     diag = (diag + diag.transpose(0, 2, 1)) / 2
-    J = stx.block_tridiagonal(
-        diag, jnp.tile(-A / q, (n - 1, 1, 1)), stx.positive_definite, upper=None
-    )
     b = (y @ H).reshape(-1) / r
-    x, logdet = stx.compute((stx.solve(J, b), stx.logdet(J)))
-    quadratic = jnp.sum(y**2) / r - b @ x.value
-    logdets = (n - 1) * d * jnp.log(q) + n * m * jnp.log(r) + logdet.value
+    x, logdet = precision_terms(diag, jnp.tile(-A / q, (n - 1, 1, 1)), b)
+    quadratic = jnp.sum(y**2) / r - b @ x
+    logdets = (n - 1) * d * jnp.log(q) + n * m * jnp.log(r) + logdet
     return -(quadratic + logdets + n * m * jnp.log(2 * jnp.pi)) / 2
 
 

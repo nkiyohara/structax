@@ -7,7 +7,7 @@ from ..errors import SearchBudgetExceeded, Unsupported
 from ..ir import Region, Value
 from ..ir.trace import dependencies
 from ..queries import Apply, Query
-from .goals import Answer, Candidate, Form, make_query, uses_approx
+from .goals import Answer, Candidate, Form, make_query, uses_auto_method
 
 
 def _regions(body):
@@ -142,7 +142,7 @@ class _ColumnProof:
                         "plan",
                         "matching independent columns",
                         (f"search budget {self.budget} exhausted before proving compatibility",),
-                        ("increase Limits.budget",),
+                        ("increase Limits.search_budget",),
                     )
             yield option
 
@@ -263,7 +263,7 @@ def delegated_calls(graph, rules):
             return sites[key]
         query = make_query(goal, args)
         candidates = graph.candidates[goal]
-        if uses_approx(goal) or any(
+        if uses_auto_method(goal) or any(
             r.where is None or r.where(query) for r in recompute.get(goal.query, ())
         ):
             candidates = ()
@@ -303,9 +303,12 @@ def bind_projections(graph, roots, projections):
         if not options and not children:
             bound[site] = goal, ()
             return bound[site]
-        if len(graph.candidates) >= graph.limits.budget:
+        if len(graph.candidates) >= graph.limits.search_budget:
             raise SearchBudgetExceeded(
-                "plan", "fusion", ("fusion goal budget exhausted",), ("increase Limits.budget",)
+                "plan",
+                "fusion",
+                ("fusion goal budget exhausted",),
+                ("increase Limits.search_budget",),
             )
 
         variant = replace(goal, variant=len(bound))

@@ -8,21 +8,22 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import jax_parallel, use_backend
 
-ss = importlib.import_module("structax.structures.semiseparable")
+ss = importlib.import_module("structax.structures._semiseparable")
 
 scans_backend = importlib.import_module("structax.backends.scans")
 
-LIMITS = stx.Limits(form=0)
+LIMITS = stx.Limits(max_dense_entries=0)
 
 
 @pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
+def jax_cpu_device():
+    with jax.default_device(jax.devices("cpu")[0]):
         yield
 
 
@@ -79,18 +80,20 @@ def _operator(kind, entries, chunk_size, array=jnp.asarray):
         return tuple(array(x) if x is not None else None for x in values)
 
     if kind == "causal":
-        operator = stx.causal_ssm(*convert(a, v, u, d), **kwargs)
+        operator = stx.state_space.causal_state_space(*convert(a, v, u, d), **kwargs)
         side += np.diag(np.sum(u * v, axis=1))
     elif kind in ("lower", "upper"):
-        operator = stx.semiseparable_triangular(*convert(d, u, v, a), lower=lower, **kwargs)
+        operator = stx.state_space.semiseparable_triangular(
+            *convert(d, u, v, a), lower=lower, **kwargs
+        )
     elif kind == "mirrored":
         d = d.real.astype(d.dtype)
-        operator = stx.semiseparable(*convert(d, u, v, a), **kwargs)
+        operator = stx.state_space.semiseparable(*convert(d, u, v, a), **kwargs)
         side += side.conj().T
     else:
         _, p, q, t, _ = _entries(len(d), u.shape[1] + 1, d.dtype, a is not None, seed=18)
         upper_u, upper_v, upper_transitions = convert(p, q, t)
-        operator = stx.semiseparable(
+        operator = stx.state_space.semiseparable(
             *convert(d, u, v, a),
             upper_u=upper_u,
             upper_v=upper_v,
@@ -99,12 +102,6 @@ def _operator(kind, entries, chunk_size, array=jnp.asarray):
         )
         side += _strict(p, q, t, lower=False)
     return operator, np.diag(d) + side
-
-
-def _close(actual, expected):
-    expected = np.asarray(expected)
-    tolerance = 32 * np.finfo(expected.real.dtype).eps
-    np.testing.assert_allclose(actual, expected, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.slow
@@ -121,6 +118,7 @@ def _close(actual, expected):
     ],
 )
 def test_actions_match_sequential_and_dense(kind, dtype, diagonal, chunk_size, monkeypatch, scans):
+    tolerance = 32 * np.finfo(dtype).eps
     entries = _entries(11, 4, dtype, diagonal)
     op, matrix = _operator(kind, entries, chunk_size)
     rhs = jnp.asarray(entries[-1])
@@ -141,8 +139,8 @@ def test_actions_match_sequential_and_dense(kind, dtype, diagonal, chunk_size, m
         for x in (entries[-1][:, 0], entries[-1])
     )
     for actual, serial, dense in zip(parallel, sequential, expected, strict=True):
-        _close(actual, dense)
-        _close(actual, serial)
+        assert_close(actual, dense, rtol=tolerance, atol=tolerance)
+        assert_close(actual, serial, rtol=tolerance, atol=tolerance)
     assert set(scans) == {11 if chunk_size is None else 4}
 
 
@@ -162,6 +160,7 @@ def test_actions_match_sequential_and_dense(kind, dtype, diagonal, chunk_size, m
     ],
 )
 def test_edge_sizes(n, rank, chunk_size, diagonal, monkeypatch, scans):
+    tolerance = 32 * np.finfo(np.float64).eps
     entries = _entries(n, rank, np.float64, diagonal)
     op, matrix = _operator("causal", entries, chunk_size)
     rhs = jnp.asarray(entries[-1])
@@ -169,14 +168,15 @@ def test_edge_sizes(n, rank, chunk_size, diagonal, monkeypatch, scans):
     sequential = op.matvec(rhs)
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     parallel = op.matvec(rhs)
-    _close(parallel, matrix @ entries[-1])
-    _close(parallel, sequential)
+    assert_close(parallel, matrix @ entries[-1], rtol=tolerance, atol=tolerance)
+    assert_close(parallel, sequential, rtol=tolerance, atol=tolerance)
     assert bool(scans) == (n > 1 and rank > 0)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("chunk_size", [None, 2])
 def test_device_gating(chunk_size, monkeypatch, scans):
+    tolerance = 32 * np.finfo(np.float64).eps
     threshold = jax_parallel._MIN_PARALLEL_SIZE
     multiplier = chunk_size or 1
     for on_accelerator in (False, True):
@@ -186,7 +186,7 @@ def test_device_gating(chunk_size, monkeypatch, scans):
             entries = _entries(count * multiplier, 1, np.float64)
             op, matrix = _operator("causal", entries, chunk_size)
             rhs = entries[-1][:, 0]
-            _close(op.matvec(jnp.asarray(rhs)), matrix @ rhs)
+            assert_close(op.matvec(jnp.asarray(rhs)), matrix @ rhs, rtol=tolerance, atol=tolerance)
             assert set(scans) == ({threshold} if on_accelerator and count == threshold else set())
 
 
@@ -195,7 +195,7 @@ def test_reassociated_products_outside_working_range(step, state, monkeypatch, s
     a = jnp.array([[1.0], [1.0], [step], [step], [0.0], [0.5], [0.5]])
     u = jnp.ones((8, 1))
     v = jnp.zeros_like(u).at[1, 0].set(state)
-    op = stx.semiseparable_triangular(jnp.zeros(8), u, v, a)
+    op = stx.state_space.semiseparable_triangular(jnp.zeros(8), u, v, a)
     rhs = jnp.ones(8)
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = op.matvec(rhs)
@@ -210,6 +210,7 @@ def test_reassociated_products_outside_working_range(step, state, monkeypatch, s
 @pytest.mark.parametrize("parallel", [False, True])
 @pytest.mark.parametrize("dtype,chunk_size", [(np.float64, None), (np.complex128, 3)])
 def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
+    tolerance = 32 * np.finfo(dtype).eps
     n = 9
     d, c, b, a, x = _entries(n, 2, dtype)
     args = tuple(map(jnp.asarray, (a, b, c, d, x)))
@@ -223,8 +224,8 @@ def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
         return g @ x
 
     def structured(a, b, c, d, x):
-        op = stx.causal_ssm(a, b, c, d, chunk_size=chunk_size)
-        return stx.compute(stx.apply(op, x), limits=LIMITS).value
+        op = stx.state_space.causal_state_space(a, b, c, d, chunk_size=chunk_size)
+        return stx.compute(stx.apply(op, x), limits=LIMITS)
 
     if parallel:
         monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
@@ -234,8 +235,8 @@ def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
     for actual, expected in zip(
         jax.jvp(structured, args, direction), jax.jvp(dense, args, direction), strict=True
     ):
-        _close(actual, expected)
-    _close(jax.jit(structured)(*args), dense(*args))
+        assert_close(actual, expected, rtol=tolerance, atol=tolerance)
+    assert_close(jax.jit(structured)(*args), dense(*args), rtol=tolerance, atol=tolerance)
 
     def gradient(function):
         def loss(*args):
@@ -244,32 +245,35 @@ def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
         return jax.grad(loss, argnums=tuple(range(len(args))))(*args)
 
     for actual, expected in zip(gradient(structured), gradient(dense), strict=True):
-        _close(actual, expected)
+        assert_close(actual, expected, rtol=tolerance, atol=tolerance)
     batch = tuple(jnp.stack((value, value + delta)) for value, delta in zip(args, direction))
-    _close(jax.vmap(structured)(*batch), jax.vmap(dense)(*batch))
+    assert_close(
+        jax.vmap(structured)(*batch), jax.vmap(dense)(*batch), rtol=tolerance, atol=tolerance
+    )
     assert bool(scans) == parallel
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("chunk_size", [None, 3])
 def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans):
+    tolerance = 32 * np.finfo(np.float64).eps
     entries = _entries(17, 3, np.complex128)
     op, matrix = _operator("causal", entries, chunk_size)
     y = entries[-1][:, 0]
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
 
-    solved = stx.compute(stx.solve(op, jnp.asarray(y)), limits=LIMITS)
+    solved = stx.results(stx.solve(op, jnp.asarray(y)), limits=LIMITS)
     assert solved.ok and scans
-    _close(solved.value, np.linalg.solve(matrix, y))
+    assert_close(solved.value, np.linalg.solve(matrix, y), rtol=tolerance, atol=tolerance)
 
     scans.clear()
     reg = 0.25
     normal = stx.assume(op.H @ op + reg * stx.identity(len(y)), stx.positive_definite)
-    rhs = stx.compute(stx.apply(op.H, jnp.asarray(y)), limits=LIMITS)
+    rhs = stx.results(stx.apply(op.H, jnp.asarray(y)), limits=LIMITS)
     assert rhs.ok
     scans.clear()
     method = stx.CG(rtol=1e-13, max_iterations=50, preconditioner=None)
-    solved = stx.compute(stx.solve(normal, rhs.value, method=method), limits=LIMITS)
+    solved = stx.results(stx.solve(normal, rhs.value, method=method), limits=LIMITS)
     assert solved.ok and scans
     gram = matrix.conj().T @ matrix + reg * np.eye(len(y))
     reference = np.linalg.solve(gram, matrix.conj().T @ y)
@@ -277,22 +281,25 @@ def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans
 
 
 def test_proof_is_attached_to_diagonal_apply():
+    tolerance = 32 * np.finfo(np.float64).eps
     rule = ss.apply_semiseparable_diagonal
-    assert rule in stx.rules.default_rules
+    assert rule in stx.default_rules
     assert rule.proof == "Structax.Semiseparable.affine_scan_assoc"
     entries = _entries(5, 2, np.float64)
     operator, matrix = _operator("causal", entries, None)
     rhs = entries[-1][:, 0]
-    rules = stx.rules.default_rules.without("apply_leaf")
+    rules = stx.default_rules.without("apply_leaf")
     query = stx.apply(operator, rhs)
     plan = stx.plan(query, limits=LIMITS, rules=rules)
     assert rule in plan.rules_used
-    _close(plan(query).value, matrix @ rhs)
+    assert_close(plan(query), matrix @ rhs, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
 @pytest.mark.parametrize("chunk_size,diagonal", [(None, True), (3, False)])
 def test_other_cpu_backends(backend, chunk_size, diagonal, monkeypatch):
+    tolerance = 32 * np.finfo(np.float64).eps
+
     def unavailable(*_):
         pytest.fail("non-JAX backend consulted the JAX device gate")
 
@@ -305,9 +312,9 @@ def test_other_cpu_backends(backend, chunk_size, diagonal, monkeypatch):
         entries = _entries(65, 2, np.complex128, diagonal)
         op, matrix = _operator("asymmetric", entries, chunk_size, array)
         rhs = entries[-1]
-        result = stx.compute(stx.apply(op.H, array(rhs)), limits=LIMITS)
+        result = stx.results(stx.apply(op.H, array(rhs)), limits=LIMITS)
         assert result.ok
-        _close(result.value, matrix.conj().T @ rhs)
+        assert_close(result.value, matrix.conj().T @ rhs, rtol=tolerance, atol=tolerance)
 
 
 def test_numpy_scan_without_jax():
@@ -334,8 +341,8 @@ with use_backend("numpy"):
     x = np.ones(65)
     expected = 2 - 0.5 ** np.arange(65)
     for block in (None, 3):
-        op = stx.causal_ssm(a, b, c, chunk_size=block)
-        result = stx.compute(stx.apply(op, x))
+        op = stx.state_space.causal_state_space(a, b, c, chunk_size=block)
+        result = stx.results(stx.apply(op, x))
         assert result.ok and isinstance(result.value, np.ndarray)
         np.testing.assert_allclose(result.value, expected, rtol=0, atol=2e-15)
 assert "jax" not in sys.modules

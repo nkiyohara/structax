@@ -5,14 +5,14 @@ from math import pi, sqrt
 from typing import ClassVar
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import working_dtype
 from ..fields import array_leaves
-from ..ir import check, guard, hold, verify
+from ..ir import guard, hold, require, verify_promise
 from ..operators import Array, Dense, Operator, Orthonormal, dense
-from ..properties import isometry, unitary
+from ..properties import isometric, unitary
 from ..queries import Query, real_dtype, working_precision
-from ..rules import shapes
+from ..result import Status
+from ..rules import forms as factored_forms
 from ..rules.core import Pullback, derivative, properties_of, reduction, tangent
 from .spectral import matrix_array
 
@@ -25,7 +25,7 @@ _BJORCK_GOLUB = (
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _Frames(Operator):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
     bounded = False
 
     wide: Operator
@@ -44,7 +44,7 @@ class _Frames(Operator):
 class PrincipalAngles(Query):
     """Ascending angles in radians between the column spaces of two frames."""
 
-    def result(self, properties):
+    def output_spec(self, properties):
         return self.operator.shape[1:], real_dtype(self.operator)
 
 
@@ -88,8 +88,8 @@ def _frame_check(frame, entries):
     )
     valid = kernels.where(finite, valid, True)
     if isinstance(frame, Orthonormal) and frame.orientation in ("plain", "conjugate"):
-        return check(finite), verify(isometry, frame, valid)
-    return check(finite), check(valid, Status.VIOLATED)
+        return require(finite), verify_promise(isometric, frame, valid)
+    return require(finite), require(valid, Status.VIOLATED)
 
 
 def _arcsin(x):
@@ -106,14 +106,16 @@ def _frame_forms(a):
     if int(a.wide.shape[1]) > int(a.wide.shape[0]):
         return ()
     return tuple(
-        shapes.Request(frame, shapes.dense) for frame in (a.wide, a.narrow) if not _stored(frame)
+        factored_forms.FormRequest(frame, factored_forms.dense)
+        for frame in (a.wide, a.narrow)
+        if not _stored(frame)
     )
 
 
 def _full_frame(a):
     for frame, other in ((a.wide, a.narrow), (a.narrow, a.wide)):
         if frame.shape[0] == frame.shape[1] and unitary in properties_of(frame):
-            if _stored(other) or isometry in properties_of(other):
+            if _stored(other) or isometric in properties_of(other):
                 return True
     return False
 
@@ -126,7 +128,7 @@ def _needs_verification(frame):
     PrincipalAngles,
     where=_full_frame,
     forms=lambda a: tuple(
-        shapes.Request(frame, shapes.dense)
+        factored_forms.FormRequest(frame, factored_forms.dense)
         for frame in (a.wide, a.narrow)
         if _needs_verification(frame) and not _stored(frame)
     ),
@@ -153,7 +155,7 @@ def frame_principal_angles(a: _Frames, forms):
     """Match descending overlap singular values with ascending residual singular values."""
     if int(a.wide.shape[1]) > int(a.wide.shape[0]):
         values = kernels.zeros(a.shape[1:], dtype=real_dtype(a))
-        return guard(values, check(kernels.constant(value=False, dtype=bool), Status.VIOLATED))
+        return guard(values, require(kernels.constant(value=False, dtype=bool), Status.VIOLATED))
     formed = iter(forms)
     u, v = (
         _frame_matrix(frame if _stored(frame) else next(formed)) for frame in (a.wide, a.narrow)
@@ -208,7 +210,7 @@ def _angle_variation(value, held, varied):
     rounding = checks.tolerance(max(u.shape, key=int), value.dtype)
     interior = (held["sine"] > rounding) & (held["cosine"] > rounding)
     separated = kernels.all(value[1:] - value[:-1] > rounding)
-    valid = check(kernels.all(interior) & separated)
+    valid = require(kernels.all(interior) & separated)
     slopes = kernels.where(small, ds, -dc) / kernels.sqrt((1 - argument) * (1 + argument))
     return guard(slopes, valid)
 

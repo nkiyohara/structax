@@ -1,9 +1,10 @@
-"""The Phase 0 slice on PyTorch tensors: the same plans, on the second backend."""
+"""End-to-end compositions on PyTorch tensors match dense references."""
 
 from unittest.mock import patch
 
 import numpy as np
 import pytest
+from support.matrices import random_spd
 
 import structax as stx
 
@@ -23,12 +24,12 @@ rng = np.random.default_rng(2)
 m, n = 5, 4
 
 
-def spd(size):
-    x = rng.standard_normal((size, size))
-    return torch.tensor(x @ x.T + size * np.eye(size))
-
-
-a, b, c, d = spd(m), spd(n), spd(m), spd(n)
+a, b, c, d = (
+    torch.tensor(random_spd(m, seed=rng)),
+    torch.tensor(random_spd(n, seed=rng)),
+    torch.tensor(random_spd(m, seed=rng)),
+    torch.tensor(random_spd(n, seed=rng)),
+)
 
 e = torch.tensor(rng.standard_normal((m, m)))
 
@@ -55,7 +56,7 @@ def cases():
 def test_solve_and_determinant_on_tensors(name):
     operator, reference = cases()[name]
     y = torch.tensor(rng.standard_normal(reference.shape[0]))
-    x, determinant = stx.compute((stx.solve(operator, y), stx.slogdet(operator)))
+    x, determinant = stx.results((stx.solve(operator, y), stx.slogdet(operator)))
     assert isinstance(x.value, torch.Tensor)
     assert bool(x.ok) and torch.allclose(x.value, torch.linalg.solve(reference, y))
     assert torch.allclose(determinant.value[1], torch.linalg.slogdet(reference)[1])
@@ -73,10 +74,10 @@ def test_solve_and_inverse_sample_run_one_cholesky_on_torch(dtype):
     plan = stx.plan(queries)
 
     with patch.object(torch.linalg, "cholesky_ex", wraps=torch.linalg.cholesky_ex) as cholesky:
-        solve, sample = plan(queries)
+        solve, sample = plan.results(queries)
     cholesky.assert_called_once()
     torch.testing.assert_close(cholesky.call_args.args[0], precision)
-    assert sum(step.op == "cholesky" for step in plan.program.body) == 1
+    assert sum(step.op == "cholesky" for step in plan._program.body) == 1
 
     assert solve.ok and sample.ok
     torch.testing.assert_close(
@@ -98,8 +99,8 @@ def test_gradient_through_autograd_matches_dense():
         operator = operator + scale * stx.kron(
             stx.dense(c, stx.positive_semidefinite), stx.dense(d, stx.positive_semidefinite)
         )
-        fit, logdet = stx.compute((stx.quad(stx.inv(operator), y), stx.logdet(operator)))
-        return fit.value + logdet.value
+        fit, logdet = stx.compute((stx.quadratic_form(stx.inv(operator), y), stx.logdet(operator)))
+        return fit + logdet
 
     def dense_loss(scale):
         k = torch.kron(a, b) + scale * torch.kron(c, d)
@@ -115,14 +116,14 @@ def test_gradient_through_autograd_matches_dense():
 def test_selection_adjoint_accumulates_complex_columns_and_backpropagates():
     positions = [3, 0, 3, 1]
     indices = torch.tensor(positions, dtype=torch.uint16)
-    selector = stx.select(indices, 5)
+    selector = stx.selection(indices, 5)
     matrix = torch.eye(5, dtype=torch.complex128)[positions]
     real = torch.arange(8, dtype=torch.float64).reshape(4, 2)
     values = torch.complex(real, real.flip((0,))).requires_grad_()
     real = torch.arange(10, dtype=torch.float64).reshape(5, 2)
     cotangent = torch.complex(real.flip((0,)), real)
 
-    result = stx.compute(selector.H @ values)
+    result = stx.results(selector.H @ values)
     assert result.ok
     torch.testing.assert_close(result.value, matrix.mH @ values)
     torch.testing.assert_close(selector.T.matvec(values), result.value)
@@ -135,14 +136,14 @@ def test_torch_damped_selection_gram_solves_and_takes_its_logdet():
     weights = torch.tensor([2.0, 1.25, 4.0, 0.5, 1.5, 3.0], dtype=torch.float64)
     size = 7
     rhs = torch.arange(1, 2 * size + 1, dtype=weights.dtype).reshape(size, 2)
-    selection = stx.select(indices, size)
+    selection = stx.selection(indices, size)
     operator = selection.H @ stx.diag(weights, stx.positive_definite) @ selection
     operator = operator + 0.5 * stx.identity(size)
     queries = stx.solve(operator, rhs), stx.logdet(operator)
-    plan = stx.plan(queries, limits=stx.Limits(form=0))
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
     assert "contract_selection" in plan.explain()
 
-    solve, logdet = plan(queries)
+    solve, logdet = plan.results(queries)
     assert solve.ok.all() and logdet.ok
     identity = torch.eye(size, dtype=weights.dtype)
     pick = identity[indices.long()]
@@ -157,10 +158,10 @@ def test_torch_damped_selection_gram_solves_and_takes_its_logdet():
 
 @pytest.mark.parametrize("dtype,invalid", [(torch.int16, -1), (torch.uint64, 2**64 - 1)])
 def test_torch_selection_substitutes_zero_and_reports_invalid_indices(dtype, invalid):
-    selection = stx.select(torch.tensor([1, invalid], dtype=dtype), 3)
+    selection = stx.selection(torch.tensor([1, invalid], dtype=dtype), 3)
     vector = torch.tensor([2.0, 3.0, 5.0])
     updates = torch.tensor([7, 11])
-    picked, scattered = stx.compute((selection @ vector, selection.H @ updates))
+    picked, scattered = stx.results((selection @ vector, selection.H @ updates))
     assert picked.status == scattered.status == stx.Status.VIOLATED
     assert torch.isnan(picked.value).all()
     torch.testing.assert_close(scattered.value, torch.zeros(3, dtype=updates.dtype))
@@ -174,7 +175,7 @@ def test_conjugate_gradients_on_tensors():
         stx.positive_definite,
     )
     y = torch.tensor(rng.standard_normal(m * n))
-    x = stx.compute(stx.solve(operator, y, method=stx.CG(rtol=1e-12, preconditioner=None)))
+    x = stx.results(stx.solve(operator, y, method=stx.CG(rtol=1e-12, preconditioner=None)))
     assert bool(x.ok) and torch.allclose(x.value, torch.linalg.solve(torch.kron(a, b), y))
 
 

@@ -27,7 +27,7 @@ def test_cold_compiled_sum_derivative(method, mode):
         dw = jnp.array([.03, -.02])
         key = jax.random.key(48)
         method_name, mode = METHOD, MODE
-        method = stx.SLQ(3, steps=4) if method_name == "SLQ" else getattr(stx, method_name)(6)
+        method = stx.SLQ(3, num_steps=4) if method_name == "SLQ" else getattr(stx, method_name)(6)
         def operator(t):
             U = stx.dense(u)
             a = stx.diag(diagonal + t * delta) + U @ stx.diag(weights + t * dw) @ U.H
@@ -35,7 +35,7 @@ def test_cold_compiled_sum_derivative(method, mode):
         def f(t):
             quantity = stx.logdet if method_name == "SLQ" else stx.trace
             query = quantity(operator(t), method=method, key=key)
-            return stx.compute(query, limits=stx.Limits(form=0)).value
+            return stx.compute(query, limits=stx.Limits(max_dense_entries=0))
         point = jnp.array(.17)
         # No eager derivative or cost call precedes compilation.
         forward = lambda t: jax.jvp(f, (t,), (jnp.ones_like(t),))[1]

@@ -1,6 +1,7 @@
 """Declaring a kernel."""
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from functools import partial, wraps
 from inspect import signature
 from math import prod
@@ -10,12 +11,16 @@ from typing import Any, Literal, NamedTuple
 import numpy as np
 
 from ..backends import backend_of, canonical_dtype, working_dtype
+from ..backends.registration import register_composite
 from ..errors import Unsupported
 from .cost import Poly, Work
 
 _declarations = {}
-_is_value = None
-_emit = None
+active_builder = ContextVar("structax_builder")
+
+
+class SymbolicValue:
+    """An operand whose kernel calls belong to a symbolic builder."""
 
 
 class RegionArgument(NamedTuple):
@@ -42,13 +47,6 @@ def _eager_region(function, ok, *args):
     if isinstance(values, tuple) and len(values) == 1:
         values = values[0]
     return values, ok
-
-
-def symbolic(is_value, emit):
-    """Tell kernels how to recognize a symbolic value and how to record an instruction.
-    Called once by structax.ir."""
-    global _is_value, _emit
-    _is_value, _emit = is_value, emit
 
 
 def inexact(*operands):
@@ -227,10 +225,11 @@ def kernel(
                 elif arg is None:
                     label = parameters[i] if i < len(parameters) else str(i + 1)
                     raise TypeError(f"{op} argument {label!r} cannot be None")
-            traced = _is_value is not None and any(_is_value(x) for x in inputs)
-            if _emit is not None and (traced or not inputs):
-                outputs = _emit(op, *inputs, **static)
-                if outputs is not None:
+            traced = any(isinstance(x, SymbolicValue) for x in inputs)
+            if traced or not inputs:
+                builder = active_builder.get(None)
+                if builder is not None:
+                    outputs = builder.emit(op, *inputs, **static)
                     return outputs[0] if len(outputs) == 1 else outputs
                 if traced:
                     raise Unsupported(f"Symbolic {op} needs an active Builder")
@@ -257,6 +256,33 @@ def kernel(
         call.per_column_status = per_column_status
         _declarations[op] = call
         return call
+
+    return declare
+
+
+def composite_kernel(**options):
+    """Declare a costed instruction whose body computes it on concrete arrays.
+
+    Eager calls and the IR interpreter use the same implementation. A
+    keyword-only `backend` parameter receives the executing backend, including
+    when a saved program runs outside its original selection context. Symbolic
+    calls record the declared work and outputs as one instruction.
+    """
+
+    def declare(function):
+        operation = kernel(**options)(function)
+        implementation = signature(function)
+        needs_backend = "backend" in implementation.parameters
+        if needs_backend:
+            operation.__signature__ = implementation.replace(
+                parameters=[p for p in implementation.parameters.values() if p.name != "backend"]
+            )
+
+        def bind(backend):
+            return partial(function, backend=backend) if needs_backend else function
+
+        register_composite(options.get("name") or function.__name__, bind)
+        return operation
 
     return declare
 

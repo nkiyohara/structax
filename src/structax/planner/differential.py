@@ -11,37 +11,94 @@ on them; `plan_asked` does that. `pullback` and `forward` both use this module, 
 neither depends on the other.
 """
 
-from dataclasses import fields, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from functools import cached_property
 from inspect import signature
 from types import MappingProxyType
 
 from .. import kernels
-from ..errors import Unsupported
-from ..fields import array_leaves, copy_structure, map_nodes
+from ..algebra import TensorNetwork, TensorNode
+from ..errors import SearchBudgetExceeded, Unsupported
+from ..fields import Structured, array_leaves, dataclass_fields, map_container, map_nodes
+from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Factored,
+    Guarded,
     Inverse,
     NullSpace,
     Operator,
     Pseudoinverse,
+    inv,
     inverse_operand,
     operators_in,
 )
-from ..queries import Eigvals, LeastSquares, LogAbsDet, LogDet, SLogDet, SVDvals
-from ..rules import shapes
+from ..queries import (
+    Eigenvalues,
+    LeastSquares,
+    SingularValues,
+    dense_entries,
+    entry_dtype,
+)
+from ..rules import forms
+from ..rules.derivatives import has_nested_action, operator_variation
 from .assemble import Fragments, components
 from .extract import select
-from .goals import make_query, operand
-from .search import search
-from .structure import join, split
+from .goals import Form, Operand, make_query, operand
+from .internal_queries import RightHandSideEntries
+from .search import search, split_guards
+from .structure import bind_inputs, separate_inputs
 
 
 def differentiable(value):
     """Whether this input or result component has a floating or complex tangent space;
     an integer or bool one is held fixed and gets no tangent or cotangent."""
     return getattr(value.dtype, "kind", None) in ("f", "c")
+
+
+def _rebuild(node, updates):
+    """Rebind a structural node without running constructor simplifications."""
+    if all(getattr(node, name) is value for name, value in updates.items()):
+        return node
+    result = object.__new__(type(node))
+    for field in dataclass_fields(type(node)):
+        object.__setattr__(result, field.name, updates.get(field.name, getattr(node, field.name)))
+    return result
+
+
+def without_promises(expression):
+    """Keep the expression and its occurrence order while clearing its primal promises."""
+    if isinstance(expression, (Factored, Guarded)):
+        return without_promises(expression.operator)
+    if isinstance(expression, Structured):
+        updates = {
+            field.name: without_promises(getattr(expression, field.name))
+            for field in dataclass_fields(type(expression))
+            if not field.metadata.get("static")
+        }
+        if isinstance(expression, (Operator, TensorNode)) and expression.properties:
+            updates["properties"] = frozenset()
+        return _rebuild(expression, updates)
+    if isinstance(expression, (tuple, list, Mapping)):
+        return map_container(expression, lambda _, value: without_promises(value))
+    return expression
+
+
+def rhs_entries(vector):
+    """Read a structured right-hand side in the coordinates of an array argument."""
+    if isinstance(vector, Operator):
+        return ask(RightHandSideEntries(operator=vector))
+    return vector
+
+
+def rhs_entry_variation(fixed, varied):
+    """Read the linearized matrix entries of an operator-valued RHS."""
+    if has_nested_action(varied):
+        basis = kernels.eye(n=varied.shape[1], dtype=entry_dtype(varied))
+        return operator_variation(fixed, varied, basis)
+    return ask(dense_entries(varied))
 
 
 def finish_derivatives(builder, values, primals):
@@ -60,6 +117,7 @@ class Held:
     def __init__(self, assembled):
         self.graph = assembled.graph
         self.choice = assembled.choice
+        self.egraph = self.graph.operator_egraph
         count = len(self.graph.roots)
         self.forms = {
             form: (structure, tuple(i - count for i in positions))
@@ -79,12 +137,14 @@ class Held:
             kind, query, producer=candidate.rule if candidate else None
         )
 
-    def invoke(self, rule, query, fixed, arguments, held, root, path=()):
+    def invoke(self, rule, query, fixed, arguments, held, root, path=(), *, rules_used=None):
         """Run the selected differential with the residuals of this call on these inputs."""
+        if rules_used is not None:
+            rules_used[root, path] = rule
         parameters = signature(rule.body).parameters
         extra = {}
         if "original" in parameters:
-            # Structure-specific differentials need the defining storage even
+            # InputLayout-specific differentials need the defining storage even
             # when another root has retained a whole-operator factorization.
             extra["original"] = query
         if "rules" in parameters:
@@ -111,10 +171,65 @@ class Held:
                 fixed_child = (
                     view if selected.via else self.query(view, held, uses_whole=uses_whole)
                 )
-                return self.invoke(selected, child, fixed_child, args, held, root, child_path)
+                return self.invoke(
+                    selected,
+                    child,
+                    fixed_child,
+                    args,
+                    held,
+                    root,
+                    child_path,
+                    rules_used=rules_used,
+                )
 
             extra["delegate"] = delegate
         return rule.body(fixed, *arguments, **extra)
+
+    @cached_property
+    def _exact_forms(self):
+        return {form.operators: saved for form, saved in self.forms.items()}
+
+    @cached_property
+    def _class_forms(self):
+        """Index the primal's final retained form for each class and requested shape."""
+        entries = tuple(
+            (self.egraph.add(form.operators.read()), form.shape, saved)
+            for form, saved in self.forms.items()
+            if isinstance(form.operators.structure.tree, Operator)
+        )
+        classes = {}
+        for root, shape, saved in entries:
+            root = self.egraph.find(root)
+            classes.setdefault(shape, {})[root] = saved
+            classes.setdefault(None, {})[root] = saved
+        return classes
+
+    def _saved(self, operator, shape):
+        subject = operand(operator, self.graph.structure.backend)
+        if shape is None:
+            return self._exact_forms.get(subject)
+        saved = self.forms.get(Form(subject, shape))
+        return saved if saved is not None else self._class_saved(operator, shape)
+
+    def _class_saved(self, operator, shape=None):
+        if self.egraph is None or not self.forms:
+            return None
+        classes = self._class_forms.get(shape)
+        if not classes:
+            return None
+        root = self.egraph.add(operator)
+        saved = classes.get(root)
+        if saved is not None:
+            return saved
+        # Interning the requested view can merge previously indexed classes.
+        return next(
+            (
+                value
+                for source, value in reversed(classes.items())
+                if self.egraph.find(source) == root
+            ),
+            None,
+        )
 
     def _fixed(self, operator, held, shape=None, *, preserve=False):
         """Bind primal leaves and the selected factors without varying those factors.
@@ -126,55 +241,38 @@ class Held:
         if isinstance(operator, tuple):
             return tuple(self._fixed(v, held) for v in operator)
         if not isinstance(operator, Operator):
-            return operator
-        if isinstance(operator, Applied) and shape is None:
+            return self._fixed_parts(operator, held)
+        if isinstance(operator, AppliedFunction) and shape is None:
             base = operator.operand
-            fixed = self._fixed(base, held, shapes.eigen, preserve=True)
-            source = fixed.form if isinstance(fixed, Factored) else fixed
-            if shapes.eigen.parts(source) is None:
-                fixed = self._fixed(base, held, shapes.schur, preserve=True)
+            fixed = self._fixed(base, held, forms.eigen, preserve=True)
+            source = fixed.factorization if isinstance(fixed, Factored) else fixed
+            if forms.eigen.parts(source) is None:
+                fixed = self._fixed(base, held, forms.schur, preserve=True)
             return replace(operator, operand=fixed)
         if isinstance(operator, (Pseudoinverse, NullSpace)) and shape is None:
             return replace(
                 operator,
-                operand=self._fixed(operator.operand, held, shapes.isometric, preserve=True),
+                operand=self._fixed(operator.operand, held, forms.isometric, preserve=True),
             )
-        subject = operand(operator, self.graph.structure.backend)
+        if shape is None and has_nested_action(operator):
+            return self._fixed_parts(operator, held)
         # Prefer the final form over matrices formed only to build it.
-        saved = next(
-            (
-                v
-                for f, v in reversed(self.forms.items())
-                if f.operators == subject and (shape is None or f.shape == shape)
-            ),
-            None,
-        )
+        saved = self._saved(operator, shape)
         orientation = None
-        if saved is None and shape in (shapes.eigen, shapes.schur, shapes.isometric):
+        if saved is None and shape in (forms.eigen, forms.schur, forms.isometric):
             # A cyclic contraction may have retained the factors of Aᴴ instead
             # of A. These describe the same fixed coefficient after orientation.
             for orient in (lambda a: a.H, lambda a: a.T, lambda a: a.T.H):
-                view = operand(orient(operator), self.graph.structure.backend)
-                saved = next(
-                    (
-                        v
-                        for f, v in reversed(self.forms.items())
-                        if f.operators == view and f.shape == shape
-                    ),
-                    None,
-                )
+                saved = self._saved(orient(operator), shape)
                 if saved is not None:
                     orientation = orient
                     break
         if saved is not None:
             structure, positions = saved
-            form = join(structure, tuple(held[i] for i in positions))
+            form = bind_inputs(structure, tuple(held[i] for i in positions))
             if orientation is not None:
                 form = orientation(form)
-            if (shape is None or preserve) and any(
-                isinstance(part, (Inverse, Applied, Pseudoinverse, NullSpace))
-                for part in operators_in(operator)
-            ):
+            if preserve and has_nested_action(operator):
                 # Keep the defining expression for its variation, and its held form
                 # for solves. Replacing the whole expression loses inner coefficients.
                 return Factored(
@@ -188,16 +286,15 @@ class Held:
 
     def _fixed_parts(self, operator, held):
         if isinstance(operator, tuple):
-            return tuple(self._fixed_parts(part, held) for part in operator)
+            return tuple(self._fixed(part, held) for part in operator)
+        if not isinstance(operator, Structured):
+            return operator
         updates = {
             f.name: self._fixed(getattr(operator, f.name), held)
-            for f in fields(operator)
+            for f in dataclass_fields(type(operator))
             if not f.metadata.get("static")
         }
-        result = copy_structure(operator)
-        for name, value in updates.items():
-            object.__setattr__(result, name, value)
-        return result
+        return _rebuild(operator, updates)
 
     def query(self, query, held, *, uses_whole=True):
         a = query.operator
@@ -207,82 +304,100 @@ class Held:
             return (
                 replace(query, operator=Inverse(coefficient)) if coefficient is not None else query
             )
-        if isinstance(query, Eigvals):
-            a = self._fixed(a, held, shapes.eigen)
+        if isinstance(query, Eigenvalues):
+            a = self._fixed(a, held, forms.eigen)
         elif coefficient is not None:
-            a = Inverse(self._fixed(coefficient, held))
-        elif isinstance(query, (LeastSquares, SVDvals)):
-            a = self._fixed(a, held, shapes.isometric, preserve=isinstance(query, LeastSquares))
-        elif uses_whole or isinstance(a, Applied):
+            # The differential uses the whole inverse identity with the held coefficient.
+            if not isinstance(coefficient, TensorNetwork) or has_nested_action(coefficient):
+                coefficient = self._fixed(coefficient, held)
+            a = Inverse(coefficient)
+        elif isinstance(query, (LeastSquares, SingularValues)):
+            a = self._fixed(a, held, forms.isometric, preserve=isinstance(query, LeastSquares))
+        elif isinstance(a, TensorNetwork):
+            a = self._fixed_parts(a, held)
+        elif uses_whole or isinstance(a, AppliedFunction):
             a = self._fixed(a, held)
         else:
             a = self._fixed_parts(a, held)
-        return replace(query, operator=self._keep_auxiliary(query, a, held))
+        return replace(query, operator=a)
 
-    def _keep_auxiliary(self, query, a, held):
-        """Make forms introduced by primal rewrites available to derivative solves."""
-        subjects = {
-            operand(part, self.graph.structure.backend) for part in operators_in(query.operator)
-        }
-        inputs = operand(query.operator, self.graph.structure.backend).values
-        auxiliary = {
-            form: saved
-            for form, saved in self.forms.items()
-            if form.operators not in subjects
-            and all(value in inputs for value in form.operators.values)
-        }
-        determinant = isinstance(query, (LogDet, LogAbsDet, SLogDet))
-        if auxiliary and (
-            determinant or any(isinstance(part, Inverse) for part in operators_in(query.operator))
-        ):
-            # Rewrites can factor auxiliary expressions, such as Woodbury's small
-            # core. Carry those forms into the derivative's search as well.
-            saved = tuple(
-                (
-                    source,
-                    join(structure, tuple(held[i] for i in positions)),
-                )
-                for form, (structure, positions) in auxiliary.items()
-                for original in (join(form.operators.structure, form.operators.values),)
-                for source in (original, self._fixed_parts(original, held))
-            )
+    def bindings(self, held):
+        """Bind the selected representations on the primal input slots of derivative search."""
+        inputs = set(self.graph.inputs)
+        factors = tuple(
+            (form.operators.read(), bind_inputs(structure, tuple(held[i] for i in positions)))
+            for form, (structure, positions) in self.forms.items()
+            if isinstance(form.operators.structure.tree, Operator)
+            and isinstance(structure.tree, Operator)
+            and inputs.issuperset(form.operators.values)
+        )
+        backend = self.graph.structure.backend
+        inverses = {}
+        for source, (view, coefficients) in self._inverse_representations.items():
 
-            def retain(operator):
-                if isinstance(operator, tuple):
-                    return tuple(retain(part) for part in operator)
-                if not isinstance(operator, Operator):
-                    return operator
-                fixed = replace(
-                    operator,
-                    **{
-                        f.name: retain(getattr(operator, f.name))
-                        for f in fields(operator)
-                        if not f.metadata.get("static")
-                    },
-                )
-                if isinstance(fixed, Inverse):
-                    coefficient = fixed.operand
-                    return Inverse(
-                        Factored(
-                            coefficient,
-                            coefficient,
-                            kernels.constant(value=0, dtype="int32"),
-                            saved_forms=saved,
-                            properties=coefficient.properties,
-                        )
-                    )
-                return fixed
+            def substitute(part):
+                if isinstance(part, Inverse):
+                    saved = coefficients.get(operand(part.operand, backend))
+                    if saved is not None:
+                        structure, positions = saved
+                        return inv(bind_inputs(structure, tuple(held[i] for i in positions)))
+                return part
 
-            a = retain(a)
-            if determinant and not isinstance(a, Inverse):
-                a = Factored(
-                    a,
-                    a,
-                    kernels.constant(value=0, dtype="int32"),
-                    saved_forms=saved,
-                    properties=a.properties,
-                )
-        return a
+            inverses[source] = map_nodes(view, substitute)
+        return _Bindings((*factors, *self._representation_bindings), inverses)
+
+    @cached_property
+    def _inverse_representations(self):
+        """Recover selected inverse rewrites that can use a retained inner factor."""
+        if self.egraph is None or not self.forms:
+            return {}
+        inputs = set(self.graph.inputs)
+        backend = self.graph.structure.backend
+        representations = {}
+        for candidate in self.choice.values():
+            for step in candidate.rewrites:
+                source, view = step.source, step.result
+                if (
+                    step.backwards
+                    or not isinstance(source, Inverse)
+                    or not isinstance(view, Operator)
+                    or not inputs.issuperset(array_leaves((source, view)))
+                ):
+                    continue
+                left, right = self.egraph.add(source), self.egraph.add(view)
+                if self.egraph.find(left) != self.egraph.find(right):
+                    continue
+                coefficients = {
+                    operand(part.operand, backend): saved
+                    for part in operators_in(view)
+                    if isinstance(part, Inverse)
+                    and (saved := self._class_saved(part.operand)) is not None
+                    and isinstance(saved[0].tree, Operator)
+                }
+                if coefficients:
+                    representations[operand(source, backend)] = view, coefficients
+        return representations
+
+    @cached_property
+    def _representation_bindings(self):
+        """Transport the selected structural equality witnesses to derivative search."""
+        inputs = set(self.graph.inputs)
+        backend = self.graph.structure.backend
+        representations = {}
+        for candidate in self.choice.values():
+            for step in candidate.rewrites:
+                if step.rule.kind != "equivalence":
+                    continue
+                source, view = step.source, step.result
+                if (
+                    isinstance(source, Operator)
+                    and isinstance(view, Operator)
+                    and inputs.issuperset(array_leaves((source, view)))
+                ):
+                    key = operand(source, backend), operand(view, backend)
+                    if key[0] != key[1]:
+                        representations[key] = source, view
+        return tuple(representations.values())
 
     def recompute(self, builder, goal, args):
         forward = self.choice[goal]
@@ -298,51 +413,100 @@ class Held:
         return answer.value, outputs
 
 
+@dataclass(frozen=True)
+class _Bindings:
+    forms: tuple[tuple[Operator, Operator], ...]
+    inverses: dict[Operand, Operator]
+
+
+def primal_query(goal, args):
+    """The differentiable map. Its enclosing primal result supplies the status mask."""
+    return split_guards(make_query(goal, args))[0]
+
+
 def varied_query(goal, args):
     """The query of `goal` on `args` as a derivative rule differentiates it: its
     operator with every promise cleared, so that no operation inside `d`, an adjoint
     included, applies a promise; and a distributed inverse made one inverse again.
     Simplifications the promises made before planning stay, as part of the expression
     the plan was given."""
-    query = make_query(goal, args)
-    a = query.operator
+    query = primal_query(goal, args)
+    a = without_promises(query.operator)
     coefficient = inverse_operand(a)
     if coefficient is not None:
-        a = Inverse(coefficient)
+        a = Inverse(without_promises(coefficient))
 
-    def clear(node):
-        # The operator varies through its original data; its cached factors are held.
-        while isinstance(node, Factored):
-            node = node.original
-        if isinstance(node, Operator) and node.properties:
-            node = copy_structure(node)
-            object.__setattr__(node, "properties", frozenset())
-        return node
-
-    return replace(query, operator=map_nodes(a, clear))
+    updates = {"operator": a}
+    if isinstance(getattr(query, "vector", None), Operator):
+        updates["vector"] = without_promises(query.vector)
+    return replace(query, **updates)
 
 
-def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=None):
+def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=None, held=()):
     """Plan the queries asked while `trace` was recorded, with the slots of `varied`
     marked, and return the resolver that replays a value of `trace`, such as one of
     `outputs`, into `target`. `bound` gives values already known in `target`; `holes`
-    restricts which asked queries are planned here."""
+    restricts which asked queries are planned here. `held` supplies retained
+    representations on the same storage slots as the derivative queries."""
     holes = trace.holes if holes is None else holes
     bound = {} if bound is None else bound
-    graph, choice, calls = parent, {}, ()
+    graph, choice, calls, saved = parent, {}, (), {}
     if holes:
-        structure, leaves = split(tuple(q for q, *_ in holes), backend=parent.structure.backend)
+        queries = tuple(q for q, *_ in holes)
         moving, _ = variation(trace.body, varied)
-        slots = tuple(i for i, v in enumerate(leaves) if v in moving)
-        graph = search(
-            structure,
-            parent.rules,
-            parent.limits,
-            check=False,
-            varied=slots,
-            default_dtype=parent.default_dtype,
-        )
-        choice = select(graph)
+        backend = parent.structure.backend
+
+        def plan(queries):
+            visible = set(array_leaves(queries))
+            # Keep primal classes whose storage is present in the derivative queries.
+            forms = (
+                tuple(pair for pair in held.forms if visible.issuperset(array_leaves(pair[0])))
+                if held
+                else ()
+            )
+            structure, leaves = separate_inputs(
+                (queries, forms) if forms else queries, backend=backend
+            )
+            slots = tuple(i for i, v in enumerate(leaves) if v in moving)
+            graph = search(
+                structure,
+                parent.rules,
+                parent.limits,
+                verify_residuals=False,
+                varied=slots,
+                default_dtype=parent.default_dtype,
+                held_forms=bool(forms),
+            )
+            return graph, leaves, select(graph)
+
+        choice = None
+        if held and held.inverses:
+            changed = False
+
+            def substitute(part):
+                nonlocal changed
+                if isinstance(part, Inverse):
+                    view = held.inverses.get(operand(part, backend))
+                    if view is not None:
+                        changed = True
+                        return view
+                return part
+
+            fixed = tuple(
+                replace(q, operator=map_nodes(q.operator, substitute)) if q.method is None else q
+                for q in queries
+            )
+            if changed:
+                # Start from the primal's certified inverse when it already has the
+                # necessary factors. The original expression remains a planning fallback.
+                try:
+                    graph, leaves, choice = plan(fixed)
+                except (SearchBudgetExceeded, Unsupported):
+                    pass
+                if choice is not None:
+                    holes = tuple((q, *hole[1:]) for q, hole in zip(fixed, holes, strict=True))
+        if choice is None:
+            graph, leaves, choice = plan(queries)
         if choice is None:
             reasons = {
                 r.reason for rs in graph.refusals.values() for r in rs if "varied" in r.reason
@@ -351,10 +515,18 @@ def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=N
                 ", ".join(sorted(reasons)) or "no feasible plan for the derivative rule's queries"
             )
         mapping = dict(zip(graph.inputs, leaves, strict=True))
+        saved = {value: mapping[value] for value in graph.saved_inputs if value in mapping}
         calls = tuple(
             (goal, tuple(mapping[v] for v in args), out, columns, times)
             for (goal, args), (_, out, columns, times) in zip(graph.roots, holes, strict=True)
         )
+        # Replanning a hole inside a loop can introduce a held factor after
+        # that region's captures were recorded. Bind enclosing values directly
+        # so the nested resolver can use them when replaying the new call.
+        for _, arguments, *_ in calls:
+            for value in arguments:
+                if target.visible(value):
+                    bound.setdefault(value, value)
     arguments = (
         x
         for q, result, _, _ in holes
@@ -369,4 +541,4 @@ def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=N
         if not target.visible(v):
             raise RuntimeError(f"derivative capture {v!r} is outside the target builder's scope")
         bound[v] = v
-    return Fragments(target, graph, choice).resolver(trace.body, bound, calls)
+    return Fragments(target, graph, choice).resolver(trace.body, bound, calls, saved=saved)

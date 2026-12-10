@@ -4,7 +4,7 @@ from math import prod
 
 from .. import kernels as k
 from ..errors import Unsupported
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..kernels.banded_spectral import (
     block_cyclic_selected,
     block_cyclic_slogdet,
@@ -15,8 +15,8 @@ from ..kernels.banded_spectral import (
 )
 from ..operators import Array, Banded, Dense, Diagonal, Identity, Inverse, Sum, diag, orthonormal
 from ..properties import hermitian, positive_definite
-from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, working_precision
-from . import shapes
+from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, working_precision
+from . import forms
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from .derivatives import eigvals_pullback, logdet_pullback
 from .differentials import eigenvalue_separation
@@ -30,7 +30,7 @@ _SPECTRAL = "Golub and Van Loan, Matrix Computations, 4th ed., §8.3"
 
 
 def finite_values(values):
-    return guard(values, check(k.all(k.isfinite(values))))
+    return guard(values, require(k.all(k.isfinite(values))))
 
 
 def scalar_bands(a, dtype):
@@ -72,7 +72,7 @@ def solve_banded_cyclic(a: Inverse, vector: Array) -> Array:
         lower, diagonal, upper, rhs, positive=positive_definite in properties_of(base)
     )
     return guard(
-        k.reshape(value, shape=(n * width, *vector.shape[1:]))[: base.shape[0]], check(valid)
+        k.reshape(value, shape=(n * width, *vector.shape[1:]))[: base.shape[0]], require(valid)
     )
 
 
@@ -84,7 +84,7 @@ def slogdet_banded_cyclic(a: Banded) -> tuple[Array, Array]:
     phase, value, valid = block_cyclic_slogdet(
         *reblocked(a, working_precision(a)), positive=positive_definite in properties_of(a)
     )
-    status = check(valid)
+    status = require(valid)
     return guard(phase, status), guard(value, status)
 
 
@@ -98,7 +98,7 @@ def slogdet_banded_cyclic(a: Banded) -> tuple[Array, Array]:
 def logdet_banded_cyclic(a: Banded) -> Array:
     """Sum positive eliminated pivot logarithms."""
     _, value, valid = block_cyclic_slogdet(*reblocked(a, working_precision(a)), positive=True)
-    return guard(value, check(valid))
+    return guard(value, require(valid))
 
 
 def banded_logdet_query(query):
@@ -126,7 +126,7 @@ def banded_logdet_variation(a):
             k.sum(inverse * k.moveaxis(direction, source=-1, destination=-2))
             for inverse, direction in ((diagonal, dd), (lower, du), (upper, dl))
         )
-        return guard(k.real(value), check(valid))
+        return guard(k.real(value), require(valid))
 
     return variation
 
@@ -169,11 +169,11 @@ def hermitian_bands(a):
     for i in range(1, width + 1):
         upper = k.pad(bands[i], after=i) if i in bands else zero
         valid = valid & k.all(k.eq(rows[i], k.conj(upper)))
-    return guard(k.concatenate(tuple(x[None] for x in rows)), check(valid))
+    return guard(k.concatenate(tuple(x[None] for x in rows)), require(valid))
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     where=narrow,
     proof="Structax.BandedSpectral.banded_eigenvalues",
@@ -188,10 +188,10 @@ def eigvals_hermitian_banded(a: Banded, k: int | None, which: str) -> Array:
 
 
 @factorization(
-    shapes.eigen,
+    forms.eigen,
     when=hermitian,
     where=narrow,
-    forms_matrix=True,
+    materializes_dense=True,
     proof="Structax.BandedSpectral.banded_eigenbasis",
     reference=_SPECTRAL,
 )
@@ -200,7 +200,7 @@ def diagonalize_hermitian_banded(a: Banded):
     if not int(a.shape[0]):
         raise Unsupported("empty band spectrum")
     values, basis = hermitian_banded_eigh(hermitian_bands(a), vectors=True)
-    valid = check(k.all(k.isfinite(values)) & k.all(k.isfinite(basis)))
+    valid = require(k.all(k.isfinite(values)) & k.all(k.isfinite(basis)))
     q = orthonormal(guard(basis, valid))
     return q @ diag(guard(values, valid)) @ q.H
 
@@ -211,7 +211,7 @@ def secular_parts(a):
         return None
     for i in range(2):
         diagonal, update = a.terms[i], a.terms[1 - i]
-        factor = shapes.gram_factor(update)
+        factor = forms.gram_factor(update)
         if isinstance(diagonal, (Diagonal, Identity)) and isinstance(factor, Dense):
             if 0 < factor.shape[1] < a.shape[0]:
                 return diagonal, factor, a.weights[i], a.weights[1 - i]
@@ -228,7 +228,7 @@ def secular_arrays(a):
     ) * weight
     vectors = k.astype(factor.oriented(factor.matrix), dtype=dtype)
     coefficient = k.ones((), dtype=dtype, like=vectors) * rho
-    status = check(
+    status = require(
         k.all(k.eq(k.imag(values), 0))
         & k.eq(k.imag(coefficient), 0)
         & k.all(k.isfinite(values))
@@ -239,7 +239,7 @@ def secular_arrays(a):
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     where=lambda a: secular_parts(a) is not None,
     proof="Structax.BandedSpectral.secular_eigenvalues",
@@ -254,17 +254,17 @@ def eigvals_secular(a: Sum, k: int | None, which: str) -> Array:
 
 
 @factorization(
-    shapes.eigen,
+    forms.eigen,
     when=hermitian,
     where=lambda a: secular_parts(a) is not None,
-    forms_matrix=True,
+    materializes_dense=True,
     proof="Structax.BandedSpectral.secular_eigenbasis",
     reference=_SPECTRAL,
 )
 def diagonalize_secular(a: Sum):
     """Retain the secular eigenbasis for equation-based spectral derivatives."""
     values, basis = secular_eigh(*secular_arrays(a), vectors=True)
-    valid = check(k.all(k.isfinite(values)) & k.all(k.isfinite(basis)))
+    valid = require(k.all(k.isfinite(values)) & k.all(k.isfinite(basis)))
     q = orthonormal(guard(basis, valid))
     return q @ diag(guard(values, valid)) @ q.H
 
@@ -285,7 +285,7 @@ def spectral_projection(operator, basis):
 
 
 @derivative(
-    Eigvals,
+    Eigenvalues,
     specializes=eigvals_pullback,
     producers=(eigvals_hermitian_banded, eigvals_secular),
     proof="Structax.BandedSpectral.spectral_variation",
@@ -304,7 +304,7 @@ def compact_eigvals_pullback(query, value, cotangent):
 
 
 @tangent(
-    Eigvals,
+    Eigenvalues,
     specializes=eigvals_tangent,
     producers=(eigvals_hermitian_banded, eigvals_secular),
     proof="Structax.BandedSpectral.spectral_variation",

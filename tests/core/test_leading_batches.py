@@ -1,44 +1,47 @@
 """Independent leading axes preserve scalar planning, checks and column semantics."""
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.batches import FAMILIES, close, problem, to_numpy
+from support.arrays import assert_close, to_host_array
+from support.batches import FAMILIES, batch_problem
 
 import structax as stx
-from structax.api.plan import _compile
 
 
-@pytest.fixture(params=("numpy", "jax", "torch"))
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-        torch.set_num_threads(1)
+@pytest.fixture
+def single_threaded_backend(backend):
+    if backend.name != "torch":
+        yield backend
+        return
+    import torch
 
-        def convert(a):
-            return torch.as_tensor(np.asarray(a).copy())
-    else:
-        convert = np.asarray if name == "numpy" else jnp.asarray
-    with jax.enable_x64(), stx.use_backend(name):
-        yield name, convert
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        yield backend
+    finally:
+        torch.set_num_threads(previous)
 
 
 @pytest.mark.parametrize("family", FAMILIES)
 @pytest.mark.parametrize("columns", (None, 2))
-def test_joint_queries(backend, family, columns):
-    name, convert = backend
-    inputs, operator, queries, matrix = problem(family, columns=columns)
+def test_joint_queries(single_threaded_backend, family, columns):
+    name, convert = single_threaded_backend.name, single_threaded_backend.array
+    inputs, operator, queries, matrix = batch_problem(family, columns=columns)
     arrays = tuple(map(convert, inputs))
     batch = stx.batch(queries, *arrays, ndims=2)
     plan = stx.plan(batch)
-    result = plan(batch)
+    result = plan.results(batch)
     rhs = inputs[-1]
     solution = np.linalg.solve(matrix, rhs[..., None] if columns is None else rhs)
-    close(result[0].value, solution[..., 0] if columns is None else solution)
-    close(result[1].value, np.linalg.slogdet(matrix)[1])
-    close(result[2].value, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1))
+    assert_close(
+        result[0].value, solution[..., 0] if columns is None else solution, rtol=2e-10, atol=2e-11
+    )
+    assert_close(result[1].value, np.linalg.slogdet(matrix)[1], rtol=2e-10, atol=2e-11)
+    assert_close(
+        result[2].value, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1), rtol=2e-10, atol=2e-11
+    )
     assert all(answer.ok for answer in result)
     assert result[0].status.shape == (2, 3, *((columns,) if columns is not None else ()))
     assert result[0].diagnostics.backward_error.shape == result[0].status.shape
@@ -46,26 +49,35 @@ def test_joint_queries(backend, family, columns):
     for index in np.ndindex(2, 3):
         scalar = queries(*(a[index] for a in arrays))
         assert stx.plan(scalar) is plan
-        for actual, expected in zip(result, plan(scalar), strict=True):
-            close(actual.value[index], expected.value)
-            close(actual.status[index], expected.status)
-        close(
+        for actual, expected in zip(result, plan.results(scalar), strict=True):
+            assert_close(actual.value[index], expected.value, rtol=2e-10, atol=2e-11)
+            assert_close(actual.status[index], expected.status, rtol=2e-10, atol=2e-11)
+        assert_close(
             result[0].diagnostics.backward_error[index],
-            plan(scalar)[0].diagnostics.backward_error,
+            plan.results(scalar)[0].diagnostics.backward_error,
+            rtol=2e-10,
+            atol=2e-11,
         )
     if name == "jax":
-        mapped = jax.jit(jax.vmap(jax.vmap(lambda *a: plan(queries(*a)))))(*arrays)
+        mapped = jax.jit(jax.vmap(jax.vmap(lambda *a: plan.results(queries(*a)))))(*arrays)
         for actual, expected in zip(result, mapped, strict=True):
-            close(actual.value, expected.value)
-            close(actual.status, expected.status)
+            assert_close(actual.value, expected.value, rtol=2e-10, atol=2e-11)
+            assert_close(actual.status, expected.status, rtol=2e-10, atol=2e-11)
         compiled = jax.jit(plan)(batch)
-        close(compiled[0].value, result[0].value)
+        assert_close(compiled[0], result[0].value, rtol=2e-10, atol=2e-11)
     flat = tuple(a.reshape((6, *a.shape[2:])) for a in arrays)
-    direct_sum = stx.direct_sum(operator, *flat[:-1])
+    mapped_direct_sum = stx.mapped_direct_sum(operator, *flat[:-1])
     stacked_rhs = flat[-1].reshape((-1, columns) if columns is not None else (-1,))
-    stacked = stx.compute((stx.solve(direct_sum, stacked_rhs), stx.logdet(direct_sum)))
-    close(stacked[0].value, to_numpy(result[0].value).reshape(stacked_rhs.shape))
-    close(stacked[1].value, to_numpy(result[1].value).sum())
+    stacked = stx.compute(
+        (stx.solve(mapped_direct_sum, stacked_rhs), stx.logdet(mapped_direct_sum))
+    )
+    assert_close(
+        stacked[0],
+        to_host_array(result[0].value).reshape(stacked_rhs.shape),
+        rtol=2e-10,
+        atol=2e-11,
+    )
+    assert_close(stacked[1], to_host_array(result[1].value).sum(), rtol=2e-10, atol=2e-11)
     names = {rule.name for rule in plan.rules_used}
     if family == "woodbury":
         assert any("woodbury" in name for name in names), names
@@ -73,8 +85,8 @@ def test_joint_queries(backend, family, columns):
         assert "banded_cholesky" in names, names
 
 
-def test_broadcasting_cache(backend):
-    _, convert = backend
+def test_broadcasting_cache(single_threaded_backend):
+    convert = single_threaded_backend.array
 
     def query(d, b):
         return stx.solve(stx.diag(d), b)
@@ -83,45 +95,48 @@ def test_broadcasting_cache(backend):
     b = convert(np.ones((2, 3, 4)))
     batch = stx.batch(query, d, b, ndims=2)
     plan = stx.plan(batch)
-    cache = _compile.cache_info()
     other = stx.batch(query, d.reshape(4), convert(np.ones((7, 4))), ndims=(0, 1))
     assert stx.plan(other) is plan
-    assert _compile.cache_info().misses == cache.misses
-    close(plan(batch).value, np.ones((2, 3, 4)) / np.arange(1.0, 5))
-    close(plan(other).value, np.ones((7, 4)) / np.arange(1.0, 5))
+    with stx.record_plans() as recording:
+        first, second = stx.compute(batch), stx.compute(other)
+    assert tuple(call.plan for call in recording.calls) == (plan, plan)
+    assert_close(first, np.ones((2, 3, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
+    assert_close(second, np.ones((7, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
     assert not isinstance(batch, stx.Operator)
-    assert stx.direct_sum(stx.dense, convert(np.ones((2, 4, 4)))).shape == (8, 8)
+    assert stx.mapped_direct_sum(stx.dense, convert(np.ones((2, 4, 4)))).shape == (8, 8)
 
 
-def test_failure_locality(backend):
-    _, convert = backend
-    arrays, _, queries, matrix = problem("dense", columns=2)
+def test_failure_locality(single_threaded_backend):
+    convert = single_threaded_backend.array
+    arrays, _, queries, matrix = batch_problem("dense", columns=2)
     a, b = arrays
     a[0, 1] = np.diag([2.0, -1, 2, 2])
     b[1, 2, :, 1] = np.nan
-    result = stx.compute(stx.batch(queries, convert(a), convert(b), ndims=2))
+    result = stx.results(stx.batch(queries, convert(a), convert(b), ndims=2))
     for answer in result:
-        assert np.all(to_numpy(answer.status[0, 1]) == stx.Status.VIOLATED)
-        assert np.isnan(to_numpy(answer.value[0, 1])).all()
-    status = to_numpy(result[0].status)
+        assert np.all(to_host_array(answer.status[0, 1]) == stx.Status.VIOLATED)
+        assert np.isnan(to_host_array(answer.value[0, 1])).all()
+    status = to_host_array(result[0].status)
     assert status[1, 2, 0] == stx.Status.OK
     assert status[1, 2, 1] != stx.Status.OK
     assert result[1].status[1, 2] == stx.Status.OK
     assert result[2].status[1, 2] == stx.Status.OK
-    close(result[0].value[0, 0], np.linalg.solve(matrix[0, 0], b[0, 0]))
-    assert np.isfinite(to_numpy(result[0].diagnostics.backward_error[0, 0])).all()
-    direct_sum = stx.direct_sum(
+    assert_close(
+        result[0].value[0, 0], np.linalg.solve(matrix[0, 0], b[0, 0]), rtol=2e-10, atol=2e-11
+    )
+    assert np.isfinite(to_host_array(result[0].diagnostics.backward_error[0, 0])).all()
+    mapped_direct_sum = stx.mapped_direct_sum(
         lambda matrix: stx.dense(matrix, stx.positive_definite), convert(a.reshape(6, 4, 4))
     )
-    total = stx.compute(stx.logdet(direct_sum))
+    total = stx.results(stx.logdet(mapped_direct_sum))
     assert total.status == stx.Status.VIOLATED
-    assert np.isnan(to_numpy(total.value))
+    assert np.isnan(to_host_array(total.value))
 
 
-def test_empty_batch(backend):
-    _, convert = backend
-    inputs, _, queries, _ = problem("dense", shape=(2, 0))
-    result = stx.compute(stx.batch(queries, *map(convert, inputs), ndims=2))
+def test_empty_batch(single_threaded_backend):
+    convert = single_threaded_backend.array
+    inputs, _, queries, _ = batch_problem("dense", shape=(2, 0))
+    result = stx.results(stx.batch(queries, *map(convert, inputs), ndims=2))
     assert result[0].value.shape == (2, 0, 4)
     assert result[0].status.shape == (2, 0)
     assert all(answer.ok for answer in result)
@@ -163,13 +178,13 @@ def test_numpy_native_dispatch(monkeypatch):
     monkeypatch.setattr(backend, "batch_kernel", record)
     with stx.use_backend("numpy"):
         for family in ("dense", "banded"):
-            inputs, _, query, _ = problem(family)
+            inputs, _, query, _ = batch_problem(family)
             stx.compute(stx.batch(query, *inputs, ndims=2))
     assert {"cholesky", "solve_triangular", "banded_cholesky", "banded_substitution"} <= set(names)
 
 
-def test_query_tree(backend):
-    _, convert = backend
+def test_query_tree(single_threaded_backend):
+    convert = single_threaded_backend.array
     d = convert(np.arange(2.0, 6))
     b = convert(np.ones((1, 2, 3, 4, 0)))
 
@@ -177,11 +192,16 @@ def test_query_tree(backend):
         k = stx.diag(d)
         return {"answer": stx.solve(k, b), "diagonal": [stx.diagonal(k)]}
 
-    result = stx.compute(stx.batch(queries, b, ndims=3))
+    result = stx.results(stx.batch(queries, b, ndims=3))
     assert result["answer"].value.shape == (1, 2, 3, 4, 0)
     assert result["answer"].status.shape == (1, 2, 3, 0)
     assert result["answer"].ok
-    close(result["diagonal"][0].value, np.broadcast_to(np.arange(2.0, 6), (1, 2, 3, 4)))
+    assert_close(
+        result["diagonal"][0].value,
+        np.broadcast_to(np.arange(2.0, 6), (1, 2, 3, 4)),
+        rtol=2e-10,
+        atol=2e-11,
+    )
 
 
 def test_structural_planning():
@@ -197,26 +217,26 @@ def test_structural_planning():
 
     with stx.use_backend("numpy"):
         queries = stx.batch(lambda d: stx.logdet(stx.diag(d)), Unreadable())
-        assert stx.plan(queries).program.inputs[0].shape == (4,)
+        assert stx.plan(queries)._program.inputs[0].shape == (4,)
 
 
-def test_batch_resource_limits(backend):
-    _, convert = backend
+def test_batch_resource_limits(single_threaded_backend):
+    convert = single_threaded_backend.array
     d = convert(np.arange(2.0, 6))
     scalar = stx.logdet(stx.diag(d))
     plan = stx.plan(scalar)
-    flops = int(plan.program.work.flops)
+    flops = int(plan._program.work.flops)
     queries = stx.batch(lambda d: stx.logdet(stx.diag(d)), convert(np.ones((20, 4))))
     with pytest.raises(stx.PlanningError):
-        stx.plan(queries, limits=stx.Limits(flops=flops))
-    limited = stx.plan(scalar, limits=stx.Limits(flops=flops))
+        stx.plan(queries, limits=stx.Limits(max_flops=flops))
+    limited = stx.plan(scalar, limits=stx.Limits(max_flops=flops))
     with pytest.raises(stx.PlanningError):
         limited(queries)
     assert int(stx.cost(queries).queries["logdet(K)"].flops) == 20 * int(
         stx.cost(scalar).queries["logdet(K)"].flops
     )
     assert "Leading batch shape (20,)" in stx.explain(queries)
-    with stx.inspect() as inspection:
+    with stx.record_plans() as inspection:
         stx.compute(queries)
     assert inspection.calls[0].batch_shape == (20,)
     assert inspection.calls[0].cost == stx.cost(queries)
@@ -244,32 +264,35 @@ def test_numpy_complex_bands(width):
 
     with stx.use_backend("numpy"):
         x, diagonal, ld = stx.compute(stx.batch(queries, *bands, rhs))
-    close(x.value, np.linalg.solve(matrix, rhs))
-    close(diagonal.value, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1))
-    close(ld.value, np.linalg.slogdet(matrix)[1])
+    assert_close(x, np.linalg.solve(matrix, rhs), rtol=2e-10, atol=2e-11)
+    assert_close(
+        diagonal, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1), rtol=2e-10, atol=2e-11
+    )
+    assert_close(ld, np.linalg.slogdet(matrix)[1], rtol=2e-10, atol=2e-11)
 
 
-def test_general_dense_fallback(backend):
-    _, convert = backend
+def test_general_dense_fallback(single_threaded_backend):
+    convert = single_threaded_backend.array
     matrices = np.array([[[0.0, 2], [1, -1]], [[2.0, -1], [3, 0]]])
     rhs = np.arange(4.0).reshape(2, 2)
 
     def queries(a, b):
         return stx.solve(stx.dense(a), b), stx.slogdet(stx.dense(a))
 
-    solve, slogdet = stx.compute(stx.batch(queries, convert(matrices), convert(rhs)))
-    close(solve.value, np.linalg.solve(matrices, rhs[..., None])[..., 0])
+    solve, slogdet = stx.results(stx.batch(queries, convert(matrices), convert(rhs)))
+    assert_close(
+        solve.value, np.linalg.solve(matrices, rhs[..., None])[..., 0], rtol=2e-10, atol=2e-11
+    )
     for actual, expected in zip(slogdet.value, np.linalg.slogdet(matrices), strict=True):
-        close(actual, expected)
+        assert_close(actual, expected, rtol=2e-10, atol=2e-11)
     assert solve.ok and slogdet.ok
 
 
-def test_scalar_cache_ignores_leading_shape_and_factory_identity(backend):
-    _, convert = backend
+def test_scalar_cache_ignores_leading_shape_and_factory_identity(single_threaded_backend):
+    convert = single_threaded_backend.array
     d = convert(np.arange(2.0, 6))
     b = convert(np.ones(4))
     plan = stx.plan(stx.solve(stx.diag(d), b))
-    misses = _compile.cache_info().misses
     for shape in ((7,), (2, 3), (1, 2, 3), (0,)):
         query = stx.batch(
             lambda d, b: stx.solve(stx.diag(d), b),
@@ -278,40 +301,46 @@ def test_scalar_cache_ignores_leading_shape_and_factory_identity(backend):
             ndims=(0, len(shape)),
         )
         assert stx.plan(query) is plan
-        assert _compile.cache_info().misses == misses
-        close(plan(query).value, np.ones((*shape, 4)) / np.arange(2.0, 6))
+        assert_close(plan(query), np.ones((*shape, 4)) / np.arange(2.0, 6), rtol=2e-10, atol=2e-11)
 
 
-def test_banded_failure_locality(backend):
-    _, convert = backend
-    inputs, _, queries, _ = problem("banded", shape=(3,), columns=2)
+def test_banded_failure_locality(single_threaded_backend):
+    convert = single_threaded_backend.array
+    inputs, _, queries, _ = batch_problem("banded", shape=(3,), columns=2)
     diagonal, off, rhs = inputs
     diagonal[1, 0] = -1
     rhs[2, :, 1] = np.nan
     arrays = tuple(map(convert, (diagonal, off, rhs)))
     binding = stx.batch(queries, *arrays)
     plan = stx.plan(binding)
-    actual = plan(binding)
+    actual = plan.results(binding)
     for i in range(3):
-        expected = plan(queries(*(array[i] for array in arrays)))
+        expected = plan.results(queries(*(array[i] for array in arrays)))
         for batched, scalar in zip(actual, expected, strict=True):
-            close(batched.value[i], scalar.value)
-            close(batched.status[i], scalar.status)
-        close(actual[0].diagnostics.backward_error[i], expected[0].diagnostics.backward_error)
-    assert all(np.all(to_numpy(answer.status[1]) == stx.Status.VIOLATED) for answer in actual)
+            assert_close(batched.value[i], scalar.value, rtol=2e-10, atol=2e-11)
+            assert_close(batched.status[i], scalar.status, rtol=2e-10, atol=2e-11)
+        assert_close(
+            actual[0].diagnostics.backward_error[i],
+            expected[0].diagnostics.backward_error,
+            rtol=2e-10,
+            atol=2e-11,
+        )
+    assert all(np.all(to_host_array(answer.status[1]) == stx.Status.VIOLATED) for answer in actual)
     assert actual[0].status[2, 0] == stx.Status.OK
     assert actual[0].status[2, 1] != stx.Status.OK
     assert actual[1].status[2] == actual[2].status[2] == stx.Status.OK
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-def test_empty_rhs(backend, family):
-    _, convert = backend
-    inputs, _, queries, matrix = problem(family, shape=(2,), columns=0)
-    solve, logdet, diagonal = stx.compute(stx.batch(queries, *map(convert, inputs)))
+def test_empty_rhs(single_threaded_backend, family):
+    convert = single_threaded_backend.array
+    inputs, _, queries, matrix = batch_problem(family, shape=(2,), columns=0)
+    solve, logdet, diagonal = stx.results(stx.batch(queries, *map(convert, inputs)))
     assert solve.value.shape == inputs[-1].shape
     assert solve.status.shape == (2, 0)
     assert solve.diagnostics.backward_error.shape == (2, 0)
     assert solve.ok and logdet.ok and diagonal.ok
-    close(logdet.value, np.linalg.slogdet(matrix)[1])
-    close(diagonal.value, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1))
+    assert_close(logdet.value, np.linalg.slogdet(matrix)[1], rtol=2e-10, atol=2e-11)
+    assert_close(
+        diagonal.value, np.linalg.inv(matrix).diagonal(axis1=-2, axis2=-1), rtol=2e-10, atol=2e-11
+    )

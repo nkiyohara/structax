@@ -10,7 +10,7 @@ from ..backends import working_dtype
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import literal_one, map_nodes
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..methods import GMRES, Method
 from ..operators import (
     Dense,
@@ -29,8 +29,8 @@ from ..operators import (
     triangular,
 )
 from ..properties import hermitian, positive_definite
-from ..queries import Apply, Eigvals, LogDet, SLogDet, apply, slogdet, solve
-from . import shapes
+from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, slogdet, solve
+from . import forms as factored_forms
 from .closure import as_original
 from .core import factorization, properties_of, reduction
 from .schur_values import magnitude_order, schur_eigenvalues
@@ -55,11 +55,11 @@ def _without_properties(a):
 
 
 def _stored(a):
-    return (shapes.Request(a, shapes.dense),)
+    return (factored_forms.FormRequest(a, factored_forms.dense),)
 
 
 @factorization(
-    shapes.schur,
+    factored_forms.schur,
     where=_square,
     forms=_stored,
     proof="Structax.Schur.schur",
@@ -74,22 +74,22 @@ def schur_factorization(a: Operator, forms: Any) -> Operator:
     t = (
         triangular(core, lower=False)
         if core.dtype.kind == "c"
-        else dense(core, shapes.schur_blocks)
+        else dense(core, factored_forms.schur_blocks)
     )
     return matrix.in_orientation(q @ t @ q.H)
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     where=_square,
-    forms=lambda a: (shapes.Request(a, shapes.schur),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.schur),),
     proof="Structax.SoundnessExtra.eigvals_from_schur",
 )
 def eigvals_from_schur(a: Operator, forms: Any, k: int | None, which: str) -> Array:
     """Read the complex Schur pivots, ordered by magnitude with deterministic ties."""
     if hermitian in properties_of(a):
         raise Unsupported("Hermitian eigenvalues use an orthonormal eigen form")
-    _, core = shapes.schur.parts(forms[0])
+    _, core = factored_forms.schur.parts(forms[0])
     entries, _ = _upper_core(core)
     values = schur_eigenvalues(entries)
     order = magnitude_order(values, "largest" if k is None else which)[:k]
@@ -97,7 +97,7 @@ def eigvals_from_schur(a: Operator, forms: Any, k: int | None, which: str) -> Ar
 
 
 @factorization(
-    shapes.hessenberg,
+    factored_forms.hessenberg,
     where=_square,
     forms=_stored,
     proof="Structax.Schur.hessenberg",
@@ -108,7 +108,9 @@ def hessenberg_factorization(a: Operator, forms: Any) -> Operator:
     (matrix,) = forms
     core, basis, status = kernels.hessenberg(matrix.matrix)
     q = orthonormal(guard(basis, status))
-    return matrix.in_orientation(q @ dense(guard(core, status), shapes.hessenberg_band) @ q.H)
+    return matrix.in_orientation(
+        q @ dense(guard(core, status), factored_forms.hessenberg_band) @ q.H
+    )
 
 
 def schur_axes(a):
@@ -144,13 +146,18 @@ def _is_sylvester(a):
 
 def _schur_forms(a):
     axes, _ = schur_axes(a)
-    return tuple(shapes.Request(axis, shapes.schur) for axis in axes)
+    return tuple(factored_forms.FormRequest(axis, factored_forms.schur) for axis in axes)
 
 
 def _hessenberg_schur_forms(a):
     axes, _ = schur_axes(a)
-    for kinds in ((shapes.hessenberg, shapes.schur), (shapes.schur, shapes.hessenberg)):
-        yield tuple(shapes.Request(axis, form) for axis, form in zip(axes, kinds, strict=True))
+    for kinds in (
+        (factored_forms.hessenberg, factored_forms.schur),
+        (factored_forms.schur, factored_forms.hessenberg),
+    ):
+        yield tuple(
+            factored_forms.FormRequest(axis, form) for axis, form in zip(axes, kinds, strict=True)
+        )
 
 
 def _upper_core(core):
@@ -178,7 +185,7 @@ def _solve(a, forms, vector, requests):
         ),
         default=0.0,
     )
-    swap = requests[1].shape == shapes.hessenberg
+    swap = requests[1].shape == factored_forms.hessenberg
     if swap:
         left, right = right, left
         weights = weights[::-1]
@@ -263,7 +270,7 @@ def _stein_axis(coefficient):
         if (
             _square(axis)
             and int(axis.shape[0])
-            and shapes.adjoint_update_bases(
+            and factored_forms.adjoint_update_bases(
                 _without_properties(axis).T, _without_properties(conjugate)
             )
         ):
@@ -272,11 +279,11 @@ def _stein_axis(coefficient):
 
 
 def _triangular_schur_parts(a):
-    parts = shapes.schur.parts(a)
+    parts = factored_forms.schur.parts(a)
     return parts if parts is not None and isinstance(parts[1], Triangular) else None
 
 
-_triangular_schur = shapes.Shape(
+_triangular_schur = factored_forms.FactoredForm(
     "triangular Schur", _triangular_schur_parts, part_names=("basis", "Schur core")
 )
 
@@ -302,13 +309,15 @@ def _stein_form_parts(coefficient):
     return (axis,) if axis is not None and _triangular_schur.parts(axis) is not None else None
 
 
-_stein_form = shapes.Shape("Stein in Schur coordinates", _stein_form_parts, part_names=("axis",))
+_stein_form = factored_forms.FactoredForm(
+    "Stein in Schur coordinates", _stein_form_parts, part_names=("axis",)
+)
 
 
 @factorization(
     _stein_form,
     where=lambda a: _stein_axis(a) is not None,
-    forms=lambda a: (shapes.Request(_stein_axis(a), _triangular_schur),),
+    forms=lambda a: (factored_forms.FormRequest(_stein_axis(a), _triangular_schur),),
     proof="Structax.Schur.stein_coefficient_schur",
 )
 def stein_schur_form(a: Sum, forms: Any) -> Operator:
@@ -335,20 +344,20 @@ def _stein_columns(t, rhs):
     for j in range(int(n) - 1, -1, -1):
         weights = kernels.reshape(kernels.conj(t[j, :]), shape=(n, *((1,) * (rhs.ndim - 2))))
         residual = rhs[:, j] + kernels.sum(image * weights, axis=1)
-        shifted = guard(one - kernels.conj(nodes[j]) * t, check(separate))
+        shifted = guard(one - kernels.conj(nodes[j]) * t, require(separate))
         column = kernels.solve_triangular(shifted, residual, lower=False)
         position = kernels.reshape(kernels.eq(columns, j), shape=weights.shape)
         solution += kernels.where(position, column[:, None], 0)
         image += kernels.where(position, (t @ column)[:, None], 0)
     finite = kernels.all(kernels.isfinite(solution), axis=(0, 1))
-    return guard(solution, check(separate & finite, per_column=rhs.ndim == 3))
+    return guard(solution, require(separate & finite, per_column=rhs.ndim == 3))
 
 
 @reduction(
     Apply,
     batchable=True,
     where=lambda a: _stein_axis(a.operand) is not None,
-    forms=lambda a: (shapes.Request(a.operand, _stein_form),),
+    forms=lambda a: (factored_forms.FormRequest(a.operand, _stein_form),),
     proof="Structax.Schur.solve_stein_schur",
     reference="G. Kitagawa, International Journal of Control 25 (1977), "
     "doi:10.1080/00207177708922266",
@@ -426,7 +435,7 @@ def _one_sided_forms(coefficient):
         return
     for axis in axes:
         if int(axis.shape[0]) > 0:
-            yield (shapes.Request(axis, _triangular_schur),)
+            yield (factored_forms.FormRequest(axis, _triangular_schur),)
 
 
 def _one_sided_parts(coefficient, forms, requests):
@@ -501,9 +510,9 @@ def solve_one_sided_schur(query: Apply, forms: Any, *, requests: Any) -> Array:
             residual = reduced[i]
             for j in range(i + 1, len(blocks)):
                 residual = residual - coupling * t[i, j] * images[j]
-            columns[i] = ask(solve(blocks[i], residual, method=method), columns=True)
+            columns[i] = ask(solve(blocks[i], residual, method=method), per_column=True)
             if i:
-                images[i] = ask(apply(other, columns[i]), columns=True) if shift else columns[i]
+                images[i] = ask(apply(other, columns[i]), per_column=True) if shift else columns[i]
         result = kernels.concatenate(tuple(columns[i][None] for i in range(len(blocks))), axis=0)
         if reverse:
             result = kernels.flip(result, axis=0)
@@ -533,7 +542,7 @@ def slogdet_one_sided_schur(a: Sum, forms: Any, *, requests: Any) -> tuple[Array
     for block in blocks[1:]:
         next_phase, next_magnitude = ask(slogdet(block))
         phase, magnitude = phase * next_phase, magnitude + next_magnitude
-    (_, phase_type), (_, real_type) = slogdet(a).result(frozenset())
+    (_, phase_type), (_, real_type) = slogdet(a).output_spec(frozenset())
     # For a real coefficient, conjugate Schur pivots cancel their phases. Cast
     # only after the product: individual complex blocks need their full phase.
     phase = as_original(phase, phase_type)

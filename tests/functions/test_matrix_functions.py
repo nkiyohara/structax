@@ -10,22 +10,30 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import scipy.linalg as sla
+from support.arrays import assert_ok_value
 from support.cases import representative_cases
 
 import structax as stx
-from structax import functions, kernels
+from structax import default_rules, functions, kernels
 from structax.backends import use_backend
 from structax.functions import matrix_functions as mf
 from structax.functions import spectral
-from structax.functions.matrix_functions import cos, inv_sqrt, schur_parlett
+from structax.functions.matrix_functions import (
+    cosm,
+    expm,
+    fractional_matrix_power,
+    inv_sqrtm,
+    logm,
+    schur_parlett,
+    sqrtm,
+)
 from structax.functions.spectral import eigenpairs, singular_triplets
-from structax.operators import exp, log, power, same, sqrt
-from structax.rules import default_rules
+from structax.operators import same
 from structax.rules.derivatives import function_chain
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
-CUBIC = mf.scalar_function(
+CUBIC = mf.matrix_function(
     "cubic",
     lambda x: x * x * x + 2 * x,
     derivative=lambda x: 3 * x * x + 2,
@@ -33,32 +41,17 @@ CUBIC = mf.scalar_function(
 )
 
 
-@pytest.fixture(autouse=False)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
-def compute(query, **kwargs):
-    return stx.compute(query, rules=RULES, **kwargs)
-
-
-def check_answer(answer, expected, *, atol=2e-10, rtol=2e-10):
-    assert answer.ok, answer
-    np.testing.assert_allclose(answer.value, expected, atol=atol, rtol=rtol)
-
-
 REFERENCES = (
-    (exp, sla.expm),
-    (log, sla.logm),
-    (sqrt, sla.sqrtm),
-    (lambda a: power(a, -0.5), lambda a: np.linalg.inv(sla.sqrtm(a))),
-    (mf.inv_sqrt, lambda a: np.linalg.inv(sla.sqrtm(a))),
-    (mf.sin, sla.sinm),
-    (mf.cos, sla.cosm),
-    (mf.sinh, sla.sinhm),
-    (mf.cosh, sla.coshm),
-    (mf.tanh, sla.tanhm),
+    (expm, sla.expm),
+    (logm, sla.logm),
+    (sqrtm, sla.sqrtm),
+    (lambda a: fractional_matrix_power(a, -0.5), lambda a: np.linalg.inv(sla.sqrtm(a))),
+    (mf.inv_sqrtm, lambda a: np.linalg.inv(sla.sqrtm(a))),
+    (mf.sinm, sla.sinm),
+    (mf.cosm, sla.cosm),
+    (mf.sinhm, sla.sinhm),
+    (mf.coshm, sla.coshm),
+    (mf.tanhm, sla.tanhm),
     (CUBIC, lambda a: a @ a @ a + 2 * a),
 )
 
@@ -68,7 +61,6 @@ def triangular(roots):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("function,reference", REFERENCES)
 @pytest.mark.parametrize("spectrum", [(0.6, 1.4, 2.7), (1.0, 1.00000001, 1.0), (1.0, 3.0, 1.0)])
 def test_schur_parlett(spectrum, function, reference):
@@ -80,8 +72,8 @@ def test_schur_parlett(spectrum, function, reference):
     b = np.arange(1.0, 7.0).reshape(3, 2) / 4
     expected = reference(a)
     f = function(stx.dense(a))
-    queries = (stx.apply(f, b), stx.trace(f), stx.diagonal(f, 1), stx.quad(f, b))
-    answers = compute(queries)
+    queries = (stx.apply(f, b), stx.trace(f), stx.diagonal(f, 1), stx.quadratic_form(f, b))
+    answers = stx.results(queries)
     for answer, value in zip(
         answers,
         (
@@ -92,93 +84,88 @@ def test_schur_parlett(spectrum, function, reference):
         ),
         strict=True,
     ):
-        check_answer(answer, value)
+        assert_ok_value(answer, value, rtol=2e-10, atol=2e-10)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_complex_pair_and_custom_function_against_funm():
     a = np.array(((1.0, -0.8, 0.4), (0.9, 1.0, -0.1), (0.0, 0.0, 2.0)))
-    f = mf.scalar_function("shifted_cosine", lambda x: kernels.cos(x + 0.4))
+    f = mf.matrix_function("shifted_cosine", lambda x: kernels.cos(x + 0.4))
     b = np.array([0.3, 1.0, -1.0])
     for function, expected in (
         (f, sla.funm(a, lambda z: np.cos(z + 0.4))),
-        (mf.sin, sla.sinm(a)),
+        (mf.sinm, sla.sinm(a)),
     ):
         query = stx.apply(function(stx.dense(a)), b)
         plan = stx.plan(query, rules=RULES)
-        check_answer(jax.jit(lambda: plan(query))(), expected @ b)
+        assert_ok_value(
+            jax.jit(lambda: plan.results(query))(), expected @ b, rtol=2e-10, atol=2e-10
+        )
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("value", [1e-20j, 2e-20 - 1e-20j])
 def test_sine_preserves_small_complex_coefficients(value):
     with use_backend("numpy"):
         a = stx.diag(np.array([value], dtype=np.complex128))
         x = np.array([1e20])
-        check_answer(stx.compute(stx.sin(a) @ x), np.sin(value) * x, atol=0)
+        assert_ok_value(stx.results(stx.sinm(a) @ x), np.sin(value) * x, rtol=2e-10, atol=0)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("function,reference", REFERENCES)
 def test_hermitian_queries(function, reference):
     a = np.array(((1.2, 0.3, -0.1), (0.3, 1.5, 0.2), (-0.1, 0.2, 1.3)))
     expected = reference(a)
     f = function(stx.dense(a, stx.hermitian))
     b = np.array([1.0, -0.5, 1.5])
-    answer = compute((stx.apply(f, b), stx.trace(f), stx.diagonal(f), stx.quad(f, b)))
+    answer = stx.results((stx.apply(f, b), stx.trace(f), stx.diagonal(f), stx.quadratic_form(f, b)))
     for result, wanted in zip(
         answer,
         (expected @ b, np.trace(expected), np.diag(expected), b @ expected @ b),
         strict=True,
     ):
-        check_answer(result, wanted)
+        assert_ok_value(result, wanted, rtol=2e-10, atol=2e-10)
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_nonhermitian_normal_operator():
     a = np.array(((0.0, -1.0), (1.0, 0.0)))
     b = np.array([1.0, 2.0])
-    query = stx.apply(mf.sin(stx.dense(a, stx.normal)), b)
+    query = stx.apply(mf.sinm(stx.dense(a, stx.normal)), b)
     rules = RULES.without("matrix_function_schur")
     plan = stx.plan(query, rules=rules)
     assert "normal_schur_eigen" in plan.explain()
-    check_answer(plan(query), sla.sinm(a) @ b)
-    bad = stx.apply(mf.sin(stx.dense(a + np.diag([0.0, 1.0]), stx.normal)), b)
-    answer = plan(bad)
+    assert_ok_value(plan.results(query), sla.sinm(a) @ b, rtol=2e-10, atol=2e-10)
+    bad = stx.apply(mf.sinm(stx.dense(a + np.diag([0.0, 1.0]), stx.normal)), b)
+    answer = plan.results(bad)
     assert np.all(answer.status == stx.Status.VIOLATED)
     assert np.isnan(answer.value).all()
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
-@pytest.mark.parametrize("function", [log, sqrt, mf.inv_sqrt])
+@pytest.mark.parametrize("function", [logm, sqrtm, mf.inv_sqrtm])
 @pytest.mark.parametrize("properties", [(), (stx.hermitian,)])
 def test_invalid_domain(function, properties):
     a = np.diag([-0.5, 1.0, 2.0])
     f = function(stx.dense(a, *properties))
     for query in (stx.apply(f, np.ones(3)), stx.trace(f), stx.diagonal(f)):
-        answer = compute(query)
+        answer = stx.results(query)
         assert np.all(answer.status == stx.Status.VIOLATED)
         assert np.isnan(answer.value).all()
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_nonanalytic_zero_and_custom_domain():
     a = stx.triangular(np.array(((0.0, 1.0), (0.0, 0.0))), lower=False)
-    bad_root = compute(stx.apply(sqrt(a), np.ones(2)))
+    bad_root = stx.results(stx.apply(sqrtm(a), np.ones(2)))
     assert np.all(bad_root.status == stx.Status.UNRESOLVED)
     assert np.isnan(bad_root.value).all()
-    f = mf.scalar_function("square_in_unit_disk", lambda x: x * x, domain="unit_disk")
+    f = mf.matrix_function("square_in_unit_disk", lambda x: x * x, domain="unit_disk")
     a = stx.diag(np.array([0.5, 1.1]))
-    bad_domain = compute(stx.trace(f(a)))
+    bad_domain = stx.results(stx.trace(f(a)))
     assert bad_domain.status == stx.Status.VIOLATED and np.isnan(bad_domain.value)
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("properties", [(), (stx.hermitian,)])
 @pytest.mark.parametrize(
-    "function,reference", [(exp, sla.expm), (mf.cos, sla.cosm), (log, sla.logm)]
+    "function,reference", [(expm, sla.expm), (mf.cosm, sla.cosm), (logm, sla.logm)]
 )
 def test_frechet_action(properties, function, reference):
     a = np.diag([1.0, 1.0, 2.0])
@@ -190,11 +177,16 @@ def test_frechet_action(properties, function, reference):
     cotangent = np.array([0.6, -0.8, 0.3])
 
     def action(x, rhs):
-        return compute(stx.apply(function(stx.dense(x, *properties)), rhs)).value
+        return stx.compute(stx.apply(function(stx.dense(x, *properties)), rhs))
 
     a, e, b, db = map(jnp.asarray, (a, e, b, db))
     primal, direction = jax.jit(lambda x, y: jax.jvp(action, (x, y), (e, db)))(a, b)
-    check_answer(compute(stx.apply(function(stx.dense(a, *properties)), b)), reference(a) @ b)
+    assert_ok_value(
+        stx.results(stx.apply(function(stx.dense(a, *properties)), b)),
+        reference(a) @ b,
+        rtol=2e-10,
+        atol=2e-10,
+    )
     np.testing.assert_allclose(primal, reference(a) @ b, atol=2e-10)
     h = 1e-5
     difference = reference(a + h * e) @ (b + h * db) - reference(a - h * e) @ (b - h * db)
@@ -206,7 +198,6 @@ def test_frechet_action(properties, function, reference):
     np.testing.assert_allclose(np.sum(ga * outside) + gb @ db, cotangent @ direction, atol=2e-9)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("node,gap", [(1e12, 100.0), (1e8, 2.0), (1e12, np.spacing(1e12))])
 def test_sine_frechet_for_large_nodes(node, gap):
     a = jnp.diag(jnp.array([node, node + gap]))
@@ -214,7 +205,7 @@ def test_sine_frechet_for_large_nodes(node, gap):
     x = jnp.array([0.0, 1.0])
 
     def action(matrix):
-        return stx.compute(stx.sin(stx.dense(matrix, stx.hermitian)) @ x).value
+        return stx.compute(stx.sinm(stx.dense(matrix, stx.hermitian)) @ x)
 
     if gap < 1:
         # At adjacent floats, expand sin(node + gap) with the angle addition formula.
@@ -227,16 +218,15 @@ def test_sine_frechet_for_large_nodes(node, gap):
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     "function,reference",
     [
-        (exp, np.exp),
-        (log, np.log),
-        (sqrt, np.sqrt),
-        (mf.inv_sqrt, lambda x: 1 / np.sqrt(x)),
-        (mf.cos, np.cos),
-        (mf.tanh, np.tanh),
+        (expm, np.exp),
+        (logm, np.log),
+        (sqrtm, np.sqrt),
+        (mf.inv_sqrtm, lambda x: 1 / np.sqrt(x)),
+        (mf.cosm, np.cos),
+        (mf.tanhm, np.tanh),
     ],
 )
 def test_slq_traces(function, reference):
@@ -246,16 +236,16 @@ def test_slq_traces(function, reference):
     a = np.eye(n) + 0.2 * np.outer(v, v)
     target = (n - 1) * reference(1.0) + reference(1.2)
     f = function(stx.dense(a, stx.positive_definite))
-    query = stx.trace(f, method=stx.SLQ(64, steps=2), key=jax.random.key(40))
-    plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
-    out = jax.jit(lambda: plan(query))()
+    query = stx.trace(f, method=stx.SLQ(64, num_steps=2), key=jax.random.key(40))
+    plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=0))
+    out = jax.jit(lambda: plan.results(query))()
     assert out.ok and out.diagnostics.standard_error > 0
-    np.testing.assert_array_equal(out.value, jax.jit(lambda: plan(query))().value)
+    np.testing.assert_array_equal(out.value, jax.jit(lambda: plan.results(query))().value)
     np.testing.assert_allclose(out.value, target, atol=4 * out.diagnostics.standard_error)
-    assert "trace_function_slq" in plan.explain() and "form_matrix" not in plan.explain()
+    assert "trace_function_slq" in plan.explain() and "materialize_dense" not in plan.explain()
 
 
-POSITIVE_LOG = mf.scalar_function(
+POSITIVE_LOG = mf.matrix_function(
     "positive_log",
     kernels.log,
     derivative=lambda x: 1 / x,
@@ -263,20 +253,18 @@ POSITIVE_LOG = mf.scalar_function(
 )
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("false_promise", [False, True])
 def test_slq_rejects_ritz_nodes_outside_the_declared_domain(false_promise):
     property_ = stx.positive_definite if false_promise else stx.hermitian
-    function = log if false_promise else POSITIVE_LOG
+    function = logm if false_promise else POSITIVE_LOG
     a = stx.diag(np.array([-1.0, 2.0]), property_)
-    query = stx.trace(function(a), method=stx.SLQ(3, steps=2), key=jax.random.key(0))
-    answer = compute(query, limits=stx.Limits(form=0))
+    query = stx.trace(function(a), method=stx.SLQ(3, num_steps=2), key=jax.random.key(0))
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     expected = stx.Status.VIOLATED if false_promise else stx.Status.UNRESOLVED
     assert answer.status == expected and np.isnan(answer.value)
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("kind", ["banded", "sparse", "kron"])
 def test_lanczos_action_and_nonconvergence(kind):
     n = 90
@@ -296,20 +284,22 @@ def test_lanczos_action_and_nonconvergence(kind):
         )
         matrix = np.kron(factor, matrix)
     b = np.cos(np.arange(matrix.shape[0], dtype=float))
-    f = exp(a)
-    query = stx.apply(f, b, method=mf.LanczosFunction(steps=12, rtol=1e-9))
-    plan = stx.plan(query, rules=RULES, limits=stx.Limits(form=0))
+    f = expm(a)
+    query = stx.apply(f, b, method=mf.LanczosFunction(num_steps=12, rtol=1e-9))
+    plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=0))
     assert query.method.describe() in plan.explain()
-    answer = jax.jit(lambda: plan(query))()
-    check_answer(answer, sla.expm(matrix) @ b, atol=1e-8)
+    answer = jax.jit(lambda: plan.results(query))()
+    assert_ok_value(answer, sla.expm(matrix) @ b, rtol=2e-10, atol=1e-8)
     assert 0 < answer.diagnostics.iterations <= 12
-    assert "form_matrix" not in plan.explain()
-    short = compute(stx.apply(f, b, method=mf.LanczosFunction(steps=1)), limits=stx.Limits(form=0))
+    assert "materialize_dense" not in plan.explain()
+    short = stx.results(
+        stx.apply(f, b, method=mf.LanczosFunction(num_steps=1)),
+        limits=stx.Limits(max_dense_entries=0),
+    )
     assert np.all(short.status == stx.Status.NOT_CONVERGED) and np.isnan(short.value).all()
 
 
 @pytest.mark.slow
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("properties", [(), (stx.hermitian,)])
 def test_frechet_trace_diagonal_and_quad(properties):
     a = np.diag([1.0, 1.0, 2.0])
@@ -320,9 +310,11 @@ def test_frechet_trace_diagonal_and_quad(properties):
     db = jnp.asarray([-0.1, 0.4, 0.1])
 
     def quantities(x, rhs):
-        f = mf.cos(stx.dense(x, *properties))
-        trace, diagonal, quad = compute((stx.trace(f), stx.diagonal(f, -1), stx.quad(f, rhs)))
-        return jnp.concatenate((trace.value[None], diagonal.value, quad.value[None]))
+        f = mf.cosm(stx.dense(x, *properties))
+        trace, diagonal, quad = stx.compute(
+            (stx.trace(f), stx.diagonal(f, -1), stx.quadratic_form(f, rhs))
+        )
+        return jnp.concatenate((trace[None], diagonal, quad[None]))
 
     def reference(x, rhs):
         f = sla.cosm(x)
@@ -338,16 +330,15 @@ def test_frechet_trace_diagonal_and_quad(properties):
     np.testing.assert_allclose(np.sum(ga * e) + gb @ db, cotangent @ direction, atol=2e-9)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize("false_promise", [False, True])
 def test_lanczos_column_statuses_and_zero_start(false_promise):
     property_ = stx.positive_definite if false_promise else stx.hermitian
-    function = log if false_promise else POSITIVE_LOG
+    function = logm if false_promise else POSITIVE_LOG
     a = stx.diag(np.array([-1.0, 2.0]), property_)
     starts = np.eye(2)
     starts = np.column_stack((starts, np.zeros(2)))
-    query = stx.apply(function(a), starts, method=mf.LanczosFunction(steps=2))
-    result = compute(query, limits=stx.Limits(form=0))
+    query = stx.apply(function(a), starts, method=mf.LanczosFunction(num_steps=2))
+    result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     if false_promise:
         # The stored diagonal disproves a property of the entire operator, even
         # for columns whose Krylov spaces avoid its negative eigenvalue.
@@ -362,28 +353,27 @@ def test_lanczos_column_statuses_and_zero_start(false_promise):
     np.testing.assert_allclose(result.value[:, 1], np.array([0.0, np.log(2.0)]))
 
 
-@pytest.mark.usefixtures("double_precision")
 def test_torch_cpu():
     torch = pytest.importorskip("torch")
     a = triangular((1.0, 1.0, 2.0))
     b = np.array([0.2, -1.3, 0.7])
     arrays = tuple(torch.from_numpy(x).requires_grad_() for x in (a, b))
     matrix, rhs = arrays
-    value = compute(stx.apply(mf.sin(stx.dense(matrix)), rhs))
-    check_answer(replace_for_numpy(value), sla.sinm(a) @ b)
+    value = stx.results(stx.apply(mf.sinm(stx.dense(matrix)), rhs))
+    assert_ok_value(replace_for_numpy(value), sla.sinm(a) @ b, rtol=2e-10, atol=2e-10)
     ga, gb = torch.autograd.grad(value.value.sum(), arrays)
     np.testing.assert_allclose(gb, sla.sinm(a).T @ np.ones(3), atol=1e-10)
     assert bool(torch.isfinite(ga).all())
     symmetric = torch.from_numpy(np.diag([0.5, 1.0, 1.5]))
-    f = mf.cos(stx.dense(symmetric, stx.hermitian))
-    answer = compute(
-        stx.apply(f, rhs.detach(), method=mf.LanczosFunction(steps=3)),
-        limits=stx.Limits(form=0),
+    f = mf.cosm(stx.dense(symmetric, stx.hermitian))
+    answer = stx.results(
+        stx.apply(f, rhs.detach(), method=mf.LanczosFunction(num_steps=3)),
+        limits=stx.Limits(max_dense_entries=0),
     )
-    check_answer(answer, np.cos(np.diag(symmetric.numpy())) * b)
-    query = stx.trace(f, method=stx.SLQ(4, steps=3), key=torch.tensor(7, dtype=torch.int64))
-    answer = compute(query, limits=stx.Limits(form=0))
-    check_answer(answer, np.sum(np.cos(np.diag(symmetric.numpy()))))
+    assert_ok_value(answer, np.cos(np.diag(symmetric.numpy())) * b, rtol=2e-10, atol=2e-10)
+    query = stx.trace(f, method=stx.SLQ(4, num_steps=3), key=torch.tensor(7, dtype=torch.int64))
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
+    assert_ok_value(answer, np.sum(np.cos(np.diag(symmetric.numpy()))), rtol=2e-10, atol=2e-10)
 
 
 def replace_for_numpy(answer):
@@ -392,7 +382,6 @@ def replace_for_numpy(answer):
     return replace(answer, value=answer.value.detach().numpy())
 
 
-@pytest.mark.usefixtures("double_precision")
 # Full composition sweep; individual families and AD have default representatives.
 @pytest.mark.slow
 def test_cross_lane_composition_and_diagnostics():
@@ -406,19 +395,19 @@ def test_cross_lane_composition_and_diagnostics():
 
     # 1. LanczosFunction exposes error_indicator on public Diagnostics (#31)
     k_op = stx.dense(matrix, stx.positive_definite)
-    lanczos_res = stx.compute(
-        stx.apply(stx.log(k_op), rhs, method=stx.LanczosFunction(steps=10, rtol=1e-7)),
-        limits=stx.Limits(form=0),
+    lanczos_res = stx.results(
+        stx.apply(stx.logm(k_op), rhs, method=stx.LanczosFunction(num_steps=10, rtol=1e-7)),
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert lanczos_res.ok
     assert np.isfinite(float(lanczos_res.diagnostics.error_indicator))
 
-    # 2. Eigenpairs with LOBPCG + PivotedCholesky (#30 x #37) and adaptive_nystrom (#30 x #38)
+    # 2. LOBPCG eigenpairs with pivoted Cholesky (#30 x #37) and adaptive Nyström (#30 x #38)
     for pre in (
-        stx.PivotedCholesky(rank=5),
-        stx.adaptive_nystrom(k_op, max_rank=5, key=key),
+        stx.preconditioning.PivotedCholesky(rank=5),
+        stx.preconditioning.adaptive_nystrom_preconditioner(k_op, max_rank=5, key=key),
     ):
-        ep = stx.compute(
+        ep = stx.results(
             stx.eigenpairs(
                 k_op,
                 k=2,
@@ -426,7 +415,7 @@ def test_cross_lane_composition_and_diagnostics():
                 method=stx.LOBPCG(rtol=1e-7, preconditioner=pre),
                 key=key,
             ),
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
         assert ep.ok
         np.testing.assert_allclose(ep.value[0], eigs[:2], rtol=1e-5)
@@ -436,16 +425,16 @@ def test_cross_lane_composition_and_diagnostics():
     off_entries = jnp.full((4,), -0.4)
     rows = np.concatenate([np.arange(5), np.arange(4), np.arange(1, 5)])
     cols = np.concatenate([np.arange(5), np.arange(1, 5), np.arange(4)])
-    probing = stx.GraphProbing(rows, cols, distance=2)
+    probing = stx.sparsity.GraphProbing(rows, cols, distance=2)
 
     def combined(d, o):
         tri = stx.banded((o, d, o), (-1, 0, 1), stx.positive_definite)
         dense_small = stx.dense(jnp.diag(d[:3]) + 0.1 * jnp.ones((3, 3)), stx.hermitian)
         d1, d2 = stx.compute(
-            (stx.diagonal(stx.exp(dense_small)), stx.diagonal(stx.inv(tri), method=probing)),
-            limits=stx.Limits(form=9),
+            (stx.diagonal(stx.expm(dense_small)), stx.diagonal(stx.inv(tri), method=probing)),
+            limits=stx.Limits(max_dense_entries=9),
         )
-        return jnp.sum(d1.value) + jnp.sum(d2.value)
+        return jnp.sum(d1) + jnp.sum(d2)
 
     val, tangent = jax.jvp(combined, (diag_entries, off_entries), (jnp.ones(5), jnp.ones(4)))
     gd, go = jax.grad(combined, (0, 1))(diag_entries, off_entries)
@@ -468,21 +457,27 @@ MATRIX_MODULES = (
 
 
 def test_direct_exports_and_rule_identity():
-    assert cos is mf.cos is functions.cos is stx.cos
+    assert cosm is mf.cosm is functions.cosm is stx.cosm
     assert eigenpairs is spectral.eigenpairs is functions.eigenpairs is stx.eigenpairs
     assert singular_triplets is functions.singular_triplets is stx.singular_triplets
-    assert cos.__module__ == f"{PACKAGE}.matrix_functions.scalar"
-    assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral"
+    for name in ("sinm", "cosm", "sinhm", "coshm", "tanhm", "inv_sqrtm"):
+        function = getattr(stx, name)
+        assert function.__name__ == name
+        assert "operator" in function.__doc__
+        assert repr(function) == f"<matrix function {name}>"
+    assert cosm.__module__ == f"{PACKAGE}.matrix_functions.scalar"
+    assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral.queries"
     assert mf.LanczosFunction.__module__ == "structax.methods"
     assert set(mf.rules) <= set(functions.rules)
     assert set(spectral.rules) <= set(functions.rules)
     assert len(mf.rules) == 70
-    assert len(spectral.rules) == 27
+    assert len(spectral.rules) == 23
+    assert set(functions.subspaces.rules).isdisjoint(spectral.rules)
+    assert set(functions.subspaces.rules) <= set(functions.rules)
     assert len(functions.rules) == 110
     for rule in functions.rules:
-        assert sum(candidate is rule for candidate in stx.rules.default_rules) == 1
-    for name in functions.__all__:
-        assert getattr(functions, name) is not None
+        assert sum(candidate is rule for candidate in stx.default_rules) == 1
+    assert set(functions.__all__) <= set(dir(functions))
     for name in MATRIX_MODULES:
         module = importlib.import_module(f"{PACKAGE}.matrix_functions.{name}")
         assert module.__name__ == f"{PACKAGE}.matrix_functions.{name}"
@@ -498,7 +493,7 @@ def test_cold_direct_imports(module):
 import importlib
 module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
-from structax.rules import default_rules
+from structax import default_rules
 assert importlib.import_module(module.__name__) is module
 assert len(rules) == 110
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
@@ -513,8 +508,8 @@ def test_direct_hermitian_matrix_function_and_eigenpairs():
     expected_function = (expected_vectors / np.sqrt(expected_values)) @ expected_vectors.T
     with use_backend("numpy"):
         operator = stx.dense(matrix, stx.positive_definite)
-        actual = stx.compute(stx.matrix(inv_sqrt(operator))).unwrap()
-        values, vectors = stx.compute(eigenpairs(operator)).unwrap()
+        actual = stx.compute(stx.dense_entries(inv_sqrtm(operator)), errors="raise")
+        values, vectors = stx.compute(eigenpairs(operator), errors="raise")
     np.testing.assert_allclose(actual, expected_function, atol=1e-13)
     np.testing.assert_allclose(values, expected_values, atol=1e-13)
     np.testing.assert_allclose(matrix @ vectors, vectors * values, atol=1e-13)
@@ -530,10 +525,10 @@ def test_direct_matrix_function_schur_parlett():
         - np.cos(0.3) / 2 * (nilpotent @ nilpotent)
     )
     with use_backend("numpy"):
-        query = stx.matrix(cos(stx.dense(matrix)))
+        query = stx.dense_entries(cosm(stx.dense(matrix)))
         plan = stx.plan(query)
         assert "matrix_function_schur" in plan.explain()
-        np.testing.assert_allclose(plan(query).unwrap(), expected, atol=1e-13)
+        np.testing.assert_allclose(plan(query, errors="raise"), expected, atol=1e-13)
 
 
 EXPECTED_RULES = (
@@ -552,7 +547,7 @@ EXPECTED_RULES = (
     ("chebyshev_pullback", "Structax.SpectralExtra.chebyshev"),
     ("apply_taylor_exp", "Structax.SpectralExtra.exp_action"),
     ("augmented_phi_action", "Structax.SpectralExtra.phi_power"),
-    ("scalar_function_of_eigen", "Structax.Functions.of_eigen"),
+    ("matrix_function_of_eigen", "Structax.Functions.of_eigen"),
     ("matrix_function_eigen", "Structax.Functions.of_eigen"),
     ("normal_schur_eigen", "Structax.Functions.normal_schur"),
     ("matrix_function_schur", "Structax.Functions.schur_parlett"),
@@ -563,8 +558,8 @@ EXPECTED_RULES = (
     ("matrix_function_trace_pullback", "Structax.Functions.frechet_block"),
     ("matrix_function_diagonal_tangent", "Structax.Functions.frechet_block"),
     ("matrix_function_diagonal_pullback", "Structax.Functions.frechet_block"),
-    ("matrix_function_quad_tangent", "Structax.Functions.frechet_block"),
-    ("matrix_function_quad_pullback", "Structax.Functions.frechet_block"),
+    ("matrix_function_quadratic_form_tangent", "Structax.Functions.frechet_block"),
+    ("matrix_function_quadratic_form_pullback", "Structax.Functions.frechet_block"),
     ("lanczos_hermitian_domain", "Structax.Functions.lanczos_hermitian_domain"),
     ("lanczos_positive_domain", "Structax.Functions.lanczos_positive_domain"),
     ("lanczos_nonnegative_domain", "Structax.Functions.lanczos_nonnegative_domain"),
@@ -574,16 +569,16 @@ EXPECTED_RULES = (
 )
 
 EXPORT_MODULES = {
-    "cos": "scalar",
-    "cosh": "scalar",
-    "sin": "scalar",
-    "sinh": "scalar",
-    "tanh": "scalar",
-    "inv_sqrt": "scalar",
-    "scalar_function": "scalar",
-    "chebyshev_poly": "chebyshev",
-    "chebyshev_polys": "chebyshev",
-    "ChebyshevPolynomial": "chebyshev",
+    "cosm": "scalar",
+    "coshm": "scalar",
+    "sinm": "scalar",
+    "sinhm": "scalar",
+    "tanhm": "scalar",
+    "inv_sqrtm": "scalar",
+    "matrix_function": "scalar",
+    "chebyshev_action": "chebyshev",
+    "chebyshev_actions": "chebyshev",
+    "ChebyshevAction": "chebyshev",
     "phi_action": "taylor",
     "PhiAction": "taylor",
     "TaylorExp": "taylor",
@@ -639,7 +634,7 @@ def test_cold_submodule_import_preserves_registry(module):
 import importlib
 first = importlib.import_module("structax.functions.matrix_functions.{module}")
 from structax.functions import matrix_functions
-from structax.rules import default_rules
+from structax import default_rules
 assert len(matrix_functions.rules) == 70
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
@@ -650,17 +645,16 @@ assert importlib.import_module(first.__name__) is first
 
 def test_function_chain_returns_base_and_inner_to_outer_functions():
     base = stx.dense(np.eye(2))
-    expression = mf.cos(stx.exp(base))
+    expression = mf.cosm(stx.expm(base))
     operand, functions = function_chain(expression)
     assert operand is base
-    assert functions == (expression.operand.function, mf.cos)
+    assert functions == (expression.operand.function, mf.cosm)
     for function in functions:
         operand = function(operand)
     assert same(operand, expression)
     assert function_chain(base) == (base, ())
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         ("spectrum", [(0.6, 1.4, 2.7), (1.0, 1.00000001, 1.0), (1.0, 3.0, 1.0)]),
@@ -671,10 +665,9 @@ def test_schur_parlett_smoke(spectrum, function, reference):
     test_schur_parlett(spectrum, function, reference)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
-        ("function,reference", [(exp, sla.expm), (mf.cos, sla.cosm), (log, sla.logm)]),
+        ("function,reference", [(expm, sla.expm), (mf.cosm, sla.cosm), (logm, sla.logm)]),
         ("properties", [(), (stx.hermitian,)]),
     )
 )
@@ -682,28 +675,26 @@ def test_frechet_action_smoke(properties, function, reference):
     test_frechet_action(properties, function, reference)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
-        ("properties", [(), (stx.hermitian,)]), ("function", [log, sqrt, mf.inv_sqrt])
+        ("properties", [(), (stx.hermitian,)]), ("function", [logm, sqrtm, mf.inv_sqrtm])
     )
 )
 def test_invalid_domain_smoke(function, properties):
     test_invalid_domain(function, properties)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(
     *representative_cases(
         (
             "function,reference",
             [
-                (exp, np.exp),
-                (log, np.log),
-                (sqrt, np.sqrt),
-                (mf.inv_sqrt, lambda x: 1 / np.sqrt(x)),
-                (mf.cos, np.cos),
-                (mf.tanh, np.tanh),
+                (expm, np.exp),
+                (logm, np.log),
+                (sqrtm, np.sqrt),
+                (mf.inv_sqrtm, lambda x: 1 / np.sqrt(x)),
+                (mf.cosm, np.cos),
+                (mf.tanhm, np.tanh),
             ],
         )
     )
@@ -712,13 +703,11 @@ def test_slq_traces_smoke(function, reference):
     test_slq_traces(function, reference)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("kind", ["banded", "sparse", "kron"])))
 def test_lanczos_action_and_nonconvergence_smoke(kind):
     test_lanczos_action_and_nonconvergence(kind)
 
 
-@pytest.mark.usefixtures("double_precision")
 @pytest.mark.parametrize(*representative_cases(("properties", [(), (stx.hermitian,)])))
 def test_frechet_trace_diagonal_and_quad_smoke(properties):
     test_frechet_trace_diagonal_and_quad(properties)
@@ -768,7 +757,7 @@ def test_phi_action_eager_torch_rhs(dtype, columns):
             torch.as_tensor(b1),
             method=stx.TaylorExp(rtol=1e-6),
         )
-        answer = stx.compute(query)
+        answer = stx.results(query)
         assert answer.ok, answer
         values = answer.value.detach().cpu().numpy()
         assert values.dtype == np.dtype(dtype)

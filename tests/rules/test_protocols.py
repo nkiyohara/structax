@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import ClassVar
 
 import jax
 import jax.numpy as jnp
@@ -13,35 +12,24 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax import kernels
+from structax import default_rules, kernels
 from structax.backends import canonical_dtype, register_kinds, use_backend
-from structax.ir import check, guard
+from structax.ir import guard, require
 from structax.operators import Array, Inverse, Leaf, Sum, Zero, same
+from structax.operators.capabilities import (
+    is_directly_solvable,
+    is_scalar_triangular,
+    stored_frobenius_parts,
+)
 from structax.queries import Apply
-from structax.rules import default_rules, protocols, reduction, shapes
+from structax.rules import forms, protocols, reduction
 
-jax.config.update("jax_enable_x64", True)
-
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
 
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def array(request):
-    if request.param == "numpy":
-        return np.asarray
-    if request.param == "jax":
-        return jnp.asarray
-    torch = pytest.importorskip("torch")
-    return torch.as_tensor
-
-
-def compute(query, *, form=0):
-    return stx.compute(query, rules=RULES, limits=stx.Limits(form=form))
-
-
-def test_sum_coalesces_nonadjacent_terms_and_cancellation(array):
-    a = stx.dense(array(np.eye(3)))
-    b = stx.diag(array(np.arange(3.0)))
+def test_sum_coalesces_nonadjacent_terms_and_cancellation(backend):
+    a = stx.dense(backend.array(np.eye(3)))
+    b = stx.diag(backend.array(np.arange(3.0)))
     assert same(a + a, 2 * a)
     assert same(2 * a + 3 * a, 5 * a)
     assert same(a + b + a, 2 * a + b)
@@ -51,10 +39,15 @@ def test_sum_coalesces_nonadjacent_terms_and_cancellation(array):
     assert cancelled.shape == a.shape and cancelled.dtype == a.dtype
     assert same(2 * a - a, a)
     assert same((a @ b) + (a @ b), 2 * (a @ b))
-    wide = stx.dense(array(np.eye(3, dtype=np.complex128)))
+    wide = stx.dense(backend.array(np.eye(3, dtype=np.complex128)))
     mixed = wide - wide + a
     assert mixed.dtype == wide.dtype
-    np.testing.assert_allclose(compute(stx.apply(mixed, array(np.ones(3)))).value, 1)
+    np.testing.assert_allclose(
+        stx.compute(
+            stx.apply(mixed, backend.array(np.ones(3))), limits=stx.Limits(max_dense_entries=0)
+        ),
+        1,
+    )
 
 
 def test_sum_dynamic_weights_jax():
@@ -64,7 +57,7 @@ def test_sum_dynamic_weights_jax():
     def value(w):
         op = w[0] * a + w[1] * a
         assert isinstance(op, Sum) and len(op.terms) == 1
-        return stx.compute(stx.apply(op, x)).value.sum()
+        return stx.compute(stx.apply(op, x)).sum()
 
     weights = jnp.array([2.0, 3.0])
     expected = (a.matrix @ x).sum()
@@ -81,20 +74,26 @@ def test_sum_dynamic_weights_torch():
     weights = torch.tensor([2.0, 3.0], dtype=torch.float64, requires_grad=True)
     op = weights[0] * a + weights[1] * a
     assert len(op.terms) == 1
-    value = stx.compute(stx.apply(op, torch.ones(3, dtype=torch.float64))).value.sum()
+    value = stx.compute(stx.apply(op, torch.ones(3, dtype=torch.float64))).sum()
     value.backward()
     torch.testing.assert_close(weights.grad, torch.full_like(weights, a.matrix.sum()))
 
 
-def test_positive_sum_weights_keep_promises(array):
-    a = stx.diag(array(np.array([1.0, 2.0])), stx.positive_definite)
-    combined = stx.positive(array(2.0)) * a + stx.positive(array(3.0)) * a
+def test_positive_sum_weights_keep_promises(backend):
+    a = stx.diag(backend.array(np.array([1.0, 2.0])), stx.positive_definite)
+    combined = (
+        stx.positive_scalar(backend.array(2.0)) * a + stx.positive_scalar(backend.array(3.0)) * a
+    )
     assert len(combined.terms) == 1
-    assert isinstance(combined.weights[0], stx.PositiveScalar)
-    np.testing.assert_allclose(compute(stx.diagonal(combined)).value, [5.0, 10.0])
-    regular = stx.positive(array(2.0)) * a - a
-    assert not isinstance(regular.weights[0], stx.PositiveScalar)
-    np.testing.assert_allclose(compute(stx.diagonal(regular)).value, [1.0, 2.0])
+    assert isinstance(combined.weights[0], stx.operators.PositiveScalar)
+    np.testing.assert_allclose(
+        stx.compute(stx.diagonal(combined), limits=stx.Limits(max_dense_entries=0)), [5.0, 10.0]
+    )
+    regular = stx.positive_scalar(backend.array(2.0)) * a - a
+    assert not isinstance(regular.weights[0], stx.operators.PositiveScalar)
+    np.testing.assert_allclose(
+        stx.compute(stx.diagonal(regular), limits=stx.Limits(max_dense_entries=0)), [1.0, 2.0]
+    )
 
 
 @pytest.mark.slow
@@ -116,59 +115,65 @@ def test_positive_sum_weights_keep_promises(array):
         "kron",
         "blocks",
         "stack",
-        "hadamard",
+        "multiply",
         "linear",
     ],
 )
 @pytest.mark.parametrize("orientation", ["plain", "adjoint"])
-def test_entries_match_independent_dense(array, kind, orientation):
+def test_entries_match_independent_dense(backend, kind, orientation):
     matrix = np.arange(1.0, 10.0).reshape(3, 3) + 1j * np.eye(3)
-    a = stx.dense(array(matrix))
+    a = stx.dense(backend.array(matrix))
     diagonal = np.array([2.0, -3.0, 0.0])
     if kind == "diagonal":
-        a, matrix = stx.diag(array(diagonal)), np.diag(diagonal)
+        a, matrix = stx.diag(backend.array(diagonal)), np.diag(diagonal)
     elif kind == "identity":
         a, matrix = stx.identity(3), np.eye(3)
     elif kind == "zero":
         a, matrix = Zero((3, 3)), np.zeros((3, 3))
     elif kind == "triangular":
-        a, matrix = stx.triangular(array(matrix), unit=True), np.tril(matrix, -1) + np.eye(3)
+        a, matrix = (
+            stx.triangular(backend.array(matrix), unit=True),
+            np.tril(matrix, -1) + np.eye(3),
+        )
     elif kind == "permutation":
-        a, matrix = stx.permutation(array(np.array([2, 0, 1]))), np.eye(3)[[2, 0, 1]]
+        a, matrix = stx.permutation(backend.array(np.array([2, 0, 1]))), np.eye(3)[[2, 0, 1]]
     elif kind == "selection":
-        a, matrix = stx.select(array(np.array([2, 0, 2])), 3), np.eye(3)[[2, 0, 2]]
+        a, matrix = stx.selection(backend.array(np.array([2, 0, 2])), 3), np.eye(3)[[2, 0, 2]]
     elif kind == "banded":
-        a = stx.banded((array(diagonal), array(np.array([4.0, 5.0]))), (0, -1))
+        a = stx.banded((backend.array(diagonal), backend.array(np.array([4.0, 5.0]))), (0, -1))
         matrix = np.diag(diagonal) + np.diag([4.0, 5.0], -1)
     elif kind == "toeplitz":
-        a = stx.toeplitz(array(np.array([1.0 + 1j, 2.0])), n=3)
+        a = stx.toeplitz(backend.array(np.array([1.0 + 1j, 2.0])), n=3)
         matrix = np.array([[1 + 1j, 2, 0], [2, 1 + 1j, 2], [0, 2, 1 + 1j]])
     elif kind == "circulant":
         column = np.array([1.0 + 1j, 2.0, 3.0])
-        a = stx.circulant(array(column))
+        a = stx.circulant(backend.array(column))
         matrix = column[(np.arange(3)[:, None] - np.arange(3)) % 3]
     elif kind == "sum":
-        a, matrix = 2 * a + stx.diag(array(diagonal)), 2 * matrix + np.diag(diagonal)
+        a, matrix = 2 * a + stx.diag(backend.array(diagonal)), 2 * matrix + np.diag(diagonal)
     elif kind == "product":
         u = np.arange(6.0).reshape(3, 2) + 1j
         v = np.arange(8.0).reshape(2, 4) - 1j
-        a, matrix = stx.dense(array(u)) @ stx.dense(array(v)), u @ v
+        a, matrix = stx.dense(backend.array(u)) @ stx.dense(backend.array(v)), u @ v
     elif kind == "kron":
-        a, matrix = stx.kron(a, stx.diag(array(diagonal))), np.kron(matrix, np.diag(diagonal))
+        a, matrix = (
+            stx.kron(a, stx.diag(backend.array(diagonal))),
+            np.kron(matrix, np.diag(diagonal)),
+        )
     elif kind == "blocks":
-        a = stx.block_diag(a, stx.diag(array(diagonal)))
+        a = stx.block_diag(a, stx.diag(backend.array(diagonal)))
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), np.diag(diagonal)]])
     elif kind == "stack":
         matrices = np.stack([matrix, matrix * 2])
-        a = stx.direct_sum(stx.dense, array(matrices))
+        a = stx.mapped_direct_sum(stx.dense, backend.array(matrices))
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), matrix * 2]])
-    elif kind == "hadamard":
-        a, matrix = stx.hadamard(a, a), matrix * matrix
+    elif kind == "multiply":
+        a, matrix = stx.multiply(a, a), matrix * matrix
     elif kind == "linear":
         from structax import kernels as k
 
         a = stx.linear(
-            lambda x, m: k.matmul(m, x), matrix.shape, matrix.dtype, inputs=(array(matrix),)
+            lambda x, m: k.matmul(m, x), matrix.shape, matrix.dtype, inputs=(backend.array(matrix),)
         )
     if orientation == "adjoint":
         a, matrix = a.H, matrix.conj().T
@@ -177,29 +182,44 @@ def test_entries_match_independent_dense(array, kind, orientation):
             from structax import kernels as k
 
             a = stx.linear(
-                lambda x, m: k.matmul(m, x), matrix.shape, matrix.dtype, inputs=(array(matrix),)
+                lambda x, m: k.matmul(m, x),
+                matrix.shape,
+                matrix.dtype,
+                inputs=(backend.array(matrix),),
             )
     rows, cols = np.indices(matrix.shape)
     rows, cols = rows.ravel(), cols.ravel()
-    answer = compute(protocols.entries(a, array(rows), array(cols)))
+    answer = stx.results(
+        protocols.entries(a, backend.array(rows), backend.array(cols)),
+        limits=stx.Limits(max_dense_entries=0),
+    )
     assert answer.ok
     np.testing.assert_allclose(answer.value, matrix[rows, cols], atol=1e-12)
 
 
 @pytest.mark.parametrize("bad", [-1, 3, 2**32 + 1])
-def test_entries_out_of_bounds_are_violated(array, bad):
-    a = stx.diag(array(np.ones(3)))
-    answer = compute(protocols.entries(a, array(np.array([0, bad])), array(np.array([0, 1]))))
+def test_entries_out_of_bounds_are_violated(backend, bad):
+    a = stx.diag(backend.array(np.ones(3)))
+    answer = stx.results(
+        protocols.entries(a, backend.array(np.array([0, bad])), backend.array(np.array([0, 1]))),
+        limits=stx.Limits(max_dense_entries=0),
+    )
     assert answer.status == stx.Status.VIOLATED
 
 
-def test_entries_empty_and_invalid_empty_dimension(array):
-    a = stx.dense(array(np.empty((0, 3))))
-    assert compute(
-        protocols.entries(a, array(np.array([], dtype=int)), array(np.array([], dtype=int)))
+def test_entries_empty_and_invalid_empty_dimension(backend):
+    a = stx.dense(backend.array(np.empty((0, 3))))
+    assert stx.results(
+        protocols.entries(
+            a, backend.array(np.array([], dtype=int)), backend.array(np.array([], dtype=int))
+        ),
+        limits=stx.Limits(max_dense_entries=0),
     ).ok
     assert (
-        compute(protocols.entries(a, array(np.array([0])), array(np.array([0])))).status
+        stx.results(
+            protocols.entries(a, backend.array(np.array([0])), backend.array(np.array([0]))),
+            limits=stx.Limits(max_dense_entries=0),
+        ).status
         == stx.Status.VIOLATED
     )
 
@@ -208,7 +228,9 @@ def test_entries_jit_vmap_and_ad():
     rows, cols = jnp.array([0, 1, 1]), jnp.array([1, 0, 0])
 
     def value(matrix):
-        return compute(protocols.entries(stx.dense(matrix), rows, cols)).value
+        return stx.compute(
+            protocols.entries(stx.dense(matrix), rows, cols), limits=stx.Limits(max_dense_entries=0)
+        )
 
     matrix = jnp.arange(4.0).reshape(2, 2)
     np.testing.assert_allclose(jax.jit(value)(matrix), [1, 2, 2])
@@ -217,7 +239,11 @@ def test_entries_jit_vmap_and_ad():
     np.testing.assert_allclose(
         jax.jit(jax.vmap(value))(jnp.stack([matrix, 2 * matrix])), [[1, 2, 2], [2, 4, 4]]
     )
-    checked = jax.jit(lambda r: compute(protocols.entries(stx.dense(matrix), r, cols)))
+    checked = jax.jit(
+        lambda r: stx.results(
+            protocols.entries(stx.dense(matrix), r, cols), limits=stx.Limits(max_dense_entries=0)
+        )
+    )
     assert checked(jnp.array([-1, 0, 0])).status == stx.Status.VIOLATED
 
 
@@ -227,7 +253,9 @@ def test_entries_torch_autograd():
     rows, cols = torch.tensor([0, 1, 1]), torch.tensor([1, 0, 0])
 
     def value(m):
-        return compute(protocols.entries(stx.dense(m), rows, cols)).value
+        return stx.compute(
+            protocols.entries(stx.dense(m), rows, cols), limits=stx.Limits(max_dense_entries=0)
+        )
 
     value(matrix).sum().backward()
     torch.testing.assert_close(
@@ -253,9 +281,9 @@ def test_entries_torch_autograd():
         "spectral",
     ],
 )
-def test_inertia_structural(array, kind):
+def test_inertia_structural(backend, kind):
     d = np.array([2.0, -3.0, 0.0])
-    a, expected = stx.diag(array(d)), [1, 1, 1]
+    a, expected = stx.diag(backend.array(d)), [1, 1, 1]
     form = 0
     if kind == "identity":
         a, expected = stx.identity(3), [3, 0, 0]
@@ -264,35 +292,41 @@ def test_inertia_structural(array, kind):
     elif kind == "blocks":
         a, expected = stx.block_diag(a, stx.identity(2)), [3, 1, 1]
     elif kind == "stack":
-        a, expected = stx.direct_sum(stx.diag, array(np.stack([d, -d]))), [2, 2, 2]
+        a, expected = stx.mapped_direct_sum(stx.diag, backend.array(np.stack([d, -d]))), [2, 2, 2]
     elif kind == "positive":
         a, expected = (
-            stx.diag(array(np.array([2.0, 3.0])), stx.positive_definite) + stx.identity(2),
+            stx.diag(backend.array(np.array([2.0, 3.0])), stx.positive_definite) + stx.identity(2),
             [2, 0, 0],
         )
     elif kind == "negative":
-        a, expected = -2 * stx.diag(array(np.array([2.0, 3.0, -1.0]))), [1, 2, 0]
+        a, expected = -2 * stx.diag(backend.array(np.array([2.0, 3.0, -1.0]))), [1, 2, 0]
     elif kind == "dynamic_zero":
-        a, expected = array(0.0) * a, [0, 0, 3]
+        a, expected = backend.array(0.0) * a, [0, 0, 3]
     elif kind == "kron":
-        a, expected = stx.kron(a, stx.diag(array(np.array([-1.0, -2.0])))), [2, 2, 2]
+        a, expected = stx.kron(a, stx.diag(backend.array(np.array([-1.0, -2.0])))), [2, 2, 2]
     elif kind == "congruence":
-        x = stx.triangular(array(np.array([[2.0, 0, 0], [1, 3, 0], [2, 1, 4.0]])))
+        x = stx.triangular(backend.array(np.array([[2.0, 0, 0], [1, 3, 0], [2, 1, 4.0]])))
         a = x @ a @ x.H
     elif kind == "spectral":
         matrix = np.array([[2.0, 1.0, 0.0], [1.0, -2.0, 0.0], [0.0, 0.0, 0.0]])
-        a, form = stx.dense(array(matrix), stx.hermitian), 9
-    answer = compute(protocols.inertia(a), form=form)
+        a, form = stx.dense(backend.array(matrix), stx.hermitian), 9
+    answer = stx.results(protocols.inertia(a), limits=stx.Limits(max_dense_entries=form))
     assert answer.ok
     np.testing.assert_array_equal(answer.value, expected)
 
 
-def test_inertia_tolerance_and_limits(array):
-    a = stx.diag(array(np.array([1e-8, -1e-8, 3.0, -2.0])))
-    np.testing.assert_array_equal(compute(protocols.inertia(a, atol=1e-7)).value, [1, 1, 2])
-    bad = stx.diag(array(np.array([1.0 + 1j, 2.0])))
-    assert compute(protocols.inertia(bad)).status == stx.Status.VIOLATED
-    a = stx.dense(array(np.array([[2.0, 1.0], [1.0, -2.0]])), stx.hermitian)
+def test_inertia_tolerance_and_limits(backend):
+    a = stx.diag(backend.array(np.array([1e-8, -1e-8, 3.0, -2.0])))
+    np.testing.assert_array_equal(
+        stx.compute(protocols.inertia(a, atol=1e-7), limits=stx.Limits(max_dense_entries=0)),
+        [1, 1, 2],
+    )
+    bad = stx.diag(backend.array(np.array([1.0 + 1j, 2.0])))
+    assert (
+        stx.results(protocols.inertia(bad), limits=stx.Limits(max_dense_entries=0)).status
+        == stx.Status.VIOLATED
+    )
+    a = stx.dense(backend.array(np.array([[2.0, 1.0], [1.0, -2.0]])), stx.hermitian)
     # Stored dense input is already formed; use an action-only Hermitian map.
     from structax import kernels as k
 
@@ -300,8 +334,10 @@ def test_inertia_tolerance_and_limits(array):
         lambda x, m: k.matmul(m, x), (2, 2), a.dtype, stx.hermitian, inputs=(a.matrix,)
     )
     with pytest.raises(stx.PlanningError):
-        compute(protocols.inertia(action))
-    np.testing.assert_array_equal(compute(protocols.inertia(action), form=4).value, [1, 1, 0])
+        stx.results(protocols.inertia(action), limits=stx.Limits(max_dense_entries=0))
+    np.testing.assert_array_equal(
+        stx.compute(protocols.inertia(action), limits=stx.Limits(max_dense_entries=4)), [1, 1, 0]
+    )
 
 
 def test_coalesced_products_cost_less_than_repeated_terms():
@@ -313,17 +349,23 @@ def test_coalesced_products_cost_less_than_repeated_terms():
         cost = stx.cost(stx.apply(op, x))
         return sum(float(w.flops) for w in (cost.factor, *cost.queries.values(), cost.checks))
 
-    repeated = flops(Sum((1, 1), (b @ c, b @ c)))
-    for op in (b @ c + b @ c, b @ (c + c), (b + b) @ c):
+    # Literal unit coefficients need no multiply. Non-unit coefficients still cost
+    # two multiplies when the operator sum has deliberately bypassed coalescing.
+    unit_terms = Sum((1, 1), (b @ c, b @ c))
+    repeated = flops(Sum((3, -1), (b @ c, b @ c)))
+    for op in (unit_terms, b @ c + b @ c, b @ (c + c), (b + b) @ c):
         assert flops(op) <= flops(2 * (b @ c)) < repeated
-        np.testing.assert_allclose(stx.compute(stx.apply(op, x)).value, 1600)
+        np.testing.assert_allclose(stx.compute(stx.apply(op, x)), 1600)
 
 
 def test_entries_of_inverse_derivatives():
     rows, cols = jnp.array([0, 1, 1]), jnp.array([0, 1, 1])
 
     def value(diagonal):
-        return compute(protocols.entries(stx.inv(stx.diag(diagonal)), rows, cols)).value
+        return stx.compute(
+            protocols.entries(stx.inv(stx.diag(diagonal)), rows, cols),
+            limits=stx.Limits(max_dense_entries=0),
+        )
 
     diagonal = jnp.array([2.0, 3.0])
     np.testing.assert_allclose(jax.grad(lambda d: value(d).sum())(diagonal), [-1 / 4, -2 / 9])
@@ -339,51 +381,62 @@ def test_entries_thin_products_and_complex_derivatives():
 
     def value(x):
         return jnp.real(
-            compute(protocols.entries(stx.dense(x) @ stx.dense(v), rows, cols)).value
+            stx.compute(
+                protocols.entries(stx.dense(x) @ stx.dense(v), rows, cols),
+                limits=stx.Limits(max_dense_entries=0),
+            )
         ).sum()
 
     expected = jax.grad(lambda x: jnp.real((x @ v)[rows, cols]).sum())(u)
     np.testing.assert_allclose(jax.jit(jax.grad(value))(u), expected)
 
 
-def test_inertia_positive_cutoffs_do_not_use_congruence_signs(array):
-    d = stx.diag(array(np.array([1.0, -1.0])))
-    x = stx.diag(array(np.array([0.01, 10.0])))
+def test_inertia_positive_cutoffs_do_not_use_congruence_signs(backend):
+    d = stx.diag(backend.array(np.array([1.0, -1.0])))
+    x = stx.diag(backend.array(np.array([0.01, 10.0])))
     a = x @ d @ x.H
-    np.testing.assert_array_equal(compute(protocols.inertia(a, atol=0.1), form=4).value, [0, 1, 1])
-    product = stx.kron(d, stx.diag(array(np.array([0.01, 10.0]))))
     np.testing.assert_array_equal(
-        compute(protocols.inertia(product, atol=0.1), form=16).value, [1, 1, 2]
+        stx.compute(protocols.inertia(a, atol=0.1), limits=stx.Limits(max_dense_entries=4)),
+        [0, 1, 1],
+    )
+    product = stx.kron(d, stx.diag(backend.array(np.array([0.01, 10.0]))))
+    np.testing.assert_array_equal(
+        stx.compute(protocols.inertia(product, atol=0.1), limits=stx.Limits(max_dense_entries=16)),
+        [1, 1, 2],
     )
 
 
-def test_inertia_invalid_congruence_and_positive_promise(array):
-    x = stx.diag(array(np.array([0.0, 1.0])))
-    a = x @ stx.diag(array(np.array([1.0, -1.0]))) @ x.H
-    answer = compute(protocols.inertia(a))
+def test_inertia_invalid_congruence_and_positive_promise(backend):
+    x = stx.diag(backend.array(np.array([0.0, 1.0])))
+    a = x @ stx.diag(backend.array(np.array([1.0, -1.0]))) @ x.H
+    answer = stx.results(protocols.inertia(a), limits=stx.Limits(max_dense_entries=0))
     # A singular basis is not a valid Sylvester certificate; another exact
     # structured spectral route can still answer this operator correctly.
     if answer.ok:
         np.testing.assert_array_equal(answer.value, [0, 1, 1])
     else:
         assert answer.status in (stx.Status.UNRESOLVED, stx.Status.VIOLATED)
-    bad = stx.diag(array(np.array([-2.0, -3.0])), stx.positive_definite) + stx.identity(2)
-    assert not compute(protocols.inertia(bad)).ok
+    bad = stx.diag(backend.array(np.array([-2.0, -3.0])), stx.positive_definite) + stx.identity(2)
+    assert not stx.results(protocols.inertia(bad), limits=stx.Limits(max_dense_entries=0)).ok
 
 
 def test_inertia_empty_jit_and_dynamic_signs():
-    empty = compute(protocols.inertia(stx.diag(jnp.empty(0))))
+    empty = stx.results(
+        protocols.inertia(stx.diag(jnp.empty(0))), limits=stx.Limits(max_dense_entries=0)
+    )
     assert empty.ok
     np.testing.assert_array_equal(empty.value, [0, 0, 0])
     a = stx.diag(jnp.array([1.0, 2.0, -1.0]))
-    evaluate = jax.jit(lambda w: compute(protocols.inertia(w * a)))
+    evaluate = jax.jit(
+        lambda w: stx.results(protocols.inertia(w * a), limits=stx.Limits(max_dense_entries=0))
+    )
     for w, expected in [(2.0, [2, 1, 0]), (-2.0, [1, 2, 0]), (0.0, [0, 0, 3])]:
         answer = evaluate(jnp.array(w))
         assert answer.ok
         np.testing.assert_array_equal(answer.value, expected)
 
 
-def test_entries_validate_both_coordinates_and_selection_promises(array):
+def test_entries_validate_both_coordinates_and_selection_promises(backend):
     for a in (
         stx.identity(2),
         stx.block_diag(stx.identity(1), stx.identity(1)),
@@ -391,12 +444,22 @@ def test_entries_validate_both_coordinates_and_selection_promises(array):
     ):
         for rows, cols in [([2], [0]), ([0], [-1])]:
             assert (
-                compute(protocols.entries(a, array(np.array(rows)), array(np.array(cols)))).status
+                stx.results(
+                    protocols.entries(
+                        a, backend.array(np.array(rows)), backend.array(np.array(cols))
+                    ),
+                    limits=stx.Limits(max_dense_entries=0),
+                ).status
                 == stx.Status.VIOLATED
             )
-    malformed = stx.select(array(np.array([5, 0])), 2)
+    malformed = stx.selection(backend.array(np.array([5, 0])), 2)
     assert (
-        compute(protocols.entries(malformed, array(np.array([0])), array(np.array([0])))).status
+        stx.results(
+            protocols.entries(
+                malformed, backend.array(np.array([0])), backend.array(np.array([0]))
+            ),
+            limits=stx.Limits(max_dense_entries=0),
+        ).status
         == stx.Status.VIOLATED
     )
 
@@ -410,16 +473,16 @@ def test_protocol_rule_proofs_are_declared():
     assert all(rule.proof in declared for rule in protocols.rules)
 
 
-def test_inertia_complex_hermitian_and_composed_basis(array):
+def test_inertia_complex_hermitian_and_composed_basis(backend):
     matrix = np.array([[2.0, 1j], [-1j, -2.0]])
-    a = stx.dense(array(matrix), stx.hermitian)
-    answer = compute(protocols.inertia(a), form=4)
+    a = stx.dense(backend.array(matrix), stx.hermitian)
+    answer = stx.results(protocols.inertia(a), limits=stx.Limits(max_dense_entries=4))
     assert answer.ok
     np.testing.assert_array_equal(answer.value, [1, 1, 0])
-    x = stx.triangular(array(np.array([[2.0 + 1j, 0], [1.0, 3.0]])))
-    y = stx.triangular(array(np.array([[1.0 - 1j, 0], [2.0, 2.0]])))
-    a = (x @ y) @ stx.diag(array(np.array([1.0, -1.0]))) @ (x @ y).H
-    answer = compute(protocols.inertia(a))
+    x = stx.triangular(backend.array(np.array([[2.0 + 1j, 0], [1.0, 3.0]])))
+    y = stx.triangular(backend.array(np.array([[1.0 - 1j, 0], [2.0, 2.0]])))
+    a = (x @ y) @ stx.diag(backend.array(np.array([1.0, -1.0]))) @ (x @ y).H
+    answer = stx.results(protocols.inertia(a), limits=stx.Limits(max_dense_entries=0))
     assert answer.ok
     np.testing.assert_array_equal(answer.value, [1, 1, 0])
 
@@ -429,7 +492,6 @@ class CustomDiagonal(Leaf):
     """An extension supplies its structure and solve without a core type list."""
 
     values: Array
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -444,6 +506,30 @@ class CustomDiagonal(Leaf):
         return (values if vector.ndim == 1 else values[:, None]) * vector
 
 
+@is_directly_solvable.register
+def _custom_diagonal_solve(op: CustomDiagonal) -> bool:
+    return True
+
+
+@stored_frobenius_parts.register
+def _custom_diagonal_parts(op: CustomDiagonal):
+    return (op.values,) if op.orientation == "plain" else None
+
+
+def test_optional_stored_frobenius_parts_respect_formation_limits():
+    register_kinds()
+    with use_backend("numpy"):
+        custom = CustomDiagonal(np.array([3.0, 4.0]))
+        np.testing.assert_allclose(
+            stx.compute(stx.norm(custom), limits=stx.Limits(max_dense_entries=0)), 5.0
+        )
+        with pytest.raises(stx.PlanningError):
+            stx.results(stx.norm(custom.H), limits=stx.Limits(max_dense_entries=0))
+        np.testing.assert_allclose(
+            stx.compute(stx.norm(custom.H), limits=stx.Limits(max_dense_entries=4)), 5.0
+        )
+
+
 @reduction(
     Apply,
     where=lambda a: isinstance(a.operand, CustomDiagonal),
@@ -452,7 +538,7 @@ class CustomDiagonal(Leaf):
 def solve_custom_diagonal(a: Inverse, vector: Array) -> Array:
     values = a.operand.oriented(a.operand.values)
     divisor = values if len(vector.shape) == 1 else values[:, None]
-    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     return guard(vector / divisor, valid)
 
 
@@ -460,18 +546,18 @@ def test_custom_leaf_capability_supports_composite_solve():
     register_kinds()
     with use_backend("numpy"):
         custom = CustomDiagonal(np.array([2.0, 3.0, 4.0]))
-        assert shapes.solvable.parts(custom) == (custom,)
+        assert forms.solvable.parts(custom) == (custom,)
         coefficient = stx.diag(np.array([3.0, 2.0, 5.0])) @ custom
-        assert shapes.solvable.parts(coefficient) == (coefficient,)
+        assert forms.solvable.parts(coefficient) == (coefficient,)
         rhs = np.arange(1.0, 4.0)
         query = stx.solve(coefficient, rhs)
         plan = stx.plan(
             query,
             rules=default_rules.extend(solve_custom_diagonal),
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
         assert solve_custom_diagonal in plan.rules_used
-        result = plan(query)
+        result = plan.results(query)
         assert result.status == stx.Status.OK
         np.testing.assert_allclose(result.value, rhs / np.array([6.0, 6.0, 20.0]))
 
@@ -494,9 +580,9 @@ def test_custom_leaf_capability_supports_composite_solve():
 def test_capabilities_respect_static_structure(factory, solvable, triangular):
     with use_backend("numpy"):
         operator = factory()
-        assert operator.is_directly_solvable() is solvable
-        assert operator.is_scalar_triangular() is triangular
-        assert (shapes.solvable.parts(operator) is not None) is solvable
+        assert is_directly_solvable(operator) is solvable
+        assert is_scalar_triangular(operator) is triangular
+        assert (forms.solvable.parts(operator) is not None) is solvable
 
 
 @pytest.mark.parametrize("first", ["structax.rules", "structax.api", "structax.preconditioning"])
@@ -504,12 +590,13 @@ def test_default_rules_import_in_fresh_process(first):
     script = f"""
 import importlib
 importlib.import_module({first!r})
-from structax.rules import default_rules, core_rules
+from structax import default_rules
+from structax.rules import core_rules
 import structax as stx
 from structax.api import default_rules as api_rules
-assert default_rules is stx.rules.default_rules is api_rules
+assert default_rules is stx.default_rules is api_rules
 from structax import ir
-for name in ("ask", "check", "guard", "measure", "norm_witness", "verify"):
+for name in ("ask", "require", "guard", "measure", "norm_witness", "verify_promise"):
     assert getattr(stx.rules, name) is getattr(ir, name)
 assert set(core_rules.rules) < set(default_rules.rules)
 assert len(default_rules.rules) == len(set(default_rules.rules))
@@ -548,7 +635,7 @@ def test_inverse_diagonal_keeps_relative_pivot_guards(kind, orientation):
             operator = operator.T
         elif orientation == "adjoint":
             operator = operator.H
-        result = stx.compute(stx.diagonal(stx.inv(operator)), check=False)
+        result = stx.results(stx.diagonal(stx.inv(operator)), verify_residuals=False)
         assert result.status == stx.Status.UNRESOLVED
 
 
@@ -573,11 +660,11 @@ def test_inverse_diagonal_keeps_relative_pivot_guards(kind, orientation):
                 "kron",
                 "blocks",
                 "stack",
-                "hadamard",
+                "multiply",
                 "linear",
             ],
         ),
     )
 )
-def test_entries_match_independent_dense_smoke(array, kind, orientation):
-    test_entries_match_independent_dense(array, kind, orientation)
+def test_entries_match_independent_dense_smoke(backend, kind, orientation):
+    test_entries_match_independent_dense(backend, kind, orientation)

@@ -4,34 +4,18 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
-from structax.backends import by_name
 from structax.implicit import _solvers, find_root
 
-jax.config.update("jax_enable_x64", True)
 
-
-@pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("at_root", [False, True])
-def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
+def test_final_factor_reused_for_derivatives(autodiff_backend, at_root):
+    backend = autodiff_backend.name
+    array = autodiff_backend.array
     if backend == "torch":
         torch = pytest.importorskip("torch")
-        array = lambda x: torch.tensor(x, dtype=torch.float64)  # noqa: E731
-    else:
-        array = jnp.asarray
-    numerical = by_name(backend)
-    factorizations = []
-    original = numerical.kernels["lu"]
-
-    def lu(matrix):
-        if backend == "jax":
-            jax.debug.callback(lambda value: factorizations.append(np.asarray(value)), matrix)
-        else:
-            factorizations.append(matrix.detach().numpy().copy())
-        return original(matrix)
-
-    monkeypatch.setitem(numerical.kernels, "lu", lu)
     matrix = array([[2.0, 0.2], [0.1, 3.0]])
     expected = array([0.4, -0.6])
     rhs = matrix @ expected + 0.1 * expected**3
@@ -42,12 +26,12 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
             diagonal = torch.diag(0.3 * x**2) if backend == "torch" else jnp.diag(0.3 * x**2)
             return stx.dense(matrix + diagonal)
 
-        return find_root(
+        return find_root.results(
             lambda x, p: matrix @ x + 0.1 * x**3 - p,
             initial,
             p,
             jacobian=jacobian,
-            limits=stx.Limits(form=4),
+            limits=stx.Limits(max_dense_entries=4),
             atol=1e-12,
         )
 
@@ -57,56 +41,47 @@ def test_final_factor_reused_for_derivatives(monkeypatch, backend, at_root):
             result = solve(p)
             return result.value, result.diagnostics.iterations
 
+        # Eager control flow records every Newton step, including the final factor at the root.
+        with jax.disable_jit(), stx.record_plans() as primal:
+            eager = solve(rhs)
         value, pullback, iterations = jax.vjp(with_aux, rhs, has_aux=True)
-        value.block_until_ready()
-        jax.effects_barrier()
-        forward_count = len(factorizations)
-        with stx.inspect() as report:
-            first = pullback(jnp.ones(2))[0]
-            second = pullback(jnp.array([2.0, -1.0]))[0]
-        jax.block_until_ready((first, second))
-        jax.effects_barrier()
-        assert len(factorizations) == forward_count
-        # A retained JVP can also be applied repeatedly without refactoring.
-        value, pushforward = jax.linearize(lambda p: solve(p).value, rhs)
-        value.block_until_ready()
-        jax.effects_barrier()
-        tangent_count = len(factorizations)
-        dx = jax.jit(pushforward)(jnp.ones(2))
-        jax.jit(pushforward)(jnp.array([2.0, -1.0])).block_until_ready()
-        jax.effects_barrier()
-        assert len(factorizations) == tangent_count
-        reference_matrix = np.asarray(matrix) + np.diag(0.3 * np.asarray(expected) ** 2)
-        np.testing.assert_allclose(dx, np.linalg.solve(reference_matrix, np.ones(2)))
-        np.testing.assert_allclose(first, np.linalg.solve(reference_matrix.T, np.ones(2)))
+        np.testing.assert_allclose(value, eager.value)
+        assert iterations == eager.diagnostics.iterations
+        with stx.record_plans() as reverse:
+            first, second = (pullback(seed)[0] for seed in (jnp.ones(2), jnp.array([2.0, -1.0])))
+        _, pushforward = jax.linearize(lambda p: solve(p).value, rhs)
+        with stx.record_plans() as repeated:
+            push = jax.jit(pushforward)
+            dx, dy = push(jnp.ones(2)), push(jnp.array([2.0, -1.0]))
+        assert all(call.cost.factor.flops == 0 for call in repeated.calls)
+        assert repeated.calls
     else:
-        with stx.use_backend("torch"):
-            rhs.requires_grad_()
+        rhs.requires_grad_()
+        with stx.record_plans() as primal:
             answer = solve(rhs)
-            iterations = answer.diagnostics.iterations
-            forward_count = len(factorizations)
-            with stx.inspect() as report:
-                first = torch.autograd.grad(
-                    answer.value, rhs, torch.ones_like(rhs), retain_graph=True
-                )[0]
-                torch.autograd.grad(answer.value, rhs, rhs.new_tensor([2.0, -1.0]))
-            assert len(factorizations) == forward_count
-            before = len(factorizations)
-            _, dx = torch.func.jvp(lambda p: solve(p).value, (rhs,), (torch.ones_like(rhs),))
-            assert len(factorizations) - before == forward_count
-            reference_matrix = matrix + torch.diag(0.3 * expected**2)
-            torch.testing.assert_close(
-                dx, torch.linalg.solve(reference_matrix, torch.ones_like(rhs))
-            )
-            torch.testing.assert_close(
-                first, torch.linalg.solve(reference_matrix.mT, torch.ones_like(rhs))
-            )
-    assert forward_count == int(iterations) + 1
+        iterations = answer.diagnostics.iterations
+        seeds = torch.ones_like(rhs), rhs.new_tensor([2.0, -1.0])
+        with stx.record_plans() as reverse:
+            first = torch.autograd.grad(answer.value, rhs, seeds[0], retain_graph=True)[0]
+            second = torch.autograd.grad(answer.value, rhs, seeds[1])[0]
+        with stx.record_plans() as tangent:
+            _, dx = torch.func.jvp(lambda p: solve(p).value, (rhs,), (seeds[0],))
+        assert len(tangent.calls) == len(primal.calls) + 1
+        assert [call.cost for call in tangent.calls[:-1]] == [call.cost for call in primal.calls]
+        assert tangent.calls[-1].cost.factor.flops == 0
+        _, dy = torch.func.jvp(lambda p: solve(p).value, (rhs,), (seeds[1],))
+
     assert int(iterations) == 0 if at_root else int(iterations) > 0
-    assert report.calls
-    for call in report.calls:
-        assert "lu" not in {instruction.op for instruction in call.plan.program.body}
-        assert not any(rule.name == "form_matrix" for rule in call.plan.rules_used)
+    assert len(primal.calls) == int(iterations) + 1
+    for call in primal.calls:
+        assert [rule.name for rule in call.plan.rules_used].count("lu") == 1
+        assert call.cost.factor.flops > 0
+    assert reverse.calls and not reverse.formed_dense_matrix
+    assert all(call.cost.factor.flops == 0 for call in reverse.calls)
+    reference = np.asarray(matrix) + np.diag(0.3 * np.asarray(expected) ** 2)
+    for tangent, adjoint, seed in ((dx, first, [1.0, 1.0]), (dy, second, [2.0, -1.0])):
+        np.testing.assert_allclose(to_host_array(tangent), np.linalg.solve(reference, seed))
+        np.testing.assert_allclose(to_host_array(adjoint), np.linalg.solve(reference.T, seed))
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -136,7 +111,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
             atol=1e-6,
             derivative_method=derivative_method,
             derivative_rtol=1e-12,
-        ).value
+        )
 
     if backend == "jax":
         value, pullback = jax.vjp(solve, p)
@@ -173,7 +148,7 @@ def test_derivative_failure_preserves_primal_status(backend):
     p, unused = array([1.0, 2.0, 4.0]), array(3.0)
 
     def solve(p, unused):
-        return find_root(
+        return find_root.results(
             lambda x, p, unused: diagonal * x - p,
             array([1.0, 1.0, 1.0]),
             p,
@@ -232,11 +207,11 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
             lambda x, p: diagonal * x + x**3 - p,
             array([0.0, 0.0]),
             p,
-            linear_method=forward_method,
+            inner_method=forward_method,
             derivative_method="direct",
-            limits=stx.Limits(form=4),
+            limits=stx.Limits(max_dense_entries=4),
             atol=1e-12,
-        ).value
+        )
 
     with stx.use_backend(backend):
         if backend == "jax":

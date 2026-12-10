@@ -10,22 +10,13 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
 BARTELS_STEWART = RULES.without("solve_sylvester_hessenberg_schur")
 
 HESSENBERG_SCHUR = RULES.without("solve_sylvester_schur")
 
 DTYPES = ("float32", "float64", "complex64", "complex128")
-
-
-@pytest.fixture(params=("jax-cpu", "torch-eager-cpu"))
-def backend(request):
-    if request.param == "torch-eager-cpu":
-        yield pytest.importorskip("torch").from_numpy, lambda f: f
-    else:
-        with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
-            yield jnp.asarray, jax.jit
 
 
 def _matrix(size, dtype, rng):
@@ -42,8 +33,9 @@ def _tolerance(dtype):
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_decompositions(backend, dtype):
-    array, compile = backend
+def test_decompositions(autodiff_backend, dtype):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     matrix = _matrix(7, dtype, np.random.default_rng(19))
     for factor, band in ((kernels.schur, -1), (kernels.hessenberg, -1)):
         core, basis, status = compile(factor)(array(matrix))
@@ -77,8 +69,9 @@ def test_decompositions(backend, dtype):
         "c128-hessenberg-5x7",
     ),
 )
-def test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method):
-    array, compile = backend
+def test_weighted_rectangular_sylvester(autodiff_backend, dtype, shape, rules, method):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     m, n = shape
     rng = np.random.default_rng(21)
     a, b = _matrix(m, dtype, rng), _matrix(n, dtype, rng)
@@ -100,10 +93,14 @@ def test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method):
         return stx.solve(op, c.reshape(m * n, 2))
 
     arrays = tuple(map(array, (a, b, c, w1, w2)))
-    plan = stx.plan(query(*arrays), rules=rules, limits=stx.Limits(form=max(m, n) ** 2))
+    plan = stx.plan(
+        query(*arrays), rules=rules, limits=stx.Limits(max_dense_entries=max(m, n) ** 2)
+    )
     assert method in plan.explain()
-    assert sum(i.op == "schur" for i in plan.program.body) == (2 if rules is BARTELS_STEWART else 1)
-    answer = compile(lambda *args: plan(query(*args)))(*arrays)
+    assert sum(i.op == "schur" for i in plan._program.body) == (
+        2 if rules is BARTELS_STEWART else 1
+    )
+    answer = compile(lambda *args: plan.results(query(*args)))(*arrays)
     assert np.all(np.asarray(answer.status) == stx.Status.OK)
     assert np.isfinite(np.asarray(answer.diagnostics.backward_error)).all()
     assert np.asarray(answer.value).dtype == np.dtype(dtype)
@@ -115,8 +112,9 @@ def test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method):
 
 
 @pytest.mark.parametrize("rules", (BARTELS_STEWART, HESSENBERG_SCHUR), ids=("schur", "hessenberg"))
-def test_zero_separation_and_nonfinite_factors(backend, rules):
-    array, compile = backend
+def test_zero_separation_and_nonfinite_factors(autodiff_backend, rules):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     a = np.array([[1.0, -2.0], [2.0, 1.0]])
     b = -a
     with_nan = np.full_like(b, np.nan)
@@ -127,15 +125,16 @@ def test_zero_separation_and_nonfinite_factors(backend, rules):
 
     for rhs in (np.ones(4), np.zeros(4)):
         args = tuple(map(array, (a, b, rhs)))
-        plan = stx.plan(query(*args), rules=rules, limits=stx.Limits(form=4))
-        run = compile(lambda *xs: plan(query(*xs)))
+        plan = stx.plan(query(*args), rules=rules, limits=stx.Limits(max_dense_entries=4))
+        run = compile(lambda *xs: plan.results(query(*xs)))
         for result in (run(*args), run(args[0], array(with_nan), args[2])):
             assert int(result.status) == stx.Status.UNRESOLVED
             assert np.isnan(np.asarray(result.value)).all()
 
 
-def test_complex_weights_on_real_schur_blocks_and_column_status(backend):
-    array, compile = backend
+def test_complex_weights_on_real_schur_blocks_and_column_status(autodiff_backend):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     a = np.array([[4.0, -1.0], [2.0, 4.0]])
     b = np.array([[3.0, -2.0], [0.4, 3.0]])
     w = 1 + 0.7j
@@ -147,16 +146,17 @@ def test_complex_weights_on_real_schur_blocks_and_column_status(backend):
         return stx.solve(k, rhs)
 
     args = tuple(map(array, (a, b, rhs)))
-    plan = stx.plan(query(*args), rules=BARTELS_STEWART, limits=stx.Limits(form=4))
-    answer = compile(lambda *xs: plan(query(*xs)))(*args)
+    plan = stx.plan(query(*args), rules=BARTELS_STEWART, limits=stx.Limits(max_dense_entries=4))
+    answer = compile(lambda *xs: plan.results(query(*xs)))(*args)
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.UNRESOLVED])
     solution = np.asarray(answer.value)[:, 0].reshape(2, 2)
     np.testing.assert_allclose(a @ solution + solution @ (w * b), c, atol=2e-14)
     assert np.isnan(np.asarray(answer.value)[:, 1]).all()
 
 
-def test_mixed_precision_rhs_uses_original_equation_for_correction(backend):
-    array, compile = backend
+def test_mixed_precision_rhs_uses_original_equation_for_correction(autodiff_backend):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     m, n = 7, 5
     rng = np.random.default_rng(23)
     a, b = _matrix(m, "float32", rng), _matrix(n, "float32", rng)
@@ -167,9 +167,9 @@ def test_mixed_precision_rhs_uses_original_equation_for_correction(backend):
         return stx.solve(k, c.ravel())
 
     args = tuple(map(array, (a, b, c)))
-    plan = stx.plan(query(*args), rules=RULES, limits=stx.Limits(form=m**2))
-    assert sum(i.op == "sylvester_triangular" for i in plan.program.body) == 2
-    answer = compile(lambda *xs: plan(query(*xs)))(*args)
+    plan = stx.plan(query(*args), rules=RULES, limits=stx.Limits(max_dense_entries=m**2))
+    assert sum(i.op == "sylvester_triangular" for i in plan._program.body) == 2
+    answer = compile(lambda *xs: plan.results(query(*xs)))(*args)
     assert int(answer.status) == stx.Status.OK
     solution = np.asarray(answer.value).reshape(m, n)
     assert solution.dtype == c.dtype
@@ -182,10 +182,10 @@ def test_cost_and_shared_axis_factors():
     a, b = (stx.dense(_matrix(k, "float32", rng)) for k in (m, n))
     coefficient = stx.kron(a, stx.identity(n)) + stx.kron(stx.identity(m), b)
     queries = tuple(stx.solve(coefficient, np.full(m * n, i, np.float32)) for i in (1, 2))
-    limits = stx.Limits(form=m**2)
+    limits = stx.Limits(max_dense_entries=m**2)
     plan = stx.plan(queries, rules=BARTELS_STEWART, limits=limits)
-    assert sum(i.op == "schur" for i in plan.program.body) == 2
-    assert sum(i.op == "sylvester_triangular" for i in plan.program.body) == 2
+    assert sum(i.op == "schur" for i in plan._program.body) == 2
+    assert sum(i.op == "sylvester_triangular" for i in plan._program.body) == 2
     work = stx.cost(queries, names={a: "m", b: "n"}, rules=BARTELS_STEWART, limits=limits)
     flops = sum(work.queries.values(), work.factor + work.checks).flops
     for powers, _ in flops.terms:
@@ -214,8 +214,8 @@ def test_jax_jvp_and_grad_use_implicit_sylvester_solves(rules, dtype):
     def solve(a, b, c):
         k = stx.kron(stx.dense(a), stx.identity(n)) + stx.kron(stx.identity(m), stx.dense(b).T)
         return stx.compute(
-            stx.solve(k, c.ravel()), rules=rules, limits=stx.Limits(form=m**2)
-        ).value.reshape(m, n)
+            stx.solve(k, c.ravel()), rules=rules, limits=stx.Limits(max_dense_entries=m**2)
+        ).reshape(m, n)
 
     with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
         inputs = tuple(map(jnp.asarray, (a, b, c)))
@@ -245,8 +245,8 @@ def test_jax_vmap_sylvester_handles_mixed_real_schur_blocks(rules):
     def solve(ai, bi, ci):
         k = stx.kron(stx.dense(ai), stx.identity(n)) + stx.kron(stx.identity(m), stx.dense(bi).T)
         return stx.compute(
-            stx.solve(k, ci.ravel()), rules=rules, limits=stx.Limits(form=m**2)
-        ).value.reshape(m, n)
+            stx.solve(k, ci.ravel()), rules=rules, limits=stx.Limits(max_dense_entries=m**2)
+        ).reshape(m, n)
 
     with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
         actual = jax.jit(jax.vmap(solve))(jnp.asarray(a), jnp.asarray(b), jnp.asarray(c))
@@ -256,8 +256,9 @@ def test_jax_vmap_sylvester_handles_mixed_real_schur_blocks(rules):
 
 @pytest.mark.parametrize("dtype", ("float64", "complex128"))
 @pytest.mark.parametrize("adjoint", (False, True))
-def test_stein_schur(backend, dtype, adjoint):
-    array, compile = backend
+def test_stein_schur(autodiff_backend, dtype, adjoint):
+    array = autodiff_backend.array
+    compile = jax.jit if autodiff_backend.name == "jax" else lambda fn: fn
     f = np.array([[0.4, -0.45, 0.6], [0.3, 0.4, -0.2], [0.0, 0.0, 0.55]], dtype=dtype)
     q = (np.arange(18).reshape(9, 2) / 8).astype(dtype)
     if np.dtype(dtype).kind == "c":
@@ -270,10 +271,10 @@ def test_stein_schur(backend, dtype, adjoint):
         return stx.solve(coefficient.H if adjoint else coefficient, q)
 
     args = tuple(map(array, (f, q)))
-    plan = stx.plan(query(*args), limits=stx.Limits(form=9))
+    plan = stx.plan(query(*args), limits=stx.Limits(max_dense_entries=9))
     assert "solve_stein_schur" in plan.explain()
-    assert sum(i.op == "schur" for i in plan.program.body) == 1
-    answer = compile(lambda *args: plan(query(*args)))(*args)
+    assert sum(i.op == "schur" for i in plan._program.body) == 1
+    answer = compile(lambda *args: plan.results(query(*args)))(*args)
     np.testing.assert_array_equal(answer.status, stx.Status.OK)
     effective = f.conj().T if adjoint else f
     x = np.asarray(answer.value).T.reshape(2, 3, 3)
@@ -288,7 +289,7 @@ def test_stein_eigenvalue_products_and_diagonal_route():
         def solve(f):
             coefficient = stx.identity(4) - stx.kron(f, f.H.T)
             q = stx.solve(coefficient, np.ones(4))
-            return stx.plan(q, limits=stx.Limits(form=4)), q
+            return stx.plan(q, limits=stx.Limits(max_dense_entries=4)), q
 
         for eigenvalue, expected in (
             (1.25, stx.Status.OK),
@@ -297,7 +298,7 @@ def test_stein_eigenvalue_products_and_diagonal_route():
             f = np.array([[eigenvalue, 0.7], [0.0, 0.6]])
             plan, q = solve(stx.dense(f))
             assert "solve_stein_schur" in plan.explain()
-            result = plan(q)
+            result = plan.results(q)
             assert result.status == expected
             if expected == stx.Status.OK:
                 x = np.asarray(result.value).reshape(2, 2)
@@ -307,7 +308,7 @@ def test_stein_eigenvalue_products_and_diagonal_route():
 
         plan, q = solve(stx.diag(np.array([0.2, 0.3])))
         assert "solve_stein_schur" not in plan.explain()
-        assert plan(q).status == stx.Status.OK
+        assert plan.results(q).status == stx.Status.OK
 
 
 @pytest.mark.slow
@@ -327,7 +328,7 @@ def test_stein_implicit_derivatives(dtype):
         def action(f, q):
             axis = stx.dense(f)
             system = stx.identity(9) - stx.kron(axis, axis.H.T)
-            return stx.compute(stx.solve(system, q), limits=stx.Limits(form=9)).value
+            return stx.compute(stx.solve(system, q), limits=stx.Limits(max_dense_entries=9))
 
         def reference(f, q):
             return jnp.linalg.solve(jnp.eye(9) - jnp.kron(f, f.conj()), q)
@@ -366,8 +367,8 @@ def test_jax_jvp_and_grad_use_implicit_sylvester_solves_smoke(rules, dtype):
         )
     )
 )
-def test_weighted_rectangular_sylvester_smoke(backend, dtype, shape, rules, method):
-    test_weighted_rectangular_sylvester(backend, dtype, shape, rules, method)
+def test_weighted_rectangular_sylvester_smoke(autodiff_backend, dtype, shape, rules, method):
+    test_weighted_rectangular_sylvester(autodiff_backend, dtype, shape, rules, method)
 
 
 @pytest.mark.parametrize(*representative_cases(("dtype", ("float64", "complex128"))))

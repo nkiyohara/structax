@@ -1,4 +1,4 @@
-"""Slice 3b: Jacobians and Hessians as operators known by their action.
+"""Jacobians and Hessians as operators known by their action.
 
 Every reference is computed densely with jax.jacfwd or jax.hessian; Structax must
 agree without forming J or H.
@@ -10,8 +10,6 @@ import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(9)
 
@@ -48,15 +46,15 @@ def test_jacobian_acts_and_its_adjoint_acts():
     J = stx.jacobian(residual, theta, inputs, targets)
     v, u = jnp.asarray(rng.standard_normal(n)), jnp.asarray(rng.standard_normal(m))
     assert J.shape == (m, n)
-    np.testing.assert_allclose(stx.compute(stx.apply(J, v)).value, dense_jacobian(theta) @ v)
-    np.testing.assert_allclose(stx.compute(stx.apply(J.H, u)).value, dense_jacobian(theta).T @ u)
+    np.testing.assert_allclose(stx.compute(stx.apply(J, v)), dense_jacobian(theta) @ v)
+    np.testing.assert_allclose(stx.compute(stx.apply(J.H, u)), dense_jacobian(theta).T @ u)
 
 
 def test_gauss_newton_step_by_cg_without_forming():
     J = stx.jacobian(residual, theta, inputs, targets)
     G = stx.assume(J.H @ J + damping * stx.identity(n), stx.positive_definite)
     g = jnp.asarray(rng.standard_normal(n))
-    step = stx.compute(stx.solve(G, g, method=cg), limits=stx.Limits(form=0))
+    step = stx.results(stx.solve(G, g, method=cg), limits=stx.Limits(max_dense_entries=0))
     jd = dense_jacobian(theta)
     expected = jnp.linalg.solve(jd.T @ jd + damping * jnp.eye(n), g)
     assert step.ok
@@ -67,7 +65,7 @@ def test_an_exact_gauss_newton_solve_says_what_would_work():
     J = stx.jacobian(residual, theta, inputs, targets)
     G = stx.assume(J.H @ J + damping * stx.identity(n), stx.positive_definite)
     with pytest.raises(stx.PlanningError, match=r"method=stx\.CG\(\)"):
-        stx.plan(stx.solve(G, jnp.ones(n)), limits=stx.Limits(form=0))
+        stx.plan(stx.solve(G, jnp.ones(n)), limits=stx.Limits(max_dense_entries=0))
 
 
 def test_hessian_solve_logdet_and_trace():
@@ -76,12 +74,12 @@ def test_hessian_solve_logdet_and_trace():
     dense = jax.hessian(loss)(theta, inputs, targets)
     g = jnp.asarray(rng.standard_normal(n))
     key = jax.random.key(0)
-    step, logdet, trace = stx.compute(
+    step, logdet, trace = stx.results(
         (
             stx.solve(H, g, method=cg),
-            stx.logdet(H, method=stx.SLQ(probes=200, steps=n), key=key),
+            stx.logdet(H, method=stx.SLQ(num_probes=200, num_steps=n), key=key),
             stx.trace(H, method=stx.Hutchinson(400), key=key),
-        )
+        ),
     )
     assert step.ok
     np.testing.assert_allclose(step.value, jnp.linalg.solve(dense, g), rtol=1e-8)
@@ -92,7 +90,7 @@ def test_hessian_solve_logdet_and_trace():
 
 def test_hessian_is_promised_hermitian():
     H = stx.hessian(loss, theta, inputs, targets)
-    assert stx.hermitian in stx.rules.infer(H, stx.rules.default_rules)
+    assert stx.hermitian in stx.rules.infer(H, stx.default_rules)
 
 
 def test_gradient_with_respect_to_model_parameters():
@@ -102,7 +100,7 @@ def test_gradient_with_respect_to_model_parameters():
     def structured(inputs):
         J = stx.jacobian(residual, theta, inputs, targets)
         G = stx.assume(J.H @ J + damping * stx.identity(n), stx.positive_definite)
-        return stx.compute(stx.quad(stx.inv(G), g, method=cg)).value
+        return stx.compute(stx.quadratic_form(stx.inv(G), g, method=cg))
 
     def dense(inputs):
         jd = jax.jacfwd(residual)(theta, inputs, targets)
@@ -121,10 +119,10 @@ def test_composes_with_block_diagonal_and_kronecker_products():
     d2 = jax.hessian(loss)(2 * theta, inputs, targets)
     b = jnp.asarray(rng.standard_normal(2 * n))
     x = stx.compute(stx.solve(stx.block_diag(H1, H2), b, method=cg))
-    np.testing.assert_allclose(x.value, jnp.linalg.solve(jax.scipy.linalg.block_diag(d1, d2), b))
+    np.testing.assert_allclose(x, jnp.linalg.solve(jax.scipy.linalg.block_diag(d1, d2), b))
     small = jnp.asarray([[2.0, 0.5], [0.5, 1.0]])
     v = jnp.asarray(rng.standard_normal(2 * n))
-    product = stx.compute(stx.apply(stx.kron(stx.dense(small), H1), v)).value
+    product = stx.compute(stx.apply(stx.kron(stx.dense(small), H1), v))
     np.testing.assert_allclose(product, jnp.kron(small, d1) @ v)
 
 
@@ -146,7 +144,7 @@ def test_torch_jacobian_and_gradient():
 
     J = stx.jacobian(residual_torch, t, x, y)
     v = torch.ones(n, dtype=torch.float64)
-    answer = stx.compute(stx.apply(J.H @ J, v), limits=stx.Limits(form=0))
+    answer = stx.results(stx.apply(J.H @ J, v), limits=stx.Limits(max_dense_entries=0))
     assert answer.ok
     jd = dense_jacobian(theta)
     np.testing.assert_allclose(answer.value.detach().numpy(), jd.T @ jd @ jnp.ones(n), atol=1e-12)

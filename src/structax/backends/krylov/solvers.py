@@ -89,6 +89,15 @@ class _MINRES(NamedTuple):
 
 
 class Solvers(Recurrence):
+    def code(self, mask, ok, bad):
+        """A status code chosen by `mask`, in the dtype every status carries.
+
+        Two Python integers would take the backend's default integer dtype, which
+        a compiled loop or branch refuses to mix with int32 state.
+        """
+        xp = self.xp
+        return xp.astype(xp.where(mask, ok, bad), xp.int32)
+
     def batched_conjugate_gradient(
         self,
         action,
@@ -983,7 +992,7 @@ class Solvers(Recurrence):
             image, last = action(x)
             error = self.norm(rhs - image)
             status = xp.maximum(status, xp.maximum(failure, last))
-            status = xp.maximum(status, xp.where(xp.isfinite(error), 0, 2))
+            status = xp.maximum(status, self.code(xp.isfinite(error), 0, 2))
             done = xp.isfinite(error) & (error <= threshold) & (status == 0)
             status = xp.maximum(status, xp.astype(~done, xp.int32))
             return xp.where(done, x, float("nan")), done, steps, status
@@ -1032,7 +1041,7 @@ class Solvers(Recurrence):
                     omega = dot(t, small) / self.unit(dot(t, t))
                     x = half + omega * q
                     ax, xs = action(x)
-                    failure = xp.where((xp.abs(omega) > 0) & xp.isfinite(xp.abs(omega)), 0, 2)
+                    failure = self.code((xp.abs(omega) > 0) & xp.isfinite(xp.abs(omega)), 0, 2)
                     return (
                         x,
                         rhs - ax,
@@ -1044,7 +1053,7 @@ class Solvers(Recurrence):
                 usable = (xp.abs(rho) > 0) & (xp.abs(denominator) > 0)
                 usable = usable & xp.isfinite(xp.abs(rho)) & xp.isfinite(xp.abs(denominator))
                 status = xp.maximum(status, xp.maximum(ms, xp.maximum(vs, hs)))
-                status = xp.maximum(status, xp.maximum(extra, xp.where(usable, 0, 2)))
+                status = xp.maximum(status, xp.maximum(extra, self.code(usable, 0, 2)))
                 error = self.norm(r)
                 return k + 1, x, r, p, v, rho, alpha, omega, error, status
 
@@ -1155,7 +1164,7 @@ class Solvers(Recurrence):
                 directions = self.set_at(directions, k % width, p)
                 images = self.set_at(images, k % width, ap)
                 status = xp.maximum(status, xp.maximum(ms, xp.maximum(ast, xs)))
-                status = xp.maximum(status, xp.where(valid, 0, 2))
+                status = xp.maximum(status, self.code(valid, 0, 2))
                 return k + 1, x, r, directions, images, self.norm(r), status
 
             initial = (
@@ -1316,7 +1325,7 @@ class Solvers(Recurrence):
             steps = steps + xp.astype(~done, xp.int32)
             done = done | (errors <= threshold)
             status = xp.maximum(status, ast)
-            status = xp.maximum(status, xp.where((used == before) & ~xp.all(done), 2, 0))
+            status = xp.maximum(status, self.code((used == before) & ~xp.all(done), 2, 0))
             return k + 1, x, r, directions, images, used, done, steps, status, next_frontier
 
         initial = (
@@ -1340,7 +1349,7 @@ class Solvers(Recurrence):
         error = self.lengths(original_b - final_images.T)
         done = (error <= threshold) & xp.isfinite(error) & (final_status == 0)
         statuses = xp.maximum(final_status, xp.where(done, 0, xp.maximum(s[8], 1)))
-        statuses = xp.maximum(statuses, xp.where(valid_columns, 0, 2))
+        statuses = xp.maximum(statuses, self.code(valid_columns, 0, 2))
         return xp.where(done[None, :], s[1], float("nan")), done, s[7], statuses
 
     def shifted_gmres(self, action, b, shifts, *, limits, tolerances, absolute, max_iterations):
@@ -1416,5 +1425,5 @@ class Solvers(Recurrence):
             ax, status = action(s[4][:, j])
             error = self.norm(b - ax - shifts[j] * s[4][:, j])
             done = (error <= thresholds[j]) & xp.isfinite(error)
-            final_statuses.append(xp.maximum(s[7][j], xp.maximum(status, xp.where(done, 0, 1))))
+            final_statuses.append(xp.maximum(s[7][j], xp.maximum(status, self.code(done, 0, 1))))
         return s[4], s[5], xp.stack(final_statuses), s[8]

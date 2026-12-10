@@ -5,8 +5,7 @@ one is not an equality between expressions, so it is not a rule: it lives here, 
 planner side. With a resource context, candidates are ranked by estimated setup
 and repeated inverse work, optionally priced by the target profile. Each trial must
 meet the method's structural requirement and have an exact `inv(M) @ r` plan within
-the limits; when none does, the iteration runs without one. Existing callers that
-omit the resource context retain the legacy ordering. `explain` names the chosen
+the limits; when none does, the iteration runs without one. `explain` names the chosen
 factory and the reasons earlier candidates were skipped.
 """
 
@@ -18,12 +17,11 @@ from math import log2
 import numpy as np
 
 from .. import kernels
-from ..answers import Status
 from ..backends import backend_of
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import literal_one, map_nodes
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..limits import Limits
 from ..methods import Nystrom, PivotedCholesky
@@ -40,13 +38,14 @@ from ..operators import (
 )
 from ..preconditioning import (
     block_jacobi_preconditioner,
-    ic0_preconditioner,
+    incomplete_cholesky_preconditioner,
     kronecker_nearest_preconditioner,
     toeplitz_circulant_column,
 )
 from ..properties import Property, assume, positive_definite, positive_semidefinite
 from ..queries import apply, diagonal, working_precision
-from .structure import split
+from ..result import Status
+from .structure import separate_inputs
 
 Factory = Callable[[Operator], Operator | None]
 """A function from a coefficient to an approximation of it, or `None` when it does not
@@ -72,7 +71,7 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     n = int(a.shape[0])
     rank = int(method.rank)
     if method.key is None:
-        raise Unsupported("pass key=... to stx.Nystrom to draw its sketch")
+        raise Unsupported("pass key=... to stx.preconditioning.Nystrom to draw its sketch")
     if a.shape[0] != a.shape[1] or rank >= n:
         raise Unsupported(f"Nystrom rank must be smaller than the square operator's order {n}")
     if positive_semidefinite not in source_properties:
@@ -107,8 +106,8 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     hermitian = kernels.max(kernels.abs(gram - adjoint)) <= tolerance(n, gram.dtype) * scale_gram
     projected_psd = hermitian & kernels.all(kernels.isfinite(chol))
     consistent = kernels.where(kernels.all(kernels.isfinite(gram)), projected_psd, True)
-    violated = check(consistent, Status.VIOLATED)
-    resolved = check(kernels.all(kernels.isfinite(correction)))
+    violated = require(consistent, Status.VIOLATED)
+    resolved = require(kernels.all(kernels.isfinite(correction)))
     basis = dense(vectors)
     eye = identity(n, dtype=omega.dtype)
     inverse = eye + basis @ diag(guard(correction, violated, resolved)) @ basis.H
@@ -133,7 +132,7 @@ def pivoted_cholesky(
     factor, remainder, consistent = kernels.pivoted_cholesky(
         lambda unit: (ask(apply(a, unit)), ask(apply(adjoint, unit))), entries, rank=rank
     )
-    violated = check(consistent, Status.VIOLATED)
+    violated = require(consistent, Status.VIOLATED)
     scale = kernels.max(kernels.abs(entries))
     eps = float(np.finfo(scale.dtype).eps)
     shift = (
@@ -146,7 +145,7 @@ def pivoted_cholesky(
     vectors, singular, _ = kernels.svd(factor)
     update = singular * singular
     values = shift + update
-    resolved = check(
+    resolved = require(
         (shift > 0) & kernels.isfinite(remainder) & kernels.all(kernels.isfinite(values))
     )
     eye, basis = identity(n, dtype=entries.dtype), dense(vectors)
@@ -169,8 +168,7 @@ def strang(a: Operator) -> Operator | None:
 def chan(a: Operator, *, source_properties: frozenset[Property] = frozenset()) -> Operator | None:
     """For a Toeplitz matrix, the circulant nearest in the Frobenius norm (T. F. Chan,
     SIAM J. Sci. Stat. Comput. 9, 1988). It is the average of the cyclic unitary
-    conjugates of the input, so it is positive definite when the input is
-    (Structax.Preconditioners.chan_posDef)."""
+    conjugates of the input, so it is positive definite when the input is."""
     if not isinstance(a, Toeplitz):
         return None
     column = toeplitz_circulant_column(a, kind="chan")
@@ -207,7 +205,7 @@ def _ordered_terms(a):
 
     def key(pair):
         weight, term = pair
-        structure, _ = split(term, backend="numpy")
+        structure, _ = separate_inputs(term, backend="numpy")
         # Equal structures remain a group: a prefix must never arbitrarily pick
         # one of several indistinguishable operands.
         return _structural_order(structure.tree)
@@ -244,7 +242,7 @@ def leading_terms(a: Operator) -> Operator | None:
 def jacobi(a: Operator, *, source_properties: frozenset[Property] = frozenset()) -> Operator | None:
     """The diagonal of the coefficient, when it has a structured exact plan. A positive
     definite coefficient has positive diagonal entries, so this diagonal is positive
-    definite too (Structax.Preconditioners.jacobi_posDef)."""
+    definite too."""
     if a.shape[0] != a.shape[1]:
         return None
     return diag(ask(diagonal(a)), *source_properties.intersection((positive_definite,)))
@@ -253,7 +251,7 @@ def jacobi(a: Operator, *, source_properties: frozenset[Property] = frozenset())
 def block_jacobi(a, *, source_properties=frozenset()):
     """Stored diagonal blocks, with inherited positive-definite promises."""
     from ..operators import Block, BlockDiagonal
-    from ..structures.block_banded.operators import BlockBanded
+    from ..structures.block_bands.operators import BlockBanded
 
     if not isinstance(a, (Block, BlockDiagonal, BlockBanded)):
         return None
@@ -279,7 +277,7 @@ def incomplete_cholesky(a, *, source_properties=frozenset()):
 
     if positive_definite not in source_properties or not isinstance(a, (Banded, StaticSparse)):
         return None
-    return ic0_preconditioner(a)
+    return incomplete_cholesky_preconditioner(a)
 
 
 AUTOMATIC: Sequence[Factory] = (
@@ -303,15 +301,18 @@ def choose(
 ) -> tuple[Factory, Operator] | None:
     """The least estimated-work admissible factory, or None.
 
-    The iteration budget prices setup plus repeated solves for each candidate.
+    The iteration budget prices setup plus at least one solve for each candidate.
     `accept` remains responsible for proving requirements and compiling an
     exact inverse within the limits. Equal structural terms stay together.
     """
     if a.shape[0] != a.shape[1]:
         return None
-    count = max(1, 10 * int(a.shape[0])) if iterations is None else iterations
-    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+    n = int(a.shape[0])
+    count = 10 * n if iterations is None else iterations
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0 or (n and count == 0):
         raise ValueError("iterations must be a positive integer")
+    # Empty systems have a zero default budget but still need a setup price.
+    count = max(count, 1)
     limits = limits or Limits()
     trials = []
     for factory in AUTOMATIC:
@@ -363,7 +364,7 @@ def estimated_work(a, factory, iterations, limits):
         setup, step, storage, instructions = _inverse_work(candidate)
     elif factory is block_jacobi:
         from ..operators import Block, BlockDiagonal
-        from ..structures.block_banded.operators import BlockBanded
+        from ..structures.block_bands.operators import BlockBanded
 
         if isinstance(a, BlockBanded):
             width = int(a.bands[0].shape[1])
@@ -424,8 +425,8 @@ def _price_work(work, a, iterations, limits):
     itemsize = np.dtype(dtype).itemsize
     traffic = itemsize * storage * (1 + iterations)
     return (
-        limits.target.estimate(flops, traffic, instructions * (1 + iterations))
-        if limits.target is not None
+        limits.cost_model.estimate(flops, traffic, instructions * (1 + iterations))
+        if limits.cost_model is not None
         else flops
     )
 

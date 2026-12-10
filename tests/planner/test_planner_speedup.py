@@ -10,15 +10,17 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax import default_rules
 from structax.fields import LiteralFields, dataclass_fields
 from structax.kernels import Poly, Work
 from structax.operators import Dense, Operator, Sum
 from structax.planner.goals import Answer, Form, Operand
-from structax.planner.structure import Structure
+from structax.planner.internal_queries import JointQuery
+from structax.planner.structure import InputLayout
 from structax.queries import Apply, LogDet, Query
-from structax.rules import Rules, default_rules
-from structax.rules.core import Joint, Rule, _subject, fact, infer
-from structax.rules.shapes import dense, separated, solvable
+from structax.rules import Rules
+from structax.rules.core import Rule, _subject, fact, infer
+from structax.rules.forms import dense, separated, solvable
 from structax.structures.hierarchical import hss
 
 
@@ -61,7 +63,7 @@ def test_dispatch_matches_ordered_scans(reverse):
     registered = (*default_rules.rules, *extra, extra[0])
     rules = Rules(tuple(reversed(registered)) if reverse else registered)
     operators = (*dict.fromkeys(descendants(Operator)), tuple, object)
-    queries = tuple(dict.fromkeys((*descendants(Query), Joint)))
+    queries = tuple(dict.fromkeys((*descendants(Query), JointQuery)))
     shapes = tuple(
         dict.fromkeys(
             s
@@ -153,7 +155,7 @@ def assert_poly_equal(actual, expected):
 
 
 def assert_work_equal(actual, expected):
-    for name in ("flops", "memory", "depth"):
+    for name in ("flops", "stored_entries", "depth"):
         assert_poly_equal(getattr(actual, name), getattr(expected, name))
     assert tuple(name for name, _ in actual.kernel_flops) == tuple(
         name for name, _ in expected.kernel_flops
@@ -165,7 +167,10 @@ def assert_work_equal(actual, expected):
 def reference_add(a, b):
     # Exercise normalization, even when the optimized addition can reuse partitions.
     return Work(
-        a.flops + b.flops, a.memory + b.memory, a.depth + b.depth, a.kernel_flops + b.kernel_flops
+        a.flops + b.flops,
+        a.stored_entries + b.stored_entries,
+        a.depth + b.depth,
+        a.kernel_flops + b.kernel_flops,
     )
 
 
@@ -225,9 +230,9 @@ def test_work_cancellation_preserves_sequential_normalization(zero_class):
 
 
 def test_cached_goal_equality_and_ignored_fields():
-    a = Structure(stx.identity(3), "numpy")
-    b = Structure(stx.identity(3), "numpy")
-    different = Structure(stx.identity(4), "numpy")
+    a = InputLayout(stx.identity(3), "numpy")
+    b = InputLayout(stx.identity(3), "numpy")
+    different = InputLayout(stx.identity(4), "numpy")
     assert a == a == b and hash(a) == hash(b)
     assert a != different and a != object()
     left, right = Operand(a, ()), Operand(b, ())
@@ -269,5 +274,5 @@ def test_large_structured_cost_is_linear_and_accurate():
     assert elapsed < 30, f"structured planning and cost took {elapsed:.2f}s"
     works = (cost.factor, *cost.queries.values(), cost.checks)
     assert sum(w.flops for w in works) < n**3 / 3
-    assert sum(w.memory for w in works) < n**2
-    assert float(Work.sum(works).flops) == pytest.approx(float(plan.program.work.flops))
+    assert sum(w.stored_entries for w in works) < n**2
+    assert float(Work.sum(works).flops) == pytest.approx(float(plan._program.work.flops))

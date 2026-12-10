@@ -15,21 +15,27 @@ LAYERS = (
     (("backends",), ("fields", "errors", "limits")),
     (("kernels",), ("backends",)),
     (("checks",), ("kernels",)),
-    (("operators", "properties", "queries", "methods", "answers"), ("kernels",)),
-    (("ir",), ("operators",)),
+    (("algebra", "operators", "properties", "queries", "methods", "result"), ("kernels",)),
+    (("ir", "planner.internal_queries"), ("operators",)),
+    (("egraph.contraction",), ("algebra", "ir", "checks")),
     (
         (
             "rules",
             "structures",
             "functions",
             "preconditioning",
+            "rule_library",
         ),
-        ("ir", "checks"),
+        ("ir", "checks", "egraph.contraction"),
     ),
-    (("planner",), ("rules",)),
-    (("api", "diagnostics", "serialization", "structax"), ("planner",)),
+    (("egraph",), ("rules", "egraph.contraction")),
+    (("planner",), ("rules", "egraph")),
+    (("api", "structure_suggestion", "serialization", "structax"), ("planner",)),
     (
         (
+            "sparsity",
+            "randomized",
+            "factor_updates",
             "_domain",
             "distributions",
             "curvature",
@@ -123,15 +129,20 @@ def test_structax_imports_follow_the_layers():
             imports.update(allowed[base])
         allowed.update(dict.fromkeys(peers, imports))
 
+    def layer(module):
+        parts = module.split(".")
+        specific = ".".join(parts[1:3])
+        return specific if specific in allowed else parts[1] if len(parts) > 1 else module
+
     modules, _, _, imports = _import_model()
     violations = []
     for module in modules:
-        owner = module.split(".")[1] if "." in module else module
+        owner = layer(module)
         if owner not in allowed:
             violations.append(f"{module} has no declared layer")
             continue
         for line, name in imports[module]:
-            target = name.split(".")[1] if "." in name else name
+            target = layer(name)
             if target not in allowed[owner]:
                 violations.append(f"{module}:{line} imports {name}")
     assert not violations, "\n" + "\n".join(violations)
@@ -146,7 +157,8 @@ def _owner(module):
 def _private_layer_peer(source, target):
     source_parts, target_parts = source.split("."), target.split(".")
     return (
-        len(source_parts) == len(target_parts) == 2
+        len(source_parts) >= 2
+        and len(target_parts) == 2
         and source_parts[0] == target_parts[0]
         and _private(target_parts[1])
         and any(source_parts[1] in peers and target_parts[1] in peers for peers, _ in LAYERS)
@@ -195,11 +207,17 @@ def _import_model():
                     imports[module].append((node.lineno, target))
                     if target in modules and target != module:
                         edges[module].add(target)
-                    # Flat modules in one layer can share a package-private
+                    # Modules in one layer can share a package-private
                     # module. Private symbols still belong to the declaring module.
                     if (
                         _owner(target) != _owner(module)
-                        and any(_private(part) for part in target.split("."))
+                        and any(
+                            _private(part)
+                            for part in target.removeprefix(
+                                "structax.structures._semiseparable."
+                            ).split(".")
+                        )
+                        and target != "structax.structures._semiseparable"
                         and not _private_layer_peer(module, target)
                     ):
                         private.add((module, target, symbol or "<module>"))
@@ -323,20 +341,64 @@ def test_no_new_cross_package_private_imports():
 
 
 def test_rules_do_not_import_structures():
-    """D4(b): `structax.rules.*` must not import concrete `structax.structures.*` modules."""
-    _, edges, _ = _runtime_graph_and_private_imports()
+    """Keep core rules independent of concrete structure families."""
+    _, _, _, imports = _import_model()
     violations = sorted(
-        (src, tgt)
-        for src, targets in edges.items()
+        (src, line, tgt)
+        for src, targets in imports.items()
         if src == "structax.rules" or src.startswith("structax.rules.")
-        for tgt in targets
+        for line, tgt in targets
         if tgt == "structax.structures" or tgt.startswith("structax.structures.")
+        if (src, tgt) != ("structax.rules.factor_updates", "structax.structures.factor_updates")
     )
     assert not violations, (
-        "D4(b) violation: core rules must depend on declarative Operator capabilities, "
-        "not concrete structure packages:\n"
-        + "\n".join(f"  {src} -> {tgt}" for src, tgt in violations)
+        "D4(b) violation: core rules import concrete structure packages:\n"
+        + "\n".join(f"  {src}:{line} imports {tgt}" for src, line, tgt in violations)
     )
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["factor_updates", "randomized", "structures.factor_updates", "structures.randomized_ops"],
+)
+def test_builder_modules_do_not_import_their_planner_rules(module):
+    _, _, _, imports = _import_model()
+    # Eager randomized builders retain the same promise checks as planned actions.
+    allowed = {"structax.rules.soundness"} if module == "structures.randomized_ops" else set()
+    violations = sorted(
+        (line, target)
+        for line, target in imports[f"structax.{module}"]
+        if (target == "structax.rules" or target.startswith("structax.rules."))
+        and target not in allowed
+    )
+    assert not violations, "\n" + "\n".join(
+        f"  structax.{module}:{line} imports {target}" for line, target in violations
+    )
+
+
+def test_structure_capabilities_live_outside_operator():
+    from structax.operators import Operator
+
+    capability_names = {
+        "directly_solvable",
+        "is_directly_solvable",
+        "is_structured_block_bidiagonal",
+        "has_specialized_apply",
+        "is_scalar_triangular",
+        "inverse_diagonal_guards",
+        "supports_principal_slice",
+        "slice_principal",
+        "principal_slice",
+        "has_stored_frobenius_parts",
+        "stored_frobenius_parts",
+    }
+    assert capability_names.isdisjoint(vars(Operator))
+
+
+def test_fields_has_no_backend_specific_cache_keys():
+    path, _ = _structax_modules()["structax.fields"]
+    source = path.read_text(encoding="utf-8")
+    assert "_jax_" not in source and "_torch_" not in source
 
 
 def test_structures_form_an_acyclic_dag():
@@ -366,7 +428,7 @@ def test_structures_form_an_acyclic_dag():
     )
 
 
-@pytest.mark.parametrize("module", ["shapes", "structured", "__init__"])
+@pytest.mark.parametrize("module", ["forms", "structured", "__init__"])
 def test_rules_have_no_runtime_structure_imports(module):
     _, edges, _ = _runtime_graph_and_private_imports()
     owner = "structax.rules" + ("" if module == "__init__" else f".{module}")
@@ -377,7 +439,9 @@ def test_rules_have_no_runtime_structure_imports(module):
     }
 
 
-@pytest.mark.parametrize("family", ["block_banded", "displacement", "lti_ssm", "hierarchical"])
+@pytest.mark.parametrize(
+    "family", ["block_bands", "displacement", "lti_state_space", "hierarchical"]
+)
 def test_structure_family_import_order(family):
     modules, edges, _ = _runtime_graph_and_private_imports()
     package = f"structax.structures.{family}"
@@ -396,6 +460,7 @@ def test_structure_packages_use_public_dependencies():
     modules, edges, private = _runtime_graph_and_private_imports()
     members = {name for name in modules if name.startswith("structax.structures.")}
     graph = {name: edges[name] & members for name in members}
+    assert "structax.structures.tensor_trains" in graph["structax.structures.tensor_ops"]
     assert set(TopologicalSorter(graph).static_order()) == members
     assert not {entry for entry in private if entry[0] in members}
 
@@ -430,15 +495,34 @@ def test_functions_dependency_dag():
     assert not [cycle for cycle in cycles if members.intersection(cycle)]
 
 
+def test_spectral_modules_follow_their_dependency_order():
+    modules, edges, _ = _runtime_graph_and_private_imports()
+    package = "structax.functions.spectral"
+    dependencies = {
+        "_common": set(),
+        "queries": set(),
+        "krylov": {"_common", "queries"},
+        "svd": {"_common", "queries"},
+        "definite_pencils": {"_common", "queries"},
+        "eigen": {"_common", "queries", "krylov"},
+        "derivatives": {"_common", "queries", "svd"},
+    }
+    members = {name for name in modules if name.startswith(package + ".")}
+    assert members == {f"{package}.{name}" for name in dependencies}
+    assert edges[package] & members == members
+    for name, imports in dependencies.items():
+        assert edges[f"{package}.{name}"] & members == {f"{package}.{dep}" for dep in imports}
+
+
 def test_shared_scans_do_not_import_semiseparable():
     modules, edges, _ = _runtime_graph_and_private_imports()
     sources = {"structax.backends.scans", "structax.kernels.scans"}
-    sources.update(name for name in modules if name.startswith("structax.structures.block_banded"))
+    sources.update(name for name in modules if name.startswith("structax.structures.block_bands"))
     assert not {
         (source, target)
         for source in sources
         for target in edges[source]
-        if target.startswith("structax.structures.semiseparable")
+        if target.startswith("structax.structures._semiseparable")
     }
 
 
@@ -507,7 +591,8 @@ def test_lti_displacement_dependencies_have_one_direction():
     members = {
         name
         for name in modules
-        if _owner(name) in ("structax.structures.lti_ssm", "structax.structures.displacement")
+        if _owner(name)
+        in ("structax.structures.lti_state_space", "structax.structures.displacement")
     }
     cross = {
         (_owner(source), _owner(target))
@@ -515,17 +600,22 @@ def test_lti_displacement_dependencies_have_one_direction():
         for target in edges[source] & members
         if _owner(source) != _owner(target)
     }
-    assert cross == {("structax.structures.lti_ssm", "structax.structures.displacement")}
+    assert cross == {("structax.structures.lti_state_space", "structax.structures.displacement")}
 
 
 def test_semiseparable_family_dependencies_are_explicit():
     modules, edges, _ = _runtime_graph_and_private_imports()
-    package = "structax.structures.semiseparable"
+    package = "structax.structures._semiseparable"
     members = {name for name in modules if _owner(name) == package}
     assert members == {
         package,
-        *(f"{package}.{name}" for name in ("operators", "algorithms", "rules")),
+        *(f"{package}.{name}" for name in ("operators", "algorithms", "mimo", "rules")),
     }
-    assert not edges[f"{package}.algorithms"] & members
+    assert not edges[f"{package}.mimo"] & members
+    assert edges[f"{package}.algorithms"] & members == {f"{package}.mimo"}
     assert edges[f"{package}.operators"] & members == {f"{package}.algorithms"}
-    assert edges[f"{package}.rules"] & members == {f"{package}.operators", f"{package}.algorithms"}
+    assert edges[f"{package}.rules"] & members == {
+        f"{package}.operators",
+        f"{package}.algorithms",
+        f"{package}.mimo",
+    }

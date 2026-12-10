@@ -1,9 +1,9 @@
 """Real symplectic operators in position-then-momentum coordinate order."""
 
 from .. import checks, kernels
-from ..ir import ask, guard, verify
+from ..ir import ask, guard, verify_promise
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Dense,
     Identity,
     Inverse,
@@ -12,8 +12,8 @@ from ..operators import (
     Sum,
     SymplecticForm,
     identity,
+    multi_dot,
     operators_in,
-    product,
 )
 from ..operators.expressions import is_real
 from ..properties import hermitian, invertible, skew_hermitian, symplectic, unitary
@@ -97,16 +97,16 @@ def transpose_symplectic_form(a: SymplecticForm):
 
 
 def _hamiltonian_factor(a):
-    if a.function.name != "exp" or not _real_even_square(a):
+    if a.function.name != "expm" or not _real_even_square(a):
         return None
     if isinstance(a.operand, SymplecticForm):
         return identity(a.shape[0], dtype=a.dtype)
     if isinstance(a.operand, Product) and len(a.operand.factors) > 1:
         factors = a.operand.factors
         if isinstance(factors[0], SymplecticForm):
-            return product(*factors[1:])
+            return multi_dot(factors[1:])
         if isinstance(factors[-1], SymplecticForm):
-            return product(*factors[:-1])
+            return multi_dot(factors[:-1])
     return None
 
 
@@ -116,7 +116,7 @@ def _hamiltonian_factor(a):
     where=lambda a: _hamiltonian_factor(a) is not None,
     proof=_PROOF + "symplectic_exp_hamiltonian",
 )
-def symplectic_exponential(a: Applied):
+def symplectic_exponential(a: AppliedFunction):
     """The exponential of JH or HJ is symplectic when H is real symmetric."""
     return (_hamiltonian_factor(a),)
 
@@ -128,11 +128,11 @@ def apply_symplectic_form(a: SymplecticForm, vector):
 
 
 def _verify_dense(a):
-    dtype = logabsdet(a).result(frozenset())[1]
+    dtype = logabsdet(a).output_spec(frozenset())[1]
     entries = kernels.astype(a.oriented(a.matrix), dtype=dtype)
     m = int(a.shape[0]) // 2
     if not m:
-        return verify(symplectic, a, kernels.all(kernels.isfinite(entries)))
+        return verify_promise(symplectic, a, kernels.all(kernels.isfinite(entries)))
     # The two diagonal blocks of J are zero. In the off-diagonal blocks the
     # signed diagonal entries are +1 and −1, in coordinate order.
     j_entries = SymplecticForm.action(entries, m)
@@ -144,7 +144,7 @@ def _verify_dense(a):
     )
     tolerance = checks.tolerance(2 * m, entries.dtype)
     valid = kernels.all(kernels.isfinite(entries)) & kernels.all(kernels.abs(gram - j) <= tolerance)
-    return verify(symplectic, a, valid)
+    return verify_promise(symplectic, a, valid)
 
 
 def _certificates(a):
@@ -152,13 +152,13 @@ def _certificates(a):
         if isinstance(part, Dense) and symplectic in part.properties:
             yield _verify_dense(part)
         if (
-            isinstance(part, Applied)
+            isinstance(part, AppliedFunction)
             and isinstance(h := _hamiltonian_factor(part), Dense)
             and hermitian in properties_of(h)
         ):
             entries = h.oriented(h.matrix)
             tolerance = checks.tolerance(h.shape[0], entries.dtype)
-            yield verify(
+            yield verify_promise(
                 hermitian,
                 h,
                 kernels.all(kernels.isfinite(entries))
@@ -190,7 +190,7 @@ def solve_symplectic(a: Inverse, vector):
     else:
         image = ask(
             apply(a.operand.T, SymplecticForm.action(kernels.astype(vector, dtype=dtype), m)),
-            columns=True,
+            per_column=True,
         )
         result = SymplecticForm.action(image, m, transpose=True)
     return guard(result, *_certificates(a.operand))
@@ -201,14 +201,14 @@ def solve_symplectic(a: Inverse, vector):
 )
 def logabsdet_symplectic(a: Operator):
     """The log absolute determinant of a real symplectic matrix is zero."""
-    magnitude = kernels.constant(value=0, dtype=logabsdet(a).result(frozenset())[1])
+    magnitude = kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
     return guard(magnitude, *_certificates(a))
 
 
 @reduction(SLogDet, when=symplectic, where=_real_even_square, proof=_PROOF + "symplectic_det_one")
 def slogdet_symplectic(a: Operator):
     """A real symplectic matrix has determinant +1."""
-    phase_dtype, magnitude_dtype = (dtype for _, dtype in slogdet(a).result(frozenset()))
+    phase_dtype, magnitude_dtype = (dtype for _, dtype in slogdet(a).output_spec(frozenset()))
     statuses = tuple(_certificates(a))
     return (
         guard(kernels.constant(value=1, dtype=phase_dtype), *statuses),

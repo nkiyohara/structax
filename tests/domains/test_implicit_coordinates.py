@@ -4,11 +4,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.implicit import find_root, minimize
-
-jax.config.update("jax_enable_x64", True)
 
 
 @pytest.fixture(params=["jax", "torch"])
@@ -21,10 +20,6 @@ def arrays(request):
         yield jnp, lambda x: jnp.asarray(x, dtype=jnp.float64)
 
 
-def _numpy(x):
-    return x.detach().numpy() if hasattr(x, "detach") else np.asarray(x)
-
-
 def test_tree_root_derivatives(arrays):
     xp, array = arrays
     initial = {"matrix": array(np.ones((2, 2))), "scalar": (array(1.0),)}
@@ -33,7 +28,7 @@ def test_tree_root_derivatives(arrays):
         return jax.tree.map(lambda x: x**2 - parameter, state)
 
     def solve(p):
-        return find_root(residual, initial, p, atol=1e-12)
+        return find_root.results(residual, initial, p, atol=1e-12)
 
     p = array(4.0)
     if xp is jnp:
@@ -51,10 +46,10 @@ def test_tree_root_derivatives(arrays):
     assert answer.value["matrix"].shape == (2, 2)
     assert answer.value["scalar"][0].shape == ()
     for leaf in jax.tree.leaves(answer.value):
-        np.testing.assert_allclose(_numpy(leaf), 2.0, atol=1e-12)
+        np.testing.assert_allclose(to_host_array(leaf), 2.0, atol=1e-12)
     for leaf in jax.tree.leaves(dx):
-        np.testing.assert_allclose(_numpy(leaf), 0.25, atol=1e-12)
-    np.testing.assert_allclose(_numpy(gradient), 1.0, atol=1e-12)
+        np.testing.assert_allclose(to_host_array(leaf), 0.25, atol=1e-12)
+    np.testing.assert_allclose(to_host_array(gradient), 1.0, atol=1e-12)
 
 
 @pytest.mark.parametrize("complex_state", [False, True])
@@ -71,7 +66,7 @@ def test_tree_minimize(arrays, complex_state):
         return (error.conj() * error).real.sum() / 2 + (x["scalar"] - 3 * p) ** 2 / 2
 
     def solve(p):
-        return minimize(objective, initial, p)
+        return minimize.results(objective, initial, p)
 
     p = array(2.0)
     if xp is jnp:
@@ -84,11 +79,13 @@ def test_tree_minimize(arrays, complex_state):
         dx = xp.func.jvp(lambda p: solve(p).value, (p,), (array(1.0),))[1]
         grad = xp.autograd.grad(answer.value["matrix"].real.sum(), p)[0]
     assert answer.ok
-    np.testing.assert_allclose(_numpy(answer.value["matrix"]), 2 + 4j if complex_state else 2)
-    np.testing.assert_allclose(_numpy(answer.value["scalar"]), 6)
-    np.testing.assert_allclose(_numpy(dx["matrix"]), 1 + 2j if complex_state else 1)
-    np.testing.assert_allclose(_numpy(dx["scalar"]), 3)
-    np.testing.assert_allclose(_numpy(grad), 4)
+    np.testing.assert_allclose(
+        to_host_array(answer.value["matrix"]), 2 + 4j if complex_state else 2
+    )
+    np.testing.assert_allclose(to_host_array(answer.value["scalar"]), 6)
+    np.testing.assert_allclose(to_host_array(dx["matrix"]), 1 + 2j if complex_state else 1)
+    np.testing.assert_allclose(to_host_array(dx["scalar"]), 3)
+    np.testing.assert_allclose(to_host_array(grad), 4)
 
 
 @pytest.mark.parametrize("realify", [False, True])
@@ -102,10 +99,18 @@ def test_complex_nd_root(arrays, realify):
         return 2 * x + x.conj() - p if realify else (2 + 1j) * x - p
 
     def solve(p):
-        return find_root(residual, initial, p, holomorphic=not realify).value
+        return find_root(residual, initial, p, holomorphic=not realify)
 
-    expected = _numpy(p).real / 3 + 1j * _numpy(p).imag if realify else _numpy(p) / (2 + 1j)
-    tangent = _numpy(seed).real / 3 + 1j * _numpy(seed).imag if realify else _numpy(seed) / (2 + 1j)
+    expected = (
+        to_host_array(p).real / 3 + 1j * to_host_array(p).imag
+        if realify
+        else to_host_array(p) / (2 + 1j)
+    )
+    tangent = (
+        to_host_array(seed).real / 3 + 1j * to_host_array(seed).imag
+        if realify
+        else to_host_array(seed) / (2 + 1j)
+    )
     if xp is jnp:
         actual, dx = jax.jit(lambda p: jax.jvp(solve, (p,), (seed,)))(p)
         bar = jax.jit(lambda p: jax.vjp(solve, p)[1](seed)[0])(p)
@@ -114,10 +119,10 @@ def test_complex_nd_root(arrays, realify):
         p.requires_grad_()
         actual, dx = xp.func.jvp(solve, (p,), (seed,))
         bar = xp.autograd.grad(solve(p), p, seed)[0]
-        expected_bar = tangent if realify else _numpy(seed) / (2 - 1j)
-    np.testing.assert_allclose(_numpy(actual), expected, atol=1e-12)
-    np.testing.assert_allclose(_numpy(dx), tangent, atol=1e-12)
-    np.testing.assert_allclose(_numpy(bar), expected_bar, atol=1e-12)
+        expected_bar = tangent if realify else to_host_array(seed) / (2 - 1j)
+    np.testing.assert_allclose(to_host_array(actual), expected, atol=1e-12)
+    np.testing.assert_allclose(to_host_array(dx), tangent, atol=1e-12)
+    np.testing.assert_allclose(to_host_array(bar), expected_bar, atol=1e-12)
 
 
 def test_leading_batch_status_isolation(arrays):
@@ -126,7 +131,7 @@ def test_leading_batch_status_isolation(arrays):
     p = array([[[4.0], [5.0]], [[9.0], [16.0]]])
 
     def solve(p):
-        return find_root(
+        return find_root.results(
             lambda x, p, scale: {"x": scale * x["x"] ** 2 - p},
             initial,
             p,
@@ -148,24 +153,45 @@ def test_leading_batch_status_isolation(arrays):
         dx = xp.func.jvp(lambda p: solve(p).value["x"], (p,), (xp.ones_like(p),))[1]
         gradient = xp.autograd.grad(answer.value["x"].sum(), p)[0]
     np.testing.assert_array_equal(
-        _numpy(answer.status), [[stx.Status.OK, stx.Status.NOT_CONVERGED]] * 2
+        to_host_array(answer.status), [[stx.Status.OK, stx.Status.NOT_CONVERGED]] * 2
     )
-    np.testing.assert_array_equal(_numpy(answer.diagnostics.iterations), [[0, 1]] * 2)
-    np.testing.assert_allclose(_numpy(answer.value["x"])[:, 0, 0], [2.0, 3.0])
-    assert np.isnan(_numpy(answer.value["x"])[:, 1, 0]).all()
+    np.testing.assert_array_equal(to_host_array(answer.diagnostics.iterations), [[0, 1]] * 2)
+    np.testing.assert_allclose(to_host_array(answer.value["x"])[:, 0, 0], [2.0, 3.0])
+    assert np.isnan(to_host_array(answer.value["x"])[:, 1, 0]).all()
     for derivative in (dx, gradient):
-        np.testing.assert_allclose(_numpy(derivative)[:, 0, 0], [1 / 4, 1 / 6])
-        assert np.isnan(_numpy(derivative)[:, 1, 0]).all()
+        np.testing.assert_allclose(to_host_array(derivative)[:, 0, 0], [1 / 4, 1 / 6])
+        assert np.isnan(to_host_array(derivative)[:, 1, 0]).all()
 
 
 def test_leading_batch_minimize(arrays):
     xp, array = arrays
     p = array([[2.0, 3.0], [4.0, 5.0]])
-    result = minimize(
-        lambda x, p: ((x - p) ** 2).sum(), array(np.zeros((2, 2))), p, ndims=1, in_axes=0
+    result = minimize.results(
+        lambda x, p: ((x - p) ** 2).sum(),
+        array(np.zeros((2, 2))),
+        p,
+        ndims=1,
+        in_axes=0,
     )
     assert result.ok and result.status.shape == (2,)
-    np.testing.assert_allclose(_numpy(result.value), _numpy(p))
+    np.testing.assert_allclose(to_host_array(result.value), to_host_array(p))
+
+
+def test_square_batch_root_keeps_every_coordinate_in_the_successful_lane(arrays):
+    _, array = arrays
+    initial = array(np.ones((2, 2)))
+    targets = array([[1.0, 2.0], [np.nan, np.nan]])
+
+    def residual(x, target):
+        return x - target
+
+    args = residual, initial, targets
+    checked = find_root.results(*args, ndims=1, in_axes=0)
+    np.testing.assert_array_equal(
+        to_host_array(checked.status), [stx.Status.OK, stx.Status.UNRESOLVED]
+    )
+    actual = find_root(*args, ndims=1, in_axes=0)
+    np.testing.assert_allclose(to_host_array(actual), [[1.0, 2.0], [np.nan, np.nan]])
 
 
 def test_structured_jacobian_uses_flat_tree_coordinates(arrays):
@@ -180,10 +206,12 @@ def test_structured_jacobian_uses_flat_tree_coordinates(arrays):
         assert x["a"].shape == (1, 2) and x["b"].shape == ()
         return stx.diag(array([2.0, 2.0, 3.0]))
 
-    result = find_root(residual, initial, p, jacobian=jacobian, limits=stx.Limits(form=0))
+    result = find_root.results(
+        residual, initial, p, jacobian=jacobian, limits=stx.Limits(max_dense_entries=0)
+    )
     assert result.ok
-    np.testing.assert_allclose(_numpy(result.value["a"]), 1.5)
-    np.testing.assert_allclose(_numpy(result.value["b"]), 1)
+    np.testing.assert_allclose(to_host_array(result.value["a"]), 1.5)
+    np.testing.assert_allclose(to_host_array(result.value["b"]), 1)
 
 
 def test_coordinate_validation(arrays):
@@ -207,7 +235,7 @@ def test_mixed_complex_tree_realification(arrays):
     initial = {"r": array(0.0), "z": array(0.0) + 0j}
 
     def solve(p):
-        return find_root(
+        return find_root.results(
             lambda x, p: {"r": x["r"] - p, "z": 2 * x["z"] + x["z"].conj() - (3 + 2j) * p},
             initial,
             p,
@@ -225,8 +253,8 @@ def test_mixed_complex_tree_realification(arrays):
         dx = xp.func.jvp(lambda p: solve(p).value, (p,), (array(1.0),))[1]
         gradient = xp.autograd.grad(result.value["z"].real + result.value["r"], p)[0]
     assert result.ok
-    np.testing.assert_allclose(_numpy(result.value["r"]), 2)
-    np.testing.assert_allclose(_numpy(result.value["z"]), 2 + 4j)
-    np.testing.assert_allclose(_numpy(dx["r"]), 1)
-    np.testing.assert_allclose(_numpy(dx["z"]), 1 + 2j)
-    np.testing.assert_allclose(_numpy(gradient), 2)
+    np.testing.assert_allclose(to_host_array(result.value["r"]), 2)
+    np.testing.assert_allclose(to_host_array(result.value["z"]), 2 + 4j)
+    np.testing.assert_allclose(to_host_array(dx["r"]), 1)
+    np.testing.assert_allclose(to_host_array(dx["z"]), 1 + 2j)
+    np.testing.assert_allclose(to_host_array(gradient), 2)

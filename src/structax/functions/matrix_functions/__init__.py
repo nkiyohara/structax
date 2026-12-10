@@ -7,9 +7,9 @@ from ...backends import register_kinds
 from ...methods import ArnoldiFunction, LanczosFunction, TaylorExp
 from .arnoldi import rules as arnoldi_rules
 from .chebyshev import (
-    ChebyshevPolynomial,
-    chebyshev_poly,
-    chebyshev_polys,
+    ChebyshevAction,
+    chebyshev_action,
+    chebyshev_actions,
     chebyshev_pullback,
     chebyshev_stream,
     chebyshev_tangent,
@@ -28,9 +28,9 @@ from .derivatives import (
 )
 from .exact import (
     matrix_function_eigen,
+    matrix_function_of_eigen,
     matrix_function_schur,
     normal_schur_eigen,
-    scalar_function_of_eigen,
 )
 from .exp_closures import closure_differentials
 from .exp_closures import rules as exponential_rules
@@ -45,7 +45,19 @@ from .krylov import (
     lanczos_positive_domain,
     trace_function_slq,
 )
-from .scalar import cos, cosh, inv_sqrt, scalar_function, sin, sinh, tanh
+from .scalar import coshm as coshm
+from .scalar import cosm as cosm
+from .scalar import expm as expm
+from .scalar import fractional_matrix_power as fractional_matrix_power
+from .scalar import (
+    inv_sqrtm,
+    matrix_function,
+)
+from .scalar import logm as logm
+from .scalar import sinhm as sinhm
+from .scalar import sinm as sinm
+from .scalar import sqrtm as sqrtm
+from .scalar import tanhm as tanhm
 from .schur_parlett import (
     SCHUR_PARLETT,
     atomic_blocks,
@@ -84,7 +96,7 @@ rules = (
     augmented_phi_action,
     phi_action_pullback,
     phi_action_tangent,
-    scalar_function_of_eigen,
+    matrix_function_of_eigen,
     matrix_function_eigen,
     normal_schur_eigen,
     matrix_function_schur,
@@ -107,7 +119,7 @@ register_kinds()
 
 __all__ = [
     "ArnoldiFunction",
-    "ChebyshevPolynomial",
+    "ChebyshevAction",
     "DALECKII_KREIN",
     "FRECHET",
     "KRYLOV",
@@ -121,17 +133,21 @@ __all__ = [
     "apply_taylor_exp",
     "atomic_blocks",
     "augmented_phi_action",
-    "chebyshev_poly",
-    "chebyshev_polys",
+    "chebyshev_action",
+    "chebyshev_actions",
     "chebyshev_pullback",
     "chebyshev_stream",
     "chebyshev_tangent",
     "cluster_labels",
-    "cos",
-    "cosh",
+    "cosm",
+    "coshm",
     "function_result",
     "hermite",
-    "inv_sqrt",
+    "expm",
+    "fractional_matrix_power",
+    "inv_sqrtm",
+    "logm",
+    "sqrtm",
     "lanczos_hermitian_domain",
     "lanczos_function_pullback",
     "lanczos_function_tangent",
@@ -151,13 +167,13 @@ __all__ = [
     "read_chebyshev",
     "reorder",
     "rules",
-    "scalar_function",
-    "scalar_function_of_eigen",
+    "matrix_function",
+    "matrix_function_of_eigen",
     "shared_chebyshev",
-    "sin",
-    "sinh",
+    "sinm",
+    "sinhm",
     "spectrum",
-    "tanh",
+    "tanhm",
     "taylor_exp_action",
     "trace_function_slq",
 ]

@@ -60,8 +60,8 @@ def main(argv: list[str] | None = None) -> None:
     if "diagonal_low_rank_sample" in args.cases:
         print("For diagonal_low_rank_sample the roots use different draws, so difference is n/a.")
     print(
-        "Checks % compares paired runs with check=True and check=False. The ± spread is the "
-        "largest deviation from the median paired difference, in percentage points."
+        "Checks % compares paired runs with verify_residuals=True and verify_residuals=False. "
+        "Spread is the largest deviation from the median difference, in percentage points."
     )
     print("Flops and ns/flop for gradient cover only the primal. PyTorch timings are CPU eager.")
     print(

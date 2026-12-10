@@ -15,23 +15,34 @@ symbolic values, and what it does is recorded as instructions. It is never calle
 again, so there is nothing to replay and no state outside the program.
 """
 
+from .diagram import Diagram, format_diagram, render_diagram
+from .optimize import optimize_program
+from .pretty import format_program
 from .program import Instruction, Output, Program, Region, Value
-from .run import run
-from .trace import Builder, ask, check, guard, hold, measure, norm_witness, verify
+from .runtime import run
+from .trace import (
+    Builder,
+    hold,
+)
+from .trace import ask as ask
+from .trace import guard as guard
+from .trace import measure as measure
+from .trace import norm_witness as norm_witness
+from .trace import require as require
+from .trace import verify_promise as verify_promise
 
 __all__ = [
+    "Diagram",
+    "format_diagram",
+    "render_diagram",
     "Builder",
     "Instruction",
     "Output",
     "Program",
     "Region",
     "Value",
-    "ask",
-    "check",
-    "guard",
+    "format_program",
+    "optimize_program",
     "hold",
-    "measure",
-    "norm_witness",
     "run",
-    "verify",
 ]

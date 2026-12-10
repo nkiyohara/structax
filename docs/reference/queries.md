@@ -1,95 +1,170 @@
 # Queries
 
 Quantities of an operator. A query records what to compute; nothing runs until
-`stx.compute` or a `Plan` answers it, and queries answered together share their work.
-Each query is exact unless a `method` is named.
+`stx.compute` or a `Plan` answers it, and queries answered together share their work:
+`K_inv = stx.inv(K)` then `K_inv @ y`, `stx.logdet(K)` and `stx.diagonal(K_inv)` cost
+one factorization of `K`. Each query is exact unless a `method` is named, and a query
+with no exact route fails to plan rather than silently approximating.
 
-Guide → [Operators and queries](../guide/operators-and-queries.md#queries) ·
+Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 [Results and failures](../guide/results-and-failures.md)
 
 ## Summary
 
 | Symbol | Quantity |
 |---|---|
-| [`apply`](#structax.queries.apply)`(A, b)` | $A b$ |
-| [`solve`](#structax.queries.solve)`(A, b)` | $A^{-1} b$, the same query as `apply(inv(A), b)` |
-| [`lstsq`](#structax.queries.lstsq)`(A, b)` | $A^{+} b$, the minimum-norm least-squares solution |
-| [`compatible_solve`](#structax.functions.compatible.compatible_solve)`(A, b, kernel=N)` | $x$ with $A x = b$ and $N^{\mathsf H} x = 0$, for Hermitian singular $A$ |
-| [`shifted_solves`](#structax.queries.shifted_solves)`(A, b, shifts)` | $(A + \sigma_i I)^{-1} b$ for each shift, from one Krylov space |
-| [`quad`](#structax.queries.quad)`(A, b)` | $b^{\mathsf H} A b$ |
-| [`matrix`](#structax.queries.matrix)`(A)`, [`entries`](#structax.queries.entries)`(A, rows, cols)` | All entries; selected entries $A_{r_i c_i}$ |
-| [`diagonal`](#structax.queries.diagonal)`(A, offset=0)`, [`trace`](#structax.queries.trace)`(A)` | A diagonal of $A$; $\operatorname{tr} A$ |
-| [`logdet`](#structax.queries.logdet)`(A)` | $\log\det A$ for positive definite $A$ |
-| [`logabsdet`](#structax.queries.logabsdet)`(A)`, [`slogdet`](#structax.queries.slogdet)`(A)` | $\log\lvert\det A\rvert$; the phase and $\log\lvert\det A\rvert$ |
-| [`det_poly`](#structax.queries.det_poly)`(A, degree)` | Coefficients $e_0, \ldots, e_d$ of $\det(I + tA)$ |
-| [`norm`](#structax.queries.norm)`(A, ord="fro")` | $\lVert A \rVert_F$ or $\lVert A \rVert_2$ |
-| [`cond`](#structax.queries.cond)`(A, ord=1)`, [`rcond`](#structax.queries.rcond) | $\kappa_1(A)$ or $\kappa_2(A)$; its reciprocal |
-| [`inertia`](#structax.queries.inertia)`(A, atol=0)` | Counts of positive, negative and zero eigenvalues of Hermitian $A$ |
-| [`root`](#structax.queries.root)`(A)` | A square $S$ with $A = S S^{\mathsf H}$ |
-| [`sample`](#structax.queries.sample)`(A, key, count=None)` | Draws $S z$ from $\mathcal N(0, A)$ |
-| [`eigvals`](#structax.queries.eigvals)`(A, k=None)`, [`svdvals`](#structax.queries.svdvals)`(A, k=None)` | Eigenvalues; singular values in decreasing order |
-| [`eigenpairs`](#structax.functions.spectral.eigenpairs)`(A, metric=M)` | $(\Lambda, V)$ with $A V = M V \Lambda$, unit $M$-norm columns |
-| [`singular_triplets`](#structax.functions.spectral.singular_triplets)`(A, left_metric=M, right_metric=N)` | $(U, \sigma, V)$ with $A V = U \Sigma$ and $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ |
-| [`generalized_schur`](#structax.functions.pencils.generalized_schur)`(A, B)` | $A = Q S Z^{\mathsf H}$, $B = Q T Z^{\mathsf H}$ with $S, T$ triangular (QZ) |
-| [`pencil_eigenpairs`](#structax.functions.pencils.pencil_eigenpairs)`(A, B)` | $((\alpha, \beta), V)$ with $\beta A v = \alpha B v$ |
-| [`principal_angles`](#structax.functions.subspaces.principal_angles)`(U, V)` | Angles $\theta_i = \arccos \sigma_i(U^{\mathsf H} V)$ in $[0, \pi/2]$ |
-| [`krylov_projection`](#structax.functions.spectral.krylov_projection)`(A, b, method=)` | $(Q, H, r)$ with $A Q = Q H + r e_k^{\mathsf H}$ |
-| [`selected_inverse_entries`](#structax.structures.sparse_direct.selected_inverse_entries)`(A, rows, cols)` | Entries of $A^{-1}$ inside the filled factor pattern |
-| [`sparse_inverse_block`](#structax.structures.sparse_direct.sparse_inverse_block)`(A, B, C=None, rows=, cols=)` | A block of $B A^{-1} C^{\mathsf H}$ for static sparse $B$ and $C$, with $C = B$ by default |
-| [`sparse_cholesky_update`](#structax.structures.sparse_direct.sparse_cholesky_update)`(L, U, alpha)` | The sparse Cholesky factor of $P + \alpha U U^{\mathsf H}$ from that of $P$ |
-| [`update_cholesky`](#structax.rules.factor_updates.update_cholesky), [`downdate_cholesky`](#structax.rules.factor_updates.downdate_cholesky) | $A \pm U U^{\mathsf H}$ from a saved Cholesky factor |
-| [`update_qr`](#structax.rules.factor_updates.update_qr), [`update_factor`](#structax.rules.factor_updates.update_factor) | $A + U V^{\mathsf H}$ from a saved QR; any saved factor and low-rank update |
-| [`color_graph`](#structax.functions.probing.color_graph), [`probe_sparse`](#structax.functions.probing.probe_sparse) | Column coloring; entries in a known pattern from one product per color |
+| [`apply`](#structax.apply)`(A, b)` | $A b$; also written `A @ b` |
+| [`solve`](#structax.solve)`(A, b)` | $A^{-1} b$; the same query as `stx.inv(A) @ b` |
+| [`lstsq`](#structax.lstsq)`(A, b)` | $A^{+} b$, the minimum-norm least-squares solution |
+| [`compatible_solve`](#structax.compatible_solve)`(A, b, kernel=N)` | $x$ with $A x = b$ and $N^{\mathsf H} x = 0$, for Hermitian singular $A$ |
+| [`shifted_solves`](#structax.shifted_solves)`(A, b, shifts)` | $(A + \sigma_i I)^{-1} b$ for each shift, from one Krylov space |
+| [`quadratic_form`](#structax.quadratic_form)`(A, b)` | $b^{\mathsf H} A b$ |
+| [`dense_entries`](#structax.dense_entries)`(A)`, [`entries`](#structax.entries)`(A, rows, cols)` | All entries, within the formation limit; selected entries $A_{r_i c_i}$ |
+| [`diagonal`](#structax.diagonal)`(A, offset=0)`, [`trace`](#structax.trace)`(A)` | A diagonal of $A$; $\operatorname{tr} A$ |
+| [`logdet`](#structax.logdet)`(A)` | $\log\det A$ for positive definite $A$ |
+| [`logabsdet`](#structax.logabsdet)`(A)`, [`slogdet`](#structax.slogdet)`(A)` | $\log\lvert\det A\rvert$; the phase and $\log\lvert\det A\rvert$ |
+| [`det_polynomial`](#structax.det_polynomial)`(A, degree)` | Coefficients $e_0, \ldots, e_d$ of $\det(I + tA)$ |
+| [`norm`](#structax.norm)`(A, ord="fro")` | $\lVert A \rVert_F$ or $\lVert A \rVert_2$ |
+| [`cond`](#structax.cond)`(A)`, [`rcond`](#structax.rcond)`(A)` | $\kappa_2(A)$, or $\kappa_1(A)$ with `HagerHigham`; its reciprocal |
+| [`inertia`](#structax.inertia)`(A, atol=0)` | Counts of positive, negative and zero eigenvalues of Hermitian $A$ |
+| [`sqrt_factor`](#structax.sqrt_factor)`(A)` | A square $S$ with $A = S S^{\mathsf H}$ |
+| [`sample`](#structax.sample)`(A, key, num_samples=None)` | Draws $S z$ from $\mathcal N(0, A)$ |
+| [`eigvals`](#structax.eigvals)`(A, k=None)`, [`svdvals`](#structax.svdvals)`(A, k=None)` | Eigenvalues; singular values in decreasing order |
+| [`eigenpairs`](#structax.eigenpairs)`(A, metric=M)` | $(\Lambda, V)$ with $A V = M V \Lambda$, unit $M$-norm columns |
+| [`singular_triplets`](#structax.singular_triplets)`(A, left_metric=M, right_metric=N)` | $(U, \sigma, V)$ with $A V = U \Sigma$ and $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ |
+| [`generalized_schur`](#structax.generalized_schur)`(A, B)` | $A = Q S Z^{\mathsf H}$, $B = Q T Z^{\mathsf H}$ with $S, T$ triangular (QZ) |
+| [`generalized_eigenpairs`](#structax.generalized_eigenpairs)`(A, B)` | $((\alpha, \beta), V)$ with $\beta A v = \alpha B v$ |
+| [`principal_angles`](#structax.principal_angles)`(U, V)` | Angles $\theta_i = \arccos \sigma_i(U^{\mathsf H} V)$ in $[0, \pi/2]$ |
+| [`krylov_projection`](#structax.krylov_projection)`(A, b, method=)` | $(Q, H, r)$ with $A Q = Q H + r e_k^{\mathsf H}$ |
+| [`update_cholesky`](#structax.factor_updates.update_cholesky), [`downdate_cholesky`](#structax.factor_updates.downdate_cholesky) | $A \pm U U^{\mathsf H}$ from a saved Cholesky factor |
+| [`update_qr`](#structax.factor_updates.update_qr), [`update_factor`](#structax.factor_updates.update_factor) | $A + U V^{\mathsf H}$ from a saved QR; any saved factor and low-rank update |
 
-Matrix-function actions such as `phi_action` are on the [functions page](functions.md).
+Matrix-function actions such as `stx.phi_action` are on the
+[functions page](functions.md); selected entries of a sparse inverse,
+`stx.sparsity.selected_inverse_entries`, on the [structures page](structures.md).
 
-## Base types
+## Base type
 
-::: structax.queries
+::: structax.Query
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [Query, Entries, Inertia, ShiftedSolve, DetPoly]
+      show_root_full_path: false
 
 ## Products and solves
 
-::: structax.queries
-    options:
-      show_root_heading: false
-      show_root_toc_entry: false
-      heading_level: 3
-      members: [apply, solve, lstsq, shifted_solves, quad, matrix, entries]
+A direct solve is `OK` only after its backward error is checked against the operator as
+written, not through the factors the plan used. A solve with a named iterative method
+is `OK` only when it meets that method's tolerance. `method=stx.Auto()` lets the planner
+choose an approximate method when no exact one fits.
 
-::: structax.functions.compatible
+::: structax.apply
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [compatible_solve]
+      show_root_full_path: false
+
+::: structax.solve
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.lstsq
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.compatible_solve
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.shifted_solves
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.quadratic_form
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.dense_entries
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.entries
+    options:
+      heading_level: 3
+      show_root_full_path: false
 
 ## Determinants, traces and norms
 
-::: structax.queries
+::: structax.diagonal
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [diagonal, trace, logdet, logabsdet, slogdet, det_poly, norm, cond, rcond, inertia]
+      show_root_full_path: false
 
-## Roots and samples
-
-`root(A, method=stx.QRCholesky())` factors a nonnegative diagonal plus a positive
-semidefinite low-rank update by QR of the stacked square-root factors, without forming
-the updated Gram matrix. A sample is $S z$ for the root $S$ the plan chose; the same key
-gives the same draws.
-
-::: structax.queries
+::: structax.trace
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [root, sample]
+      show_root_full_path: false
+
+::: structax.logdet
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.logabsdet
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.slogdet
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.det_polynomial
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.norm
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.cond
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rcond
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.inertia
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Factors and samples
+
+`sqrt_factor(A, method=stx.QRCholesky())` factors a nonnegative diagonal plus a
+positive semidefinite low-rank update by QR of the stacked square-root factors, without
+forming the updated Gram matrix. A sample is $S z$ for the factor $S$ the plan chose;
+the same key gives the same draws.
+
+::: structax.sqrt_factor
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.sample
+    options:
+      heading_level: 3
+      show_root_full_path: false
 
 ## Spectra
 
@@ -97,59 +172,73 @@ A full Hermitian spectrum is ascending; a general one is sorted by decreasing ma
 `k` with a named `Lanczos`, `LOBPCG`, `Arnoldi` or `RandomizedSVD` asks for a few values
 at the end given by `which`, and needs a `key`.
 
-::: structax.queries
+::: structax.eigvals
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.svdvals
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.eigenpairs
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.singular_triplets
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.krylov_projection
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Pencils and subspaces
+
+::: structax.generalized_schur
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.generalized_eigenpairs
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.principal_angles
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Factor updates
+
+::: structax.factor_updates
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [eigvals, svdvals]
+      members: false
 
-::: structax.functions.spectral
+::: structax.factor_updates.update_cholesky
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [eigenpairs, Eigenpairs, singular_triplets, SingularTriplets, krylov_projection, KrylovProjection]
+      show_root_full_path: false
 
-::: structax.functions.pencils
+::: structax.factor_updates.downdate_cholesky
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [generalized_schur, GeneralizedSchur, pencil_eigenpairs, PencilEigenpairs]
+      show_root_full_path: false
 
-::: structax.functions.subspaces
+::: structax.factor_updates.update_qr
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [principal_angles, PrincipalAngles]
+      show_root_full_path: false
 
-## Selected inverses and factor updates
-
-::: structax.structures.sparse_direct
+::: structax.factor_updates.update_factor
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [selected_inverse_entries, SelectedInverseEntries, sparse_inverse_block, SparseInverseBlock, sparse_cholesky_update, SparseCholeskyUpdate]
-
-::: structax.rules.factor_updates
-    options:
-      show_root_heading: false
-      show_root_toc_entry: false
-      heading_level: 3
-      members: [update_cholesky, downdate_cholesky, update_qr, update_factor]
-
-## Sparse probing
-
-`stx.GraphProbing` estimates a main diagonal with one product per color of a static
-sparsity pattern; `probe_sparse` reads every entry of a pattern the same way, outside a
-plan.
-
-::: structax.functions.probing
-    options:
-      show_root_heading: false
-      show_root_toc_entry: false
-      heading_level: 3
-      members: [GraphProbing, color_graph, probe_sparse]
+      show_root_full_path: false

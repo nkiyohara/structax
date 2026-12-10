@@ -4,7 +4,8 @@ from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
 from ...checks import resolved, tolerance
 from ...errors import Unsupported
-from ...ir import check, guard, verify
+from ...ir import guard, require, verify_promise
+from ...kernels.declare import composite_kernel, inexact
 from ...operators import Array, Inverse, Operator
 from ...properties import hermitian, positive_definite
 from .operators import (
@@ -62,7 +63,7 @@ def _thin_qr(x):
 
 
 def _hermitian_leaf(a, d):
-    return verify(hermitian, a, k.all(k.eq(d, _adjoint(d))))
+    return verify_promise(hermitian, a, k.all(k.eq(d, _adjoint(d))))
 
 
 def _hermitian_siblings(upper, lower):
@@ -92,7 +93,7 @@ def _hodlr_root(a, blocks, levels):
                 guard(
                     root,
                     _hermitian_leaf(a, block),
-                    verify(positive_definite, a, k.all(k.isfinite(root))),
+                    verify_promise(positive_definite, a, k.all(k.isfinite(root))),
                 ),
             )
         )
@@ -113,9 +114,9 @@ def _hodlr_root(a, blocks, levels):
                 ql, qr = ul, vr
                 coupling = core = k.zeros((0, 0), dtype=ul.dtype, like=ul)
                 finite = k.all(k.isfinite(ul))
-            statuses = [verify(positive_definite, a, finite & k.all(k.isfinite(core)))]
+            statuses = [verify_promise(positive_definite, a, finite & k.all(k.isfinite(core)))]
             if lower is not None:
-                statuses.append(verify(hermitian, a, _hermitian_siblings(upper, lower)))
+                statuses.append(verify_promise(hermitian, a, _hermitian_siblings(upper, lower)))
             parents.append((left, right, ql, qr, coupling, guard(core, *statuses)))
         trees = parents + list(_carry(trees))
     return HODLRFactor(trees[0])
@@ -138,7 +139,7 @@ def hodlr_cholesky(a: HODLR) -> Operator:
     return root @ root.H
 
 
-def solve_hodlr_root(a: Inverse, vector: Array) -> Array:
+def solve_hodlr_sqrt_factor(a: Inverse, vector: Array) -> Array:
     """Invert each local triangular factor in reverse product order."""
 
     def action(factor, rhs, adjoint, dtype):
@@ -156,7 +157,7 @@ def _root_logabsdet(tree):
     return _root_logabsdet(left) + _root_logabsdet(right) + k.sum(k.log(k.real(k.diagonal(core))))
 
 
-def slogdet_hodlr_root(a: HODLRFactor) -> tuple[Array, Array]:
+def slogdet_hodlr_sqrt_factor(a: HODLRFactor) -> tuple[Array, Array]:
     """Only the triangular leaf and core factors contribute to the determinant."""
     magnitude = _root_logabsdet(a.tree)
     return k.ones((), dtype=a.dtype, like=magnitude), magnitude
@@ -205,7 +206,7 @@ def _lu(matrix):
     swaps = k.ne(pivots, k.arange(pivots, n=size))
     parity = k.prod(k.where(swaps, -1, 1))
     phase = parity * k.prod(values / k.where(absolute > 0, absolute, 1))
-    status = check(valid)
+    status = require(valid)
     return guard(lu, status), pivots, guard(phase, status), guard(real_log, status)
 
 
@@ -242,7 +243,7 @@ def _eliminate(matrix, u, v, children=(), interactions=(), transfers=()):
     valid = k.all(k.isfinite(lower))
     if int(count):
         valid = valid & resolved(diag, k.max(k.abs(rotated[:count])))
-    status = check(valid)
+    status = require(valid)
     phase = guard(phase * k.prod(diag / k.where(absolute > 0, absolute, 1)), status)
     magnitude = guard(k.sum(k.log(absolute)), status)
     node = _ULVNode(
@@ -451,6 +452,16 @@ def slogdet_hss_ulv(a: HSSULV) -> tuple[Array, Array]:
     return phase, a.magnitude
 
 
+@composite_kernel(
+    name="hierarchical_row_product",
+    result=lambda a, b: ((a.shape[0],), inexact(a, b)),
+    flops=lambda a, b: 2 * a.shape[0] * a.shape[1],
+)
+def _row_product(a, b, *, backend):
+    """Diagonal of a @ b.H from corresponding rows."""
+    return backend.kernels["sum"](a * backend.kernels["conj"](b), axis=-1)
+
+
 def selected_hodlr(tree):
     """Propagate inverse Schur updates top-down to the diagonal leaves.
 
@@ -459,7 +470,6 @@ def selected_hodlr(tree):
     global identity or inverse columns are formed. For fixed leaf size the
     conservative bound is O(n r² depth²), since ancestor bases need not nest.
     """
-    from ...kernels.hierarchical import hierarchical_row_product
 
     def descend(tree, incoming):
         if len(tree) == 1:
@@ -468,9 +478,7 @@ def selected_hodlr(tree):
             diagonal = k.sum(k.real(k.conj(inverse) * inverse), axis=0)
             for basis, weight in incoming:
                 mapped = k.solve_triangular(leaf, basis, lower=True, orientation="adjoint")
-                diagonal = diagonal + k.real(
-                    hierarchical_row_product(k.matmul(mapped, weight), mapped)
-                )
+                diagonal = diagonal + k.real(_row_product(k.matmul(mapped, weight), mapped))
             return diagonal
         left, right, ql, qr, coupling, core = tree
         near, far = [], []
@@ -505,7 +513,7 @@ def _symmetric_eliminate(a, matrix, u, v, children=(), shared=True):
     q = _join((q[:, active:], q[:, :active]), axis=1)
     rotated = k.matmul(k.matmul(_adjoint(q), matrix), q)
     pivot = k.cholesky(rotated[:count, :count]) if int(count) else rotated[:0, :0]
-    pivot = guard(pivot, verify(positive_definite, a, k.all(k.isfinite(pivot))))
+    pivot = guard(pivot, verify_promise(positive_definite, a, k.all(k.isfinite(pivot))))
     cross = (
         _adjoint(k.solve_triangular(pivot, _adjoint(rotated[count:, :count]), lower=True))
         if int(count)
@@ -547,7 +555,7 @@ def hss_cholesky(a):
                     else k.sum(k.abs(upper))
                 )
                 scale = k.maximum(_matrix_scale(dl), _matrix_scale(dr))
-                status = verify(
+                status = verify_promise(
                     hermitian, a, gap <= tolerance(dl.shape[0] + dr.shape[0], gap.dtype) * scale
                 )
                 matrix = guard(
@@ -566,7 +574,7 @@ def hss_cholesky(a):
                     parents.append(_symmetric_eliminate(a, matrix, pu, pv, children, shared))
             level = tuple(parents) + _carry(level)
     root = k.cholesky(matrix) if matrix.shape[0] else matrix
-    root = guard(root, verify(positive_definite, a, k.all(k.isfinite(root))))
+    root = guard(root, verify_promise(positive_definite, a, k.all(k.isfinite(root))))
     n = matrix.shape[0]
     node = _SymmetricNode(_identity(n, matrix), matrix[:0, :0], matrix[:, :0], children, a.shape[0])
 
@@ -592,7 +600,7 @@ def _matrix_scale(a):
     return k.max(k.abs(a)) if min(a.shape) else k.sum(k.abs(a))
 
 
-def solve_hss_root(a, vector):
+def solve_hss_sqrt_factor(a, vector):
     from .operators import _symmetric_root_action
 
     factor = a.operand
@@ -602,7 +610,7 @@ def solve_hss_root(a, vector):
     )
 
 
-def slogdet_hss_root(a):
+def slogdet_hss_sqrt_factor(a):
     def logdet(node):
         value = k.sum(k.log(k.real(k.diagonal(node.pivot))))
         return value + sum((logdet(child) for child in node.children), 0)
@@ -780,14 +788,10 @@ def solve_nested_hss(factor, rhs, adjoint, dtype):
 
 
 def selected_general_hss(factor):
-    from ...kernels.hierarchical import hierarchical_row_product
-
     def descend(node, incoming):
         if not node.children:
             inverse = _solve_lu(node.lu, node.pivots, _identity(node.size, node.lu), False)
-            return k.diagonal(inverse) + hierarchical_row_product(
-                k.matmul(node.left, incoming), node.right
-            )
+            return k.diagonal(inverse) + _row_product(k.matmul(node.left, incoming), node.right)
         update = node.correction + k.matmul(k.matmul(node.left, incoming), _adjoint(node.right))
         values, row, column = [], 0, 0
         for child in node.children:

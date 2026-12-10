@@ -10,17 +10,17 @@ import numpy as np
 from .. import kernels
 from ..errors import Unsupported
 from ..fields import map_leaves
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..kernels.kron_multi import kron_multi_triangular
 from ..operators import (
     Diagonal,
     Identity,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     Operator,
     Permutation,
     Product,
-    Stack,
     Sum,
     identity,
     inv,
@@ -31,22 +31,23 @@ from ..operators.builders import permutation_from_bijection
 from ..properties import hermitian, positive_definite, positive_semidefinite, unitary
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DiagonalEntries,
+    Eigenvalues,
     LogDet,
     Query,
     Sample,
     SLogDet,
     Trace,
     apply,
+    dense_entries,
     diagonal,
-    matrix,
     sample,
     slogdet,
     trace,
     working_precision,
 )
-from . import core, shapes
+from . import core
+from . import forms as factored_forms
 from .core import factorization, properties_of, reduction, rewrite
 from .factorizations import _diagonal_values
 from .forwarding import as_original
@@ -93,11 +94,11 @@ def _on_axis(axis, selected, remaining):
 
 
 @factorization(
-    shapes.blockwise,
+    factored_forms.blockwise,
     where=lambda a: _grid(a) is not None,
     proof="Structax.KronBlock.diagonal_kron_blockwise",
 )
-def kron_diagonal_to_stack(a: Sum) -> Operator:
+def kron_diagonal_to_mapped_direct_sum(a: Sum) -> Operator:
     """A diagonal Kronecker axis gives one block per coordinate on that axis.
     A full-grid diagonal contributes its matching entries to each block."""
     axis, widths = _grid(a)
@@ -152,7 +153,7 @@ def kron_diagonal_to_stack(a: Sum) -> Operator:
     if body.dtype != a.dtype:
         batched_terms[0] = identity(widths[1 - axis], dtype=a.dtype) @ batched_terms[0]
         body = Sum(tuple(batched_weights), tuple(batched_terms), properties=properties)
-    blocks = Stack(body, count)
+    blocks = MappedDirectSum(body, count)
     if axis == 0:
         return blocks
     size = a.shape[0]
@@ -163,7 +164,7 @@ def kron_diagonal_to_stack(a: Sum) -> Operator:
 
 def _blockwise_query(query):
     a = query.operator
-    if isinstance(query, Diag):
+    if isinstance(query, DiagonalEntries):
         return query.offset == 0 and isinstance(a, Inverse) and _grid(a.operand) is not None
     return isinstance(query, (SLogDet, Sample)) and _grid(a) is not None
 
@@ -171,19 +172,26 @@ def _blockwise_query(query):
 @reduction(
     Query,
     where=_blockwise_query,
-    forms=lambda a: (shapes.Request(a.operand if isinstance(a, Inverse) else a, shapes.blockwise),),
+    forms=lambda a: (
+        factored_forms.FormRequest(
+            a.operand if isinstance(a, Inverse) else a, factored_forms.blockwise
+        ),
+    ),
     proof="Structax.KronBlock.permute_kron_diagonal_blockwise",
 )
 def query_kron_blocks(query: Query, forms: Any):
     """A permutation preserves determinants and moves the samples and diagonal entries
     of the direct sum back to the original order."""
-    basis, blocks = shapes.blockwise.parts(forms[0])
+    basis, blocks = factored_forms.blockwise.parts(forms[0])
     if not isinstance(basis, (Identity, Permutation)):
         raise Unsupported("the block basis must be a permutation")
     if isinstance(query, SLogDet):
         return ask(slogdet(blocks))
     if isinstance(query, Sample):
-        return ask(apply(basis, ask(sample(blocks, query.key, count=query.count))), columns=True)
+        return ask(
+            apply(basis, ask(sample(blocks, query.key, num_samples=query.num_samples))),
+            per_column=True,
+        )
     return ask(apply(basis, ask(diagonal(inv(blocks)))))
 
 
@@ -293,7 +301,7 @@ def kron_axes(coefficient):
 def _multi_forms(a):
     coefficient = a.operand if isinstance(a, Inverse) else a
     axes, _, _, _ = kron_axes(coefficient)
-    return tuple(shapes.Request(axis, _triangular_schur) for axis in axes)
+    return tuple(factored_forms.FormRequest(axis, _triangular_schur) for axis in axes)
 
 
 def _multi_parts(coefficient, forms):
@@ -335,7 +343,7 @@ def _solve_multi(a, forms, vector):
     def substitute(rhs):
         reduced = basis.H.matvec(rhs)
         value, valid = kron_multi_triangular(reduced, shift, *cores, product=product)
-        result = basis.matvec(guard(value, check(valid, per_column=vector.ndim == 2)))
+        result = basis.matvec(guard(value, require(valid, per_column=vector.ndim == 2)))
         return as_original(result, dtype)
 
     result = substitute(vector)
@@ -369,7 +377,7 @@ def slogdet_kron_multi(a: Sum, forms: Any):
 
     values, scale = _multi_spectrum(a, forms)
     magnitude = kernels.abs(values)
-    valid = check(resolved(values, scale))
+    valid = require(resolved(values, scale))
     phase = kernels.prod(values / kernels.where(magnitude > 0, magnitude, 1))
     return as_original(guard(phase, valid), working_precision(a)), guard(
         kernels.sum(kernels.log(magnitude)), valid
@@ -388,13 +396,13 @@ def logdet_kron_multi(a: Sum, forms: Any):
     from ..checks import resolved
 
     values, scale = _multi_spectrum(a, forms)
-    valid = check(resolved(values, scale))
-    positive = verify(positive_definite, a, kernels.all(kernels.real(values) > 0))
+    valid = require(resolved(values, scale))
+    positive = verify_promise(positive_definite, a, kernels.all(kernels.real(values) > 0))
     return guard(kernels.sum(kernels.log(kernels.abs(values))), valid, positive)
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     where=lambda a: kron_axes(a) is not None and hermitian not in properties_of(a),
     forms=_multi_forms,
     proof="Structax.KronMulti.spectrum",
@@ -402,12 +410,12 @@ def logdet_kron_multi(a: Sum, forms: Any):
 def eigvals_kron_multi(a: Sum, forms: Any, k: int | None, which: str):
     """The outer sum or product of the scalar Schur diagonals is the spectrum."""
     values, _ = _multi_spectrum(a, forms)
-    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    values = guard(values, require(kernels.all(kernels.isfinite(values))))
     return kernels.gather(values, magnitude_order(values, "largest" if k is None else which)[:k])
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: kron_axes(a.operand) is not None,
     forms=_multi_forms,
     proof="Structax.KronMulti.inverse_diagonal",
@@ -439,13 +447,13 @@ def _inverse_sum_forms(a):
     axes, _, _, _ = kron_axes(a.operand)
     for axis in axes:
         if hermitian in properties_of(axis):
-            yield (shapes.Request(axis, shapes.eigen),)
+            yield (factored_forms.FormRequest(axis, factored_forms.eigen),)
 
 
 def _inverse_sum_blocks(a, forms, requests):
     axes, weights, shift, _ = kron_axes(a.operand)
     selected = next(i for i, axis in enumerate(axes) if same(axis, requests[0].operators))
-    basis, eigenvalues = shapes.eigen.parts(forms[0])
+    basis, eigenvalues = factored_forms.eigen.parts(forms[0])
     if unitary not in properties_of(basis):
         raise Unsupported("the separated eigenbasis must be unitary")
     values = weights[selected] * _diagonal_values(eigenvalues) + shift
@@ -469,11 +477,11 @@ def _inverse_sum_blocks(a, forms, requests):
         (*batched, identity(int(a.shape[0]) // int(count), dtype=a.dtype)),
         properties=properties,
     )
-    return selected, basis, Stack(block, count), tuple(axis.shape[0] for axis in axes)
+    return selected, basis, MappedDirectSum(block, count), tuple(axis.shape[0] for axis in axes)
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=_inverse_sum,
     forms=_inverse_sum_forms,
     proof="Structax.KronMulti.unitary_block_diagonal",
@@ -484,7 +492,7 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
         raise Unsupported("the unitary block contraction requires the main diagonal")
     axis, basis, blocks, sizes = _inverse_sum_blocks(a, forms, requests)
     entries = kernels.reshape(ask(diagonal(inv(blocks))), shape=(basis.shape[0], -1))
-    q = ask(matrix(basis))
+    q = ask(dense_entries(basis))
     values = (kernels.real(q * kernels.conj(q))) @ entries
     values = kernels.reshape(values, shape=(sizes[axis], *sizes[:axis], *sizes[axis + 1 :]))
     return kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))
@@ -510,7 +518,7 @@ rules = (
     logdet_kron_multi,
     eigvals_kron_multi,
     diagonal_inverse_kron_multi,
-    kron_diagonal_to_stack,
+    kron_diagonal_to_mapped_direct_sum,
     query_kron_blocks,
     distribute_kron_lowrank_over_diagonal,
 )

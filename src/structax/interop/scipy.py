@@ -2,8 +2,8 @@
 
 SciPy callbacks execute eagerly on host NumPy arrays. Use ``stx.use_backend("numpy")``
 when computing with imported operators, for example
-``stx.compute(a @ x, limits=stx.Limits(form=0))``. These callbacks are not JAX-traceable
-or differentiable; explicit converters can copy their outputs to another backend.
+``stx.compute(a @ x, limits=stx.Limits(max_dense_entries=0))``. These callbacks are neither
+JAX-traceable nor differentiable; explicit converters can copy their outputs to another backend.
 """
 
 from collections.abc import Callable
@@ -15,7 +15,8 @@ from scipy.sparse.linalg import LinearOperator
 
 from .. import kernels
 from ..api import factor, plan
-from ..backends import canonical_dtype, use_backend
+from ..api.registry import default_rules
+from ..backends import canonical_dtype, register_kinds, use_backend
 from ..limits import Limits
 from ..operators import (
     Banded,
@@ -35,11 +36,10 @@ from ..operators import (
     sparse,
 )
 from ..operators.helpers import promote_dtypes
-from ..planner.structure import join, split
+from ..planner.structure import bind_inputs, separate_inputs
 from ..properties import Property, assume
 from ..queries import apply, solve
-from ..rules import default_rules
-from ..structures.block_banded import BlockBanded
+from ..structures.block_bands import BlockBanded
 from ..structures.sparse_direct import StaticSparse, static_sparse
 
 
@@ -49,7 +49,7 @@ def _concrete(value):
     return np.array(value, copy=True)
 
 
-def from_scipy(
+def from_scipy_sparse(
     matrix: sp.spmatrix | sp.sparray,
     *properties: Property,
     asarray: Callable | None = None,
@@ -64,14 +64,14 @@ def from_scipy(
     `StaticSparse` operator for sparse direct plans.
     """
     if not sp.issparse(matrix):
-        raise TypeError("from_scipy expects a SciPy sparse matrix or array")
+        raise TypeError("from_scipy_sparse expects a SciPy sparse matrix or array")
     if matrix.ndim != 2:
-        raise ValueError("from_scipy expects a two-dimensional sparse matrix or array")
+        raise ValueError("from_scipy_sparse expects a two-dimensional sparse matrix or array")
     coo = matrix.tocoo()
     if asarray is None:
         from jax.numpy import asarray
 
-    # An explicitly supplied JAX converter needs the same precision check, but
+    # An explicitly supplied JAX converter needs the same precision verify_residuals, but
     # NumPy and Torch conversion must never require importing JAX.
     if getattr(asarray, "__module__", "").startswith("jax"):
         import jax
@@ -113,6 +113,9 @@ class _ScipyLinear(Linear):
         return kernels.conj(result) if conjugated else result
 
 
+register_kinds(_ScipyLinear)
+
+
 def from_scipy_linear_operator(
     op: LinearOperator, *properties: Property, asarray: Callable | None = None
 ) -> Linear:
@@ -140,7 +143,7 @@ def from_scipy_linear_operator(
 
 
 def to_scipy_linear_operator(
-    operator: Operator, *, limits: Limits | None = None, check: bool = True, rules=None
+    operator: Operator, *, limits: Limits | None = None, verify_residuals: bool = True, rules=None
 ) -> LinearOperator:
     """Snapshot any plannable Structax operator as a host SciPy LinearOperator.
 
@@ -148,7 +151,7 @@ def to_scipy_linear_operator(
     vector plans and one-column matrix plans are prepared immediately; each new
     matrix width or input dtype gets a cached plan on first use. Factorizations
     required by inverse actions are saved once and reused. No dense conversion is
-    requested: the planner respects ``limits`` (including ``Limits(form=0)``).
+    requested: the planner respects ``limits`` (including ``Limits(max_dense_entries=0)``).
     Callbacks closed over by black-box operators must accept NumPy inputs.
 
     Non-OK results raise ``RuntimeError`` through ``Result.unwrap()``. SciPy solvers
@@ -159,8 +162,8 @@ def to_scipy_linear_operator(
     limits = Limits() if limits is None else limits
     rules = default_rules if rules is None else rules
     with use_backend("numpy"):
-        structure, arrays = split(operator, backend="numpy")
-        current = join(structure, tuple(_concrete(a) for a in arrays))
+        structure, arrays = separate_inputs(operator, backend="numpy")
+        current = bind_inputs(structure, tuple(_concrete(a) for a in arrays))
         current = _save_inverse_factors(current, limits, rules)
         dtype = kernels.resolve_dtype(current.dtype or "real", (), np.dtype("float64"))
         operators = (current, current.H)
@@ -170,7 +173,9 @@ def to_scipy_linear_operator(
             key = (adjoint, shape, np.dtype(dtype))
             if key not in plans:
                 query = apply(operators[adjoint], np.zeros(shape, dtype=dtype))
-                plans[key] = plan(query, limits=limits, check=check, rules=rules)
+                plans[key] = plan(
+                    query, limits=limits, verify_residuals=verify_residuals, rules=rules
+                )
             return plans[key]
 
         for adjoint, op in enumerate(operators):
@@ -181,7 +186,7 @@ def to_scipy_linear_operator(
         with use_backend("numpy"):
             x = _concrete(x)
             query = apply(operators[adjoint], x)
-            return _concrete(prepared(adjoint, x.shape, x.dtype)(query).unwrap())
+            return _concrete(prepared(adjoint, x.shape, x.dtype).results(query).unwrap())
 
     return LinearOperator(
         operator.shape,
@@ -215,7 +220,7 @@ def _save_inverse_factors(operator, limits, rules):
             if isinstance(updated, Inverse) and not isinstance(updated.operand, Factored):
                 saved = factor(
                     updated.operand,
-                    serve=(solve, lambda a, x: solve(a.H, x)),
+                    for_queries=(solve, lambda a, x: solve(a.H, x)),
                     limits=limits,
                     rules=rules,
                 )
@@ -226,7 +231,7 @@ def _save_inverse_factors(operator, limits, rules):
     return visit(operator)
 
 
-def to_scipy(a: Operator, *, format: str = "coo") -> sp.sparray:
+def to_scipy_sparse(a: Operator, *, format: str = "coo") -> sp.sparray:
     """Copy stored sparse structure to a SciPy array without forming a dense matrix.
 
     Supports Sparse, StaticSparse, Diagonal, Identity, Zero, Banded, Permutation,
@@ -237,14 +242,16 @@ def to_scipy(a: Operator, *, format: str = "coo") -> sp.sparray:
     if format not in ("coo", "csr", "csc"):
         raise ValueError('format must be "coo", "csr" or "csc"')
     if isinstance(a, BlockDiagonal):
-        result = sp.block_diag([to_scipy(block) for block in a.blocks])
+        result = sp.block_diag([to_scipy_sparse(block) for block in a.blocks])
     elif isinstance(a, Kronecker):
         parts = iter(a.factors)
-        result = to_scipy(next(parts))
+        result = to_scipy_sparse(next(parts))
         for part in parts:
-            result = sp.kron(result, to_scipy(part), format="coo")
+            result = sp.kron(result, to_scipy_sparse(part), format="coo")
     elif isinstance(a, Sum):
-        parts = [_concrete(w) * to_scipy(term) for w, term in zip(a.weights, a.terms, strict=True)]
+        parts = [
+            _concrete(w) * to_scipy_sparse(term) for w, term in zip(a.weights, a.terms, strict=True)
+        ]
         result = parts[0]
         for part in parts[1:]:
             result = result + part
@@ -304,9 +311,14 @@ def _sparse_leaf(a):
             shape=(a.blocks[0] * p, a.blocks[1] * q),
         )
     raise TypeError(
-        f"to_scipy cannot export {type(a).__name__} as stored sparse entries; "
+        f"to_scipy_sparse cannot export {type(a).__name__} as stored sparse entries; "
         "use stx.to_dense(a) for dense conversion or to_scipy_linear_operator(a) for its action"
     )
 
 
-__all__ = ["from_scipy", "to_scipy", "from_scipy_linear_operator", "to_scipy_linear_operator"]
+__all__ = [
+    "from_scipy_sparse",
+    "to_scipy_sparse",
+    "from_scipy_linear_operator",
+    "to_scipy_linear_operator",
+]

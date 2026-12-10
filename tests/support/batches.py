@@ -7,7 +7,7 @@ import structax as stx
 FAMILIES = ("dense", "diagonal", "banded", "woodbury", "kronecker")
 
 
-def problem(family, shape=(2, 3), columns=None):
+def batch_problem(family, shape=(2, 3), columns=None):
     rng = np.random.default_rng(915)
     n = 6 if family == "woodbury" else 4
     d = rng.uniform(2, 4, (*shape, n))
@@ -65,11 +65,3 @@ def problem(family, shape=(2, 3), columns=None):
         return stx.solve(k, args[-1]), stx.logdet(k), stx.diagonal(stx.inv(k))
 
     return parameters + (rhs,), operator, queries, matrix
-
-
-def to_numpy(value):
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
-
-
-def close(actual, expected, *, rtol=2e-10, atol=2e-11):
-    np.testing.assert_allclose(to_numpy(actual), to_numpy(expected), rtol=rtol, atol=atol)

@@ -36,7 +36,7 @@ def test_every_public_name_is_in_the_reference():
 
 def test_the_rule_and_theorem_counts_are_current():
     theorems = lean.theorems(ROOT / "lean")
-    rules = list(stx.rules.default_rules)
+    rules = list(stx.default_rules)
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
     cited = local + mathlib

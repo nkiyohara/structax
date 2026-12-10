@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..algebra import TensorNetwork
 from ..backends import by_name
 from ..errors import Unsupported
 from ..ir.program import Region
@@ -17,9 +18,11 @@ from .operators import (
     _VERSION,
     _array_dtype,
     _atomic_write,
+    _decode_scalar,
     _encode,
     _json,
     _library_version,
+    _restore_tensor_network,
     _type_name,
 )
 
@@ -80,28 +83,28 @@ def plan_summary(plan) -> dict:
         return {
             **{
                 name: str(Poly.constant(getattr(value, name)))
-                for name in ("flops", "memory", "depth")
+                for name in ("flops", "stored_entries", "depth")
             },
             "kernel_flops": {name: str(amount) for name, amount in value.kernel_flops},
         }
 
     limits = {
-        f.name: getattr(plan.limits, f.name) for f in fields(plan.limits) if f.name != "target"
+        f.name: getattr(plan.limits, f.name) for f in fields(plan.limits) if f.name != "cost_model"
     }
-    if (target := plan.limits.target) is not None:
+    if (target := plan.limits.cost_model) is not None:
         if not is_dataclass(target):
             raise Unsupported(
                 f"To export plan metadata for cost model {target.name!r}, "
                 "use a frozen dataclass with fields for its reproducible settings"
             )
-        limits["target"] = _encode(target)
+        limits["cost_model"] = _encode(target)
     core = {
         "version": _VERSION,
         "library_version": _library_version(),
-        "queries": _encode(plan.structure.tree),
+        "queries": _encode(plan._layout.tree),
         "limits": limits,
-        "check": plan.assembled.graph.check,
-        "program": sha256(_json(_program_signature(plan.program)).encode("ascii")).hexdigest(),
+        "verify_residuals": plan._assembled.graph.verify_residuals,
+        "program": sha256(_json(_program_signature(plan._program)).encode("ascii")).hexdigest(),
         "rules": [
             {"name": rule.name, "proof": rule.proof, "reference": rule.reference}
             for rule in plan.rules_used
@@ -129,12 +132,7 @@ def save_plan_metadata(plan, path) -> None:
 
 
 _PLAN_VERSION = 1
-
-
-def _plan_cls():
-    from ..api.plan import Plan
-
-    return Plan
+_GOAL_GRAPH = "structax.planner.goals.GoalGraph"
 
 
 def _plan_rules(rules):
@@ -247,16 +245,17 @@ def _plan_symbols(rules):
     """
     import sys
 
-    from ..rules import shapes
+    from ..egraph.operator_egraph import collect_literal_sum
+    from ..rules import forms
 
-    symbols = {}
+    symbols = {"rule:builtin:collect_literal_sum": collect_literal_sum}
     for name, module in tuple(sys.modules.items()):
         if module is None or not name.startswith("structax."):
             continue
         for value in tuple(vars(module).values()):
             if isinstance(value, type) and (is_dataclass(value) or issubclass(value, Enum)):
                 symbols[_type_name(value)] = value
-            elif isinstance(value, shapes.Shape):
+            elif isinstance(value, forms.FactoredForm):
                 symbols[f"shape:{value.name}"] = value
     for i, rule in enumerate(rules):
         symbols[f"rule:{i}:{rule.name}"] = rule
@@ -278,7 +277,7 @@ class _PlanCodec:
     def encode(self, value):
         from fractions import Fraction
 
-        from ..rules.shapes import Shape
+        from ..rules.forms import FactoredForm
 
         if id(value) in self.names:
             return {"symbol": self.names[id(value)]}
@@ -298,7 +297,7 @@ class _PlanCodec:
             return {"ellipsis": True}
         if isinstance(value, Enum):
             return {"enum": [_type_name(type(value)), self.encode(value.value)]}
-        if isinstance(value, Shape):
+        if isinstance(value, FactoredForm):
             if value.element is None:
                 raise ValueError(f"Cannot persist unregistered shape {value.name!r}")
             return {"each": self.encode(value.element)}
@@ -320,10 +319,17 @@ class _PlanCodec:
                 "items": [[self.encode(k), self.encode(v)] for k, v in value.items()],
             }
         elif is_dataclass(value) and _type_name(type(value)) in self.symbols:
+            name = _type_name(type(value))
             record = {
-                "record": _type_name(type(value)),
+                "record": name,
                 "fields": {
-                    f.name: self.encode(getattr(value, f.name)) for f in fields(value) if f.init
+                    f.name: (
+                        None
+                        if name == _GOAL_GRAPH and f.name == "operator_egraph"
+                        else self.encode(getattr(value, f.name))
+                    )
+                    for f in fields(value)
+                    if f.init
                 },
             }
         else:
@@ -334,7 +340,7 @@ class _PlanCodec:
     def decode(self, value):
         from fractions import Fraction
 
-        from ..rules.shapes import each
+        from ..rules.forms import each
 
         if value is None or type(value) in (bool, int, str):
             return value
@@ -352,9 +358,7 @@ class _PlanCodec:
         if tag == "fraction":
             return Fraction(*data)
         if tag == "scalar":
-            return np.frombuffer(bytes.fromhex(data[1]), dtype=_array_dtype(data[0])).reshape(())[
-                ()
-            ]
+            return _decode_scalar(data)
         if tag == "ellipsis" and data is True:
             return Ellipsis
         if tag == "enum":
@@ -385,9 +389,20 @@ class _PlanCodec:
             kind = self.symbols[record["record"]]
             if not isinstance(kind, type) or not is_dataclass(kind):
                 raise ValueError("Invalid plan record")
-            if set(record["fields"]) != {f.name for f in fields(kind) if f.init}:
+            name = _type_name(kind)
+            parts = record["fields"]
+            names = {f.name for f in fields(kind) if f.init}
+            if not isinstance(parts, dict) or parts.keys() != names:
                 raise ValueError("Invalid plan record fields")
-            result = kind(**{k: self.decode(v) for k, v in record["fields"].items()})
+            if name == _GOAL_GRAPH and parts.get("operator_egraph") is not None:
+                raise ValueError("Invalid plan operator e-graph")
+            decoded = {k: self.decode(v) for k, v in parts.items()}
+            if kind is TensorNetwork:
+                result = _restore_tensor_network(
+                    decoded, self.symbols["structax.algebra.nodes._Coefficient"]
+                )
+            else:
+                result = kind(**decoded)
         else:
             raise ValueError("Invalid plan object")
         self.decoded[data] = result
@@ -399,15 +414,16 @@ def save_plan(plan, path):
     """Atomically store an executable plan and its selected policy as versioned JSON.
 
     Arrays and arbitrary Python callables are unsupported. The checkpoint retains
-    compiled instructions, selected candidates and derivative metadata; loading
-    neither explores candidates nor repeats planner search.
+    compiled instructions, selected candidates, rewrite proofs and derivative
+    metadata. The live operator e-graph is transient search state. Loading
+    restores the recorded program and policy without running planner search.
     """
-    Plan = _plan_cls()
+    from ..api.plans import Plan
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
     codec = _PlanCodec(plan.rules)
-    root = codec.encode((plan.structure, plan.assembled, plan.limits))
+    root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning))
     payload = {"root": root, "objects": codec.objects}
     document = {
         "schema": "structax.plan",
@@ -423,10 +439,10 @@ def save_plan(plan, path):
 
 def load_plan(path, *, rules=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
+    from ..api.plans import Plan
+    from ..ir import Program
     from ..planner.assemble import Assembled, check_limits
-    from ..planner.structure import Structure
-
-    Plan = _plan_cls()
+    from ..planner.structure import InputLayout
 
     rules = _plan_rules(rules)
     try:
@@ -445,23 +461,39 @@ def load_plan(path, *, rules=None):
             raise ValueError("Plan checksum mismatch")
         codec = _PlanCodec(rules)
         codec.objects = payload["objects"]
-        structure, assembled, limits = codec.decode(payload["root"])
-        if not isinstance(structure, Structure) or not isinstance(assembled, Assembled):
+        root = codec.decode(payload["root"])
+        if not isinstance(root, tuple):
+            raise ValueError("Invalid executable plan")
+        if len(root) == 3:
+            root = (*root, None)
+        structure, assembled, limits, tuning = root
+        if (
+            not isinstance(structure, InputLayout)
+            or not isinstance(assembled, Assembled)
+            or not isinstance(assembled.program, Program)
+            or assembled.graph.rules is not rules
+        ):
             raise ValueError("Invalid executable plan")
         if structure != assembled.graph.structure or structure.backend != document["backend"]:
             raise ValueError("Inconsistent plan structure/backend")
         if limits != assembled.graph.limits:
             raise ValueError("Inconsistent plan limits")
         check_limits(assembled.graph, assembled.program)
-        return Plan(structure, assembled, rules, limits)
+        return Plan(structure, assembled, rules, limits, tuning)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 
 
-def plan_cache_key(structure, limits, check, rules):
+def plan_cache_key(structure, limits, verify_residuals, rules):
     """Stable key for the static query structure, backend, limits, checks and rules."""
     rules = _plan_rules(rules)
-    core = (_PLAN_VERSION, structure, limits, check, by_name(structure.backend).default_dtype)
+    core = (
+        _PLAN_VERSION,
+        structure,
+        limits,
+        verify_residuals,
+        by_name(structure.backend).default_dtype,
+    )
     return sha256((_json(_encode(core)) + _rules_fingerprint(rules)).encode("ascii")).hexdigest()
 
 

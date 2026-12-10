@@ -1,12 +1,14 @@
-"""The six kinds of rule.
+"""Rule declarations for the planner.
 
 A rule is a small, general piece of numerical knowledge, written as a function whose
 docstring is its statement. The first parameter is the operator the rule is about, and
 its annotation says which kinds of operator the rule applies to.
 
-- `rewrite`: other expressions for the same map. Symbolic; nothing is computed. A
-  rewrite is a choice the planner may take, such as pulling out a common factor;
-  simplifications that always apply belong to the normal form instead.
+- `equivalence`: a storage-preserving equality between operator representations,
+  registered by `equivalence` and shared across goals by the operator e-graph.
+- `rewrite`: other expressions for the same map. Applying a
+  rewrite is a choice the planner may take, such as pulling out a common factor.
+  Simplifications that always apply belong to the normal form.
 - `factorization`: an equal operator of a named form, computed from the values.
 - `reduction`: the answer to a query, from smaller queries.
 - `fact`: a property that follows from the properties of the parts.
@@ -19,26 +21,37 @@ operator must have, and `where=` is a further test on structure.
 
 The bodies of factorizations, reductions, derivatives and tangents are run once, on symbolic
 values, to build the program (see `structax.ir`). They compute with kernels, ask for
-smaller queries with `ask`, and report conditions with `check` and `verify`.
+smaller queries with `ask`, and report conditions with `require` and `verify_promise`.
 
 Nothing here is registered globally. Decorators return `Rule`s, and a `Rules` value
 collects them.
 """
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from inspect import signature
 from typing import Any, Literal, get_origin, get_type_hints
 
 from ..errors import Unsupported
+from ..ir.layout import Operand
+from ..ir.program import Value
 from ..ir.trace import current
-from ..methods import Approx, Method
-from ..operators import Operator
+from ..methods import Auto, Method
+from ..operators import Guarded, Operator
+from ..planner.internal_queries import JointQuery
 from ..properties import Property, implied
-from ..queries import Joint, Query
+from ..queries import Query
 
-RuleKind = Literal["rewrite", "factorization", "reduction", "fact", "derivative", "tangent"]
+RuleKind = Literal[
+    "equivalence",
+    "rewrite",
+    "factorization",
+    "reduction",
+    "fact",
+    "derivative",
+    "tangent",
+]
 Properties = Property | tuple[Property, ...]
 QueryTypes = type[Query] | tuple[type[Query], ...]
 Choices = Callable[[Operator], Iterable[tuple[tuple[str, Operator], Any]]]
@@ -70,15 +83,25 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
     active = set()
     cyclic = False
 
-    def visit(operator):
+    def visit(operator, parent=None):
         nonlocal cyclic
         if operator in known:
-            cyclic |= operator in active
+            # A direct self-premise is settled by this operator's fixed point.
+            # Recursion through a different operator can expose partial facts.
+            cyclic |= operator is not parent and operator in active
             return known[operator]
         if operator in saved:
             return saved[operator]
         active.add(operator)
         result = implied(operator.properties)
+        if isinstance(operator, Guarded):
+            known[operator] = result
+            inherited = visit(operator.operator, operator)
+            if provenance is not None:
+                for p in inherited - result:
+                    if proof := provenance.get((operator.operator, p)):
+                        provenance[operator, p] = proof
+            result |= inherited
         facts = rules.facts_for(type(operator))
         while True:
             known[operator] = result
@@ -87,9 +110,17 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
                     continue
                 required, some, required_set, some_set, conclusions = fact._fact_properties
                 parts = fact.body(operator)
+                if fact.preserves:
+                    (part,) = parts
+                    preserved = visit(part, operator)
+                    if provenance is not None:
+                        for p in preserved - result:
+                            provenance[operator, p] = fact, ((part, p),)
+                    result |= preserved
+                    continue
                 if provenance is not None:
                     parts = tuple(parts)
-                children = tuple(visit(part) for part in parts)
+                children = tuple(visit(part, operator) for part in parts)
                 if all(required_set <= child for child in children) and (
                     not children or not some or any(some_set <= child for child in children)
                 ):
@@ -156,12 +187,15 @@ class Rule:
     producers: tuple["Rule", ...] = ()
     verifies: tuple[Property, ...] = ()
     implies: tuple[Property, ...] = ()
+    preserves: bool = False
     proof: str | None = None
     reference: str | None = None
     batchable: bool = False
-    forms_matrix: bool = False
+    structured_rhs: bool = False
+    materializes_dense: bool = False
     holds_forms: bool = True
     via: Callable[[Query], Query | None] | None = None
+    equivalent_when: Callable[..., bool] | None = None
 
     @cached_property
     def _fact_properties(self):
@@ -180,10 +214,54 @@ class Rule:
         return f"Rule({self.kind!r}, {self.name!r})"
 
 
+@dataclass(frozen=True)
+class RewriteStep:
+    """A rule application, retaining the choice and original direction of its proof."""
+
+    rule: Rule
+    label: tuple[str, Operand] | None
+    choice: Any = field(compare=False)
+    source: Operator = field(compare=False)
+    result: Operator = field(compare=False)
+    choice_index: int = field(default=0, compare=False)
+    backwards: bool = False
+    certificates: tuple[tuple[Operator, Property, Value], ...] = field(default=(), compare=False)
+
+    def reverse(self) -> "RewriteStep":
+        return replace(self, source=self.result, result=self.source, backwards=not self.backwards)
+
+    @property
+    def premise_subject(self) -> Operator:
+        return self.result if self.backwards else self.source
+
+
 def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     def declare(body: Callable) -> Rule:
         statement = (body.__doc__ or "").strip().split("\n\n")[0]
         return Rule(kind=kind, name=body.__name__, statement=statement, body=body, **fields)
+
+    return declare
+
+
+def equivalence(*, statement: str, proof: str, when: Properties = (), where=None):
+    """Declare an equality between typed network representations.
+
+    The body takes one annotated operator and yields equivalent operators built
+    from its storage. The planner considers both directions of each equality.
+    """
+
+    def declare(body):
+        if len(signature(body).parameters) != 1:
+            raise TypeError("a network rewrite must accept one operator")
+        return Rule(
+            kind="equivalence",
+            name=body.__name__,
+            statement=statement,
+            body=body,
+            proof=proof,
+            when=when,
+            where=where,
+        )
 
     return declare
 
@@ -193,6 +271,7 @@ def rewrite(
     when: Properties = (),
     where: Callable[..., bool] | None = None,
     choices: Choices | None = None,
+    equivalent_when: Callable[..., bool] | None = None,
     proof: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
@@ -202,10 +281,18 @@ def rewrite(
     does not apply. Every rewrite must make progress toward a form that can be
     answered, so that applying rewrites always ends: fewer terms, a smaller inverse, a
     smaller matrix to factor. With `choices`, the body runs once per structural choice,
-    as for a reduction.
+    as for a reduction. `equivalent_when` supplies additional premises for
+    recording a bidirectional equality. A directed application may check its
+    pivots numerically when those premises are unknown.
     """
     return _declare(
-        "rewrite", when=when, where=where, choices=choices, proof=proof, reference=reference
+        "rewrite",
+        when=when,
+        where=where,
+        choices=choices,
+        equivalent_when=equivalent_when,
+        proof=proof,
+        reference=reference,
     )
 
 
@@ -217,20 +304,20 @@ def factorization(
     forms: Callable[..., Any] | None = None,
     fallback_for: Rule | None = None,
     verifies: tuple[Property, ...] = (),
-    forms_matrix: bool = False,
+    materializes_dense: bool = False,
     proof: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
     """An operator equal to the given one, of the form `gives`, built from its values.
 
-    `gives` is a shape from `structax.rules.shapes`, or a tuple of shapes for a rule that
+    `gives` is a form from `structax.rules.forms`, or a tuple of forms for a rule that
     gives several; its `forms` function then receives the requested one as `shape=`. The
     planner uses the rule when a reduction asks for that form. A rule that factors
     several operators jointly takes a tuple of them and returns one result for each,
     sharing factors.
 
     `forms`, when given, maps the operator to the forms of it or of its parts that the
-    body needs, as a tuple of `shapes.Request`s; the body receives the results as its
+    body needs, as a tuple of `forms.FormRequest`s; the body receives the results as its
     second argument. It may yield several such tuples when there is a choice, and the
     body is then run once for each. Declaring forms outside the body is what lets a body
     be run a single time, with every choice already made. A body that names a
@@ -247,7 +334,7 @@ def factorization(
         forms=forms,
         fallback_for=fallback_for,
         verifies=verifies,
-        forms_matrix=forms_matrix,
+        materializes_dense=materializes_dense,
         proof=proof,
         reference=reference,
     )
@@ -262,6 +349,7 @@ def reduction(
     choices: Choices | None = None,
     method: type[Method] | None = None,
     batchable: bool = False,
+    structured_rhs: bool = False,
     offer: Callable[[Query], Method | Query | None] | None = None,
     proof: str | None = None,
     reference: str | None = None,
@@ -274,13 +362,15 @@ def reduction(
     A reduction with a `method` is used only when the user names that method on the
     query, and receives it as `method`; with `method=Method` it serves any method, or
     none, and passes it on to the queries it asks.
-    An optional `offer(query)` proposes a setting of this method for an Approx query.
+    An optional `offer(query)` proposes a setting of this method for an Auto query.
     It reads only structure and returns None outside its domain. A forwarding reduction
     may return its subquery to offer that query's methods.
     With `batchable=True`, applying the rule to a matrix returns the independent
     vector actions, with identical checks that depend only on the coefficient.
+    With `structured_rhs=True`, an action rule receives the original operator-valued
+    right-hand side with its tensor axes intact.
     A straight-line rule that forwards the named method to a single
-    `ask(..., columns=True)` inherits its diagnostics. A measurement by the caller
+    `ask(..., per_column=True)` inherits its diagnostics. A measurement by the caller
     with the same name takes precedence.
     With `choices`, the rule is a candidate once per structural choice: `choices(a)`
     reads structure only and yields `((role, operator), value)` pairs in a fixed order,
@@ -297,6 +387,7 @@ def reduction(
         choices=choices,
         method=method,
         batchable=batchable,
+        structured_rhs=structured_rhs,
         offer=offer,
         proof=proof,
         reference=reference,
@@ -324,7 +415,7 @@ def fusion(
     """
     return _declare(
         "reduction",
-        query=Joint,
+        query=JointQuery,
         groups=groups,
         producers=producers,
         when=when,
@@ -339,11 +430,20 @@ def fact(
     some: Properties = (),
     where: Callable[..., bool] | None = None,
     proof: str | None = None,
+    preserves: bool = False,
 ) -> Callable[[Callable], Rule]:
     """A property that an operator has when the parts returned by the body all have the
     properties in `when`, and at least one of them has those in `some`. An empty tuple of
-    parts means the property holds unconditionally."""
-    return _declare("fact", implies=implies, when=when, some=some, where=where, proof=proof)
+    parts means the property holds unconditionally.
+
+    With `preserves=True`, the body returns one equivalent part and the fact forwards
+    every property of that part, including properties supplied by callers.
+    """
+    if preserves and (implies or when or some):
+        raise ValueError("property forwarding requires one equivalent part and no conditions")
+    return _declare(
+        "fact", implies=implies, when=when, some=some, where=where, proof=proof, preserves=preserves
+    )
 
 
 def derivative(
@@ -351,6 +451,7 @@ def derivative(
     *,
     where: Callable[[Query], bool] | None = None,
     holds_forms: bool = True,
+    structured_rhs: bool = False,
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
@@ -366,6 +467,8 @@ def derivative(
     `Pullback`. It asks queries for what it needs, so a derivative reuses the factors of
     the plan and is itself planned and costed. A derivative body that names a `held`
     parameter receives an immutable mapping of the names and values saved by `hold(name, value)`.
+    With `structured_rhs=True`, the rule receives the original right-hand side and
+    handles its structure with the already masked output cotangent.
 
     With `via`, `delegate(value, cotangent)` runs the derivative of the indicated child
     query with the values retained for that call by the forward plan.
@@ -381,6 +484,7 @@ def derivative(
         query=query,
         where=where,
         holds_forms=holds_forms,
+        structured_rhs=structured_rhs,
         specializes=specializes,
         producers=producers,
         via=via,
@@ -430,7 +534,9 @@ class Pullback:
     """How a cotangent reaches the inputs of a query.
 
     `arguments` gives the cotangent of each array the query holds directly, such as its
-    `vector`. The cotangents of the operator's arrays are the gradient of
+    `vector`. For a structured argument it can supply a function that pairs the
+    varied argument with its cotangent directly and returns a real scalar.
+    The cotangents of the operator's arrays are the gradient of
     `scalar(operator)`, a real number computed from the operator by queries with
     everything else held fixed. For `x = K⁻¹ b` with cotangent x̄ and `λ = K⁻ᴴ x̄`, the
     scalar is `−Re⟨λ, K x⟩`: no matrix the size of K is formed, and no rule is needed
@@ -511,6 +617,15 @@ class Rules:
         """Rewrites for any supplied operand type, keeping rule order across targets."""
         return self._typed("rewrite", (operator_type, *other_types))
 
+    def saturation_rules_for(self, operator_type):
+        """All structural equality rules for this operand, in registration order."""
+        key = "operator equalities", operator_type
+        if key not in self._dispatch:
+            matches = set(self._typed("equivalence", (operator_type,)))
+            matches.update(self.rewrites_for(operator_type))
+            self._dispatch[key] = tuple(r for r in self.rules if r in matches)
+        return self._dispatch[key]
+
     def factorizations_for(self, shape, operator_type):
         """Form producers matching the outer operand type, including joint tuples.
 
@@ -528,6 +643,11 @@ class Rules:
     def facts_for(self, operator_type):
         """Facts matching an operator's MRO, in declaration order."""
         return self._typed("fact", (operator_type,))
+
+    @property
+    def equivalences(self):
+        """Storage-preserving network equalities in registration order."""
+        return self.of_kind("equivalence")
 
     @cached_property
     def fusion_rules(self):
@@ -561,8 +681,8 @@ class Rules:
         return Rules(tuple(rule for rule in self.rules if rule.name not in names))
 
     def approximate_methods(self, query: Query) -> tuple[Method, ...]:
-        """Methods offered by installed reductions for an Approx query, in declaration order."""
-        if not isinstance(query.method, Approx):
+        """Methods offered by installed reductions for an Auto query, in declaration order."""
+        if not isinstance(query.method, Auto):
             return ()
 
         def visit(q, forwarding):

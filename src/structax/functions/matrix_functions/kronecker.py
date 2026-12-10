@@ -3,13 +3,13 @@
 from dataclasses import replace
 from numbers import Real
 
-from ...operators import Applied, Kronecker, kron
+from ...operators import AppliedFunction, Kronecker, kron
 from ...properties import positive_definite
 from ...queries import Apply, Query
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
 from ...rules.forwarding import forward_query
 from .derivatives import matrix_function_pullback, matrix_function_tangent
-from .scalar import inv_sqrt
+from .scalar import inv_sqrtm
 
 _POWER = "Structax.SpectralDeriv.power_kronecker"
 
@@ -18,12 +18,12 @@ def _power_product(query):
     a = query.operator
     return (
         query.method is None
-        and isinstance(a, Applied)
+        and isinstance(a, AppliedFunction)
         and isinstance(a.operand, Kronecker)
         and (
-            a.function.name == "sqrt"
-            or a.function is inv_sqrt
-            or a.function.name == "power"
+            a.function.name == "sqrtm"
+            or a.function is inv_sqrtm
+            or a.function.name == "fractional_matrix_power"
             and isinstance(a.function.exponent, Real)
         )
         and all(positive_definite in properties_of(p) for p in a.operand.factors)

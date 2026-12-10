@@ -236,17 +236,41 @@ def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iteratio
     return x, converged, count, status
 
 
+_capturing = False
+
+
 def while_loop(condition, body, state):
     if torch.compiler.is_compiling():
         # Higher-order loops require fresh outputs, even for unchanged state.
         def step(state):
             return (tree_map(torch.clone, body(state)),)
 
-        (result,) = torch.while_loop(condition, step, (tree_map(torch.clone, state),))
+        initial = (tree_map(torch.clone, state),)
+        if _capturing or torch.compiler.is_dynamo_compiling():
+            # A loop inside a loop body, or one Dynamo is already tracing.
+            (result,) = torch.while_loop(condition, step, initial)
+        else:
+            (result,) = _capture_loop(condition, step, initial)
         return result
     while condition(state):
         state = body(state)
     return state
+
+
+def _capture_loop(condition, step, initial):
+    """Capture an outermost loop with the sizes of its own state.
+
+    Every loop is captured through the code of `step`. Once Dynamo has seen that
+    code with states of two shapes, as it does for a second plan, it would make
+    the sizes symbolic, and Inductor cannot lower a loop that carries them.
+    """
+    global _capturing
+    _capturing = True
+    try:
+        with torch._dynamo.config.patch(automatic_dynamic_shapes=False):
+            return torch.while_loop(condition, step, initial)
+    finally:
+        _capturing = False
 
 
 def conditional(test, yes, no):

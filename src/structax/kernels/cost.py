@@ -14,7 +14,7 @@ from fractions import Fraction
 from functools import cached_property, lru_cache, total_ordering
 from html import escape
 from math import ceil, log2
-from numbers import Number
+from numbers import Integral, Number
 from operator import index
 from typing import Any
 
@@ -22,7 +22,7 @@ from typing import Any
 @dataclass(frozen=True)
 class _Log2:
     terms: tuple
-    measured: float = field(compare=False)
+    measured: int | Fraction = field(compare=False)
     ceiling: bool = False
 
     @cached_property
@@ -67,6 +67,14 @@ def _coefficient(value):
     return value
 
 
+def _rational(value):
+    if isinstance(value, Integral):
+        return int(value)
+    if not isinstance(value, Fraction):
+        value = Fraction(*value.as_integer_ratio())
+    return _coefficient(value)
+
+
 def _constant_value(terms):
     total = 0
     for powers, coefficient in terms:
@@ -88,13 +96,18 @@ class Poly:
     """A polynomial in named sizes with rational coefficients, kept in canonical form
     so that like terms combine: `10 m^3 + 10 n^3 + m n`.
 
-    `value` is the number it has for the sizes at hand. Sums, products and integer
-    powers of polynomials are polynomials; a factor such as `log₂ n` is kept as an atom.
-    Comparisons use `value`.
+    `value` is the number it has for the sizes at hand. It is stored exactly so
+    grouping work by stage preserves the total. Sums, products and integer powers
+    of polynomials are polynomials. A factor such as `log₂ n` is kept as an atom,
+    with its numerical approximation evaluated once. Comparisons use `value`.
     """
 
     terms: tuple[tuple[tuple[tuple[str | _Log2, int], ...], Any], ...]
-    value: float
+    value: int | Fraction
+
+    def __post_init__(self):
+        if type(self.value) is not int:
+            object.__setattr__(self, "value", _rational(self.value))
 
     @cached_property
     def _canonical(self):
@@ -112,7 +125,9 @@ class Poly:
     def constant(cls, value):
         if isinstance(value, cls):
             return value
-        terms = (((), _coefficient(Fraction(value))),) if value else ()
+        if type(value) is not int:
+            value = _rational(value)
+        terms = (((), value),) if value else ()
         return cls(terms, value)
 
     @classmethod
@@ -229,7 +244,7 @@ class Poly:
 
     def __truediv__(self, other):
         other = Poly.constant(other)
-        value = self.value / other.value
+        value = Fraction(self.value, other.value)
         if len(other.terms) == 1:
             ((divisor, coefficient),) = other.terms
             terms = []
@@ -345,14 +360,14 @@ class Work:
     """
 
     flops: Poly | int = 0
-    memory: Poly | int = 0
+    stored_entries: Poly | int = 0
     depth: Poly | int | None = None
     kernel_flops: tuple[tuple[str, Poly], ...] = ()
 
     def __post_init__(self):
         if self.depth is None:
-            object.__setattr__(self, "depth", int(self.flops != 0 or self.memory != 0))
-        for name in ("flops", "memory", "depth"):
+            object.__setattr__(self, "depth", int(self.flops != 0 or self.stored_entries != 0))
+        for name in ("flops", "stored_entries", "depth"):
             object.__setattr__(self, name, Poly.constant(getattr(self, name)))
         if not self.kernel_flops:
             classes = {"other": self.flops} if self.flops.terms else {}
@@ -366,6 +381,9 @@ class Work:
         if remainder.terms:
             classes["other"] = classes.get("other", Poly.constant(0)) + remainder
         self._set_classes(classes)
+
+    def __repr__(self):
+        return f"Work(flops={self.flops}, stored_entries={self.stored_entries}, depth={self.depth})"
 
     def _set_classes(self, classes):
         # A zero measured polynomial can still have symbolic terms. Remember when
@@ -382,9 +400,13 @@ class Work:
         )
 
     @classmethod
-    def _from_partition(cls, flops, memory, depth, classes):
+    def _from_partition(cls, flops, stored_entries, depth, classes):
         result = object.__new__(cls)
-        for name, amount in (("flops", flops), ("memory", memory), ("depth", depth)):
+        for name, amount in (
+            ("flops", flops),
+            ("stored_entries", stored_entries),
+            ("depth", depth),
+        ):
             object.__setattr__(result, name, amount)
         result._set_classes(classes)
         return result
@@ -410,7 +432,9 @@ class Work:
                 for name, amount in work.kernel_flops
             ):
                 return sum(works, finish() + work)
-            for total, amount in zip(totals, (work.flops, work.memory, work.depth), strict=True):
+            for total, amount in zip(
+                totals, (work.flops, work.stored_entries, work.depth), strict=True
+            ):
                 total.add(amount)
             for name, amount in work.kernel_flops:
                 if name not in classes:
@@ -422,7 +446,7 @@ class Work:
         """Rename all symbolic dimensions, including depth and class arithmetic."""
         return Work(
             self.flops.substitute(mapping),
-            self.memory.substitute(mapping),
+            self.stored_entries.substitute(mapping),
             self.depth.substitute(mapping),
             tuple((name, amount.substitute(mapping)) for name, amount in self.kernel_flops),
         )
@@ -435,13 +459,13 @@ class Work:
                 classes[name] = classes.get(name, zero) + amount
             return Work._from_partition(
                 self.flops + other.flops,
-                self.memory + other.memory,
+                self.stored_entries + other.stored_entries,
                 self.depth + other.depth,
                 classes,
             )
         return Work(
             self.flops + other.flops,
-            self.memory + other.memory,
+            self.stored_entries + other.stored_entries,
             self.depth + other.depth,
             self.kernel_flops + other.kernel_flops,
         )
@@ -453,9 +477,9 @@ class Cost:
 
     `factor` is the work shared by the queries, paid once per set of values. `queries`
     maps each query to its own work after that, and `checks` includes backward-error
-    measurements and output validation. Work inside a loop is multiplied by k, the
-    number of iterations,
-    whose value is the method's limit. `str` gives the table that `stx.cost` prints.
+    measurements and output validation. The `iters` symbol is bounded by the
+    method's iteration limit. `fn` estimates the work of one callback on a vector.
+    `str` gives the table that `stx.cost` prints.
     """
 
     factor: Work
@@ -467,8 +491,17 @@ class Cost:
     def dominant(self) -> tuple[str, Work] | None:
         """The stage with the most flops, breaking ties by stored entries."""
         stages = (("factor", self.factor), *self.queries.items(), ("checks", self.checks))
-        name, work = max(stages, key=lambda stage: (stage[1].flops, stage[1].memory))
-        return (name, work) if work.flops != 0 or work.memory != 0 else None
+        name, work = max(stages, key=lambda stage: (stage[1].flops, stage[1].stored_entries))
+        return (name, work) if work.flops != 0 or work.stored_entries != 0 else None
+
+    def __repr__(self):
+        queries = ", ".join(
+            f"{label!r}: {work.flops} flops" for label, work in self.queries.items()
+        )
+        return (
+            f"Cost(factor={self.factor.flops} flops, queries={{{queries}}}, "
+            f"checks={self.checks.flops} flops)"
+        )
 
     def _rows(self):
         def total(value):
@@ -479,17 +512,33 @@ class Cost:
                     return str(round(constant))
             return str(poly)
 
-        for name, work in (("factor", self.factor), *self.queries.items(), ("checks", self.checks)):
-            yield name, total(work.flops), total(work.memory), total(work.depth)
+        stages = list(self.queries.items())
+        if any(
+            value.terms
+            for value in (self.factor.flops, self.factor.stored_entries, self.factor.depth)
+        ):
+            stages.insert(0, ("factor", self.factor))
+        for name, work in (*stages, ("checks", self.checks)):
+            yield name, total(work.flops), total(work.stored_entries), total(work.depth)
 
     def _size_bindings(self) -> str:
-        return ", ".join(f"{name} = {n}" for name, n in sorted(self.sizes.items()))
+        return ", ".join(
+            f"{name} {'<=' if name == 'iters' else '='} {n}"
+            for name, n in sorted(self.sizes.items())
+        )
 
     def __str__(self) -> str:
-        table = ["stage | flops | stored entries | depth"]
-        table.extend(
-            f"{name} | {flops} | {memory} | {depth}" for name, flops, memory, depth in self._rows()
-        )
+        rows = [("stage", "flops", "stored entries", "depth"), *self._rows()]
+        widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+        table = [
+            " | ".join(
+                (
+                    name.ljust(widths[0]),
+                    *(v.rjust(w) for v, w in zip(values, widths[1:], strict=True)),
+                )
+            )
+            for name, *values in rows
+        ]
         if self.sizes:
             table.append(self._size_bindings())
         return "\n".join(table)
@@ -498,9 +547,9 @@ class Cost:
         """Show the cost by stage in a notebook."""
         rows = "".join(
             f'<tr><th scope="row" style="text-align:left;font-weight:normal">{escape(name)}</th>'
-            f"<td><code>{escape(flops)}</code></td><td><code>{escape(memory)}</code></td>"
+            f"<td><code>{escape(flops)}</code></td><td><code>{escape(stored_entries)}</code></td>"
             f"<td><code>{escape(depth)}</code></td></tr>"
-            for name, flops, memory, depth in self._rows()
+            for name, flops, stored_entries, depth in self._rows()
         )
         sizes = f"<p>Sizes <code>{escape(self._size_bindings())}</code></p>" if self.sizes else ""
         return (

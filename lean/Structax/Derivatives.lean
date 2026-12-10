@@ -22,6 +22,25 @@ open scoped Matrix Polynomial Topology
 
 variable {𝕜 m n : Type*} [RCLike 𝕜]
 
+/-- A matrix curve has the given derivative in each entry. -/
+@[expose] def Structax.HasMatrixDerivAt (A : ℝ → Matrix m n 𝕜)
+    (D : Matrix m n 𝕜) (t : ℝ) : Prop :=
+  ∀ i j, HasDerivAt (fun u ↦ A u i j) (D i j) t
+
+open Structax (HasMatrixDerivAt)
+
+private lemma matrixDeriv_mulVec [Fintype n] {A : ℝ → Matrix m n 𝕜} {b : ℝ → n → 𝕜}
+    {dA : Matrix m n 𝕜} {db : n → 𝕜} {t : ℝ} (hA : HasMatrixDerivAt A dA t)
+    (hb : ∀ j, HasDerivAt (fun s ↦ b s j) (db j) t) (i : m) :
+    HasDerivAt (fun s ↦ (A s *ᵥ b s) i) ((dA *ᵥ b t + A t *ᵥ db) i) t := by
+  simpa only [Matrix.mulVec, dotProduct, Pi.add_apply, Finset.sum_add_distrib, add_comm,
+    Pi.mul_apply] using HasDerivAt.fun_sum fun j (_ : j ∈ Finset.univ) ↦ (hA i j).mul (hb j)
+
+private lemma adjoint_application [Fintype m] [Fintype n]
+    (A : Matrix m n 𝕜) (z : m → 𝕜) (b : n → 𝕜) :
+    star z ⬝ᵥ (A *ᵥ b) = star (Aᴴ *ᵥ z) ⬝ᵥ b := by
+  rw [Matrix.star_mulVec, Matrix.conjTranspose_conjTranspose, Matrix.dotProduct_mulVec]
+
 private def affine (a da : 𝕜) (t : ℝ) : 𝕜 := a + t • da
 
 private lemma hasDerivAt_affine (a da : 𝕜) : HasDerivAt (affine a da) da 0 := by
@@ -62,17 +81,58 @@ theorem Structax.Derivatives.diag (A dA : Matrix n n 𝕜) (i : n) :
     HasDerivAt (fun t : ℝ ↦ (A + t • dA).diag i) (dA.diag i) 0 :=
   hasDerivAt_affine (A i i) (dA i i)
 
+/-- Any fixed row and column selections, including rectangular offset diagonals,
+commute with differentiation. Reverse mode pairs the same selected entries. -/
+theorem Structax.Derivatives.selected_entries {k : Type*} [Fintype k]
+    (A : ℝ → Matrix m n 𝕜) (dA : Matrix m n 𝕜) (t : ℝ)
+    (hA : HasMatrixDerivAt A dA t) (row : k → m) (col : k → n) (bar : k → 𝕜) :
+    (∀ i, HasDerivAt (fun s ↦ A s (row i) (col i)) (dA (row i) (col i)) t) ∧
+    HasDerivAt (fun s ↦ ∑ i, star (bar i) * A s (row i) (col i))
+      (∑ i, star (bar i) * dA (row i) (col i)) t := by
+  exact ⟨fun i ↦ hA (row i) (col i), HasDerivAt.fun_sum fun i _ ↦
+    (hA (row i) (col i)).const_mul (star (bar i))⟩
+
 /-- The directional derivative of a trace is the trace of the direction. -/
 theorem Structax.Derivatives.trace [Fintype n] (A dA : Matrix n n 𝕜) :
     HasDerivAt (fun t : ℝ ↦ (A + t • dA).trace) dA.trace 0 :=
   HasDerivAt.fun_sum fun i (_ : i ∈ Finset.univ) ↦ Structax.Derivatives.diag A dA i
 
-/-- A matrix curve has the given derivative in each entry. -/
-@[expose] def Structax.HasMatrixDerivAt (A : ℝ → Matrix m n 𝕜)
-    (D : Matrix m n 𝕜) (t : ℝ) : Prop :=
-  ∀ i j, HasDerivAt (fun u ↦ A u i j) (D i j) t
+/-- The directional derivative of a trace is the trace of the direction. -/
+theorem Structax.Derivatives.trace_curve [Fintype n] (A : ℝ → Matrix n n 𝕜)
+    (dA : Matrix n n 𝕜) (t : ℝ) (hA : HasMatrixDerivAt A dA t) :
+    HasDerivAt (fun s ↦ (A s).trace) dA.trace t :=
+  HasDerivAt.fun_sum fun i (_ : i ∈ Finset.univ) ↦ hA i i
 
-open Structax (HasMatrixDerivAt)
+/-- Dense entries are the actions on the standard basis, and contraction of
+their derivatives with a fixed seed is the Frobenius pairing. -/
+theorem Structax.Derivatives.dense_entries [Fintype m] [Fintype n] [DecidableEq n]
+    (A : ℝ → Matrix m n 𝕜) (dA bar : Matrix m n 𝕜) (t : ℝ) (hA : HasMatrixDerivAt A dA t) :
+    (∀ i j, HasDerivAt (fun s ↦ (A s *ᵥ Pi.single j 1) i) (dA i j) t) ∧
+    HasDerivAt (fun s ↦ ∑ i, ∑ j, star (bar i j) * A s i j)
+      (∑ i, ∑ j, star (bar i j) * dA i j) t := by
+  constructor
+  · intro i j
+    simpa only [Matrix.mulVec_single_one, Matrix.col, Matrix.transpose_apply] using hA i j
+  · exact HasDerivAt.fun_sum fun i _ ↦ HasDerivAt.fun_sum fun j _ ↦
+      (hA i j).const_mul (star (bar i j))
+
+/-- With the probes and projectors held fixed, differentiation passes through
+the finite bilinear contraction. The pairs encode the chosen sketch and seed. -/
+theorem Structax.Derivatives.held_probe_contraction {k : Type*}
+    [Fintype k] [Fintype m] [Fintype n] (A : ℝ → Matrix m n 𝕜) (dA : Matrix m n 𝕜)
+    (t : ℝ) (hA : HasMatrixDerivAt A dA t) (left : k → m → 𝕜) (right : k → n → 𝕜)
+    (weight : k → 𝕜) :
+    HasDerivAt (fun s ↦ ∑ i, weight i * (star (left i) ⬝ᵥ (A s *ᵥ right i)))
+      (∑ i, weight i * (star (left i) ⬝ᵥ (dA *ᵥ right i))) t := by
+  apply HasDerivAt.fun_sum
+  intro i _
+  apply HasDerivAt.const_mul
+  have hconst : ∀ l, HasDerivAt (fun _ : ℝ ↦ right i l) ((0 : n → 𝕜) l) t :=
+    fun l ↦ hasDerivAt_const t (right i l)
+  apply HasDerivAt.fun_sum
+  intro j _
+  simpa only [Matrix.mulVec_zero, add_zero, Pi.star_apply] using
+    (matrixDeriv_mulVec hA hconst j).const_mul (star (left i j))
 
 private lemma matrixDeriv_mul {p : Type*} [Fintype n]
     {A : ℝ → Matrix m n 𝕜} {B : ℝ → Matrix n p 𝕜}
@@ -110,7 +170,7 @@ private lemma inverse_direction [Fintype n] [DecidableEq n]
 
 /-- A product varies one factor at a time. An inverse factor is varied by solving
 on both sides of the change to its coefficient. -/
-theorem Structax.Derivatives.nested_apply {p : Type*} [Fintype n] [DecidableEq n] [Fintype p]
+lemma Structax.Derivatives.nested_apply {p : Type*} [Fintype n] [DecidableEq n] [Fintype p]
     (A : ℝ → Matrix m n 𝕜) (B C : ℝ → Matrix n n 𝕜) (D : ℝ → Matrix n p 𝕜)
     (dA : Matrix m n 𝕜) (dB dC : Matrix n n 𝕜) (dD : Matrix n p 𝕜) (t : ℝ)
     (ha : HasMatrixDerivAt A dA t) (hb : HasMatrixDerivAt B dB t)
@@ -120,6 +180,58 @@ theorem Structax.Derivatives.nested_apply {p : Type*} [Fintype n] [DecidableEq n
     HasMatrixDerivAt (fun u ↦ C u * D u) (-(C t * dB * C t) * D t + C t * dD) t := by
   rw [inverse_direction hb hc hr hl] at hc
   exact ⟨matrixDeriv_mul ha hc, matrixDeriv_mul hc hd⟩
+
+/-- Both the ordinary application rule and its inverse-application refinement.
+For a differentiable inverse curve C = B⁻¹, use the same frozen inverse to
+solve for the variation with right-hand side db − dB x. -/
+theorem Structax.Derivatives.apply_variation [Fintype n] [DecidableEq n]
+    (A : ℝ → Matrix m n 𝕜) (B C : ℝ → Matrix n n 𝕜) (b : ℝ → n → 𝕜)
+    (dA : Matrix m n 𝕜) (dB dC : Matrix n n 𝕜) (db : n → 𝕜) (t : ℝ)
+    (ha : HasMatrixDerivAt A dA t) (hb : HasMatrixDerivAt B dB t)
+    (hv : ∀ j, HasDerivAt (fun s ↦ b s j) (db j) t) :
+    (∀ i, HasDerivAt (fun s ↦ (A s *ᵥ b s) i) ((dA *ᵥ b t + A t *ᵥ db) i) t) ∧
+    (HasMatrixDerivAt C dC t → (∀ᶠ s in 𝓝 t, B s * C s = 1) → C t * B t = 1 →
+      ∀ i, HasDerivAt (fun s ↦ (C s *ᵥ b s) i)
+        ((C t *ᵥ (db - dB *ᵥ (C t *ᵥ b t))) i) t) := by
+  refine ⟨matrixDeriv_mulVec ha hv, ?_⟩
+  intro hc hr hl i
+  rw [inverse_direction hb hc hr hl] at hc
+  rw [Matrix.mulVec_sub, sub_eq_add_neg, add_comm]
+  simpa only [Matrix.neg_mulVec, ← Matrix.mulVec_mulVec] using matrixDeriv_mulVec hc hv i
+
+/-- Transposition in the complex pairing gives the RHS cotangent for ordinary
+application and the negative coefficient contraction for an inverse solve. -/
+theorem Structax.Derivatives.apply_pullback [Fintype m] [Fintype n]
+    (A dA : Matrix m n 𝕜) (b db : n → 𝕜) (bar : m → 𝕜)
+    (C dB : Matrix n n 𝕜) (z : n → 𝕜) :
+    star bar ⬝ᵥ (dA *ᵥ b + A *ᵥ db) =
+      star bar ⬝ᵥ (dA *ᵥ b) + star (Aᴴ *ᵥ bar) ⬝ᵥ db ∧
+    star z ⬝ᵥ (C *ᵥ (db - dB *ᵥ (C *ᵥ b))) =
+      star (Cᴴ *ᵥ z) ⬝ᵥ db - star (Cᴴ *ᵥ z) ⬝ᵥ (dB *ᵥ (C *ᵥ b)) := by
+  constructor
+  · rw [dotProduct_add, adjoint_application A]
+  · rw [adjoint_application C, dotProduct_sub]
+
+/-- The real pairing with a quadratic-form seed combines the two vector
+contributions into the returned vector cotangent. -/
+theorem Structax.Derivatives.quad_pullback [Fintype n]
+    (A dA : Matrix n n 𝕜) (b db : n → 𝕜) (bar : 𝕜) :
+    let x := A *ᵥ b
+    let z := Aᴴ *ᵥ b
+    RCLike.re (star bar * (star db ⬝ᵥ x + star b ⬝ᵥ (dA *ᵥ b) +
+      star b ⬝ᵥ (A *ᵥ db))) =
+    RCLike.re (star (star bar • x + bar • z) ⬝ᵥ db) +
+      RCLike.re (star bar * (star b ⬝ᵥ (dA *ᵥ b))) := by
+  dsimp only
+  have hleft : RCLike.re (star bar * (star db ⬝ᵥ (A *ᵥ b))) =
+      RCLike.re (bar * (star (A *ᵥ b) ⬝ᵥ db)) := by
+    conv_lhs => rw [← RCLike.conj_re (star bar * _), ← RCLike.star_def]
+    rw [star_mul, star_star, Matrix.star_dotProduct, star_star,
+      mul_comm (star (A *ᵥ b) ⬝ᵥ db) bar]
+  rw [adjoint_application A b db, star_add, star_smul, star_smul, star_star,
+    add_dotProduct, smul_dotProduct, smul_dotProduct, smul_eq_mul, smul_eq_mul]
+  simp only [mul_add, map_add, hleft]
+  ring
 
 /-- The trace contracts the entrywise variation of an inverse product. -/
 theorem Structax.Derivatives.nested_trace [Fintype n] [DecidableEq n]
@@ -132,24 +244,55 @@ theorem Structax.Derivatives.nested_trace [Fintype n] [DecidableEq n]
   have h := (Structax.Derivatives.nested_apply A B C A dA dB dC dA t ha hb hc ha hr hl).2
   exact HasDerivAt.fun_sum fun i (_ : i ∈ Finset.univ) ↦ h i i
 
-/-- Two functions represented in the same eigenbasis compose on the diagonal. -/
-theorem Structax.Derivatives.function_chain [Fintype n] [DecidableEq n]
-    (Q R : Matrix n n 𝕜) (x : n → 𝕜) (f g : 𝕜 → 𝕜)
-    (diagonalized : (𝕜 → 𝕜) → Matrix n n 𝕜 → Matrix n n 𝕜)
-    (h : ∀ k (y : n → 𝕜),
-      diagonalized k (Q * Matrix.diagonal y * R) = Q * Matrix.diagonal (k ∘ y) * R) :
-    diagonalized g (diagonalized f (Q * Matrix.diagonal x * R)) =
-      Q * Matrix.diagonal ((g ∘ f) ∘ x) * R := by
-  rw [h, h]
-  rfl
+/-- The trace of a composed operator is obtained from the diagonal components
+of its basis-column actions. Their derivatives may come from any composition. -/
+theorem Structax.Derivatives.trace_from_actions [Fintype n] [DecidableEq n]
+    (A : ℝ → Matrix n n 𝕜) (dA : Matrix n n 𝕜) (t : ℝ)
+    (hA : ∀ i, HasDerivAt (fun s ↦ (A s *ᵥ Pi.single i 1) i)
+      ((dA *ᵥ Pi.single i 1) i) t) :
+    HasDerivAt (fun s ↦ (A s).trace) (∑ i, (dA *ᵥ Pi.single i 1) i) t := by
+  simpa only [Matrix.mulVec_single_one, Matrix.col, Matrix.transpose_apply, Matrix.trace, Matrix.diag] using
+    HasDerivAt.fun_sum fun i (_ : i ∈ Finset.univ) ↦ hA i
+
+/-- A list of scalar maps in one spectral frame is evaluated by mapping the
+diagonal once. The action and trace contract the same final spectral values. -/
+theorem Structax.Derivatives.normal_function_chain [Fintype n] [DecidableEq n]
+    (Q R : Matrix n n 𝕜) (hRQ : R * Q = 1) (x b : n → 𝕜) (fs : List (𝕜 → 𝕜)) :
+    let evaluate := fun f (A : Matrix n n 𝕜) ↦ Q * Matrix.diagonal (f ∘ (R * A * Q).diag) * R
+    let A := fs.foldl (fun A f ↦ evaluate f A) (Q * Matrix.diagonal x * R)
+    let values := fun i ↦ fs.foldl (fun a f ↦ f a) (x i)
+    A *ᵥ b = Q *ᵥ (fun i ↦ values i * (R *ᵥ b) i) ∧ A.trace = ∑ i, values i := by
+  dsimp only
+  have frame (y : n → 𝕜) : R * (Q * Matrix.diagonal y * R) * Q = Matrix.diagonal y := by
+    rw [← Matrix.mul_assoc R (Q * Matrix.diagonal y) R, ← Matrix.mul_assoc R Q,
+      hRQ, Matrix.one_mul, Matrix.mul_assoc (Matrix.diagonal y) R, hRQ, Matrix.mul_one]
+  have nested (fs : List (𝕜 → 𝕜)) (x : n → 𝕜) :
+      fs.foldl (fun A f ↦ Q * Matrix.diagonal (f ∘ (R * A * Q).diag) * R)
+          (Q * Matrix.diagonal x * R) =
+        Q * Matrix.diagonal (fun i ↦ fs.foldl (fun a f ↦ f a) (x i)) * R := by
+    induction fs generalizing x with
+    | nil => rfl
+    | cons f fs ih =>
+      simpa only [List.foldl_cons, frame, Matrix.diag_diagonal, Function.comp_apply] using ih (f ∘ x)
+  rw [nested]
+  constructor
+  · simp only [← Matrix.mulVec_mulVec]
+    congr 1
+    funext i
+    exact Matrix.mulVec_diagonal _ _ i
+  · rw [Matrix.trace_mul_comm, ← Matrix.mul_assoc R Q, hRQ, Matrix.one_mul,
+      Matrix.trace_diagonal]
 
 /-- A cyclic product with a diagonalized factor can be contracted in its basis. -/
-theorem Structax.Derivatives.trace_function_product [Fintype n] [DecidableEq n]
-    (Q R A : Matrix n n 𝕜) (y : n → 𝕜) :
-    (Q * Matrix.diagonal y * R * A).trace = ∑ i, y i * (R * A * Q) i i := by
+theorem Structax.Derivatives.trace_cyclic_function_product [Fintype m] [Fintype n] [DecidableEq n]
+    (Q R : Matrix n n 𝕜) (L : Matrix m n 𝕜) (S : Matrix n m 𝕜) (y : n → 𝕜) :
+    (L * (Q * Matrix.diagonal y * R) * S).trace = ∑ i, y i * (R * (S * L) * Q) i i := by
   calc
-    _ = (Q * (Matrix.diagonal y * (R * A))).trace := by simp only [Matrix.mul_assoc]
-    _ = (Matrix.diagonal y * (R * A) * Q).trace := Matrix.trace_mul_comm _ _
+    _ = (L * ((Q * Matrix.diagonal y * R) * S)).trace := by rw [Matrix.mul_assoc]
+    _ = (Q * (Matrix.diagonal y * (R * (S * L)))).trace := by
+      rw [Matrix.trace_mul_comm L]
+      simp only [Matrix.mul_assoc]
+    _ = (Matrix.diagonal y * (R * (S * L)) * Q).trace := Matrix.trace_mul_comm _ _
     _ = _ := by simp only [Matrix.mul_assoc, Matrix.trace, Matrix.diag, Matrix.diagonal_mul]
 
 /-- A differentiable eigenvalue branch has derivative `z (dA) x`, using the

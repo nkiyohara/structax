@@ -1,9 +1,15 @@
 """Kernels on stored matrices."""
 
+from functools import wraps
 from math import prod
+from operator import index
 from typing import Any
 
-from .declare import broadcast, inexact, kernel, real_inexact
+import numpy as np
+
+from ..backends import canonical_dtype
+from .array import astype
+from .declare import broadcast, composite_kernel, inexact, kernel, real_inexact
 
 Array = Any
 
@@ -214,3 +220,98 @@ def leave_one_out(r: Array) -> Array:
     with numerical rank at the rounding scale; no operator action is repeated.
     Epperly, Tropp and Webber (2024), leave-one-out range projection.
     """
+
+
+def _einsum_axes(xs, subscripts):
+    terms, output = subscripts.split("->")
+    sizes = {}
+    for term, x in zip(terms.split(","), xs, strict=True):
+        for label, size in zip(term, x.shape, strict=True):
+            if not label.isascii() or not label.isalpha() or sizes.setdefault(label, size) != size:
+                raise ValueError(f"Inconsistent einsum index {label!r}")
+    if len(set(output)) != len(output) or not sizes.keys() >= set(output):
+        raise ValueError(f"Invalid einsum output {output!r}")
+    return sizes, output
+
+
+def _einsum_result(*xs, subscripts):
+    sizes, output = _einsum_axes(xs, subscripts)
+    return tuple(sizes[label] for label in output), np.result_type(
+        *(canonical_dtype(x) for x in xs)
+    )
+
+
+def _einsum_flops(*xs, subscripts):
+    sizes, output = _einsum_axes(xs, subscripts)
+    # A binary multiply-accumulate counts as one flop. Unary permutations
+    # and diagonal views perform no arithmetic.
+    volume = prod(sizes.values())
+    if len(xs) == 1:
+        return volume - prod(sizes[label] for label in output) if int(volume) else 0
+    return (len(xs) - 1) * volume
+
+
+def _promote_einsum(operation):
+    @wraps(operation)
+    def contract(*xs, subscripts):
+        _, dtype = _einsum_result(*xs, subscripts=subscripts)
+        xs = tuple(x if canonical_dtype(x) == dtype else astype(x, dtype=dtype) for x in xs)
+        return operation(*xs, subscripts=subscripts)
+
+    return contract
+
+
+@_promote_einsum
+@kernel(result=_einsum_result, flops=_einsum_flops, kernel_class="contraction")
+def einsum(*xs, subscripts: str):
+    """Contract explicit, named axes; the planner selects each pairwise step."""
+
+
+def _matrix_power_result(x, *, exponent):
+    if len(x.shape) != 2 or x.shape[0] != x.shape[1] or index(exponent) < 0:
+        raise ValueError("matrix_power requires a square matrix and nonnegative integer exponent")
+    return x.shape, x.dtype
+
+
+@kernel(
+    result=_matrix_power_result,
+    flops=lambda x, *, exponent: (
+        max(0, index(exponent).bit_length() + index(exponent).bit_count() - 2) * x.shape[0] ** 3
+    ),
+    kernel_class="contraction",
+)
+def matrix_power(x, *, exponent):
+    """Nonnegative integer matrix power by repeated squaring."""
+
+
+@kernel(
+    result=lambda x: (((), x.dtype), ((), real_inexact(x))), flops=lambda x: x.shape[0] ** 3 / 3
+)
+def slogdet(x): ...
+
+
+@composite_kernel(
+    result=lambda matrix: (
+        (matrix.shape[:-2], matrix.dtype),
+        (matrix.shape[:-2], real_inexact(matrix)),
+        ((), "bool"),
+    ),
+    flops=lambda matrix: 4 * prod(matrix.shape) * matrix.shape[-1],
+    memory=lambda matrix: 3 * prod(matrix.shape),
+)
+def mimo_block_slogdet(matrix, *, backend):
+    """Signs and logarithms of determinants of independent square blocks."""
+    k = backend.kernels
+    sign, log = k["slogdet"](matrix)
+    valid = k["all"](k["isfinite"](log)) & k["all"](sign != 0)
+    return sign, log, valid
+
+
+@composite_kernel(
+    result=lambda matrix: (matrix.shape, matrix.dtype),
+    flops=lambda matrix: 128 * matrix.shape[0] ** 3,
+    memory=lambda matrix: 16 * prod(matrix.shape),
+)
+def semisep_matrix_exponential(matrix, *, backend):
+    """The matrix exponential, including singular and complex matrices."""
+    return backend.kernels["matrix_exp"](matrix)

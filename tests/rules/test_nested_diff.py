@@ -12,12 +12,6 @@ from structax import kernels
 from structax.ir import Region
 
 
-@pytest.fixture(autouse=True)
-def double_precision():
-    with jax.enable_x64():
-        yield
-
-
 def _instructions(body):
     for instruction in body:
         yield instruction.op
@@ -70,11 +64,11 @@ def test_nested_inverse(kind, complex_input):
         return jnp.trace(jnp.linalg.solve(b, a))
 
     planned = stx.plan(query(a, b, x))
-    function = jax.jit(lambda a, b, x: planned(query(a, b, x)).value)
+    function = jax.jit(lambda a, b, x: planned(query(a, b, x)))
     directions = (a.T / 7 + 0.2, -b.T / 9 + 0.1, x.T / 5)
     _check_differential(function, reference, (a, b, x), directions)
-    assert list(_instructions(planned.forward.assembled.program.body)).count("lu") == 1
-    for program in (planned.forward.program, planned.reverse.scalar_program):
+    assert list(_instructions(planned._forward.assembled.program.body)).count("lu") == 1
+    for program in (planned._forward.program, planned._reverse.scalar_program):
         assert all(kernels.declaration(op).kind is None for op in _instructions(program.body))
 
 
@@ -85,12 +79,12 @@ def test_nested_inverse_failure_reaches_both_directions():
     def query(b):
         return stx.apply(stx.dense(jnp.eye(2) * 2) @ stx.inv(stx.dense(b)), x)
 
-    result = stx.compute(query(matrix))
+    result = stx.results(query(matrix))
     assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(result.value).all()
 
     def function(b):
-        return stx.compute(query(b)).value
+        return stx.compute(query(b))
 
     _, tangent = jax.jvp(function, (matrix,), (jnp.eye(2),))
     cotangent = jax.grad(lambda b: jnp.sum(function(b)))(matrix)
@@ -106,12 +100,12 @@ def test_nested_normal_function_chain(kind):
     x = jnp.array([1.0, -0.5])
 
     def query(a, b, x):
-        chain = stx.exp(stx.exp(stx.dense(a, stx.hermitian)))
+        chain = stx.expm(stx.expm(stx.dense(a, stx.hermitian)))
         operand = stx.dense(b)
         if kind == "apply":
             return chain @ x
         if kind == "matrix":
-            return stx.matrix(chain)
+            return stx.dense_entries(chain)
         if kind == "sum":
             return stx.apply(chain + operand, x)
         if kind == "product":
@@ -133,19 +127,19 @@ def test_nested_normal_function_chain(kind):
     planned = stx.plan(query(a, b, x))
 
     def function(a, b, x):
-        return planned(query(a, b, x)).value
+        return planned(query(a, b, x))
 
     da = jnp.array([[1.0, -0.2], [0.7, -0.4]])
     _check_differential(function, reference, (a, b, x), (da, b.T / 5, x / 3))
-    for program in (planned.forward.program, planned.reverse.scalar_program):
+    for program in (planned._forward.program, planned._reverse.scalar_program):
         assert all(kernels.declaration(op).kind is None for op in _instructions(program.body))
 
 
 def test_nested_normal_function_preserves_domain_status():
     matrix = stx.dense(jnp.array([[0.3, 1.0], [0.1, 0.5]]), stx.hermitian)
-    operator = stx.exp(stx.exp(matrix))
+    operator = stx.expm(stx.expm(matrix))
     query = stx.trace(operator @ stx.dense(jnp.ones((2, 2))))
-    answer = stx.compute(query)
+    answer = stx.results(query)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value)
 

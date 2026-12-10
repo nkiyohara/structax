@@ -6,7 +6,6 @@ what a body uses besides kernels.
 """
 
 from collections.abc import Callable
-from contextvars import ContextVar
 from dataclasses import replace
 from fractions import Fraction
 from math import prod
@@ -15,52 +14,93 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
-from ..answers import DIAGNOSTIC_FIELDS, DiagnosticName, Status
 from ..backends import backend_of, working_dtype
 from ..fields import array_leaves, literal_key
-from ..kernels import declare
+from ..kernels.declare import active_builder
+from ..limits import Limits
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Query
-from .program import Instruction, Output, Program, Region, Value, deepest_repeats
-
-_active = ContextVar("structax_builder")
+from ..queries import Apply, Query
+from ..result import DIAGNOSTIC_FIELDS, DiagnosticName, Status
+from .optimize import Rewrite
+from .program import (
+    Instruction,
+    Output,
+    Program,
+    Region,
+    Value,
+    deepest_repeats,
+    dependencies,
+    live,
+)
 
 
 class Builder:
     """A program being built, with instructions shared by structure.
 
     `properties` maps an operator to its inferred properties, defaulting to its
-    declared ones when the builder is used on its own. `check` enables optional
-    independent residual checks in rule bodies.
+    declared ones when the builder is used on its own. `verify_residuals` enables optional
+    independent residual checks in rule bodies. Search supplies its effective
+    dense-entry allowance so contractions can price intermediate formations.
     """
 
-    def __init__(self, inputs=(), *, properties=None, default_dtype=None, check: bool = True):
+    def __init__(
+        self,
+        inputs=(),
+        *,
+        properties=None,
+        default_dtype=None,
+        verify_residuals: bool = True,
+        limits: Limits = Limits(),
+        dense_entry_limit: int | None = None,
+    ):
         self.inputs = tuple(inputs)
         self.repeats = deepest_repeats(self.inputs)
         self.default_dtype = backend_of().default_dtype if default_dtype is None else default_dtype
         self.properties = properties if properties is not None else lambda a: a.properties
-        self.check = check
+        self.verify_residuals = verify_residuals
+        self.limits = limits
+        self.dense_entry_limit = dense_entry_limit
         self.body = []
         self.holes = []
         self.verified = []
+        self.certificates = []
         self.diagnostics = {}
         self.held = {}
         self.norm_direction = None
         self._known = {}
-        self._defined = set(self.inputs)
+        self._defined = {}
+        self._define(self.inputs)
         self._outer = None
+        self._tokens = []
 
     def __enter__(self):
-        self._token = _active.set(self)
+        parent = active_builder.get(None)
+        enclosing = parent._tokens[-1][1] if parent is not None else ()
+        self._tokens.append((active_builder.set(self), (*enclosing, self._defined)))
         return self
 
     def __exit__(self, *error):
-        _active.reset(self._token)
+        token, _ = self._tokens.pop()
+        active_builder.reset(token)
 
     def visible(self, value):
         """Whether `value` is defined in this builder or in one that encloses it."""
         return value in self._defined or (self._outer is not None and self._outer.visible(value))
+
+    def _define(self, values):
+        for value in values:
+            self._defined.setdefault(value, len(self._defined))
+
+    def definition_order(self, value):
+        """The scope and position of an SSA definition in the active traces."""
+        # A trial builder can inspect the inputs of a surrounding trace without
+        # treating them as local definitions or hoisting instructions into it.
+        _, scopes = self._tokens[-1]
+        for depth, definitions in enumerate(reversed(scopes)):
+            if value in definitions:
+                return -depth, definitions[value]
+        return None
 
     def emit(self, op: str, *inputs: Any, **static: Any) -> tuple[Value, ...]:
         """The outputs of `op` on these inputs: an existing instruction's when an equal
@@ -106,7 +146,7 @@ class Builder:
         options = tuple(sorted(static.items()))
         if op == "constant":
             scalar = np.asarray(static["value"], dtype=static["dtype"])
-            key = op, scalar.dtype, scalar.tobytes()
+            key = op, operands, scalar.dtype, scalar.shape, scalar.tobytes()
         else:
             key = op, operands, literal_key(options) if options else (), per_column
         if key not in self._known:
@@ -120,6 +160,12 @@ class Builder:
             )
             if op == "guard":
                 guards = tuple(dict.fromkeys(operands[1:]))
+            elif op == "flip" and guards:
+                shape = operands[0].shape
+                axes = static.get("axis", 0)
+                axes = (axes,) if isinstance(axes, (int, np.integer)) else axes
+                flip_columns = axes is None or -1 in axes or len(shape) - 1 in axes
+                guards = tuple(self._flipped_guard(g, shape, flip_columns) for g in guards)
             source = (
                 (operands[0].source if operands[0].source is not None else operands[0])
                 if op == "guard" and not per_column and isinstance(operands[0], Value)
@@ -141,9 +187,20 @@ class Builder:
                 for i, (shape, dtype) in enumerate(descriptions)
             )
             self._known[key] = outputs
-            self._defined.update(outputs)
+            self._define(outputs)
             self.body.append(Instruction(op, operands, options, outputs, work))
         return self._known[key]
+
+    def _flipped_guard(self, guard, shape, flip_columns):
+        if not guard.per_column:
+            return guard
+        # A column guard from a differently shaped intermediate has no
+        # reliable correspondence with this operand's trailing RHS axis.
+        if not guard.shape or guard.shape != shape[-1:]:
+            return self.whole_status(guard)
+        if flip_columns:
+            return self.emit("flip", guard, axis=-1, per_column=True)[0]
+        return guard
 
     def dtype(self, dtype):
         """Resolve a typeless operator's result in the backend's default precision."""
@@ -166,7 +223,12 @@ class Builder:
         enclosing = max(self.repeats, deepest_repeats(params), key=len)
         params = tuple(replace(v, repeats=(*enclosing, times)) for v in params)
         child = Builder(
-            params, properties=self.properties, default_dtype=self.default_dtype, check=self.check
+            params,
+            properties=self.properties,
+            default_dtype=self.default_dtype,
+            verify_residuals=self.verify_residuals,
+            limits=self.limits,
+            dense_entry_limit=self.dense_entry_limit,
         )
         child._outer = self
         with child:
@@ -190,11 +252,12 @@ class Builder:
         body, captures = live(child.body, needed, defined)
         self.holes.extend((q, v, cols, n * times) for q, v, cols, n in child.holes)
         self.verified.extend(child.verified)
+        self.certificates.extend(child.certificates)
         return Region(params, captures, body, values, status)
 
     def descriptions(self, query):
         """The shape and concrete dtype of each component of a query's answer."""
-        description = query.result(self.properties(query.operator))
+        description = query.output_spec(self.properties(query.operator))
         specs = description if isinstance(description[-1], tuple) else (description,)
         return tuple((shape, self.dtype(dtype)) for shape, dtype in specs)
 
@@ -204,9 +267,17 @@ class Builder:
         values = tuple(
             Value(shape, dtype, repeats=repeats) for shape, dtype in self.descriptions(query)
         )
-        self._defined.update(values)
+        self._define(values)
         result = values[0] if len(values) == 1 else values
         self.holes.append((query, result, columns, 1))
+        if columns and isinstance(query, Apply) and not isinstance(query.vector, Operator):
+            # Matrix rules forward flat RHS columns. A tensor domain with a
+            # singleton axis can also read that shape as one tensor coordinate.
+            rhs = query.vector.shape
+            if len(rhs) == 2 and rhs[0] == query.operator.shape[1]:
+                shape = (query.operator.shape[0], rhs[1])
+                if result.shape != shape:
+                    result = result.reshape(shape)
         return result
 
     def result(self, value, diagnostics=(), *, columns=None, rule=None):
@@ -254,7 +325,7 @@ class Builder:
             )[0]
         return status
 
-    def finish(self, results: Any) -> Program:
+    def raw_program(self, results: Any) -> Program:
         """The program computing `results`, without instructions they do not need."""
         if isinstance(results, (Value, Output)):
             results = (results,)
@@ -264,50 +335,22 @@ class Builder:
             if not isinstance(item, Output):
                 item = self.result(item)
             records.append(item)
-            needed.update(item.value if isinstance(item.value, tuple) else (item.value,))
-            needed.add(item.status)
-            needed.update(v for _, v in item.diagnostics)
+            needed.update(item.leaves())
         body, _ = live(self.body, needed, self.inputs)
         return Program(self.inputs, body, tuple(records))
 
-
-def dependencies(operands):
-    """The enclosing SSA values read by array and region operands."""
-    return tuple(
-        v for part in operands for v in (part.captures if isinstance(part, Region) else (part,))
-    )
+    def finish(self, results: Any) -> Program:
+        """Finalize executable IR, retaining substitutions for planner bookkeeping."""
+        self.rewrite = Rewrite()
+        return self.rewrite.program(self.raw_program(results))
 
 
 def project(program, results):
     """The instructions and original input slots required by these results."""
-    outputs = tuple(
-        v
-        for r in results
-        for v in (
-            *(r.value if isinstance(r.value, tuple) else (r.value,)),
-            r.status,
-            *(v for _, v in r.diagnostics),
-        )
-    )
+    results = tuple(results)
+    outputs = (v for r in results for v in r.leaves())
     body, required = live(program.body, outputs, ())
-    return Program(tuple(v for v in program.inputs if v in required), body, tuple(results))
-
-
-def live(body, results, params=(), *, values_only=False):
-    """The live instructions and captures, optionally following only the value of a guard."""
-    needed = dict.fromkeys(results)
-    live = []
-    for instruction in reversed(body):
-        if any(v in needed for v in instruction.outputs):
-            guard = values_only and instruction.op == "guard"
-            if not guard:
-                live.append(instruction)
-            for v in instruction.outputs:
-                needed.pop(v, None)
-            needed.update(
-                dict.fromkeys(dependencies(instruction.inputs[:1] if guard else instruction.inputs))
-            )
-    return tuple(reversed(live)), tuple(v for v in needed if v not in params)
+    return Program(tuple(v for v in program.inputs if v in required), body, results)
 
 
 def operand_bytes(value):
@@ -319,14 +362,17 @@ def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, ke
     """An exact nonnegative score, so rounding in the search cannot invalidate pruning."""
     if target is None:
         return 0
+
+    def measured(amount):
+        value = getattr(amount, "value", amount)
+        return float(value) if isinstance(value, Fraction) else value
+
     value = target.estimate(
-        getattr(flops, "value", flops),
+        measured(flops),
         operand_bytes,
         instructions,
-        depth=getattr(depth, "value", depth),
-        kernel_flops=tuple(
-            (name, getattr(amount, "value", amount)) for name, amount in kernel_flops
-        ),
+        depth=measured(depth),
+        kernel_flops=tuple((name, measured(amount)) for name, amount in kernel_flops),
     )
     try:
         if isinstance(value, (bool, np.bool_)):
@@ -438,7 +484,7 @@ def variation(body, inputs, *, recomputed=frozenset()):
 
 def current() -> Builder:
     """The builder a rule body is recording into."""
-    return _active.get()
+    return active_builder.get()
 
 
 def hold(name: str, value: Value) -> Value:
@@ -453,7 +499,7 @@ def hold(name: str, value: Value) -> Value:
 
 
 def norm_witness(direction: Value) -> None:
-    """Supply v for a least-squares check to measure ‖A v‖ / ‖v‖ on its original operator."""
+    """Supply v to measure ‖A v‖ / ‖v‖ on the original least-squares operator."""
     current().norm_direction = direction
 
 
@@ -467,36 +513,38 @@ def measure(name: DiagnosticName, value: Value) -> None:
     current().diagnostics[name] = value
 
 
-def ask(query: Query, *, columns: bool = False) -> Value | tuple[Value, ...]:
+def ask(query: Query, *, per_column: bool = False) -> Value | tuple[Value, ...]:
     """The value or tuple of values of a smaller query, to be answered by the plan.
 
     The planner decides how after the body returns, choosing among all the ways to
     answer it so that work shared across the whole plan is counted once. The statuses
     of that answer become guards of the returned value.
-    With `columns=True` its columns must be the caller's columns in order; otherwise
+    With `per_column=True` its columns must be the caller's columns in order; otherwise
     their statuses are reduced to a single worst status.
     """
-    return current().hole(query, columns=columns)
+    return current().hole(query, columns=per_column)
 
 
-def check(holds: Value, otherwise: Status = Status.UNRESOLVED, *, per_column=False) -> Value:
+def require(holds: Value, otherwise: Status = Status.UNRESOLVED, *, per_column=False) -> Value:
     """A status value that is `OK` where `holds` is true and `otherwise` elsewhere.
     With `per_column=True`, `holds` has exactly the shape of the query's columns."""
     return current().emit("check", holds, otherwise=int(otherwise), per_column=per_column)[0]
 
 
-def verify(property: Property, of: Operator, holds: Value, *, per_column=False) -> Value:
+def verify_promise(property: Property, of: Operator, holds: Value, *, per_column=False) -> Value:
     """A status value that is `VIOLATED` where the values refute a promised property of
     `of`. The plan lists the property as verified instead of relied on."""
     builder = current()
     builder.verified.append((of, property))
-    return builder.emit(
+    status = builder.emit(
         "verify",
         holds,
         property=property.name,
         otherwise=int(Status.VIOLATED),
         per_column=per_column,
     )[0]
+    builder.certificates.append((of, property, status))
+    return status
 
 
 def guard(value: Value, *statuses: Value, per_column=False) -> Value:
@@ -515,22 +563,14 @@ def guard(value: Value, *statuses: Value, per_column=False) -> Value:
     return builder.emit("guard", value, *dict.fromkeys((*visible(value), *statuses)))[0]
 
 
-def _emit(op, *inputs, **static):
-    builder = _active.get(None)
-    return None if builder is None else builder.emit(op, *inputs, **static)
-
-
-declare.symbolic(lambda x: isinstance(x, Value), _emit)
-
-
 __all__ = [
     "Builder",
     "Instruction",
     "ask",
-    "check",
+    "require",
     "current",
     "guard",
     "hold",
     "measure",
-    "verify",
+    "verify_promise",
 ]

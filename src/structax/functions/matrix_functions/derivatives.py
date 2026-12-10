@@ -6,11 +6,11 @@ from typing import Any
 from ... import kernels
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
-from ...ir import check, guard
-from ...operators import Applied, Factored, FunctionVariation, Triangular, diag
+from ...ir import guard, require
+from ...operators import AppliedFunction, Factored, FunctionVariation, Triangular, diag
 from ...properties import unitary
-from ...queries import Apply, Diag, Quad, Trace, diagonal
-from ...rules import derivatives, shapes, tangents
+from ...queries import Apply, DiagonalEntries, QuadraticForm, Trace, diagonal
+from ...rules import derivatives, forms, tangents
 from ...rules.closure import as_original
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
 from ...rules.derivatives import function_chain
@@ -18,7 +18,7 @@ from ...rules.schur_values import schur_eigenvalues
 from ._common import Array, _on_basis
 from .exact import _exact_function_query, _spectral_parts
 from .krylov import apply_function_lanczos
-from .scalar import _domain, _sin, sin
+from .scalar import _domain, _sin, sinm
 from .schur_parlett import cluster_labels, hermite, polynomial_action, spectrum
 
 DALECKII_KREIN = "Ju. L. Daleckii and S. G. Krein, 1965; Higham, Functions of Matrices, §3.2"
@@ -31,12 +31,12 @@ FRECHET = (
 
 
 def _apply_where(q):
-    return isinstance(q.operator, Applied)
+    return isinstance(q.operator, AppliedFunction)
 
 
 def _function_basis(a):
     base, functions = function_chain(a)
-    parts = shapes.eigen.parts(base)
+    parts = forms.eigen.parts(base)
     if parts is None or unitary not in properties_of(parts[0]):
         return None
     first, *rest = functions
@@ -54,7 +54,7 @@ def _divided_difference(function, values, mapped, node, image):
     gap = values - node
     nonzero = kernels.ne(gap, 0)
     quotient = (mapped - image) / kernels.where(nonzero, gap, 1)
-    if function is sin:
+    if function is sinm:
         # For nearby nodes, use the average endpoint cosine times tan(h)/h,
         # where h is half the gap. This also gives the slope at a repeated node.
         close = kernels.abs(gap) <= 1
@@ -82,12 +82,12 @@ def _frechet_data(a, held):
     parts = _function_basis(a)
     if parts is not None:
         return "normal", parts
-    form = a.operand.form if isinstance(a.operand, Factored) else a.operand
-    eigen = shapes.eigen.parts(form)
+    form = a.operand.factorization if isinstance(a.operand, Factored) else a.operand
+    eigen = forms.eigen.parts(form)
     if eigen is not None and unitary in properties_of(eigen[0]):
         basis, values, mapped = _spectral_parts(a, form)
         return "normal", (a.operand, basis, [(a.function, values, mapped)])
-    parts = shapes.schur.parts(form)
+    parts = forms.schur.parts(form)
     if parts is None:
         raise Unsupported("a matrix-function derivative needs its saved eigen or Schur form")
     _, core = parts
@@ -132,7 +132,7 @@ def _variation(fixed, varied, vector, mode, data):
             + derivatives.operator_variation(fixed.operand, varied.operand, lower)
         )
         lower = _on_basis(fixed.operand, lower) - nodes[k] * lower + coefficients[k] * vector
-    return guard(upper, check(kernels.all(kernels.isfinite(upper))))
+    return guard(upper, require(kernels.all(kernels.isfinite(upper))))
 
 
 @reduction(
@@ -145,7 +145,7 @@ def apply_function_variation(a: FunctionVariation, vector: Array) -> Array:
     """Apply the upper-right block of f([A,E;0,A]), composing E recursively."""
     fixed = a.fixed.expression
     mode, data = _frechet_data(fixed, {})
-    dtype = Apply(operator=a, vector=vector).result(frozenset())[1]
+    dtype = Apply(operator=a, vector=vector).output_spec(frozenset())[1]
     return as_original(_variation(fixed, a.varied, vector, mode, data), dtype)
 
 
@@ -209,12 +209,12 @@ def _fixed_action(a, vector, mode, data, *, adjoint=False):
 def _function_diagonal(query, varied, mode, data):
     a = query.operator
     n = int(a.shape[0])
-    row, col, length = query.span() if isinstance(query, Diag) else (0, 0, n)
+    row, col, length = query.span() if isinstance(query, DiagonalEntries) else (0, 0, n)
     if not int(length):
-        return kernels.zeros((0,), dtype=diagonal(a).result(frozenset())[1])
+        return kernels.zeros((0,), dtype=diagonal(a).output_spec(frozenset())[1])
 
     def entry(i):
-        column = kernels.one_hot(i + col, n=n, dtype=diagonal(a).result(frozenset())[1])
+        column = kernels.one_hot(i + col, n=n, dtype=diagonal(a).output_spec(frozenset())[1])
         image = _variation(a, varied, column, mode, data)
         return kernels.gather(image, i + row)
 
@@ -223,13 +223,13 @@ def _function_diagonal(query, varied, mode, data):
 
 def _entry_function_tangent(query, value, d, *, held):
     """Take the requested entry contraction of the Fréchet derivative."""
-    if isinstance(query, Diag) and not int(value.shape[0]):
+    if isinstance(query, DiagonalEntries) and not int(value.shape[0]):
         return kernels.zeros(value.shape, dtype=value.dtype, like=value)
     a = query.operator
     mode, data = _frechet_data(a, held)
 
     def variation(q):
-        if isinstance(query, Quad):
+        if isinstance(query, QuadraticForm):
             b = query.vector
             image = _linearization(a, b, q.operator, q.vector, mode, data)
             result = kernels.sum(kernels.conj(b) * image, axis=0)
@@ -245,12 +245,12 @@ def _entry_function_tangent(query, value, d, *, held):
 
 def _entry_function_pullback(query, value, cotangent, *, held):
     """Transpose the requested entry contraction of the Fréchet derivative."""
-    if isinstance(query, Diag) and not int(value.shape[0]):
+    if isinstance(query, DiagonalEntries) and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
     a = query.operator
     mode, data = _frechet_data(a, held)
     arguments = {}
-    if isinstance(query, Quad):
+    if isinstance(query, QuadraticForm):
         b = query.vector
         image = _fixed_action(a, b, mode, data)
         adjoint = _fixed_action(a, b, mode, data, adjoint=True)
@@ -258,7 +258,7 @@ def _entry_function_pullback(query, value, cotangent, *, held):
         arguments["vector"] = as_original(response, b.dtype)
 
     def scalar(operator):
-        if isinstance(query, Quad):
+        if isinstance(query, QuadraticForm):
             image = _linearization(a, b, operator, b, mode, data)
             result = kernels.sum(kernels.conj(b) * image, axis=0)
         else:
@@ -289,8 +289,8 @@ def _query_differentials():
 
 _ordinary_differentials = (
     (Trace, tangents.trace_tangent, derivatives.trace_pullback),
-    (Diag, tangents.diagonal_tangent, derivatives.diagonal_pullback),
-    (Quad, tangents.quad_tangent, derivatives.quad_pullback),
+    (DiagonalEntries, tangents.diagonal_tangent, derivatives.diagonal_pullback),
+    (QuadraticForm, tangents.quadratic_form_tangent, derivatives.quadratic_form_pullback),
 )
 
 

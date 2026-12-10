@@ -37,7 +37,7 @@ def _dst_flops(a, *, axis=0):
 
 @kernel(result=lambda a, **_: (a.shape, _fourier_dtype(a)), flops=_fft_flops, kernel_class="fft")
 def fft(a: Array, *, axis: int = 0, inverse: bool = False) -> Array:
-    """The unitary discrete Fourier transform along `axis`, or its inverse."""
+    """The unitary discrete DFT transform along `axis`, or its inverse."""
 
 
 @kernel(

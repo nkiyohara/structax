@@ -6,19 +6,12 @@ from .. import kernels
 from ..fields import literal_one
 from ..functions.matrix_functions import matrix_function_pullback, matrix_function_tangent
 from ..functions.matrix_functions import rules as matrix_function_rules
-from ..ir import check, guard, hold
+from ..ir import guard, hold, require
 from ..kernels.kron_multi import kron_axis_exponential
-from ..operators import (
-    Applied,
-    Inverse,
-    Kronecker,
-    Sum,
-    dense,
-    exp,
-    kron,
-)
-from ..queries import Apply, Diag, Query, ResidualAction, Trace, apply, working_precision
-from . import shapes
+from ..operators import AppliedFunction, Inverse, Kronecker, MatrixFunction, Sum, dense, kron
+from ..planner.internal_queries import ResidualAction
+from ..queries import Apply, DiagonalEntries, Query, Trace, apply, working_precision
+from . import forms as factored_forms
 from .core import (
     Pullback,
     derivative,
@@ -33,7 +26,11 @@ _EXP = "Structax.KronMulti.exponential"
 
 
 def _independent_exponential(a):
-    axes = kron_axes(a.operand) if isinstance(a, Applied) and a.function.name == "exp" else None
+    axes = (
+        kron_axes(a.operand)
+        if isinstance(a, AppliedFunction) and a.function.name == "expm"
+        else None
+    )
     return axes is not None and not axes[3]
 
 
@@ -41,7 +38,7 @@ def _exponential_axis_forms(a):
     if isinstance(a, Inverse):
         a = a.operand
     axes, _, _, _ = kron_axes(a.operand)
-    return tuple(shapes.Request(axis, _triangular_schur) for axis in axes)
+    return tuple(factored_forms.FormRequest(axis, _triangular_schur) for axis in axes)
 
 
 def _weighted_axis(axis, weight):
@@ -58,7 +55,7 @@ def _axis_exp(axis, weight, form, name):
     )
 
     basis, core = _triangular_schur.parts(form)
-    f = exp(_weighted_axis(axis, weight))
+    f = MatrixFunction("expm")(_weighted_axis(axis, weight))
     t, reverse = _upper_core(core)
     t = weight * t
     labels = cluster_labels(f.function, kernels.diagonal(t))
@@ -73,7 +70,7 @@ def _axis_exp(axis, weight, form, name):
     q = basis.matvec(rotation)
     entries = as_original(q @ matrix @ kernels.conj(q).T, working_precision(f))
     return dense(
-        hold(f"{name}_factor", guard(entries, check(kernels.all(kernels.isfinite(entries)))))
+        hold(f"{name}_factor", guard(entries, require(kernels.all(kernels.isfinite(entries)))))
     )
 
 
@@ -86,7 +83,7 @@ def _axis_exp(axis, weight, form, name):
     reference="M. Caliari et al., A μ-mode integrator for solving evolution equations "
     "in Kronecker form, arXiv:2103.01691",
 )
-def exponential_kronecker_sum(a: Applied, forms, vector):
+def exponential_kronecker_sum(a: AppliedFunction, forms, vector):
     """The exponential of independent Kronecker-axis terms factors across the axes."""
     from ..functions.matrix_functions.schur_parlett import function_result
 
@@ -119,7 +116,7 @@ def _exponential_linearization(a, held):
         for j, (axis, weight) in enumerate(zip(axes, weights, strict=True)):
             variable = _weighted_axis(axis, weight)
             factors = (*fixed[:j], variable, *fixed[j + 1 :])
-            value = value + scale * Kronecker(factors).apply_parts(
+            value = value + scale * Kronecker(factors)._apply_parts(
                 b,
                 lambda part, x: (
                     polynomial_action(variable, x, *polynomials[j])
@@ -136,7 +133,7 @@ def _exponential_query(query):
     a = query.operator
     if isinstance(a, Inverse):
         return isinstance(query, Apply) and _independent_exponential(a.operand)
-    return isinstance(query, (Diag, Trace)) and _independent_exponential(a)
+    return isinstance(query, (DiagonalEntries, Trace)) and _independent_exponential(a)
 
 
 @reduction(
@@ -166,10 +163,12 @@ def query_exponential_kron_multi(query: Query, forms):
     ResidualAction,
     batchable=True,
     where=_independent_exponential,
-    forms=lambda a: tuple(shapes.Request(axis, shapes.dense) for axis in kron_axes(a.operand)[0]),
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(axis, factored_forms.dense) for axis in kron_axes(a.operand)[0]
+    ),
     proof=_EXP,
 )
-def exponential_kron_residual(a: Applied, forms, vector):
+def exponential_kron_residual(a: AppliedFunction, forms, vector):
     """Check the original axis exponentials independently of the saved Schur forms."""
     _, weights, shift, _ = kron_axes(a.operand)
     factors = tuple(
@@ -187,7 +186,10 @@ def exponential_kron_residual(a: Applied, forms, vector):
 
 
 @tangent(
-    Apply, specializes=matrix_function_tangent, producers=(exponential_kronecker_sum,), proof=_EXP
+    Apply,
+    specializes=matrix_function_tangent,
+    producers=(exponential_kronecker_sum,),
+    proof=_EXP + "_apply_differential",
 )
 def kronecker_exponential_tangent(query: Apply, value, d, *, held):
     """Differentiate each exponential on its own axis and apply the product rule."""
@@ -200,7 +202,10 @@ def kronecker_exponential_tangent(query: Apply, value, d, *, held):
 
 
 @derivative(
-    Apply, specializes=matrix_function_pullback, producers=(exponential_kronecker_sum,), proof=_EXP
+    Apply,
+    specializes=matrix_function_pullback,
+    producers=(exponential_kronecker_sum,),
+    proof=_EXP + "_apply_differential",
 )
 def kronecker_exponential_pullback(query: Apply, value, cotangent, *, held):
     """Transpose the product rule using the saved exponential factors."""
@@ -217,7 +222,7 @@ def kronecker_exponential_pullback(query: Apply, value, cotangent, *, held):
 def _entry_variation(query, operator, held):
     _, linear = _exponential_linearization(query.operator, held)
     row, column, length = (
-        query.span() if isinstance(query, Diag) else (0, 0, query.operator.shape[0])
+        query.span() if isinstance(query, DiagonalEntries) else (0, 0, query.operator.shape[0])
     )
 
     def entry(i):
@@ -230,14 +235,14 @@ def _entry_variation(query, operator, held):
 
 def _entry_tangent(query, value, d, *, held):
     """Contract the tensor exponential product rule with the requested entries."""
-    if isinstance(query, Diag) and not int(value.shape[0]):
+    if isinstance(query, DiagonalEntries) and not int(value.shape[0]):
         return kernels.zeros(value.shape, dtype=value.dtype, like=value)
     return d(lambda q: as_original(_entry_variation(query, q.operator, held), value.dtype))
 
 
 def _entry_pullback(query, value, cotangent, *, held):
     """Transpose the tensor exponential product rule for a trace or diagonal."""
-    if isinstance(query, Diag) and not int(value.shape[0]):
+    if isinstance(query, DiagonalEntries) and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
 
     def scalar(operator):
@@ -248,7 +253,7 @@ def _entry_pullback(query, value, cotangent, *, held):
 
 
 def _entry_differentials():
-    for query, name in ((Trace, "trace"), (Diag, "diagonal")):
+    for query, name in ((Trace, "trace"), (DiagonalEntries, "diagonal")):
         for suffix, decorator, body in (
             ("tangent", tangent, _entry_tangent),
             ("pullback", derivative, _entry_pullback),
@@ -259,7 +264,10 @@ def _entry_differentials():
                 if rule.name == f"matrix_function_{name}_{suffix}"
             )
             rule = decorator(
-                query, specializes=parent, producers=(query_exponential_kron_multi,), proof=_EXP
+                query,
+                specializes=parent,
+                producers=(query_exponential_kron_multi,),
+                proof=f"{_EXP}_{name}_differential",
             )(body)
             yield replace(rule, name=f"kronecker_exponential_{name}_{suffix}")
 

@@ -46,7 +46,7 @@ class Wavelet(Leaf):
     The filter-bank identity is proved in ``Structax.WaveletSketch.wavelet_unitary``.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     family: _Family = static()

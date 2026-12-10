@@ -1,8 +1,8 @@
 """Lyapunov Gramian factors, finite-horizon LQR and algebraic Riccati equations.
 
-- `care` and `dare` solve the continuous and discrete algebraic Riccati equations
+- `solve_continuous_are` and `solve_discrete_are` solve algebraic Riccati equations
   by Newton iteration, with implicit first derivatives.
-- `lyapunov_factor` returns a factor Z of the solution P = Z Zᴴ of a Lyapunov or
+- `solve_lyapunov_factor` returns a factor Z of the solution P = Z Zᴴ of a Lyapunov or
   Stein equation with low-rank right-hand side.
 - `finite_horizon_lqr` solves a finite-horizon linear-quadratic problem with affine
   dynamics and costs, returning a `FiniteHorizonLQR`.
@@ -24,8 +24,8 @@ from ._domain import default_rtol, entry_scale, eye_like, pd_status
 from ._domain import equation_operator as _equation_operator
 from ._domain import stability_status as _stability_status
 from ._domain import stop_gradient as _stop
-from .answers import Diagnostics, Result, Status
-from .api import compute
+from .api import results as execute_results
+from .api.domain_functions import domain_function
 from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .errors import Unsupported
@@ -34,14 +34,15 @@ from .limits import Limits
 from .methods import ADI, Method
 from .operators import Dense, Operator, dense, identity
 from .properties import positive_definite
-from .queries import apply, matrix, working_precision
+from .queries import apply, dense_entries, working_precision
 from .queries import solve as linear_solve
+from .result import Diagnostics, Result, Status
 from .rules import Rules
-from .structures.lti_ssm.algorithms import time_scan
+from .structures.lti_state_space.algorithms import time_scan
 
 
 def _checked_solve(a, b, limits, rules):
-    return compute(linear_solve(dense(a, positive_definite), b), limits=limits, rules=rules)
+    return execute_results(linear_solve(dense(a, positive_definite), b), limits=limits, rules=rules)
 
 
 def _norm(x):
@@ -104,35 +105,41 @@ def _solve(
     scale = (rtol / threshold) * qnorm + atol / threshold if threshold else xp.ones_like(qnorm)
     scale = xp.where((scale > 0) & xp.isfinite(scale), scale, 1)
     # Limits govern the constituent plans. No n² by n² coefficient is materialized.
-    limits = Limits(form=0) if limits is None else limits
+    limits = Limits(max_dense_entries=0) if limits is None else limits
     rules = default_rules if rules is None else rules
 
     def feedback(x, a, b, r):
         if discrete:
-            return _checked_solve(r + _adjoint(b) @ x @ b, _adjoint(b) @ x @ a, limits, rules).value
-        return _checked_solve(r, _adjoint(b) @ x, limits, rules).value
+            return _checked_solve(r + _adjoint(b) @ x @ b, _adjoint(b) @ x @ a, limits, rules)
+        return _checked_solve(r, _adjoint(b) @ x, limits, rules)
 
     def residual(flat, a, b, q, r, scale):
         x = flat.reshape(n, n) * scale
-        gain = feedback(x, a, b, r)
+        solved = feedback(x, a, b, r)
+        gain = solved.value
         if discrete:
             f = x - _adjoint(a) @ x @ a + _adjoint(a) @ x @ b @ gain - q
         else:
             f = _adjoint(a) @ x + x @ a - x @ b @ gain + q
-        return f.reshape(-1) / scale
+        return replace(solved, value=f.reshape(-1) / scale, status=xp.max(solved.status))
 
     def jacobian(flat, a, b, q, r, scale):
         x = flat.reshape(n, n) * scale
-        return _equation_operator(a - b @ feedback(x, a, b, r), discrete)
+        return _equation_operator(a - b @ feedback(x, a, b, r).value, discrete)
 
     a0, b0, q0, r0, initial_x = (_stop(p) for p in (a, b, q, r, x0))
     initial_status = xp.maximum(pd_status(q0, positive=False), pd_status(r0, positive=True))
     initial_status = xp.maximum(initial_status, pd_status(initial_x, positive=False))
-    initial_closed = a0 - b0 @ feedback(initial_x, a0, b0, r0)
+    first_gain = feedback(initial_x, a0, b0, r0)
+    initial_closed = a0 - b0 @ first_gain.value
     initial_stability, _ = _stability_status(initial_closed, discrete, stability_margin)
-    initial_status = xp.maximum(initial_status, initial_stability)
+    initial_status = xp.where(
+        initial_status == 0,
+        xp.where(first_gain.ok, initial_stability, xp.max(first_gain.status)),
+        initial_status,
+    )
     initial = xp.where(initial_status == 0, x0, _scalar(xp, float("nan"), x0))
-    answer = find_root(
+    answer = find_root.results(
         residual,
         (initial / scale).reshape(-1),
         a,
@@ -152,26 +159,29 @@ def _solve(
     # Validation is metadata, outside the mathematical derivative.
     held = tuple(_stop(p) for p in (x, a, b, q, r))
     xh, ah, bh, qh, rh = held
-    closed = ah - bh @ feedback(xh, ah, bh, rh)
+    final_gain = feedback(xh, ah, bh, rh)
+    closed = ah - bh @ final_gain.value
     stability, gap = _stability_status(closed, discrete, stability_margin)
-    norm = _norm(residual((xh / scale).reshape(-1), ah, bh, qh, rh, scale))
+    norm = _norm(residual((xh / scale).reshape(-1), ah, bh, qh, rh, scale).value)
     checked_status = xp.maximum(stability, pd_status(xh, positive=False))
     checked_status = xp.maximum(
         checked_status, xp.where(norm * scale <= rtol * qnorm + atol, 0, int(Status.NOT_CONVERGED))
     )
+    checked_status = xp.where(final_gain.ok, checked_status, xp.max(final_gain.status))
     status = xp.where(answer.ok, checked_status, answer.status)
-    status = xp.maximum(status, _stop(initial_status))
+    status = xp.where(initial_status != 0, _stop(initial_status), status)
     value = x * xp.where(status == 0, _scalar(xp, 1.0, x), _scalar(xp, float("nan"), x))
     diagnostics = replace(
         answer.diagnostics,
         residual_norm=xp.where(answer.ok, norm, answer.diagnostics.residual_norm) * scale,
         stability_margin=gap,
-        origin="dare" if discrete else "care",
+        origin="solve_discrete_are" if discrete else "solve_continuous_are",
     )
     return Result(value, status, diagnostics)
 
 
-def care(
+@domain_function
+def solve_continuous_are(
     a: Any,
     b: Any,
     q: Any,
@@ -221,7 +231,7 @@ def care(
         derivative_rtol: The tolerance for an iterative `derivative_method`.
 
     Returns:
-        A `Result` whose value is the stabilizing solution X.
+        The stabilizing solution X, or its checked `Result` with `.results(...)`.
     """
     return _solve(
         a,
@@ -241,7 +251,8 @@ def care(
     )
 
 
-def dare(
+@domain_function
+def solve_discrete_are(
     a: Any,
     b: Any,
     q: Any,
@@ -259,7 +270,7 @@ def dare(
 ) -> Result[Any]:
     """Solve X = AᴴXA − AᴴXB(R + BᴴXB)⁻¹BᴴXA + Q by Newton iteration.
 
-    The input, differentiation and residual contracts are those of `care`.
+    The input, differentiation and residual contracts are those of `solve_continuous_are`.
     Stability means every eigenvalue of A − B(R + BᴴXB)⁻¹BᴴXA lies strictly
     inside the unit disk. The Newton and implicit tangent equations are Stein
     equations. A nonzero stabilizing ``x0`` is required when A is unstable.
@@ -364,7 +375,7 @@ def _direct_factor(a, b, continuous):
     xp = array_namespace(a)
     backend = backend_of(a)
 
-    def root_tangent(args, directions, result):
+    def sqrt_factor_tangent(args, directions, result):
         a, b = args
         factor, t, basis, _, _ = result
         da, db = (
@@ -389,7 +400,7 @@ def _direct_factor(a, b, continuous):
 
     def tangent(args, directions, result):
         return (
-            root_tangent(args, directions, result),
+            sqrt_factor_tangent(args, directions, result),
             xp.zeros_like(result[1]),
             xp.zeros_like(result[2]),
             None,
@@ -399,7 +410,7 @@ def _direct_factor(a, b, continuous):
     def pullback(args, result, seeds):
         zeros = tuple(xp.zeros_like(x) for x in args)
         seed = xp.zeros_like(result[0]) if seeds[0] is None else seeds[0]
-        return backend.vjp(lambda ds: root_tangent(args, ds, result), zeros, seed)
+        return backend.vjp(lambda ds: sqrt_factor_tangent(args, ds, result), zeros, seed)
 
     factor, _, _, status, gap = backend.implicit(
         lambda a, b: _schur_root(a, b, continuous), jvp=tangent, vjp=pullback
@@ -410,7 +421,7 @@ def _direct_factor(a, b, continuous):
 def _factor_residual(a, b, z, continuous, limits, rules):
     """Frobenius residual in the thin QR basis of [AZ, Z, B]."""
     xp = array_namespace(b)
-    action = compute(apply(a, z), limits=limits, rules=rules)
+    action = execute_results(apply(a, z), limits=limits, rules=rules)
     az = action.value
     joint = xp.concat((az, z, b), axis=1)
     reduced = xp.linalg.qr(_stop(joint)).R
@@ -427,7 +438,7 @@ def _factor_residual(a, b, z, continuous, limits, rules):
 def _iteration_stability(a, b, continuous):
     """Certify stability of unforced modes from structural bounds."""
     xp = array_namespace(b)
-    margins = a.diagonal_margins()
+    margins = a._diagonal_margins()
     if margins is not None:
         center, radius = margins
         gap = (
@@ -478,7 +489,7 @@ def _projected_factor(a, b, panel, continuous, limits, rules):
 
     basis = xp.stack(columns, axis=1)
     mask = xp.stack(active)
-    image = compute(apply(a, basis), limits=limits, rules=rules)
+    image = execute_results(apply(a, basis), limits=limits, rules=rules)
     reduced = _adjoint(basis) @ image.value
     dummy = _unit(reduced) * xp.astype(~mask, reduced.dtype)
     forcing = xp.concat((_adjoint(basis) @ xp.astype(b, basis.dtype), dummy), axis=1)
@@ -502,14 +513,16 @@ def _iterative_factor(a, b, continuous, max_iterations, tolerance, limits, rules
         shifted = a - identity(a.shape[0], dtype=a.dtype)
     for _ in range(max_iterations):
         if continuous:
-            step = compute(
-                linear_solve(shifted, tail, method=inner_method), limits=limits, rules=rules
+            step = execute_results(
+                linear_solve(shifted, tail, method=inner_method),
+                limits=limits,
+                rules=rules,
             )
             block = 2**0.5 * step.value
             tail = tail + 2 * step.value
         else:
             block = tail
-            step = compute(apply(a, tail), limits=limits, rules=rules)
+            step = execute_results(apply(a, tail), limits=limits, rules=rules)
             tail = step.value
         status = xp.maximum(status, xp.max(step.status))
         blocks.append(block)
@@ -539,7 +552,8 @@ def _iterative_factor(a, b, continuous, max_iterations, tolerance, limits, rules
     return z, xp.maximum(status, xp.maximum(stability, projected_status)), gap, iterations
 
 
-def lyapunov_factor(
+@domain_function
+def solve_lyapunov_factor(
     a: Operator,
     b: Any,
     *,
@@ -550,7 +564,7 @@ def lyapunov_factor(
     max_iterations: int = 100,
     limits: Limits | None = None,
     rules: Rules | None = None,
-) -> Result:
+) -> Result[Any]:
     """A factor Z of the Gramian P = Z Zᴴ of a Lyapunov or Stein equation.
 
     Solves A P + P Aᴴ + B Bᴴ = 0 for continuous time, or P − A P Aᴴ = B Bᴴ for
@@ -586,7 +600,7 @@ def lyapunov_factor(
         rules: The rules the constituent plans may use.
 
     Returns:
-        A `Result` whose value is the n × r factor Z.
+        The n × r factor Z, or its checked `Result` with `.results(...)`.
     """
     if not isinstance(a, Operator):
         raise TypeError("a must be a Structax operator")
@@ -636,7 +650,7 @@ def lyapunov_factor(
     rhs = _norm(_adjoint(b) @ b)
     tolerance = rtol * rhs
     if direct:
-        formed = compute(matrix(a), limits=limits, rules=rules)
+        formed = execute_results(dense_entries(a), limits=limits, rules=rules)
         dtype = xp.result_type(formed.value.dtype, b.dtype)
         z, status, gap = _direct_factor(
             xp.astype(formed.value, dtype), xp.astype(b, dtype), continuous
@@ -657,6 +671,7 @@ def lyapunov_factor(
     finite = finite_forcing & xp.isfinite(residual) & xp.isfinite(rhs) & xp.all(xp.isfinite(z))
     status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
     value = xp.where(status == 0, z, float("nan"))
+
     return Result(
         value,
         status,
@@ -665,7 +680,7 @@ def lyapunov_factor(
             rhs_norm=(rhs * amplitude) * amplitude,
             iterations=iterations,
             stability_margin=gap,
-            origin="lyapunov_factor",
+            origin="solve_lyapunov_factor",
         ),
     )
 
@@ -696,14 +711,15 @@ class FiniteHorizonLQR(Structured):
 register_kinds(FiniteHorizonLQR)
 
 
+@domain_function
 def finite_horizon_lqr(
     a,
     b,
     q,
     r,
     *,
-    q_terminal=None,
-    s=None,
+    terminal_q=None,
+    cross_cost=None,
     linear_state=None,
     linear_control=None,
     terminal_linear=None,
@@ -712,7 +728,7 @@ def finite_horizon_lqr(
     horizon=None,
     limits=None,
     rules=None,
-) -> Result:
+) -> Result[FiniteHorizonLQR]:
     """Minimize a finite-horizon quadratic cost with affine dynamics and costs.
 
     The stage cost is xᴴqx + uᴴru + 2 Re(xᴴsu + linear_stateᴴx + linear_controlᴴu).
@@ -727,8 +743,8 @@ def finite_horizon_lqr(
         b: The input matrix, ``(n, m)`` or ``(T, n, m)``.
         q: The state weight, ``(n, n)`` or ``(T, n, n)``.
         r: The control weight, ``(m, m)`` or ``(T, m, m)``.
-        q_terminal: The terminal state weight, ``(n, n)``.
-        s: The cross weight, ``(n, m)`` or ``(T, n, m)``.
+        terminal_q: The terminal state weight, ``(n, n)``.
+        cross_cost: The cross weight, ``(n, m)`` or ``(T, n, m)``.
         linear_state: The linear state cost, ``(n,)`` or ``(T, n)``.
         linear_control: The linear control cost, ``(m,)`` or ``(T, m)``.
         terminal_linear: The linear terminal cost, ``(n,)``.
@@ -739,14 +755,38 @@ def finite_horizon_lqr(
         rules: The rules the constituent plans may use.
 
     Returns:
-        A `Result` whose value is a `FiniteHorizonLQR`.
+        A `FiniteHorizonLQR`, or its checked `Result` with `.results(...)`.
     """
-    values = (a, b, q, r, q_terminal, s, linear_state, linear_control, terminal_linear, offset, x0)
+    values = (
+        a,
+        b,
+        q,
+        r,
+        terminal_q,
+        cross_cost,
+        linear_state,
+        linear_control,
+        terminal_linear,
+        offset,
+        x0,
+    )
     if backend_of(*values).name == "jax":
         import jax.numpy as jnp
 
         values = tuple(None if v is None else jnp.asarray(v) for v in values)
-    a, b, q, r, q_terminal, s, linear_state, linear_control, terminal_linear, offset, x0 = values
+    (
+        a,
+        b,
+        q,
+        r,
+        terminal_q,
+        cross_cost,
+        linear_state,
+        linear_control,
+        terminal_linear,
+        offset,
+        x0,
+    ) = values
     xp = array_namespace(*(v for v in values if v is not None))
     if b.ndim not in (2, 3):
         raise ValueError("b must be a matrix or a sequence of matrices")
@@ -759,7 +799,7 @@ def finite_horizon_lqr(
         (b, (n, m)),
         (q, (n, n)),
         (r, (m, m)),
-        (s, (n, m)),
+        (cross_cost, (n, m)),
         (linear_state, (n,)),
         (linear_control, (m,)),
         (offset, (n,)),
@@ -777,19 +817,19 @@ def finite_horizon_lqr(
             raise ValueError(f"expected {shape} or {(T, *shape)}, got {v.shape}")
         return xp.broadcast_to(v, (T, *shape))
 
-    a, b, weights, controls, s, linear_state, linear_control, c = (
+    a, b, weights, controls, cross_cost, linear_state, linear_control, c = (
         stages(v, shape) for v, shape in specs
     )
     terminal_p = (
         xp.zeros_like(c[0]) if terminal_linear is None else xp.astype(terminal_linear, dtype)
     )
-    terminal = weights[-1] if q_terminal is None else xp.astype(q_terminal, dtype)
+    terminal = weights[-1] if terminal_q is None else xp.astype(terminal_q, dtype)
     if (
         terminal.shape != (n, n)
         or terminal_p.shape != (n,)
         or (x0 is not None and x0.shape != (n,))
     ):
-        raise ValueError("expected q_terminal (n,n), terminal_linear (n,) and x0 (n,)")
+        raise ValueError("expected terminal_q (n,n), terminal_linear (n,) and x0 (n,)")
     eps = default_rtol(dtype, max(n, m))
     limits = Limits() if limits is None else limits
     rules = default_rules if rules is None else rules
@@ -834,7 +874,7 @@ def finite_horizon_lqr(
     _, (P, p, K, k, codes, errors) = time_scan(
         backward,
         (terminal, terminal_p),
-        (a, b, weights, controls, s, linear_state, linear_control, c),
+        (a, b, weights, controls, cross_cost, linear_state, linear_control, c),
         reverse=True,
     )
     P = xp.concat((P, terminal[None]))
@@ -863,7 +903,12 @@ def finite_horizon_lqr(
         cost = (
             quadratic(x[:-1], weights, x[:-1])
             + quadratic(u, controls, u)
-            + 2 * (quadratic(x[:-1], s, u) + inner(linear_state, x[:-1]) + inner(linear_control, u))
+            + 2
+            * (
+                quadratic(x[:-1], cross_cost, u)
+                + inner(linear_state, x[:-1])
+                + inner(linear_control, u)
+            )
             + quadratic(x[-1], terminal, x[-1])
             + 2 * inner(terminal_p, x[-1])
         )
@@ -871,7 +916,14 @@ def finite_horizon_lqr(
     finite = xp.all(xp.stack([xp.all(xp.isfinite(v)) for v in array_leaves(value)]))
     status = xp.maximum(status, xp.where(finite & (error <= eps), 0, int(Status.UNRESOLVED)))
     value = map_leaves(value, lambda _, v: xp.where(status == 0, v, float("nan")))
+
     return Result(value, status, Diagnostics(backward_error=error, origin="finite_horizon_lqr"))
 
 
-__all__ = ["care", "dare", "lyapunov_factor", "finite_horizon_lqr", "FiniteHorizonLQR"]
+__all__ = [
+    "solve_continuous_are",
+    "solve_discrete_are",
+    "solve_lyapunov_factor",
+    "finite_horizon_lqr",
+    "FiniteHorizonLQR",
+]

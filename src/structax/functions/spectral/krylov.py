@@ -1,0 +1,116 @@
+"""Arnoldi and Lanczos projections, including restarted Arnoldi."""
+
+from ... import checks, kernels
+from ...ir import guard, measure, require
+from ...kernels.declare import RegionArgument, kernel
+from ...methods import Arnoldi, Lanczos
+from ...operators import Array, Operator
+from ...properties import hermitian
+from ...queries import working_precision
+from ...result import Status
+from ...rules.core import reduction
+from ._common import _KRYLOV_SCHUR, _action, _adjoint, _finite, _rounding
+from .queries import KrylovProjection
+
+
+def _projection_regions(action, start, *, width, **options):
+    return (RegionArgument(0, "action", ((start, start.shape),), width),)
+
+
+@kernel(
+    result=lambda action, start, width: (
+        ((start.shape[0], width), start.dtype),
+        ((start.shape[0], width), start.dtype),
+        ((), "index"),
+        ((), "index"),
+    ),
+    regions=_projection_regions,
+    flops=lambda action, start, width: 16 * start.shape[0] * width**2,
+    memory=lambda action, start, width: start.shape[0] * (2 * width + 8) + width,
+    kind="iteration",
+)
+def arnoldi_projection(action, start, *, width): ...
+
+
+def _restart_regions(action, start, *, width, count, retain, cycles, **options):
+    calls = width + (cycles - 1) * (width - retain) + count
+    return (RegionArgument(0, "action", ((start, start.shape),), calls),)
+
+
+@kernel(
+    result=lambda action, start, count, **options: (
+        ((count,), start.dtype),
+        ((start.shape[0], count), start.dtype),
+        ((), "index"),
+        ((), "index"),
+    ),
+    regions=_restart_regions,
+    flops=lambda action, start, width, cycles, **options: (
+        cycles * (24 * start.shape[0] * width**2 + 35 * width**3)
+    ),
+    memory=lambda action, start, width, **options: 6 * start.shape[0] * width + 12 * width**2,
+    kind="iteration",
+)
+def restarted_arnoldi(action, start, *, width, count, retain, cycles, largest, rtol): ...
+
+
+def _project(a, vector, steps, *, lanczos):
+    dtype = working_precision(a, vector)
+    vector = kernels.astype(vector, dtype=dtype)
+    q, images, count = arnoldi_projection(lambda x: _action(a, x), vector, width=steps)
+    rows = kernels.arange(n=steps)
+    active = rows < count
+    last = kernels.eq(rows + 1, count)
+    raw = _adjoint(q) @ images
+    upper = rows[:, None] <= rows + 1
+    if lanczos:
+        upper = upper & (rows[:, None] + 1 >= rows)
+    h = kernels.where(upper, raw, 0)
+    residual = images - q @ h
+    tail = kernels.sum(kernels.where(last, residual, 0), axis=1)
+    tolerance = _rounding(a, q.dtype)
+    gram = _adjoint(q) @ q
+    identity = kernels.eye(n=steps, dtype=q.dtype) * active
+    valid = (
+        (count > 0)
+        & _finite(q, h, residual)
+        & kernels.all(kernels.abs(gram - identity) <= tolerance)
+        & kernels.all(
+            checks.column_norm(residual - tail[:, None] * last)
+            <= tolerance * checks.column_norm(images)
+        )
+        & kernels.all(
+            kernels.abs(_adjoint(q) @ tail) <= tolerance * kernels.max(checks.column_norm(images))
+        )
+    )
+    statuses = (require(valid, Status.NOT_CONVERGED),)
+    if lanczos:
+        symmetric = kernels.all(
+            kernels.abs(raw - _adjoint(raw)) <= tolerance * kernels.max(kernels.abs(raw))
+        )
+        statuses += (require(symmetric, Status.VIOLATED),)
+    measure("iterations", count)
+    return guard(q, *statuses), h, tail, active
+
+
+@reduction(
+    KrylovProjection,
+    method=Arnoldi,
+    proof="Structax.SpectralExtra.projection",
+    reference=_KRYLOV_SCHUR,
+)
+def project_arnoldi(a: Operator, vector: Array, steps: int):
+    """Verify the Arnoldi relation on the unrestarted, reorthogonalized basis."""
+    return _project(a, vector, steps, lanczos=False)
+
+
+@reduction(
+    KrylovProjection,
+    method=Lanczos,
+    when=hermitian,
+    proof="Structax.SpectralExtra.projection",
+    reference="C. Lanczos, J. Res. NBS 45 (1950)",
+)
+def project_lanczos(a: Operator, vector: Array, steps: int):
+    """Verify the Lanczos relation and tridiagonal structure on the active basis."""
+    return _project(a, vector, steps, lanczos=True)

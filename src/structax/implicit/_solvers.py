@@ -1,19 +1,19 @@
 """Roots, stationary points and accelerated fixed points with implicit derivatives."""
 
+import sys
 from dataclasses import dataclass, field, replace
 from functools import partial
 from math import isfinite
 from operator import index
-from typing import Literal, NamedTuple
+from types import FunctionType, MethodType
+from typing import Any, Literal, NamedTuple
 
-import jax
-import jax.numpy as jnp
-from array_api_compat import array_namespace, is_torch_array
+from array_api_compat import array_namespace, device, is_torch_array
 
-from ..answers import Diagnostics, Result, Status
-from ..api import compute, factor
+from ..api import factor
+from ..api import results as execute_results
 from ..api.registry import default_rules
-from ..backends import backend_of, by_name, canonical_dtype, register_kinds
+from ..backends import backend_of, canonical_dtype, register_kinds
 from ..curvature import bfgs_inverse
 from ..errors import PlanningError
 from ..fields import static
@@ -23,24 +23,77 @@ from ..operators import Operator, block, dense, hessian, jacobian, linear
 from ..properties import assume, hermitian
 from ..queries import apply, eigvals, inertia
 from ..queries import solve as linear_solve
+from ..result import Diagnostics, Result, Status
+from ._coords import Trees
+
+_CLOSED_OVER = (
+    "implicit solvers differentiate only through *args; pass closed-over parameters as arguments"
+)
+
+
+def _differentiated(value):
+    """Whether an array is being traced or differentiated by its library."""
+    if is_torch_array(value):
+        if value.requires_grad:
+            return True
+        from torch.autograd.forward_ad import unpack_dual
+
+        return unpack_dual(value).tangent is not None
+    jax = sys.modules.get("jax")
+    return jax is not None and isinstance(value, jax.core.Tracer)
+
+
+def require_explicit_parameters(function):
+    """Refuse differentiable arrays that a solver function captures.
+
+    The implicit derivative pairs the solution with ``args`` only. A captured
+    PyTorch tensor that requires a gradient, or a captured JAX tracer, would
+    silently receive a zero derivative. Closure cells, default values and
+    ``functools.partial`` bindings are searched, through tuples, lists, dicts
+    and captured functions.
+    """
+    pending, seen = [function], set()
+    while pending:
+        value = pending.pop()
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if _differentiated(value):
+            raise ValueError(_CLOSED_OVER)
+        if isinstance(value, (tuple, list)):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, partial):
+            pending.extend((value.func, *value.args, *value.keywords.values()))
+        elif isinstance(value, MethodType):
+            pending.append(value.__func__)
+        elif isinstance(value, FunctionType):
+            for cell in value.__closure__ or ():
+                try:
+                    pending.append(cell.cell_contents)
+                except ValueError:  # A cell that is still empty holds nothing.
+                    pass
+            pending.extend(value.__defaults__ or ())
+            pending.extend((value.__kwdefaults__ or {}).values())
 
 
 @dataclass(frozen=True)
 class BFGS(Method):
     """BFGS primal iterations; implicit derivatives use the exact final Hessian.
 
-    ``scale`` is the positive initial inverse-Hessian scale. ``solve`` optionally
+    ``scale`` is the positive initial inverse-Hessian scale. ``inner_method`` optionally
     names the linear method used for implicit derivatives, such as ``stx.CG()``.
     The full history is retained, bounded by ``max_iterations``.
     """
 
     scale: float = static(default=1.0)
-    solve: Method | None = None
+    inner_method: Method | None = None
 
     def __post_init__(self):
         self._real("scale", positive=True)
-        if self.solve is not None and not isinstance(self.solve, Method):
-            raise TypeError("BFGS solve must be a Method or None")
+        if self.inner_method is not None and not isinstance(self.inner_method, Method):
+            raise TypeError("BFGS inner_method must be a Method or None")
 
 
 @dataclass(frozen=True)
@@ -59,10 +112,12 @@ class _LinearState:
     arrays: tuple
     structure: object = field(metadata={"static": True})
     indices: tuple[int, ...] = field(metadata={"static": True})
+    torch: bool = field(default=False, metadata={"static": True})
 
     @property
     def operator(self):
-        return self.structure.unflatten(tuple(self.arrays[i] for i in self.indices))
+        leaves = tuple(self.arrays[i] for i in self.indices)
+        return Trees(self.torch).unflatten(self.structure, leaves)
 
 
 register_kinds(_LinearState, BFGS, LBFGS)
@@ -85,16 +140,16 @@ def _derivative_method(method, derivative_method, derivative_rtol):
     return selected
 
 
-def _save_linear(operator, method, limits, rules):
+def _save_linear(operator, method, limits, rules, torch):
     # Newton's last step used the Jacobian at the PREVIOUS point. Factor at the
     # returned point once, in the primal, and retain it for every derivative solve.
     # Iterative methods retain the operator without forcing a dense factorization.
     saved = (
-        factor(operator, serve=linear_solve, limits=limits, rules=rules)
+        factor(operator, for_queries=linear_solve, limits=limits, rules=rules)
         if method is None
         else operator
     )
-    arrays, structure = jax.tree.flatten(saved)
+    arrays, structure = Trees(torch).flatten(saved)
     # AD transforms each pytree leaf independently. Store a shared array only
     # once so reconstruction preserves Gram and adjoint identities after AD.
     positions, unique, indices = {}, [], []
@@ -103,18 +158,7 @@ def _save_linear(operator, method, limits, rules):
             positions[id(array)] = len(unique)
             unique.append(array)
         indices.append(positions[id(array)])
-    return _LinearState(tuple(unique), structure, tuple(indices))
-
-
-def _no_tangent(tree):
-    def zero(x):
-        if is_torch_array(x):
-            import torch
-
-            return torch.zeros_like(x)
-        return jnp.zeros_like(x)
-
-    return jax.tree.map(zero, tree)
+    return _LinearState(tuple(unique), structure, tuple(indices), torch)
 
 
 def _default_limits(n, coefficient, method, limits):
@@ -127,11 +171,11 @@ def _default_limits(n, coefficient, method, limits):
                 (f"{n} coordinates exceed the default dense cap of 256",),
                 (
                     "supply a structured jacobian= or hessian=",
-                    "select linear_method=stx.GMRES() (or stx.MINRES() for a Hermitian Hessian)",
-                    "set limits=stx.Limits(form=n*n) to allow a larger dense solve",
+                    "select inner_method=stx.GMRES() (or stx.MINRES() for a Hermitian Hessian)",
+                    "set limits=stx.Limits(max_dense_entries=n*n) to allow a larger dense solve",
                 ),
             )
-        return Limits(form=n * n)
+        return Limits(max_dense_entries=n * n)
     return Limits() if limits is None else limits
 
 
@@ -156,50 +200,63 @@ def _root_jacobian(function, x, *params):
 
 
 def _norm(vector):
-    """A scaled Euclidean residual norm, including empty JAX and PyTorch vectors."""
-    if is_torch_array(vector):
-        import torch
-
-        scale = vector.abs().amax() if vector.numel() else vector.real.new_zeros(())
-        scale = torch.where(scale == 0, 1, scale)
-        return scale * torch.linalg.vector_norm(vector / scale)
-    scale = jnp.max(jnp.abs(vector), initial=0)
-    normalized = vector / jnp.where(scale == 0, 1, scale)
-    return scale * jnp.sqrt(jnp.vdot(normalized, normalized).real)
+    """A scaled Euclidean residual norm."""
+    xp = array_namespace(vector)
+    magnitudes = xp.abs(vector)
+    if 0 in vector.shape:
+        return xp.sum(magnitudes)
+    scale = xp.max(magnitudes)
+    normalized = vector / xp.where(scale == 0, 1, scale)
+    return scale * xp.linalg.vector_norm(normalized)
 
 
 class _Point(NamedTuple):
-    x: jax.Array
-    residual: jax.Array
-    norm: jax.Array
+    x: Any
+    residual: Any
+    norm: Any
+    status: Any
 
-    def finite(self):
-        return jnp.all(jnp.isfinite(self.x)) & jnp.isfinite(self.norm)
+    def checked_status(self, xp):
+        finite = xp.all(xp.isfinite(self.x)) & xp.isfinite(self.norm)
+        code = xp.where(finite, int(Status.OK), int(Status.UNRESOLVED))
+        return xp.astype(xp.where(self.status == int(Status.OK), code, self.status), xp.int32)
 
 
-def _backtrack(evaluate, point, direction, atol):
-    def trial(scale):
-        candidate = evaluate(point.x + scale * direction)
+def _iteration_result(xp, point, status, iterations, atol):
+    status = xp.where(
+        (status == int(Status.OK)) & (point.norm > atol), int(Status.NOT_CONVERGED), status
+    )
+    return point.x, xp.astype(status, xp.int32), iterations, point.norm
+
+
+def _backtrack(backend, xp, evaluate, point, direction, atol):
+    def trial(scale, previous):
+        candidate = evaluate(point.x + scale * direction, previous)
         target = (1 - 1e-4 * scale) * point.norm
-        accepted = candidate.finite() & ((candidate.norm <= atol) | (candidate.norm < target))
+        accepted = (candidate.checked_status(xp) == int(Status.OK)) & (
+            (candidate.norm <= atol) | (candidate.norm < target)
+        )
         return candidate, accepted
 
     def halve(state):
-        attempts, scale, _, _ = state
+        attempts, scale, previous, _ = state
         scale = scale / 2
-        return attempts + 1, scale, *trial(scale)
+        return attempts + 1, scale, *trial(scale, previous)
 
-    scale = jnp.ones((), dtype=point.x.real.dtype)
-    _, _, candidate, accepted = jax.lax.while_loop(
-        lambda state: (state[0] < 20) & ~state[3], halve, (1, scale, *trial(scale))
+    scale = xp.ones_like(xp.real(point.x[0]))
+    attempts = backend.asarray(1, like=point.x, dtype=xp.int32)
+    _, _, candidate, accepted = backend.while_loop(
+        lambda state: (state[0] < 20) & ~state[3], halve, (attempts, scale, *trial(scale, point))
     )
     return candidate, accepted
 
 
-def _newton(evaluate, step, x0, atol, max_iterations):
+def _newton(backend, evaluate, step, x0, atol, max_iterations):
+    xp = array_namespace(x0)
+
     def more(state):
         point, iterations, status = state
-        return (status == Status.OK) & (point.norm > atol) & (iterations < max_iterations)
+        return (status == int(Status.OK)) & (point.norm > atol) & (iterations < max_iterations)
 
     def advance(state):
         point, iterations, _ = state
@@ -207,228 +264,27 @@ def _newton(evaluate, step, x0, atol, max_iterations):
 
         def search():
             candidate, accepted = _backtrack(
-                evaluate, point, direction.value.astype(x0.dtype), atol
+                backend, xp, evaluate, point, xp.astype(direction.value, x0.dtype), atol
             )
-            status = jnp.where(accepted, Status.OK, Status.NOT_CONVERGED).astype(jnp.int32)
-            next_point = jax.tree.map(
-                lambda new, old: jnp.where(accepted, new, old), candidate, point
+            rejected = xp.where(
+                candidate.status == int(Status.OK), int(Status.NOT_CONVERGED), candidate.status
+            )
+            status = xp.astype(xp.where(accepted, int(Status.OK), rejected), xp.int32)
+            next_point = _Point(
+                *(xp.where(accepted, new, old) for new, old in zip(candidate, point, strict=True))
             )
             return next_point, status
 
-        point, status = jax.lax.cond(direction.ok, search, lambda: (point, direction.status))
+        point, status = backend.cond(direction.ok, search, lambda: (point, direction.status))
         return point, iterations + 1, status
 
     point = evaluate(x0)
-    status = jnp.where(point.finite(), jnp.int32(Status.OK), jnp.int32(Status.UNRESOLVED))
-    state = point, jnp.int32(0), status
-    point, iterations, status = (
-        jax.lax.while_loop(more, advance, state) if max_iterations else state
-    )
-    status = jnp.where(
-        (status == Status.OK) & (point.norm > atol), jnp.int32(Status.NOT_CONVERGED), status
-    )
-    return point.x, status, iterations, point.norm
-
-
-def _operator_at(derivative, function, args):
-    leaves, tree = jax.tree.flatten(args)
-    if tree == jax.tree.structure(tuple(leaves)):
-        return partial(derivative, function)
-
-    # Structax differential operators take their parameter arrays as separate inputs.
-    def evaluate(x, *arrays):
-        return function(x, *tree.unflatten(arrays))
-
-    def coefficient(x, *params):
-        return derivative(evaluate, x, *tree.flatten_up_to(params))
-
-    return coefficient
-
-
-def _torch_newton(evaluate, step, x, atol, max_iterations):
-    if not x.isfinite().all():
-        return x, Status.UNRESOLVED, 0, x.real.new_full((), float("nan"))
-
-    residual = evaluate(x)
-    norm = _norm(residual)
-    if not norm.isfinite():
-        return x, Status.UNRESOLVED, 0, norm
-
-    iterations = 0
-    while norm > atol and iterations < max_iterations:
-        direction = step(x, -residual)
-        iterations += 1
-        if not direction.ok:
-            return x, int(direction.status), iterations, norm
-
-        delta = direction.value.to(x.dtype)
-        scale = 1.0
-        for _ in range(20):
-            candidate = x + scale * delta
-            if candidate.isfinite().all():
-                trial = evaluate(candidate)
-                trial_norm = _norm(trial)
-                target = (1 - 1e-4 * scale) * norm
-                if trial_norm.isfinite() and (trial_norm <= atol or trial_norm < target):
-                    x, residual, norm = candidate, trial, trial_norm
-                    break
-            scale /= 2
-        else:
-            break
-
-    status = Status.OK if norm <= atol else Status.NOT_CONVERGED
-    return x, status, iterations, norm
-
-
-def _torch_root(
-    residual,
-    x0,
-    args,
-    coefficient,
-    *,
-    method,
-    limits,
-    atol,
-    max_iterations,
-    rules,
-    derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol=None,
-    iteration=None,
-    primal_solver=None,
-    certify=None,
-    origin="find_root",
-):
-    import torch
-
-    from ..interop.torch import split_args
-
-    if x0.ndim != 1 or not (x0.is_floating_point() or x0.is_complex()):
-        raise TypeError("x0 must be a one-dimensional inexact array")
-
-    backend = by_name("torch")
-    restore, arrays = split_args(args)
-
-    def evaluate(x, params):
-        f = residual(x, *restore(params))
-        if (
-            not is_torch_array(f)
-            or f.shape != x.shape
-            or not (f.is_floating_point() or f.is_complex())
-            or f.is_complex() != x.is_complex()
-            or f.device != x.device
-        ):
-            raise TypeError(
-                "residual must return an inexact tensor with the shape, field and device of x0"
-            )
-        return f
-
-    if coefficient is None:
-        if all(is_torch_array(p) for p in args):
-            operator_at = partial(_root_jacobian, residual)
-        else:
-
-            def flat_function(x, *params):
-                return residual(x, *restore(params))
-
-            operator_at = partial(_root_jacobian, flat_function)
-    else:
-
-        def operator_at(x, *params):
-            return coefficient(x, *restore(params))
-
-    def solve(operator, rhs, selected=method):
-        return compute(linear_solve(operator, rhs, method=selected), limits=limits, rules=rules)
-
-    def primal(initial, params):
-        with torch.no_grad():
-            if primal_solver is None:
-                x, status, iterations, norm = (iteration or _torch_newton)(
-                    lambda x: evaluate(x, params),
-                    lambda x, rhs: solve(operator_at(x, *params), rhs),
-                    initial,
-                    atol,
-                    max_iterations,
-                )
-            else:
-                x, status, iterations, norm = primal_solver(initial, restore(params))
-            if status == Status.OK and certify is not None:
-                status = int(certify(x, restore(params)))
-            saved = (
-                _save_linear(operator_at(x, *params), derivative_method, limits, rules)
-                if x.numel()
-                else ()
-            )
-            if status != Status.OK:
-                x = torch.full_like(x, float("nan"))
-        return (
-            x,
-            torch.as_tensor(status, dtype=torch.int32, device=x.device),
-            torch.as_tensor(iterations, dtype=torch.int32, device=x.device),
-            norm,
-            saved,
-        )
-
-    def pullback(inputs, result, cotangents):
-        _, params = inputs
-        x, status, _, _, saved = result
-        bar, _, _, _, _ = cotangents
-        if bar is None:
-            return None, (None,) * len(params)
-        if status == Status.OK:
-            if not x.numel():
-                return None, tuple(torch.zeros_like(p) if p.requires_grad else None for p in params)
-            dual = solve(saved.operator.H, bar, derivative_method)
-            if dual.ok:
-                return None, backend.vjp(lambda p: evaluate(x, p), params, -dual.value)
-
-        return None, tuple(
-            torch.full_like(p, float("nan")) if p.requires_grad else None for p in params
-        )
-
-    def tangent(inputs, directions, result):
-        _, params = inputs
-        _, dparams = directions
-        x, status, _, _, saved = result
-        zeros = _no_tangent(saved)
-        if status == Status.OK:
-            if not x.numel():
-                return torch.zeros_like(x), None, None, None, zeros
-            from torch.autograd import forward_ad
-
-            diff_indices = [
-                i for i, p in enumerate(params) if p.is_floating_point() or p.is_complex()
-            ]
-            if not diff_indices:
-                df = torch.zeros_like(x)
-            elif forward_ad._current_level < 0:
-
-                def on_diff(*active):
-                    merged = list(params)
-                    for idx, val in zip(diff_indices, active, strict=True):
-                        merged[idx] = val
-                    return evaluate(x, tuple(merged))
-
-                primals = tuple(params[i] for i in diff_indices)
-                tangents = tuple(dparams[i] for i in diff_indices)
-                _, df = torch.func.jvp(on_diff, primals, tangents)
-            else:
-                with forward_ad._set_fwd_grad_enabled(True):
-                    dual_params = tuple(
-                        forward_ad.make_dual(p, dp) if i in diff_indices else p
-                        for i, (p, dp) in enumerate(zip(params, dparams, strict=True))
-                    )
-                    _, df = forward_ad.unpack_dual(evaluate(x, dual_params))
-                    if df is None:
-                        df = torch.zeros_like(x)
-            dx = solve(saved.operator, -df, derivative_method)
-            if dx.ok:
-                return dx.value.to(x.dtype), None, None, None, zeros
-        return torch.full_like(x, float("nan")), None, None, None, zeros
-
-    solve_root = backend.implicit(primal, vjp=pullback, jvp=tangent)
-    x, status, iterations, norm, _ = solve_root(x0.detach(), arrays)
-    norm = norm.detach()
-    return _root_result(x, status, iterations, norm, origin)
+    iterations = backend.asarray(0, like=x0, dtype=xp.int32)
+    state = point, iterations, point.checked_status(xp)
+    if max_iterations and x0.shape[0]:
+        state = backend.while_loop(more, advance, state)
+    point, iterations, status = state
+    return _iteration_result(xp, point, status, iterations, atol)
 
 
 def _vector_root(
@@ -446,143 +302,169 @@ def _vector_root(
     iteration=None,
     primal_solver=None,
     certify=None,
+    accept=None,
     origin="find_root",
 ) -> Result:
-    """Vector root primitive with pluggable primal iteration and final certificate."""
-    max_iterations, derivative_method, limits, rules = _normalize_options(
-        x0,
-        jacobian,
-        method,
-        limits,
-        rules,
-        atol,
-        max_iterations,
-        derivative_method,
-        derivative_rtol,
-    )
-    if is_torch_array(x0):
-        return _torch_root(
-            residual,
-            x0,
-            args,
-            jacobian,
-            method=method,
-            limits=limits,
-            atol=atol,
-            max_iterations=max_iterations,
-            rules=rules,
-            derivative_method=derivative_method,
-            derivative_rtol=None,
-            iteration=iteration,
-            primal_solver=primal_solver,
-            certify=certify,
-            origin=origin,
-        )
+    """Vector root primitive with pluggable primal iteration and final certificate.
 
-    x0 = jnp.asarray(x0)
-    if x0.ndim != 1 or not jnp.issubdtype(x0.dtype, jnp.inexact):
+    ``accept(x, params)`` returns a status for a solution of any size, including
+    none. ``certify`` then inspects the linearization of a nonempty solution.
+    """
+    xp = array_namespace(x0)
+    if x0.ndim != 1 or not xp.isdtype(x0.dtype, ("real floating", "complex floating")):
         raise TypeError("x0 must be a one-dimensional inexact array")
 
-    spec = jax.eval_shape(residual, x0, *args)
-    if (
-        not isinstance(spec, jax.ShapeDtypeStruct)
-        or spec.shape != x0.shape
-        or not jnp.issubdtype(spec.dtype, jnp.inexact)
-        or jnp.iscomplexobj(spec) != jnp.iscomplexobj(x0)
-    ):
-        raise TypeError("residual must return an inexact array with the shape and field of x0")
+    max_iterations = _validate_iteration(atol, max_iterations)
+    derivative_method = _derivative_method(method, derivative_method, derivative_rtol)
+    limits = _default_limits(x0.shape[0], jacobian, method, limits)
+    rules = default_rules if rules is None else rules
+    backend = backend_of(x0)
+    trees = Trees(backend.name == "torch")
+    restore, params = backend.split_args(args)
+    initial = backend.stop_gradient(x0)
+    n = initial.shape[0]
 
-    backend = by_name("jax")
+    def accepted(x, status, arrays):
+        if accept is None:
+            return status
+        return backend.cond(
+            status == int(Status.OK), lambda: accept(x, restore(arrays)), lambda: status
+        )
+
+    def evaluate_residual(x, arrays):
+        result = residual(x, *restore(arrays))
+        return (result.value, result.status) if isinstance(result, Result) else (result, 0)
+
+    def residual_value(x, *arrays):
+        return evaluate_residual(x, arrays)[0]
+
+    # An abstract output spec preserves the residual's precision for the adjoint.
+    spec = backend.output_spec(residual_value, initial, *params, abstract_only=True)
+    residual_dtype = None
+    if spec is not None:
+        shape, residual_dtype = spec
+        if (
+            shape != initial.shape
+            or not xp.isdtype(residual_dtype, ("real floating", "complex floating"))
+            or xp.isdtype(residual_dtype, "complex floating")
+            != xp.isdtype(initial.dtype, "complex floating")
+        ):
+            raise TypeError("residual must return an inexact array with the shape and field of x0")
+        if not n:
+            # No coordinate can violate the equation, but its checks still can.
+            _, code = evaluate_residual(initial, params)
+            status = accepted(initial, backend.asarray(code, like=initial, dtype=xp.int32), params)
+            zero = backend.asarray(0, like=initial, dtype=xp.int32)
+            norm = _norm(xp.zeros_like(initial, dtype=residual_dtype))
+            return _root_result(initial, status, zero, norm, origin)
+
     if jacobian is None:
-        jacobian = _operator_at(_root_jacobian, residual, args)
+        operator_at = partial(_root_jacobian, residual_value)
+    else:
+
+        def operator_at(x, *arrays):
+            return jacobian(x, *restore(arrays))
 
     def solve(operator, rhs, selected=method):
-        return compute(linear_solve(operator, rhs, method=selected), limits=limits, rules=rules)
+        return execute_results(
+            linear_solve(operator, rhs, method=selected),
+            limits=limits,
+            rules=rules,
+        )
 
-    def primal(initial, params):
-        def evaluate(x):
-            f = residual(x, *params)
-            return _Point(x, f, _norm(f))
+    def primal(initial, arrays):
+        def evaluate(x, previous=None):
+            # Eager Newton skips residual calls at nonfinite trial points. Keep the
+            # last evaluated status if the remaining trial coordinates are invalid.
+            if spec is None and iteration is None and not xp.all(xp.isfinite(x)):
+                if previous is not None:
+                    return previous._replace(x=x)
+                norm = backend.asarray(float("nan"), like=x, dtype=xp.real(x).dtype)
+                zero = backend.asarray(0, like=x, dtype=xp.int32)
+                return _Point(x, x, norm, zero)
+            f, status = evaluate_residual(x, arrays)
+            return _Point(x, f, _norm(f), backend.asarray(status, like=x, dtype=xp.int32))
 
         if primal_solver is None:
             x, status, iterations, norm = (iteration or _newton)(
+                backend,
                 evaluate,
-                lambda x, rhs: solve(jacobian(x, *params), rhs),
+                lambda x, rhs: solve(operator_at(x, *arrays), rhs),
                 initial,
                 atol,
                 max_iterations,
             )
         else:
-            x, status, iterations, norm = primal_solver(initial, params)
-        if certify is not None:
-            status = jax.lax.cond(status == Status.OK, lambda: certify(x, params), lambda: status)
-        saved = _save_linear(jacobian(x, *params), derivative_method, limits, rules)
-        return jnp.where(status == Status.OK, x, jnp.nan), status, iterations, norm, saved
+            x, status, iterations, norm = primal_solver(initial, restore(arrays))
+        status = accepted(x, status, arrays)
+        if n and certify is not None:
+            status = backend.cond(
+                status == int(Status.OK), lambda: certify(x, restore(arrays)), lambda: status
+            )
+        saved = (
+            _save_linear(operator_at(x, *arrays), derivative_method, limits, rules, trees.torch)
+            if n
+            else ()
+        )
+        return xp.where(status == int(Status.OK), x, float("nan")), status, iterations, norm, saved
 
     def tangent(inputs, directions, result):
-        _, params = inputs
-        _, dparams = directions
+        _, arrays = inputs
+        _, darrays = directions
         x, status, _, _, saved = result
 
         def differentiate():
-            _, df = jax.jvp(lambda p: residual(x, *p), (params,), (dparams,))
-            return solve(saved.operator, -df, derivative_method).value.astype(x.dtype)
+            if not n:
+                return xp.zeros_like(x)
+            df = backend.jvp(lambda p: residual_value(x, *p), arrays, darrays, like=x)
+            dx = solve(saved.operator, -df, derivative_method)
+            return xp.where(dx.ok, xp.astype(dx.value, x.dtype), float("nan"))
 
-        dx = jax.lax.cond(status == Status.OK, differentiate, lambda: jnp.full_like(x, jnp.nan))
-        return dx, None, None, None, _no_tangent(saved)
+        dx = backend.cond(
+            status == int(Status.OK), differentiate, lambda: xp.full_like(x, float("nan"))
+        )
+        return dx, None, None, None, trees.map(lambda _: None, saved)
 
     def pullback(inputs, result, cotangents):
-        _, params = inputs
+        _, arrays = inputs
         x, status, _, _, saved = result
         bar, _, _, _, _ = cotangents
         if bar is None:
-            return None, jax.tree.map(lambda _: None, params)
-
-        def differentiate():
-            rhs = bar.astype(jnp.result_type(x.dtype, spec.dtype))
-            dual = solve(saved.operator.H, rhs, derivative_method)
-            return jax.lax.cond(
-                dual.ok,
-                lambda: backend.vjp(
-                    lambda p: residual(x, *p), params, -dual.value.astype(spec.dtype)
-                ),
-                failed,
-            )
+            return None, (None,) * len(arrays)
 
         def failed():
-            def invalid(p):
-                dtype = jnp.result_type(p)
-                if jnp.issubdtype(dtype, jnp.inexact):
-                    return jnp.full_like(p, jnp.nan)
-                return jnp.zeros(jnp.shape(p), dtype=jax.dtypes.float0)
+            return backend.cotangent_fill(arrays, float("nan"))
 
-            return jax.tree.map(invalid, params)
+        def differentiate():
+            if not n:
+                return backend.cotangent_fill(arrays, 0)
+            rhs = (
+                xp.astype(bar, xp.result_type(x.dtype, residual_dtype))
+                if residual_dtype is not None
+                else bar
+            )
+            dual = solve(saved.operator.H, rhs, derivative_method)
 
-        return None, jax.lax.cond(status == Status.OK, differentiate, failed)
+            def transpose():
+                seed = -dual.value
+                if residual_dtype is not None:
+                    seed = xp.astype(seed, residual_dtype)
+                return backend.vjp(lambda p: residual_value(x, *p), arrays, seed)
 
-    initial = jax.lax.stop_gradient(x0)
-    if initial.size:
-        solve_root = backend.implicit(primal, jvp=tangent, vjp=pullback)
-        x, status, iterations, norm, _ = solve_root(initial, args)
-    else:
-        x, status, iterations = initial, jnp.int32(Status.OK), jnp.int32(0)
-        norm = _norm(jnp.empty((0,), dtype=spec.dtype))
-    return _root_result(x, status, iterations, norm, origin)
+            return backend.cond(dual.ok, transpose, failed)
 
+        return None, backend.cond(status == int(Status.OK), differentiate, failed)
 
-def _loop(predicate, body, state, torch_mode):
-    if torch_mode:
-        while predicate(state):
-            state = body(state)
-        return state
-    return jax.lax.while_loop(predicate, body, state)
+    solve_root = backend.implicit(primal, jvp=tangent, vjp=pullback)
+    x, status, iterations, norm, _ = solve_root(initial, params)
+    return _root_result(x, status, iterations, backend.stop_gradient(norm), origin)
 
 
 def _quasi_newton(
     objective, gradient, initial, params, optimizer, atol, max_iterations, rules, limits
 ):
     xp = array_namespace(initial)
-    torch_mode = is_torch_array(initial)
+    backend = backend_of(initial)
     capacity = (
         min(optimizer.history_size, max_iterations)
         if isinstance(optimizer, LBFGS)
@@ -603,7 +485,11 @@ def _quasi_newton(
         point, steps, changes, iterations, _ = state
         x, g, norm, value = point
         approximation = bfgs_inverse(steps, changes, scale=optimizer.scale)
-        direction = compute(apply(approximation, -g), rules=rules, limits=replace(limits, form=0))
+        direction = execute_results(
+            apply(approximation, -g),
+            rules=rules,
+            limits=replace(limits, max_dense_entries=0),
+        )
         delta = xp.astype(direction.value, initial.dtype)
         slope = g @ delta
 
@@ -618,11 +504,10 @@ def _quasi_newton(
             return attempts + 1, scale, *trial(scale)
 
         one = xp.ones_like(norm)
-        _, _, candidate, accepted = _loop(
+        _, _, candidate, accepted = backend.while_loop(
             lambda search: (search[0] < 25) & ~search[3],
             halve,
             (0, one, *trial(one)),
-            torch_mode,
         )
         accepted = accepted & (slope < 0) & direction.ok
         step, change = candidate[0] - x, candidate[1] - g
@@ -633,34 +518,33 @@ def _quasi_newton(
         point = tuple(
             xp.where(accepted, new, old) for new, old in zip(candidate, point, strict=True)
         )
-        status = xp.astype(xp.where(accepted, Status.OK, Status.NOT_CONVERGED), xp.int32)
+        status = xp.astype(xp.where(accepted, int(Status.OK), int(Status.NOT_CONVERGED)), xp.int32)
         status = xp.maximum(status, direction.status)
         return point, steps, changes, iterations + 1, status
 
     point = evaluate(initial)
-    status = xp.astype(xp.where(finite(point), Status.OK, Status.UNRESOLVED), xp.int32)
+    status = xp.astype(xp.where(finite(point), int(Status.OK), int(Status.UNRESOLVED)), xp.int32)
     iterations = xp.astype(xp.zeros_like(point[2]), xp.int32)
     point, _, _, iterations, status = (
-        _loop(
+        backend.while_loop(
             lambda state: (
-                (state[4] == Status.OK) & (state[0][2] > atol) & (state[3] < max_iterations)
+                (state[4] == int(Status.OK)) & (state[0][2] > atol) & (state[3] < max_iterations)
             ),
             advance,
             (point, history, history, iterations, status),
-            torch_mode,
         )
         if max_iterations
         else (point, history, history, iterations, status)
     )
     status = xp.astype(
         xp.where(
-            (status == Status.OK) & (point[2] > atol),
-            Status.NOT_CONVERGED,
+            (status == int(Status.OK)) & (point[2] > atol),
+            int(Status.NOT_CONVERGED),
             status,
         ),
         xp.int32,
     )
-    return xp.where(status == Status.OK, point[0], float("nan")), status, iterations, point[2]
+    return xp.where(status == int(Status.OK), point[0], float("nan")), status, iterations, point[2]
 
 
 def _minimum_certificate(operator, positive, negative, limits, rules):
@@ -669,13 +553,13 @@ def _minimum_certificate(operator, positive, negative, limits, rules):
         # Prefer algebraic sign counts and checked sparse LDL. Dense eigh can
         # also supply a congruence, so exclude it here: rounded eigenvalues need
         # the scale-relative resolution check below, even in inertia queries.
-        counts = compute(
+        counts = execute_results(
             inertia(operator),
             limits=limits,
             rules=rules.without("inertia_spectral", "eigh"),
         )
     except PlanningError:
-        spectrum = compute(eigvals(operator), limits=limits, rules=rules)
+        spectrum = execute_results(eigvals(operator), limits=limits, rules=rules)
         xp = array_namespace(spectrum.value)
         values = xp.real(spectrum.value)
         # A tiny computed eigenvalue of a rank-deficient KKT matrix is not a
@@ -695,23 +579,19 @@ def _minimum_certificate(operator, positive, negative, limits, rules):
         status = counts.status
     code = xp.where(
         z > 0,
-        Status.UNRESOLVED,
+        int(Status.UNRESOLVED),
         xp.where(
             (p == positive) & (n == negative),
-            Status.OK,
-            Status.VIOLATED,
+            int(Status.OK),
+            int(Status.VIOLATED),
         ),
     )
-    return xp.astype(xp.where(status == Status.OK, code, status), xp.int32)
+    return xp.astype(xp.where(status == int(Status.OK), code, status), xp.int32)
 
 
-def _objective_hessian(objective, args, torch_mode):
-    if not torch_mode:
-        return _operator_at(hessian, objective, args)
-    from ..interop.torch import split_args
-
+def _objective_hessian(objective, backend):
     def coefficient(x, *params):
-        restore, arrays = split_args(params)
+        restore, arrays = backend.split_args(params)
         return hessian(lambda u, *p: objective(u, *restore(p)), x, *arrays)
 
     return coefficient
@@ -723,7 +603,7 @@ def _vector_minimize(
     *args,
     hessian=None,
     method: BFGS | LBFGS | None = None,
-    linear_method: Method | None = None,
+    inner_method: Method | None = None,
     constraints=None,
     limits=None,
     atol=1e-10,
@@ -731,38 +611,30 @@ def _vector_minimize(
     rules=None,
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol=None,
-    check_minimum=True,
+    verify_minimum=True,
 ) -> Result:
     """One vector-coordinate minimization path for all primal methods."""
     if method is not None and not isinstance(method, BFGS):
         raise TypeError(
-            "minimize method must be BFGS(), LBFGS(), or None; use linear_method for Newton solves"
+            "minimize method must be BFGS(), LBFGS(), or None; use inner_method for Newton solves"
         )
     optimizer = method
     if optimizer is not None and constraints is not None:
         raise ValueError("BFGS and LBFGS currently support unconstrained minimization only")
     max_iterations = _validate_iteration(atol, max_iterations)
     rules = default_rules if rules is None else rules
-    torch_mode = is_torch_array(x0)
-    if torch_mode:
-        import torch
-
-        # Register operators as tensor pytrees even without an outer backend context.
-        by_name("torch")
-        gradient = torch.func.grad(objective)
-    else:
-        x0 = jnp.asarray(x0)
-        gradient = jax.grad(objective)
+    backend = backend_of(x0)
+    gradient = backend.grad(objective)
     if x0.ndim != 1 or canonical_dtype(x0).kind != "f":
         raise TypeError("minimize needs a one-dimensional real floating point x0")
     xp = array_namespace(x0)
     n = x0.shape[0]
     if optimizer is not None:
-        if linear_method is not None:
+        if inner_method is not None:
             raise ValueError(
-                "linear_method applies to Newton; use BFGS.solve for derivative solves"
+                "inner_method applies to Newton; use BFGS.inner_method for derivative solves"
             )
-        linear_method = optimizer.solve
+        inner_method = optimizer.inner_method
     if constraints is None:
         m = 0
     else:
@@ -775,9 +647,15 @@ def _vector_minimize(
             a.dtype not in (None, "real") and canonical_dtype(a.dtype).kind != "f"
         ) or canonical_dtype(b).kind != "f":
             raise TypeError("constraints must be real floating point")
-    limits = _default_limits(n + m, hessian, linear_method, limits)
+    limits = _default_limits(n + m, hessian, inner_method, limits)
     if hessian is None:
-        hessian = _objective_hessian(objective, args, torch_mode)
+        hessian = _objective_hessian(objective, backend)
+
+    def finite_objective(x, params):
+        # Newton reads only the gradient and Hessian. A stationary point of a
+        # nonfinite objective is not a minimizer of it.
+        finite = xp.all(xp.isfinite(objective(x, *params)))
+        return xp.astype(xp.where(finite, int(Status.OK), int(Status.UNRESOLVED)), xp.int32)
 
     if constraints is None:
 
@@ -802,13 +680,14 @@ def _vector_minimize(
             x0,
             *args,
             jacobian=hessian,
-            method=linear_method,
+            method=inner_method,
             limits=limits,
             atol=atol,
             max_iterations=max_iterations,
             rules=rules,
             primal_solver=quasi_newton if optimizer is not None else None,
-            certify=certify if check_minimum else None,
+            certify=certify if verify_minimum else None,
+            accept=finite_objective,
             derivative_method=derivative_method,
             derivative_rtol=derivative_rtol,
             origin="minimize",
@@ -816,14 +695,13 @@ def _vector_minimize(
 
     def residual(z, params, operator, target):
         x, multiplier = z[:n], z[n:]
-        primal_action = compute(apply(operator, x), limits=limits, rules=rules).value
-        dual_action = compute(apply(operator.H, multiplier), limits=limits, rules=rules).value
-        return xp.concat(
-            (
-                gradient(x, *params) + dual_action,
-                primal_action - target,
-            )
+        primal, dual = execute_results(
+            (apply(operator, x), apply(operator.H, multiplier)),
+            limits=limits,
+            rules=rules,
         )
+        value = xp.concat((gradient(x, *params) + dual.value, primal.value - target))
+        return Result(value, xp.maximum(primal.status, dual.status), Diagnostics())
 
     def kkt(z, params, operator, target):
         return assume(
@@ -847,12 +725,13 @@ def _vector_minimize(
         a,
         b,
         jacobian=kkt,
-        method=linear_method,
+        method=inner_method,
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
         rules=rules,
-        certify=certify if check_minimum else None,
+        certify=certify if verify_minimum else None,
+        accept=lambda z, params: finite_objective(z[:n], params[0]),
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         origin="minimize",
@@ -860,112 +739,69 @@ def _vector_minimize(
     return Result((answer.value[:n], answer.value[n:]), answer.status, answer.diagnostics)
 
 
-def _anderson_weights(residuals, active, regularization):
+def _anderson_weights(xp, residuals, active, regularization):
     """Constrained least squares on a small, scaled residual Gram matrix."""
-    # Scale before squaring and keep the ridge above Gram rounding error. This
-    # prevents finite, collinear float32 histories from producing a singular solve.
+    # Keep the ridge above Gram rounding error for collinear finite histories.
+    capacity = residuals.shape[0]
     regularization = max(
-        regularization, 10 * residuals.shape[0] * float(jnp.finfo(canonical_dtype(residuals)).eps)
+        regularization, 10 * capacity * float(xp.finfo(xp.real(residuals).dtype).eps)
     )
-    if is_torch_array(residuals):
-        import torch
-
-        scale = residuals.abs().amax()
-        residuals = residuals / torch.where(scale > 0, scale, 1)
-        gram = residuals.conj() @ residuals.mT
-        scale = gram.abs().amax()
-        gram = gram / torch.where(scale > 0, scale, 1)
-        diagonal = torch.where(active, regularization, 1).to(gram.dtype)
-        weights = torch.linalg.solve(gram + torch.diag(diagonal), active.to(gram.dtype))
-        return weights / weights.sum()
-    scale = jnp.max(jnp.abs(residuals), initial=0)
-    residuals = residuals / jnp.where(scale > 0, scale, 1)
-    gram = residuals.conj() @ residuals.T
-    scale = jnp.max(jnp.abs(gram), initial=0)
-    gram = gram / jnp.where(scale > 0, scale, 1)
-    diagonal = jnp.where(active, regularization, 1).astype(gram.dtype)
-    weights = jnp.linalg.solve(gram + jnp.diag(diagonal), active.astype(gram.dtype))
-    return weights / jnp.sum(weights)
+    scale = xp.max(xp.abs(residuals))
+    residuals = residuals / xp.where(scale > 0, scale, 1)
+    gram = xp.conj(residuals) @ xp.linalg.matrix_transpose(residuals)
+    scale = xp.max(xp.abs(gram))
+    gram = gram / xp.where(scale > 0, scale, 1)
+    diagonal = xp.astype(xp.where(active, regularization, 1), gram.dtype)
+    identity = xp.eye(capacity, dtype=gram.dtype, device=device(gram))
+    weights = xp.linalg.solve(gram + identity * diagonal, xp.astype(active, gram.dtype))
+    return weights / xp.sum(weights)
 
 
 def _anderson(
-    evaluate, step, initial, atol, max_iterations, *, history_size, damping, regularization
+    backend, evaluate, step, initial, atol, max_iterations, *, history_size, damping, regularization
 ):
     del step  # Fixed-point iteration never requests a Newton step.
+    xp = array_namespace(initial)
     capacity = max(1, min(history_size, initial.shape[0] + 1))
-    if is_torch_array(initial):
-        import torch
-
-        x = initial
-        residual = evaluate(x)
-        norm = _norm(residual)
-        iterations, points, images = 0, [], []
-        while (
-            x.isfinite().all() and norm.isfinite() and norm > atol and iterations < max_iterations
-        ):
-            image = (x - residual).to(initial.dtype)
-            points = [*points, x][-capacity:]
-            images = [*images, image][-capacity:]
-            if history_size and len(points) > 1:
-                xs, fs = torch.stack(points), torch.stack(images)
-                weights = _anderson_weights(
-                    fs - xs,
-                    torch.ones(len(points), dtype=torch.bool, device=x.device),
-                    regularization,
-                )
-                candidate = weights @ ((1 - damping) * xs + damping * fs)
-                x = torch.where(candidate.isfinite().all(), candidate, x - damping * residual)
-            else:
-                x = x - damping * residual
-            x = x.to(initial.dtype)
-            residual = evaluate(x)
-            norm = _norm(residual)
-            iterations += 1
-        finite = x.isfinite().all() and norm.isfinite()
-        status = (
-            Status.UNRESOLVED if not finite else Status.OK if norm <= atol else Status.NOT_CONVERGED
-        )
-        return x, status, iterations, norm
+    slots = xp.arange(capacity, dtype=xp.int32, device=device(initial))
 
     def more(state):
         point, iterations, _, _ = state
-        return point.finite() & (point.norm > atol) & (iterations < max_iterations)
+        return (
+            (point.checked_status(xp) == int(Status.OK))
+            & (point.norm > atol)
+            & (iterations < max_iterations)
+        )
 
     def advance(state):
         point, iterations, points, images = state
-        slot = iterations % capacity
-        points = points.at[slot].set(point.x)
-        images = images.at[slot].set((point.x - point.residual).astype(initial.dtype))
-        candidate = point.x - damping * point.residual
-        if history_size:
-            active = jnp.arange(capacity) <= iterations
-            weights = _anderson_weights(images - points, active, regularization)
-            accelerated = weights @ ((1 - damping) * points + damping * images)
-            candidate = jnp.where(jnp.all(jnp.isfinite(accelerated)), accelerated, candidate)
-        return evaluate(candidate.astype(initial.dtype)), iterations + 1, points, images
+        candidate = xp.astype(point.x - damping * point.residual, initial.dtype)
+        if capacity > 1:
+            slot = (slots == iterations % capacity)[:, None]
+            points = xp.where(slot, point.x, points)
+            image = xp.astype(point.x - point.residual, initial.dtype)
+            images = xp.where(slot, image, images)
 
-    storage = jnp.zeros((capacity, initial.size), dtype=initial.dtype)
-    state = evaluate(initial), jnp.int32(0), storage, storage
-    point, iterations, _, _ = jax.lax.while_loop(more, advance, state) if max_iterations else state
-    status = jnp.where(
-        ~point.finite(),
-        Status.UNRESOLVED,
-        jnp.where(point.norm <= atol, Status.OK, Status.NOT_CONVERGED),
-    ).astype(jnp.int32)
-    return point.x, status, iterations, point.norm
+            def accelerate():
+                weights = _anderson_weights(
+                    xp, images - points, slots <= iterations, regularization
+                )
+                accelerated = weights @ ((1 - damping) * points + damping * images)
+                return xp.astype(
+                    xp.where(xp.all(xp.isfinite(accelerated)), accelerated, candidate),
+                    initial.dtype,
+                )
 
+            candidate = backend.cond(iterations > 0, accelerate, lambda: candidate)
+        return evaluate(candidate), iterations + 1, points, images
 
-def _normalize_options(
-    x0, coefficient, method, limits, rules, atol, max_iterations, derivative_method, derivative_rtol
-):
-    """One validation and derivative policy for the JAX and Torch adapters."""
-    max_iterations = _validate_iteration(atol, max_iterations)
-    return (
-        max_iterations,
-        _derivative_method(method, derivative_method, derivative_rtol),
-        _default_limits(x0.shape[0], coefficient, method, limits),
-        default_rules if rules is None else rules,
-    )
+    storage = xp.zeros((capacity, initial.shape[0]), dtype=initial.dtype, device=device(initial))
+    iterations = backend.asarray(0, like=initial, dtype=xp.int32)
+    state = evaluate(initial), iterations, storage, storage
+    if max_iterations and initial.shape[0]:
+        state = backend.while_loop(more, advance, state)
+    point, iterations, _, _ = state
+    return _iteration_result(xp, point, point.checked_status(xp), iterations, atol)
 
 
 def _root_result(x, status, iterations, norm, origin):

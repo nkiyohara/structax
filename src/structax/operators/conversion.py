@@ -9,7 +9,7 @@ from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
 from ..backends import backend_of, canonical_dtype
-from ..fields import is_structure
+from ..fields import Structured, is_structure
 from .base import Operator
 from .expressions import Factored
 from .helpers import (
@@ -20,14 +20,14 @@ from .helpers import (
     _put_on_device,
 )
 from .leaves import (
+    DFT,
+    DST,
     BandedLU,
-    Fourier,
     Identity,
     Linear,
     Orthonormal,
     Permutation,
     Selection,
-    Sine,
     ToeplitzLevinson,
     Zero,
 )
@@ -51,7 +51,9 @@ def _axis_selection(key, n, like):
             raise TypeError("operator indexing needs a one-dimensional integer array") from None
         backend = backend_of(indices)
         if not backend.is_concrete(indices):
-            raise TypeError("operator indexing needs concrete indices. Use stx.select for tracers.")
+            raise TypeError(
+                "operator indexing needs concrete indices. Use stx.selection for tracers."
+            )
         dtype = canonical_dtype(indices.dtype)
         comparable = indices
         if is_torch_array(indices) and dtype.kind == "u" and dtype.itemsize > 1:
@@ -97,10 +99,10 @@ def _convert_operator(operator, device, dtype):
                 saved = isinstance(value, (Factored, BandedLU, ToeplitzLevinson))
                 if saved and value.dtype != target:
                     raise ValueError("Cast the original operator before computing a factorization")
-                if isinstance(value, (Identity, Zero, Fourier, Sine, Selection, Permutation)):
-                    if isinstance(value, Fourier) and target.kind != "c":
-                        raise ValueError("A Fourier operator needs a complex dtype")
-                    if isinstance(value, Sine) and target.kind not in "fc":
+                if isinstance(value, (Identity, Zero, DFT, DST, Selection, Permutation)):
+                    if isinstance(value, DFT) and target.kind != "c":
+                        raise ValueError("A DFT operator needs a complex dtype")
+                    if isinstance(value, DST) and target.kind not in "fc":
                         raise ValueError("A sine operator needs a floating or complex dtype")
                     if not isinstance(value.dtype, np.dtype) or value.dtype != target:
                         changes["scalar_type"] = target
@@ -115,6 +117,15 @@ def _convert_operator(operator, device, dtype):
                 if result is not child:
                     changes[item.name] = result
             return replace(value, **changes) if changes else value
+        if isinstance(value, Structured):
+            return replace(
+                value,
+                **{
+                    f.name: move(getattr(value, f.name), target, promised)
+                    for f in fields(value)
+                    if not f.metadata.get("static")
+                },
+            )
         if isinstance(value, (tuple, list)):
             return type(value)(move(item, target, promised) for item in value)
         if isinstance(value, dict):

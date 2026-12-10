@@ -7,10 +7,10 @@ import numpy as np
 
 from ... import kernels
 from ...checks import tolerance
-from ...ir import ask, check, guard, verify
-from ...kernels.semisep_mimo import semisep_matrix_exponential as matrix_exponential
+from ...ir import ask, guard, require, verify_promise
+from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
 from ...operators import (
-    Applied,
+    AppliedFunction,
     BlockDiagonal,
     Dense,
     Diagonal,
@@ -21,21 +21,20 @@ from ...operators import (
     block_diag,
     dense,
     diag,
-    exp,
     identity,
 )
+from ...planner.internal_queries import ResidualAction
 from ...properties import hermitian, invertible
 from ...queries import (
     Apply,
-    Diag,
+    DiagonalEntries,
     Entries,
     LogAbsDet,
-    Quad,
+    QuadraticForm,
     Query,
-    ResidualAction,
     Trace,
     apply,
-    matrix,
+    dense_entries,
     trace,
     working_precision,
 )
@@ -44,18 +43,19 @@ from ...rules.closure_det import logabsdet_exp
 from ...rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
 from ...rules.forwarding import as_original, forward_query
 from .derivatives import matrix_function_pullback, matrix_function_tangent
+from .scalar import expm
 from .schur_parlett import function_result
 
 _PREFIX = "Structax.ExpClosures."
-_QUERIES = (Apply, Diag, Trace, Quad, Entries)
+_QUERIES = (Apply, DiagonalEntries, Trace, QuadraticForm, Entries)
 
 
 def _exp(a):
-    return isinstance(a, Applied) and a.function.name == "exp"
+    return isinstance(a, AppliedFunction) and a.function.name == "expm"
 
 
 @fact(invertible, where=_exp, proof=_PREFIX + "exp_invertible")
-def exponential_invertible(a: Applied):
+def exponential_invertible(a: AppliedFunction):
     """A square exponential is a unit, with inverse exp(-A)."""
     return ()
 
@@ -120,9 +120,9 @@ def _form(a, sign, *, differentiate=False):
         if a.orientation in ("adjoint", "conjugate"):
             values = kernels.conj(values)
         result = kernels.exp(sign * kernels.astype(values, dtype=working_precision(a)))
-        return diag(guard(result, check(kernels.all(kernels.isfinite(result)))))
+        return diag(guard(result, require(kernels.all(kernels.isfinite(result)))))
     if isinstance(a, Dense) or differentiate:
-        entries = ask(matrix(a))
+        entries = ask(dense_entries(a))
         entries = kernels.astype(entries, dtype=working_precision(a))
         if isinstance(a, Dense) and hermitian in properties_of(a) and int(a.shape[0]):
             # Preserve the Hermitian promise check of the spectral action.
@@ -131,10 +131,10 @@ def _form(a, sign, *, differentiate=False):
                 kernels.abs(entries - entries.conj().T)
                 <= tolerance(a.shape[0], entries.dtype) * scale
             )
-            entries = guard(entries, verify(hermitian, a, kernels.all(matches)))
+            entries = guard(entries, verify_promise(hermitian, a, kernels.all(matches)))
         value = _dense_exponential(sign * entries)
-        return dense(guard(value, check(kernels.all(kernels.isfinite(value)))))
-    return exp(a if sign == 1 else -a)
+        return dense(guard(value, require(kernels.all(kernels.isfinite(value)))))
+    return expm(a if sign == 1 else -a)
 
 
 def _inverse(query):
@@ -188,7 +188,7 @@ def exponential_low_rank(query: Apply):
 
 
 @reduction(ResidualAction, where=_exp, batchable=True, proof=_PREFIX + "inv_exp")
-def exponential_residual(a: Applied, vector):
+def exponential_residual(a: AppliedFunction, vector):
     """Apply the original positive exponential for the solve's backward error."""
     return _evaluate(apply(a, vector), a, differentiate=True)
 
@@ -206,14 +206,14 @@ def _closure_pullback(query, value, cotangent, *, original):
         return kernels.real(kernels.sum(kernels.conj(cotangent) * result))
 
     arguments = {}
-    if isinstance(original, (Apply, Quad)):
+    if isinstance(original, (Apply, QuadraticForm)):
         form = _representation(original.operator)
-        if isinstance(original, Quad):
+        if isinstance(original, QuadraticForm):
             b = original.vector
-            response = kernels.conj(cotangent) * ask(apply(form, b), columns=True)
-            response += cotangent * ask(apply(form.H, b), columns=True)
+            response = kernels.conj(cotangent) * ask(apply(form, b), per_column=True)
+            response += cotangent * ask(apply(form.H, b), per_column=True)
         else:
-            response = ask(apply(form.H, cotangent), columns=True)
+            response = ask(apply(form.H, cotangent), per_column=True)
         arguments["vector"] = as_original(response, original.vector.dtype)
     return Pullback(arguments, scalar)
 
@@ -223,9 +223,9 @@ def closure_differentials(function_differentials):
     matrix_rules = {r.name: r for r in function_differentials}
     for kind, prefix in (
         (Apply, "apply"),
-        (Diag, "diagonal"),
+        (DiagonalEntries, "diagonal"),
         (Trace, "trace"),
-        (Quad, "quad"),
+        (QuadraticForm, "quadratic_form"),
         (Entries, "entries"),
     ):
         for decorator, suffix, base, body in (
@@ -250,7 +250,7 @@ def closure_differentials(function_differentials):
                     kind,
                     where=predicate,
                     specializes=general,
-                    proof=producer.proof,
+                    proof=producer.proof + "_differential",
                 )(body)
                 yield replace(rule, name=f"{producer.name}_{name}")
 
@@ -264,7 +264,7 @@ def _trace_child(q):
     producers=(logabsdet_exp,),
     specializes=tangents.logabsdet_tangent,
     via=_trace_child,
-    proof=_PREFIX + "logabsdet_exp",
+    proof=_PREFIX + "logabsdet_exp_differential",
 )
 def logabsdet_exp_tangent(query, value, d, *, delegate):
     """Differentiate Re tr(A) with the trace plan's retained operands."""
@@ -276,7 +276,7 @@ def logabsdet_exp_tangent(query, value, d, *, delegate):
     producers=(logabsdet_exp,),
     specializes=derivatives.logabsdet_pullback,
     via=_trace_child,
-    proof=_PREFIX + "logabsdet_exp",
+    proof=_PREFIX + "logabsdet_exp_differential",
 )
 def logabsdet_exp_pullback(query, value, cotangent, *, delegate):
     """Pair the trace differential with the real scalar cotangent."""

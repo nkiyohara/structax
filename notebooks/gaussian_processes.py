@@ -47,17 +47,22 @@
 # | Scattered points, any kernel | none; entries on demand | CG and Lanczos quadrature |
 # | Product grid, separable kernel | Kronecker plus low rank | Cholesky per axis, Woodbury |
 #
-# Each Structax computation below is wrapped in `jax.jit`, so its plan is chosen and
-# compiled once and later calls with new values reuse the compiled program.
+# Each computation below is a function decorated with `@stx.compute`: it writes the
+# model in the notation of the equations, $K^{-1} y$, $\log\det K$,
+# $\operatorname{diag}(K^{-1})$, and returns plain arrays. Wrapped in `jax.jit`, its
+# plan is chosen and compiled once, and later calls with new values reuse the compiled
+# program. For the same arguments, the function also answers `.explain`, `.cost` and
+# `.diagram` about its plan, and `.results` with each answer's status and diagnostics.
 #
 # **Hardware:** CPU. A GPU is optional, for larger problem sizes.
 #
-# **You'll use:** `stx.toeplitz`, `stx.hodlr`, `stx.tiled_kernel`, `stx.kron` and
-# `stx.low_rank` ([Operators](../reference/operators.md),
-# [Structures](../reference/structures.md)); the queries `stx.solve`, `stx.logdet` and
-# `stx.diagonal(stx.inv(...))` ([Queries](../reference/queries.md)); `stx.explain` and
-# `stx.cost` ([Planning and limits](../guide/planning-and-limits.md)); and `jax.grad`
-# through a plan ([Derivatives](../guide/derivatives.md)).
+# **You'll use:** `stx.toeplitz`, `stx.kron` and `stx.low_rank`
+# ([Operators](../reference/operators.md)); `stx.structures.hodlr` and
+# `stx.structures.tiled_kernel` ([Structures](../reference/structures.md)); `stx.inv`,
+# `stx.logdet` and `stx.diagonal` ([Queries](../reference/queries.md));
+# `@stx.compute`, its `.explain`, `.diagram` and `.results`, and `stx.cost`
+# ([Planning and limits](../guide/planning-and-limits.md)); and `jax.grad` through a
+# plan ([Derivatives](../guide/derivatives.md)).
 
 # %%
 import jax
@@ -69,7 +74,7 @@ import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
-limits = stx.Limits(form=0)  # never form a dense matrix: no silent O(n^3) fallback
+limits = stx.Limits(max_dense_entries=0)  # never form a dense matrix: no O(n³) fallback
 
 
 def signal(t):
@@ -106,37 +111,35 @@ column = np.exp(-0.5 * ((t_grid - t_grid[0]) / lengthscale) ** 2)
 column[0] += noise
 
 
-def toeplitz_queries(column, y):
+@stx.compute(limits=limits)
+def toeplitz_gp(column, y):
     K = stx.toeplitz(column, stx.positive_definite)
-    return K, (stx.solve(K, y), stx.logdet(K), stx.diagonal(stx.inv(K)))
+    K_inv = stx.inv(K)
+    return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
 
 
-toeplitz_gp = jax.jit(lambda column, y: stx.compute(toeplitz_queries(column, y)[1], limits=limits))
-alpha, logdet, inverse_diagonal = toeplitz_gp(column, y_grid)
-nll = (y_grid @ alpha.value + logdet.value + n * np.log(2 * np.pi)) / 2
-
-K, queries = toeplitz_queries(column, y_grid)
-print(stx.explain(queries, names={K: "K"}, limits=limits, brief=True))
-print("statuses:", alpha.status_name, logdet.status_name, inverse_diagonal.status_name)
+alpha, logdet, inverse_diagonal = jax.jit(toeplitz_gp)(column, y_grid)
+nll = (y_grid @ alpha + logdet + n * np.log(2 * np.pi)) / 2
 print(f"negative log marginal likelihood: {nll:.1f}")
+print(toeplitz_gp.plan(column, y_grid).explain(brief=True))
 
 # %% [markdown]
 # **What Structax did.** It factored $K$ once with the superfast Schur algorithm,
 # $O(n \log^2 n)$, and answered all three queries from that factor: the tree marks it
-# `[shared by …]` once and `[shared]` after. `Limits(form=0)` forbids forming any
-# matrix, so the plan cannot fall back to dense. The fit is read off the answers
-# directly.
+# `[shared by …]` once and `[shared]` after. `Limits(max_dense_entries=0)` forbids
+# forming any matrix, so the plan cannot fall back to dense. The fit is read off the
+# answers directly.
 
 
 # %%
 def posterior_at_inputs(y, alpha, inverse_diagonal):
     """The posterior mean and standard deviation of f at the inputs."""
-    return y - noise * alpha.value, np.sqrt(noise - noise**2 * inverse_diagonal.value)
+    return y - noise * alpha, np.sqrt(noise - noise**2 * inverse_diagonal)
 
 
 def report(t, mean, sd):
     error = mean - signal(t)
-    print("RMS error against the hidden curve < 0.1:", bool(np.sqrt(np.mean(error**2)) < 0.1))
+    print(f"RMS error against the hidden curve: {np.sqrt(np.mean(error**2)):.2f}")
     print("hidden curve within ± 2 sd at 90% of inputs:", bool(np.mean(abs(error) < 2 * sd) >= 0.9))
 
 
@@ -156,9 +159,9 @@ for k in range(1, n):
     expected_logdet += np.log(error)
 
 dense_inverse = np.linalg.inv(scipy.linalg.toeplitz(column))
-np.testing.assert_allclose(alpha.value, scipy.linalg.solve_toeplitz(column, y_grid), atol=1e-9)
-np.testing.assert_allclose(logdet.value, expected_logdet, rtol=1e-11)
-np.testing.assert_allclose(inverse_diagonal.value, np.diag(dense_inverse), rtol=1e-8)
+np.testing.assert_allclose(alpha, scipy.linalg.solve_toeplitz(column, y_grid), atol=1e-9)
+np.testing.assert_allclose(logdet, expected_logdet, rtol=1e-11)
+np.testing.assert_allclose(inverse_diagonal, np.diag(dense_inverse), rtol=1e-8)
 print("Toeplitz answers match Levinson–Durbin and the dense inverse: True")
 
 # %% [markdown]
@@ -200,23 +203,21 @@ def exponential_hodlr(t, lengthscale, noise, leaf=128):
                 for left, right in zip(nodes[::2], nodes[1::2])
             ]
         )
-    return stx.hodlr(blocks, off_diagonal, stx.positive_definite)
+    return stx.structures.hodlr(blocks, off_diagonal, stx.positive_definite)
 
 
-def hodlr_queries(t, y):
+@stx.compute(limits=limits)
+def hodlr_gp(t, y):
     K = exponential_hodlr(t, 1.0, noise)
-    return K, (stx.solve(K, y), stx.logdet(K), stx.diagonal(stx.inv(K)))
+    K_inv = stx.inv(K)
+    return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
 
 
 t_sorted = np.sort(rng.uniform(0.0, 10.0, 1024))
 y_sorted = signal(t_sorted) + np.sqrt(noise) * rng.normal(size=t_sorted.size)
 
-hodlr_gp = jax.jit(lambda t, y: stx.compute(hodlr_queries(t, y)[1], limits=limits))
-alpha_ou, logdet_ou, inverse_diagonal_ou = hodlr_gp(t_sorted, y_sorted)
-
-K, queries = hodlr_queries(t_sorted, y_sorted)
-print(stx.explain(queries, names={K: "K"}, limits=limits, brief=True))
-print("statuses:", alpha_ou.status_name, logdet_ou.status_name, inverse_diagonal_ou.status_name)
+alpha_ou, logdet_ou, inverse_diagonal_ou = jax.jit(hodlr_gp)(t_sorted, y_sorted)
+print(hodlr_gp.plan(t_sorted, y_sorted).explain(brief=True))
 sorted_mean, sorted_sd = posterior_at_inputs(y_sorted, alpha_ou, inverse_diagonal_ou)
 report(t_sorted, sorted_mean, sorted_sd)
 
@@ -239,9 +240,9 @@ root = scipy.linalg.cholesky_banded(banded)
 py = main * y_sorted + np.r_[off * y_sorted[1:], 0.0] + np.r_[0.0, off * y_sorted[:-1]]
 dense = np.exp(-np.abs(t_sorted[:, None] - t_sorted)) + noise * np.eye(t_sorted.size)
 
-np.testing.assert_allclose(alpha_ou.value, scipy.linalg.cho_solve_banded((root, False), py))
-np.testing.assert_allclose(logdet_ou.value, np.log(q).sum() + 2 * np.log(root[1]).sum())
-np.testing.assert_allclose(inverse_diagonal_ou.value, np.diag(np.linalg.inv(dense)), rtol=1e-9)
+np.testing.assert_allclose(alpha_ou, scipy.linalg.cho_solve_banded((root, False), py))
+np.testing.assert_allclose(logdet_ou, np.log(q).sum() + 2 * np.log(root[1]).sum())
+np.testing.assert_allclose(inverse_diagonal_ou, np.diag(np.linalg.inv(dense)), rtol=1e-9)
 print("HODLR answers match the banded Markov factor and the dense inverse: True")
 
 # %% [markdown]
@@ -292,9 +293,9 @@ show(figure)
 
 # %%
 def planned_work(K, y):
-    work = stx.cost((stx.solve(K, y), stx.logdet(K)), limits=limits)
+    work = stx.cost((stx.inv(K) @ y, stx.logdet(K)), limits=limits)
     stages = (work.factor, *work.queries.values())
-    return sum(float(w.flops) for w in stages), sum(float(w.memory) for w in stages)
+    return sum(float(w.flops) for w in stages), sum(float(w.stored_entries) for w in stages)
 
 
 sizes = 2 ** np.arange(8, 14)
@@ -338,8 +339,8 @@ show(figure)
 # ## Scattered points: the exact kernel, never stored
 #
 # Scattered inputs in two dimensions with a squared exponential kernel give $K$ no
-# structure to exploit. `stx.tiled_kernel` evaluates the kernel tile by tile inside
-# each product, so $K$ is used exactly but never stored. Conjugate gradients (CG)
+# structure to exploit. `stx.structures.tiled_kernel` evaluates the kernel tile by tile
+# inside each product, so $K$ is used exactly but never stored. Conjugate gradients (CG)
 # answers the solve, and stochastic Lanczos quadrature (SLQ) estimates the log
 # determinant from random probes, with a standard error.
 
@@ -355,20 +356,20 @@ x = jnp.asarray(rng.uniform(size=(1000, 2)))
 y = jnp.sin(4 * x[:, 0]) * jnp.cos(3 * x[:, 1]) + np.sqrt(noise) * rng.normal(size=1000)
 
 
-@jax.jit
+@stx.compute(limits=limits)
 def scattered_gp(x, y, key):
-    kernel = stx.tiled_kernel(
+    kernel = stx.structures.tiled_kernel(
         rbf, x, None, stx.positive_semidefinite, parameters=(lengthscale_2d,), tile_size=256
     )
     K = stx.diag(jnp.full(x.shape[0], noise), stx.positive_definite) + kernel
     cg = stx.CG(rtol=1e-10, preconditioner=None)
-    slq = stx.SLQ(32, steps=30, solve=cg, derivative="logdet")
-    return stx.compute(
-        (stx.solve(K, y, method=cg), stx.logdet(K, method=slq, key=key)), limits=limits
-    )
+    slq = stx.SLQ(num_probes=32, num_steps=30, inner_method=cg, derivative="logdet")
+    return stx.solve(K, y, method=cg), stx.logdet(K, method=slq, key=key)
 
 
-alpha_2d, logdet_2d = scattered_gp(x, y, jax.random.key(0))
+# The values alone would be `scattered_gp(x, y, key)`. Here the iteration count and the
+# standard error matter, so ask for the checked results, which carry the diagnostics.
+alpha_2d, logdet_2d = jax.jit(scattered_gp.results)(x, y, jax.random.key(0))
 print("statuses:", alpha_2d.status_name, logdet_2d.status_name)
 print("CG converged in under 200 iterations:", bool(alpha_2d.diagnostics.iterations < 200))
 print(f"log det K ≈ {logdet_2d.value:.0f} ± {logdet_2d.diagnostics.standard_error:.0f}")
@@ -410,19 +411,23 @@ Kt = np.exp(-np.abs(t[:, None] - t) / 0.3) + 0.1 * np.eye(q)
 field = np.linalg.cholesky(Ks) @ rng.normal(size=(p, q)) @ np.linalg.cholesky(Kt).T
 y = jnp.asarray(field.ravel() + 1.0)
 ones = jnp.ones((p * q, 1))
-grid = stx.kron(stx.dense(Ks, stx.positive_definite), stx.dense(Kt, stx.positive_definite))
+
+
+@stx.compute
+def separable_gp(Ks, Kt, u, y):
+    K = stx.kron(stx.dense(Ks, stx.positive_definite), stx.dense(Kt, stx.positive_definite))
+    K = K + stx.low_rank(u)  # + u uᵀ
+    return stx.inv(K) @ y, stx.logdet(K)
 
 
 def nll(log_c):
-    K = grid + stx.low_rank(jnp.exp(log_c / 2) * ones)
-    alpha, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
-    return (y @ alpha.value + logdet.value + y.size * jnp.log(2 * jnp.pi)) / 2
+    alpha, logdet = separable_gp(Ks, Kt, jnp.exp(log_c / 2) * ones, y)
+    return (y @ alpha + logdet + y.size * jnp.log(2 * jnp.pi)) / 2
 
 
 value, gradient = jax.jit(jax.value_and_grad(nll))(0.0)
 print(f"L = {value:.2f}, dL/dlog c = {gradient:.3f}")
-K = grid + stx.low_rank(ones)
-print(stx.cost((stx.solve(K, y), stx.logdet(K))))
+print(separable_gp.cost(Ks, Kt, ones, y))
 
 # %% [markdown]
 # **What Structax did.** $K$ has $n = 12{,}000$ rows, but the plan factors only the
@@ -431,6 +436,27 @@ print(stx.cost((stx.solve(K, y), stx.logdet(K))))
 # Cholesky factors for both. The gradient reuses them; nothing is backpropagated
 # through a factorization. A dense Cholesky factor of $K$ would take
 # $n^3/3 \approx 5.8 \times 10^{11}$ flops and $1.4 \times 10^8$ stored entries.
+#
+# `.diagram` draws the compiled program as a Mermaid flowchart, one node per array
+# operation, with its flop count in symbolic sizes and the checks it carries. The full
+# chart has about seventy nodes; paste `str(diagram)` into any Mermaid viewer, or call
+# `diagram.save("plan.mmd")`. Printing only the inputs and the factorizations is enough
+# to see the structure at work. The diagram names sizes by its own symbols: $K_s$ is
+# $n \times n$, $K_t$ is $m \times m$, and $u$ has $p = nm$ rows and $q = 1$ column.
+# Each Cholesky factor costs $n^3/3$, $m^3/3$ or $q^3/3$; none has the size $nm$ of $K$.
+# The reverse-mode program, `derivative="reverse"`, reuses the two Kronecker factors
+# and adds one further factorization, of the $q \times q$ core.
+
+# %%
+plan = separable_gp.plan(Ks, Kt, ones, y)
+for label, diagram in (
+    ("values", separable_gp.diagram(Ks, Kt, ones, y)),
+    ("reverse derivative", plan.diagram(derivative="reverse")),
+):
+    print(f"{label}: {diagram!r}")
+    for line in diagram.source.splitlines():
+        if "cholesky" in line or ": f64[" in line and "seed" not in line:
+            print("   ", line.strip())
 
 # %% check="The same by hand, in the Kronecker eigenbasis"
 # With Ks = Qs Λs Qsᵀ and Kt = Qt Λt Qtᵀ, the Kronecker product is diagonal in the
@@ -485,4 +511,4 @@ print("value and gradient match the eigenbasis formulas: True")
 # - [Gaussian models](gaussian-models.md): solves, variances and draws from one precision
 #   factor.
 # - [Planning and limits](../guide/planning-and-limits.md): reading `explain` and `cost`,
-#   and what `Limits(form=0)` forbids.
+#   and what `Limits(max_dense_entries=0)` forbids.

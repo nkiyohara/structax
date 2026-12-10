@@ -47,6 +47,11 @@ class _DerivativeAction:
             key = (id(function.__self__), id(function.__func__))
         object.__setattr__(self, "function_key", key)
 
+    @property
+    def _display_name(self):
+        builder = "hessian" if self.kind == "hessian" else "jacobian"
+        return f"{builder}({getattr(self.function, '__name__', type(self.function).__name__)})"
+
     def __call__(self, vector, x, *params):
         backend = backend_of(x)
         x_dtype = canonical_dtype(x)
@@ -101,7 +106,7 @@ def jacobian(f: Callable[..., Array], x: Array, *params: Array) -> Operator:
     the backend's forward mode, and its adjoint by reverse mode. `x` and every output of
     `f` are vectors; `params` are further arrays `f(x, *params)` depends on, so that a
     gradient reaches them. Building it and applying it form nothing of size m × n; an
-    exact query forms it only within `Limits.form`, as for any map known by its action.
+    exact query forms it only within `Limits.max_dense_entries`, as for any map known by its action.
     The same `f` gives the same plan for new values of `x` and `params`. A real model
     applied to a wider or complex vector works in the model's precision."""
     return _differential(f, x, params, scalar=False)

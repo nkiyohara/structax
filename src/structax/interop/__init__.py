@@ -27,3 +27,6 @@ def __getattr__(name: str):
 
 def __dir__():
     return sorted(set(globals()) | _MODULES)
+
+
+__all__ = ["equinox", "flax", "jax", "lean", "lineax", "scipy", "torch"]

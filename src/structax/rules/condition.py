@@ -9,7 +9,16 @@ from ..ir import ask, measure
 from ..methods import HagerHigham
 from ..operators import Diagonal, Identity, Kronecker, Operator
 from ..properties import hermitian, unitary
-from ..queries import Cond, apply, cond, rcond, real_dtype, solve, svdvals, working_precision
+from ..queries import (
+    ConditionNumber,
+    apply,
+    cond,
+    rcond,
+    real_dtype,
+    solve,
+    svdvals,
+    working_precision,
+)
 from .core import reduction
 
 PROOF = "Structax.ConditionNumber."
@@ -25,7 +34,7 @@ def _answer(value, reciprocal):
     return k.where(k.eq(value, float("inf")), 0, 1 / value) if reciprocal else value
 
 
-@reduction(Cond, proof=PROOF + "cond_diagonal")
+@reduction(ConditionNumber, proof=PROOF + "cond_diagonal_norms")
 def cond_diagonal(a: Diagonal, ord: int, reciprocal: bool) -> Any:
     """A diagonal's condition number is its largest magnitude divided by its smallest."""
     values = k.abs(k.astype(a.checked_values(), dtype=working_precision(a)))
@@ -36,13 +45,13 @@ def cond_diagonal(a: Diagonal, ord: int, reciprocal: bool) -> Any:
     return _answer(ratio, reciprocal)
 
 
-@reduction(Cond, proof=PROOF + "cond_identity_eq_one")
+@reduction(ConditionNumber, proof=PROOF + "cond_identity_eq_one")
 def cond_identity(a: Identity, ord: int, reciprocal: bool) -> Any:
     """The identity has condition number one in every induced norm."""
     return _answer(k.ones((), dtype=real_dtype(a)), reciprocal)
 
 
-@reduction(Cond, when=unitary, proof=PROOF + "cond_unitary_eq_one")
+@reduction(ConditionNumber, when=unitary, proof=PROOF + "cond_unitary_eq_one")
 def cond_unitary(a: Operator, ord: int, reciprocal: bool) -> Any:
     """A unitary operator has spectral condition number one."""
     if ord != 2:
@@ -50,7 +59,7 @@ def cond_unitary(a: Operator, ord: int, reciprocal: bool) -> Any:
     return _answer(k.ones((), dtype=real_dtype(a)), reciprocal)
 
 
-@reduction(Cond, proof=PROOF + "cond_kronecker_mul")
+@reduction(ConditionNumber, proof=PROOF + "cond_kronecker_mul")
 def cond_kronecker(a: Kronecker, ord: int, reciprocal: bool) -> Any:
     """Induced 1- and 2-norm condition numbers multiply across Kronecker factors."""
     query = rcond if reciprocal else cond
@@ -94,14 +103,16 @@ def _hager(a, adjoint, ord, reciprocal):
     return _answer(k.maximum(norm * inverse, 1), reciprocal)
 
 
-@reduction(Cond, method=HagerHigham, proof=PROOF + "cond_lower_bound_one", reference=REFERENCE)
+@reduction(
+    ConditionNumber, method=HagerHigham, proof=PROOF + "cond_lower_bound_one", reference=REFERENCE
+)
 def cond_hager_higham(a: Operator, ord: int, reciprocal: bool) -> Any:
     """Estimate κ₁ from actions and adjoint solves, sharing the planner's saved factors."""
     return _hager(a, a.H, ord, reciprocal)
 
 
 @reduction(
-    Cond,
+    ConditionNumber,
     when=hermitian,
     method=HagerHigham,
     proof=PROOF + "cond_lower_bound_one",
@@ -112,7 +123,7 @@ def cond_hager_higham_hermitian(a: Operator, ord: int, reciprocal: bool) -> Any:
     return _hager(a, a, ord, reciprocal)
 
 
-@reduction(Cond, proof=PROOF + "cond_diagonal")
+@reduction(ConditionNumber, proof=PROOF + "cond_spectral")
 def cond_spectral(a: Operator, ord: int, reciprocal: bool) -> Any:
     """The spectral condition number is the ratio of extreme singular values."""
     if ord != 2:

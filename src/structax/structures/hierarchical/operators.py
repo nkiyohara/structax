@@ -8,6 +8,7 @@ from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...fields import Structured, static
 from ...operators import Array, Leaf
+from ...operators.capabilities import is_directly_solvable
 from ...operators.helpers import array_input, promote_dtypes, static_size
 from ...properties import Property, assume, hermitian, implied
 
@@ -89,7 +90,7 @@ def _matrix_input(value):
 class HODLR(Leaf):
     """Diagonal leaves and low-rank sibling interactions."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     diagonal_blocks: tuple[Array, ...]
     off_diagonal: tuple[tuple[tuple, ...], ...]
@@ -139,13 +140,18 @@ class HODLR(Leaf):
 
 
 def hodlr(diagonal_blocks, off_diagonal, *properties: Property) -> HODLR:
-    """Build a HODLR matrix from diagonal leaves and levels in leaf-to-root order.
+    """A hierarchically off-diagonal low-rank (HODLR) matrix.
 
-    Each sibling entry is a pair U_left, V_right for the upper block U_left V_rightᴴ.
+    For leaves of bounded size and off-diagonal rank r, a positive definite HODLR
+    matrix is solved and its log determinant found by a hierarchical Cholesky
+    factorization in O(n r² log² n), never the n³ of a dense one.
+
+    The diagonal leaves come first, then the levels in leaf-to-root order. Each
+    sibling entry is a pair U_left, V_right for the upper block U_left V_rightᴴ.
     Supply a pair of pairs to store both blocks. An omitted lower block is the
-    adjoint of the upper block. At each level adjacent nodes merge; an
-    unmatched final node carries unchanged to the next level. Leaf counts
-    and leaf sizes need not be powers of two.
+    adjoint of the upper block. At each level adjacent nodes merge; an unmatched
+    final node carries unchanged to the next level. Leaf counts and leaf sizes need
+    not be powers of two.
     """
 
     def entry(node):
@@ -163,7 +169,7 @@ def hodlr(diagonal_blocks, off_diagonal, *properties: Property) -> HODLR:
 class HSS(Leaf):
     """Diagonal leaves, nested column and row bases, and sibling generators."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     diagonals: tuple[Array, ...]
     u_bases: tuple[Array, ...]
@@ -426,11 +432,9 @@ def _hss_apply(a, rhs, adjoint, dtype, absolute=False):
 class HODLRFactor(Leaf):
     """A block-diagonal leaf Cholesky factor followed by low-rank updates."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     tree: tuple
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -527,7 +531,7 @@ class _ULVNode(Structured):
 class HSSULV(Leaf):
     """An HSS elimination factor, including optional nested inverse interfaces."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     original: HSS
     nodes: tuple
@@ -537,8 +541,6 @@ class HSSULV(Leaf):
     phase: Array
     magnitude: Array
     inverse_tree: tuple = ()
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -649,8 +651,7 @@ def _symmetric_root_action(a, rhs, adjoint, dtype, inverse=False):
 class HSSRoot(Leaf):
     """A symmetric HSS elimination root in postorder noise coordinates."""
 
-    serializable: ClassVar[bool] = True
-    directly_solvable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
     node: _SymmetricNode
     root: Array
     phase: Array
@@ -674,6 +675,11 @@ class HSSRoot(Leaf):
             return local
 
         return bound(self.node) * k.maximum(1, _matrix_bound(self.root))
+
+
+@is_directly_solvable.register
+def _hierarchical_factor_solve(op: HODLRFactor | HSSULV | HSSRoot) -> bool:
+    return True
 
 
 register_kinds(_SymmetricNode)

@@ -5,7 +5,7 @@ from operator import index as integer_index
 
 import numpy as np
 from array_api_compat import numpy as xp
-from scipy import fft, linalg
+from scipy import fft, linalg, special
 
 from ..errors import Unsupported
 from . import numpy_banded
@@ -115,6 +115,30 @@ def _eigh(a):
         a,
         finite=all(np.isfinite(row[: i + 1]).all() for i, row in enumerate(a)),
     )
+
+
+def _hermitian_banded_eigh(ab, *, vectors=False):
+    """LAPACK band reduction; a tridiagonal band keeps its Sturm solver."""
+    n = ab.shape[1]
+    if not np.isfinite(ab).all():
+        values = np.full(n, np.nan, dtype=ab.real.dtype)
+        return (values, np.full((n, n), np.nan, dtype=ab.dtype)) if vectors else values
+    if ab.shape[0] > 2:
+        return linalg.eig_banded(ab, lower=True, eigvals_only=not vectors, check_finite=False)
+    off = ab[1, :-1] if ab.shape[0] == 2 else np.zeros(max(n - 1, 0), dtype=ab.real.dtype)
+    size = np.abs(off)
+    result = linalg.eigh_tridiagonal(ab[0].real, size, eigvals_only=not vectors, check_finite=False)
+    if not vectors:
+        return result
+    # A diagonal unitary similarity makes the off-diagonal real and nonnegative.
+    values, basis = result
+    phases = np.concatenate(
+        (
+            np.ones(min(n, 1), dtype=ab.dtype),
+            np.cumprod(np.where(size > 0, off / np.where(size > 0, size, 1), 1)),
+        )
+    )
+    return values, (phases[:, None] * basis).astype(ab.dtype, copy=False)
 
 
 def _qr(a):
@@ -403,6 +427,21 @@ class NumPy(Backend):
 
     name = "numpy"
     default_dtype = _REAL
+    gammaln = staticmethod(special.gammaln)
+    while_loop = staticmethod(_while_loop)
+
+    @staticmethod
+    def asarray(x, *, like=None, dtype=None):
+        return np.asarray(x, dtype=dtype)
+
+    def sample_key(self, key, *, like):
+        if isinstance(key, np.random.Generator):
+            key = key.integers(0, 2**63 - 1)
+        return self.asarray(key, like=like)
+
+    @staticmethod
+    def random_gamma(key, concentration, shape, dtype):
+        return np.asarray(np.random.default_rng(_seed(key)).gamma(concentration, size=shape), dtype)
 
     def batch_kernel(self, name, arrays, shapes, options, count):
         return batch_kernel(self.kernels, name, arrays, shapes, options, count)
@@ -438,6 +477,7 @@ class NumPy(Backend):
         "pivots_to_permutation": _pivots_to_permutation,
         "solve_triangular": _lapack(_triangular),
         "eigh": _lapack(_eigh),
+        "hermitian_banded_eigh": _lapack(_hermitian_banded_eigh),
         "qr": _lapack(_qr),
         "svd": _lapack(_svd),
         "schur": _lapack(partial(_similarity, partial(linalg.schur, check_finite=False))),
@@ -454,7 +494,7 @@ class NumPy(Backend):
         "mul": partial(_common, np.multiply),
         "div": _floating(np.true_divide),
         "neg": np.negative,
-        "conj": np.conj,
+        "conj": lambda x: np.conj(x) if np.iscomplexobj(x) else np.real(x),
         "frexp": _floating(np.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
         "component_abs": _floating(partial(component_abs, np)),
@@ -495,6 +535,15 @@ class NumPy(Backend):
         "pad": lambda x, *, before=0, after=0: np.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)
         ),
+        "logical_or": np.logical_or,
+        "logical_not": np.logical_not,
+        "einsum": lambda *xs, subscripts: np.einsum(subscripts, *xs),
+        "matrix_power": lambda x, *, exponent: np.linalg.matrix_power(x, exponent),
+        "slogdet": np.linalg.slogdet,
+        "pow": np.power,
+        "expand_dims": np.expand_dims,
+        "stack": lambda *xs, axis=0: np.stack(xs, axis=axis),
+        "diag": np.diag,
         "diagonal": np.diagonal,
         "tril": np.tril,
         "triu": np.triu,
@@ -503,13 +552,14 @@ class NumPy(Backend):
         "inverse_permutation": _inverse_permutation,
         "permutation_sign": _permutation_sign,
         "getitem": _getitem,
-        "constant": lambda *, value, dtype: np.asarray(value, dtype=dtype),
+        "constant": lambda like=None, *, value, dtype: np.asarray(value, dtype=dtype),
         "zeros": partial(_full, 0),
         "ones": partial(_full, 1),
+        "random_key": lambda seed: seed,
         "normal": _normal,
         "rademacher": _rademacher,
         "split_key": _split_key,
-        "eye": lambda *, n, dtype, like=None: np.eye(int(n), dtype=dtype),
+        "eye": lambda like=None, *, n, dtype: np.eye(int(n), dtype=dtype),
         "guard": lambda x, *statuses: x,
         "check": _check,
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
@@ -527,13 +577,16 @@ class NumPy(Backend):
     vjp = staticmethod(_no_ad)
     grad = staticmethod(_no_ad)
 
-    def output_spec(self, function, *arrays):
+    def output_spec(self, function, *arrays, abstract_only=False):
+        if abstract_only:
+            return None
         result = function(*arrays)
         if not isinstance(result, (np.ndarray, np.generic)):
             raise TypeError("Expected the function to return one NumPy array")
         return result.shape, result.dtype
 
-    def is_concrete(self, value):
+    @staticmethod
+    def is_concrete(value):
         return isinstance(value, (np.ndarray, np.generic, int, float, complex))
 
     def register(self, kind, data, static):

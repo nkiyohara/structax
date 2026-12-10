@@ -71,11 +71,6 @@ theorem Structax.SoundnessExtra.skew_sum {ι : Type*} (s : Finset ι) (w : ι �
     ← Finset.sum_neg_distrib]
   exact Finset.sum_congr rfl fun i hi ↦ by rw [h i hi, smul_neg]
 
-omit [DecidableEq n] in
-/-- Skew-Hermitian maps are normal. -/
-lemma Structax.SoundnessExtra.skew_normal (S : Matrix n n ℂ) (h : Sᴴ = -S) : Sᴴ * S = S * Sᴴ := by
-  rw [h, neg_mul, mul_neg]
-
 omit [DecidableEq n] [Fintype m] [DecidableEq m] in
 /-- Congruence preserves skew-Hermitian structure. -/
 theorem Structax.SoundnessExtra.skew_congruence (S : Matrix n n ℂ) (X : Matrix m n ℂ) (h : Sᴴ = -S) :
@@ -132,12 +127,6 @@ theorem Structax.SoundnessExtra.cayley_unitary (S : Matrix n n ℂ) (h : Sᴴ = 
     ← Matrix.mul_assoc, ← Matrix.mul_assoc X⁻¹ᴴ Xᴴ X,
     ← Matrix.conjTranspose_mul, Matrix.mul_nonsing_inv _ hd,
     Matrix.conjTranspose_one, Matrix.one_mul, Matrix.mul_nonsing_inv _ hd]
-
-/-- Strict row diagonal dominance excludes zero from every Gershgorin disk. -/
-lemma Structax.SoundnessExtra.dominant_invertible (A : Matrix n n ℂ)
-    (h : ∀ i, ∑ j ∈ Finset.univ.erase i, ‖A i j‖ < ‖A i i‖) : IsUnit A := by
-  rw [Matrix.isUnit_iff_isUnit_det, isUnit_iff_ne_zero]
-  exact det_ne_zero_of_sum_row_lt_diag h
 
 /-- Gershgorin localization, in the same row convention as the runtime check. -/
 lemma Structax.SoundnessExtra.gershgorin (A : Matrix n n ℂ) (z : ℂ)

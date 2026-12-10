@@ -5,32 +5,32 @@ from math import pi
 from operator import matmul
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..ir import ask, guard
 from ..operators import (
-    AxisPermutation,
+    DCT,
+    DFT,
+    DST,
     Circulant,
-    Cosine,
     Factored,
-    Fourier,
     Identity,
     Inverse,
     Kronecker,
     Product,
     ReflectiveTridiagonal,
-    Sine,
     Sum,
     Toeplitz,
-    cosine,
+    dct,
+    dft,
     diag,
-    fourier,
+    dst,
     identity,
     kron,
     same,
-    sine,
 )
 from ..properties import Property, unitary
-from ..queries import Apply, Diag, SLogDet, apply, slogdet
-from . import shapes
+from ..queries import Apply, DiagonalEntries, apply
+from . import forms as factored_forms
 from .core import (
     fact,
     factorization,
@@ -47,24 +47,20 @@ _unitary_pair = Property("product of a unitary and its adjoint")
 _unitary_basis = Property("diagonal in a unitary basis")
 
 
-@fact(unitary, proof="Structax.AxisPerm.orthogonal")
-def axis_permutation_unitary(a: AxisPermutation):
-    """Reindexing tensor coordinates is an orthogonal bijection."""
+@fact(
+    unitary,
+    where=lambda a: a.as_axis_permutation() is not None,
+    proof="Structax.AxisPerm.orthogonal",
+)
+def boundary_permutation_unitary(a: TensorNetwork):
+    """A bijection of the boundary axes preserves the inner product."""
     return ()
 
 
-@reduction(SLogDet, proof="Structax.AxisPerm.determinant")
-def axis_permutation_slogdet(a: AxisPermutation):
-    """The determinant is the exact permutation sign, with zero log magnitude."""
-    phase, magnitude = slogdet(a).result(frozenset())
-    return (
-        kernels.constant(value=a.determinant_sign(), dtype=phase[1]),
-        kernels.constant(value=0, dtype=magnitude[1]),
-    )
-
-
 def _adjoints(left, right):
-    return shapes.adjoint_update_bases(_without_properties(left), _without_properties(right))
+    return factored_forms.adjoint_update_bases(
+        _without_properties(left), _without_properties(right)
+    )
 
 
 def _pair(a):
@@ -87,7 +83,7 @@ def apply_unitary_cancellation(a: Product, vector):
     return identity(a.shape[0], dtype=a.dtype).matvec(vector)
 
 
-@factorization(shapes.diagonal, when=_unitary_pair, where=_pair, proof=_CANCEL)
+@factorization(factored_forms.diagonal, when=_unitary_pair, where=_pair, proof=_CANCEL)
 def cancel_unitary(a: Product):
     """A unitary times its adjoint is the identity."""
     return identity(a.shape[0], dtype=a.dtype)
@@ -113,9 +109,9 @@ def apply_product_with_unitary_pair(a: Product, vector, *, choice):
         a.factors[choice + 2 :],
     )
     if after:
-        vector = ask(apply(reduce(matmul, after), vector), columns=True)
-    vector = ask(apply(Product(pair), vector), columns=True)
-    return ask(apply(reduce(matmul, before), vector), columns=True) if before else vector
+        vector = ask(apply(reduce(matmul, after), vector), per_column=True)
+    vector = ask(apply(Product(pair), vector), per_column=True)
+    return ask(apply(reduce(matmul, before), vector), per_column=True) if before else vector
 
 
 def _sandwich(a):
@@ -128,7 +124,7 @@ def _sandwich(a):
     i = 0
     while i < len(middle):
         part = middle[i]
-        if shapes.diagonal_expression(part):
+        if factored_forms.diagonal_expression(part):
             diagonal.append(part)
             i += 1
         elif i + 1 < len(middle) and _adjoints(basis, part) and same(basis, middle[i + 1]):
@@ -172,11 +168,11 @@ def shared_unitary_basis(a: Sum | Product):
 
 def _unitary_core(a):
     _, middle = _basis_parts(a)
-    return (shapes.Request(middle, shapes.diagonal),)
+    return (factored_forms.FormRequest(middle, factored_forms.diagonal),)
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     when=_unitary_basis,
     where=_has_shared_basis,
     forms=_unitary_core,
@@ -214,18 +210,18 @@ def transform_basis(a):
     fixed basis in both methods. No array arithmetic runs during recognition.
     """
     if isinstance(a, Factored):
-        return transform_basis(a.original)
+        return transform_basis(a.operator)
     if isinstance(a, Inverse):
         return transform_basis(a.operand)
     if isinstance(a, Identity):
         return identity(a.n)
     if isinstance(a, Circulant):
-        return fourier(a.shape[0]).H
+        return dft(a.shape[0]).H
     if isinstance(a, ReflectiveTridiagonal):
-        return cosine(a.n).H
+        return dct(a.n).H
     if isinstance(a, Toeplitz):
         if a.row is None and a.dtype.kind != "c" and a.column.shape[0] <= 2:
-            return sine(a.n)
+            return dst(a.n)
         return None
     if callable(getattr(a, "unitary_basis", None)):
         return a.unitary_basis()
@@ -235,19 +231,19 @@ def transform_basis(a):
     if isinstance(a, Product) and (parts := _sandwich(a)) is not None:
         basis = parts[0]
         axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
-        if not all(isinstance(p, (Fourier, Cosine, Sine, Identity)) for p in axes):
+        if not all(isinstance(p, (DFT, DCT, DST, Identity)) for p in axes):
             return None
         # Working dtypes do not change a transform's basis or mode ordering.
         canonical = []
         for p in axes:
-            if isinstance(p, Fourier):
-                q = fourier(p.n)
+            if isinstance(p, DFT):
+                q = dft(p.n)
                 canonical.append(q.H if p.orientation in ("conjugate", "adjoint") else q)
-            elif isinstance(p, Cosine):
-                q = cosine(p.n)
+            elif isinstance(p, DCT):
+                q = dct(p.n)
                 canonical.append(q.H if p.orientation in ("transpose", "adjoint") else q)
             else:
-                canonical.append(sine(p.n) if isinstance(p, Sine) else identity(p.n))
+                canonical.append(dst(p.n) if isinstance(p, DST) else identity(p.n))
         return kron(*canonical)
     if isinstance(a, (Sum, Product)):
         parts = a.terms if isinstance(a, Sum) else a.factors
@@ -258,15 +254,15 @@ def transform_basis(a):
 def transform_diagonal(a):
     """The spectral diagonal in ``transform_basis(a)``, without a column sweep."""
     if isinstance(a, Factored):
-        original, held = transform_basis(a.original), transform_basis(a.form)
+        original, held = transform_basis(a.operator), transform_basis(a.factorization)
         source = (
-            a.form
+            a.factorization
             if original is not None and held is not None and same(original, held)
-            else a.original
+            else a.operator
         )
         return guard(transform_diagonal(source), a.status)
     if isinstance(a, Inverse):
-        return ask(Diag(operator=Inverse(diag(transform_diagonal(a.operand)))))
+        return ask(DiagonalEntries(operator=Inverse(diag(transform_diagonal(a.operand)))))
     if isinstance(a, Identity):
         return kernels.ones((a.n,), dtype=a.dtype or "real")
     if isinstance(a, Circulant):
@@ -284,15 +280,15 @@ def transform_diagonal(a):
         return reduce(kernels.kron, (transform_diagonal(p) for p in a.factors))
     if isinstance(a, Product):
         if (parts := _sandwich(a)) is not None:
-            return ask(Diag(operator=parts[1]))
+            return ask(DiagonalEntries(operator=parts[1]))
         return reduce(lambda x, y: x * y, (transform_diagonal(p) for p in a.factors))
     if isinstance(a, Sum):
         return sum(w * transform_diagonal(p) for w, p in zip(a.weights, a.terms, strict=True))
-    return ask(Diag(operator=a))
+    return ask(DiagonalEntries(operator=a))
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     where=lambda a: transform_basis(a) is not None,
     proof="Structax.AlgebraExtra.unitary_shift",
 )
@@ -303,8 +299,7 @@ def factor_transform_algebra(a: Sum | Product | Kronecker):
 
 
 rules = (
-    axis_permutation_unitary,
-    axis_permutation_slogdet,
+    boundary_permutation_unitary,
     unitary_adjoint_pair,
     apply_unitary_cancellation,
     cancel_unitary,

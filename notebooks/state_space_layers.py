@@ -23,8 +23,8 @@
 # $$
 #
 # The state is updated first and then read. Every causal builder in Structax uses this
-# post-update convention: `stx.lti_ssm` here, `stx.causal_ssm` and
-# `stx.block_causal_ssm` for time-varying layers, and the `stx.state_response` query
+# post-update convention: `lti_state_space` here, `causal_state_space` and
+# `block_causal_state_space` for time-varying layers, and the `state_response` query
 # that returns the final state as well as the outputs. $\bar A$ and $\bar B$ come from a
 # continuous system $\dot s = A s + B u$, discretized with time step $\Delta t$.
 #
@@ -34,9 +34,9 @@
 # one operator and never forms its $L^2$ entries:
 #
 # - `K @ u` computes the impulse response and convolves with FFTs, in $O(L \log L)$;
-# - `stx.solve(K, y)` runs the inverse recurrence, a scan in $O(L N)$, and returns the
+# - `stx.inv(K) @ y` runs the inverse recurrence, a scan in $O(L N)$, and returns the
 #   input that produced $y$;
-# - `stx.state_response(K, u)` returns the outputs and the final state, so a long
+# - `state_response(K, u)` returns the outputs and the final state, so a long
 #   sequence can be processed in pieces.
 #
 # This notebook trains a layer with a diagonal continuous transition, discretized by
@@ -46,10 +46,10 @@
 #
 # **Hardware:** CPU. A GPU is optional, for longer sequences or larger meshes.
 #
-# **You will use:** [`stx.lti_ssm`](../reference/structures.md#time-invariant-state-space),
-# `stx.bilinear_step`, an operator applied to a matrix of sequences, `stx.solve` for the
-# inverse layer, `stx.state_response` for streaming, and `stx.causal_ssm` for
-# time-varying transitions.
+# **You will use:** `lti_state_space`, `bilinear_step`, `state_response` and
+# `causal_state_space` from [`stx.state_space`](../reference/state_space.md), an
+# operator applied to a matrix of sequences, `stx.inv` for the inverse layer, and the
+# `@stx.compute` decorator on a module's forward method.
 
 # %% [markdown]
 # ## The task: learn a filter
@@ -68,9 +68,16 @@ import numpy as np
 from scipy.signal import fftconvolve
 
 import structax as stx
+from structax.state_space import (
+    bilinear_step,
+    causal_state_space,
+    lti_state_space,
+    state_response,
+)
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
+MATRIX_FREE = stx.Limits(max_dense_entries=0)
 N, L, dt = 16, 4096, 0.01  # state size, sequence length, time step
 u = rng.standard_normal((L, 4))  # four sequences, as columns
 t = dt * np.arange(L)
@@ -97,12 +104,14 @@ print(f"{u.shape[1]} sequences of {L:,} steps, target RMS {np.sqrt(np.mean(targe
 #
 # The layer's parameters are the continuous rates, through their logarithms so that
 # every rate stays negative and the layer stays stable, and $B$, $C$ and $D$.
-# `stx.bilinear_step` turns the continuous diagonal transition into $\bar A$ and
-# $\bar B$, and `stx.lti_ssm` builds $K$. The derivative of the loss reaches the
+# `bilinear_step` turns the continuous diagonal transition into $\bar A$ and
+# $\bar B$, and `lti_state_space` builds $K$. The derivative of the loss reaches the
 # parameters through the bilinear step and the impulse response, so a training step is
 # one FFT convolution forward and one backward. Each tab is the same experiment in one
-# framework: pick the one you use. Every tab ends by applying the trained $K$ and then
-# solving with it, which must give back the input.
+# framework: pick the one you use. A forward method decorated with `@stx.compute`
+# returns the array its query asks for, so the layer is an ordinary module of its
+# framework, under `nnx.jit`, `eqx.filter_jit` or `torch.autograd`. Every tab ends by
+# applying the trained $K$ and then its inverse, which must give back the input.
 
 # %% tab="JAX"
 import optax
@@ -110,12 +119,17 @@ import optax
 
 def ssm(params):
     rates = -jnp.exp(params["log_rate"])
-    A, b = stx.bilinear_step(stx.diag(rates), params["b"], dt)
-    return stx.lti_ssm(A, b, params["c"], length=L, d=params["d"])
+    A, b = bilinear_step(stx.diag(rates), params["b"], dt)
+    return lti_state_space(A, b, params["c"], length=L, d=params["d"])
+
+
+@stx.compute
+def apply_layer(params, u):
+    return ssm(params) @ u
 
 
 def loss(params):
-    return jnp.mean((stx.compute(ssm(params) @ u).value - target) ** 2)
+    return jnp.mean((apply_layer(params, u) - target) ** 2)
 
 
 params = {
@@ -141,9 +155,9 @@ for _ in range(200):
 print(f"loss {history[0]:.1e} -> {loss(params):.1e}")
 
 K = ssm(params)
-y = stx.compute(K @ u).unwrap()
-recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
-impulse = stx.compute(K @ np.eye(L, 1)).unwrap()[:, 0]  # the first column of K
+y = stx.compute(K @ u)
+recovered = stx.compute(stx.inv(K) @ y)  # the input, from the output
+impulse = stx.compute(K @ np.eye(L, 1))[:, 0]  # the first column of K
 print(f"largest error of the learned filter {np.abs(impulse - h).max():.1e}")
 jax_history, jax_impulse, jax_y, jax_recovered = history, impulse, y, recovered
 
@@ -166,11 +180,12 @@ class SSMLayer(nnx.Module):
 
     def operator(self, length):
         rates = -jnp.exp(self.log_rate[...])
-        A, b = stx.bilinear_step(stx.diag(rates), self.b[...], dt)
-        return stx.lti_ssm(A, b, self.c[...], length=length, d=self.d[...])
+        A, b = bilinear_step(stx.diag(rates), self.b[...], dt)
+        return lti_state_space(A, b, self.c[...], length=length, d=self.d[...])
 
+    @stx.compute
     def __call__(self, u):
-        return stx.compute(self.operator(u.shape[0]) @ u).value
+        return self.operator(u.shape[0]) @ u
 
 
 def loss(model):
@@ -190,8 +205,8 @@ for _ in range(200):
 print(f"loss {before:.1e} -> {loss(model):.1e}")
 
 K = model.operator(L)
-y = stx.compute(K @ u).unwrap()
-recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
+y = stx.compute(K @ u)
+recovered = stx.compute(stx.inv(K) @ y)  # the input, from the output
 
 # %% tab="Flax NNX" check="Checked against the recurrence"
 rates = -np.exp(model.log_rate[...])
@@ -215,11 +230,12 @@ class SSMLayer(nn.Module):
         self.d = self.param("d", nn.initializers.zeros, (), jnp.float64)
 
     def operator(self, length):
-        A, b = stx.bilinear_step(stx.diag(-jnp.exp(self.log_rate)), self.b, dt)
-        return stx.lti_ssm(A, b, self.c, length=length, d=self.d)
+        A, b = bilinear_step(stx.diag(-jnp.exp(self.log_rate)), self.b, dt)
+        return lti_state_space(A, b, self.c, length=length, d=self.d)
 
+    @stx.compute
     def __call__(self, u):
-        return stx.compute(self.operator(u.shape[0]) @ u).value
+        return self.operator(u.shape[0]) @ u
 
 
 model = SSMLayer(N)
@@ -245,8 +261,8 @@ for _ in range(200):
 print(f"loss {before:.1e} -> {loss(params):.1e}")
 
 K = model.apply({"params": params}, L, method=SSMLayer.operator)
-y = stx.compute(K @ u).unwrap()
-recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
+y = stx.compute(K @ u)
+recovered = stx.compute(stx.inv(K) @ y)  # the input, from the output
 
 # %% tab="Flax Linen" check="Checked against the recurrence"
 expected = recurrence(-np.exp(params["log_rate"]), params["b"], params["c"], params["d"], u)
@@ -269,11 +285,12 @@ class SSMLayer(eqx.Module):
         self.b, self.c, self.d = jnp.ones(state_size), jnp.zeros(state_size), jnp.zeros(())
 
     def operator(self, length):
-        A, b = stx.bilinear_step(stx.diag(-jnp.exp(self.log_rate)), self.b, dt)
-        return stx.lti_ssm(A, b, self.c, length=length, d=self.d)
+        A, b = bilinear_step(stx.diag(-jnp.exp(self.log_rate)), self.b, dt)
+        return lti_state_space(A, b, self.c, length=length, d=self.d)
 
+    @stx.compute
     def __call__(self, u):
-        return stx.compute(self.operator(u.shape[0]) @ u).value
+        return self.operator(u.shape[0]) @ u
 
 
 def loss(model):
@@ -294,8 +311,8 @@ for _ in range(200):
 print(f"loss {before:.1e} -> {loss(model):.1e}")
 
 K = model.operator(L)
-y = stx.compute(K @ u).unwrap()
-recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
+y = stx.compute(K @ u)
+recovered = stx.compute(stx.inv(K) @ y)  # the input, from the output
 
 # %% tab="Equinox" check="Checked against the recurrence"
 expected = recurrence(-np.exp(model.log_rate), model.b, model.c, model.d, u)
@@ -319,11 +336,12 @@ class SSMLayer(torch.nn.Module):
         self.d = torch.nn.Parameter(torch.zeros((), dtype=torch.float64))
 
     def operator(self, length):
-        A, b = stx.bilinear_step(stx.diag(-self.log_rate.exp()), self.b, dt)
-        return stx.lti_ssm(A, b, self.c, length=length, d=self.d)
+        A, b = bilinear_step(stx.diag(-self.log_rate.exp()), self.b, dt)
+        return lti_state_space(A, b, self.c, length=length, d=self.d)
 
+    @stx.compute
     def forward(self, u):
-        return stx.compute(self.operator(u.shape[0]) @ u).value
+        return self.operator(u.shape[0]) @ u
 
 
 model = SSMLayer(N)
@@ -343,8 +361,8 @@ print(f"loss {before:.1e} -> {loss().item():.1e}")
 
 with torch.no_grad():
     K = model.operator(short)
-    y = stx.compute(K @ u_torch).unwrap()
-    recovered = stx.unwrap(stx.compute(stx.solve(K, y)))  # the input, from the output
+    y = stx.compute(K @ u_torch)
+    recovered = stx.compute(stx.inv(K) @ y)  # the input, from the output
 
 # %% tab="PyTorch" check="Checked against the recurrence"
 rates, b, c, d = (p.detach().numpy() for p in (model.log_rate, model.b, model.c, model.d))
@@ -396,7 +414,7 @@ show(figure)
 #
 # The layer is invertible whenever its direct term $k_0 = C \bar B + D$ is nonzero:
 # the inverse of a causal Toeplitz map is causal, and its state-space form has the
-# transition $\bar A - \bar B C \bar A / k_0$, so `stx.solve(K, y)` is another scan of
+# transition $\bar A - \bar B C \bar A / k_0$, so `stx.inv(K) @ y` is another scan of
 # 4,096 steps. The left panel shows the output of the trained layer on the target, for
 # one sequence; the right panel shows how far the input recovered from that output is
 # from the true input, at every step.
@@ -407,9 +425,9 @@ from svgplot import Figure, show
 blocks = np.abs(jax_recovered - u).max(axis=1).reshape(-1, 16).max(axis=1)
 figure = Figure(
     "ssm-layers-recovery",
-    title="Applying the trained layer, and inverting it with stx.solve",
+    title="Applying the trained layer, and inverting it with stx.inv",
     subtitle="Left: K u against the target, first sequence. "
-    "Right: |solve(K, K u) − u|, largest over the four sequences and 16 steps.",
+    "Right: |K⁻¹(K u) − u|, largest over the four sequences and 16 steps.",
 )
 panel = figure.panel(
     xlabel="step", ylabel="output", title="Output, steps 0–400", legend="lower left"
@@ -436,10 +454,10 @@ show(figure)
 # The plans depend only on the structure, so a stand-in with the same shapes shows them.
 
 # %%
-A, b = stx.bilinear_step(stx.diag(-np.ones(N)), np.ones(N), 0.01)
-K = stx.lti_ssm(A, b, np.ones(N), length=L, d=0.0)
+A, b = bilinear_step(stx.diag(-np.ones(N)), np.ones(N), 0.01)
+K = lti_state_space(A, b, np.ones(N), length=L, d=0.0)
 print(stx.explain(K @ u, names={K: "K"}, brief=True))
-print(stx.explain(stx.solve(K, u), names={K: "K"}, brief=True))
+print(stx.explain(stx.inv(K) @ u, names={K: "K"}, brief=True))
 
 # %% [markdown]
 # `query_lti_toeplitz` turns the state-space map into the causal Toeplitz operator of
@@ -449,20 +467,20 @@ print(stx.explain(stx.solve(K, u), names={K: "K"}, brief=True))
 # ## Streaming a long sequence in chunks
 #
 # A sequence that arrives in pieces, or is too long to hold at once, can be processed
-# chunk by chunk. `stx.state_response(K, u)` returns the outputs and the terminal state
+# chunk by chunk. `state_response(K, u)` returns the outputs and the terminal state
 # $s_T$, the state after all $T$ updates, from one scan. Passing that state as
 # `initial_state` to the next chunk continues the recurrence exactly where it stopped,
 # so two chunks of 2,048 steps give the outputs of one pass over 4,096.
 
 # %%
-half = stx.lti_ssm(A, b, np.ones(N), length=L // 2, d=0.0)  # the same layer, half as long
-first, carried = stx.compute(stx.state_response(half, u[: L // 2])).unwrap()
-second, final = stx.compute(stx.state_response(half, u[L // 2 :], initial_state=carried)).unwrap()
-whole, final_whole = stx.compute(stx.state_response(K, u)).unwrap()
+half = lti_state_space(A, b, np.ones(N), length=L // 2, d=0.0)  # the same layer, half as long
+first, carried = stx.compute(state_response(half, u[: L // 2]))
+second, final = stx.compute(state_response(half, u[L // 2 :], initial_state=carried))
+whole, final_whole = stx.compute(state_response(K, u))
 print("state shape:", tuple(carried.shape))
 print("two chunks match one pass:", bool(np.allclose(np.vstack([first, second]), whole)))
 print("final states match:", bool(np.allclose(final, final_whole)))
-print(stx.explain(stx.state_response(K, u), names={K: "K"}, brief=True))
+print(stx.explain(state_response(K, u), names={K: "K"}, brief=True))
 
 # %% [markdown]
 # ## Beyond diagonal transitions
@@ -491,10 +509,10 @@ tail = c
 for _ in range(length):
     tail = lam * tail - q * (p @ tail)  # (Āᵀ)ᴸ c
 c_tilde = c - tail
-layer = stx.lti_ssm(transition, b, length=length, d=d, c_tilde=c_tilde)
+layer = lti_state_space(transition, b, length=length, d=d, c_tilde=c_tilde)
 query = layer @ x
-print(stx.explain(query, limits=stx.Limits(form=0), names={layer: "K"}, brief=True))
-y = stx.compute(query, limits=stx.Limits(form=0)).unwrap()
+print(stx.explain(query, limits=MATRIX_FREE, names={layer: "K"}, brief=True))
+y = stx.compute(query, limits=MATRIX_FREE)
 
 # %% check="Checked against the recurrence and the transfer function by hand"
 a = np.diag(lam) - np.outer(p, q)
@@ -506,9 +524,9 @@ np.testing.assert_allclose(y, expected, atol=1e-12)
 
 # The same transfer function: Woodbury on each resolvent, grouped as a Cauchy-like action.
 roots = np.exp(2j * np.pi * np.arange(length) / length)
-cauchy = stx.cauchy_like(roots, lam, np.ones((length, 1)), np.ones((n, 1)))
+cauchy = stx.structures.cauchy_like(roots, lam, np.ones((length, 1)), np.ones((n, 1)))
 products = np.column_stack([c_tilde * b, c_tilde * p, q * b, q * p])
-cb, cp, qb, qp = stx.compute(cauchy @ products, limits=stx.Limits(form=0)).unwrap().T
+cb, cp, qb, qp = stx.compute(cauchy @ products, limits=MATRIX_FREE).T
 impulse = np.fft.ifft(roots * (cb - cp * qb / (1 + qp)) + d).real
 np.testing.assert_allclose(np.convolve(impulse, x)[:length], expected, atol=1e-12)
 
@@ -516,30 +534,30 @@ np.testing.assert_allclose(np.convolve(impulse, x)[:length], expected, atol=1e-1
 # ### Time-varying transitions
 #
 # When the transition, input and output vectors change at every step, as in selective
-# state-space models such as Mamba, the layer is `stx.causal_ssm`:
+# state-space models such as Mamba, the layer is `causal_state_space`:
 # $s_{t+1} = A_t s_t + B_t u_t$ and $y_t = C_t \cdot s_{t+1} + D u_t$, the same
 # post-update convention. It is a semiseparable lower triangular operator, applied and
 # inverted by recurrences. The inverse has transitions
 # $(I - B_t C_t^{\mathsf T} / (C_t \cdot B_t + D)) A_t$, and is accurate when products of
 # these stay bounded. With a matrix-valued input and output per step, `B` and `C` of
-# shape `(T, N, channels)`, the same call builds a `stx.block_causal_ssm`.
+# shape `(T, N, channels)`, the same call builds a `block_causal_state_space`.
 
 # %%
 rng = np.random.default_rng(1)
 N, L = 4, 4096  # state size, sequence length
 A = np.exp(-rng.uniform(0.01, 0.5, size=(L, N)))  # one diagonal transition per step
 B, C, D = rng.normal(size=(L, N)) / 2, rng.normal(size=(L, N)) / 2, 1.0
-K = stx.causal_ssm(A, B, C, D)
+K = causal_state_space(A, B, C, D)
 u = rng.normal(size=L)
 
-y = stx.compute(K @ u).unwrap()
-recovered = stx.compute(stx.solve(K, y)).unwrap()
+y = stx.compute(K @ u)
+recovered = stx.compute(stx.inv(K) @ y)
 print(stx.explain(K @ u, names={K: "K"}, brief=True))
-print(stx.explain(stx.solve(K, y), names={K: "K"}, brief=True))
+print(stx.explain(stx.inv(K) @ y, names={K: "K"}, brief=True))
 
-chunked = stx.causal_ssm(A, B, C, D, chunk_size=128)  # blocks of 128 steps
-recovered_by_chunks = stx.compute(stx.solve(chunked, y)).unwrap()
-print(stx.explain(stx.solve(chunked, y), names={chunked: "K"}, brief=True))
+chunked = causal_state_space(A, B, C, D, chunk_size=128)  # blocks of 128 steps
+recovered_by_chunks = stx.compute(stx.inv(chunked) @ y)
+print(stx.explain(stx.inv(chunked) @ y, names={chunked: "K"}, brief=True))
 
 # %% check="Checked against the recurrence"
 s, expected = np.zeros(N), []

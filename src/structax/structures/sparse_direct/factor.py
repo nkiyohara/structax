@@ -10,7 +10,7 @@ from ...backends import canonical_dtype
 from ...checks import tolerance
 from ...errors import Unsupported
 from ...fields import static
-from ...ir import ask, check, guard, verify
+from ...ir import ask, guard, require, verify_promise
 from ...kernels.declare import inexact
 from ...operators import (
     Array,
@@ -45,7 +45,7 @@ from ...queries import (
     working_precision,
 )
 from ...queries import inertia as inertia
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
     derivative,
@@ -149,7 +149,7 @@ def _assemble_part(a, dtype, like):
     values, pairs = _assemble_values(a, dtype, like)
     # Guard each operand before gathering its participating coordinates: a
     # nonfinite entry outside the product support still invalidates the input.
-    return guard(values, check(k.all(k.isfinite(values)))), pairs
+    return guard(values, require(k.all(k.isfinite(values)))), pairs
 
 
 def _assemble_values(a, dtype, like):
@@ -204,7 +204,7 @@ def _assemble_values(a, dtype, like):
             tuple(
                 guard(
                     k.mul(values, weight),
-                    check(k.isfinite(k.ones((), dtype=dtype, like=values) * weight)),
+                    require(k.isfinite(k.ones((), dtype=dtype, like=values) * weight)),
                 )
                 for (values, _), weight in zip(parts, a.weights, strict=True)
             )
@@ -288,14 +288,14 @@ def _verify_hermitian(a, values, pattern):
     lower = k.gather(padded, _indices(tuple(pattern.get(p, sentinel) for p in pairs), padded))
     upper = k.gather(padded, _indices(tuple(pattern.get(p[::-1], sentinel) for p in pairs), padded))
     if not pairs:
-        return padded, verify(hermitian, a, k.all(k.isfinite(values)))
+        return padded, verify_promise(hermitian, a, k.all(k.isfinite(values)))
     scale = k.max(k.abs(values))
     # Halve before subtraction so the comparison is defined for large finite values.
     error = k.abs(k.sub(k.mul(lower, 0.5), k.mul(k.conj(upper), 0.5)))
     holds = k.isfinite(scale) & k.all(
         error <= k.mul(0.5 * tolerance(a.shape[0], values.dtype), scale)
     )
-    return padded, verify(hermitian, a, holds)
+    return padded, verify_promise(hermitian, a, holds)
 
 
 def _elimination_work(ptr):
@@ -314,7 +314,7 @@ def _eliminate(values, analysis, upper, kind):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _SparsePermutation(Permutation):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
     order: tuple[int, ...] = static()
 
 
@@ -359,7 +359,7 @@ def _factor_columns(a, *, cholesky):
     initial = k.gather(padded, _indices(mapped, padded))
     empty = k.zeros((0,), dtype=dtype, like=values)
     entries, _, holds = _eliminate(initial, analysis, empty, "cholesky" if cholesky else "ldlt")
-    status = verify(positive_definite, a, holds) if cholesky else check(holds)
+    status = verify_promise(positive_definite, a, holds) if cholesky else require(holds)
     entries = guard(entries, status, hermitian_status)
     triangular = SparseTriangular(entries, analysis.rows, analysis.cols, a.size, unit=not cholesky)
     permutation = _sparse_permutation(analysis.permutation, values)
@@ -368,7 +368,7 @@ def _factor_columns(a, *, cholesky):
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
     verifies=(hermitian, positive_definite),
     proof="Structax.Sparse.cholesky",
@@ -381,13 +381,13 @@ def sparse_cholesky(a: StaticSparse) -> Operator:
     return basis @ basis.H
 
 
-_ldlt_form = shapes.Shape(
-    "sparse LDL", shapes.congruence.parts, part_names=shapes.congruence.part_names
+_ldlt_form = factored_forms.FactoredForm(
+    "sparse LDL", factored_forms.congruence.parts, part_names=factored_forms.congruence.part_names
 )
 
 
 @factorization(
-    (_ldlt_form, shapes.congruence),
+    (_ldlt_form, factored_forms.congruence),
     when=hermitian,
     where=lambda a: positive_definite not in properties_of(a),
     verifies=(hermitian,),
@@ -402,19 +402,19 @@ def sparse_ldlt(a: StaticSparse) -> Operator:
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=hermitian,
     where=lambda a: positive_definite not in properties_of(a),
-    forms=lambda a: (shapes.Request(a, _ldlt_form),),
+    forms=lambda a: (factored_forms.FormRequest(a, _ldlt_form),),
     verifies=(positive_definite,),
     proof="Structax.Sparse.ldlt_root",
 )
-def sparse_ldlt_root(a: StaticSparse, forms: Any) -> Operator:
+def sparse_ldlt_sqrt_factor(a: StaticSparse, forms: Any) -> Operator:
     """Use X diag(√D) as a root of X D Xᴴ when D is positive."""
-    basis, middle = shapes.congruent_product(forms[0])
+    basis, middle = factored_forms.congruent_product(forms[0])
     pivots = middle.values
     positive = pivots > 0
-    status = verify(positive_definite, a, k.all(positive))
+    status = verify_promise(positive_definite, a, k.all(positive))
     root = basis @ diag(guard(k.sqrt(k.where(positive, pivots, 1)), status))
     return root @ root.H
 
@@ -465,7 +465,7 @@ def _lu_pattern(size, rows, cols, ordering, max_nnz):
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     where=lambda a: a.shape[0] == a.shape[1] and hermitian not in properties_of(a),
     proof="Structax.Sparse.lu",
     reference=_CHOL,
@@ -491,7 +491,7 @@ def sparse_lu(a: StaticSparse) -> Operator:
     lower = k.gather(padded, _indices(lower_slots, padded))
     upper = k.gather(padded, _indices(upper_slots, padded))
     lower, upper, valid = _eliminate(lower, analysis, upper, "lu")
-    status = check(valid)
+    status = require(valid)
     rows, cols = analysis.rows, analysis.cols
     lower_factor = SparseTriangular(guard(lower, status), rows, cols, a.size, unit=True)
     upper_factor = SparseTriangular(guard(upper, status), cols, rows, a.size, lower=False)
@@ -559,7 +559,7 @@ def solve_sparse_triangular(a: Inverse, vector: Array) -> Array:
         lower=lower,
         unit=triangle.unit,
     )
-    return guard(answer, check(holds & k.all(k.isfinite(entries))))
+    return guard(answer, require(holds & k.all(k.isfinite(entries))))
 
 
 @reduction(SLogDet, proof="Structax.Sparse.triangular_det")
@@ -568,13 +568,13 @@ def slogdet_sparse_triangular(a: SparseTriangular) -> tuple[Array, Array]:
     phase_dtype = working_precision(a)
     values = k.astype(ask(diagonal(a)), dtype=phase_dtype)
     absolute = k.abs(values)
-    status = check(k.all(k.isfinite(stored_values(a))))
+    status = require(k.all(k.isfinite(stored_values(a))))
     phase = k.prod(k.div(values, k.where(absolute > 0, absolute, 1)))
     return guard(phase, status), guard(k.sum(k.log(absolute)), status)
 
 
 def _sparse_congruence(a):
-    parts = shapes.congruent_product(a)
+    parts = factored_forms.congruent_product(a)
     if parts is None:
         return None
     basis, middle = parts
@@ -636,7 +636,7 @@ def _inverse_storage(a):
 
 
 def _congruence_request(a):
-    return (shapes.Request(a, shapes.congruence),)
+    return (factored_forms.FormRequest(a, factored_forms.congruence),)
 
 
 @reduction(Inertia, forms=_congruence_request, proof="Structax.Closure.inertia")
@@ -644,14 +644,14 @@ def inertia_from_congruence(a: Operator, forms: Any, atol: float) -> Array:
     """A congruence with an invertible basis preserves the signs of the spectrum."""
     if atol > 0:
         raise Unsupported("congruence preserves exact signs, not nonzero eigenvalue cutoffs")
-    basis, middle = shapes.congruence.parts(forms[0])
+    basis, middle = factored_forms.congruence.parts(forms[0])
     # A directly provided congruence can have a singular basis. Asking for its
     # log-magnitude checks invertibility without forming the matrix.
-    basis_status = check(k.isfinite(ask(logabsdet(basis))))
+    basis_status = require(k.isfinite(ask(logabsdet(basis))))
     values = ask(diagonal(middle))
     real = k.real(values)
     counts = [k.sum(k.astype(mask, dtype="index")) for mask in (real > 0, real < 0, k.eq(real, 0))]
-    status = check(k.all(k.isfinite(values) & k.eq(k.imag(values), 0)))
+    status = require(k.all(k.isfinite(values) & k.eq(k.imag(values), 0)))
     return guard(_stack(counts, values), status, basis_status)
 
 
@@ -663,7 +663,7 @@ class SparseQR(Leaf):
     A[:, permutation] = Q R. Orientations retain the same numeric factors.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     upper: Array
     cosine: Array
@@ -714,7 +714,7 @@ class SparseQR(Leaf):
         return k.conj(value) if conjugate else value
 
 
-_sparse_qr_form = shapes.Shape(
+_sparse_qr_form = factored_forms.FactoredForm(
     "sparse QR", lambda a: (a,) if isinstance(a, SparseQR) else None, part_names=("factor",)
 )
 
@@ -734,13 +734,13 @@ def sparse_qr(a: StaticSparse) -> Operator:
     # Ensure lazy NumPy and Torch registrations precede this private kernel.
     _indices((), values)
     upper, cosine, sine, valid = _sparse_qr_factor(values, analysis=analysis)
-    status = check(valid)
+    status = require(valid)
     form = SparseQR(guard(upper, status), guard(cosine, status), guard(sine, status), analysis)
     return form.H if wide else form
 
 
 def _qr_request(a):
-    return (shapes.Request(a, _sparse_qr_form),)
+    return (factored_forms.FormRequest(a, _sparse_qr_form),)
 
 
 @reduction(
@@ -765,19 +765,19 @@ def lstsq_sparse_qr(
         # A wider RHS requires wider factor arithmetic too: otherwise the
         # optimality check is evaluated more accurately than the saved QR.
         promoted = replace(a, values=k.astype(a.values, dtype=dtype))
-        return ask(lstsq(promoted, vector, rank=rank), columns=True)
+        return ask(lstsq(promoted, vector, rank=rank), per_column=True)
     (form,) = forms
     conjugate = form.orientation in ("conjugate", "transpose")
     vector = k.conj(vector) if conjugate else vector
     if form.orientation in ("transpose", "adjoint"):
-        coordinates = ask(solve(form.triangle().H, form.permute(vector)), columns=True)
+        coordinates = ask(solve(form.triangle().H, form.permute(vector)), per_column=True)
         value = form.basis(coordinates, adjoint=False)
     else:
         projected = form.basis(vector, adjoint=True)
-        coordinates = ask(solve(form.triangle(), projected), columns=True)
+        coordinates = ask(solve(form.triangle(), projected), per_column=True)
         value = form.permute(coordinates, inverse=True)
     value = k.conj(value) if conjugate else value
-    return guard(value, check(k.all(k.isfinite(value))))
+    return guard(value, require(k.all(k.isfinite(value))))
 
 
 @reduction(
@@ -788,7 +788,7 @@ def lstsq_sparse_qr(
 )
 def solve_sparse_qr(a: Inverse, vector: Array) -> Array:
     """A square QR solves through the same checked least-squares route."""
-    return ask(lstsq(a.operand, vector), columns=True)
+    return ask(lstsq(a.operand, vector), per_column=True)
 
 
 def _sparse_pinv_query(query):

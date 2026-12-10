@@ -229,3 +229,69 @@ theorem Structax.Algebra.nonnegative_function {𝕜 n : Type*} [RCLike 𝕜]
     (U * Matrix.diagonal (fun i ↦ (f (d i) : 𝕜)) * Uᴴ).PosSemidef := by
   exact (Matrix.PosSemidef.diagonal (fun i ↦
     RCLike.ofReal_nonneg.mpr (hf i))).mul_mul_conjTranspose_same U
+
+/-- Over the real field, conjugate transpose and transpose coincide. -/
+theorem Structax.Algebra.real_hermitian_iff_symmetric {n : Type*} (A : Matrix n n ℝ) :
+    A.IsHermitian ↔ A.IsSymm :=
+  Matrix.isHermitian_iff_isSymm
+
+/-- Reading a generator at its stored matrix cut preserves predicates on its entries. -/
+theorem Structax.Algebra.matrix_cut_property {R : Type*}
+    {A B : Matrix m n R} (h : A = B) (P : Matrix m n R → Prop) (hA : P A) : P B :=
+  h ▸ hA
+
+/-- Every diagonal matrix is symmetric. -/
+theorem Structax.Algebra.diagonal_symmetric {R : Type*} [Zero R] [DecidableEq n] (d : n → R) :
+    (Matrix.diagonal d).IsSymm := by
+  show (Matrix.diagonal d)ᵀ = Matrix.diagonal d
+  simp
+
+/-- A diagonal matrix with strictly positive real entries is positive definite. -/
+theorem Structax.Algebra.positive_definite_diagonal [Fintype n] [DecidableEq n]
+    (d : n → ℝ) (hd : ∀ i, 0 < d i) : (Matrix.diagonal fun i ↦ (d i : 𝕜)).PosDef :=
+  Matrix.PosDef.diagonal fun i ↦ RCLike.ofReal_pos.mpr (hd i)
+
+/-- A congruence by an invertible matrix preserves positive definiteness. -/
+theorem Structax.Algebra.posDef_congruence [Fintype n] [DecidableEq n]
+    (X : Matrix n n 𝕜) {A : Matrix n n 𝕜} (hX : IsUnit X) (hA : A.PosDef) :
+    (X * A * Xᴴ).PosDef :=
+  (Matrix.IsUnit.posDef_star_right_conjugate_iff hX).mpr hA
+
+/-- Congruence by any rectangular matrix preserves transpose symmetry. -/
+theorem Structax.Algebra.symmetric_congruence [Fintype n]
+    {R : Type*} [CommSemiring R] (X : Matrix m n R) {A : Matrix n n R} (hA : A.IsSymm) :
+    (X * A * Xᵀ).IsSymm := by
+  change (X * A * Xᵀ)ᵀ = _
+  change Aᵀ = A at hA
+  simp only [Matrix.transpose_mul, Matrix.transpose_transpose, hA, Matrix.mul_assoc]
+
+/-- Tensor products of symmetric matrices are symmetric. -/
+theorem Structax.Algebra.symmetric_through_products {R : Type*} [Mul R]
+    {p : Type*} (A : Matrix m m R) (B : Matrix p p R)
+    (hA : A.IsSymm) (hB : B.IsSymm) : (A ⊗ₖ B).IsSymm := by
+  change (A ⊗ₖ B)ᵀ = _
+  change Aᵀ = A at hA
+  change Bᵀ = B at hB
+  ext ⟨i, k⟩ ⟨j, l⟩
+  change A j i * B l k = A i j * B k l
+  rw [show A j i = A i j from congrFun (congrFun hA i) j,
+      show B l k = B k l from congrFun (congrFun hB k) l]
+
+/-- Tensor products of maps with orthonormal columns have orthonormal columns. -/
+theorem Structax.Algebra.isometry_through_products {p q : Type*}
+    [Fintype m] [Fintype p] [DecidableEq n] [DecidableEq q]
+    (A : Matrix m n 𝕜) (B : Matrix p q 𝕜) (hA : Aᴴ * A = 1) (hB : Bᴴ * B = 1) :
+    (A ⊗ₖ B)ᴴ * (A ⊗ₖ B) = 1 := by
+  rw [Matrix.conjTranspose_kronecker, ← Matrix.mul_kronecker_mul, hA, hB,
+    Matrix.one_kronecker_one]
+
+/-- A cut followed by a transformation preserves a property invariant under that map. -/
+theorem Structax.Algebra.matrix_cut_invariant {α β : Type*} {A : α} {B : β}
+    (transform : α → β) (h : transform A = B) {P : α → Prop} {Q : β → Prop}
+    (preserves : ∀ a, P a → Q (transform a)) (hA : P A) : Q B :=
+  h ▸ preserves A hA
+
+/-- Positive real scaling preserves positive definiteness of the identity. -/
+theorem Structax.Algebra.positive_scaled_identity [Fintype n] [DecidableEq n]
+    (c : ℝ) (hc : 0 < c) : ((c : 𝕜) • (1 : Matrix n n 𝕜)).PosDef :=
+  Matrix.PosDef.one.smul (RCLike.ofReal_pos.mpr hc)

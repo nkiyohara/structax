@@ -42,8 +42,8 @@ turns into a single exponential.
 Bartels–Stewart Schur step on the CPU, while ADI's banded solves run on the GPU.
 
 **You will use:** `stx.kron_sum`, `stx.dense`, `stx.banded`, `stx.block`,
-`stx.select`, `stx.exp`, `stx.ADI`, `stx.van_loan_step`, `stx.explain` and
-`stx.cost` ([Operators](../reference/operators.md),
+`stx.selection`, `stx.expm`, `stx.ADI`, `stx.state_space.van_loan_step`,
+`stx.explain`, `stx.cost` and `stx.results` ([Operators](../reference/operators.md),
 [Structures](../reference/structures.md), [Methods](../reference/methods.md),
 [Riccati equations and control](../reference/riccati.md),
 [Planning](../reference/planning.md)).
@@ -74,24 +74,26 @@ A = rng.standard_normal((n, n)) / np.sqrt(n) - 2 * np.eye(n)
 B = rng.standard_normal((n, m))
 
 
+no_dense = stx.Limits(max_dense_entries=0)  # never form the n² × n² Kronecker sum
+
+
 def lyapunov(a, B):
-    """The query for vec(X) with A X + X Aᵀ + B Bᵀ = 0, for an operator a = A."""
-    return stx.solve(stx.kron_sum(a, a), (-B @ B.T).reshape(-1))
+    """vec(X) with A X + X Aᵀ + B Bᵀ = 0, for an operator a = A: (A ⊕ A)⁻¹ vec(−BBᵀ)."""
+    return stx.inv(stx.kron_sum(a, a)) @ (-B @ B.T).reshape(-1)
 
 
 query = lyapunov(stx.dense(A), B)
-print(stx.explain(query, limits=stx.Limits(form=0), brief=True))
-print(stx.cost(query, limits=stx.Limits(form=0)))
+print(stx.explain(query, limits=no_dense, brief=True))
+print(stx.cost(query, limits=no_dense))
 
 
 @jax.jit
+@stx.compute(limits=no_dense)
 def dense_gramian(A, B):
-    return stx.compute(lyapunov(stx.dense(A), B), limits=stx.Limits(form=0))
+    return lyapunov(stx.dense(A), B)
 
 
-result = dense_gramian(jnp.asarray(A), jnp.asarray(B))
-X = np.asarray(result.unwrap()).reshape(n, n)
-print("status:", result.status_name)
+X = np.asarray(dense_gramian(jnp.asarray(A), jnp.asarray(B))).reshape(n, n)
 ```
 
 ```text
@@ -99,11 +101,10 @@ solve(K, y)
   solve_sylvester_schur  (K)
     schur_factorization  (K.terms[0].factors[0])
     schur_factorization  (K.terms[0].factors[0])  [shared]
-stage | flops | stored entries | depth
-factor | 120000000 | 240001 | 1
-solve(K, y) | 56644001 | 721603 | 12
-checks | 16960459 | 640479 | 87
-status: OK
+stage       |     flops | stored entries | depth
+factor      | 120000000 |         240001 |     1
+solve(K, y) |  56604001 |         681603 |    11
+checks      |  16960458 |         640479 |    86
 ```
 
 **What Structax did.** It recognized the Kronecker sum as a Sylvester operator,
@@ -116,7 +117,6 @@ $A$ or $B$ of the same shape reuses it.
 ??? success "Checked against SciPy's Bartels–Stewart solver"
 
     ```python
-    assert result.ok
     expected = scipy.linalg.solve_continuous_lyapunov(A, -B @ B.T)
     np.testing.assert_allclose(X, expected, rtol=1e-10, atol=1e-12)
     print("X matches scipy.linalg.solve_continuous_lyapunov: True")
@@ -174,9 +174,10 @@ rhs = jnp.asarray(-B_banded @ B_banded.T).reshape(-1)
 
 @functools.partial(jax.jit, static_argnames=("bounds", "rtol"))
 def banded_gramian(c, bounds=(-6.0, -2.0), rtol=1e-10):
+    """The ADI solve with its status and diagnostics, which this section reads."""
     adi = stx.ADI(bounds=(bounds, bounds), rtol=rtol)
     K = stx.kron_sum(a_banded, a_banded)
-    return stx.compute(stx.solve(K, c, method=adi), limits=stx.Limits(form=0))
+    return stx.results(stx.solve(K, c, method=adi), limits=no_dense)
 
 
 result_banded = banded_gramian(rhs)
@@ -289,11 +290,11 @@ tridiagonal A, n = 1000: eigenvalues above 1e-12 λ₁ fewer than 30: True
 
 Both Gramians lose one to two decades per pair of eigenvalues and reach machine
 precision within the first 17 to 27 of their 200 or 1000 eigenvalues. A factor $Z$
-with a few dozen columns, $X \approx ZZ^\top$, therefore holds $X$ to full
-accuracy, which is what low-rank ADI and `stx.riccati.lyapunov_factor` compute for
-large structured $A$ without ever storing the $n \times n$ matrix. The eigenvalues
-come in pairs, most clearly for the tridiagonal $A$, because $B$ has two columns:
-each pair is one more step of the same rational approximation.
+with a few dozen columns, $X \approx ZZ^\top$, therefore holds $X$ to full accuracy,
+which is what low-rank ADI and `stx.riccati.solve_lyapunov_factor` compute for large
+structured $A$ without ever storing the $n \times n$ matrix. The eigenvalues come in
+pairs, most clearly for the tridiagonal $A$, because $B$ has two columns: each pair is
+one more step of the same rational approximation.
 
 ## A finite horizon: Van Loan's block exponential
 
@@ -316,9 +317,9 @@ Q = B_spring @ B_spring.T
 
 a, q = stx.dense(A_spring), stx.dense(Q)
 M = stx.block([[a, q], [None, -a.H]])
-top, bottom = stx.select(np.arange(2), 4), stx.select(np.arange(2, 4), 4)
-query = top @ stx.exp(t * M) @ bottom.H @ stx.exp(t * a.H) @ np.eye(2)
-W = stx.compute(query, limits=stx.Limits(form=16)).unwrap()
+top, bottom = stx.selection(np.arange(2), 4), stx.selection(np.arange(2, 4), 4)
+query = top @ stx.expm(t * M) @ bottom.H @ stx.expm(t * a.H) @ np.eye(2)
+W = stx.compute(query, limits=stx.Limits(max_dense_entries=16))
 print(np.round(W, 6))
 ```
 
@@ -327,21 +328,23 @@ print(np.round(W, 6))
  [0.0253   0.671983]]
 ```
 
-**What Structax did.** `Limits(form=16)` allowed the $4 \times 4$ block matrix $M$ to
-be formed; the plan took its Schur form, evaluated the exponential there, and
-applied the selections and the second exponential as products. No quadrature is
-involved. Pushing the velocity directly makes the velocity variance
+**What Structax did.** `Limits(max_dense_entries=16)` allowed the $4 \times 4$ block
+matrix $M$ to be formed; the plan took its Schur form, evaluated the exponential
+there, and applied the selections and the second exponential as products. No
+quadrature is involved. Pushing the velocity directly makes the velocity variance
 $W_{22} \approx 0.67$ far larger than the position variance $W_{11} \approx 0.14$.
 
-`stx.van_loan_step` packages the same construction for stochastic differential
-equations: it returns the transition $e^{tA}$ and the covariance $W(t)$ for one or
-many intervals at once, as a checked `Result`, with a status for each interval.
+`stx.state_space.van_loan_step` packages the same construction for stochastic
+differential equations: it returns the transition $e^{tA}$ and the covariance $W(t)$
+for one or many intervals at once. Its `.results` form keeps a status for each
+interval, which is read here.
 Over longer horizons $W(t)$ grows towards the infinite-horizon Gramian $X$, which
 solves the Lyapunov equation of the first section.
 
 ```python
 horizons = jnp.array([2.0, 5.0, 10.0, 40.0])
-steps = jax.jit(stx.van_loan_step)(jnp.asarray(A_spring), jnp.asarray(Q), horizons)
+van_loan_step = jax.jit(stx.state_space.van_loan_step.results)
+steps = van_loan_step(jnp.asarray(A_spring), jnp.asarray(Q), horizons)
 transitions, covariances = steps.value
 X_spring = scipy.linalg.solve_continuous_lyapunov(A_spring, -Q)
 print("van_loan_step status for every horizon:", [stx.Status(int(s)).name for s in steps.status])

@@ -137,7 +137,10 @@ class _Generator:
             hermitian = not self.complex
             args = (taps, (n,))
             promise = ", stx.positive_definite" if hermitian else ""
-            code = f"stx.convolve({self.store(taps)}, ({n},){promise}, boundary={str(kind)!r})"
+            code = (
+                f"stx.structures.convolution({self.store(taps)}, ({n},){promise}, "
+                f"boundary={str(kind)!r})"
+            )
         elif kind == "orthonormal":
             q, _ = np.linalg.qr(data)
             args = (q,)
@@ -163,9 +166,9 @@ class _Generator:
             return self.leaf(n)
         choices = ["sum", "product", "adjoint", "transpose", "inverse"]
         if n >= 4 and n % 2 == 0:
-            choices.extend(["kron", "direct_sum", "block"])
+            choices.extend(["kron", "mapped_direct_sum", "block"])
         kind = self.rng.choice(choices)
-        size = n // 2 if kind in ("kron", "direct_sum", "block") else n
+        size = n // 2 if kind in ("kron", "mapped_direct_sum", "block") else n
         a = self.tree(size, depth - 1)
         if kind == "inverse" and a.invertible:
             return _Expression(
@@ -349,7 +352,10 @@ def query_pairs(rhs, *, invertible, positive, hermitian, square=True, offsets=()
     b = np.asarray(rhs)
     pairs = {"apply": (lambda a: stx.apply(a, rhs), lambda a: a @ b)}
     if square:
-        pairs["quad"] = (lambda a: stx.quad(a, rhs), lambda a: np.sum(b.conj() * (a @ b), axis=0))
+        pairs["quad"] = (
+            lambda a: stx.quadratic_form(a, rhs),
+            lambda a: np.sum(b.conj() * (a @ b), axis=0),
+        )
     pairs["diagonal"] = (stx.diagonal, np.diagonal)
     if square:
         pairs["trace"] = (stx.trace, np.trace)
@@ -380,7 +386,7 @@ def structured_sample(seed):
         rank = int(rng.integers(1, 4))
         first, second = gen.draw(2, 3, rank), gen.draw(rank, n, 2)
         names = gen.store(first[None]), gen.store(second[..., None])
-        source = f"stx.tensor_train(({names[0]}, {names[1]}))"
+        source = f"stx.structures.tensor_train(({names[0]}, {names[1]}))"
         matrix = sum(np.kron(first[..., k], second[k]) for k in range(rank))
     elif family == 1:
         rank = 1 + variant % 3
@@ -397,7 +403,10 @@ def structured_sample(seed):
         u /= scale
         matrix = np.diag(d) + off_diagonal / scale
         arrays = ", ".join(map(gen.store, (d, u, v, transitions)))
-        source = f"stx.semiseparable({arrays}, stx.positive_definite, chunk_size={2 + variant % n})"
+        source = (
+            f"stx.state_space.semiseparable({arrays}, stx.positive_definite, "
+            f"chunk_size={2 + variant % n})"
+        )
         invertible = hermitian = positive = True
     elif family == 2:
         width = 1 + variant % 3
@@ -410,7 +419,7 @@ def structured_sample(seed):
         matrix[blocks[:-1], :, blocks[1:], :] = upper
         matrix = matrix.reshape(n * width, n * width)
         diag_code, lower_code, upper_code = map(gen.store, (diagonal, lower, upper))
-        source = f"stx.block_tridiagonal({diag_code}, {lower_code}, upper={upper_code})"
+        source = f"stx.structures.block_tridiagonal({diag_code}, {lower_code}, upper={upper_code})"
         invertible = True
     elif family == 3:
         rows = np.r_[np.arange(n), np.arange(n - 1), 0]
@@ -418,7 +427,7 @@ def structured_sample(seed):
         values = np.r_[3 + rng.random(n), gen.draw(n) / 8]
         matrix = leaf_matrix("sparse", values, rows, cols, (n, n))
         source = (
-            f"stx.static_sparse({gen.store(values)}, {tuple(rows.tolist())}, "
+            f"stx.sparsity.static_sparse({gen.store(values)}, {tuple(rows.tolist())}, "
             f"{tuple(cols.tolist())}, ({n}, {n}))"
         )
         invertible = True
@@ -477,7 +486,7 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
             rhs = rng.integers(1, 10, rhs.shape, dtype=np.int64)
 
         def build(indices):
-            r = stx.select(indices, n)
+            r = stx.selection(indices, n)
             return r.H if adjoint else r
 
         def dense(indices):
@@ -576,10 +585,10 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
     original = build(valid)
     for name, (ask, expected) in queries.items():
         query = ask(original)
-        plan = stx.plan(query, limits=stx.Limits(form=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         if kind == "positive_definite":
             assert (promise_path, stx.positive_definite) in plan.verified, where
-        answer = plan(query)
+        answer = plan.results(query)
         assert answer.ok, (where, name)
         np.testing.assert_allclose(answer.value, expected(dense(valid)), err_msg=where)
     source = (

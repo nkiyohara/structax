@@ -11,6 +11,7 @@ of positive definite maps is positive definite.
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -28,20 +29,60 @@ class Property:
         return self.name
 
 
-positive_diagonal = Property("positive_diagonal")  # Real, strictly positive diagonal entries.
+positive_diagonal = Property("positive_diagonal")
+"""Every diagonal entry is real and strictly positive."""
+
 normal = Property("normal")
+"""Aᴴ A = A Aᴴ, so A is unitarily diagonalizable."""
+
 hermitian = Property("hermitian", (normal,))
-skew_hermitian = Property("skew_hermitian", (normal,))  # Aᴴ = -A.
+"""Aᴴ = A. Implies `normal`."""
+
+skew_hermitian = Property("skew_hermitian", (normal,))
+"""Aᴴ = −A. Implies `normal`; the exponential and the Cayley transform are unitary."""
+
 symmetric = Property("symmetric")
+"""Aᵀ = A, without conjugation. A real symmetric matrix is also Hermitian."""
+
 invertible = Property("invertible")
-symplectic = Property("symplectic")  # Real matrices preserving the standard symplectic form.
-diagonally_dominant = Property("diagonally_dominant", (invertible,))  # Strict row dominance.
+"""A is square and nonsingular."""
+
+symplectic = Property("symplectic")
+"""A is real of even order with Aᵀ J A = J for the standard symplectic form J."""
+
+diagonally_dominant = Property("diagonally_dominant", (invertible,))
+"""|aᵢᵢ| > Σⱼ≠ᵢ |aᵢⱼ| in every row. Implies `invertible`; with `hermitian` and
+`positive_diagonal` it implies `positive_definite`."""
+
 full_column_rank = Property("full_column_rank")
+"""The rank equals the number of columns."""
+
 full_row_rank = Property("full_row_rank")
-isometry = Property("isometry", (full_column_rank,))
-unitary = Property("unitary", (isometry, invertible, normal))
+"""The rank equals the number of rows."""
+
+isometric = Property("isometric", (full_column_rank,))
+"""Aᴴ A = I: the columns are orthonormal. Implies `full_column_rank`."""
+
+unitary = Property("unitary", (isometric, invertible, normal))
+"""Aᴴ A = A Aᴴ = I. Implies `isometric`, `invertible` and `normal`."""
+
 positive_semidefinite = Property("positive_semidefinite", (hermitian, normal))
+"""Hermitian with xᴴ A x ≥ 0 for every x. Implies `hermitian`."""
+
 positive_definite = Property("positive_definite", (positive_semidefinite, invertible))
+"""Hermitian with xᴴ A x > 0 for every x ≠ 0. Implies `positive_semidefinite` and
+`invertible`; unlocks Cholesky factorizations, `logdet` and `sample`."""
+
+
+def require_operator(name: str, x: object) -> None:
+    """Reject nonoperators before inspecting an operator's shape or properties."""
+    # Operators import the property definitions during initialization.
+    operator_type = import_module(".operators", __package__).Operator
+    if not isinstance(x, operator_type):
+        raise TypeError(
+            f"{name} expects a Structax operator, got {type(x).__name__}. "
+            "Wrap arrays with stx.dense(...)."
+        )
 
 
 def assume(a: "Operator", *properties: Property) -> "Operator":
@@ -51,6 +92,7 @@ def assume(a: "Operator", *properties: Property) -> "Operator":
     positive_definite)` says nothing about A or B. Promises contradicted by the
     dimensions are rejected at construction.
     """
+    require_operator("assume", a)
     if not all(isinstance(p, Property) for p in properties):
         raise TypeError("assume expects properties")
     if properties and (reason := shape_conflict(a.shape, properties)):
@@ -89,4 +131,14 @@ def implied(properties: Iterable[Property]) -> frozenset[Property]:
             if consequence not in found:
                 found.add(consequence)
                 pending.append(consequence)
+        if (
+            positive_semidefinite in found
+            and invertible in found
+            and positive_definite not in found
+        ):
+            found.add(positive_definite)
+            pending.append(positive_definite)
     return frozenset(found)
+
+
+__all__ = []

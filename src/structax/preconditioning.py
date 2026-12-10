@@ -1,4 +1,11 @@
-"""Explicit preconditioners and alternating direction implicit solves."""
+"""Preconditioners for the iterative methods.
+
+Pass one as `preconditioner=` to a named Krylov method, as in
+`stx.CG(preconditioner=incomplete_cholesky_preconditioner(A))`. A preconditioner
+changes how fast an iteration converges, never what it converges to: the residual is
+still checked against the operator as written. `Nystrom` and `PivotedCholesky` build
+one from the operator when the plan runs.
+"""
 
 from dataclasses import replace
 from math import asin, ceil, cos, hypot, isfinite, log, log1p, pi, prod, sin, sqrt
@@ -8,14 +15,13 @@ from typing import Literal
 import numpy as np
 
 from . import kernels
-from .answers import Status
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import within_tolerance
 from .errors import Unsupported
 from .fields import array_leaves
-from .ir import ask, check, guard, measure
+from .ir import ask, guard, measure, require
 from .ir.trace import current
-from .methods import ADI, Nystrom, shift_sequence_length, tolerance
+from .methods import ADI, Nystrom, PivotedCholesky, shift_sequence_length, tolerance
 from .operators import (
     Array,
     Banded,
@@ -37,6 +43,7 @@ from .operators import (
     identity,
     inv,
 )
+from .operators.capabilities import principal_slice, supports
 from .properties import (
     assume,
     hermitian,
@@ -46,21 +53,29 @@ from .properties import (
     symmetric,
 )
 from .queries import Apply, apply, solve, working_precision
+from .result import Status
 from .rules.core import Pullback, derivative, infer, reduction
 from .rules.derivatives import apply_pullback
 from .rules.schur import schur_axes
 from .rules.structured import circulant_column
+from .structures.toeplitz.algorithms import bccb_preconditioner
 
 __all__ = [
-    "ADI",
-    "adaptive_nystrom",
-    "block_schur_preconditioner",
     "block_jacobi_preconditioner",
-    "kronecker_nearest_preconditioner",
-    "ic0_preconditioner",
+    "block_schur_preconditioner",
     "chan_preconditioner",
     "strang_preconditioner",
+    "bccb_preconditioner",
+    "kronecker_nearest_preconditioner",
+    "incomplete_cholesky_preconditioner",
+    "adaptive_nystrom_preconditioner",
+    "Nystrom",
+    "PivotedCholesky",
 ]
+
+
+def __dir__() -> list[str]:
+    return sorted(__all__)
 
 
 def _builder():
@@ -209,7 +224,7 @@ def _projected_eigh(gram):
     return eigenvalues, vectors, scale, roundoff, valid, finite
 
 
-def adaptive_nystrom(
+def adaptive_nystrom_preconditioner(
     a: Operator, *, max_rank, key, rtol=1e-2, block_size=8, shift=None
 ) -> Operator:
     """Build an SPD inverse preconditioner from a bounded Nyström sketch.
@@ -223,20 +238,26 @@ def adaptive_nystrom(
     """
     settings = Nystrom(max_rank, key=key, shift=shift)
     if not _positive_integer(block_size) or not _nonnegative(rtol):
-        raise ValueError("adaptive_nystrom needs positive block_size and finite nonnegative rtol")
+        raise ValueError(
+            "adaptive_nystrom_preconditioner needs positive block_size and finite nonnegative rtol"
+        )
     n, m = map(int, a.shape)
     rank = int(settings.rank)
     if n != m or rank >= n:
-        raise ValueError("adaptive_nystrom needs max_rank smaller than the square operator's order")
+        raise ValueError(
+            "adaptive_nystrom_preconditioner requires max_rank below the operator order"
+        )
     builder = _builder()
     if builder is None:
-        from .rules import default_rules
+        from .rule_library import library_rules
 
-        properties = infer(a, default_rules)
+        properties = infer(a, library_rules(rules))
     else:
         properties = builder.properties(a)
     if positive_semidefinite not in properties:
-        raise Unsupported("adaptive_nystrom needs a positive semidefinite coefficient")
+        raise Unsupported(
+            "adaptive_nystrom_preconditioner needs a positive semidefinite coefficient"
+        )
 
     sizes = tuple(min(block_size, rank - i) for i in range(0, rank, block_size))
     keys = kernels.split_key(settings.key, count=len(sizes))
@@ -291,7 +312,7 @@ def adaptive_nystrom(
         correction = kernels.where(valid & finite, correction, float("nan"))
     else:
         consistent = kernels.where(finite_gram, valid, True)
-        correction = guard(correction, check(consistent, Status.VIOLATED), check(finite))
+        correction = guard(correction, require(consistent, Status.VIOLATED), require(finite))
     basis = dense(vectors)
     inverse = identity(n, dtype=canonical_dtype(omega)) + basis @ diag(correction) @ basis.H
     return inv(assume(inverse, positive_definite))
@@ -388,7 +409,9 @@ def _adi_regions(step, solution, left, right):
 @kernels.kernel(
     result=lambda step, x, p, q: ((x.shape, x.dtype), ((), "index")),
     flops=lambda step, x, p, q: p.shape[0] * (1 + sum(i.work.flops for i in step.body)),
-    memory=lambda step, x, p, q: 2 * prod(x.shape) + sum(i.work.memory for i in step.body) + 1,
+    memory=lambda step, x, p, q: (
+        2 * prod(x.shape) + sum(i.work.stored_entries for i in step.body) + 1
+    ),
     regions=_adi_regions,
     kind="iteration",
 )
@@ -504,10 +527,10 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
 
     if dtype.kind != "c" and arithmetic.kind == "c":
         solution = kernels.real(solution)
-    ax = ask(apply(a.operand, solution), columns=True)
+    ax = ask(apply(a.operand, solution), per_column=True)
     converged = within_tolerance(ax, vector, rtol, method.atol)
     measure("iterations", kernels.ones(width, dtype="index", like=rhs) * count)
-    return guard(solution, check(converged, Status.NOT_CONVERGED, per_column=True))
+    return guard(solution, require(converged, Status.NOT_CONVERGED, per_column=True))
 
 
 def is_adi(query):
@@ -533,7 +556,7 @@ def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
     Algebra: Structax.RandNLA.block_jacobi_inverse_diagonal.
     """
     from .operators import BlockDiagonal
-    from .structures.block_banded.operators import BlockBanded
+    from .structures.block_bands.operators import BlockBanded
 
     if a.shape[0] != a.shape[1]:
         raise ValueError("block Jacobi needs a square operator")
@@ -563,8 +586,8 @@ def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
         parts = []
         for start in range(0, n, block_size):
             stop = min(n, start + block_size)
-            if a.supports_principal_slice and _builder() is not None:
-                part = a.slice_principal(start, stop, kernels.constant(value=0, dtype="index"))
+            if supports(a, principal_slice) and _builder() is not None:
+                part = principal_slice(a, start, stop, kernels.constant(value=0, dtype="index"))
             else:
                 units = kernels.transpose(
                     kernels.one_hot(indices[start:stop], n=n, dtype=working_precision(a))
@@ -618,7 +641,7 @@ def kronecker_nearest_preconditioner(a: Operator) -> Operator:
     return kron(dense(x, *properties), dense(y, *properties))
 
 
-def ic0_preconditioner(a: Operator) -> Operator:
+def incomplete_cholesky_preconditioner(a: Operator) -> Operator:
     """Return L Lᴴ with zero-fill incomplete Cholesky in the input lower pattern.
 
     Nonpositive or nonfinite pivots are guarded UNRESOLVED; no unrequested
@@ -691,7 +714,7 @@ def ic0_preconditioner(a: Operator) -> Operator:
     values = (
         kernels.where(valid, values, float("nan"))
         if _builder() is None
-        else guard(values, check(valid, Status.UNRESOLVED))
+        else guard(values, require(valid, Status.UNRESOLVED))
     )
     rows, cols = zip(*pattern, strict=True)
     lower = SparseTriangular(values, tuple(rows), tuple(cols), (n, n))

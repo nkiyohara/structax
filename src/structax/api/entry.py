@@ -1,36 +1,41 @@
 """Build, plan and execute query trees."""
 
+import sys
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
+from dataclasses import dataclass
+from functools import partial, update_wrapper
+from inspect import signature
 from math import prod
 from pathlib import Path
-from typing import Any, Literal, overload
+from typing import Any, Generic, Literal, ParamSpec, overload
 
-from ..answers import Result
-from ..answers import unwrap as unwrap_results
+from ..algebra import TensorNetwork
 from ..backends import by_name, storage_backend
 from ..errors import PlanningError
+from ..ir import Diagram
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..operators import Dense, Operator
 from ..planner import report
 from ..planner.autotune import tune_plan
-from ..planner.goals import require_query
 from ..planner.structure import (
     Batch,
     batch_queries,
-    split,
+    separate_inputs,
 )
-from ..queries import Query, matrix
+from ..queries import Query, dense_entries
+from ..result import Result, values
 from ..rules import Rules
 from ..serialization.plans import load_or_save_plan, plan_cache_key
-from ._display import _batch_cost
-from ._types import _K, _Q, Results, _QueryRoot, _Tree
-from .calibrate import calibrate_target
-from .plan import Plan, _compile, _named_paths
+from ._batch_cost import _batch_cost
+from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
+from .calibrate import calibrate_hardware
+from .plans import Plan, _compile_plan, _named_paths
 from .registry import default_rules
 
 
-def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
+def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
     """Independent queries over broadcastable leading shapes of parameter and RHS arrays.
 
     ``function`` builds a query tree from shape-only input slices, once per call.
@@ -51,138 +56,498 @@ def batch(function: Callable, *arrays: Any, ndims: int | tuple[int, ...] = 1) ->
     return batch_queries(function, arrays, ndims)
 
 
+_P = ParamSpec("_P")
+
+
+@dataclass(frozen=True, eq=False, init=False)
+class _ComputePolicy(Generic[_P]):
+    """A query builder with a reusable execution policy."""
+
+    build_queries: Callable[_P, Any]
+    errors: Literal["nan", "raise"]
+    _values_errors: Literal["nan", "raise"] | None
+    verify_residuals: bool
+    rules: Rules
+    limits: Limits
+
+    def __init__(self, function, *, errors, verify_residuals, rules, limits):
+        for name, value in (
+            ("build_queries", function),
+            ("errors", "nan" if errors is None else errors),
+            ("_values_errors", errors),
+            ("verify_residuals", verify_residuals),
+            ("rules", rules),
+            ("limits", limits),
+        ):
+            object.__setattr__(self, name, value)
+        for name in ("__name__", "__qualname__", "__module__", "__doc__", "__annotations__"):
+            if hasattr(function, name):
+                object.__setattr__(self, name, getattr(function, name))
+        object.__setattr__(self, "__wrapped__", function)
+
+    def __repr__(self):
+        return f"<compute function {self.__name__}{signature(self.build_queries)}>"
+
+    def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+        if _compiling():
+            from ._torch import compiled_compute
+
+            return compiled_compute(self, None, args, kwargs)
+        return values(self.results(*args, **kwargs), errors=self._values_errors)
+
+    def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
+        query = self.build_queries(*args, **kwargs)
+        return self._builder_plan(query, args, kwargs).results(query)
+
+    def _query_results(self, query):
+        return results(
+            query,
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
+        )
+
+    def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
+        query = self.build_queries(*args, **kwargs)
+        return self._builder_plan(query, args, kwargs)
+
+    def _arguments(self, args, kwargs):
+        bound = signature(self.build_queries).bind(*args, **kwargs)
+        return [(value, name) for name, value in bound.arguments.items()]
+
+    def _builder_plan(self, query, args, kwargs):
+        try:
+            return plan(
+                query, verify_residuals=self.verify_residuals, rules=self.rules, limits=self.limits
+            )
+        except PlanningError as error:
+            if (graph := getattr(error, "_graph", None)) is not None:
+                paths = _named_paths(
+                    graph, separate_inputs(query)[1], self._arguments(args, kwargs), builder=True
+                )
+                raise report.named_error(graph, error, paths) from None
+            raise
+
+    def _inspect(self, args, kwargs):
+        query = self.build_queries(*args, **kwargs)
+        planned = self._builder_plan(query, args, kwargs)
+        slots = separate_inputs(query)[1]
+        arguments = self._arguments(args, kwargs)
+        paths = _named_paths(planned._assembled.graph, slots, arguments, builder=True)
+        return query, planned, paths, slots, arguments
+
+    def explain(self, /, *args: _P.args, **kwargs: _P.kwargs) -> str:
+        query, planned, paths, _, _ = self._inspect(args, kwargs)
+        if isinstance(query, Batch):
+            scalar = planned._explain(paths, brief=True)
+            cost = _batch_cost(planned._cost(labels=paths), query.shape, query.layout.backend)
+            return f"Leading batch shape {query.shape}; one shared scalar plan\n{scalar}\n{cost}"
+        return planned._explain(paths)
+
+    def cost(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Cost:
+        query, planned, paths, _, _ = self._inspect(args, kwargs)
+        cost = planned._cost(labels=paths)
+        return (
+            _batch_cost(cost, query.shape, query.layout.backend)
+            if isinstance(query, Batch)
+            else cost
+        )
+
+    def diagram(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Diagram:
+        """Draw the builder's plan, naming input slots from its arguments."""
+        _, planned, paths, slots, arguments = self._inspect(args, kwargs)
+        labels = {id(value): name for value, name in arguments}
+        defaults = report.input_labels(planned._assembled.graph, paths)
+        return planned.diagram(
+            input_names=[labels.get(id(v), name) for v, name in zip(slots, defaults, strict=True)]
+        )
+
+
+def _compiling():
+    compiler = sys.modules.get("torch.compiler")
+    return compiler is not None and compiler.is_compiling()
+
+
+def _restore(function, options):
+    return ComputeFunction(function, **options)
+
+
+@dataclass(frozen=True, eq=False, init=False, repr=False)
+class ComputeFunction(_ComputePolicy[_P]):
+    """A query builder that runs its queries when called.
+
+    It keeps the builder's name, signature and documentation, and exposes the
+    builder's results, plan, explanation, cost and diagram for the same arguments.
+    In a class it binds to an instance like a function. It copies and pickles
+    like one as well: by name where it is defined in a module or class, and
+    with its instance when bound.
+    """
+
+    def __init__(self, function, *, _method=None, **options):
+        super().__init__(function, **options)
+        # A bound compute function keeps its definition and its receiver.
+        object.__setattr__(self, "_method", _method)
+
+        def entry(*args, **kwargs):
+            return self._execute(*args, **kwargs)
+
+        # torch.compile caches by code object and would keep every compute function
+        # in the one cache of `__call__`. Name a function of this one's own as the
+        # compilation target, the way torch.compile names a function it wrapped.
+        entry.__code__ = entry.__code__.replace()
+        object.__setattr__(self, "_torchdynamo_orig_callable", update_wrapper(entry, function))
+        object.__setattr__(self, "_torchdynamo_wrapper_id", id(self))
+
+    def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+        return self._execute(*args, **kwargs)
+
+    def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+        if self._method is not None and _compiling():
+            definition, instance = self._method
+            return definition._bound(instance, *args, **kwargs)
+        return super()._execute(*args, **kwargs)
+
+    def _bound(self, instance, /, *args, **kwargs):
+        from ._torch import compiled_compute
+
+        return compiled_compute(self, instance, args, kwargs)
+
+    def __set_name__(self, owner, name):
+        object.__setattr__(self, "_attribute", name)
+
+    def __get__(self, instance, owner=None):
+        if instance is None or self._method is not None:
+            return self
+        if _compiling():
+            return partial(self._bound, instance)
+        return ComputeFunction(
+            self.build_queries.__get__(instance, owner),
+            _method=(self, instance),
+            **self._options,
+        )
+
+    @property
+    def _options(self):
+        return {
+            "errors": self._values_errors,
+            "verify_residuals": self.verify_residuals,
+            "rules": self.rules,
+            "limits": self.limits,
+        }
+
+    def __reduce__(self):
+        if self._method is not None:
+            definition, instance = self._method
+            return getattr, (instance, getattr(definition, "_attribute", definition.__name__))
+        found = sys.modules.get(self.__module__)
+        for part in self.__qualname__.split("."):
+            found = getattr(found, part, None)
+        if found is self:
+            return self.__qualname__
+        return _restore, (self.build_queries, self._options)
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        if self._method is None:
+            return self
+        function, (instance, name) = self.__reduce__()
+        return function(deepcopy(instance, memo), name)
+
+
 @overload
 def compute(
-    queries: Query,
+    queries: _QueryRoot[_Tree],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
+    verify_residuals: bool = ...,
+    errors: Literal["nan", "raise"] = ...,
+) -> Any: ...
+
+
+@overload
+def compute(
+    queries: Callable[_P, _QueryRoot],
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+    errors: Literal["nan", "raise"] = ...,
+) -> ComputeFunction[_P]: ...
+
+
+@overload
+def compute(
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
+    errors: Literal["nan", "raise"] = ...,
+) -> Callable[[Callable[_P, _QueryRoot]], ComputeFunction[_P]]: ...
+
+
+def compute(
+    queries=...,
+    /,
+    *,
+    errors: Literal["nan", "raise"] = ...,  # type: ignore[assignment]
+    verify_residuals: bool = True,
+    rules: Rules = default_rules,
+    limits: Limits = Limits(),
+):
+    """Answer queries together, or decorate a function that builds them.
+
+    Queries answered in one call share every factorization they have in common:
+    `inv(K) @ y`, `logdet(K)` and `diagonal(inv(K))` cost one factorization of `K`.
+    Under `jax.jit` the plan is made while JAX traces, so the compiled program holds
+    only the chosen factorizations and later calls never plan again. Eager calls
+    reuse a cached plan for the same structure.
+
+    Stack `@stx.compute` under the framework's compiler: `@jax.jit`,
+    `@eqx.filter_jit` or `@torch.compile` above it, or nothing on NumPy.
+
+    ```python
+    @jax.jit
+    @stx.compute
+    def posterior(d, U, y):
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+        K_inv = stx.inv(K)
+        return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
+    ```
+
+    Args:
+        queries: A query, a tree of queries (tuple, list or dict), a `stx.batch`, or
+            a function that returns one. Given a function, `compute` returns a
+            `ComputeFunction` instead of answering.
+        errors: What a failed answer becomes. By default a failed floating-point or
+            complex value is NaN and a failed integer or boolean value raises.
+            ``"raise"`` raises `NumericalError` for any failure. ``"nan"`` asks for
+            NaN everywhere, so a query with an integer or boolean value, which
+            cannot hold NaN, is rejected with `ValueError` whatever its status.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written. Turning it off skips only this check: an inexact
+            value marked `OK` is still finite.
+        rules: The rules to plan with.
+        limits: The resources the plan may use. A plan that needs more is not
+            considered.
+
+    Returns:
+        The values, in the shape of `queries`, as arrays of the inputs' backend. Use
+        `stx.results` to keep each status and diagnostics.
+
+    Raises:
+        PlanningError: Before anything runs, when no plan answers the queries within
+            `limits`. The message names the missing promise or method that would
+            give one.
+        NumericalError: With ``errors="raise"``, or for a failed integer or boolean
+            answer.
+        ValueError: With ``errors="nan"`` and a query with an integer or boolean
+            value.
+    """
+    if errors is ...:
+        policy = None
+    elif errors in ("nan", "raise"):
+        policy = errors
+    else:
+        raise ValueError('errors must be "nan" or "raise"')
+    if queries is ... or _is_builder(queries):
+        decorate = partial(
+            ComputeFunction,
+            errors=policy,
+            verify_residuals=verify_residuals,
+            rules=rules,
+            limits=limits,
+        )
+        return decorate if queries is ... else decorate(queries)
+    return values(
+        results(queries, verify_residuals=verify_residuals, rules=rules, limits=limits),
+        errors=policy,
+    )
+
+
+def _is_builder(queries):
+    return callable(queries) and not isinstance(
+        queries, (Operator, Query, Batch, Mapping, tuple, list)
+    )
+
+
+@overload
+def results(
+    queries: Query | TensorNetwork,
+    /,
+    *,
+    rules: Rules = ...,
+    limits: Limits = ...,
+    verify_residuals: bool = ...,
 ) -> Result[Any]: ...
 
 
 @overload
-def compute(
+def results(
     queries: tuple[Query, Query],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
+    verify_residuals: bool = ...,
 ) -> tuple[Result[Any], Result[Any]]: ...
 
 
 @overload
-def compute(
+def results(
     queries: tuple[Query, Query, Query],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
+    verify_residuals: bool = ...,
 ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
 
 
 @overload
-def compute(
+def results(
     queries: tuple[Query, Query, Query, Query],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
+    verify_residuals: bool = ...,
 ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
 
 
 @overload
-def compute(
+def results(
     queries: tuple[Query, ...],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
+    verify_residuals: bool = ...,
 ) -> tuple[Result[Any], ...]: ...
 
 
 @overload
-def compute(
+def results(
     queries: list[_Q],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
+    verify_residuals: bool = ...,
 ) -> list[Result[Any]]: ...
 
 
 @overload
-def compute(
+def results(
     queries: Mapping[_K, Query],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
+    verify_residuals: bool = ...,
 ) -> dict[_K, Result[Any]]: ...
 
 
 @overload
-def compute(
+def results(
     queries: _QueryRoot[_Tree],
+    /,
     *,
     rules: Rules = ...,
     limits: Limits = ...,
-    check: bool = ...,
-) -> Results: ...
+    verify_residuals: bool = ...,
+) -> ResultTree: ...
 
 
-def compute(
-    queries: _QueryRoot[_Tree],
+def results(
+    queries,
+    /,
     *,
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
-) -> Results:
-    """Answer the queries together, sharing every factorization they have in common.
+) -> ResultTree:
+    """Answer queries and keep each answer's status and diagnostics.
 
-    The plan depends only on the structure of the queries and is cached, so calling
-    this inside a compiled or differentiated function plans once.
+    The plan is the one `stx.compute` would use; only the return value differs.
+    A `Result` is a PyTree of arrays, so it passes through `jax.jit` and `jax.vmap`.
 
-    `check=False` skips the independent residual check on solves. Numerical kernels
-    still report their own status, including iteration stopping tests.
+    Args:
+        queries: A query or a tree of queries (tuple, list or dict), or a
+            `stx.batch`. For a function decorated with `@stx.compute`, call its
+            `results` method instead.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
 
-    Raises `PlanningError` when no plan exists, before any numerical work.
+    Returns:
+        A `Result` for each query, in the shape of `queries`.
+
+    Raises:
+        PlanningError: When no plan answers the queries within `limits`.
+        TypeError: If `queries` is a function.
     """
-    return plan(queries, rules=rules, limits=limits, check=check)(queries)
-
-
-def unwrap(results: Any, *, mode: Literal["auto", "raise", "checkify", "assert"] = "auto") -> Any:
-    """Recursively check and unwrap Results inside values and PyTree containers."""
-    return unwrap_results(results, mode=mode)
+    if _is_builder(queries):
+        raise TypeError("decorate with @stx.compute and call fn.results(...)")
+    return plan(queries, verify_residuals=verify_residuals, rules=rules, limits=limits).results(
+        queries
+    )
 
 
 def plan(
     queries: _QueryRoot[_Tree],
+    /,
     *,
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     tune: bool = False,
     tune_candidates: int = 5,
     tune_repeats: int = 5,
     cache: str | Path | None = None,
 ) -> "Plan":
-    """Plan statically, or explicitly measure feasible policies with ``tune=True``.
+    """A reusable `Plan` for these queries, made without reading array values.
 
-    Tuning uses concrete arrays on their current backend/device, excludes warmup,
-    and chooses the smallest synchronized median execution time. It never changes
-    global settings or the static plan cache. Tune outside JAX transformations;
-    the returned plan can subsequently be closed over by ``jax.jit``.
-    When ``cache`` is a directory path, static plans are persisted as versioned JSON.
+    A plan depends on the shapes, dtypes, structure and promises of the queries,
+    never on their values, so one plan answers every set of arrays of that
+    structure: `plan(queries).results(other_queries)`.
+
+    Args:
+        queries: A query, a tree of queries, or a `stx.batch`.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
+        names: Labels for operators and right-hand sides in a `PlanningError`, as a
+            mapping or as `(object, name)` pairs when an object is unhashable.
+        tune: Time the feasible candidates on the given arrays instead of ranking
+            them by the cost model. Tuning runs on the arrays' current device,
+            excludes warmup, and keeps the smallest median time. It never changes
+            global settings or the static plan cache. Tune outside JAX
+            transformations; `jax.jit` can then close over the returned plan.
+        tune_candidates: How many candidates to time.
+        tune_repeats: How many timed runs per candidate.
+        cache: A directory in which static plans persist as versioned JSON.
+
+    Returns:
+        The plan. Its `results`, `explain`, `cost` and `diagram` methods answer and
+        describe queries of this structure.
+
+    Raises:
+        PlanningError: When no plan answers the queries within `limits`.
+        SearchBudgetExceeded: When the search stops at `Limits.search_budget`.
     """
     if not isinstance(tune, bool):
         raise TypeError("tune must be a bool")
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
-    if not isinstance(queries, (Batch, Mapping, tuple, list)):
-        require_query(queries)
-    structure, arrays = split(queries)
+    structure, arrays = separate_inputs(queries)
 
     def checked(planned):
         if isinstance(queries, Batch):
@@ -192,34 +557,31 @@ def plan(
     try:
         if not tune:
             if cache is not None:
-                key = plan_cache_key(structure, limits, check, rules)
+                key = plan_cache_key(structure, limits, verify_residuals, rules)
                 return checked(
                     load_or_save_plan(
                         cache,
                         key,
-                        lambda: _compile(
+                        lambda: _static_plan(
                             structure,
                             rules,
                             limits,
-                            check,
-                            by_name(structure.backend).default_dtype,
+                            verify_residuals,
                         ),
                         rules=rules,
                     )
                 )
-            return checked(
-                _compile(structure, rules, limits, check, by_name(structure.backend).default_dtype)
-            )
+            return checked(_static_plan(structure, rules, limits, verify_residuals))
         return tune_plan(
             structure,
             arrays,
             rules,
             limits,
-            check,
+            verify_residuals,
             tune_candidates=tune_candidates,
             tune_repeats=tune_repeats,
-            compile_plan=_compile.__wrapped__,
-            calibrate_target=calibrate_target,
+            make_runner=_compile_plan.__wrapped__,
+            calibrate_hardware=calibrate_hardware,
         )
     except PlanningError as error:
         if names and (graph := getattr(error, "_graph", None)) is not None:
@@ -227,77 +589,130 @@ def plan(
         raise
 
 
-def to_dense(a: Operator, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
+def _static_plan(structure, rules, limits, verify_residuals):
+    dtype = by_name(structure.backend).default_dtype
+    if structure.backend == "torch":
+        from ._torch import plan_outside_dynamo
+
+        return plan_outside_dynamo(_compile_plan, structure, rules, limits, verify_residuals, dtype)
+    return _compile_plan(structure, rules, limits, verify_residuals, dtype)
+
+
+def to_dense(a: Operator, /, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
     """Return the checked matrix of an operator, forming it through its shorter side.
 
     With no limits, allow up to 1,000,000 formed entries (8 MB in float64).
-    An explicit `limits` is honored unchanged; raise `Limits(form=...)` for larger arrays.
+    To allow larger arrays, pass an explicit `Limits(max_dense_entries=...)`.
     A stored dense array retains its native backend and precision unless a backend
     was selected. Under JAX transformations a failed status raises on execution.
-    Use `compute(matrix(a))` to work with the status as an array.
+    Use `results(dense_entries(a))` to work with the status as an array.
     """
     with storage_backend(a.matrix if isinstance(a, Dense) else None):
         return compute(
-            matrix(a), rules=rules, limits=Limits(form=1_000_000) if limits is None else limits
-        ).unwrap()
+            dense_entries(a),
+            rules=rules,
+            limits=Limits(max_dense_entries=1_000_000) if limits is None else limits,
+            errors="raise",
+        )
 
 
 def explain(
     queries: _QueryRoot[_Tree],
+    /,
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     brief: bool = False,
     derivative: Literal["reverse", "forward"] | None = None,
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
 ) -> str:
-    """Explain the plan with optional names for operators and right-hand sides.
+    """The rule tree of the plan for these queries, as text.
 
-    `derivative` compiles reverse or forward derivative IR without numerical execution.
+    Each line names one rule, the operator it applies to, and the queries that
+    share it, as in ``cholesky (K) [shared by solve(K, y), logdet(K)]``. Every
+    rule name is a row of the rules catalog.
+
+    Args:
+        queries: A query, a tree of queries, or a `stx.batch`.
+        names: Labels for operators and right-hand sides, as a mapping or as
+            `(object, name)` pairs when an object is unhashable.
+        brief: Print the rule tree only, without rule statements, sources and
+            promises.
+        derivative: ``"reverse"`` or ``"forward"`` to include the derivative
+            program, compiled without numerical execution.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
+
+    Returns:
+        The explanation.
     """
-    planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
+    planned = plan(
+        queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
+    )
     if isinstance(queries, Batch):
-        paths = _named_paths(planned.assembled.graph, queries.arrays, names) if names else None
+        paths = _named_paths(planned._assembled.graph, queries.arrays, names) if names else None
         text = planned._explain(paths, brief=True, derivative=derivative)
         if not brief:
             text += "\n" + str(
                 _batch_cost(
-                    planned.cost(paths=paths, derivative=derivative),
+                    planned._cost(paths=paths, derivative=derivative),
                     queries.shape,
-                    queries.structure.backend,
+                    queries.layout.backend,
                 )
             )
         return f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
     if not names:
         return planned.explain(brief=brief, derivative=derivative)
-    paths = _named_paths(planned.assembled.graph, split(queries)[1], names)
+    paths = _named_paths(planned._assembled.graph, separate_inputs(queries)[1], names)
     return planned._explain(paths, brief=brief, derivative=derivative)
 
 
 def cost(
     queries: _QueryRoot[_Tree],
+    /,
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     derivative: Literal["reverse", "forward"] | None = None,
+    verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
-    check: bool = True,
 ) -> Cost:
-    """Report cost with named operator sizes and optional right-hand-side labels.
+    """Flops, stored entries and depth of the plan for these queries, per stage.
 
-    Pass pairs, as in `[(A, "m"), (b, "b")]`, when a right-hand side is unhashable.
-    `derivative` includes primal and derivative stages, compiled without execution.
-    Reverse work uses the same three-times AD estimate as forward directional regions.
+    The stages are the shared factorization, each query, and the checks. With
+    `names`, each size is also given as a formula in the named dimensions.
+
+    Args:
+        queries: A query, a tree of queries, or a `stx.batch`.
+        names: Labels for operators and right-hand sides, as a mapping or as pairs,
+            as in ``[(A, "m"), (b, "b")]``, when an object is unhashable.
+        derivative: ``"reverse"`` or ``"forward"`` to add the derivative stages,
+            compiled without execution. Reverse work uses the same three-times
+            estimate as forward directional regions.
+        verify_residuals: Count the residual checks of direct solves.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
+
+    Returns:
+        The cost, printable as a table.
     """
-    planned = plan(queries, names=names, rules=rules, limits=limits, check=check)
-    paths = _named_paths(planned.assembled.graph, split(queries)[1], names) if names else None
-    result = planned.cost(paths=paths, derivative=derivative)
+    planned = plan(
+        queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
+    )
+    paths = (
+        _named_paths(planned._assembled.graph, separate_inputs(queries)[1], names)
+        if names
+        else None
+    )
+    result = planned._cost(paths=paths, derivative=derivative)
     return (
-        _batch_cost(result, queries.shape, queries.structure.backend)
+        _batch_cost(result, queries.shape, queries.layout.backend)
         if isinstance(queries, Batch)
         else result
     )
 
 
-__all__ = ["batch", "compute", "plan", "unwrap", "to_dense", "explain", "cost", "default_rules"]
+__all__ = ["batch", "compute", "plan", "results", "to_dense", "explain", "cost", "default_rules"]

@@ -7,32 +7,68 @@ that is planned by the same search, extraction and assembly as any query. So the
 tangent of a solve reuses the plan's factors, or runs the same named iteration on the
 new right-hand side, and the backend differentiates only the regions of `directional`.
 
+Rules for multilinear maps can use `d.direction(value)` to read the tangent of a
+primal input directly. They use those directions to build ordinary queries for
+the terms of the product rule.
+
 A region of `directional` that would factor or iterate on a varied input is not
 admissible, and the tangent is then refused, as for a derivative. A tangent rule
-declared with `holds_forms=False` recomputes its forms, as `sample` does in reverse.
+declared with `holds_forms=False` recomputes the requested primal form from the varied inputs.
 
 The tangent program is compiled the first time forward mode reaches it, so a plan
 whose queries have derivative rules and no tangent rules still differentiates in
 reverse mode.
 """
 
+from dataclasses import replace
 from functools import cached_property
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..errors import Unsupported
 from ..ir import Builder, Value, guard, run
 from ..ir.trace import current, live, variation
+from ..operators import Operator
+from ..queries import dense_entries
 from ..rules import infer
 from ..rules.closure import as_original
+from ..rules.derivatives import has_nested_action
 from ..rules.polar_wy import linearize_nested_singular_maps
+from ..rules.tensor_network_ad import network_entries_tangent
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
-from .differential import Held, differentiable, finish_derivatives, plan_asked, varied_query
-from .goals import make_query, operand
+from .differential import (
+    Held,
+    differentiable,
+    finish_derivatives,
+    plan_asked,
+    primal_query,
+    rhs_entries,
+    rhs_entry_variation,
+    varied_query,
+)
+from .goals import answer_call, make_query, operand
 
 
 def _fresh(value):
     return Value(value.shape, value.dtype)
+
+
+class _InputDifferential:
+    """A directional derivative with access to the individual input directions."""
+
+    def __init__(self, differentiate, directions, fixed):
+        self._differentiate = differentiate
+        self._directions = directions
+        self.fixed = fixed
+
+    def __call__(self, function, *, at=None):
+        """Differentiate on the root query or on a subquery of its primal inputs."""
+        return self._differentiate(function, at)
+
+    def direction(self, value):
+        """Return the direction of a primal input, or None if the input is fixed."""
+        return self._directions.get(value)
 
 
 class Forward:
@@ -59,24 +95,49 @@ class Forward:
             inputs,
             properties=lambda op: infer(op, self.graph.rules),
             default_dtype=self.graph.default_dtype,
-            check=self.graph.check,
+            verify_residuals=self.graph.verify_residuals,
         )
 
-    def _differential(self, goal, actuals, rule, directions):
-        points = tuple(dict.fromkeys(v for v in actuals if v in directions))
-        tangents = tuple(directions[v] for v in points)
+    def _differential(self, goal, actuals, rule, directions, held):
+        def d(function, at):
+            subject, slots = (goal, actuals) if at is None else answer_call(at, self.backend.name)
+            points = tuple(dict.fromkeys(v for v in slots if v in directions))
+            tangents = tuple(directions[v] for v in points)
+            original = make_query(subject, slots)
+            fixed_vector = getattr(original, "vector", None)
+            vector = None
+            wire_rhs = isinstance(fixed_vector, TensorNetwork)
+            if wire_rhs or isinstance(fixed_vector, Operator) and has_nested_action(fixed_vector):
+                vector = rhs_entries(fixed_vector)
+                if differentiable(vector):
+                    # The coefficient variation needs the primal RHS entries.
+                    tangent = (
+                        network_entries_tangent(fixed_vector, vector, differential, rhs=True)
+                        if wire_rhs
+                        else d(
+                            lambda q: rhs_entry_variation(
+                                differential.fixed(fixed_vector), q.operator
+                            ),
+                            dense_entries(fixed_vector),
+                        )
+                    )
+                    points = (*points, vector)
+                    tangents = (*tangents, tangent)
 
-        def d(function):
             def region(*params):
                 target = current()
                 moving = dict(zip(points, params, strict=True))
-                args = tuple(moving.get(v, v) for v in actuals)
+                args = tuple(moving.get(v, v) for v in slots)
                 trace = self._builder(params)
                 with trace:
-                    query = varied_query(goal, args)
+                    query = varied_query(subject, args)
                     query = linearize_nested_singular_maps(
                         query, dict(zip(params, points, strict=True))
                     )
+                    if vector is not None:
+                        query = replace(query, vector=moving.get(vector, vector))
+                    elif isinstance(fixed_vector, Operator):
+                        query = replace(query, vector=rhs_entries(query.vector))
                     expression = function(query)
                 bound, recomputed, holes = {}, set(), []
                 for hole in trace.holes:
@@ -84,7 +145,7 @@ class Forward:
                     if not rule.holds_forms and operand(q, self.backend.name) == operand(
                         query, self.backend.name
                     ):
-                        result, allowed = self.saved.recompute(target, goal, args)
+                        result, allowed = self.saved.recompute(target, subject, args)
                         bound.update(zip(components(out), components(result), strict=True))
                         recomputed.update(allowed)
                     else:
@@ -97,6 +158,7 @@ class Forward:
                     varied=params,
                     bound=bound,
                     holes=holes,
+                    held=self.saved.bindings(held) if rule.holds_forms else (),
                 )
                 value = resolve(expression)
                 body, _ = live(target.body, (value, *value.guards))
@@ -112,17 +174,27 @@ class Forward:
             value = region()
             return guard(kernels.zeros(value.shape, dtype=value.dtype), *value.guards)
 
-        return d
+        differential = _InputDifferential(d, directions, lambda a: self.saved._fixed(a, held))
+        return differential
+
+    @property
+    def program(self):
+        return self._compiled[0]
+
+    @property
+    def rules_used(self):
+        return self._compiled[1]
 
     @cached_property
-    def program(self):
+    def _compiled(self):
         """The tangent program over the inputs, the held forms, the primal answers and
         the input tangents. Refused with the reason when a query has no tangent rule or
         a region of `directional` is not admissible."""
         works = trial_program(self.graph, lambda a: Forward(a, self.backend)._compile())
-        return self._compile(works)
+        rules_used = {}
+        return self._compile(works, rules_used), rules_used
 
-    def _compile(self, works=None):
+    def _compile(self, works=None, rules_used=None):
         primal = self.assembled.program
         n = len(self.graph.roots)
         held = tuple(_fresh(r.value) for r in primal.results[n:])
@@ -140,15 +212,21 @@ class Forward:
                     zeros = tuple(kernels.zeros(v.shape, dtype=v.dtype) for v in parts)
                     roots.append(zeros if multiple else zeros[0])
                     continue
-                query = make_query(goal, actuals)
+                query = primal_query(goal, actuals)
                 rule = self.saved.differential("tangent", query, index)
                 fixed = (
                     self.saved.query(query, held) if rule.holds_forms and not rule.via else query
                 )
+                if isinstance(getattr(fixed, "vector", None), Operator) and (
+                    not isinstance(query.operator, TensorNetwork) or query.method is not None
+                ):
+                    fixed = replace(fixed, vector=rhs_entries(fixed.vector))
                 value = parts if multiple else parts[0]
-                d = self._differential(goal, actuals, rule, directions)
+                d = self._differential(goal, actuals, rule, directions, held)
                 try:
-                    result = self.saved.invoke(rule, query, fixed, (value, d), held, index)
+                    result = self.saved.invoke(
+                        rule, query, fixed, (value, d), held, index, rules_used=rules_used
+                    )
                 except Unsupported as error:
                     raise derivative_error(
                         self.graph, str(error), mode="forward", root=index, works=works
@@ -165,7 +243,11 @@ class Forward:
             with target:
                 try:
                     resolve = plan_asked(
-                        self.graph, trace, target, tuple(v for r in roots for v in components(r))
+                        self.graph,
+                        trace,
+                        target,
+                        tuple(v for r in roots for v in components(r)),
+                        held=self.saved.bindings(held),
                     )
                 except Unsupported as error:
                     raise derivative_error(
@@ -201,9 +283,15 @@ class Forward:
 
     def _tangent(self, arguments, tangents, result):
         records, held = result
-        primals = tuple(v for value, _, _ in records for v in components(value))
-        arrays = (*arguments, *held, *primals, *(tangents[i] for i in self.floating))
         table = self.backend.kernels
+        # A failing RHS column is masked again at the output. Give its primal
+        # answer a finite placeholder so contractions can still use good columns.
+        primals = tuple(
+            table["where"](status == 0, v, 0) if status.ndim else v
+            for value, status, _ in records
+            for v in components(value)
+        )
+        arrays = (*arguments, *held, *primals, *(tangents[i] for i in self.floating))
         answers = []
         for tangent, (_, status, diagnostics), answer in zip(
             run(self.program, arrays, self.backend), records, self.program.results, strict=True

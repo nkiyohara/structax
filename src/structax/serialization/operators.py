@@ -5,12 +5,14 @@ import os
 from dataclasses import fields, is_dataclass
 from enum import Enum
 from importlib import import_module
+from numbers import Number
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
+from ..algebra import Axis, Signature, TensorNetwork, TensorNode, TensorSpace, Wire
 from ..backends import by_name, canonical_dtype, use_backend
 from ..errors import Unsupported
 from ..fields import Structured
@@ -31,7 +33,23 @@ def _record_types():
     """Discover stored operator records after the public package loads its families."""
     import_module("structax")
     records = {
-        kind.__name__: kind for kind in (Property, MatrixFunction, SparseAnalysis, SparseQRAnalysis)
+        kind.__name__: kind
+        for kind in (
+            Property,
+            MatrixFunction,
+            SparseAnalysis,
+            SparseQRAnalysis,
+            Axis,
+            TensorNode,
+            *(
+                kind
+                for kind in TensorNode.__subclasses__()
+                if kind.__module__ == TensorNode.__module__
+            ),
+            Signature,
+            TensorSpace,
+            Wire,
+        )
     }
     for kind in Structured.__subclasses__():
         if kind.__module__ == "structax.structures.hierarchical.operators" and kind.__name__ in {
@@ -48,16 +66,10 @@ def _record_types():
             continue
         seen.add(kind)
         pending.extend(kind.__subclasses__())
-        if kind.__module__ == "structax.structures.tensor_ops" and kind.__name__ in {
-            "_CPUnfold",
-            "_TuckerCore",
-        }:
-            records[kind.__name__.lstrip("_")] = kind
-            continue
         if (
             not kind.__module__.startswith("structax.")
             or kind.shape is Operator.shape
-            or not kind.serializable
+            or not kind._serializable
         ):
             continue
         name = kind.__name__
@@ -77,11 +89,49 @@ def _json(value):
 
 
 def _record(value, encode):
-    return {field.name: encode(getattr(value, field.name)) for field in fields(value)}
+    parts = {}
+    for field in fields(value):
+        part = getattr(value, field.name)
+        if (
+            field.name == "coefficient"
+            and isinstance(value, TensorNetwork)
+            and isinstance(part, np.generic)
+        ):
+            # A NumPy coefficient is a static number, including on JAX or Torch.
+            parts[field.name] = _encode(part, records={})
+        else:
+            parts[field.name] = encode(part)
+    return parts
 
 
 def _type_name(kind):
     return f"{kind.__module__}.{kind.__qualname__}"
+
+
+def _restore_tensor_network(parts, coefficient_type):
+    """Restore an already canonical incidence table with its exact storage bindings."""
+    nodes, scalars, wires = (parts[name] for name in ("nodes", "_coefficients", "wires"))
+    outputs, inputs = parts["output_ports"], parts["input_ports"]
+    if (
+        not all(isinstance(items, tuple) for items in (nodes, scalars, wires, outputs, inputs))
+        or not all(isinstance(node, TensorNode) for node in nodes)
+        or not all(isinstance(node, coefficient_type) for node in scalars)
+        or not all(isinstance(wire, Wire) for wire in wires)
+        or not isinstance(parts["coefficient"], Number)
+    ):
+        raise ValueError("Invalid tensor network record")
+    for port in (*outputs, *inputs, *(p for node in (*nodes, *scalars) for p in node.ports)):
+        if type(port) is not int or not 0 <= port < len(wires):
+            raise ValueError("wire index outside the incidence table")
+    for node in (*nodes, *scalars):
+        if tuple(wires[port].axis for port in node.ports) != node.signature.axes:
+            raise ValueError("generator port disagrees with wire type")
+    # Canonicalization can reorder interchangeable generators or create new zero
+    # storage. Both would change the input slots referenced by compiled instructions.
+    network = object.__new__(TensorNetwork)
+    for name, value in parts.items():
+        object.__setattr__(network, name, value)
+    return network
 
 
 def _encode(value, array=None, *, records=None):
@@ -170,6 +220,8 @@ def _decode(value, array, *, records=None):
         return complex(*map(float.fromhex, data))
     if tag == "dtype":
         return _array_dtype(data)
+    if tag == "scalar":
+        return _decode_scalar(data)
     if tag == "enum" and data[0] == _type_name(SparseOrdering):
         return SparseOrdering(child(data[1]))
     if tag in ("tuple", "list", "frozenset"):
@@ -185,9 +237,18 @@ def _decode(value, array, *, records=None):
         kind = records.get(name)
         if kind is None:
             raise ValueError(f"Unknown checkpoint record {name!r}")
+        if name == "TensorNetwork" and isinstance(parts, dict):
+            # Version-one checkpoints predating typed cancellation have no scalar storage.
+            parts = {"_coefficients": {"tuple": []}, **parts}
         if not isinstance(parts, dict) or parts.keys() != {field.name for field in fields(kind)}:
             raise ValueError(f"Invalid fields for checkpoint record {name!r}")
-        return kind(**{key: child(part) for key, part in parts.items()})
+        decoded = {key: child(part) for key, part in parts.items()}
+        if kind is TensorNetwork:
+            if isinstance(coefficient := parts["coefficient"], dict) and "array" in coefficient:
+                # Early manifests could store a static NumPy scalar as a 0D array.
+                decoded["coefficient"] = _array_on_host(decoded["coefficient"]).reshape(())[()]
+            return _restore_tensor_network(decoded, records["_Coefficient"])
+        return kind(**decoded)
     raise ValueError(f"Unknown checkpoint entry {tag!r}")
 
 
@@ -196,6 +257,10 @@ def _array_dtype(dtype):
     if dtype.fields is not None or dtype.kind not in "biufc":
         raise ValueError(f"Unsupported checkpoint array dtype {dtype}")
     return dtype
+
+
+def _decode_scalar(data):
+    return np.frombuffer(bytes.fromhex(data[1]), dtype=_array_dtype(data[0])).reshape(())[()]
 
 
 def _array_on_host(value):

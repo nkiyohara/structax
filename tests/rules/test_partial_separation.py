@@ -1,9 +1,9 @@
 """Partial Kronecker axis separation: one axis reduced jointly, the other left as a block
 per mode, never formed whole.
 
-K = C₁ ⊗ B₁ + C₂ ⊗ B₂ with C₁, C₂ circulant (one Fourier basis for both) and B₁, B₂
+K = C₁ ⊗ B₁ + C₂ ⊗ B₂ with C₁, C₂ circulant (one DFT basis for both) and B₁, B₂
 symmetric banded (no shared basis). Reducing the circulant axis leaves one banded block
-per Fourier mode, d₁ᵢ B₁ + d₂ᵢ B₂, which is banded again.
+per DFT mode, d₁ᵢ B₁ + d₂ᵢ B₂, which is banded again.
 """
 
 import jax
@@ -12,8 +12,6 @@ import numpy as np
 import pytest
 
 import structax as stx
-
-jax.config.update("jax_enable_x64", True)
 
 rng = np.random.default_rng(8)
 
@@ -67,7 +65,7 @@ arrays = (c1, c2, o1, d1, o2, d2)
 
 def test_solve_and_logdet_without_forming():
     K = operator(*arrays)
-    x, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
+    x, logdet = stx.results((stx.solve(K, y), stx.logdet(K)))
     assert x.ok and logdet.ok
     k = dense(*arrays)
     np.testing.assert_allclose(x.value, jnp.linalg.solve(k, y), rtol=1e-12, atol=1e-12)
@@ -86,7 +84,7 @@ def test_explain_marks_the_banded_cholesky_shared_by_solve_and_logdet():
 
 
 def test_cost_is_known_and_small():
-    """m banded solves of side n, two Fourier transforms of the right-hand side: far
+    """m banded solves of side n, two DFT transforms of the right-hand side: far
     below one dense factorization of side m n."""
     K = operator(*arrays)
     (row,) = stx.cost(stx.solve(K, y)).queries.values()
@@ -109,7 +107,7 @@ def test_full_separation_is_still_chosen_when_both_axes_reduce():
 
 def test_derivatives_in_both_modes():
     def logdet(*arrays):
-        return stx.compute(stx.logdet(operator(*arrays))).value
+        return stx.compute(stx.logdet(operator(*arrays)))
 
     def reference(*arrays):
         return jnp.linalg.slogdet(dense(*arrays))[1]
@@ -128,7 +126,7 @@ def test_derivatives_in_both_modes():
 def test_torch_reverse_mode():
     torch = pytest.importorskip("torch")
     tensors = tuple(torch.tensor(np.asarray(a), requires_grad=True) for a in arrays)
-    value = stx.compute(stx.logdet(operator(*tensors))).value
+    value = stx.compute(stx.logdet(operator(*tensors)))
     value.backward()
     expected = jax.grad(lambda d1: jnp.linalg.slogdet(dense(c1, c2, o1, d1, o2, d2))[1])(d1)
     np.testing.assert_allclose(tensors[3].grad.numpy(), expected, rtol=1e-10)
@@ -150,9 +148,9 @@ def test_three_term_partial_separation_with_identity_shift():
     )
     rhs = jnp.cos(jnp.arange(size * blocks, dtype=float))
     query = stx.solve(coefficient, rhs)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "separate_one_axis" in plan.explain()
-    answer = plan(query)
+    answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(
         answer.value,

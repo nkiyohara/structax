@@ -30,14 +30,17 @@ $P^{-1}$. This notebook does that for a smoothing spline and for a Laplace
 approximation to a model of binary data, plots the posteriors, and checks every
 number against SciPy or a dense computation.
 
-Each Structax computation below is wrapped in `jax.jit`, so its plan is chosen and
-compiled once and later calls with new data reuse the compiled program.
+The spline below is a function decorated with `@stx.compute`, written as the
+mathematics reads: $P^{-1} b$, $\operatorname{diag}(P^{-1})$, draws from
+$\mathcal{N}(0, P^{-1})$ and $\log\det P$. It returns plain arrays. Wrapped in
+`jax.jit`, its plan is chosen and compiled once, and later calls with new data reuse
+the compiled program.
 
 **Hardware:** CPU. A GPU is optional, for larger problem sizes.
 
-**You'll use:** `stx.banded` ([Operators](../reference/operators.md)); the queries
-`stx.solve`, `stx.diagonal(stx.inv(...))`, `stx.sample` and `stx.logdet`
-([Queries](../reference/queries.md)); shared factors in `stx.explain`
+**You'll use:** `stx.banded` ([Operators](../reference/operators.md)); `stx.inv`,
+`stx.diagonal`, `stx.sample` and `stx.logdet` ([Queries](../reference/queries.md));
+`@stx.compute` and the shared factors its plan explains
 ([Planning and limits](../guide/planning-and-limits.md)); and
 `structax.implicit.minimize` ([Implicit functions](../reference/implicit.md)).
 
@@ -53,7 +56,7 @@ from structax.implicit import minimize
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
-limits = stx.Limits(form=0)  # never form a dense matrix: no silent O(n^3) fallback
+limits = stx.Limits(max_dense_entries=0)  # never form a dense matrix: no O(n³) fallback
 ```
 
 ## A smoothing spline in precision form
@@ -88,56 +91,50 @@ b = w * y
 key = jax.random.key(0)
 
 
-def spline_queries(d0, d1, d2, b, key):
+@stx.compute(limits=limits)
+def spline(d0, d1, d2, b, key):
     P = stx.banded((d2, d1, d0, d1, d2), (-2, -1, 0, 1, 2), stx.positive_definite)
-    queries = (
-        stx.solve(P, b),
-        stx.diagonal(stx.inv(P)),
-        stx.sample(stx.inv(P), key, count=3),
-        stx.logdet(P),
-    )
-    return P, queries
+    P_inv = stx.inv(P)
+    return P_inv @ b, stx.diagonal(P_inv), stx.sample(P_inv, key, num_samples=3), stx.logdet(P)
 
 
-spline = jax.jit(lambda *args: stx.compute(spline_queries(*args)[1], limits=limits))
-mean, variance, centered, logdet = (result.unwrap() for result in spline(d0, d1, d2, b, key))
+mean, variance, centered, logdet = jax.jit(spline)(d0, d1, d2, b, key)
 draws = mean[:, None] + centered
-
-P, queries = spline_queries(d0, d1, d2, b, key)
-print(stx.explain(queries, names={P: "P"}, limits=limits, brief=True))
+print(spline.plan(d0, d1, d2, b, key).explain(brief=True))
 print("shapes:", mean.shape, variance.shape, draws.shape)
 ```
 
 ```text
-solve(P, y)
-  through_a_form  (P)
-    banded_cholesky  (P)  [shared by solve(P, y), diagonal(inv(P)), sample(inv(P)), logdet(P)]
-    apply_product  (P)
-      solve_banded_triangular  (the root of P)
-      solve_banded_triangular  (the root of P, adjoint)
-diagonal(inv(P))
-  through_a_form  (inv(P))
-    banded_cholesky  (P)  [shared]
-    selected_inversion  (P)
-sample(inv(P))
-  sample_from_root  (inv(P))
-    root_inverse  (inv(P))
-      banded_cholesky  (P)  [shared]
-    solve_banded_triangular  (the root of P, adjoint)
-logdet(P)
-  through_a_form  (P)
-    banded_cholesky  (P)  [shared]
-    logdet_congruent  (P)
-      logabsdet_banded_triangular  (the root of P)
-        diagonal_structured  (the root of P)
-        logabsdet_leaf  (within the root of P)
+solve(K, y)
+  through_a_form  (K)
+    banded_cholesky  (K)  [shared by solve(K, y), diagonal(inv(K)), sample(inv(K)), logdet(K)]
+    apply_product  (K)
+      solve_banded_triangular  (the square-root factor of K)
+      solve_banded_triangular  (the square-root factor of K, adjoint)
+diagonal(inv(K))
+  through_a_form  (inv(K))
+    banded_cholesky  (K)  [shared]
+    selected_inversion  (K)
+sample(inv(K))
+  sample_from_sqrt_factor  (inv(K))
+    sqrt_factor_inverse  (inv(K))
+      banded_cholesky  (K)  [shared]
+    solve_banded_triangular  (the square-root factor of K, adjoint)
+logdet(K)
+  through_a_form  (K)
+    banded_cholesky  (K)  [shared]
+    logdet_congruent  (K)
+      logabsdet_banded_triangular  (the square-root factor of K)
+        diagonal_structured  (the square-root factor of K)
+        logabsdet_leaf  (intermediate of the square-root factor of K)
 shapes: (10000,) (10000,) (10000, 3)
 ```
 
 **What Structax did.** One banded Cholesky factor $P = LL^\top$ serves all four
-queries; the tree marks it `[shared by …]` once and `[shared]` after. The mean is two
-banded triangular solves. The variances come from selected inversion, which computes
-only the entries of $P^{-1}$ inside the band of $L$, in $O(n)$. A draw from
+queries; the tree marks it `[shared by …]` once and `[shared]` after. (The explanation
+calls the queried operator $K$ and the right-hand side $y$.) The mean is two banded
+triangular solves. The variances come from selected inversion, which computes only the
+entries of $P^{-1}$ inside the band of $L$, in $O(n)$. A draw from
 $\mathcal{N}(0, P^{-1})$ is one adjoint triangular solve $L^{-\top}\xi$.
 
 The figure shows what those four answers mean. Where data are dense, the posterior
@@ -247,17 +244,18 @@ def hessian(z, y):
 
 @jax.jit
 def laplace(y, key):
-    mode = minimize(objective, jnp.zeros(n_binary), y, hessian=hessian, limits=limits).value
+    mode = minimize(objective, jnp.zeros(n_binary), y, hessian=hessian, limits=limits)
     Q, P = precision(main), hessian(mode, y)
+    P_inv = stx.inv(P)
     queries = (
-        stx.diagonal(stx.inv(P)),
-        stx.sample(stx.inv(P), key, count=3),
+        stx.diagonal(P_inv),
+        stx.sample(P_inv, key, num_samples=3),
         stx.logdet(P),
         stx.logdet(Q),
     )
     variance, centered, logdet_p, logdet_q = stx.compute(queries, limits=limits)
-    log_evidence = -objective(mode, y) + (logdet_q.value - logdet_p.value) / 2
-    return mode, variance.value, mode[:, None] + centered.value, log_evidence
+    log_evidence = -objective(mode, y) + (logdet_q - logdet_p) / 2
+    return mode, variance, mode[:, None] + centered, log_evidence
 
 
 laplace_key = jax.random.key(4)
@@ -353,5 +351,5 @@ true probability within the ± 2 sd band at 90% of points: True
   network, with the curvature as diagonal plus low rank.
 - [Distributions](../guide/distributions.md): Gaussian and Student-t distributions over
   any structured covariance or precision, with densities, draws and conditioning.
-- [Results and failures](../guide/results-and-failures.md): what `unwrap` does when a
-  status is not `OK`.
+- [Results and failures](../guide/results-and-failures.md): what a computation returns
+  when its status is not `OK`, and how `stx.results` keeps the status.

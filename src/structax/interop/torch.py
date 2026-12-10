@@ -13,6 +13,7 @@ import torch
 from torch import Tensor, nn
 from torch.utils._pytree import TreeSpec, tree_flatten
 
+from ..backends.torch import split_args as split_args
 from ..fields import literal_key
 from ..operators import Operator, hessian, jacobian, sparse
 from ..operators import linear as _linear
@@ -45,30 +46,6 @@ class _Coordinates:
             (part if dtype.is_complex else part.real).reshape(shape).to(dtype)
             for part, shape, dtype in zip(parts, self.shapes, self.dtypes, strict=True)
         )
-
-
-@dataclass(frozen=True)
-class _Inputs:
-    tree: TreeSpec
-    static: tuple[tuple[int, Any], ...]
-
-    def __call__(self, arrays):
-        leaves = list(arrays)
-        for index, leaf in self.static:
-            leaves.insert(index, leaf)
-        return self.tree.unflatten(leaves)
-
-
-def split_args(tree):
-    """Separate tensor leaves from static arguments and return a restorer and tensors."""
-    leaves, definition = tree_flatten(tree)
-    arrays, static = [], []
-    for index, leaf in enumerate(leaves):
-        if isinstance(leaf, Tensor):
-            arrays.append(leaf)
-        else:
-            static.append((index, leaf))
-    return _Inputs(definition, tuple(static)), tuple(arrays)
 
 
 def _state(module):
@@ -276,7 +253,7 @@ _cached_differential = lru_cache(maxsize=128)(_differential_action)
 
 
 @dataclass(frozen=True)
-class Space:
+class ModuleCoordinates:
     """The selected parameters of a PyTorch module in flat coordinates."""
 
     vector: Tensor
@@ -340,12 +317,12 @@ class Space:
         return self._differential(hessian, f, args)
 
 
-def space(
+def module_coordinates(
     model: nn.Module,
     filter_spec: Callable[[nn.Parameter], bool] | None = None,
     *,
     resource_copies: _ResourceCopies = (),
-) -> Space:
+) -> ModuleCoordinates:
     """Give the selected parameters flat coordinates. The filter defaults to `p.requires_grad`.
 
     Jacobians and Hessians use the module configuration captured here.
@@ -370,7 +347,7 @@ def space(
         example = next(iter(frozen.values()), None)
         dtype = example.dtype if _inexact(example) else torch.get_default_dtype()
         vector = torch.empty(0, dtype=dtype, device=getattr(example, "device", None))
-    return Space._create(
+    return ModuleCoordinates._create(
         vector,
         _ModuleSnapshot.of(model, state.values(), resource_copies),
         tuple(parameters),
@@ -498,4 +475,4 @@ def from_torch_sparse(
     return sparse(values, rows, cols, tensor.shape, *properties)
 
 
-__all__ = ["Space", "from_torch_sparse", "linear", "space"]
+__all__ = ["ModuleCoordinates", "module_coordinates", "linear", "from_torch_sparse"]

@@ -35,7 +35,7 @@ def test_scan_depth_and_parallel_ranking(n):
     assert "n" in str(sequential.depth)
     if n > 1:
         assert "log₂(n)" in str(parallel.depth)
-    profile = stx.TargetProfile(
+    profile = stx.api.HardwareProfile(
         "parallel", flops_per_second=1e15, bytes_per_second=1e15, depth_seconds=1
     )
 
@@ -63,7 +63,7 @@ def test_map_and_batched_kernels_preserve_depth_and_class_partition():
 
 
 def test_target_class_rates_are_immutable_and_canonical():
-    profile = stx.TargetProfile(
+    profile = stx.api.HardwareProfile(
         "classes",
         flops_per_second=1,
         bytes_per_second=10,
@@ -84,7 +84,7 @@ def test_target_class_rates_are_immutable_and_canonical():
 def test_explicit_cpu_calibration(backend):
     if backend == "torch":
         pytest.importorskip("torch")
-    profile = stx.calibrate_target(
+    profile = stx.calibrate_hardware(
         backend=backend, device="cpu", dtype=np.float32, size=16, repeats=2
     )
     assert profile.device is not None and "cpu" in profile.device.lower()
@@ -106,17 +106,17 @@ def test_calibration_device_objects_and_active_default():
 
     # A meta default distinguishes inheritance from an explicit CPU override on CPU-only CI.
     with torch.device("meta"):
-        default = stx.calibrate_target(backend="torch", size=8, repeats=1)
-        explicit = stx.calibrate_target(
+        default = stx.calibrate_hardware(backend="torch", size=8, repeats=1)
+        explicit = stx.calibrate_hardware(
             backend="torch", device=torch.device("cpu"), size=8, repeats=1
         )
     assert (default.device, explicit.device) == ("meta", "cpu")
     with jax.default_device(jax.devices("cpu")[0]):
-        profile = stx.calibrate_target(backend="jax", size=8, repeats=1)
+        profile = stx.calibrate_hardware(backend="jax", size=8, repeats=1)
     assert profile.device == str(jax.devices("cpu")[0])
-    stx.calibrate_target(backend="jax", device=jax.devices("cpu")[0], size=8, repeats=1)
+    stx.calibrate_hardware(backend="jax", device=jax.devices("cpu")[0], size=8, repeats=1)
     with pytest.raises(ValueError, match="NumPy"):
-        stx.calibrate_target(backend="numpy", device="cuda", size=8)
+        stx.calibrate_hardware(backend="numpy", device="cuda", size=8)
 
 
 def test_torch_cuda_calibration_and_tuning():
@@ -124,14 +124,14 @@ def test_torch_cuda_calibration_and_tuning():
 
     if not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable or disabled for this CPU test run")
-    profile = stx.calibrate_target(backend="torch", device="cuda:0", size=16, repeats=2)
+    profile = stx.calibrate_hardware(backend="torch", device="cuda:0", size=16, repeats=2)
     assert profile.device == "cuda:0"
     with stx.use_backend("torch"), torch.device("cuda:0"):
-        default = stx.calibrate_target(backend="torch", size=16, repeats=1)
+        default = stx.calibrate_hardware(backend="torch", size=16, repeats=1)
         assert default.device == "cuda:0"
         q = stx.solve(stx.diag(torch.arange(1.0, 9.0)), torch.ones(8))
-        p = stx.plan(q, tune=True, tune_repeats=2, limits=stx.Limits(target=profile))
-        assert p(q).value.is_cuda
+        p = stx.plan(q, tune=True, tune_repeats=2, limits=stx.Limits(cost_model=profile))
+        assert p(q).is_cuda
         assert p.tuning.device == "cuda:0"
 
 
@@ -148,10 +148,12 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
         elif backend == "torch":
             values, update, rhs = map(torch.as_tensor, (values, update, rhs))
         query = stx.solve(stx.diag(values, stx.positive_definite) + stx.low_rank(update), rhs)
-        target = stx.calibrate_target(
+        target = stx.calibrate_hardware(
             backend=backend, device="cpu", dtype=np.float32, size=16, repeats=2
         )
-        limits = stx.Limits(form=64, memory=10000, flops=10000, target=target)
+        limits = stx.Limits(
+            max_dense_entries=64, max_stored_entries=10000, max_flops=10000, cost_model=target
+        )
         static = stx.plan(query, limits=limits)
         tuned = stx.plan(query, limits=limits, tune=True, tune_candidates=3, tune_repeats=3)
         assert stx.plan(query, limits=limits) is static
@@ -165,18 +167,19 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
         assert best.index == tuned.tuning.selected
         assert tuple(r.name for r in tuned.rules_used) == best.rules
         assert all(
-            t.work.flops <= limits.flops and t.work.memory <= limits.memory for t in measurements
+            t.work.flops <= limits.max_flops and t.work.stored_entries <= limits.max_stored_entries
+            for t in measurements
         )
         expected = np.linalg.solve(np.diag(np.arange(1, 9)) + np.ones((8, 8)) / 32, np.ones(8))
-        np.testing.assert_allclose(tuned(query).unwrap(), expected, rtol=1e-5)
+        np.testing.assert_allclose(tuned(query, errors="raise"), expected, rtol=1e-5)
         stages = tuned.telemetry
-        assert {"plan", "factor", "check", "execute"} <= {stage.stage for stage in stages}
+        assert {"plan", "factor", "checks", "execute"} <= {stage.stage for stage in stages}
         assert any(stage.stage.startswith("solve") for stage in stages)
         assert stages[-1].seconds == best.seconds
-        assert sum((t.work for t in static.telemetry), k.Work()) == static.program.work
+        assert sum((t.work for t in static.telemetry), k.Work()) == static._program.work
         assert "depth" in str(tuned.cost()) and "Depth" in tuned.cost()._repr_html_()
         if backend == "jax":
-            function = jax.jit(lambda b: tuned(stx.apply(query.operator, b)).value)
+            function = jax.jit(lambda b: tuned(stx.apply(query.operator, b)))
             np.testing.assert_allclose(function(rhs), expected, rtol=1e-5)
 
 
@@ -184,13 +187,11 @@ def test_automatic_calibration_and_tracing_rejection():
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
         tuned = stx.plan(query, tune=True, tune_repeats=1, tune_candidates=1)
-        assert isinstance(tuned.tuning.target, stx.TargetProfile)
-        assert tuned.tuning.target.device == "cpu"
+        assert isinstance(tuned.tuning.cost_model, stx.api.HardwareProfile)
+        assert tuned.tuning.cost_model.device == "cpu"
     with pytest.raises(ValueError, match="concrete"):
         jax.jit(
-            lambda b: (
-                stx.plan(stx.solve(stx.diag(b), b), tune=True)(stx.solve(stx.diag(b), b)).value
-            )
+            lambda b: stx.plan(stx.solve(stx.diag(b), b), tune=True)(stx.solve(stx.diag(b), b))
         )(jnp.ones(2))
 
 
@@ -198,12 +199,14 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("infeasible work was executed")
 
-    monkeypatch.setattr(stx.Plan, "_primal", forbidden)
+    from structax.api import Plan
+
+    monkeypatch.setattr(Plan, "_primal", forbidden)
     with stx.use_backend("numpy"), pytest.raises(stx.PlanningError):
         stx.plan(
             stx.solve(stx.diag(np.ones(8)), np.ones(8)),
             tune=True,
-            limits=stx.Limits(flops=0, memory=0),
+            limits=stx.Limits(max_flops=0, max_stored_entries=0),
         )
 
 
@@ -211,7 +214,7 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
 def test_calibrated_cost_rank_correlation(record_property):
     predicted, observed = [], []
     with stx.use_backend("numpy"):
-        target = stx.calibrate_target(backend="numpy", device="cpu", size=128, repeats=5)
+        target = stx.calibrate_hardware(backend="numpy", device="cpu", size=128, repeats=5)
         cases = []
         for family in ("diagonal", "circulant"):
             for size in (128, 8192, 131072):
@@ -222,10 +225,10 @@ def test_calibrated_cost_rank_correlation(record_property):
                     column[0], column[1], column[-1] = 3.0, -0.25, -0.25
                     operator = stx.circulant(column, stx.positive_definite)
                 q = stx.solve(operator, np.ones(size))
-                p = stx.plan(q, limits=stx.Limits(target=target))
+                p = stx.plan(q, limits=stx.Limits(cost_model=target))
                 cases.append(f"{family}-{size}")
-                predicted.append(float(target_time(target, p.program.body, p.program.work)))
-                observed.append(measure(lambda: p(q).value, repeats=5))
+                predicted.append(float(target_time(target, p._program.body, p._program.work)))
+                observed.append(measure(lambda: p(q), repeats=5))
     record_property("cases", cases)
     correlation = float(spearmanr(predicted, observed).statistic)
     record_property("spearman", correlation)
@@ -236,9 +239,9 @@ def test_calibrated_cost_rank_correlation(record_property):
 
 
 def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
-    from structax.structures.block_banded import CyclicReduction, block_tridiagonal
+    from structax.structures.block_bands import CyclicReduction, block_tridiagonal
 
-    target = stx.TargetProfile(
+    target = stx.api.HardwareProfile(
         "parallel steps", flops_per_second=1e30, bytes_per_second=1e30, depth_seconds=1
     )
     depths = {"sweep": [], "parallel": []}
@@ -249,11 +252,11 @@ def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
             prices = []
             for name, method in (("sweep", None), ("parallel", CyclicReduction())):
                 query = stx.solve(operator, np.ones(size), method=method)
-                plan = stx.plan(query, limits=stx.Limits(form=0))
-                work = plan.program.work
+                plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+                work = plan._program.work
                 depths[name].append(float(work.depth))
-                prices.append(target_time(target, plan.program.body, work))
-                assert plan(query).ok
+                prices.append(target_time(target, plan._program.body, work))
+                assert plan.results(query).ok
             assert prices[1] < prices[0]
     assert depths["sweep"][1] > 2 * depths["sweep"][0]
     assert depths["parallel"][1] < 2 * depths["parallel"][0]
@@ -273,7 +276,7 @@ def test_static_planning_never_reads_clock_or_calibrates(monkeypatch):
         raise AssertionError("static planning attempted measurement")
 
     monkeypatch.setattr("structax.planner.autotune.perf_counter", forbidden)
-    monkeypatch.setattr("structax.api.entry.calibrate_target", forbidden)
+    monkeypatch.setattr("structax.api.entry.calibrate_hardware", forbidden)
     with stx.use_backend("numpy"):
         first = stx.solve(stx.diag(np.ones(17)), np.ones(17))
         second = stx.solve(stx.diag(np.full(17, 2.0)), np.zeros(17))
@@ -283,9 +286,9 @@ def test_static_planning_never_reads_clock_or_calibrates(monkeypatch):
 def test_tuning_refuses_failed_results_and_invalid_controls():
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.zeros(4)), np.ones(4))
-        profile = stx.TargetProfile("test", flops_per_second=1e9, bytes_per_second=1e9)
+        profile = stx.api.HardwareProfile("test", flops_per_second=1e9, bytes_per_second=1e9)
         with pytest.raises(ValueError, match="returned OK"):
-            stx.plan(query, tune=True, tune_candidates=1, limits=stx.Limits(target=profile))
+            stx.plan(query, tune=True, tune_candidates=1, limits=stx.Limits(cost_model=profile))
         for options in ({"tune_candidates": 0}, {"tune_repeats": True}):
             with pytest.raises(ValueError, match="integer"):
                 stx.plan(query, tune=True, **options)

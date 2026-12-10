@@ -4,26 +4,21 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import use_backend
-from structax.structures.semiseparable import (
-    causal_ssm,
+from structax.structures._semiseparable import (
+    causal_state_space,
     compact_wy_transitions,
-    diagonal_low_rank,
+    diagonal_low_rank_transitions,
     householder_transitions,
     semiseparable,
     semiseparable_triangular,
 )
 
-LIMITS = stx.Limits(form=0, column_loops=0)
-
-
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
 
 
 @pytest.fixture(params=("numpy", "jax", "torch"))
@@ -40,18 +35,10 @@ def arrays(request):
         yield convert
 
 
-def host(x):
-    return x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x)
-
-
-def close(x, y):
-    np.testing.assert_allclose(host(x), host(y), rtol=1e-12, atol=1e-12)
-
-
 def value(query):
-    answer = stx.compute(query, limits=LIMITS)
+    answer = stx.results(query, limits=LIMITS)
     if not isinstance(answer.status, jax.core.Tracer):
-        assert np.all(host(answer.status) == stx.Status.OK)
+        assert np.all(to_host_array(answer.status) == stx.Status.OK)
     return answer.value
 
 
@@ -86,7 +73,7 @@ def test_four_transition_forms(arrays, chunk, form):
     n, state = b.shape
     if form == "diagonal":
         w[2, 1] = 0  # No division by a diagonal decay is permitted.
-        structured = diagonal_low_rank(*map(arrays, (w, left, right)))
+        structured = diagonal_low_rank_transitions(*map(arrays, (w, left, right)))
         dense = w[:, :, None] * np.eye(state) - left @ right.conj().transpose(0, 2, 1)
     else:
         y = left / np.linalg.norm(left, axis=1, keepdims=True)
@@ -100,37 +87,50 @@ def test_four_transition_forms(arrays, chunk, form):
                 a = a @ (np.eye(state) - beta[i, j] * np.outer(y[i, :, j], y[i, :, j]))
             dense.append(scale[i] * a)
         dense = np.array(dense)
-    operator = causal_ssm(structured, arrays(b), arrays(c), 2.0, chunk_size=chunk)
+    operator = causal_state_space(structured, arrays(b), arrays(c), 2.0, chunk_size=chunk)
     expected = dense_recurrence(dense, b, c, x, direct=2)
-    close(value(stx.apply(operator, arrays(x))), expected)
+    assert_close(value(stx.apply(operator, arrays(x))), expected, rtol=1e-12, atol=1e-12)
     matrix = dense_recurrence(dense, b, c, np.eye(n), direct=2)
     for op, a in ((operator, matrix), (operator.H, matrix.conj().T), (operator.T, matrix.T)):
-        close(value(stx.solve(op, arrays(x))), np.linalg.solve(a, x))
-        close(value(stx.apply(op, arrays(x[:, 0]))), a @ x[:, 0])
+        assert_close(value(stx.solve(op, arrays(x))), np.linalg.solve(a, x), rtol=1e-12, atol=1e-12)
+        assert_close(value(stx.apply(op, arrays(x[:, 0]))), a @ x[:, 0], rtol=1e-12, atol=1e-12)
 
 
 def test_complex_rank_two_and_compact_wy(arrays):
     w, left, right, b, c, x = example(rank=2, complex_=True)
     a = w[:, :, None] * np.eye(b.shape[1]) - left @ right.conj().transpose(0, 2, 1)
-    op = causal_ssm(
-        diagonal_low_rank(*map(arrays, (w, left, right))), arrays(b), arrays(c), 2, chunk_size=4
+    op = causal_state_space(
+        diagonal_low_rank_transitions(*map(arrays, (w, left, right))),
+        arrays(b),
+        arrays(c),
+        2,
+        chunk_size=4,
     )
     matrix = dense_recurrence(a, b, c, np.eye(len(b)), direct=2)
-    close(value(stx.apply(op.H, arrays(x))), matrix.conj().T @ x)
-    close(value(stx.solve(op.H, arrays(x))), np.linalg.solve(matrix.conj().T, x))
+    assert_close(value(stx.apply(op.H, arrays(x))), matrix.conj().T @ x, rtol=1e-12, atol=1e-12)
+    assert_close(
+        value(stx.solve(op.H, arrays(x))),
+        np.linalg.solve(matrix.conj().T, x),
+        rtol=1e-12,
+        atol=1e-12,
+    )
     t = np.broadcast_to(np.array([[0.7, 0.1j], [0, 0.5]]), (len(b) - 1, 2, 2))
-    op = causal_ssm(
+    op = causal_state_space(
         compact_wy_transitions(arrays(left), arrays(t), 0.9), arrays(b), arrays(c), chunk_size=3
     )
     a = 0.9 * (np.eye(b.shape[1]) - left @ t @ left.conj().transpose(0, 2, 1))
-    close(value(stx.apply(op, arrays(x))), dense_recurrence(a, b, c, x))
+    assert_close(
+        value(stx.apply(op, arrays(x))), dense_recurrence(a, b, c, x), rtol=1e-12, atol=1e-12
+    )
 
 
 def test_structured_jax_nested_batch_forward_reverse():
     data = tuple(jnp.asarray(x) for x in example(n=5, state=4, rank=2))
 
     def actual(w, left, right, b, c, x):
-        op = causal_ssm(diagonal_low_rank(w, left, right), b, c, 2.0, chunk_size=3)
+        op = causal_state_space(
+            diagonal_low_rank_transitions(w, left, right), b, c, 2.0, chunk_size=3
+        )
         return value(stx.apply(op, x))
 
     def reference(w, left, right, b, c, x):
@@ -140,15 +140,20 @@ def test_structured_jax_nested_batch_forward_reverse():
     batch = tuple(jnp.broadcast_to(a, (2, 3, *a.shape)) for a in data)
     batched = jax.jit(jax.vmap(jax.vmap(actual)))
     expected = jax.jit(jax.vmap(jax.vmap(reference)))
-    close(batched(*batch), expected(*batch))
+    assert_close(batched(*batch), expected(*batch), rtol=1e-12, atol=1e-12)
 
     def gradients(fn):
         return jax.jit(jax.grad(lambda *a: jnp.sum(fn(*a) ** 2), argnums=tuple(range(6))))
 
     for a, b in zip(gradients(batched)(*batch), gradients(expected)(*batch), strict=True):
-        close(a, b)
+        assert_close(a, b, rtol=1e-12, atol=1e-12)
     direction = tuple(jnp.ones_like(a) * 0.01 for a in batch)
-    close(jax.jvp(batched, batch, direction)[1], jax.jvp(expected, batch, direction)[1])
+    assert_close(
+        jax.jvp(batched, batch, direction)[1],
+        jax.jvp(expected, batch, direction)[1],
+        rtol=1e-12,
+        atol=1e-12,
+    )
 
 
 def test_householder_jax_derivatives():
@@ -157,7 +162,9 @@ def test_householder_jax_derivatives():
 
     def actual(alpha, beta, y, b, c, x):
         return value(
-            stx.apply(causal_ssm(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x)
+            stx.apply(
+                causal_state_space(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x
+            )
         )
 
     def reference(alpha, beta, y, b, c, x):
@@ -172,9 +179,14 @@ def test_householder_jax_derivatives():
         lambda f: jax.jit(jax.grad(lambda *a: jnp.sum(f(*a) ** 2), argnums=tuple(range(6)))),
     ):
         for a, b in zip(fn(actual)(*data), fn(reference)(*data), strict=True):
-            close(a, b)
+            assert_close(a, b, rtol=1e-12, atol=1e-12)
     direction = tuple(jnp.ones_like(a) * 0.01 for a in data)
-    close(jax.jvp(actual, data, direction)[1], jax.jvp(reference, data, direction)[1])
+    assert_close(
+        jax.jvp(actual, data, direction)[1],
+        jax.jvp(reference, data, direction)[1],
+        rtol=1e-12,
+        atol=1e-12,
+    )
 
 
 def test_structured_torch_gradients():
@@ -183,7 +195,12 @@ def test_structured_torch_gradients():
         data = tuple(torch.tensor(x, requires_grad=True) for x in example(n=5, state=4, rank=2))
         w, left, right, b, c, x = data
         actual = value(
-            stx.apply(causal_ssm(diagonal_low_rank(w, left, right), b, c, 2.0, chunk_size=3), x)
+            stx.apply(
+                causal_state_space(
+                    diagonal_low_rank_transitions(w, left, right), b, c, 2.0, chunk_size=3
+                ),
+                x,
+            )
         )
         a = w[:, :, None] * torch.eye(4, dtype=w.dtype) - left @ right.transpose(-1, -2)
         expected = dense_recurrence(a, b, c, x, direct=2, xp=torch)
@@ -192,7 +209,7 @@ def test_structured_torch_gradients():
             torch.autograd.grad((expected**2).sum(), data),
             strict=True,
         ):
-            close(p, q)
+            assert_close(p, q, rtol=1e-12, atol=1e-12)
 
 
 def total_flops(cost):
@@ -203,7 +220,7 @@ def test_linear_state_cost():
     costs = []
     for state in (32, 64, 128):
         w, left, right, b, c, x = example(n=16, state=state)
-        op = causal_ssm(diagonal_low_rank(w, left, right), b, c, chunk_size=4)
+        op = causal_state_space(diagonal_low_rank_transitions(w, left, right), b, c, chunk_size=4)
         costs.append(total_flops(stx.cost(stx.apply(op, x), limits=LIMITS)))
     assert 3.6 < costs[2] / costs[0] < 4.1
 
@@ -220,12 +237,12 @@ def test_structured_runtime_failures(arrays, bad):
         arrays(d),
         arrays(c),
         arrays(b),
-        diagonal_low_rank(*map(arrays, (w, left, right))),
+        diagonal_low_rank_transitions(*map(arrays, (w, left, right))),
         chunk_size=4,
     )
-    answer = stx.compute(stx.solve(op, arrays(x)), limits=LIMITS)
-    assert np.all(host(answer.status) != stx.Status.OK)
-    assert np.isnan(host(answer.value)).all()
+    answer = stx.results(stx.solve(op, arrays(x)), limits=LIMITS)
+    assert np.all(to_host_array(answer.status) != stx.Status.OK)
+    assert np.isnan(to_host_array(answer.value)).all()
 
 
 def dense_semiseparable(d, u, v, t, *, xp=np):
@@ -246,12 +263,19 @@ def test_hadamard_and_subsequence(arrays, dense_steps):
     op = semiseparable(arrays(d), arrays(c), arrays(b), arrays(t if dense_steps else w))
     matrix = dense_semiseparable(d, c, b, t)
     x = np.arange(6.0)
-    close(value(stx.apply(stx.hadamard(op, op.H), arrays(x))), (matrix * matrix.conj().T) @ x)
+    assert_close(
+        value(stx.apply(stx.multiply(op, op.H), arrays(x))),
+        (matrix * matrix.conj().T) @ x,
+        rtol=1e-12,
+        atol=1e-12,
+    )
     indices = np.array([0, 2, 5])
-    selection = stx.select(arrays(indices), 6, distinct=True)
-    close(
+    selection = stx.selection(arrays(indices), 6, distinct=True)
+    assert_close(
         value(stx.apply(selection @ op @ selection.H, arrays(x[:3]))),
         matrix[np.ix_(indices, indices)] @ x[:3],
+        rtol=1e-12,
+        atol=1e-12,
     )
 
 
@@ -270,13 +294,13 @@ def test_logdet_generator_jax_gradient(dense_steps, complex_):
         t = t if dense_steps else t[:, :, None] * jnp.eye(2)
         return jnp.linalg.slogdet(dense_semiseparable(d, u, v, t, xp=jnp))[1]
 
-    close(actual(*data), reference(*data))
+    assert_close(actual(*data), reference(*data), rtol=1e-12, atol=1e-12)
     for a, b in zip(
         jax.jit(jax.grad(actual, argnums=(0, 1, 2, 3)))(*data),
         jax.grad(reference, argnums=(0, 1, 2, 3))(*data),
         strict=True,
     ):
-        close(a, b)
+        assert_close(a, b, rtol=1e-12, atol=1e-12)
 
 
 def test_logdet_reverse_linear_cost():
@@ -297,10 +321,13 @@ def test_logdet_reverse_linear_cost():
 def test_subsequence_order_is_checked(arrays, indices):
     u = arrays(np.full((6, 1), 0.1))
     op = semiseparable(arrays(np.ones(6)), u, u, arrays(np.full((5, 1), 0.8)))
-    selection = stx.select(arrays(np.array(indices)), 6, distinct=True)
-    result = stx.compute(stx.apply(selection @ op @ selection.H, arrays(np.ones(3))), limits=LIMITS)
-    assert np.all(host(result.status) == stx.Status.VIOLATED)
-    assert np.isnan(host(result.value)).all()
+    selection = stx.selection(arrays(np.array(indices)), 6, distinct=True)
+    result = stx.results(
+        stx.apply(selection @ op @ selection.H, arrays(np.ones(3))),
+        limits=LIMITS,
+    )
+    assert np.all(to_host_array(result.status) == stx.Status.VIOLATED)
+    assert np.isnan(to_host_array(result.value)).all()
 
 
 def test_general_semiseparable_uses_qr_without_positive_promise():
@@ -308,7 +335,7 @@ def test_general_semiseparable_uses_qr_without_positive_promise():
     op = semiseparable(np.arange(1.0, 6.0), u, u, upper_u=-u, upper_v=u)
     rhs = np.arange(5.0)
     dense = np.diag(np.arange(1.0, 6.0)) + np.tril(u @ u.T, -1) - np.triu(u @ u.T, 1)
-    close(value(stx.solve(op, rhs)), np.linalg.solve(dense, rhs))
+    assert_close(value(stx.solve(op, rhs)), np.linalg.solve(dense, rhs), rtol=1e-12, atol=1e-12)
     explanation = stx.explain(stx.solve(op, rhs), limits=LIMITS)
     assert "factor_semiseparable_general" in explanation
     assert "positive_definite" not in explanation
@@ -348,13 +375,13 @@ def test_independent_upper_logdet_gradient(dense_steps):
         upper = (upper - jnp.diag(jnp.sum(p[::-1] * q[::-1], axis=1)))[::-1, ::-1]
         return jnp.linalg.slogdet(jnp.diag(d) + lower + upper)[1]
 
-    close(actual(*data), reference(*data))
+    assert_close(actual(*data), reference(*data), rtol=1e-12, atol=1e-12)
     for a, b in zip(
         jax.jit(jax.grad(actual, argnums=tuple(range(7))))(*data),
         jax.grad(reference, argnums=tuple(range(7)))(*data),
         strict=True,
     ):
-        close(a, b)
+        assert_close(a, b, rtol=1e-12, atol=1e-12)
 
 
 def test_logdet_torch_gradient():
@@ -371,7 +398,7 @@ def test_logdet_torch_gradient():
             torch.autograd.grad(expected, data),
             strict=True,
         ):
-            close(a, b)
+            assert_close(a, b, rtol=1e-12, atol=1e-12)
 
 
 def test_structured_solve_jax_derivatives():
@@ -380,7 +407,7 @@ def test_structured_solve_jax_derivatives():
 
     def actual(w, left, right, b, c, x, d):
         operator = semiseparable_triangular(
-            d, c, b, diagonal_low_rank(w, left, right), chunk_size=3
+            d, c, b, diagonal_low_rank_transitions(w, left, right), chunk_size=3
         )
         return value(stx.solve(operator, x))
 
@@ -393,15 +420,20 @@ def test_structured_solve_jax_derivatives():
     data += (diagonal,)
     batch = tuple(jnp.broadcast_to(a, (2, 2, *a.shape)) for a in data)
     actual, reference = (jax.jit(jax.vmap(jax.vmap(f))) for f in (actual, reference))
-    close(actual(*batch), reference(*batch))
+    assert_close(actual(*batch), reference(*batch), rtol=1e-12, atol=1e-12)
     for a, b in zip(
         jax.grad(lambda *a: jnp.sum(actual(*a) ** 2), argnums=tuple(range(7)))(*batch),
         jax.grad(lambda *a: jnp.sum(reference(*a) ** 2), argnums=tuple(range(7)))(*batch),
         strict=True,
     ):
-        close(a, b)
+        assert_close(a, b, rtol=1e-12, atol=1e-12)
     direction = tuple(jnp.ones_like(a) * 0.01 for a in batch)
-    close(jax.jvp(actual, batch, direction)[1], jax.jvp(reference, batch, direction)[1])
+    assert_close(
+        jax.jvp(actual, batch, direction)[1],
+        jax.jvp(reference, batch, direction)[1],
+        rtol=1e-12,
+        atol=1e-12,
+    )
 
 
 def test_householder_torch_derivatives():
@@ -413,7 +445,9 @@ def test_householder_torch_derivatives():
         )
         alpha, beta, y, b, c, x = data
         actual = value(
-            stx.apply(causal_ssm(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x)
+            stx.apply(
+                causal_state_space(householder_transitions(y, beta, alpha), b, c, chunk_size=3), x
+            )
         )
         eye = torch.eye(4, dtype=b.dtype)
         a = (eye - beta[:, 0, None, None] * y[:, :, 0, None] * y[:, None, :, 0]) @ (
@@ -425,7 +459,7 @@ def test_householder_torch_derivatives():
             torch.autograd.grad((expected**2).sum(), data),
             strict=True,
         ):
-            close(p, q)
+            assert_close(p, q, rtol=1e-12, atol=1e-12)
 
 
 @pytest.mark.slow
@@ -434,8 +468,12 @@ def test_empty_structured_dimensions(arrays, n, state, rank):
     w = np.ones((max(0, n - 1), state))
     u = np.zeros((max(0, n - 1), state, rank))
     b = np.ones((n, state)) * 0.1
-    op = causal_ssm(
-        diagonal_low_rank(*map(arrays, (w, u, u))), arrays(b), arrays(b), 2.0, chunk_size=3
+    op = causal_state_space(
+        diagonal_low_rank_transitions(*map(arrays, (w, u, u))),
+        arrays(b),
+        arrays(b),
+        2.0,
+        chunk_size=3,
     )
     x = np.ones((n, 2))
     matrix = (
@@ -443,8 +481,10 @@ def test_empty_structured_dimensions(arrays, n, state, rank):
         if n
         else np.zeros((0, 0))
     )
-    close(value(stx.apply(op, arrays(x))), matrix @ x)
-    close(value(stx.solve(op, arrays(x))), np.linalg.solve(matrix, x))
+    assert_close(value(stx.apply(op, arrays(x))), matrix @ x, rtol=1e-12, atol=1e-12)
+    assert_close(
+        value(stx.solve(op, arrays(x))), np.linalg.solve(matrix, x), rtol=1e-12, atol=1e-12
+    )
 
 
 @pytest.mark.parametrize(

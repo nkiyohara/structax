@@ -89,11 +89,14 @@ class Method(Structured):
         namespace = vars(modules[__package__])
         public = kind.__name__ in namespace.get("__all__", ())
         prefix = "stx." if public and namespace.get(kind.__name__) is kind else ""
+        if kind.__module__ == __name__ and (domain := getattr(kind, "_public_namespace", None)):
+            prefix = f"stx.{domain}."
         return f"{prefix}{kind.__name__}({', '.join(settings)})"
 
 
 @dataclass(frozen=True, kw_only=True)
 class _LowRankPreconditioner(Method):
+    _public_namespace = "preconditioning"
     rank: int = static(kw_only=False)
     shift: float | None = static(default=None)
 
@@ -155,7 +158,7 @@ class _Iteration(Method):
 
 
 @dataclass(frozen=True)
-class Approx(_Iteration):
+class Auto(_Iteration):
     """Allow the planner to choose an exact rule or a suitable approximate method.
 
     If a log determinant uses SLQ, its derivative estimates Jacobi's trace on
@@ -168,14 +171,14 @@ class Approx(_Iteration):
     rtol: float = static(default=1e-6)
     atol: float = static(default=0.0)
     max_iterations: int | None = static(default=None)
-    probes: int = static(default=32)
-    steps: int = static(default=30)
+    num_probes: int = static(default=32)
+    num_steps: int = static(default=30)
     preconditioner: Operator | Literal["auto"] | None = "auto"
     restart: int = static(default=30)
 
     def __post_init__(self):
         super().__post_init__()
-        for name in ("probes", "steps", "restart"):
+        for name in ("num_probes", "num_steps", "restart"):
             self._count(name)
         _check_preconditioner(self)
 
@@ -349,20 +352,20 @@ class BiCGSTAB(_Krylov):
 
 @dataclass(frozen=True)
 class Chebyshev(_Krylov):
-    """Chebyshev semi-iteration with spectral bounds on the preconditioned operator.
+    """Chebyshev semi-iteration with a spectral interval for the preconditioned operator.
 
-    Bounds are checked at execution: 0 < bounds[0] <= bounds[1]. The polynomial recurrence
+    The interval is checked at execution: 0 < interval[0] <= interval[1]. The polynomial recurrence
     uses no inner products; true residual norms still govern stopping.
     """
 
     preconditioner_requirement: ClassVar[Property] = positive_definite
 
-    bounds: tuple[Any, Any] = (1.0, 1.0)
+    interval: tuple[Any, Any] = (1.0, 1.0)
 
     def __post_init__(self):
         super().__post_init__()
-        if not isinstance(self.bounds, tuple) or len(self.bounds) != 2:
-            raise ValueError("Chebyshev bounds must be a (lower, upper) pair")
+        if not isinstance(self.interval, tuple) or len(self.interval) != 2:
+            raise ValueError("Chebyshev interval must be a (lower, upper) pair")
 
 
 @dataclass(frozen=True)
@@ -464,82 +467,82 @@ class LOBPCG(_Iteration):
 
 
 def _check_solver(method):
-    setting = method.solve
+    setting = method.inner_method
     if setting is None or isinstance(setting, Method):
         return
-    raise ValueError(f"{type(method).__name__} solve must be a method or None")
+    raise ValueError(f"{type(method).__name__} inner_method must be a method or None")
 
 
 @dataclass(frozen=True)
 class Hutchinson(Method):
-    """Hutchinson's estimator of a trace or a diagonal, from `probes` products with
+    """Hutchinson's estimator of a trace or a diagonal, from `num_probes` products with
     vectors of random signs drawn from the query's key. The answer reports its standard
     error. M. F. Hutchinson, Commun. Stat. Simul. Comput. 18 (1989); for a diagonal,
     C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007).
 
-    With `solve`, a product with an inverse is a solve by that method, as in
-    `stx.trace(stx.inv(K) @ dK, method=stx.Hutchinson(32, solve=stx.CG()), key=key)`;
+    With `inner_method`, a product with an inverse is a solve by that method, as in
+    `stx.trace(stx.inv(K) @ dK, method=stx.Hutchinson(32, inner_method=stx.CG()), key=key)`;
     without it, such a solve is exact.
     """
 
-    probes: int = static()
-    solve: Method | None = None
+    num_probes: int = static()
+    inner_method: Method | None = None
 
     def __post_init__(self):
-        self._count("probes")
+        self._count("num_probes")
         _check_solver(self)
 
 
 @dataclass(frozen=True)
 class HutchPP(Method):
-    """Hutch++ for a trace: with `k = probes // 3`, uses `k` products to build a range
+    """Hutch++ for a trace: with `k = num_probes // 3`, uses `k` products to build a range
     basis, `k` to evaluate its projected trace, and `k` to estimate the residual trace.
-    Requires `probes >= 3`. R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff,
-    SOSA (2021). `solve` is as for `Hutchinson`.
+    Requires `num_probes >= 3`. R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff,
+    SOSA (2021). `inner_method` is as for `Hutchinson`.
     The derivative holds the sketch basis fixed and estimates tr(dA).
     """
 
-    probes: int = static()
-    solve: Method | None = None
+    num_probes: int = static()
+    inner_method: Method | None = None
 
     def __post_init__(self):
-        self._count("probes", 3)
+        self._count("num_probes", 3)
         _check_solver(self)
 
 
 @dataclass(frozen=True)
 class XTrace(Method):
-    """Exchangeable trace estimation with `probes // 2` sign probes (`probes >= 4`).
+    """Exchangeable trace estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
-    The derivative holds the sketch bases fixed. `solve` is as for `Hutchinson`.
+    The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
     """
 
-    probes: int = static()
-    solve: Method | None = None
+    num_probes: int = static()
+    inner_method: Method | None = None
 
     def __post_init__(self):
-        self._count("probes", minimum=4)
+        self._count("num_probes", minimum=4)
         _check_solver(self)
 
 
 @dataclass(frozen=True)
 class XDiag(Method):
-    """Exchangeable main-diagonal estimation with `probes // 2` sign probes (`probes >= 4`).
+    """Exchangeable main-diagonal estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
-    The derivative holds the sketch bases fixed. `solve` is as for `Hutchinson`.
+    The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
     """
 
-    probes: int = static()
-    solve: Method | None = None
+    num_probes: int = static()
+    inner_method: Method | None = None
 
     def __post_init__(self):
-        self._count("probes", minimum=4)
+        self._count("num_probes", minimum=4)
         _check_solver(self)
 
 
@@ -547,26 +550,26 @@ class XDiag(Method):
 class SLQ(Method):
     """Stochastic Lanczos quadrature for the log determinant of a positive definite
     operator: Hutchinson's estimator of tr log A, each probe's term computed by Gauss
-    quadrature after `steps` Lanczos steps. S. Ubaru, J. Chen and Y. Saad, SIAM J.
+    quadrature after `num_steps` Lanczos steps. S. Ubaru, J. Chen and Y. Saad, SIAM J.
     Matrix Anal. Appl. 38 (2017).
 
     `derivative="quadrature"` differentiates the finite quadrature for the same
     probes and step count. `derivative="logdet"` uses Jacobi's trace tr(A⁻¹ dA):
-    exactly with `solve=None`, or estimated on the same probes with `solve=method`.
+    exactly with `inner_method=None`, or estimated on the same probes with `inner_method=method`.
 
-    Independently, `solve` evaluates inverse terms in the primal action, as in
+    Independently, `inner_method` evaluates inverse terms in the primal action, as in
     `logdet(inv(K))`. It has no effect on products without inverse terms and never
     selects the derivative. Without a solve method, inverse actions are exact.
     """
 
-    probes: int = static()
-    steps: int = static(default=30)
-    solve: Method | None = None
+    num_probes: int = static()
+    num_steps: int = static(default=30)
+    inner_method: Method | None = None
     derivative: Literal["quadrature", "logdet"] = static(default="quadrature", kw_only=True)
 
     def __post_init__(self):
-        self._count("probes")
-        self._count("steps")
+        self._count("num_probes")
+        self._count("num_steps")
         _check_solver(self)
         if not isinstance(self.derivative, str) or self.derivative not in ("quadrature", "logdet"):
             raise ValueError('SLQ derivative must be "quadrature" or "logdet"')
@@ -669,20 +672,20 @@ class ADI(_Iteration):
 class Arnoldi(_Iteration):
     """Keyed Arnoldi, with thick restarts when more than one cycle is requested.
 
-    The subspace defaults to min(n, max(20, 2k + 1)). Each cycle keeps a leading Schur block
-    of at least k directions for the next. The residual tolerance is relative to the largest
-    magnitude in the projected spectrum. Selection is by magnitude.
+    The subspace dimension defaults to min(n, max(20, 2k + 1)). Each cycle keeps a leading
+    Schur block of at least k directions for the next. The residual tolerance is relative to
+    the largest magnitude in the projected spectrum. Selection is by magnitude.
     """
 
-    subspace: int | None = static(default=None)
-    restarts: int = static(default=1)
+    subspace_dim: int | None = static(default=None)
+    num_restarts: int = static(default=1)
     rtol: float | None = static(default=None)
 
     def __post_init__(self):
         super().__post_init__()
-        self._count("restarts")
-        if self.subspace is not None:
-            self._count("subspace")
+        self._count("num_restarts")
+        if self.subspace_dim is not None:
+            self._count("subspace_dim")
 
 
 @dataclass(frozen=True)
@@ -691,7 +694,7 @@ class ArnoldiFunction(_Iteration):
 
     Builds an unrestarted, twice-orthogonalized Krylov basis Q for each
     right-hand side and returns Q f(Qᴴ A Q) Qᴴ b. Use it with a matrix function
-    of a non-Hermitian operator, as in ``stx.apply(stx.exp(A), b,
+    of a non-Hermitian operator, as in ``stx.apply(stx.expm(A), b,
     method=stx.ArnoldiFunction())``; `stx.LanczosFunction` is the Hermitian
     counterpart.
 
@@ -700,18 +703,18 @@ class ArnoldiFunction(_Iteration):
     the derivative describes the projected model, including at breakdown.
 
     Args:
-        steps: The largest number of basis vectors per right-hand side.
+        num_steps: The largest number of basis vectors per right-hand side.
         rtol: The stopping tolerance on the indicator, which compares successive
             projections and the projection defect. It estimates convergence
             without bounding forward error for nonnormal operators.
     """
 
-    steps: int = static(default=30)
+    num_steps: int = static(default=30)
     rtol: float | None = static(default=None)
 
     def __post_init__(self):
         super().__post_init__()
-        self._count("steps")
+        self._count("num_steps")
 
 
 @dataclass(frozen=True)
@@ -722,17 +725,17 @@ class LanczosFunction(_Iteration):
     Krylov space gives the exact action up to rounding.
     """
 
-    steps: int = static(default=30)
+    num_steps: int = static(default=30)
     rtol: float | None = static(default=None)
 
     def __post_init__(self):
         super().__post_init__()
-        self._count("steps")
+        self._count("num_steps")
 
 
 @dataclass(frozen=True)
 class TaylorExp(_Iteration):
-    """Scaled Taylor action with at most max_terms terms at each of scale substeps.
+    """Scaled Taylor action with at most max_terms terms at each of num_substeps substeps.
 
     With a structural norm bound the geometric tail controls each substep.
     Otherwise two consecutive Taylor terms provide the stopping estimate.
@@ -740,11 +743,11 @@ class TaylorExp(_Iteration):
 
     rtol: float | None = static(default=None)
     max_terms: int = static(default=40)
-    scale: int = static(default=1)
+    num_substeps: int = static(default=1)
 
     def __post_init__(self):
         super().__post_init__()
-        for name in ("max_terms", "scale"):
+        for name in ("max_terms", "num_substeps"):
             self._count(name)
 
 
@@ -752,6 +755,7 @@ class TaylorExp(_Iteration):
 class CyclicReduction(_Iteration):
     """Solve a block tridiagonal system in logarithmically many stages."""
 
+    _public_namespace = "structures"
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
 
@@ -761,7 +765,7 @@ class CyclicReduction(_Iteration):
 
 @dataclass(frozen=True)
 class CirculantEmbedding(Method):
-    """Verified embedding of order ``2*m``; m defaults to the Toeplitz order.
+    """Verified embedding of order ``2*order``; order defaults to the Toeplitz order.
 
     Larger sizes zero-pad the unknown lags; they do not extend a covariance
     function. No size is guaranteed to have a positive embedding for every PD
@@ -769,11 +773,11 @@ class CirculantEmbedding(Method):
     """
 
     exact: ClassVar[bool] = True
-    m: int | None = static(default=None)
+    order: int | None = static(default=None)
 
     def __post_init__(self):
-        if self.m is not None:
-            self._count("m")
+        if self.order is not None:
+            self._count("order")
 
 
 @dataclass(frozen=True)
@@ -782,13 +786,14 @@ class GraphProbing(Method):
 
     Exact for a direct operator under the supplied sparsity promise. For
     inv(A), supply A's graph for a Tang–Saad approximation. Use distance=2
-    to separate vertices within two steps, and solve= for the probe solves.
+    to separate vertices within two steps, and inner_method= for the probe solves.
     """
 
+    _public_namespace = "sparsity"
     rows: tuple[int, ...] = static()
     cols: tuple[int, ...] = static()
     distance: int = static(default=2)
-    solve: Method | None = None
+    inner_method: Method | None = None
 
     def __post_init__(self):
         rows, cols = tuple(map(index, self.rows)), tuple(map(index, self.cols))
@@ -802,5 +807,12 @@ class GraphProbing(Method):
     def describe(self):
         if len(self.rows) <= 12:
             return super().describe()
-        solve = f", solve={self.solve.describe()}" if self.solve is not None else ""
-        return f"stx.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
+        solve = (
+            f", inner_method={self.inner_method.describe()}"
+            if self.inner_method is not None
+            else ""
+        )
+        return f"stx.sparsity.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
+
+
+__all__ = []

@@ -103,6 +103,49 @@ theorem metric [DecidableEq n] (A L : Matrix n n 𝕜) (hL : IsUnit L.det)
     simpa only [Matrix.mulVec_mulVec, ← Matrix.mul_assoc, Matrix.mul_nonsing_inv _ hL, one_mul,
       Matrix.mulVec_smul] using congrArg (fun u ↦ L *ᵥ u) h
 
+/-- The diagonal QZ construction uses a diagonal unitary phase to put the
+second diagonal in its chosen real magnitude convention. -/
+theorem diagonal_qz [DecidableEq n] (a b phase magnitude : n → 𝕜)
+    (hu : ∀ i, star (phase i) * phase i = 1) (hb : ∀ i, phase i * magnitude i = b i) :
+    let Q := diagonal phase
+    let S := diagonal (fun i ↦ star (phase i) * a i)
+    let T := diagonal magnitude
+    Qᴴ * Q = 1 ∧ Q * S = diagonal a ∧ Q * T = diagonal b := by
+  dsimp only
+  simp only [diagonal_conjTranspose, diagonal_mul_diagonal, ← diagonal_one]
+  refine ⟨congrArg diagonal (funext hu), ?_, congrArg diagonal (funext hb)⟩
+  congr 1
+  funext i
+  rw [← mul_assoc, mul_comm (phase i), hu, one_mul]
+
+/-- Verifying the transformed action in a unitary right basis is equivalent
+to verifying the QZ reconstruction on each original pencil member. -/
+theorem qz_reconstruction [DecidableEq n] (A B S T Q Z : Matrix n n 𝕜)
+    (hZ : Zᴴ * Z = 1) :
+    (A * Z = Q * S ∧ B * Z = Q * T) ↔
+      (A = Q * S * Zᴴ ∧ B = Q * T * Zᴴ) := by
+  constructor
+  · rintro ⟨hA, hB⟩
+    have hZ' : Z * Zᴴ = 1 := mul_eq_one_comm.mp hZ
+    constructor
+    · rw [← hA, mul_assoc, hZ', mul_one]
+    · rw [← hB, mul_assoc, hZ', mul_one]
+  · rintro ⟨hA, hB⟩
+    constructor
+    · rw [hA, mul_assoc (Q * S), hZ, mul_one]
+    · rw [hB, mul_assoc (Q * T), hZ, mul_one]
+
+omit [StarRing 𝕜] in
+/-- The coordinate vectors are homogeneous eigenvectors of the diagonal pair. -/
+theorem diagonal_eigenpairs [DecidableEq n] (a b : n → 𝕜) (i : n) :
+    b i • (diagonal a *ᵥ Pi.single i (1 : 𝕜)) =
+      a i • (diagonal b *ᵥ Pi.single i (1 : 𝕜)) := by
+  funext j
+  by_cases h : j = i
+  · subst j
+    simp [mul_comm]
+  · simp [Pi.single_eq_of_ne h]
+
 /-- Unitary left equivalence cancels in homogeneous coordinates, including β = 0.
 Setting β = 1 gives the usual affine eigenvalue equivalence. -/
 theorem pencil [DecidableEq n] (Q S T Z : Matrix n n 𝕜) (hQ : Qᴴ * Q = 1)

@@ -4,9 +4,8 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import register_kinds, working_dtype
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..methods import CG, GMRES, MINRES, Method, tolerance
 from ..operators import Array, Dense, Diagonal, Operator
@@ -21,7 +20,8 @@ from ..queries import (
     vector_shape,
     working_precision,
 )
-from ..rules import shapes
+from ..result import Status
+from ..rules import forms as factored_forms
 from ..rules.core import Pullback, derivative, fact, reduction, tangent
 from ..rules.derivatives import operator_variation
 
@@ -33,8 +33,8 @@ _DERIVATIVE = "Structax.CompatibleQZ.sensitivity"
 class _KernelShift(Operator):
     """A + α N Nᴴ, with α on the scale of A whenever a bound is available."""
 
-    serializable: ClassVar[bool] = False
-    bound_fields = ("coefficient",)
+    _serializable: ClassVar[bool] = False
+    _bound_fields = ("coefficient",)
     coefficient: Operator
     kernel: Operator
 
@@ -56,7 +56,7 @@ class _KernelShift(Operator):
             return _KernelShift(self.coefficient.H, self.kernel)
         return _KernelShift(self.coefficient.T, self.kernel.conj())
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         component = action(self.kernel.H, vector)
         scale = self.norm_bound()
         shift = 1 if scale is None else scale
@@ -76,13 +76,13 @@ def definite_kernel_shift(a: _KernelShift):
 
 
 def _act(a, x):
-    return ask(apply(a, x), columns=True)
+    return ask(apply(a, x), per_column=True)
 
 
 @reduction(Apply, batchable=True, proof=_PROOF)
 def apply_kernel_shift(a: _KernelShift, vector):
     """Apply the projector through its two thin factors."""
-    return a.apply_parts(vector, _act)
+    return a._apply_parts(vector, _act)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -91,7 +91,7 @@ class CompatibleSolve(Query):
 
     vector: Array
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return self.vector.shape, working_precision(self.operator, self.vector)
 
 
@@ -161,8 +161,8 @@ def diagonal_kernel_solve(a: _KernelShift, vector):
         vector,
         guard(
             x,
-            check(complete & resolved & finite),
-            check(kernels.where(finite, symmetric, True), Status.VIOLATED),
+            require(complete & resolved & finite),
+            require(kernels.where(finite, symmetric, True), Status.VIOLATED),
         ),
         None,
     )
@@ -171,18 +171,18 @@ def diagonal_kernel_solve(a: _KernelShift, vector):
 @reduction(
     CompatibleSolve,
     when=hermitian,
-    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
     proof="Structax.CompatibleQZ.full_rank",
 )
 def resolved_kernel_solve(a: _KernelShift, forms, vector):
     """Certify that the shifted spectrum separates from zero before dividing."""
-    basis, spectrum = shapes.eigen.parts(forms[0])
+    basis, spectrum = factored_forms.eigen.parts(forms[0])
     values = ask(diagonal(spectrum))
     ok = checks.resolved(values, kernels.max(kernels.abs(values)))
     divisors = kernels.where(kernels.ne(values, 0), values, 1)
     coordinates = _act(basis.H, vector)
     result = _act(basis, coordinates / (divisors if vector.ndim == 1 else divisors[:, None]))
-    return _verify_solution(a, vector, guard(result, check(ok)), None)
+    return _verify_solution(a, vector, guard(result, require(ok)), None)
 
 
 @reduction(
@@ -195,7 +195,7 @@ def resolved_kernel_solve(a: _KernelShift, forms, vector):
 def iterative_kernel_solve(query: CompatibleSolve):
     """Use the requested iteration with the kernel shift applied matrix-free."""
     a = query.operator
-    x = ask(solve(a, query.vector, method=query.method), columns=True)
+    x = ask(solve(a, query.vector, method=query.method), per_column=True)
     return _verify_solution(a, query.vector, x, query.method)
 
 
@@ -216,13 +216,13 @@ def _verify_solution(a, vector, x, method):
     kernel_ok = kernels.all(checks.column_norm(an) <= rounding * scale * checks.column_norm(n))
     finite = kernels.all(kernels.isfinite(gram)) & kernels.all(kernels.isfinite(an))
     statuses = [
-        check(finite),
-        check(kernels.where(finite, basis_ok & kernel_ok, True), Status.VIOLATED),
+        require(finite),
+        require(kernels.where(finite, basis_ok & kernel_ok, True), Status.VIOLATED),
     ]
     if isinstance(a.coefficient, Dense):
         entries = a.coefficient.matrix
         statuses.append(
-            check(
+            require(
                 kernels.where(
                     kernels.all(kernels.isfinite(entries)),
                     kernels.all(kernels.abs(entries - entries.conj().T) <= rounding * scale),
@@ -238,21 +238,21 @@ def _verify_solution(a, vector, x, method):
     compatible = checks.column_norm(coordinates) <= rounding * checks.column_norm(vector)
     statuses.extend(
         (
-            check(finite_rhs, per_column=True),
-            check(kernels.where(finite_rhs, compatible, True), Status.VIOLATED, per_column=True),
+            require(finite_rhs, per_column=True),
+            require(kernels.where(finite_rhs, compatible, True), Status.VIOLATED, per_column=True),
         )
     )
     if method is None:
         cutoff, failure = rounding, Status.UNRESOLVED
-        if current().check:
+        if current().verify_residuals:
             accurate = checks.backward_error(_act(a.coefficient, x), x, vector, bound) <= cutoff
-            statuses.append(check(accurate, failure, per_column=True))
+            statuses.append(require(accurate, failure, per_column=True))
     else:
         cutoff, failure = max(rounding, tolerance(method, x.dtype)), Status.NOT_CONVERGED
         accurate = checks.within_tolerance(_act(a.coefficient, x), vector, cutoff, method.atol)
-        statuses.append(check(accurate, failure, per_column=True))
+        statuses.append(require(accurate, failure, per_column=True))
     gauged = checks.column_norm(_act(basis.H, x)) <= cutoff * checks.column_norm(x)
-    return guard(x, *statuses, check(gauged, failure, per_column=True))
+    return guard(x, *statuses, require(gauged, failure, per_column=True))
 
 
 def _bordered(query, kernel, f):
@@ -262,7 +262,7 @@ def _bordered(query, kernel, f):
     rhs = f - _act(kernel, mu)
     # Direct primals retain an eigen form of the shift. Named iterations keep
     # its action and use the original method on the sensitivity right-hand side.
-    y = ask(solve(query.operator, rhs, method=query.method), columns=True)
+    y = ask(solve(query.operator, rhs, method=query.method), per_column=True)
     return y, mu
 
 

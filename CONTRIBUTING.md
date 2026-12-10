@@ -33,8 +33,8 @@ uv run pytest
 
 ## Test layout and CI
 
-Tests follow the library domains: `core`, `planner`, `rules`, `structures`,
-`functions`, `domains` and `backends`. Repository contracts, documentation and Lean
+Tests follow the library domains: `core`, `algebra`, `egraph`, `planner`, `rules`,
+`structures`, `functions`, `distributions`, `domains` and `backends`. Repository contracts, documentation and Lean
 checks live in `architecture`. Shared builders, fixtures and independent references
 live in `tests/support`; import these with `from support.<topic> import ...`.
 Test modules use `test_<topic>.py`, never release or ticket identifiers, and do not
@@ -64,12 +64,14 @@ page explains the design for users. This is the map of the code, under `src/stru
 | Operators | `operators/` | Expressions for linear maps: the only vocabulary for matrices. A factorization returns an operator. Operators are kept in a normal form of simplifications that always apply. |
 | Queries | `queries.py` | Quantities of an operator: `inv(K) @ b`, `log det K`, `diag(inv(K))`. |
 | Properties | `properties.py` | The user's promises, such as `positive_definite`. |
-| Rules | `rules/`, `structures/` and `functions/` | Small general facts, of six kinds: rewrite, factorization, reduction, fact, derivative and tangent. `structures/` holds the structured families, such as block-banded, semiseparable and tensor operators, with their rules; `functions/` holds spectral, polar, pencil and matrix-function queries. |
+| Tensor networks | `algebra/` | Typed tensor spaces, `einsum` and the NumPy-style builders, as canonical contractions of stored arrays, with their forward and reverse derivatives. |
+| Rules | `rules/`, `structures/` and `functions/` | Small general facts, of seven kinds: rewrite, factorization, reduction, fact, equivalence, derivative and tangent. `structures/` holds the structured families, such as block-banded, semiseparable and tensor operators, with their rules; `functions/` holds spectral, polar, pencil and matrix-function queries. |
 | Programs | `ir/` | A rule body runs once on symbolic values, and what it does is recorded as a list of kernel instructions. Running, costing, explaining and proving a plan all read the program. |
 | Kernels | `kernels/`, `backends/` | The numerical instructions, and their implementations for JAX, NumPy and PyTorch. |
+| E-graph | `egraph/` | Classes of equal operators: every form a rewrite or an equivalence produces joins the class of the original, so a query on one representation can be answered through another. |
 | Planner | `planner/` | Builds the graph of goals and of the rules that could meet them, then chooses one rule per goal for the plan as a whole, so shared work is counted once. It reads structure only. |
-| Front end | `api/`, `serialization/`, `diagnostics.py` | `plan`, `compute`, `explain`, `cost`, `factor`, `inspect`, saving and loading. |
-| Domains | `distributions.py`, `state_space.py`, `riccati.py`, `scaling.py`, `curvature.py`, `implicit/`, `interop/` | Built on the public API, and imported on first use. |
+| Front end | `api/`, `serialization/`, `structure_suggestion.py` | `plan`, `compute`, `results`, `explain`, `cost`, `diagram`, `factor`, `record_plans`, `suggest_structure`, saving and loading. |
+| Domains | `distributions/`, `state_space.py`, `riccati.py`, `scaling.py`, `curvature.py`, `implicit/`, `interop/` | Built on the public API, and imported on first use. |
 
 Each layer imports only from the layers below it. The core never imports a domain
 package, and rules never import the planner. `tests/architecture/test_layers.py`
@@ -83,8 +85,8 @@ problem, promises, results, resources, derivatives, explanations and determinism
 short, Structax never changes the problem it was given, never depends on array values
 when it plans, never forms a matrix beyond the limits, and never returns `OK` for a
 direct solve without checking its residual against the operator as written, unless you
-pass `check=False`, which drops that residual check while the kernels' own checks
-remain. If a change seems to need an exception, open an issue first.
+pass `verify_residuals=False`, which drops that residual check while the kernels' own
+checks remain. If a change seems to need an exception, open an issue first.
 
 ## Adding a rule
 
@@ -94,8 +96,8 @@ fits one whole expression usually means that a smaller rule is missing.
 [Extending Structax](https://nkiyohara.github.io/structax/latest/guide/extending/) shows
 how to write one.
 
-- Declare in `when` every property the rule assumes, and confirm with `verify` what the
-  rule's own work checks for free.
+- Declare in `when` every property the rule assumes, and confirm with `verify_promise`
+  what the rule's own work checks for free.
 - Do numerical work only through `structax.kernels`, and never branch on array values.
   The body runs once, when the plan is built.
 - A rule never looks through wrappers. Weights sit on the terms of a sum, orientation on
@@ -121,8 +123,8 @@ theorem counts in the README and on the Lean proofs page if they change;
 ## Adding an operator
 
 A new kind of operator is one class and its rules, in one place: a leaf class in
-`operators/` for a general kind, or its own module, as `tensor_train.py` does for tensor
-trains. Give it a builder in the public API, an entry on the matching page of the API
+`operators/` for a general kind, or its own module under `structures/`, as
+`structures/tensor_trains.py` does for tensor trains. Give it a builder in the public API, an entry on the matching page of the API
 reference under `docs/reference/`, and an example if it is the reason someone would use
 Structax. Every name in `stx.__all__` must appear in the reference;
 `tests/architecture/test_readme.py` checks this.
@@ -133,8 +135,9 @@ end on one case, with its tests green, before adding rules on top of it.
 ## Lean proofs
 
 Every default rule cites a Lean 4 theorem, in the library under `lean/` or in Mathlib;
-the README and the Lean proofs page give the counts. To build the library and check the
-source a plan emits:
+the README and the Lean proofs page give the counts. `interop.lean.prove(plan, root)`
+emits plan certificates for the exact steps of a plan. To build the library and check
+the source a plan emits:
 
 ```sh
 cd lean
@@ -151,8 +154,11 @@ explains what the theorems state.
 ## Documentation
 
 The site is built with [Zensical](https://zensical.org) from `docs/`, with the
-navigation in `zensical.toml`. Every Python block in the README and the site runs as a
-test, and a `text` block right after it is the output it must print.
+navigation in `zensical.toml`; every page under `docs/` must be in the navigation.
+Every Python block in the README and the site runs as a test, and a `text` block right
+after it is the output it must print. Paste real output, never a hand-written one. A
+`mermaid` block renders a diagram: paste the output of `plan.diagram().to_mermaid()`
+into one.
 
 ```sh
 uv run --group docs zensical build      # the site, into site/
@@ -200,7 +206,9 @@ Write for people: short sentences, plain names, and no claim that something work
 
 ## Roadmap
 
-- Lean proofs of whole plans, composed from the theorems of their rules.
+- Plan certificates for more queries, such as log determinants and inverses, and for
+  more kernels, so that fewer plans have gaps.
+- A proved translation from operators to Lean matrices, in place of the trusted one.
 - Second derivatives of a plan.
 - Nested matrix-function derivatives beyond a saved unitary eigenbasis.
 - The cost of a derivative before it runs.

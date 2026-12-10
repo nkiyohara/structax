@@ -47,6 +47,7 @@ nav = [
   ] },
   { "Guides" = [
     "guide/operators-and-queries.md",
+    "guide/tensors-and-networks.md",
     "guide/results-and-failures.md",
     "guide/planning-and-limits.md",
     "guide/derivatives.md",
@@ -152,7 +153,9 @@ pymdownx.highlight.anchor_linenums = true
 pymdownx.highlight.pygments_lang_class = true
 pymdownx.inlinehilite = {}
 pymdownx.snippets = {}
-pymdownx.superfences = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
 pymdownx.tabbed.alternate_style = true
 
 [project.plugins.mkdocstrings.handlers.python]

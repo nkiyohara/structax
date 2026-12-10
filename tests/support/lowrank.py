@@ -3,7 +3,7 @@ import numpy as np
 import structax as stx
 
 
-def problem(n, k):
+def low_rank_problem(n, k):
     rng = np.random.default_rng(892)
     diagonal = rng.uniform(1, 2, n)
     factors = rng.normal(size=(n, k)) / np.sqrt(n)

@@ -1,10 +1,18 @@
 # Lean proofs
 
-Every rule in Structax states one identity of linear algebra, and every one of the 797
-default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 782 cite one of
-the 529 theorems in the Structax library under `lean/`, and 15 cite a lemma of Mathlib
-directly. The library is built on Mathlib, covers real and complex matrices, and has no
-`sorry`, no `admit` and no new axioms. CI builds it on every change.
+Every rule in Structax states one identity of linear algebra, and every one of the 910
+default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 902 cite one of
+the 610 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
+directly. The library is built on Mathlib and covers real and complex matrices. It has
+no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
+on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
+`axiom` on every change.
+
+For a plan, `structax.interop.lean.prove(plan, root)` goes one step further. It writes
+Lean source that restates the plan's exact steps for the shapes of your problem and
+proves them, and it reports which parts of the plan it could not certify and why. This
+page shows what that source proves, what it assumes, and what it leaves to run-time
+checks.
 
 - Leonardo de Moura and Sebastian Ullrich, *The Lean 4 Theorem Prover and Programming
   Language*, CADE 2021. [doi:10.1007/978-3-030-79876-5_37](https://doi.org/10.1007/978-3-030-79876-5_37)
@@ -13,8 +21,9 @@ directly. The library is built on Mathlib, covers real and complex matrices, and
 
 ## The library
 
-[`structax.interop.lean.theorems`][structax.interop.lean.theorems] lists the theorems the library declares. The examples
-on this page run from a checkout of the repository, where `lean/` is the library.
+`structax.interop.lean.theorems(root)` lists the theorems the library declares. The
+examples on this page run from a checkout of the repository, where `lean/` is the
+library.
 
 ```python
 from pathlib import Path
@@ -25,13 +34,14 @@ print(len(lean.theorems(Path("lean"))))
 ```
 
 ```text
-529
+610
 ```
 
 ## The theorems behind a plan
 
-[`plan.rules_used`][structax.api.Plan.rules_used] gives each rule of a plan with its theorem and its published source.
-[`stx.explain`][structax.explain] prints the same names under the rule tree.
+`plan.rules_used` gives each rule of a plan with its theorem and its published source.
+`plan.explain()` prints the same names under the rule tree, and the
+[rules and theorems](rules-and-theorems.md) page lists every rule.
 
 ```python
 import jax
@@ -45,7 +55,7 @@ rng = np.random.default_rng(2)
 a = rng.standard_normal((4, 4))
 K = stx.dense(jnp.asarray(a @ a.T + np.eye(4)), stx.positive_definite)
 
-plan = stx.plan((stx.solve(K, jnp.ones(4)), stx.logdet(K)))
+plan = stx.plan((stx.inv(K) @ jnp.ones(4), stx.logdet(K)))
 for rule in plan.rules_used:
     print(f"{rule.name:18} {rule.proof:34} {rule.reference or ''}".rstrip())
 ```
@@ -59,76 +69,123 @@ logdet_congruent   Structax.Closure.inertia
 logabsdet_leaf     Structax.Closure.logabsdet_leaf
 ```
 
-## A plan as Lean source
+A theorem per rule says that each step, on its own, is a true identity. It does not say
+that the steps of a plan fit together. That is what a plan certificate adds.
 
-[`lean.proof(plan, Path("lean"))`][structax.interop.lean.proof] writes Lean source for a plan. It has a `#check` for
-each library theorem that the plan's rules cite. For the rewrites it supports, which are
-Woodbury, block LDU and the algebraic simplifications, it also states the identity for
-the matrices and shapes of your problem and proves it from the library theorem.
+## A certificate for a plan
+
+`lean.prove(plan, Path("lean"))` returns a `Proof`. For each query whose steps are all
+exact and have a symbolic meaning, it emits one theorem, a *plan certificate*, that
+states the value the recorded program computes and the value of the query as written,
+for your shapes, and proves them equal. Queries it cannot certify are listed as gaps,
+each with its reason.
 
 ```python
 from pathlib import Path
 
-import jax.numpy as jnp
+import numpy as np
 
 import structax as stx
 from structax.interop import lean
 
-d, U = jnp.arange(1.0, 7.0), jnp.arange(12.0).reshape(6, 2) / 12
-K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
-plan = stx.plan((stx.solve(K, jnp.ones(6)), stx.logdet(K)))
-proof = lean.proof(plan, Path("lean"))
-print(len(proof.theorems), "theorems cited")
-print(proof.source.split("open scoped Matrix\n\n")[1].split(" :=")[0])
+with stx.use_backend("numpy"):
+    D = stx.diag(np.array([2.0, 5.0]), stx.positive_definite)
+    A = np.array([[2.0, 1.0], [3.0, 4.0]])
+    y = np.array([3.0, 4.0])
+    queries = {
+        "solved": stx.inv(D) @ y,
+        "contracted": stx.einsum("ij,j->i", A, y),
+        "estimated": stx.trace(stx.dense(A), method=stx.Hutchinson(num_probes=2), key=np.int64(7)),
+    }
+    proof = lean.prove(stx.plan(queries), Path("lean"))
+
+print(proof.full_plan)
+for certificate in proof.coverage.end_to_end:
+    print(certificate.path, certificate.declaration, [step.rule.name for step in certificate.steps])
+for spec in proof.numerical_specs:
+    print(spec.rule.name, [method.__name__ for method in spec.methods], spec.supporting_theorem)
 ```
 
 ```text
-16 theorems cited
-theorem woodbury_step_1 {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 6 → 𝕜) (x1 : Matrix (Fin 6) (Fin 2) 𝕜)
-    (hA : IsUnit (Matrix.diagonal x0))
-    (hcore : IsUnit (1 + (Matrix.conjTranspose x1) * (Matrix.diagonal x0)⁻¹ * x1 * (1 : Matrix (Fin 2) (Fin 2) 𝕜))) :
-    (((Matrix.diagonal x0) + (x1 * (Matrix.conjTranspose x1)))⁻¹) =
-      (((Matrix.diagonal x0)⁻¹) + ((-1 : 𝕜) • (((Matrix.diagonal x0)⁻¹) * x1 * (((1 : Matrix (Fin 2) (Fin 2) 𝕜) + ((Matrix.conjTranspose x1) * ((Matrix.diagonal x0)⁻¹) * x1))⁻¹) * (Matrix.conjTranspose x1) * ((Matrix.diagonal x0)⁻¹))))
+False
+solved plan_certificate_0 ['solve_diagonal']
+contracted plan_certificate_1 ['contract_network']
+trace_hutchinson ['Hutchinson'] Structax.Estimators.trace_hutchinson
 ```
 
-`woodbury_step_1` is the Woodbury identity for this K: `x0` is the diagonal of length 6
-and `x1` the 6 × 2 factor. Its hypotheses `hA` and `hcore` say that the diagonal and the
-2 × 2 core are invertible. Save `proof.source` in a file and check it from the `lean/`
-directory with `lake env lean FILE`.
+The solve and the contraction are certified: `plan_certificate_0` and
+`plan_certificate_1` are theorems in `proof.source`. The trace estimate is not, and
+`full_plan` is false because of it. Hutchinson's estimator is random, so no equality
+holds between its output and the trace; it is reported as a numerical specification
+instead, with the theorem that supports it, $\operatorname{tr} A = \mathbb E[z^{\mathsf H} A z]$.
 
-The other fields of the result say what the source leaves out.
+The certificate for the diagonal solve reads, in part:
+
+```text
+theorem plan_certificate_0 {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ)
+    (nonzero_0 : ((x0 0) : 𝕜) ≠ (0 : 𝕜))
+    (nonzero_1 : ((x0 1) : 𝕜) ≠ (0 : 𝕜)) :
+```
+
+`x0` is the stored diagonal and `x1` the right-hand side. The hypotheses `nonzero_0` and
+`nonzero_1` are the plan's *premises*: facts about the values in your arrays that the
+proof needs and that Lean cannot know. Each is a `Premise` with a name, its Lean
+statement and its origin, here "Exact invertibility of a diagonal entry". A premise is
+never proved; at run time, the plan checks it instead, and a zero diagonal entry gives
+the status `UNRESOLVED`, not a number.
+
+Save `proof.source` to a file and check it from the `lean/` directory:
+
+```text
+lake env lean Certificate.lean
+```
+
+The certificate is a proof only once Lean accepts it. The exporter writes the statement
+and a proof script; Lean checks both.
+
+## What a `Proof` contains
 
 | Field | Contents |
 |---|---|
-| `theorems` | The library theorems the plan's rules cite |
-| `missing` | The rules of the plan whose theorem is not in the library |
-| `validations` | Each instantiated theorem, with its hypotheses and the run-time check that supports each one |
-| `unvalidated` | The rules of the plan with no instantiated theorem |
-| `trusted` | What the result still rests on: the Python translation of operators and the numerical kernels |
+| `certificates` | One `Certificate` per certified query, with its declaration, its steps and its premises |
+| `coverage` | A `Coverage` that sorts the plan's rules: `end_to_end` (certified queries), `algebraic` and `definitional` (rules whose theorem is cited), and `numerical` |
+| `gaps` | One `CertificateGap` per query that has no certificate, with the reason |
+| `numerical_specs` | One `NumericalSpec` per iterative, randomized or floating-point method: the rule, the methods and the theorem that supports it, if any |
+| `obligations` | Each exact rule of the plan with the theorem it cites |
+| `unvalidated` | The exact steps not instantiated for your shapes |
+| `full_plan` | Whether every query of the plan is certified |
+| `trusted` | What the result still rests on |
+| `source` | The Lean source |
 
-```python
-from pathlib import Path
+With `derivative="forward"` or `"reverse"`, `prove` also certifies the tangent or
+reverse program against the derivative of the query, and each certificate carries a
+`derivative_declaration`.
 
-import jax.numpy as jnp
+## What is proved, and what is not
 
-import structax as stx
-from structax.interop import lean
+**Proved**, once Lean accepts the source:
 
-K = stx.diag(jnp.arange(1.0, 7.0)) + stx.low_rank(jnp.arange(12.0).reshape(6, 2) / 12)
-plan = stx.plan((stx.solve(K, jnp.ones(6)), stx.slogdet(K)), limits=stx.Limits(form=4))
-proof = lean.proof(plan, Path("lean"))
-for validation in proof.validations:
-    print(validation.declaration, [premise.name for premise in validation.premises])
-print(proof.missing)
-```
+- the identity each of the 910 default rules states, in the library, for all sizes;
+- for each certified query, that the recorded exact program computes the query's
+  value, for your shapes, given the premises.
 
-```text
-woodbury_step_1 ['hA', 'hcore']
-()
-```
+**Assumed and checked at run time:**
 
-## What is not proved yet
+- the premises of a certificate, such as a nonzero pivot or a positive definite block;
+- the promises you make with `stx.assume` or a property argument, which the plan
+  either verifies as a side effect of its own work or lists in `plan.relied_on`.
 
-A theorem for each rule says that each step is a true identity. A proof of a whole plan,
-composed from the theorems of its rules, is not done yet, and the numerical kernels and
-the translation from Python operators to Lean matrices are trusted rather than proved.
+**Specified, not proved equal:** iterative, randomized and floating-point methods, such
+as CG, Lanczos, SLQ and Hutchinson, appear in `numerical_specs`. Their answers carry a
+status from run-time checks, such as the residual of a solve (`verify_residuals=True`,
+the default) or a convergence test; no theorem says the computed number equals the
+exact one.
+
+**Trusted:** `proof.trusted` names what the certificates rely on outside Lean: the
+translation from Python operator trees to Lean matrices, the meaning of each supported
+kernel, the indexing conventions of Kronecker products and block matrices, and the
+numerical kernels themselves.
+
+A plan that `prove` cannot certify still runs, and every answer still carries the status
+of its run-time checks. The certificate is an extra assurance for the exact steps, not
+a condition for running them.

@@ -3,22 +3,27 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ..fields import LiteralFields, dataclass_fields
 from ..ir import Instruction, Region, Value
+from ..ir.layout import Operand as Operand
 from ..kernels import Poly, Work
 from ..limits import Limits
-from ..methods import Approx, Method
+from ..methods import Auto, Method
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Query
+from ..queries import Apply, QuadraticForm, Query
 from ..rules import Rule, Rules
-from ..rules.shapes import Shape
+from ..rules.core import RewriteStep as RewriteStep
+from ..rules.forms import FactoredForm
 from .preconditioners import PreconditionerChoice
-from .structure import Slot, Structure, join, split
+from .structure import InputLayout, InputSlot, bind_inputs, separate_inputs
+from .structure import query_leaves as query_leaves
+from .structure import require_query as require_query
 
 if TYPE_CHECKING:
+    from ..egraph.operator_egraph import OperatorEGraph
     from .fusion import ColumnAgreement
 
 
@@ -72,22 +77,10 @@ class Form(_CachedGoal):
     """The goal of giving operators in a shape: one operator, or several jointly."""
 
     operators: Any
-    shape: Shape
+    shape: FactoredForm
 
 
 Goal = Answer | Form
-
-
-@dataclass(frozen=True)
-class RewriteStep:
-    """The symbolic input, choice and result of one rewrite application."""
-
-    rule: Rule
-    label: tuple[str, "Operand"] | None
-    choice: Any = field(compare=False)
-    source: Operator = field(compare=False)
-    result: Operator = field(compare=False)
-    choice_index: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -115,7 +108,7 @@ class Candidate:
     what it asks is counted where it is answered.
     `held` names the values kept for the derivative, and `preconditioner`
     names the factory chosen for an iteration. `settings` holds the concrete method,
-    if any, chosen for an `Approx` goal.
+    if any, chosen for an `Auto` goal.
     """
 
     goal: Goal
@@ -151,12 +144,14 @@ class Candidate:
 
     @property
     def forwarded_call(self):
-        """A named method delegated to one ordinary call on the same columns."""
+        """A method delegated to one ordinary call on the same columns."""
         if self.rule is None or self.rule.method is not Method or len(self.holes) != 1:
             return None
         (hole,) = self.holes
         goal, _, output, aligned, times = hole
-        if not aligned or times != 1 or goal.method is None or goal.method != self.goal.method:
+        if not aligned or times != 1 or goal.method is None:
+            return None
+        if self.goal.method is not None and goal.method != self.goal.method:
             return None
         if any(isinstance(v, Region) for ins in self.body for v in ins.inputs):
             return None
@@ -190,7 +185,7 @@ class Refusal:
 
 
 @dataclass(frozen=True)
-class Graph:
+class GoalGraph:
     """Every goal reached from the queries, with its candidates and refusals.
     `roots` gives each query's goal and the input values it is asked on.
     `inputs` are the program's input values, in slot order.
@@ -203,57 +198,25 @@ class Graph:
     candidates: dict[Goal, tuple[Candidate, ...]]
     refusals: dict[Goal, tuple[Refusal, ...]]
     complete: bool
-    structure: Structure
+    structure: InputLayout
     rules: Rules
     limits: Limits
-    check: bool
+    verify_residuals: bool
     placeholders: dict[Form, Operator]
     default_dtype: Any
     saved_inputs: frozenset[Value] = frozenset()
-    residuals: dict[tuple[int, bool | None], Answer] = field(default_factory=dict)
-
-
-@dataclass(frozen=True, eq=False)
-class Operand(_CachedGoal):
-    """The structure of an operator and its symbolic operands in this graph."""
-
-    structure: Structure
-    values: tuple[Value, ...]
-
-    def read(self):
-        return join(self.structure, self.values)
+    residuals: dict[tuple[int, bool | None | Literal["rhs"]], Answer] = field(default_factory=dict)
+    operator_egraph: "OperatorEGraph | None" = field(default=None, repr=False, compare=False)
 
 
 def operand(operator, backend):
     """Identify an operator relative to its input or intermediate SSA values."""
-    return Operand(*split(operator, backend=backend))
-
-
-def require_query(tree):
-    if not isinstance(tree, Query):
-        array = not isinstance(tree, Operator) and hasattr(tree, "shape") and hasattr(tree, "dtype")
-        given = "an array" if array else type(tree).__name__
-        raise TypeError(
-            f"Expected a query, got {given}. Pass K @ b, stx.solve(K, b), or stx.logdet(K) "
-            "to stx.compute or stx.plan."
-        )
-    return tree
-
-
-def query_leaves(tree):
-    """The queries of a container in traversal order."""
-    if isinstance(tree, dict):
-        for child in tree.values():
-            yield from query_leaves(child)
-    elif isinstance(tree, (tuple, list)):
-        for child in tree:
-            yield from query_leaves(child)
-    else:
-        yield require_query(tree)
+    return Operand(*separate_inputs(operator, backend=backend))
 
 
 def answer_call(query, backend):
     """A reusable answer goal and the actual SSA operands of this call."""
+    query = require_query(query)
     subject = operand(query.operator, backend)
     inputs = list(subject.values)
     method = operand(query.method, backend) if query.method is not None else None
@@ -267,33 +230,51 @@ def answer_call(query, backend):
         if isinstance(value, Value):
             index = len(inputs)
             inputs.append(value)
-            value = Slot(index, value.shape, value.dtype, value.repeats)
+            value = InputSlot(index, value.shape, value.dtype, value.repeats)
+        elif (
+            f.name == "vector"
+            and isinstance(query, (Apply, QuadraticForm))
+            and isinstance(value, Operator)
+        ):
+            layout, leaves = separate_inputs(value, backend=backend)
+            slots = tuple(
+                InputSlot(len(inputs) + i, v.shape, v.dtype, v.repeats)
+                for i, v in enumerate(leaves)
+            )
+            value = InputLayout(bind_inputs(layout, slots), backend)
+            inputs.extend(leaves)
         arguments.append((f.name, value))
     return Answer(type(query), subject, method, tuple(arguments)), tuple(inputs)
 
 
 def make_query(goal, values, *, selected=True):
     """Instantiate an answer goal on its arguments, using its selected method if known."""
-    operator = join(goal.operator.structure, values)
-    args = {k: values[v.index] if isinstance(v, Slot) else v for k, v in goal.arguments}
+    operator = bind_inputs(goal.operator.structure, values)
+    args = {}
+    for name, value in goal.arguments:
+        if isinstance(value, InputSlot):
+            value = values[value.index]
+        elif isinstance(value, InputLayout):
+            value = bind_inputs(value, values)
+        args[name] = value
     method = goal.method
     if selected and goal.selected is not None:
         settings = goal.selected.settings
         method = None
         if settings is not None:
             bound = dict(zip(goal.selected.params, values, strict=True))
-            method = join(settings.structure, tuple(bound[v] for v in settings.values))
+            method = bind_inputs(settings.structure, tuple(bound[v] for v in settings.values))
     elif method is not None:
         start = len(goal.operator.values)
-        method = join(method.structure, values[start : start + len(method.values)])
+        method = bind_inputs(method.structure, values[start : start + len(method.values)])
     return goal.query(operator=operator, method=method, **args)
 
 
-def uses_approx(goal):
+def uses_auto_method(goal):
     """Whether this goal asks the planner to choose a method."""
     if not isinstance(goal, Answer):
         return False
-    return goal.method is not None and isinstance(goal.method.structure.tree, Approx)
+    return goal.method is not None and isinstance(goal.method.structure.tree, Auto)
 
 
 def concrete_method(candidate):
@@ -310,7 +291,7 @@ def concrete_method(candidate):
 def with_selected_methods(graph, choice):
     """Give checks and derivatives the chosen root methods, keeping the original goal keys."""
     roots = tuple(
-        (replace(goal, selected=choice[goal]) if uses_approx(goal) else goal, args)
+        (replace(goal, selected=choice[goal]) if uses_auto_method(goal) else goal, args)
         for goal, args in graph.roots
     )
     return replace(graph, roots=roots)

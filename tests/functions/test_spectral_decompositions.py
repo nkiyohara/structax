@@ -9,48 +9,36 @@ from support.cases import representative_cases
 import structax as stx
 from structax import Arnoldi, eigenpairs, singular_triplets
 
-RULES = stx.rules.default_rules
+RULES = stx.default_rules
 
-MATRIX_FREE = stx.Limits(form=0)
-
-
-def compute(query, **options):
-    return stx.compute(query, rules=RULES, **options)
+MATRIX_FREE = stx.Limits(max_dense_entries=0)
 
 
-@pytest.fixture(params=("jax", "torch"))
-def backend(request):
-    if request.param == "torch":
-        torch = pytest.importorskip("torch")
-        yield torch.as_tensor, lambda seed: torch.tensor(seed, dtype=torch.int64)
-    else:
-        with jax.enable_x64(), jax.default_device(jax.devices("cpu")[0]):
-            yield jnp.asarray, jax.random.key
-
-
-def test_hermitian_eigenpairs(backend):
-    array, _ = backend
+def test_hermitian_eigenpairs(autodiff_backend):
+    array = autodiff_backend.array
     matrix = np.array([[2, 1j, 0], [-1j, -3, 2], [0, 2, 4]], dtype=np.complex128)
     a = stx.dense(array(matrix), stx.hermitian)
     expected = np.linalg.eigvalsh(matrix)
-    vals, vecs = map(np.asarray, compute(eigenpairs(a)).unwrap())
+    vals, vecs = map(np.asarray, stx.compute(eigenpairs(a), errors="raise"))
     np.testing.assert_allclose(vals, expected, atol=1e-13)
     np.testing.assert_allclose(matrix @ vecs, vecs * vals, atol=1e-13)
     np.testing.assert_allclose(vecs.conj().T @ vecs, np.eye(3), atol=1e-13)
     for which, wanted in (("smallest", expected[:2]), ("largest", expected[::-1][:2])):
-        values, vectors = compute(eigenpairs(a, k=2, which=which)).unwrap()
+        values, vectors = stx.compute(eigenpairs(a, k=2, which=which), errors="raise")
         np.testing.assert_allclose(values, wanted, atol=1e-13)
         np.testing.assert_allclose(matrix @ np.asarray(vectors), vectors * values, atol=1e-13)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", (np.float32, np.float64))
-def test_real_hermitian_circulant_uses_a_real_basis(backend, dtype):
-    array, _ = backend
+def test_real_hermitian_circulant_uses_a_real_basis(autodiff_backend, dtype):
+    array = autodiff_backend.array
     column = np.array([3.0, 1.0, 0.5, 1.0], dtype=dtype)
     matrix = column[(np.arange(4)[:, None] - np.arange(4)) % 4]
     a = stx.circulant(array(column), stx.hermitian)
-    values, vectors = map(np.asarray, compute(eigenpairs(a), limits=MATRIX_FREE).unwrap())
+    values, vectors = map(
+        np.asarray, stx.compute(eigenpairs(a), limits=MATRIX_FREE, errors="raise")
+    )
     assert vectors.dtype == np.dtype(dtype)
     atol = 20 * np.finfo(dtype).eps
     np.testing.assert_allclose(matrix @ vectors, vectors * values, atol=atol)
@@ -59,8 +47,8 @@ def test_real_hermitian_circulant_uses_a_real_basis(backend, dtype):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("kind", ("real", "complex", "transposed", "lower"))
-def test_general_eigenpairs(backend, kind):
-    array, _ = backend
+def test_general_eigenpairs(autodiff_backend, kind):
+    array = autodiff_backend.array
     if kind in ("real", "transposed"):
         matrix = np.array(
             [
@@ -82,28 +70,28 @@ def test_general_eigenpairs(backend, kind):
         matrix = np.array([[2j, 1, 3j], [0, -3j, 1j], [0, 0, -1]])
         op = stx.dense(array(matrix))
         expected = [-3j, 2j, -1]
-    vals, vecs = map(np.asarray, compute(eigenpairs(op)).unwrap())
+    vals, vecs = map(np.asarray, stx.compute(eigenpairs(op), errors="raise"))
     np.testing.assert_allclose(vals, expected, atol=2e-13)
     np.testing.assert_allclose(matrix @ vecs, vecs * vals, atol=2e-13)
     np.testing.assert_allclose(np.linalg.norm(vecs, axis=0), 1, atol=2e-13)
 
 
-def test_normal_eigenpairs(backend):
-    array, _ = backend
+def test_normal_eigenpairs(autodiff_backend):
+    array = autodiff_backend.array
     matrix = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.5]])
     query = eigenpairs(stx.dense(array(matrix), stx.normal))
-    values, vectors = map(np.asarray, compute(query).unwrap())
+    values, vectors = map(np.asarray, stx.compute(query, errors="raise"))
     np.testing.assert_allclose(values, [1j, -1j, 0.5], atol=1e-13)
     np.testing.assert_allclose(matrix @ vectors, vectors * values, atol=1e-13)
     np.testing.assert_allclose(vectors.conj().T @ vectors, np.eye(3), atol=1e-13)
 
 
-def test_dense_violations_and_defective_eigenpairs(backend):
-    array, _ = backend
+def test_dense_violations_and_defective_eigenpairs(autodiff_backend):
+    array = autodiff_backend.array
     jordan = array(np.array([[2.0, 1.0], [0.0, 2.0]]))
     for promise in (None, stx.hermitian, stx.normal):
         op = stx.dense(jordan, *(() if promise is None else (promise,)))
-        answer = compute(eigenpairs(op))
+        answer = stx.results(eigenpairs(op))
         assert int(answer.status) == (
             stx.Status.UNRESOLVED if promise is None else stx.Status.VIOLATED
         )
@@ -111,12 +99,12 @@ def test_dense_violations_and_defective_eigenpairs(backend):
 
 
 @pytest.mark.parametrize("shape", ((6, 4), (4, 6), (4, 4), (0, 4)))
-def test_dense_svd(backend, shape):
-    array, _ = backend
+def test_dense_svd(autodiff_backend, shape):
+    array = autodiff_backend.array
     rng = np.random.default_rng(2)
     matrix = rng.normal(size=shape) + 1j * rng.normal(size=shape)
     a = stx.dense(array(matrix))
-    u, s, v = map(np.asarray, compute(singular_triplets(a)).unwrap())
+    u, s, v = map(np.asarray, stx.compute(singular_triplets(a), errors="raise"))
     np.testing.assert_allclose(s, np.linalg.svd(matrix, compute_uv=False), atol=1e-13)
     np.testing.assert_allclose((u * s) @ v.conj().T, matrix, atol=1e-13)
     np.testing.assert_allclose(matrix.conj().T @ u, v * s, atol=1e-13)
@@ -127,18 +115,18 @@ def test_dense_svd(backend, shape):
 @pytest.mark.slow
 @pytest.mark.parametrize("which", ("smallest", "largest"))
 @pytest.mark.parametrize("method", ("lanczos", "lobpcg", "nystrom"))
-def test_hermitian_ritz_vectors(backend, which, method):
-    array, key = backend
+def test_hermitian_ritz_vectors(autodiff_backend, which, method):
+    array, key = autodiff_backend.array, autodiff_backend.key
     spectrum = np.arange(1.0, 13.0)
     if method == "lanczos":
         method = stx.Lanczos()
     elif method == "lobpcg":
         method = stx.LOBPCG()
     else:
-        method = stx.LOBPCG(preconditioner=stx.Nystrom(3, key=key(4)))
+        method = stx.LOBPCG(preconditioner=stx.preconditioning.Nystrom(3, key=key(4)))
     a = stx.diag(array(spectrum), stx.positive_definite)
     query = eigenpairs(a, k=2, method=method, which=which, key=key(3))
-    result = compute(query, limits=MATRIX_FREE)
+    result = stx.results(query, limits=MATRIX_FREE)
     values, vectors = map(np.asarray, result.unwrap())
     expected = spectrum[:2] if which == "smallest" else spectrum[::-1][:2]
     np.testing.assert_allclose(values, expected, atol=1e-7)
@@ -148,40 +136,40 @@ def test_hermitian_ritz_vectors(backend, which, method):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("method", (stx.Lanczos(max_iterations=2), stx.LOBPCG(max_iterations=1)))
-def test_hermitian_ritz_nonconvergence(backend, method):
-    array, key = backend
+def test_hermitian_ritz_nonconvergence(autodiff_backend, method):
+    array, key = autodiff_backend.array, autodiff_backend.key
     a = stx.diag(array(np.arange(1.0, 11.0)))
-    result = compute(eigenpairs(a, k=1, method=method, key=key(3)), limits=MATRIX_FREE)
+    result = stx.results(eigenpairs(a, k=1, method=method, key=key(3)), limits=MATRIX_FREE)
     assert int(result.status) == stx.Status.NOT_CONVERGED
     assert all(np.isnan(part).all() for part in map(np.asarray, result.value))
 
 
-def test_arnoldi_single_cycle_conjugate_pairs(backend):
-    array, key = backend
+def test_arnoldi_single_cycle_conjugate_pairs(autodiff_backend):
+    array, key = autodiff_backend.array, autodiff_backend.key
     matrix = np.diag([0.5, 0.6, -2.0, -1.0, 1.0])
     matrix[:2, :2] = [[1.0, -4.0], [1.0, 1.0]]
     matrix[0, 2] = 0.7
     q = eigenpairs(stx.dense(array(matrix)), k=2, method=Arnoldi(), key=key(1))
-    result = compute(q, limits=MATRIX_FREE)
+    result = stx.results(q, limits=MATRIX_FREE)
     values, vectors = map(np.asarray, result.unwrap())
     np.testing.assert_allclose(values, [1 + 2j, 1 - 2j], atol=1e-13)
     np.testing.assert_allclose(matrix @ vectors, vectors * values, atol=1e-13)
     assert int(result.diagnostics.iterations) == 5
 
 
-def test_arnoldi_restart_and_nonconvergence(backend):
-    array, key = backend
+def test_arnoldi_restart_and_nonconvergence(autodiff_backend):
+    array, key = autodiff_backend.array, autodiff_backend.key
     spectrum = np.array([14.0, 9.0, 2.0, 1.0, -1.0, -2.0, 0.0])
     upper = np.full(6, 0.2)
     matrix = np.diag(spectrum) + np.diag(upper, k=1)
     a = stx.banded((array(spectrum), array(upper)), (0, 1))
     one = eigenpairs(a, k=2, method=Arnoldi(5), key=key(2))
-    answer = compute(one, limits=MATRIX_FREE)
+    answer = stx.results(one, limits=MATRIX_FREE)
     assert int(answer.status) == stx.Status.NOT_CONVERGED
     assert all(np.isnan(part).all() for part in map(np.asarray, answer.value))
 
-    restarted = eigenpairs(a, k=2, method=Arnoldi(5, restarts=7), key=key(2))
-    answer = compute(restarted, limits=MATRIX_FREE)
+    restarted = eigenpairs(a, k=2, method=Arnoldi(5, num_restarts=7), key=key(2))
+    answer = stx.results(restarted, limits=MATRIX_FREE)
     values, vectors = map(np.asarray, answer.unwrap())
     assert int(answer.diagnostics.iterations) == 23
     np.testing.assert_allclose(values, [14.0, 9.0], atol=1e-8)
@@ -190,8 +178,8 @@ def test_arnoldi_restart_and_nonconvergence(backend):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("wide", (False, True))
-def test_randomized_triplets_share_the_keyed_projection(backend, wide):
-    array, key = backend
+def test_randomized_triplets_share_the_keyed_projection(autodiff_backend, wide):
+    array, key = autodiff_backend.array, autodiff_backend.key
     rng = np.random.default_rng(8)
     matrix = rng.normal(size=(14, 12)) + 1j * rng.normal(size=(14, 12))
     if wide:
@@ -204,8 +192,8 @@ def test_randomized_triplets_share_the_keyed_projection(backend, wide):
         stx.svdvals(a, k=3, method=method, key=draw),
     )
     plan = stx.plan(outputs, rules=RULES, limits=MATRIX_FREE)
-    assert sum(op.op == "svd" for op in plan.program.body) == 1
-    triplets, values = plan(outputs)
+    assert sum(op.op == "svd" for op in plan._program.body) == 1
+    triplets, values = plan.results(outputs)
     u, s, v = map(np.asarray, triplets.unwrap())
     np.testing.assert_array_equal(s, values.unwrap())
     np.testing.assert_allclose(u.conj().T @ u, np.eye(3), atol=1e-13)
@@ -214,7 +202,7 @@ def test_randomized_triplets_share_the_keyed_projection(backend, wide):
         np.testing.assert_allclose(matrix @ v, u * s, atol=2e-13)
     else:
         np.testing.assert_allclose(matrix.conj().T @ u, v * s, atol=2e-13)
-    second = compute(outputs[0], limits=MATRIX_FREE)
+    second = stx.results(outputs[0], limits=MATRIX_FREE)
     for first, again in zip(triplets.value, second.unwrap(), strict=True):
         np.testing.assert_array_equal(first, again)
 
@@ -230,7 +218,7 @@ def test_jax_jit_and_vmap():
         ):
 
             def work(a):
-                return compute(query(a))
+                return stx.results(query(a))
 
             eager = work(matrix)
             compiled = jax.jit(work)(matrix)
@@ -249,10 +237,10 @@ def test_jax_jit_and_vmap():
 def test_eigenpairs_selects_the_query_end_with_the_same_arnoldi_method():
     with jax.enable_x64():
         a = stx.dense(jnp.diag(jnp.arange(2.0, 6.0)) + jnp.diag(jnp.ones(3), k=1))
-        method = Arnoldi(subspace=4)
+        method = Arnoldi(subspace_dim=4)
         key = jax.random.key(11)
         for options, expected in (({}, 5.0), ({"which": "smallest"}, 2.0)):
-            answer = compute(eigenpairs(a, k=1, method=method, key=key, **options))
+            answer = stx.results(eigenpairs(a, k=1, method=method, key=key, **options))
             assert answer.ok
             np.testing.assert_allclose(answer.value[0], [expected])
 
@@ -260,10 +248,10 @@ def test_eigenpairs_selects_the_query_end_with_the_same_arnoldi_method():
 @pytest.mark.parametrize("quantity", [stx.eigvals, stx.svdvals, eigenpairs, singular_triplets])
 def test_exact_full_spectra_accept_an_approximation_policy(quantity):
     a = stx.diag(jnp.arange(2.0, 6.0), stx.hermitian)
-    policy = quantity(a, method=stx.Approx())
+    policy = quantity(a, method=stx.Auto())
     plan = stx.plan(policy)
     assert plan.exact
-    actual, expected = plan(policy), compute(quantity(a))
+    actual, expected = plan.results(policy), stx.results(quantity(a))
     assert actual.ok and expected.ok
     for x, y in zip(jax.tree.leaves(actual.value), jax.tree.leaves(expected.value), strict=True):
         np.testing.assert_array_equal(x, y)
@@ -276,7 +264,7 @@ def test_matrix_free_queries_jit_and_vmap():
 
         def work(a, key):
             op = stx.dense(a)
-            return compute(
+            return stx.results(
                 (
                     eigenpairs(op, k=1, which="smallest", method=Arnoldi(), key=key),
                     singular_triplets(op, k=1, method=stx.RandomizedSVD(), key=key),
@@ -314,14 +302,14 @@ def test_jax_spectral_derivatives(kind, complex_data):
             matrix, direction = matrix + matrix.conj().T, direction + direction.conj().T
 
             def work(a):
-                return compute(eigenpairs(stx.dense(a, stx.hermitian))).value
+                return stx.compute(eigenpairs(stx.dense(a, stx.hermitian)))
         else:
             matrix, direction = random(shapes[kind]), random(shapes[kind])
 
             def work(a):
-                return compute(
+                return stx.compute(
                     singular_triplets(stx.dense(a), k=2 if kind == "partial" else None)
-                ).value
+                )
 
         value, tangent = jax.jit(lambda a, d: jax.jvp(work, (a,), (d,)))(matrix, direction)
         samples = tuple(random(part.shape) for part in value)
@@ -359,7 +347,7 @@ def test_unresolved_derivatives(query, spectrum):
         a = jnp.diag(jnp.array(spectrum))
 
         def work(x):
-            return compute(query(x)).value
+            return stx.compute(query(x))
 
         primal, tangent = jax.jvp(work, (a,), (jnp.ones_like(a),))
         assert all(np.isfinite(part).all() for part in primal)
@@ -381,7 +369,7 @@ def test_iterative_vector_derivatives_are_refused(method):
             else:
                 promises = () if isinstance(method, Arnoldi) else (stx.hermitian,)
                 query = eigenpairs(stx.dense(a, *promises), k=1, method=method, key=key)
-            return compute(query, limits=MATRIX_FREE).value
+            return stx.compute(query, limits=MATRIX_FREE)
 
         with pytest.raises(stx.Unsupported, match="no tangent rule"):
             jax.jvp(work, (matrix,), (jnp.ones_like(matrix),))
@@ -404,7 +392,7 @@ def test_torch_spectral_pullbacks(query):
     )
 
     def loss(a):
-        parts = compute(query(a)).value
+        parts = stx.compute(query(a))
         return sum((part * torch.arange(part.numel()).reshape(part.shape)).sum() for part in parts)
 
     (gradient,) = torch.autograd.grad(loss(matrix.requires_grad_()), matrix)
@@ -424,11 +412,11 @@ def test_compiled_arnoldi_on_nonnormal_advection_diffusion():
         a = stx.banded(
             (jnp.full(n - 1, lower), jnp.full(n, 2.0), jnp.full(n - 1, upper)), (-1, 0, 1)
         )
-        method = Arnoldi(subspace=26, restarts=8, rtol=1e-8)
+        method = Arnoldi(subspace_dim=26, num_restarts=8, rtol=1e-8)
         query = eigenpairs(a, k=3, method=method, key=jax.random.key(0))
         plan = stx.plan(query, rules=RULES, limits=MATRIX_FREE)
-        assert sum(step.op == "restarted_arnoldi" for step in plan.program.body) == 1
-        result = jax.jit(plan)(query)
+        assert sum(step.op == "restarted_arnoldi" for step in plan._program.body) == 1
+        result = jax.jit(lambda q: plan.results(q))(query)
         values, vectors = result.unwrap()
         grid = np.arange(1, 4) * np.pi / (n + 1)
         expected = 2 + 2 * np.sqrt(lower * upper) * np.cos(grid)
@@ -441,8 +429,8 @@ def test_compiled_arnoldi_on_nonnormal_advection_diffusion():
         ("method", ("lanczos", "lobpcg", "nystrom")), ("which", ("smallest", "largest"))
     )
 )
-def test_hermitian_ritz_vectors_smoke(backend, which, method):
-    test_hermitian_ritz_vectors(backend, which, method)
+def test_hermitian_ritz_vectors_smoke(autodiff_backend, which, method):
+    test_hermitian_ritz_vectors(autodiff_backend, which, method)
 
 
 @pytest.mark.parametrize(
@@ -456,27 +444,27 @@ def test_jax_spectral_derivatives_smoke(kind, complex_data):
 
 
 @pytest.mark.parametrize(*representative_cases(("dtype", (np.float32, np.float64))))
-def test_real_hermitian_circulant_uses_a_real_basis_smoke(backend, dtype):
-    test_real_hermitian_circulant_uses_a_real_basis(backend, dtype)
+def test_real_hermitian_circulant_uses_a_real_basis_smoke(autodiff_backend, dtype):
+    test_real_hermitian_circulant_uses_a_real_basis(autodiff_backend, dtype)
 
 
 @pytest.mark.parametrize(
     *representative_cases(("kind", ("real", "complex", "transposed", "lower")))
 )
-def test_general_eigenpairs_smoke(backend, kind):
-    test_general_eigenpairs(backend, kind)
+def test_general_eigenpairs_smoke(autodiff_backend, kind):
+    test_general_eigenpairs(autodiff_backend, kind)
 
 
 @pytest.mark.parametrize(
     *representative_cases(("method", (stx.Lanczos(max_iterations=2), stx.LOBPCG(max_iterations=1))))
 )
-def test_hermitian_ritz_nonconvergence_smoke(backend, method):
-    test_hermitian_ritz_nonconvergence(backend, method)
+def test_hermitian_ritz_nonconvergence_smoke(autodiff_backend, method):
+    test_hermitian_ritz_nonconvergence(autodiff_backend, method)
 
 
 @pytest.mark.parametrize(*representative_cases(("wide", (False, True))))
-def test_randomized_triplets_share_the_keyed_projection_smoke(backend, wide):
-    test_randomized_triplets_share_the_keyed_projection(backend, wide)
+def test_randomized_triplets_share_the_keyed_projection_smoke(autodiff_backend, wide):
+    test_randomized_triplets_share_the_keyed_projection(autodiff_backend, wide)
 
 
 @pytest.mark.parametrize(
@@ -484,3 +472,63 @@ def test_randomized_triplets_share_the_keyed_projection_smoke(backend, wide):
 )
 def test_iterative_vector_derivatives_are_refused_smoke(method):
     test_iterative_vector_derivatives_are_refused(method)
+
+
+@pytest.mark.parametrize("query", [stx.eigenpairs, stx.singular_triplets])
+@pytest.mark.parametrize("gap", [1.0, 1e-15])
+def test_spectral_derivatives_are_invariant_under_query_composition(query, gap):
+    with jax.enable_x64():
+        a = jnp.diag(jnp.array([2.0, 2.0 + gap, 5.0]))
+        direction = jnp.ones_like(a)
+
+        def calculate(x, mixed):
+            q = query(stx.dense(x, stx.hermitian))
+            return stx.compute((q, stx.einsum("ii->", x)))[0] if mixed else stx.compute(q)
+
+        def derivatives(mixed):
+            def f(x):
+                return calculate(x, mixed)
+
+            primal, jvp = jax.jvp(f, (a,), (direction,))
+            vjp = jax.grad(lambda x: sum(v.sum() for v in f(x)))(a)
+            return (*primal, *jvp, vjp)
+
+        single, mixed = derivatives(False), derivatives(True)
+        for expected, actual in zip(single, mixed, strict=True):
+            np.testing.assert_allclose(actual, expected, equal_nan=True)
+        assert np.isnan(mixed[-1]).all() if gap < 1e-10 else np.isfinite(mixed[-1]).all()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_symmetry_implies_hermitian_exactly_over_real_scalars(dtype):
+    from structax.rules import infer
+
+    with stx.use_backend("numpy"):
+        a = np.diag(np.array([2, -4, 1], dtype=dtype))
+        if np.issubdtype(dtype, np.complexfloating):
+            a[0, 0] += 1j
+        for op in (stx.dense(a), stx.einsum("ij->ij", a)):
+            symmetric = stx.assume(op, stx.symmetric)
+            p = stx.plan(stx.eigvals(symmetric))
+            vals = p(stx.eigvals(symmetric))
+            real = np.issubdtype(dtype, np.floating)
+            assert (stx.hermitian in infer(symmetric, stx.default_rules)) == real
+            assert (
+                stx.symmetric in infer(stx.assume(op, stx.hermitian), stx.default_rules)
+            ) == real
+            assert np.isrealobj(vals) == real
+            if real:
+                np.testing.assert_allclose(vals, [-4, 1, 2])
+                assert stx.symmetric in {prop for _, prop in (*p.verified, *p.relied_on)}
+            else:
+                np.testing.assert_allclose(vals, [-4, 2 + 1j, 1])
+
+
+@pytest.mark.parametrize("which", ["smallest", "largest"])
+@pytest.mark.parametrize("k", [None, 2])
+def test_spectrum_order_is_independent_of_representation(which, k):
+    with stx.use_backend("numpy"):
+        a = np.diag([2.0, -4.0, 1.0])
+        expected = ([1, 2] if k and which == "smallest" else [-4, 2, 1])[:k]
+        for op in (stx.dense(a), stx.einsum("ij->ij", a)):
+            np.testing.assert_allclose(stx.compute(stx.eigvals(op, k=k, which=which)), expected)

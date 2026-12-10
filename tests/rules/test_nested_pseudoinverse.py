@@ -8,8 +8,6 @@ from support.cases import representative_cases
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _data(complex_input, deficient):
     rng = np.random.default_rng(29)
@@ -75,10 +73,10 @@ def test_nested_constant_rank_jax(complex_input, deficient, kind):
             "solve": lambda: stx.solve(operator, b),
             "trace": lambda: stx.trace(operator),
             "diagonal": lambda: stx.diagonal(operator, 1),
-            "quad": lambda: stx.quad(operator, b),
-            "matrix": lambda: stx.matrix(operator),
+            "quad": lambda: stx.quadratic_form(operator, b),
+            "matrix": lambda: stx.dense_entries(operator),
         }[kind]()
-        return stx.compute(query).value
+        return stx.compute(query)
 
     actual = jax.jit(
         lambda left_factor, right_factor: jax.jvp(evaluate, (left_factor, right_factor), (dl, dr))[
@@ -128,7 +126,7 @@ def test_nested_constant_rank_torch(constructor, complex_input, deficient):
         x = torch.tensor(a, requires_grad=True)
         left, rhs = torch.tensor(c), torch.tensor(b)
         operator = stx.dense(left) @ constructor(stx.dense(x), **({"rank": 2} if deficient else {}))
-        result = stx.compute(operator @ rhs).value
+        result = stx.compute(operator @ rhs)
         (gradient,) = torch.autograd.grad(torch.real(torch.sum(result)), x)
         actual = torch.real(torch.sum(torch.conj(gradient) * torch.tensor(e)))
     np.testing.assert_allclose(result.detach(), c @ value @ b, rtol=3e-12, atol=8e-13)
@@ -139,7 +137,7 @@ def test_nested_constant_rank_torch(constructor, complex_input, deficient):
 def test_nested_rank_jump_masks_both_directions(constructor):
     def evaluate(x):
         operator = constructor(stx.diag(x), rank=1) + stx.identity(2)
-        return stx.compute(operator @ jnp.ones(2))
+        return stx.results(operator @ jnp.ones(2))
 
     good = jnp.array([2.0, 0.0])
     bad = jnp.array([2.0, 0.1])
@@ -154,7 +152,7 @@ def test_nested_rank_jump_masks_both_directions(constructor):
 @pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
 def test_nested_unpromised_rank_deficiency_has_no_derivative(constructor):
     def evaluate(x):
-        return stx.compute((constructor(stx.diag(x)) + stx.identity(2)) @ jnp.ones(2)).value
+        return stx.compute((constructor(stx.diag(x)) + stx.identity(2)) @ jnp.ones(2))
 
     x = jnp.array([2.0, 0.0])
     assert np.isfinite(evaluate(x)).all()
@@ -190,18 +188,18 @@ def test_mixed_nested_spectral_operators(kind):
     def evaluate(x, y):
         operator = stx.dense(x @ y)
         if kind == "function_pinv":
-            query = stx.exp(stx.pinv(operator, rank=2)) @ b
+            query = stx.expm(stx.pinv(operator, rank=2)) @ b
         elif kind == "pinv_function":
-            query = stx.pinv(stx.exp(operator)) @ b
+            query = stx.pinv(stx.expm(operator)) @ b
         elif kind == "null_pinv":
             query = stx.null_space(stx.pinv(operator, rank=2), rank=2) @ b
         elif kind == "pinv_null":
             query = stx.pinv(stx.null_space(operator, rank=2), rank=1) @ b
         else:
-            query = stx.lstsq(stx.exp(operator), b)
+            query = stx.lstsq(stx.expm(operator), b)
         # Matrix functions have no independent residual action for LeastSquares.
         # Its explicit unchecked mode retains the factor and derivative guards.
-        return stx.compute(query, check=kind != "lstsq_function").value
+        return stx.compute(query, verify_residuals=kind != "lstsq_function")
 
     actual = jax.jit(lambda x, y: jax.jvp(evaluate, (x, y), (dl, dr))[1])(left, right)
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=2e-11)
@@ -232,4 +230,4 @@ def test_nested_cutoff_derivative_is_explicitly_refused(constructor, mode):
     operator = constructor(stx.dense(jnp.diag(jnp.array([2.0, 0.1]))), rtol=0.2)
     plan = stx.plan((operator + stx.identity(2)) @ jnp.ones(2))
     with pytest.raises(stx.Unsupported, match="truncated|cutoff"):
-        _ = plan.forward.program if mode == "forward" else plan.reverse.scalar_program
+        _ = plan._forward.program if mode == "forward" else plan._reverse.scalar_program

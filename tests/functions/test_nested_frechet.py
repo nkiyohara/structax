@@ -10,9 +10,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 
-jax.config.update("jax_enable_x64", True)
-
-_CUBIC = stx.scalar_function(
+_CUBIC = stx.matrix_function(
     "cubic_polynomial",
     lambda x: x * x * x + x,
     derivative=lambda x: 3 * x * x + 1,
@@ -30,15 +28,19 @@ _CUBIC = stx.scalar_function(
 )
 
 FUNCTIONS = [
-    ("exp", stx.exp, sla.expm),
-    ("log", stx.log, sla.logm),
-    ("sqrt", stx.sqrt, sla.sqrtm),
-    ("power", lambda a: stx.power(a, 1.5), lambda a: sla.fractional_matrix_power(a, 1.5)),
-    ("sin", stx.sin, sla.sinm),
-    ("cos", stx.cos, sla.cosm),
-    ("sinh", stx.sinh, sla.sinhm),
-    ("cosh", stx.cosh, sla.coshm),
-    ("tanh", stx.tanh, sla.tanhm),
+    ("exp", stx.expm, sla.expm),
+    ("log", stx.logm, sla.logm),
+    ("sqrt", stx.sqrtm, sla.sqrtm),
+    (
+        "power",
+        lambda a: stx.fractional_matrix_power(a, 1.5),
+        lambda a: sla.fractional_matrix_power(a, 1.5),
+    ),
+    ("sin", stx.sinm, sla.sinm),
+    ("cos", stx.cosm, sla.cosm),
+    ("sinh", stx.sinhm, sla.sinhm),
+    ("cosh", stx.coshm, sla.coshm),
+    ("tanh", stx.tanhm, sla.tanhm),
     ("scalar", _CUBIC, lambda a: a @ a @ a + a),
 ]
 
@@ -77,7 +79,7 @@ def test_nested_block_frechet_jax(name, function, reference, complex_input, norm
 
     def evaluate(x, rhs):
         op = stx.dense(c) @ function(stx.dense(x)) + 0.2 * stx.identity(3)
-        return stx.compute(op @ rhs).value
+        return stx.compute(op @ rhs)
 
     primal, tangent = jax.jit(lambda x, rhs: jax.jvp(evaluate, (x, rhs), (e, b / 7)))(a, b)
     expected = c @ la @ b + (c @ fa + 0.2 * np.eye(3)) @ (b / 7)
@@ -108,17 +110,17 @@ def test_nested_function_chain_quantities(normal, kind):
     a, e, b, c = map(jnp.asarray, (a, e, b, c))
 
     def evaluate(x):
-        f = stx.exp(stx.exp(stx.dense(x, *((stx.normal,) if normal else ()))))
+        f = stx.expm(stx.expm(stx.dense(x, *((stx.normal,) if normal else ()))))
         operator = stx.dense(c) @ f + 2 * stx.identity(3)
         query = {
             "apply": lambda: operator @ b,
             "trace": lambda: stx.trace(operator),
             "diagonal": lambda: stx.diagonal(operator, 1),
-            "quad": lambda: stx.quad(operator, b),
-            "matrix": lambda: stx.matrix(operator),
+            "quad": lambda: stx.quadratic_form(operator, b),
+            "matrix": lambda: stx.dense_entries(operator),
             "solve": lambda: stx.solve(operator, b),
         }[kind]()
-        return stx.compute(query).value
+        return stx.compute(query)
 
     expected = {
         "apply": lambda: dop @ b,
@@ -148,7 +150,7 @@ def test_nested_block_frechet_torch(name, function, reference, complex_input, no
     with stx.use_backend("torch"):
         x = torch.tensor(a, requires_grad=True)
         rhs, left, bar = map(torch.tensor, (b, c, b[::-1].copy()))
-        result = stx.compute((stx.dense(left) @ function(stx.dense(x))) @ rhs).value
+        result = stx.compute((stx.dense(left) @ function(stx.dense(x))) @ rhs)
         (gradient,) = torch.autograd.grad(torch.real(torch.sum(torch.conj(bar) * result)), x)
         actual = torch.real(torch.sum(torch.conj(gradient) * torch.tensor(e)))
     np.testing.assert_allclose(result.detach(), c @ fa @ b, rtol=3e-13, atol=3e-13)
@@ -156,18 +158,18 @@ def test_nested_block_frechet_torch(name, function, reference, complex_input, no
 
 
 def test_scalar_callback_requires_enough_taylor_data_for_defective_derivative():
-    function = stx.scalar_function("only_first_order", kernels.exp, derivative=kernels.exp)
+    function = stx.matrix_function("only_first_order", kernels.exp, derivative=kernels.exp)
     a, e, b, _ = map(jnp.asarray, _data(False))
 
     def evaluate(x):
-        return stx.compute((function(stx.dense(x)) + stx.identity(3)) @ b).value
+        return stx.compute((function(stx.dense(x)) + stx.identity(3)) @ b)
 
     assert np.isnan(jax.jvp(evaluate, (a,), (e,))[1]).all()
 
 
 @pytest.mark.parametrize(
     "function,reference",
-    [(stx.exp, sla.expm), (stx.log, sla.logm), (_CUBIC, lambda a: a @ a @ a + a)],
+    [(stx.expm, sla.expm), (stx.logm, sla.logm), (_CUBIC, lambda a: a @ a @ a + a)],
 )
 def test_complex_frobenius_adjoint(function, reference):
     a, _, _, g = _data(True)
@@ -175,7 +177,7 @@ def test_complex_frobenius_adjoint(function, reference):
     a, g = map(jnp.asarray, (a, g))
 
     def loss(x):
-        value = stx.compute(stx.matrix(function(stx.dense(x)) + stx.identity(3))).value
+        value = stx.compute(stx.dense_entries(function(stx.dense(x)) + stx.identity(3)))
         return jnp.real(jnp.vdot(g, value))
 
     gradient = jax.jit(jax.grad(loss))(a)
@@ -187,8 +189,8 @@ def test_frechet_factorizations_use_fixed_bounded_inputs():
     from structax.ir.trace import variation
 
     a, _, b, c = map(jnp.asarray, _data(False))
-    query = (stx.dense(c) @ stx.exp(stx.dense(a))) @ b[:, 0]
-    plan = stx.plan(query, limits=stx.Limits(form=9))
+    query = (stx.dense(c) @ stx.expm(stx.dense(a))) @ b[:, 0]
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=9))
 
     def check_body(body):
         for instruction in body:
@@ -198,16 +200,16 @@ def test_frechet_factorizations_use_fixed_bounded_inputs():
                 if isinstance(argument, Region):
                     check_body(argument.body)
 
-    forward, reverse = plan.forward.program, plan.reverse.scalar_program
+    forward, reverse = plan._forward.program, plan._reverse.scalar_program
     check_body(forward.body)
     check_body(reverse.body)
-    assert not variation(forward.body, forward.inputs[-len(plan.forward.floating) :])[1]
-    assert not variation(reverse.body, reverse.inputs[-len(plan.program.inputs) :])[1]
+    assert not variation(forward.body, forward.inputs[-len(plan._forward.floating) :])[1]
+    assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 
 def test_nested_function_domain_failure_masks_derivatives():
     def evaluate(x):
-        return stx.compute((stx.log(stx.dense(x)) + stx.identity(2)) @ jnp.ones(2))
+        return stx.results((stx.logm(stx.dense(x)) + stx.identity(2)) @ jnp.ones(2))
 
     a = jnp.diag(jnp.array([-1.0, 2.0]))
     assert jax.jit(evaluate)(a).status == stx.Status.VIOLATED
@@ -265,7 +267,7 @@ def test_schur_spectrum_frechet(kind):
     a, e, b, bar = map(jnp.asarray, (a, e, b, bar))
 
     def evaluate(x):
-        return stx.compute((stx.exp(stx.dense(x)) + stx.identity(3)) @ b).value
+        return stx.compute((stx.expm(stx.dense(x)) + stx.identity(3)) @ b)
 
     actual = jax.jit(lambda x: jax.jvp(evaluate, (x,), (e,))[1])(a)
     gradient = jax.jit(jax.grad(lambda x: jnp.vdot(bar, evaluate(x))))(a)
@@ -282,8 +284,8 @@ def test_saved_expression_rebinds_both_primal_and_factors(normal):
 
     def evaluate(x):
         operand = stx.dense(x, *((stx.normal,) if normal else ()))
-        operator = stx.dense(jnp.asarray(c)) @ stx.exp(stx.inv(operand))
-        return stx.compute(operator @ jnp.asarray(rhs)).value
+        operator = stx.dense(jnp.asarray(c)) @ stx.expm(stx.inv(operand))
+        return stx.compute(operator @ jnp.asarray(rhs))
 
     derivative = jax.jit(lambda x: jax.jvp(evaluate, (x,), (direction,))[1])
     for shift in (0.0, 0.3):

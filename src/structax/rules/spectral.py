@@ -13,7 +13,7 @@ from typing import Any
 from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..operators import (
     BlockDiagonal,
     Diagonal,
@@ -31,11 +31,23 @@ from ..operators import (
     kron,
     orthonormal,
 )
-from ..properties import Property, unitary
-from ..queries import Apply, Eigvals, LeastSquares, SVDvals, apply, diagonal, lstsq, solve, svdvals
-from . import shapes
+from ..properties import Property, hermitian, unitary
+from ..queries import (
+    Apply,
+    Eigenvalues,
+    LeastSquares,
+    SingularValues,
+    apply,
+    diagonal,
+    eigvals,
+    lstsq,
+    solve,
+    svdvals,
+)
+from . import forms as factored_forms
 from .closure import as_original
 from .core import factorization, properties_of, reduction
+from .schur_values import magnitude_order
 
 Array = Any
 PENROSE = "R. Penrose, A generalized inverse for matrices, 1955"
@@ -43,7 +55,7 @@ PENROSE = "R. Penrose, A generalized inverse for matrices, 1955"
 
 def _isometric_form(a: Operator) -> Any:
     """A request for `a` in isometric form."""
-    return (shapes.Request(a, shapes.isometric),)
+    return (factored_forms.FormRequest(a, factored_forms.isometric),)
 
 
 def singular_parts(form: Operator) -> tuple[Operator, Array, Operator]:
@@ -58,7 +70,7 @@ def singular_parts(form: Operator) -> tuple[Operator, Array, Operator]:
         combine = kron if tensor else block_diag
         values = reduce(kernels.kron, spectra) if tensor else kernels.concatenate(spectra)
         return combine(*left), values, combine(*right)
-    parts = shapes.isometric.parts(form)
+    parts = factored_forms.isometric.parts(form)
     if parts is None:
         raise Unsupported("the singular subspaces need an isometric form")
     left, core, right = parts
@@ -94,11 +106,11 @@ def resolved_singular_values(a, values):
 def _rank_mask(a, values, rtol, rank):
     keep = kept_singular_values(values, rtol)
     finite = kernels.all(kernels.isfinite(values))
-    statuses = [check(finite)]
+    statuses = [require(finite)]
     if rtol is None:
         resolved = resolved_singular_values(a, values)
         if rank is None:
-            statuses.append(check(kernels.all(kernels.where(keep, resolved, True))))
+            statuses.append(require(kernels.all(kernels.where(keep, resolved, True))))
         else:
             count = kernels.sum(kernels.astype(resolved, dtype="index"))
             nonzero = kernels.sum(kernels.astype(keep, dtype="index"))
@@ -109,9 +121,11 @@ def _rank_mask(a, values, rtol, rank):
             else:
                 can_have_rank = (count <= rank) & (nonzero >= rank)
             statuses.append(
-                verify(Property(f"rank={rank}"), a, kernels.where(finite, can_have_rank, True))
+                verify_promise(
+                    Property(f"rank={rank}"), a, kernels.where(finite, can_have_rank, True)
+                )
             )
-            statuses.append(check(kernels.eq(count, rank)))
+            statuses.append(require(kernels.eq(count, rank)))
             keep = resolved
     return keep, statuses
 
@@ -123,18 +137,18 @@ def pseudoinverse_fit(a: Pseudoinverse, vector: Array) -> LeastSquares:
 @reduction(Apply, batchable=True, proof="Structax.Spectral.lstsq_isometric", reference=PENROSE)
 def apply_pseudoinverse(a: Pseudoinverse, vector: Array) -> Array:
     """A⁺ b is the minimum-norm least-squares fit of A x to b."""
-    value = ask(pseudoinverse_fit(a, vector), columns=True)
-    return as_original(value, apply(a, vector).result(frozenset())[1])
+    value = ask(pseudoinverse_fit(a, vector), per_column=True)
+    return as_original(value, apply(a, vector).output_spec(frozenset())[1])
 
 
 @factorization(
-    shapes.isometric,
-    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    factored_forms.isometric,
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
     proof="Structax.Spectral.svdvals_from_unitary_eigen",
 )
 def isometric_from_unitary_eigen(a: Operator, forms: Any) -> Operator:
     """Retain a unitary eigenbasis as singular subspaces for both derivative directions."""
-    basis, _ = shapes.eigen.parts(forms[0])
+    basis, _ = factored_forms.eigen.parts(forms[0])
     if unitary not in properties_of(basis):
         raise Unsupported("an isometric eigen form needs a unitary basis")
     return forms[0]
@@ -152,11 +166,11 @@ def apply_null_space(a: NullSpace, forms: Any, vector: Array) -> Array:
     (form,) = forms
     _, values, right = singular_parts(form)
     keep, statuses = _rank_mask(a.operand, values, a.rtol, a.rank)
-    coordinates = ask(apply(right.H, vector), columns=True)
+    coordinates = ask(apply(right.H, vector), per_column=True)
     mask = keep if len(vector.shape) == 1 else keep[:, None]
     kept = guard(kernels.where(mask, coordinates, 0), *statuses)
-    projected = ask(apply(right, kept), columns=True)
-    return as_original(vector - projected, apply(a, vector).result(frozenset())[1])
+    projected = ask(apply(right, kept), per_column=True)
+    return as_original(vector - projected, apply(a, vector).output_spec(frozenset())[1])
 
 
 @reduction(
@@ -172,44 +186,44 @@ def least_squares_isometric(
     using a small SVD when C is triangular.
     """
     form = forms[0]
-    left, core, right = shapes.isometric.parts(form)
+    left, core, right = factored_forms.isometric.parts(form)
     if isinstance(core, Triangular) and rtol is None and rank is None:
-        projected = ask(apply(left.H, vector), columns=True)
-        coordinates = ask(solve(core, projected), columns=True)
+        projected = ask(apply(left.H, vector), per_column=True)
+        coordinates = ask(solve(core, projected), per_column=True)
     elif isinstance(core, Identity) and rank is None:
-        projected = ask(apply(left.H, vector), columns=True)
+        projected = ask(apply(left.H, vector), per_column=True)
         coordinates = projected if rtol is None or rtol < 1 else projected * 0
     else:
         left, values, right = singular_parts(form)
-        projected = ask(apply(left.H, vector), columns=True)
+        projected = ask(apply(left.H, vector), per_column=True)
         keep, statuses = _rank_mask(a, values, rtol, rank)
         reciprocal = kernels.where(keep, 1 / kernels.where(keep, values, 1), 0)
-        valid = check(kernels.all(kernels.isfinite(reciprocal)))
+        valid = require(kernels.all(kernels.isfinite(reciprocal)))
         coordinates = diag(guard(reciprocal, valid, *statuses)).matvec(projected)
-    value = ask(apply(right, coordinates), columns=True)
-    _, dtype = LeastSquares(operator=a, vector=vector).result(frozenset())
+    value = ask(apply(right, coordinates), per_column=True)
+    _, dtype = LeastSquares(operator=a, vector=vector).output_spec(frozenset())
     return as_original(value, dtype)
 
 
 @reduction(
-    SVDvals,
+    SingularValues,
     forms=_isometric_form,
     proof="Structax.Spectral.svdvals_from_unitary_eigen",
 )
 def svdvals_from_unitary_eigen(a: Operator, forms: Any, k: int | None) -> Array:
     """The singular values in a unitary eigenbasis are the absolute eigenvalues."""
-    parts = shapes.eigen.parts(forms[0])
+    parts = factored_forms.eigen.parts(forms[0])
     if parts is None:
         raise Unsupported("singular values need a unitary eigenbasis")
     basis, middle = parts
     if unitary not in properties_of(basis):
         raise Unsupported("singular values need a unitary eigenbasis")
     values = kernels.flip(kernels.sort(kernels.abs(ask(diagonal(middle)))))
-    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    values = guard(values, require(kernels.all(kernels.isfinite(values))))
     return values if k is None else values[:k]
 
 
-@reduction(SVDvals, forms=_isometric_form, proof="Structax.Spectral.svals_isometric")
+@reduction(SingularValues, forms=_isometric_form, proof="Structax.Spectral.svals_isometric")
 def svdvals_isometric(a: Operator, forms: Any, k: int | None) -> Array:
     """The singular values of A = U C Vᴴ are those of C: its diagonal when it is diagonal,
     and those of a small SVD when it is triangular. The thin spectrum is sorted in
@@ -219,7 +233,7 @@ def svdvals_isometric(a: Operator, forms: Any, k: int | None) -> Array:
     missing = min(a.shape, key=int) - values.shape[0]
     if int(missing):
         values = kernels.pad(values, after=missing)
-    values = guard(values, check(kernels.all(kernels.isfinite(values))))
+    values = guard(values, require(kernels.all(kernels.isfinite(values))))
     return values if k is None else values[:k]
 
 
@@ -232,7 +246,7 @@ def lstsq_kron(a: Kronecker, vector: Array, rtol: float | None, rank: int | None
         raise Unsupported("a global singular value cutoff needs the singular values of the product")
     if rank is not None:
         raise Unsupported("a global rank promise needs the singular values of the product")
-    return a.H.apply_parts(vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns)))
+    return a.H._apply_parts(vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns)))
 
 
 @reduction(
@@ -244,14 +258,16 @@ def lstsq_direct_sum(
     """The pseudoinverse of a direct sum is the direct sum of the blocks' pseudoinverses."""
     if rtol is not None or rank is not None:
         raise Unsupported("a global cutoff or rank promise needs the singular values of the blocks")
-    return a.H.apply_parts(
-        vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns), columns=True)
+    return a.H._apply_parts(
+        vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns), per_column=True)
     )
 
 
 @factorization(
-    shapes.isometric,
-    forms=lambda a: tuple(shapes.Request(axis, shapes.isometric) for axis in a.factors),
+    factored_forms.isometric,
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(axis, factored_forms.isometric) for axis in a.factors
+    ),
     proof="Structax.Spectral.isometric_kron",
 )
 def isometric_kron(a: Kronecker, forms: Any) -> Operator:
@@ -261,8 +277,10 @@ def isometric_kron(a: Kronecker, forms: Any) -> Operator:
 
 
 @factorization(
-    shapes.isometric,
-    forms=lambda a: tuple(shapes.Request(part, shapes.isometric) for part in a.blocks),
+    factored_forms.isometric,
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(part, factored_forms.isometric) for part in a.blocks
+    ),
     proof="Structax.Spectral.isometric_direct_sum",
 )
 def isometric_direct_sum(a: BlockDiagonal, forms: Any) -> Operator:
@@ -271,57 +289,79 @@ def isometric_direct_sum(a: BlockDiagonal, forms: Any) -> Operator:
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     where=lambda a: all(p.shape[0] == p.shape[1] for p in a.factors),
-    forms=lambda a: tuple(shapes.Request(p, shapes.eigen) for p in a.factors),
+    forms=lambda a: tuple(factored_forms.FormRequest(p, factored_forms.eigen) for p in a.factors),
     proof="Structax.Spectral.eigen_kron",
 )
 def eigen_kron(a: Kronecker, forms: Any) -> Operator:
     """The tensor products of eigenvectors diagonalize the Kronecker product, with
     eigenvalues equal to the products of the factors' eigenvalues."""
-    bases, diagonals = zip(*(shapes.eigen.parts(form) for form in forms), strict=True)
+    bases, diagonals = zip(*(factored_forms.eigen.parts(form) for form in forms), strict=True)
     basis = kron(*bases)
     values = reduce(kernels.kron, (ask(diagonal(part)) for part in diagonals))
     return basis @ diag(values) @ inv(basis)
 
 
+@reduction(
+    Eigenvalues,
+    where=lambda a: all(p.shape[0] == p.shape[1] for p in a.factors),
+    proof="Structax.Hypergraph.network_kronecker",
+)
+def eigvals_kronecker(a: Kronecker, k: int | None, which: str) -> Array:
+    """Multiply the factor spectra using their Schur eigenvalues even without eigenbases."""
+    properties = properties_of(a)
+    if hermitian in properties and not all(hermitian in properties_of(p) for p in a.factors):
+        raise Unsupported("the Kronecker spectrum needs checked Hermitian factors")
+    values = reduce(kernels.kron, (ask(eigvals(p)) for p in a.factors))
+    _, dtype = Eigenvalues(operator=a).output_spec(properties)
+    values = as_original(values, dtype)
+    if hermitian in properties:
+        values = kernels.sort(values)
+        return (kernels.flip(values) if k is not None and which == "largest" else values)[:k]
+    order = magnitude_order(values, "largest" if k is None else which)
+    return kernels.gather(values, order[:k])
+
+
 @factorization(
-    shapes.eigen,
-    forms=lambda a: (shapes.Request(inv(a), shapes.eigen),),
+    factored_forms.eigen,
+    forms=lambda a: (factored_forms.FormRequest(inv(a), factored_forms.eigen),),
     proof="Structax.Closure.eigvals_inverse",
 )
 def eigen_inverse(a: Inverse, forms: Any) -> Operator:
     """A⁻¹ = X Λ⁻¹ X⁻¹ when A = X Λ X⁻¹ is invertible: the same eigenvectors, the
     reciprocal eigenvalues."""
-    basis, middle = shapes.eigen.parts(forms[0])
+    basis, middle = factored_forms.eigen.parts(forms[0])
     values = ask(diagonal(middle))
     valid = kernels.isfinite(values) & kernels.ne(values, 0)
     reciprocal = 1 / kernels.where(valid, values, 1)
     return (
         basis
-        @ diag(guard(reciprocal, check(kernels.all(valid & kernels.isfinite(reciprocal)))))
+        @ diag(guard(reciprocal, require(kernels.all(valid & kernels.isfinite(reciprocal)))))
         @ inv(basis)
     )
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     where=lambda a: all(part.shape[0] == part.shape[1] for part in a.blocks),
-    forms=lambda a: tuple(shapes.Request(part, shapes.eigen) for part in a.blocks),
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(part, factored_forms.eigen) for part in a.blocks
+    ),
     proof="Structax.Closure.eigvals_direct_sum",
 )
 def eigen_direct_sum(a: BlockDiagonal, forms: Any) -> Operator:
     """A₁ ⊕ … ⊕ A_k = X Λ X⁻¹ with X = X₁ ⊕ … ⊕ X_k and Λ = Λ₁ ⊕ … ⊕ Λ_k
     when each Aᵢ = Xᵢ Λᵢ Xᵢ⁻¹."""
-    bases, diagonals = zip(*(shapes.eigen.parts(form) for form in forms), strict=True)
+    bases, diagonals = zip(*(factored_forms.eigen.parts(form) for form in forms), strict=True)
     basis = block_diag(*bases)
     values = kernels.concatenate(tuple(ask(diagonal(part)) for part in diagonals))
     return basis @ diag(values) @ inv(basis)
 
 
 @reduction(
-    Eigvals,
-    where=lambda a: shapes.gram_factor(a) is not None,
+    Eigenvalues,
+    where=lambda a: factored_forms.gram_factor(a) is not None,
     proof="Structax.Spectral.eigvals_gram",
 )
 def eigvals_gram(a: Product, k: int | None) -> Array:
@@ -329,10 +369,10 @@ def eigvals_gram(a: Product, k: int | None) -> Array:
     with as many further zeros as the side exceeds their number. No promise is needed."""
     if k is not None:
         raise Unsupported("a partial spectrum needs a named iterative method")
-    values = ask(svdvals(shapes.gram_factor(a)))
+    values = ask(svdvals(factored_forms.gram_factor(a)))
     squared = values * values
     ordered = kernels.pad(kernels.flip(squared), before=a.shape[0] - squared.shape[0])
-    return as_original(ordered, Eigvals(operator=a).result(properties_of(a))[1])
+    return as_original(ordered, Eigenvalues(operator=a).output_spec(properties_of(a))[1])
 
 
 rules = (
@@ -347,6 +387,7 @@ rules = (
     isometric_kron,
     isometric_direct_sum,
     eigen_kron,
+    eigvals_kronecker,
     eigen_inverse,
     eigen_direct_sum,
     eigvals_gram,

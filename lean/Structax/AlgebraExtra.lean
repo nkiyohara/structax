@@ -1,10 +1,12 @@
 module
 
 public import Structax.Structured
+public import Structax.PhiDeriv
 public import Mathlib.Analysis.Normed.Algebra.Exponential
 public import Mathlib.Analysis.Matrix.Normed
 public import Mathlib.Analysis.Matrix.PosDef
 public import Mathlib.Tactic.Ring
+import Mathlib.Analysis.Calculus.Deriv.Prod
 
 public section
 
@@ -125,3 +127,121 @@ theorem Structax.AlgebraExtra.lowrank_inverse_complement
     1 - A⁻¹ = A⁻¹ * (A - 1) := by simp [mul_sub, Matrix.nonsing_inv_mul _ hAd]
     _ = (A⁻¹ * V) * Vᴴ := by simp [A, Matrix.mul_assoc]
     _ = _ := by rw [hpush]
+
+namespace Structax.AlgebraExtra
+
+open Structax (HasMatrixDerivAt)
+
+omit [Fintype m] [DecidableEq m] [DecidableEq n] in
+/-- Apply an entrywise differentiable matrix curve to a differentiable vector. -/
+lemma apply_curve {K : Type*} [RCLike K] (A : ℝ → Matrix m n K) (b : ℝ → n → K)
+    (D : Matrix m n K) (db : n → K) (t : ℝ)
+    (hA : HasMatrixDerivAt A D t) (hb : ∀ j, HasDerivAt (fun u ↦ b u j) (db j) t) :
+    ∀ i, HasDerivAt (fun u ↦ (A u *ᵥ b u) i) ((D *ᵥ b t + A t *ᵥ db) i) t := by
+  intro i
+  have hb' : HasMatrixDerivAt (fun u ↦ Matrix.replicateCol Unit (b u))
+      (Matrix.replicateCol Unit db) t :=
+    fun j _ ↦ hb j
+  simpa only [← Matrix.replicateCol_mulVec, Matrix.add_apply, Matrix.replicateCol_apply,
+    Pi.add_apply] using
+    PhiDeriv.deriv_mul hA hb' i ()
+
+/-- Taking the real part commutes with differentiation in a real direction. -/
+lemma real_curve {K : Type*} [RCLike K] {f : ℝ → K} {df : K} {t : ℝ}
+    (h : HasDerivAt f df t) : HasDerivAt (fun u ↦ RCLike.re (f u)) (RCLike.re df) t := by
+  apply hasDerivAt_iff_tendsto_slope.mpr
+  change Filter.Tendsto (slope ((RCLike.re : K → ℝ) ∘ f) t) _ _
+  simpa only [RCLike.reCLM_apply] using
+    ((RCLike.reCLM : K →L[ℝ] ℝ).hasFDerivAt.comp_hasDerivAt t h).tendsto_slope
+
+omit [DecidableEq m] [DecidableEq n] in
+/-- Entrywise differentiation implies differentiation in the matrix operator norm. -/
+lemma matrix_hasDerivAt {K : Type*} [RCLike K] {A : ℝ → Matrix m n K}
+    {D : Matrix m n K} {t : ℝ} (hA : HasMatrixDerivAt A D t) : HasDerivAt A D t := by
+  have hpi : HasDerivAt (fun u : ℝ ↦ (A u : m → n → K)) (D : m → n → K) t :=
+    hasDerivAt_pi.mpr fun i ↦ hasDerivAt_pi.mpr (hA i)
+  exact hasDerivAt_iff_tendsto_slope.mpr hpi.tendsto_slope
+
+omit [DecidableEq m] [DecidableEq n] in
+/-- Differentiate individual entries by applying their continuous projections. -/
+lemma matrix_entries_curve {K : Type*} [RCLike K] {A : ℝ → Matrix m n K}
+    {D : Matrix m n K} {t : ℝ} (hA : HasDerivAt A D t) : HasMatrixDerivAt A D t := by
+  intro i j
+  let entry : Matrix m n K →L[ℝ] K :=
+    ⟨Matrix.entryLinearMap ℝ K i j, continuous_id.matrix_elem i j⟩
+  exact entry.hasFDerivAt.comp_hasDerivAt t hA
+
+private lemma inverse_complement_curve {K : Type*} [RCLike K]
+    (A : ℝ → Matrix m m K) (D : Matrix m m K) (t : ℝ)
+    (hA : HasMatrixDerivAt A D t) (hunit : IsUnit (A t)) :
+    HasMatrixDerivAt (fun u ↦ 1 - (A u)⁻¹) ((A t)⁻¹ * D * (A t)⁻¹) t := by
+  obtain ⟨U, hU⟩ := hunit
+  have hUder := hasFDerivAt_ringInverse (𝕜 := ℝ) U
+  rw [hU] at hUder
+  have hinv := matrix_entries_curve (hUder.comp_hasDerivAt t (matrix_hasDerivAt hA))
+  have hu : (↑(U⁻¹) : Matrix m m K) = (A t)⁻¹ := by
+    rw [← hU, Matrix.nonsing_inv_eq_ringInverse, Ring.inverse_unit]
+  intro i j
+  simpa only [Function.comp_apply, ← Matrix.nonsing_inv_eq_ringInverse, neg_apply,
+    ContinuousLinearMap.mulLeftRight_apply, hu, neg_neg, Matrix.neg_apply, Matrix.sub_apply] using
+    ((hinv i j).const_sub ((1 : Matrix m m K) i j))
+
+omit [DecidableEq n] in
+private lemma gram_complement_curve {K : Type*} [RCLike K]
+    (V : ℝ → Matrix m n K) (dV : Matrix m n K) (t : ℝ)
+    (hV : HasMatrixDerivAt V dV t) :
+    let A := fun u ↦ 1 + V u * (V u)ᴴ
+    let H := dV * (V t)ᴴ + V t * dVᴴ
+    HasMatrixDerivAt (fun u ↦ 1 - (A u)⁻¹) ((A t)⁻¹ * H * (A t)⁻¹) t := by
+  dsimp only
+  apply inverse_complement_curve
+  · intro i j
+    exact (PhiDeriv.deriv_mul hV (fun a b ↦ (hV b a).star) i j).const_add
+      ((1 : Matrix m m K) i j)
+  · exact (Matrix.PosDef.one.add_posSemidef
+      (Matrix.posSemidef_self_mul_conjTranspose (V t))).isUnit
+
+omit [DecidableEq n] in
+/-- The complement action holds the inverse fixed on either side of the Gram
+direction. In reverse mode the left inverse acts by its adjoint on the seed. -/
+theorem lowrank_complement_apply_differential {K : Type*} [RCLike K]
+    (V : ℝ → Matrix m n K) (dV : Matrix m n K) (b : ℝ → m → K)
+    (db bar : m → K) (t : ℝ) (hV : HasMatrixDerivAt V dV t)
+    (hb : ∀ i, HasDerivAt (fun u ↦ b u i) (db i) t) :
+    let A := fun u ↦ 1 + V u * (V u)ᴴ
+    let C := fun u ↦ 1 - (A u)⁻¹
+    let H := dV * (V t)ᴴ + V t * dVᴴ
+    let x := (A t)⁻¹ *ᵥ b t
+    let z := ((A t)⁻¹)ᴴ *ᵥ bar
+    let δ := (A t)⁻¹ *ᵥ (H *ᵥ x) + C t *ᵥ db
+    (∀ i, HasDerivAt (fun u ↦ (C u *ᵥ b u) i) (δ i) t) ∧
+    RCLike.re (star bar ⬝ᵥ δ) =
+      RCLike.re (star ((C t)ᴴ *ᵥ bar) ⬝ᵥ db) + RCLike.re (star z ⬝ᵥ (H *ᵥ x)) := by
+  dsimp only
+  constructor
+  · simpa only [← Matrix.mulVec_mulVec] using
+      apply_curve _ b _ db t (gram_complement_curve V dV t hV) hb
+  · simp only [dotProduct_add, Matrix.star_mulVec, Matrix.dotProduct_mulVec,
+      Matrix.conjTranspose_conjTranspose, map_add]
+    exact add_comm _ _
+
+omit [DecidableEq n] in
+/-- A selected diagonal entry has the negative inverse variation. Its reverse
+contraction sends the negative seed to the same selected inverse entries. -/
+theorem lowrank_complement_diagonal_differential {K k : Type*} [RCLike K] [Fintype k]
+    (V : ℝ → Matrix m n K) (dV : Matrix m n K) (t : ℝ) (hV : HasMatrixDerivAt V dV t)
+    (row col : k → m) (bar : k → K) :
+    let A := fun u ↦ 1 + V u * (V u)ᴴ
+    let H := dV * (V t)ᴴ + V t * dVᴴ
+    let D := (A t)⁻¹ * H * (A t)⁻¹
+    (∀ i, HasDerivAt (fun u ↦ (1 - (A u)⁻¹) (row i) (col i)) (D (row i) (col i)) t) ∧
+    HasDerivAt (fun u ↦ RCLike.re (∑ i, star (-bar i) * (A u)⁻¹ (row i) (col i)))
+      (RCLike.re (∑ i, star (bar i) * D (row i) (col i))) t := by
+  dsimp only
+  have h := gram_complement_curve V dV t hV
+  refine ⟨fun i ↦ h (row i) (col i), real_curve (HasDerivAt.fun_sum fun i _ ↦ ?_)⟩
+  have hi := (h (row i) (col i)).const_sub ((1 : Matrix m m K) (row i) (col i))
+  simpa only [Matrix.sub_apply, sub_sub_cancel, star_neg, neg_mul_neg] using
+    hi.const_mul (star (-bar i))
+
+end Structax.AlgebraExtra

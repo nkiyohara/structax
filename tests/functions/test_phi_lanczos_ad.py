@@ -5,22 +5,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import scipy.linalg as sla
+from support.arrays import assert_close
 
 import structax as stx
 from structax.ir import Region
 from structax.ir.trace import variation
 
-jax.config.update("jax_enable_x64", True)
-LIMITS = stx.Limits(form=0)
-TAYLOR = stx.TaylorExp(max_terms=36, scale=2, rtol=2e-15)
-
-
-def _host(x):
-    return x.detach().numpy() if hasattr(x, "detach") else np.asarray(x)
-
-
-def _close(x, y, tol=8e-13):
-    np.testing.assert_allclose(_host(x), _host(y), rtol=tol, atol=tol)
+LIMITS = stx.Limits(max_dense_entries=0)
+TAYLOR = stx.TaylorExp(max_terms=36, num_substeps=2, rtol=2e-15)
 
 
 def _phi_matrices(a, order):
@@ -59,7 +51,7 @@ def _phi_data(order, complex_):
 
 
 def _phi(a, sides):
-    return stx.compute(stx.phi_action(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS).value
+    return stx.compute(stx.phi_action(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS)
 
 
 @pytest.mark.parametrize("order", range(4))
@@ -68,21 +60,31 @@ def test_phi_jax_dense_frechet_and_finite_difference(order, complex_):
     a, sides, e, dsides, expected = _phi_data(order, complex_)
     h = 2e-4
     values = [_phi_reference(a + k * h * e, sides + k * h * dsides) for k in (-2, -1, 1, 2)]
-    _close((values[0] - 8 * values[1] + 8 * values[2] - values[3]) / (12 * h), expected, 3e-11)
+    assert_close(
+        (values[0] - 8 * values[1] + 8 * values[2] - values[3]) / (12 * h),
+        expected,
+        rtol=3e-11,
+        atol=3e-11,
+    )
     a, sides, e, dsides = map(jnp.asarray, (a, sides, e, dsides))
     primal, tangent = jax.jit(lambda x, b: jax.jvp(_phi, (x, b), (e, dsides)))(a, sides)
-    _close(primal, _phi_reference(np.asarray(a), np.asarray(sides)))
-    _close(tangent, expected)
+    assert_close(primal, _phi_reference(np.asarray(a), np.asarray(sides)), rtol=8e-13, atol=8e-13)
+    assert_close(tangent, expected, rtol=8e-13, atol=8e-13)
     bar = jnp.asarray(np.arange(6).reshape(3, 2) / 5 + 0.1)
     ga, gb = jax.jit(jax.grad(lambda x, b: jnp.real(jnp.vdot(bar, _phi(x, b))), (0, 1)))(a, sides)
-    _close(jnp.real(jnp.sum(ga * e) + jnp.sum(gb * dsides)), jnp.real(jnp.vdot(bar, expected)))
+    assert_close(
+        jnp.real(jnp.sum(ga * e) + jnp.sum(gb * dsides)),
+        jnp.real(jnp.vdot(bar, expected)),
+        rtol=8e-13,
+        atol=8e-13,
+    )
     # Reuse one compiled derivative at a different point; no stale held values.
     if order == 2:
         batched = jax.jit(jax.vmap(lambda x, b: jax.jvp(_phi, (x, b), (e, dsides))[1]))
         result = batched(jnp.stack((a, a * 0.7)), jnp.stack((sides, sides * 0.8)))
-        _close(result[0], expected)
+        assert_close(result[0], expected, rtol=8e-13, atol=8e-13)
         eps = 1e-5
-        _close(
+        assert_close(
             result[1],
             (
                 _phi_reference(
@@ -93,7 +95,8 @@ def test_phi_jax_dense_frechet_and_finite_difference(order, complex_):
                 )
             )
             / (2 * eps),
-            4e-10,
+            rtol=4e-10,
+            atol=4e-10,
         )
 
 
@@ -109,22 +112,22 @@ def test_phi_torch_autograd(order, complex_):
         actual = torch.real(
             (ga.conj() * torch.tensor(e)).sum() + (gb.conj() * torch.tensor(dsides)).sum()
         )
-        _close(value, _phi_reference(a, sides))
-        _close(actual, np.real(expected.sum()))
+        assert_close(value, _phi_reference(a, sides), rtol=8e-13, atol=8e-13)
+        assert_close(actual, np.real(expected.sum()), rtol=8e-13, atol=8e-13)
         with torch.autograd.forward_ad.dual_level():
             dx = torch.autograd.forward_ad.make_dual(x, torch.tensor(e))
             db = torch.autograd.forward_ad.make_dual(b, torch.tensor(dsides))
             change = torch.autograd.forward_ad.unpack_dual(_phi(dx, db)).tangent
-            _close(change, expected)
+            assert_close(change, expected, rtol=8e-13, atol=8e-13)
 
 
 FUNCTIONS = [
-    ("exp", stx.exp, sla.expm),
-    ("sqrt", stx.sqrt, sla.sqrtm),
-    ("inv_sqrt", stx.inv_sqrt, lambda a: np.linalg.inv(sla.sqrtm(a))),
-    ("log", stx.log, sla.logm),
-    ("cos", stx.cos, sla.cosm),
-    ("sin", stx.sin, sla.sinm),
+    ("exp", stx.expm, sla.expm),
+    ("sqrt", stx.sqrtm, sla.sqrtm),
+    ("inv_sqrtm", stx.inv_sqrtm, lambda a: np.linalg.inv(sla.sqrtm(a))),
+    ("log", stx.logm, sla.logm),
+    ("cos", stx.cosm, sla.cosm),
+    ("sin", stx.sinm, sla.sinm),
 ]
 
 
@@ -145,9 +148,9 @@ def _lanczos(function, a, b, steps=4):
     query = stx.apply(
         function(stx.dense(a, stx.positive_definite)),
         b,
-        method=stx.LanczosFunction(steps=steps, rtol=2e-14),
+        method=stx.LanczosFunction(num_steps=steps, rtol=2e-14),
     )
-    return stx.compute(query, limits=LIMITS).value
+    return stx.compute(query, limits=LIMITS)
 
 
 @pytest.mark.parametrize("name,function,reference", FUNCTIONS, ids=[x[0] for x in FUNCTIONS])
@@ -162,17 +165,29 @@ def test_lanczos_jax_analytic_derivative(name, function, reference, complex_):
 
     x, rhs, dx, drhs = map(jnp.asarray, (a, b, e, db))
     value, tangent = jax.jit(lambda x, rhs: jax.jvp(f, (x, rhs), (dx, drhs)))(x, rhs)
-    _close(value, reference(a) @ b, 3e-13)
-    _close(tangent, expected, 3e-12)
+    assert_close(value, reference(a) @ b, rtol=3e-13, atol=3e-13)
+    assert_close(tangent, expected, rtol=3e-12, atol=3e-12)
     ga, gb = jax.jit(jax.grad(lambda x, rhs: jnp.real(jnp.sum(f(x, rhs))), (0, 1)))(x, rhs)
-    _close(jnp.real(jnp.sum(ga * dx) + jnp.sum(gb * drhs)), np.real(expected.sum()), 3e-12)
+    assert_close(
+        jnp.real(jnp.sum(ga * dx) + jnp.sum(gb * drhs)),
+        np.real(expected.sum()),
+        rtol=3e-12,
+        atol=3e-12,
+    )
     h = 2e-4
     values = [reference(a + k * h * e) @ (b + k * h * db) for k in (-2, -1, 1, 2)]
-    _close((values[0] - 8 * values[1] + 8 * values[2] - values[3]) / (12 * h), expected, 2e-10)
+    assert_close(
+        (values[0] - 8 * values[1] + 8 * values[2] - values[3]) / (12 * h),
+        expected,
+        rtol=2e-10,
+        atol=2e-10,
+    )
     if name == "exp":
-        _close(
+        assert_close(
             jax.jit(jax.vmap(f))(jnp.stack((x, x)), jnp.stack((rhs, rhs))),
             np.stack((reference(a) @ b,) * 2),
+            rtol=8e-13,
+            atol=8e-13,
         )
 
 
@@ -190,13 +205,13 @@ def test_lanczos_torch_analytic_derivative(name, function, reference, complex_):
         actual = torch.real(
             (ga.conj() * torch.tensor(e)).sum() + (gb.conj() * torch.tensor(db)).sum()
         )
-        _close(value, reference(a) @ b, 5e-13)
-        _close(actual, np.real(expected.sum()), 4e-12)
+        assert_close(value, reference(a) @ b, rtol=5e-13, atol=5e-13)
+        assert_close(actual, np.real(expected.sum()), rtol=4e-12, atol=4e-12)
         with torch.autograd.forward_ad.dual_level():
             dx = torch.autograd.forward_ad.make_dual(x, torch.tensor(e))
             drhs = torch.autograd.forward_ad.make_dual(rhs, torch.tensor(db))
             change = torch.autograd.forward_ad.unpack_dual(_lanczos(function, dx, drhs)).tangent
-            _close(change, expected, 4e-12)
+            assert_close(change, expected, rtol=4e-12, atol=4e-12)
 
 
 def test_lanczos_held_subspace_contract_at_breakdown():
@@ -206,10 +221,12 @@ def test_lanczos_held_subspace_contract_at_breakdown():
     outside = jnp.array([[0.0, 0.2, 0.0], [0.2, 0, 0], [0, 0, 0]])
 
     def f(x):
-        return _lanczos(stx.exp, x, b, steps=3)
+        return _lanczos(stx.expm, x, b, steps=3)
 
-    _close(jax.jvp(f, (a,), (inside,))[1], np.exp(1) * np.array([0.3, 0, 0]))
-    _close(jax.jvp(f, (a,), (outside,))[1], np.zeros(3))
+    assert_close(
+        jax.jvp(f, (a,), (inside,))[1], np.exp(1) * np.array([0.3, 0, 0]), rtol=8e-13, atol=8e-13
+    )
+    assert_close(jax.jvp(f, (a,), (outside,))[1], np.zeros(3), rtol=8e-13, atol=8e-13)
     assert (
         np.linalg.norm(sla.expm_frechet(np.asarray(a), np.asarray(outside), compute_expm=False) @ b)
         > 0.1
@@ -226,22 +243,24 @@ def test_sparse_graph_heat_action_derivative_and_no_varied_factorization():
 
     def query(t):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.hermitian)
-        return stx.apply(stx.exp(-t * op), b, method=stx.LanczosFunction(steps=n))
+        return stx.apply(stx.expm(-t * op), b, method=stx.LanczosFunction(num_steps=n))
 
     def f(t):
-        return stx.compute(query(t), limits=LIMITS).value
+        return stx.compute(query(t), limits=LIMITS)
 
     value, derivative = jax.jit(lambda t: jax.jvp(f, (t,), (jnp.array(1.0),)))(jnp.array(0.4))
-    _close(value, sla.expm(-0.4 * laplacian) @ b)
-    _close(derivative, -laplacian @ sla.expm(-0.4 * laplacian) @ b)
-    _close(
+    assert_close(value, sla.expm(-0.4 * laplacian) @ b, rtol=8e-13, atol=8e-13)
+    assert_close(derivative, -laplacian @ sla.expm(-0.4 * laplacian) @ b, rtol=8e-13, atol=8e-13)
+    assert_close(
         jax.jit(jax.grad(lambda t: jnp.sum(f(t) ** 2)))(jnp.array(0.4)),
         2 * np.vdot(value, derivative),
+        rtol=8e-13,
+        atol=8e-13,
     )
     plan = stx.plan(query(jnp.array(0.4)), limits=LIMITS)
-    forward, reverse = plan.forward.program, plan.reverse.scalar_program
-    assert not variation(forward.body, forward.inputs[-len(plan.forward.floating) :])[1]
-    assert not variation(reverse.body, reverse.inputs[-len(plan.program.inputs) :])[1]
+    forward, reverse = plan._forward.program, plan._reverse.scalar_program
+    assert not variation(forward.body, forward.inputs[-len(plan._forward.floating) :])[1]
+    assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 
 def test_phi_matrix_free_nested_operator_and_empty_inputs():
@@ -256,12 +275,14 @@ def test_phi_matrix_free_nested_operator_and_empty_inputs():
 
     plan = stx.plan(query(diagonal), limits=LIMITS)
     result = jax.jit(
-        lambda w: jax.jvp(lambda z: stx.compute(query(z), limits=LIMITS).value, (w,), (w / 5,))[1]
+        lambda w: jax.jvp(lambda z: stx.compute(query(z), limits=LIMITS), (w,), (w / 5,))[1]
     )(diagonal)
     matrix = np.diag(diagonal) - left @ left.T
     block = np.block([[matrix, np.diag(diagonal / 5)], [np.zeros((n, n)), matrix]])
     matrices = _phi_matrices(block, 1)
-    _close(result, (matrices[0][:n, n:] + matrices[1][:n, n:] / 3) @ b)
+    assert_close(
+        result, (matrices[0][:n, n:] + matrices[1][:n, n:] / 3) @ b, rtol=8e-13, atol=8e-13
+    )
 
     def check(body):
         for ins in body:
@@ -270,11 +291,11 @@ def test_phi_matrix_free_nested_operator_and_empty_inputs():
                 if isinstance(arg, Region):
                     check(arg.body)
 
-    for program in (plan.program, plan.forward.program, plan.reverse.scalar_program):
+    for program in (plan._program, plan._forward.program, plan._reverse.scalar_program):
         check(program.body)
     for n, count in ((0, 1), (3, 0)):
         a, rhs = jnp.eye(n), jnp.zeros((n, count))
-        _close(jax.jvp(_phi, (a, rhs[None]), (a, rhs[None]))[1], rhs)
+        assert_close(jax.jvp(_phi, (a, rhs[None]), (a, rhs[None]))[1], rhs, rtol=8e-13, atol=8e-13)
 
 
 @pytest.mark.parametrize("complex_", [False, True])
@@ -295,24 +316,34 @@ def test_lanczos_truncated_held_projection_finite_difference(complex_):
 
     def f(x, rhs):
         query = stx.apply(
-            stx.exp(stx.dense(x, stx.hermitian)),
+            stx.expm(stx.dense(x, stx.hermitian)),
             rhs,
-            method=stx.LanczosFunction(steps=2, rtol=1.0),
+            method=stx.LanczosFunction(num_steps=2, rtol=1.0),
         )
-        return stx.compute(query, limits=LIMITS).value
+        return stx.compute(query, limits=LIMITS)
 
     x, rhs, dx, drhs = map(jnp.asarray, (a, b, e, db))
     value, tangent = jax.jit(lambda x, rhs: jax.jvp(f, (x, rhs), (dx, drhs)))(x, rhs)
-    _close(value, basis @ sla.expm(core) @ basis.conj().T @ b)
-    _close(tangent, expected)
+    assert_close(value, basis @ sla.expm(core) @ basis.conj().T @ b, rtol=8e-13, atol=8e-13)
+    assert_close(tangent, expected, rtol=8e-13, atol=8e-13)
     h = 1e-4
     values = [
         basis @ sla.expm(core + k * h * change) @ basis.conj().T @ (b + k * h * db)
         for k in (-2, -1, 1, 2)
     ]
-    _close((values[0] - 8 * values[1] + 8 * values[2] - values[3]) / (12 * h), expected, 3e-10)
+    assert_close(
+        (values[0] - 8 * values[1] + 8 * values[2] - values[3]) / (12 * h),
+        expected,
+        rtol=3e-10,
+        atol=3e-10,
+    )
     ga, gb = jax.grad(lambda x, rhs: jnp.real(jnp.sum(f(x, rhs))), (0, 1))(x, rhs)
-    _close(jnp.real(jnp.sum(ga * dx) + jnp.sum(gb * drhs)), np.real(expected.sum()))
+    assert_close(
+        jnp.real(jnp.sum(ga * dx) + jnp.sum(gb * drhs)),
+        np.real(expected.sum()),
+        rtol=8e-13,
+        atol=8e-13,
+    )
 
 
 def test_phi_zero_rhs_still_has_nonzero_rhs_derivative():
@@ -320,15 +351,17 @@ def test_phi_zero_rhs_still_has_nonzero_rhs_derivative():
     sides = jnp.zeros((4, 2, 1))
     direction = jnp.arange(8.0).reshape(4, 2, 1) / 3
     value, change = jax.jvp(lambda b: _phi(a, b), (sides,), (direction,))
-    _close(value, np.zeros((2, 1)))
-    _close(change, _phi_reference(np.asarray(a), np.asarray(direction)))
+    assert_close(value, np.zeros((2, 1)), rtol=8e-13, atol=8e-13)
+    assert_close(
+        change, _phi_reference(np.asarray(a), np.asarray(direction)), rtol=8e-13, atol=8e-13
+    )
     gradient = jax.grad(lambda b: jnp.sum(_phi(a, b)))(sides)
-    _close(jnp.sum(gradient * direction), jnp.sum(change))
+    assert_close(jnp.sum(gradient * direction), jnp.sum(change), rtol=8e-13, atol=8e-13)
 
 
 @pytest.mark.parametrize(
     "function,reference",
-    [(stx.sqrt, sla.sqrtm), (stx.inv_sqrt, lambda x: np.linalg.inv(sla.sqrtm(x)))],
+    [(stx.sqrtm, sla.sqrtm), (stx.inv_sqrtm, lambda x: np.linalg.inv(sla.sqrtm(x)))],
 )
 def test_sparse_shifted_laplacian_root_derivatives(function, reference):
     n = 5
@@ -342,12 +375,12 @@ def test_sparse_shifted_laplacian_root_derivatives(function, reference):
     def f(entries):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.positive_definite)
         return stx.compute(
-            stx.apply(function(op), b, method=stx.LanczosFunction(steps=n)), limits=LIMITS
-        ).value
+            stx.apply(function(op), b, method=stx.LanczosFunction(num_steps=n)), limits=LIMITS
+        )
 
     block = reference(np.block([[a, e], [np.zeros_like(a), a]]))
     expected = block[:n, n:] @ b
     actual = jax.jit(lambda x: jax.jvp(f, (x,), (direction,))[1])(values)
-    _close(actual, expected, 2e-12)
+    assert_close(actual, expected, rtol=2e-12, atol=2e-12)
     gradient = jax.jit(jax.grad(lambda x: jnp.sum(f(x))))(values)
-    _close(jnp.sum(gradient * direction), np.sum(expected), 2e-12)
+    assert_close(jnp.sum(gradient * direction), np.sum(expected), rtol=2e-12, atol=2e-12)

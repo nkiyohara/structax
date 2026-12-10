@@ -6,20 +6,19 @@ from ..backends import canonical_dtype
 from ..fields import literal_one
 from .base import Leaf
 from .expressions import (
-    Applied,
+    AppliedFunction,
     Block,
     BlockDiagonal,
-    Factored,
-    Hadamard,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     NullSpace,
     Product,
     Pseudoinverse,
-    Stack,
+    SingularValueFunction,
     Sum,
 )
-from .leaves import Triangular
+from .leaves import Linear, Triangular
 
 
 def _operator_text(a, depth, *, top=False):
@@ -60,8 +59,8 @@ def _operator_text(a, depth, *, top=False):
         text = "(" + joined(a.terms, " + ", a.weights) + ")"
     elif isinstance(a, BlockDiagonal):
         text = "(" + joined(a.blocks, " ⊕ ") + ")"
-    elif isinstance(a, Hadamard):
-        text = f"({child(a.left)} ⊙ {child(a.right)})"
+    elif parts := getattr(a, "_entrywise_operands", ()):
+        text = f"({child(parts[0])} ⊙ {child(parts[1])})"
     elif isinstance(a, Inverse):
         text = f"inv({child(a.operand)})"
     elif isinstance(a, (Pseudoinverse, NullSpace)):
@@ -69,13 +68,31 @@ def _operator_text(a, depth, *, top=False):
         cutoff = f", rtol={a.rtol}" if a.rtol is not None else ""
         rank = f", rank={a.rank}" if a.rank is not None else ""
         text = f"{name}({child(a.operand)}{cutoff}{rank})"
-    elif isinstance(a, Applied):
-        exponent = f", {a.function.exponent}" if a.function.name == "power" else ""
+    elif isinstance(a, AppliedFunction):
+        exponent = (
+            f", {a.function.exponent}" if a.function.name == "fractional_matrix_power" else ""
+        )
         text = f"{a.function.name}({child(a.operand)}{exponent})"
-    elif isinstance(a, Factored):
-        text = f"Factored({child(a.original)})"
-    elif isinstance(a, Stack):
-        text = f"Stack({a.count} blocks, {child(a.block())})"
+    elif isinstance(a, SingularValueFunction):
+        operand = child(a.operand)
+        if a.function is None:
+            options = "".join(
+                f", {key}={value}"
+                for key, value in (("rank", a.rank), ("rtol", a.rtol))
+                if value is not None
+            )
+            text = f"polar({operand}{options})"
+        else:
+            function = a.function.name
+            if function in {"sqrtm", "expm", "logm", "sinm", "cosm", "sinhm", "coshm", "tanhm"}:
+                function = function[:-1]
+            if a.function.exponent is not None:
+                function = f"partial({function}, p={a.function.exponent})"
+            text = f"singular_value_function({operand}, {function})"
+    elif getattr(a, "_display_wrapped", False):
+        text = f"{type(a).__name__}({child(a.operator)})"
+    elif isinstance(a, MappedDirectSum):
+        text = f"MappedDirectSum({a.num_blocks} blocks, {child(a.bind_block())})"
     elif isinstance(a, Block):
         rows = ["[" + joined(row, ", ") + "]" for row in a.rows[:2]]
         if len(a.rows) > 2:
@@ -85,10 +102,13 @@ def _operator_text(a, depth, *, top=False):
         text = None
 
     if text is None or top:
-        shape = "×".join(str(int(size)) for size in a.shape)
+        shape = a._display_shape()
         dtype = a.dtype
-        tags[:0] = [shape, str(dtype) if dtype is not None else "dtype=None"]
+        tags[:0] = [shape] if dtype is None else [shape, str(dtype)]
     details = ", ".join(tags)
     if text is None:
-        return f"{type(a).__name__}({details})"
+        name = type(a).__name__
+        if isinstance(a, Linear):
+            name = getattr(a.function, "_display_name", name)
+        return f"{name}({details})"
     return f"{text} [{details}]" if details else text

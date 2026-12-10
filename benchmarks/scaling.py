@@ -26,8 +26,7 @@ DENSE_SIZES = (1_000, 2_000, 4_000, 8_000, 16_000)
 @jax.jit
 def structured(d, u, y):
     k = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
-    x, logdet = stx.compute((stx.solve(k, y), stx.logdet(k)))
-    return x.value, logdet.value
+    return stx.compute((stx.solve(k, y), stx.logdet(k)))
 
 
 @jax.jit

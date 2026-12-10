@@ -30,12 +30,16 @@ from operator import add, matmul
 from typing import Any
 
 from .. import kernels
+from ..algebra import TensorNetwork
+from ..algebra.autodiff import insert_direction, network_slots, slot_storage
+from ..backends import canonical_dtype
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..ir import ask, check, guard, verify
+from ..fields import array_leaves
+from ..ir import ask, guard, require, verify_promise
 from ..methods import SLQ, CirculantEmbedding, HutchPP
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Block,
     BlockDiagonal,
     Dense,
@@ -44,37 +48,39 @@ from ..operators import (
     FunctionVariation,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     MatrixFunction,
     NullSpace,
     Operator,
     Orthonormal,
     Product,
     Pseudoinverse,
-    Stack,
     Sum,
     Zero,
     diag,
+    guard_operator,
     inv,
     operators_in,
 )
-from ..properties import hermitian, invertible, unitary
+from ..operators.expressions import ActionVariation
+from ..properties import assume, hermitian, invertible, unitary
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DenseEntries,
+    DiagonalEntries,
+    Eigenvalues,
     LeastSquares,
     LogAbsDet,
     LogDet,
-    Matrix,
-    Quad,
+    QuadraticForm,
     Query,
     Sample,
+    SingularValues,
     SLogDet,
-    SVDvals,
     Trace,
     entry_dtype,
 )
-from . import differentials, shapes, spectral
+from . import differentials, forms, spectral
 from .closure import as_original
 from .core import Pullback, derivative, properties_of, reduction
 from .factorizations import matrix_action, matrix_orientation
@@ -92,21 +98,22 @@ Array = Any
 
 def has_nested_action(a):
     return any(
-        isinstance(part, (Inverse, Applied, Pseudoinverse, NullSpace)) for part in operators_in(a)
+        isinstance(part, (Inverse, AppliedFunction, Pseudoinverse, NullSpace))
+        for part in operators_in(a)
     )
 
 
 def needs_composed_variation(a):
     """Whether a query's coefficient contains an inverse or matrix function."""
     while isinstance(a, Factored):
-        a = a.original
+        a = a.operator
     return has_nested_action(a.operand if isinstance(a, Inverse) else a)
 
 
 def operator_variation(fixed, varied, rhs):
     """An action with the derivative of A(x) b at fixed A and b."""
     while isinstance(fixed, Factored):
-        fixed = fixed.original
+        fixed = fixed.operator
     if isinstance(varied, Inverse):
         if fixed is None:
             raise Unsupported("nested inverse differentiation needs the saved coefficient forms")
@@ -114,7 +121,7 @@ def operator_variation(fixed, varied, rhs):
         coefficient = fixed.operand if isinstance(fixed, Inverse) else None
         change = operator_variation(coefficient, varied.operand, right)
         return -_apply(fixed, change, columns=True)
-    if isinstance(varied, Applied):
+    if isinstance(varied, AppliedFunction):
         return _apply(FunctionVariation(FixedExpression(fixed), varied), rhs, columns=True)
     if isinstance(varied, (Pseudoinverse, NullSpace)):
         return _spectral_inverse_variation(fixed, varied, rhs)
@@ -122,6 +129,8 @@ def operator_variation(fixed, varied, rhs):
         return _apply(varied, rhs, columns=True)
     if type(fixed) is not type(varied):
         raise Unsupported("nested differentiation needs the saved forms of the operator's parts")
+    if isinstance(varied, TensorNetwork):
+        return _network_operator_variation(fixed, varied, rhs)
     if isinstance(varied, Product):
         left, *rest = zip(fixed.factors, varied.factors, strict=True)
         actual = rhs
@@ -134,8 +143,8 @@ def operator_variation(fixed, varied, rhs):
         return _apply(original, change, columns=True) + operator_variation(
             original, variable, actual
         )
-    if isinstance(varied, (Block, BlockDiagonal)) or shapes.structured_block_bidiagonal(varied):
-        return fixed.apply_parts(rhs, operator_variation, varied)
+    if isinstance(varied, (Block, BlockDiagonal)) or forms.structured_block_bidiagonal(varied):
+        return fixed._apply_parts(rhs, operator_variation, varied)
     if isinstance(varied, Kronecker):
         # Along each axis, d(A x) = (dA) x + A dx.
         widths = tuple(part.shape[1] for part in fixed.factors)
@@ -162,6 +171,33 @@ def operator_variation(fixed, varied, rhs):
     raise Unsupported("nested differentiation needs a supported decomposition of the operator")
 
 
+def _network_operator_variation(fixed, varied, rhs):
+    """Apply the sum of occurrence variations with the other generators held fixed."""
+    shape = (fixed.shape[0], *rhs.shape[1:])
+    fixed_slots = network_slots(fixed)
+
+    def terms():
+        for key, slot in network_slots(varied).items():
+            value = slot_storage(slot)
+            if not any(
+                getattr(canonical_dtype(v), "kind", None) in ("f", "c") for v in array_leaves(value)
+            ):
+                continue
+            if isinstance(value, Operator) and has_nested_action(value):
+                primal = slot_storage(fixed_slots[key])
+                value = ActionVariation(FixedExpression(primal), value)
+            term = insert_direction(fixed, key, value)
+            yield _apply(term, rhs, columns=True).reshape(shape)
+
+    return reduce(add, terms(), kernels.zeros(shape, dtype=entry_dtype(varied), like=rhs))
+
+
+@reduction(Apply, batchable=True, proof="Structax.Derivatives.apply")
+def apply_node_variation(a: ActionVariation, vector: Array) -> Array:
+    """Apply the generator variation directly to the columns exposed by the contraction."""
+    return operator_variation(a.fixed.expression, a.varied, vector)
+
+
 def _spectral_inverse_variation(fixed, varied, rhs):
     """Moore–Penrose and kernel-projector variations on a constant-rank stratum."""
     if type(fixed) is not type(varied):
@@ -169,7 +205,7 @@ def _spectral_inverse_variation(fixed, varied, rhs):
     if varied.rtol is not None:
         raise Unsupported("nested truncated pseudoinverse derivatives need a spectral cutoff rule")
     a, da = fixed.operand, varied.operand
-    form = a.form if isinstance(a, Factored) else a
+    form = a.factorization if isinstance(a, Factored) else a
     checks = differentials.pseudoinverse_rank_checks(form) if fixed.rank is None else ()
     p = Pseudoinverse(a, rank=fixed.rank)
 
@@ -198,18 +234,18 @@ def function_chain(a: Operator) -> tuple[Operator, tuple[MatrixFunction, ...]]:
     Reapplying the returned functions in order reconstructs the original chain.
     """
     functions = []
-    while isinstance(a, Applied):
+    while isinstance(a, AppliedFunction):
         functions.append(a.function)
         a = a.operand
     return a, tuple(reversed(functions))
 
 
 def _normal_chain(form, functions, *, original=None):
-    parts = shapes.eigen.parts(form)
+    parts = forms.eigen.parts(form)
     if parts is None or unitary not in properties_of(parts[0]):
         raise Unsupported("nested matrix-function differentiation needs the saved eigenbasis")
     basis, middle = parts
-    values = ask(Diag(operator=middle))
+    values = ask(DiagonalEntries(operator=middle))
     if (
         isinstance(original, Dense)
         and int(original.shape[0])
@@ -220,13 +256,13 @@ def _normal_chain(form, functions, *, original=None):
         scale = kernels.max(kernels.where(finite, kernels.abs(entries), 0))
         error = kernels.abs(entries - entries.conj().T)
         matches = error <= tolerance(original.shape[0], entries.dtype) * scale
-        status = verify(
+        status = verify_promise(
             hermitian, original, kernels.all(kernels.where(finite & finite.T, matches, True))
         )
-        values = guard(values, status, check(kernels.all(finite)))
+        values = guard(values, status, require(kernels.all(finite)))
     stages = []
     for fn in functions:
-        mapped = ask(Diag(operator=fn(diag(values))))
+        mapped = ask(DiagonalEntries(operator=fn(diag(values))))
         stages.append((fn, values, mapped))
         values = mapped
     return basis, values, stages
@@ -234,7 +270,7 @@ def _normal_chain(form, functions, *, original=None):
 
 def _chain_form(a):
     base, _ = function_chain(a)
-    return (shapes.Request(base, shapes.eigen),)
+    return (forms.FormRequest(base, forms.eigen),)
 
 
 @reduction(
@@ -242,11 +278,11 @@ def _chain_form(a):
     where=lambda q: (
         isinstance(q, (Apply, Trace))
         and q.method is None
-        and isinstance(q.operator, Applied)
-        and isinstance(q.operator.operand, Applied)
+        and isinstance(q.operator, AppliedFunction)
+        and isinstance(q.operator.operand, AppliedFunction)
     ),
     forms=_chain_form,
-    proof="Structax.Derivatives.function_chain",
+    proof="Structax.Derivatives.normal_function_chain",
 )
 def normal_function_chain(query: Query, forms: Any) -> Array:
     """A chain of scalar matrix functions maps the eigenvalues in one unitary basis."""
@@ -256,16 +292,16 @@ def normal_function_chain(query: Query, forms: Any) -> Array:
         coordinates = _apply(basis.H, query.vector, columns=True)
         result = _apply(basis, diag(values).matvec(coordinates), columns=True)
         finite = kernels.all(kernels.isfinite(result), axis=0)
-        status = check(finite, per_column=query.vector.ndim == 2)
+        status = require(finite, per_column=query.vector.ndim == 2)
     else:
         _, values, _ = _normal_chain(forms[0], functions[:-1], original=base)
         result = ask(Trace(operator=functions[-1](diag(values))))
-        status = check(kernels.isfinite(result))
-    return as_original(guard(result, status), query.result(frozenset())[1])
+        status = require(kernels.isfinite(result))
+    return as_original(guard(result, status), query.output_spec(frozenset())[1])
 
 
 def _single_function_index(a):
-    indices = [i for i, part in enumerate(a.factors) if isinstance(part, Applied)]
+    indices = [i for i, part in enumerate(a.factors) if isinstance(part, AppliedFunction)]
     return indices[0] if len(indices) == 1 else None
 
 
@@ -273,7 +309,7 @@ def _single_function_index(a):
     Trace,
     where=lambda a: _single_function_index(a) is not None,
     forms=lambda a: _chain_form(a.factors[_single_function_index(a)]),
-    proof="Structax.Derivatives.trace_function_product",
+    proof="Structax.Derivatives.trace_cyclic_function_product",
 )
 def trace_normal_product(a: Product, forms: Any) -> Array:
     """Contract a single matrix function in a cyclic product in its unitary eigenbasis."""
@@ -289,10 +325,11 @@ def trace_normal_product(a: Product, forms: Any) -> Array:
 
         diagonal = kernels.map(diagonal_entry, columns, count=values.shape[0], column_loop=True)
     else:
-        diagonal = ask(Diag(operator=basis.H @ rest @ basis))
+        diagonal = ask(DiagonalEntries(operator=basis.H @ rest @ basis))
     result = kernels.sum(values * diagonal)
     return as_original(
-        guard(result, check(kernels.isfinite(result))), Trace(operator=a).result(frozenset())[1]
+        guard(result, require(kernels.isfinite(result))),
+        Trace(operator=a).output_spec(frozenset())[1],
     )
 
 
@@ -315,7 +352,7 @@ def _frechet_row(base, variable, basis, column, stages, i, differences_of):
             fn, before, after, kernels.gather(before, i), kernels.gather(after, i)
         )
     return guard(
-        differences * kernels.conj(projected), check(kernels.all(kernels.isfinite(differences)))
+        differences * kernels.conj(projected), require(kernels.all(kernels.isfinite(differences)))
     )
 
 
@@ -350,7 +387,7 @@ def projected_variation(
 def trace_variation(query, varied):
     """Contract a composed variation one diagonal entry at a time."""
     n = varied.shape[0]
-    dtype = query.result(frozenset())[1]
+    dtype = query.output_spec(frozenset())[1]
     if not int(n):
         return kernels.zeros((), dtype=dtype)
     fixed = query.operator
@@ -358,8 +395,8 @@ def trace_variation(query, varied):
         i = _single_function_index(varied)
         if (
             i is not None
-            and isinstance(fixed.factors[i], Applied)
-            and shapes.eigen.parts(function_chain(fixed.factors[i])[0]) is not None
+            and isinstance(fixed.factors[i], AppliedFunction)
+            and forms.eigen.parts(function_chain(fixed.factors[i])[0]) is not None
         ):
             return as_original(_trace_frechet_product(fixed, varied, i), dtype)
 
@@ -376,7 +413,7 @@ def trace_variation(query, varied):
 def diagonal_variation(query, varied):
     """Read the requested entries of a composed variation without forming a matrix."""
     row, col, length = query.span()
-    dtype = query.result(frozenset())[1]
+    dtype = query.output_spec(frozenset())[1]
 
     def entry(i):
         column = kernels.one_hot(i + col, n=varied.shape[1], dtype=dtype)
@@ -389,10 +426,10 @@ def diagonal_variation(query, varied):
 
 
 def jacobi_variation(query, varied):
-    """Contract K₀⁻¹ dK, composing inner inverse variations with their held forms."""
+    """TensorEntries K₀⁻¹ dK, composing inner inverse variations with their held forms."""
     fixed = query.operator
     while isinstance(fixed, Factored):
-        fixed = fixed.original
+        fixed = fixed.operator
     if (
         query.method is None
         and isinstance(fixed, BlockDiagonal)
@@ -402,23 +439,26 @@ def jacobi_variation(query, varied):
             jacobi_variation(replace(query, operator=a), da)
             for a, da in zip(fixed.blocks, varied.blocks, strict=True)
         )
-    if query.method is None and isinstance(varied, Stack):
+    if query.method is None and isinstance(varied, MappedDirectSum):
         factors = fixed.factors if isinstance(fixed, Product) else (fixed,)
-        if all(isinstance(p, Stack) and p.count == varied.count for p in factors):
+        if all(
+            isinstance(p, MappedDirectSum) and p.num_blocks == varied.num_blocks for p in factors
+        ):
             arrays = tuple(value for part in factors for value in part.arrays())
 
             def block_change(*parts):
                 blocks, offset = [], 0
                 for factor in factors:
                     end = offset + len(factor.arrays())
-                    blocks.append(factor.block(parts[offset:end]))
+                    blocks.append(factor.bind_block(parts[offset:end]))
                     offset = end
                 return jacobi_variation(
-                    replace(query, operator=reduce(matmul, blocks)), varied.block(parts[offset:])
+                    replace(query, operator=reduce(matmul, blocks)),
+                    varied.bind_block(parts[offset:]),
                 )
 
             return kernels.sum(
-                kernels.map(block_change, (*arrays, *varied.arrays()), count=varied.count)
+                kernels.map(block_change, (*arrays, *varied.arrays()), count=varied.num_blocks)
             )
     if (
         query.method is None
@@ -476,27 +516,29 @@ def fixed_solve_operator(a):
     """
     if isinstance(a, Factored):
         return replace(
-            a, original=fixed_solve_operator(a.original), form=fixed_solve_operator(a.form)
+            a,
+            operator=fixed_solve_operator(a.operator),
+            factorization=fixed_solve_operator(a.factorization),
         )
     if not isinstance(a, Block) or len(a.rows) != 2 or len(a.rows[0]) != 2:
         return a
     (first, upper), (lower, last) = a.rows
     if (
         not isinstance(last, Zero)
-        or not shapes.diagonal_expression(first)
+        or not forms.diagonal_expression(first)
         or invertible in properties_of(first)
     ):
         return a
-    values = ask(Diag(operator=first))
-    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
-    pivot = Factored(first, first, valid, properties=frozenset({invertible}))
+    values = ask(DiagonalEntries(operator=first))
+    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    pivot = guard_operator(assume(first, invertible), valid)
     return replace(a, rows=((pivot, upper), (lower, last)))
 
 
 @derivative(
     Apply,
-    where=lambda query: not isinstance(query.operator, (Applied, NullSpace, Pseudoinverse)),
-    proof="Structax.Derivatives.nested_apply",
+    where=lambda query: not isinstance(query.operator, (AppliedFunction, NullSpace, Pseudoinverse)),
+    proof="Structax.Derivatives.apply_pullback",
 )
 def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     """For y = A b: b̄ = Aᴴ ȳ, and the operator's cotangent is the gradient of Re⟨ȳ, A b⟩.
@@ -511,7 +553,7 @@ def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
                 vector=cotangent,
                 method=query.method,
             ),
-            columns=True,
+            per_column=True,
         )
 
         def scalar(operator):
@@ -527,8 +569,10 @@ def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     return Pullback({"vector": adjoint}, scalar)
 
 
-@derivative(Quad, proof="Structax.Derivatives.quad")
-def quad_pullback(query: Quad, value: Array, cotangent: Array, *, held) -> Pullback:
+@derivative(QuadraticForm, proof="Structax.Derivatives.quad_pullback")
+def quadratic_form_pullback(
+    query: QuadraticForm, value: Array, cotangent: Array, *, held
+) -> Pullback:
     """For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the
     scalar is Re(conj(q̄) bᴴ A b). For A = K⁻¹ the scalar is −Re(conj(q̄) zᴴ K x).
     A Hermitian A has z = x and a real q, so the quadratic form of a Gaussian needs
@@ -541,8 +585,8 @@ def quad_pullback(query: Quad, value: Array, cotangent: Array, *, held) -> Pullb
         # contractions reduce across columns into a parameter cotangent.
         x = kernels.where(kernels.ne(cotangent, 0), held["product"], 0)
     else:
-        x = ask(product, columns=True)
-    z = x if hermitian in properties_of(a) else ask(replace(product, operator=a.H), columns=True)
+        x = ask(product, per_column=True)
+    z = x if hermitian in properties_of(a) else ask(replace(product, operator=a.H), per_column=True)
     weight = kernels.conj(cotangent)
     if isinstance(a, Inverse):
 
@@ -553,7 +597,7 @@ def quad_pullback(query: Quad, value: Array, cotangent: Array, *, held) -> Pullb
 
         def scalar(operator):
             y = (
-                ask(replace(product, operator=operator), columns=True)
+                ask(replace(product, operator=operator), per_column=True)
                 if not has_nested_action(a)
                 else operator_variation(a, operator, b)
             )
@@ -568,8 +612,10 @@ def matrix_subquery(query):
     return None
 
 
-@derivative(Matrix, via=matrix_subquery, proof="Matrix.ext_iff")
-def matrix_pullback(query: Matrix, value: Array, cotangent: Array, *, delegate) -> Pullback:
+@derivative(DenseEntries, via=matrix_subquery, proof="Structax.Derivatives.dense_entries")
+def dense_entries_pullback(
+    query: DenseEntries, value: Array, cotangent: Array, *, delegate
+) -> Pullback:
     """Pair the incoming matrix cotangent with dA in the Frobenius inner product."""
     a = query.operator
     if isinstance(a, Dense):
@@ -580,8 +626,8 @@ def matrix_pullback(query: Matrix, value: Array, cotangent: Array, *, delegate) 
     return Pullback({}, lambda op: back.scalar(matrix_orientation(a, op)))
 
 
-@derivative(Diag, proof="Structax.Derivatives.diag")
-def diagonal_pullback(query: Diag, value: Array, cotangent: Array) -> Pullback:
+@derivative(DiagonalEntries, proof="Structax.Derivatives.selected_entries")
+def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) -> Pullback:
     """Pair each cotangent with its entry of dA at the query's offset. For a square
     main diagonal, use Re tr(diag(d̄)ᴴ dA), which reaches the factors of a low-rank term without
     forming its diagonal: ten times fewer flops for U Uᴴ with U of 24 × 2. For A = K⁻¹ it is
@@ -613,13 +659,13 @@ def diagonal_pullback(query: Diag, value: Array, cotangent: Array) -> Pullback:
 def _is_nested_trace(query):
     return (
         query.method is None
-        and not isinstance(query.operator, (Inverse, Applied))
+        and not isinstance(query.operator, (Inverse, AppliedFunction))
         and has_nested_action(query.operator)
     )
 
 
 @derivative(
-    Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace"
+    Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace_curve"
 )
 def trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     """For t = tr A, the scalar is Re(t̄ tr A). For A = K⁻¹ it is −Re(t̄ tr(K₀⁻¹ K₀⁻¹ K)),
@@ -633,7 +679,7 @@ def trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     return Pullback({}, _trace_scalar(query.operator, None, kernels.conj(cotangent)))
 
 
-@derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.nested_trace")
+@derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
 def nested_trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     """Contract the composed entrywise variation of a trace containing an inverse or function."""
     differentials.require_apply(query.operator)
@@ -665,7 +711,7 @@ def _pair_variation(query, cotangent):
     fixed = differentials.inverse_probe_solutions(query)
     if fixed is not None:
         probes, right = fixed
-        if isinstance(query, Diag) and query.offset:
+        if isinstance(query, DiagonalEntries) and query.offset:
             row, col, length = query.span()
             weights = kernels.pad(
                 cotangent[:, None] * probes[col : col + length],
@@ -673,11 +719,15 @@ def _pair_variation(query, cotangent):
                 after=query.operator.shape[0] - row - length,
             )
         else:
-            weights = (cotangent[:, None] if isinstance(query, Diag) else cotangent) * probes
-        left = ask(Apply(operator=query.operator.H, vector=weights, method=query.method.solve))
+            weights = (
+                cotangent[:, None] if isinstance(query, DiagonalEntries) else cotangent
+            ) * probes
+        left = ask(
+            Apply(operator=query.operator.H, vector=weights, method=query.method.inner_method)
+        )
 
         def inverse_scalar(operator):
-            return -_pair(left, _apply(operator.operand, right)) / query.method.probes
+            return -_pair(left, _apply(operator.operand, right)) / query.method.num_probes
 
         return inverse_scalar
 
@@ -692,16 +742,16 @@ def sketch_pairs(query, held, cotangent):
     basis = held["basis"]
     method = query.method
     if isinstance(method, HutchPP):
-        count = method.probes // 3
+        count = method.num_probes // 3
         _, key = kernels.split_key(query.key, count=2)
         probes = sign_probes(query.operator, key, count)
         residual = probes - basis @ (kernels.conj(basis).T @ probes)
         return ((cotangent * basis, basis), (cotangent * residual / count, residual))
-    count = method.probes // 2
+    count = method.num_probes // 2
     probes = sign_probes(query.operator, query.key, count)
     projectors = held["leave_one_out"]
     average = kernels.sum(projectors / count, axis=0)
-    diagonal = isinstance(query, Diag)
+    diagonal = isinstance(query, DiagonalEntries)
     pairs = (
         [(basis @ average, kernels.conj(cotangent)[:, None] * basis)]
         if diagonal
@@ -738,7 +788,7 @@ def sketch_pullback(query, cotangent, held):
     Trace,
     producers=(trace_hutchpp, trace_xtrace),
     specializes=trace_pullback,
-    proof="Structax.Derivatives.trace",
+    proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
 )
 def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held) -> Pullback:
@@ -747,13 +797,15 @@ def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held)
 
 
 @derivative(
-    Diag,
+    DiagonalEntries,
     producers=(diagonal_xdiag,),
     specializes=diagonal_pullback,
-    proof="Structax.Derivatives.diag",
+    proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
 )
-def sketch_diagonal_pullback(query: Diag, value: Array, cotangent: Array, *, held) -> Pullback:
+def sketch_diagonal_pullback(
+    query: DiagonalEntries, value: Array, cotangent: Array, *, held
+) -> Pullback:
     """Pair the cotangent with diag dA estimated on the held leave-one-out sketches."""
     return sketch_pullback(query, cotangent, held)
 
@@ -817,10 +869,10 @@ def slq_variation(query):
     """
     method = query.method
     fixed = query.operator
-    steps = min(method.steps, int(fixed.shape[0]))
+    steps = min(method.num_steps, int(fixed.shape[0]))
     if steps == 0:
         return lambda varied: kernels.constant(value=0, dtype="real")
-    probes = sign_probes(fixed, query.key, method.probes)
+    probes = sign_probes(fixed, query.key, method.num_probes)
 
     def action(operator, vector):
         return operator_product(operator, method)(vector)
@@ -832,7 +884,7 @@ def slq_variation(query):
     def scalar(varied):
         forward = bilinear_variation(fixed, varied, left, right, action)
         adjoint = bilinear_variation(fixed, varied, right, left, action)
-        return (forward + adjoint) / (2 * method.probes)
+        return (forward + adjoint) / (2 * method.num_probes)
 
     return scalar
 
@@ -908,16 +960,18 @@ def sample_pullback(query: Sample, value: Array, cotangent: Array) -> Pullback:
 def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) -> Pullback:
     """For the minimum-norm solution x = A⁺ b: b̄ = A⁺ᴴ x̄, and the operator's cotangent is
     the gradient of the three-term formula of Golub and Pereyra, written as products and
-    least-squares queries with A held fixed. With `rtol`, the derivative is that of the
-    truncated problem, and an answer whose kept and dropped singular values are not
-    separated in working precision is `UNRESOLVED`."""
+    least-squares queries with A held fixed. The formula requires full rank or an explicit
+    constant rank. With `rtol`, the derivative is that of the truncated problem, and an answer
+    whose kept and dropped singular values are not separated in working precision is
+    `UNRESOLVED`."""
     differentials.require_apply(query.operator)
     if query.rtol is not None:
         return _truncated_pullback(query, cotangent)
     fixed = query.operator
+    checks = differentials.least_squares_rank_checks(query)
 
     def fit(operator, rhs):
-        return ask(replace(query, operator=operator, vector=rhs), columns=True)
+        return ask(replace(query, operator=operator, vector=rhs), per_column=True)
 
     adjoint = fit(fixed.H, cotangent)
     residual = query.vector - _apply(fixed, value, columns=True)
@@ -926,13 +980,14 @@ def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) 
     null_component = cotangent - _apply(fixed.H, adjoint, columns=True)
 
     def scalar(operator):
-        return (
+        variation = (
             -_pair(adjoint, operator_variation(fixed, operator, value))
             + _pair(residual, operator_variation(fixed, operator, normal_solution))
             + _pair(dual_solution, operator_variation(fixed, operator, null_component))
         )
+        return guard(variation, *checks)
 
-    return Pullback({"vector": adjoint}, scalar)
+    return Pullback({"vector": guard(adjoint, *checks)}, scalar)
 
 
 @derivative(
@@ -989,7 +1044,7 @@ def null_space_pullback(query: Apply, value: Array, cotangent: Array) -> Pullbac
 
 def _spectral_inverse_pullback(query, cotangent):
     a = query.operator
-    form = a.operand.form if isinstance(a.operand, Factored) else a.operand
+    form = a.operand.factorization if isinstance(a.operand, Factored) else a.operand
     checks = differentials.pseudoinverse_rank_checks(form) if a.rank is None else ()
 
     def scalar(operator):
@@ -1000,7 +1055,7 @@ def _spectral_inverse_pullback(query, cotangent):
 
 
 def _apply(operator, vector, *, columns=False):
-    return ask(Apply(operator=operator, vector=vector), columns=columns)
+    return ask(Apply(operator=operator, vector=vector), per_column=columns)
 
 
 def _pair(left, right):
@@ -1063,9 +1118,11 @@ def _truncated_pullback(query, cotangent):
 
 
 @derivative(
-    SVDvals, where=differentials.spectral_value_derivative, proof="Structax.Derivatives.svals"
+    SingularValues,
+    where=differentials.spectral_value_derivative,
+    proof="Structax.Derivatives.svals",
 )
-def svdvals_pullback(query: SVDvals, value: Array, cotangent: Array, *, held) -> Pullback:
+def svdvals_pullback(query: SingularValues, value: Array, cotangent: Array, *, held) -> Pullback:
     """dσᵢ = Re(uᵢᴴ dA vᵢ), so the scalar is Re tr(V diag(σ̄) Uᴴ A) with U and V held
     fixed. Within a cluster of equal singular values the individual derivatives are not
     defined, and the answer is `UNRESOLVED`."""
@@ -1087,27 +1144,31 @@ def svdvals_pullback(query: SVDvals, value: Array, cotangent: Array, *, held) ->
     )
 
     def scalar(operator):
-        projected = ask(Diag(operator=left.H @ operator @ right))
+        projected = ask(DiagonalEntries(operator=left.H @ operator @ right))
         return guard(_pair(weights, projected), status)
 
     return Pullback({}, scalar)
 
 
 @derivative(
-    Eigvals,
+    Eigenvalues,
     proof="Structax.Derivatives.eigvals",
     reference="T. Kato, Perturbation Theory for Linear Operators",
 )
-def eigvals_pullback(query: Eigvals, value: Array, cotangent: Array, *, held) -> Pullback:
+def eigvals_pullback(
+    query: Eigenvalues, value: Array, cotangent: Array, *, held, original
+) -> Pullback:
     """dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹, so the scalar is Re tr(X diag(conj(λ̄)) X⁻¹ A)
-    with X held fixed. Equal eigenvalues make the answer `UNRESOLVED`."""
+    with X held fixed. Equal eigenvalues and magnitude ties affecting the output order make
+    the derivative `UNRESOLVED`."""
     if held:
         return _ritz_pullback(query, cotangent, held)
-    status = differentials.eigenvalue_separation(value)
+    variation, checks = differentials.eigenvalue_variation(
+        query.operator, value, query.k, query.which, original=original.operator
+    )
 
     def scalar(operator):
-        changes = differentials.eigenvalue_variation(query.operator, operator, value)
-        return guard(_pair(cotangent, changes), status)
+        return guard(_pair(cotangent, variation(operator)), *checks)
 
     return Pullback({}, scalar)
 
@@ -1122,13 +1183,14 @@ def _ritz_pullback(query, cotangent, held):
 
 
 rules = (
+    apply_node_variation,
     normal_function_chain,
     trace_normal_product,
     sample_pullback,
     apply_pullback,
-    quad_pullback,
+    quadratic_form_pullback,
     diagonal_pullback,
-    matrix_pullback,
+    dense_entries_pullback,
     trace_pullback,
     sketch_trace_pullback,
     sketch_diagonal_pullback,

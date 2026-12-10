@@ -24,7 +24,7 @@ def _action_work(x, shape):
     columns = x.shape[1] if len(x.shape) == 2 else 1
     rows = int(shape[0]) if shape else 1
     length = int(x.shape[0]) if x.shape else 1
-    return Poly.symbol("f", rows * length) * columns
+    return Poly.symbol("fn", rows * length) * columns
 
 
 def _call_work(x, *inputs, function, shape, **options):

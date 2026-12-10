@@ -1,11 +1,11 @@
-"""Shared numerical checks and array operations for domain solvers."""
+"""Shared numerical helpers for domain computations."""
 
 import numpy as np
-from array_api_compat import array_namespace, is_jax_array, is_torch_array
+from array_api_compat import array_namespace
 
-from .answers import Status
-from .backends import canonical_dtype
+from .backends import canonical_dtype, native_backend_of
 from .operators import dense, identity, kron, kron_sum
+from .result import Status
 
 
 def adjoint(x):
@@ -13,17 +13,13 @@ def adjoint(x):
 
 
 def stop_gradient(x):
-    if is_torch_array(x):
-        return x.detach()
-    if is_jax_array(x):
-        from jax import lax
-
-        return lax.stop_gradient(x)
-    return x
+    return native_backend_of(x).stop_gradient(x)
 
 
 def eye_like(n, like):
-    return array_namespace(like).eye(n, dtype=like.dtype, device=getattr(like, "device", None))
+    return array_namespace(like).eye(
+        n, dtype=like.dtype, device=native_backend_of(like).device_of(like)
+    )
 
 
 def default_rtol(dtype, scale=1):

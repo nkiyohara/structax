@@ -59,27 +59,101 @@ points.
 
 $H$ is $200 \times 200$, but $A^{\mathsf T} D A$ has rank 40: a diagonal plus a low-rank
 update. Every Newton step and the implicit derivative are solves with $H$, and
-Structax plans each through the Woodbury identity on a $40 \times 40$ core:
+Structax plans each through the Woodbury identity on a $40 \times 40$ core. A plan
+depends only on structure and shapes, so a stand-in with zeros shows it. The first
+two lines of its explanation, which calls any queried operator $K$, name the rule:
 
 ```python
+import jax
 import numpy as np
 
 import structax as stx
 
-H = stx.diag(np.ones(200), stx.positive_definite) + stx.low_rank(np.zeros((200, 40)))
-plan = stx.explain(stx.solve(H, np.zeros(200)), names={H: "H"}, brief=True)
+jax.config.update("jax_enable_x64", True)
+
+
+@stx.compute
+def newton_direction(lam, U, g):
+    H = stx.diag(lam, stx.positive_definite) + stx.low_rank(U)  # Λ + UUᵀ
+    return stx.inv(H) @ g
+
+
+stand_in = np.ones(200), np.zeros((200, 40)), np.zeros(200)
+plan = newton_direction.plan(*stand_in).explain(brief=True)
 print("\n".join(plan.splitlines()[:2]))
 ```
 
 ```text
-solve(H, y)
-  woodbury  (H)  [update H.terms[1]]
+solve(K, y)
+  woodbury  (K)  [update: K.terms[1]]
+```
+
+`.diagram` draws the program the solve compiles to, as a Mermaid flowchart with one
+node per array operation and its cost in the diagram's own size symbols: here
+$n = 200$ and $m = 40$. Paste it into a Mermaid viewer to see the graph. The one
+factorization is the `cholesky` of the $m \times m$ core, $m^3/3$ flops, and the
+costliest node, the product $U^{\mathsf T} \Lambda^{-1} U$ that forms the core, is
+marked `hot`. Nothing of size $n \times n$ appears.
+
+```python
+print(newton_direction.diagram(*stand_in))
+```
+
+```text
+flowchart LR
+  v0["lam: f64[n]"]
+  v1["U: f64[n, m]"]
+  v2["g: f64[n]"]
+  v3["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v4["constant<br/>-1"]
+  v5["transpose"]
+  v6["matmul<br/>m·n FLOPs"]
+  v7["eye"]
+  v8["getitem"]
+  v9["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v10["matmul<br/>m²·n FLOPs"]:::hot
+  v11["add<br/>m² FLOPs"]
+  v12["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+  v13["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v14["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v15["matmul<br/>m·n FLOPs"]
+  v16["div<br/>n FLOPs"]
+  v17["mul<br/>n FLOPs"]
+  v18["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
+  v19["output 0"]
+  v2 --> v3
+  v0 --> v3
+  v1 --> v5
+  v5 --> v6
+  v3 --> v6
+  v0 --> v8
+  v1 --> v9
+  v8 --> v9
+  v5 --> v10
+  v9 --> v10
+  v7 --> v11
+  v10 --> v11
+  v11 --> v12
+  v12 --> v13
+  v6 --> v13
+  v12 --> v14
+  v13 --> v14
+  v1 --> v15
+  v14 --> v15
+  v15 --> v16
+  v0 --> v16
+  v4 --> v17
+  v16 --> v17
+  v3 --> v18
+  v17 --> v18
+  v18 --> v19
+  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 ```
 
 The same model in JAX and in PyTorch. `validation_loss` solves the inner problem to
 a gradient norm of $10^{-10}$ and returns the outer loss; twelve steps of gradient
 descent on $\log \lambda$ then tune the regularizer. The objective is strictly convex
-for $\lambda > 0$, so a stationary point is the minimum, and `check_minimum=False`
+for $\lambda > 0$, so a stationary point is the minimum, and `verify_minimum=False`
 skips the inertia certificate that `minimize` otherwise computes to prove it.
 
 === "JAX"
@@ -113,9 +187,7 @@ skips the inertia certificate that `minimize` otherwise computes to prove it.
 
 
     def validation_loss(log_lam):
-        w = minimize(
-            objective, jnp.zeros(p), jnp.exp(log_lam), hessian=hessian, check_minimum=False
-        ).value
+        w = minimize(objective, jnp.zeros(p), jnp.exp(log_lam), hessian=hessian, verify_minimum=False)
         return jnp.mean(jnp.logaddexp(0, -t_val * (A_val @ w)))
 
 
@@ -219,7 +291,7 @@ skips the inertia certificate that `minimize` otherwise computes to prove it.
 
     def validation_loss(log_lam):
         start = torch.zeros(p, dtype=torch.float64)
-        w = minimize(objective, start, log_lam.exp(), hessian=hessian, check_minimum=False).value
+        w = minimize(objective, start, log_lam.exp(), hessian=hessian, verify_minimum=False)
         return torch.nn.functional.softplus(-t_val * (A_val @ w)).mean()
 
 
@@ -341,10 +413,10 @@ cost is one solve with this Jacobian, with no differentiation through the iterat
 
 
     def plan(cost):
-        limits = stx.Limits(form=(m + n - 1) ** 2)
+        limits = stx.Limits(max_dense_entries=(m + n - 1) ** 2)
         start = jnp.zeros(m + n - 1)
         dual = find_root(residual, start, cost, jacobian=jacobian, atol=1e-13, limits=limits)
-        return transport(dual.value, cost)
+        return transport(dual, cost)
 
 
     pi, tangent = jax.jvp(plan, (cost,), (direction,))
@@ -429,10 +501,10 @@ whatever the number of iterations, and is exact to the tolerance of `find_root`.
 
 The Jacobian can be any operator Structax can solve with. In a time-stepping problem,
 where each step couples only to the one before it, return it as
-`stx.block_bidiagonal(diagonal, off_diagonal)`; its blocks may be structured, such as
-`diag + low_rank` or `kron`, and `implicit.find_root` then solves with it without forming
-it; see "A block bidiagonal operator with structured blocks" in
-[Operators and queries](../guide/operators-and-queries.md).
+`stx.structures.block_bidiagonal(diagonal, off_diagonal)`; its blocks may be
+structured, such as `diag + low_rank` or `kron`, and `implicit.find_root` then solves
+with it without forming it; see "A block bidiagonal operator with structured blocks"
+in [Operators and queries](../guide/operators-and-queries.md).
 
 ## References
 

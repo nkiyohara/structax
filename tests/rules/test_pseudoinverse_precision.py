@@ -45,7 +45,7 @@ def test_constant_rank_high_precision_finite_difference(
             constructor = stx.null_space if projector else stx.pinv
             options = {"rank": rank} if deficient else {}
             operator = stx.dense(c) @ constructor(stx.dense(x @ y), **options)
-            return stx.compute(operator @ b).value
+            return stx.compute(operator @ b)
 
         actual = np.asarray(
             jax.jit(lambda x, y: jax.jvp(evaluate, (x, y), (dl, dr))[1])(left, right)

@@ -20,11 +20,10 @@ from operator import add
 from typing import Any
 
 from .. import checks, kernels
-from ..answers import Status
 from ..backends import working_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves
-from ..ir import Builder, ask, check, guard, hold, measure, norm_witness
+from ..ir import Builder, ask, guard, hold, measure, norm_witness, require
 from ..ir.statistics import sample_mean
 from ..ir.trace import current
 from ..kernels.loops import iterative_solve, shifted_gmres, warm_lsmr
@@ -53,19 +52,20 @@ from ..operators import Identity, Operator, Product, Sum, coefficient
 from ..properties import hermitian, positive_definite
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DiagonalEntries,
+    Eigenvalues,
     LeastSquares,
     LogAbsDet,
     LogDet,
     Query,
+    SingularValues,
     SLogDet,
-    SVDvals,
     Trace,
     apply,
     solve,
     working_precision,
 )
+from ..result import Status
 from .core import fusion, properties_of, reduction
 
 Array = Any
@@ -98,7 +98,7 @@ def apply_preconditioner(method, *, columns=False):
     def action(v):
         if columns and int(v.shape[1]) == 1:
             return ask(solve(method.preconditioner, v[:, 0]))[:, None]
-        return ask(solve(method.preconditioner, v), columns=columns)
+        return ask(solve(method.preconditioner, v), per_column=columns)
 
     return action
 
@@ -118,7 +118,7 @@ def _guard_preconditioner(value, method):
 
 def _solution(result):
     measure("iterations", result.iterations)
-    return guard(result.value, check(result.converged, Status.NOT_CONVERGED, per_column=True))
+    return guard(result.value, require(result.converged, Status.NOT_CONVERGED, per_column=True))
 
 
 @reduction(
@@ -270,7 +270,7 @@ def least_squares_minimal_residual(
         optimal = checks.column_norm(normal) <= method.atol + relative * bound * error
         value = guard(
             value,
-            check(kernels.where(primal, True, optimal), Status.NOT_CONVERGED, per_column=True),
+            require(kernels.where(primal, True, optimal), Status.NOT_CONVERGED, per_column=True),
         )
     return value
 
@@ -280,7 +280,7 @@ def _iterative(a, vector, method, solver):
     initial = (
         kernels.zeros(shape=rhs.shape, dtype=rhs.dtype) if method.x0 is None else _rhs(a, method.x0)
     )
-    low, high = getattr(method, "bounds", (1.0, 1.0))
+    low, high = getattr(method, "interval", (1.0, 1.0))
     result = iterative_solve(
         lambda v: ask(apply(a, v)),
         rhs,
@@ -407,12 +407,12 @@ def _ritz_values(result, k):
     hold("vectors", result.vectors)
     hold("converged", result.converged)
     measure("iterations", result.iterations)
-    valid = check(kernels.all(result.converged[:k]), Status.NOT_CONVERGED)
+    valid = require(kernels.all(result.converged[:k]), Status.NOT_CONVERGED)
     return guard(result.values[:k], valid)
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     method=Lanczos,
     offer=lambda q: (
@@ -438,7 +438,7 @@ def lanczos_eigenvalues(a: Operator, k: int, which: str, method: Lanczos, key: A
 
 
 @reduction(
-    SVDvals,
+    SingularValues,
     method=Lanczos,
     reference="C. Lanczos, J. Res. NBS 45 (1950)",
     proof="Structax.Spectral.eigvals_gram",
@@ -460,10 +460,10 @@ def lanczos_singular_values(a: Operator, k: int, method: Lanczos, key: Array) ->
 
 
 @reduction(
-    SVDvals,
+    SingularValues,
     method=RandomizedSVD,
     offer=lambda q: RandomizedSVD() if _partial_spectrum(q) else None,
-    proof="Structax.Dense.svd",
+    proof="Structax.RandNLA.randomized_svd_projection",
     reference=(
         "N. Halko, P.-G. Martinsson and J. A. Tropp, SIAM Rev. 53 (2011), Algorithms 4.4 and 5.1"
     ),
@@ -486,11 +486,11 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
         right, _ = kernels.qr(ask(apply(adjoint, basis)))
         basis, _ = kernels.qr(ask(apply(a, right)))
     _, values, _ = kernels.svd(ask(apply(adjoint, basis)))
-    return guard(values[:k], check(kernels.all(kernels.isfinite(values))))
+    return guard(values[:k], require(kernels.all(kernels.isfinite(values))))
 
 
 @reduction(
-    Eigvals,
+    Eigenvalues,
     when=hermitian,
     method=LOBPCG,
     offer=lambda q: (
@@ -523,7 +523,7 @@ def _probe_key(key):
 
 
 def operator_product(a: Operator, method: Any) -> Callable[[Array], Array]:
-    """v ↦ A v for an estimator's probes. When `method.solve` is named, each part at the
+    """v ↦ A v for an estimator's probes. When `method.inner_method` is named, each part at the
     top of A (A itself, or a factor of a product or a term of a sum there) that is an
     inverse is one solve by that method: an explicit inverse with its own operand, and a
     pure inverse written apart, as inv(kron(K, L)) is, with its whole coefficient.
@@ -534,7 +534,7 @@ def operator_product(a: Operator, method: Any) -> Callable[[Array], Array]:
         raise Unsupported(
             "an estimator needs a floating-point operator; pass a floating-point array"
         )
-    inner = method.solve
+    inner = method.inner_method
     if inner is None:
         return lambda vector: ask(apply(a, vector))
     if isinstance(a, (Product, Sum)):
@@ -573,23 +573,25 @@ def sign_probes(a, key, count):
 @reduction(
     Trace,
     method=Hutchinson,
-    offer=lambda q: Hutchinson(q.method.probes, solve=q.method) if q.method.probes < 3 else None,
+    offer=lambda q: (
+        Hutchinson(q.method.num_probes, inner_method=q.method) if q.method.num_probes < 3 else None
+    ),
     reference="M. F. Hutchinson, Commun. Stat. Simul. Comput. 18 (1989)",
     proof="Structax.Estimators.trace_hutchinson",
 )
 def trace_hutchinson(a: Operator, method: Hutchinson, key: Array) -> Array:
     """tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over
     the probes."""
-    probes = sign_probes(a, key, method.probes)
+    probes = sign_probes(a, key, method.num_probes)
     return sample_mean(
         kernels.sum(kernels.conj(probes) * operator_product(a, method)(probes), axis=0)
     )
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     method=Hutchinson,
-    offer=lambda q: Hutchinson(q.method.probes, solve=q.method),
+    offer=lambda q: Hutchinson(q.method.num_probes, inner_method=q.method),
     reference="C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007)",
     proof="Structax.Estimators.diagonal_hutchinson",
 )
@@ -599,14 +601,14 @@ def diagonal_hutchinson(a: Operator, method: Hutchinson, key: Array, offset: int
     Pair the rows with the columns of the requested diagonal and average across probes.
     The identity follows from E[z̄[j] z[l]] being 1 for j = l and 0 otherwise.
     """
-    query = Diag(operator=a, offset=offset, method=method, key=key)
+    query = DiagonalEntries(operator=a, offset=offset, method=method, key=key)
     if offset:
-        (length,), dtype = query.result(frozenset())
+        (length,), dtype = query.output_spec(frozenset())
         if not int(length):
             values = kernels.zeros((length,), dtype=dtype)
             measure("standard_error", kernels.abs(values))
             return values
-    probes = sign_probes(a, key, method.probes)
+    probes = sign_probes(a, key, method.num_probes)
     images = operator_product(a, method)(probes)
     return sample_mean(diagonal_probe_samples(query, probes, images))
 
@@ -624,14 +626,16 @@ def diagonal_probe_samples(query, probes, images):
     Trace,
     method=HutchPP,
     proof="Structax.Estimators.control_variate",
-    offer=lambda q: HutchPP(q.method.probes, solve=q.method) if q.method.probes >= 3 else None,
+    offer=lambda q: (
+        HutchPP(q.method.num_probes, inner_method=q.method) if q.method.num_probes >= 3 else None
+    ),
     reference="R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff, SOSA (2021)",
 )
 def trace_hutchpp(a: Operator, method: HutchPP, key: Array) -> Array:
     """tr A = tr(Qᴴ A Q) + tr((I − Q Qᴴ) A (I − Q Qᴴ)) for Q an orthonormal basis of the
     range of A S, with S a third of the probes; the first term is exact and the second
     is Hutchinson's estimate from another third."""
-    count = method.probes // 3
+    count = method.num_probes // 3
     range_key, remainder_key = kernels.split_key(_probe_key(key), count=2)
     action = operator_product(a, method)
     basis, _ = kernels.qr(action(sign_probes(a, range_key, count)))
@@ -647,7 +651,7 @@ XTRACE_REFERENCE = "E. N. Epperly, J. A. Tropp and R. J. Webber, SIMAX 45(1), 1�
 
 
 def exchangeable_sketch(a, method, key):
-    probes = sign_probes(a, key, method.probes // 2)
+    probes = sign_probes(a, key, method.num_probes // 2)
     images = operator_product(a, method)(probes)
     basis, triangular = kernels.qr(images)
     hold("basis", basis)
@@ -695,7 +699,10 @@ def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
 
 
 @reduction(
-    Diag, method=XDiag, proof="Structax.Estimators.control_variate", reference=XTRACE_REFERENCE
+    DiagonalEntries,
+    method=XDiag,
+    proof="Structax.Estimators.control_variate",
+    reference=XTRACE_REFERENCE,
 )
 def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array:
     """Estimate diag A from exchangeable leave-one-out range projectors."""
@@ -721,7 +728,9 @@ def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array
     (LogDet, LogAbsDet, SLogDet),
     when=positive_definite,
     method=SLQ,
-    offer=lambda q: SLQ(q.method.probes, q.method.steps, solve=q.method, derivative="logdet"),
+    offer=lambda q: SLQ(
+        q.method.num_probes, q.method.num_steps, inner_method=q.method, derivative="logdet"
+    ),
     reference="S. Ubaru, J. Chen and Y. Saad, SIAM J. Matrix Anal. Appl. 38 (2017)",
     proof="Structax.Spectral.logdet_slq",
 )
@@ -730,11 +739,11 @@ def logdet_slq(query: Query) -> Array | tuple[Array, Array]:
     Gauss quadrature from `steps` Lanczos steps started at z. A node θᵢ that is not
     positive leaves the answer `UNRESOLVED`."""
     a, method = query.operator, query.method
-    probes = sign_probes(a, query.key, method.probes)
+    probes = sign_probes(a, query.key, method.num_probes)
     n = int(a.shape[0])
     if n:
         tridiagonal = kernels.lanczos_tridiagonal(
-            operator_product(a, method), probes, steps=min(n, method.steps)
+            operator_product(a, method), probes, steps=min(n, method.num_steps)
         )
         magnitude = _log_quadrature(tridiagonal, n)
     else:
@@ -749,7 +758,7 @@ def _log_quadrature(tridiagonal, n):
     valid = kernels.isfinite(nodes) & (nodes > 0)
     logs = kernels.log(kernels.where(valid, nodes, float("nan")))
     samples = n * kernels.sum(weights * logs, axis=0)
-    return guard(sample_mean(samples), check(kernels.all(valid), Status.UNRESOLVED))
+    return guard(sample_mean(samples), require(kernels.all(valid), Status.UNRESOLVED))
 
 
 def _stored_coefficient(operator):
@@ -770,7 +779,7 @@ def _unpreconditioned(a, matrix):
 
 
 def _compatible_slq(a, slq):
-    if slq.solve is None:
+    if slq.inner_method is None:
         return True
     # A named inner solve can change how the estimate applies an inverse term.
     parts = a.factors if isinstance(a, Product) else (a.terms if isinstance(a, Sum) else ())
@@ -849,22 +858,22 @@ def shared_krylov(a: Operator, queries, *, precondition):
         )
     else:
         settings = quadrature.method
-        starts = sign_probes(a, quadrature.key, settings.probes)
+        starts = sign_probes(a, quadrature.key, settings.num_probes)
         initial_status = current().result(_guard_preconditioner(rhs, method)).status
         result = kernels.cg_lanczos(
-            lambda v: ask(apply(a, v), columns=True),
+            lambda v: ask(apply(a, v), per_column=True),
             rhs,
             starts,
             initial_status,
             precondition=apply_preconditioner(method, columns=True),
-            steps=min(n, settings.steps),
+            steps=min(n, settings.num_steps),
             **options,
         )
     for q in solves:
         selected = columns[q.vector]
         value = guard(
             result.value[:, selected],
-            check(result.converged[selected], Status.NOT_CONVERGED, per_column=True),
+            require(result.converged[selected], Status.NOT_CONVERGED, per_column=True),
         )
         if quadrature is not None:
             value = guard(value, result.solve_status[selected], per_column=True)

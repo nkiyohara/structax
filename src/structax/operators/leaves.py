@@ -5,19 +5,20 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from math import pi, prod, sqrt
+from math import pi, sqrt
 from operator import add
 from typing import ClassVar
 
 import numpy as np
 
 from .. import kernels
-from ..answers import Status
 from ..backends import canonical_dtype, working_dtype
 from ..fields import static
 from ..kernels.array import check, guard
 from ..properties import Property, unitary
+from ..result import Status
 from .base import Leaf, Operator
+from .capabilities import inverse_diagonal_guards, is_directly_solvable, is_scalar_triangular
 from .helpers import (
     Array,
     DType,
@@ -35,7 +36,7 @@ from .helpers import (
 class Dense(Leaf):
     """A stored matrix."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     matrix: Array
 
@@ -47,7 +48,7 @@ class Dense(Leaf):
     def dtype(self):
         return canonical_dtype(self.matrix)
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         entries = kernels.astype(self.oriented(self.matrix), dtype=working_dtype(self.dtype))
         d = kernels.diagonal(entries)
         index = kernels.arange(entries, n=self.shape[0])
@@ -65,11 +66,9 @@ class Dense(Leaf):
 class Diagonal(Leaf):
     """`diag(values)`."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     values: Array
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -79,7 +78,7 @@ class Diagonal(Leaf):
     def dtype(self):
         return canonical_dtype(self.values)
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         d = kernels.astype(self.values, dtype=working_dtype(self.dtype))
         if self.orientation in ("adjoint", "conjugate"):
             d = kernels.conj(d)
@@ -103,12 +102,10 @@ class Diagonal(Leaf):
 class Identity(Leaf):
     """The identity on 𝔽ⁿ."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     scalar_type: DType = static(default=None)
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -134,25 +131,11 @@ class Triangular(Leaf):
     """A triangular matrix. Only the named triangle of `matrix` is read; `unit` takes the
     diagonal as ones."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     matrix: Array
     lower: bool = static(default=True)
     unit: bool = static(default=False)
-
-    directly_solvable: ClassVar[bool] = True
-
-    def inverse_diagonal_guards(self, values, *, rtol):
-        if self.unit or not int(self.shape[0]):
-            return ()
-        stored = kernels.tril(self.matrix) if self.lower else kernels.triu(self.matrix)
-        scale = kernels.max(
-            kernels.abs(stored), axis=0 if self.orientation in ("adjoint", "transpose") else 1
-        )
-        return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
-
-    def is_scalar_triangular(self) -> bool:
-        return True
 
     @property
     def shape(self):
@@ -184,16 +167,29 @@ class Triangular(Leaf):
         return result + x if self.unit else result
 
 
+@inverse_diagonal_guards.register
+def _triangular_inverse_diagonal_guards(op: Triangular, values, *, rtol):
+    if op.unit or not int(op.shape[0]):
+        return ()
+    stored = kernels.tril(op.matrix) if op.lower else kernels.triu(op.matrix)
+    scale = kernels.max(
+        kernels.abs(stored), axis=0 if op.orientation in ("adjoint", "transpose") else 1
+    )
+    return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
+
+
+@is_scalar_triangular.register
+def _scalar_triangle(op: Triangular) -> bool:
+    return True
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class Orthonormal(Leaf):
     """A matrix with orthonormal columns: unitary when square, an isometry when tall."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     matrix: Array
-
-    def is_directly_solvable(self) -> bool:
-        return self.shape[0] == self.shape[1]
 
     @property
     def shape(self):
@@ -210,17 +206,20 @@ class Orthonormal(Leaf):
         return kernels.matmul(self.oriented(self.matrix), x)
 
 
+@is_directly_solvable.register
+def _square_orthonormal(op: Orthonormal) -> bool:
+    return op.shape[0] == op.shape[1]
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class Permutation(Leaf):
     """`x ↦ x[indices]`. The indices are an array, since a pivoted factorization
     computes them."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     indices: Array = field(metadata={"coordinate": lambda op: op.indices.shape[0]})
     scalar_type: DType = static(default=None, kw_only=True)
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -255,75 +254,13 @@ class Permutation(Leaf):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class AxisPermutation(Leaf):
-    """Tensor-axis transposition in row-major order, with no stored index array."""
-
-    serializable: ClassVar[bool] = True
-    directly_solvable: ClassVar[bool] = True
-
-    tensor_shape: tuple[int, ...] = static()
-    axes: tuple[int, ...] = static()
-    scalar_type: DType = static(default=None, kw_only=True)
-
-    @property
-    def shape(self):
-        n = prod(self.tensor_shape)
-        return n, n
-
-    @property
-    def dtype(self):
-        return self.scalar_type
-
-    def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
-
-    def determinant_sign(self):
-        """Each inverted pair swaps a × b axes in every remaining tensor block."""
-        dims = self.tensor_shape
-        size = prod(dims)
-        if not size:
-            return 1
-        exponent = sum(
-            (dims[i] * (dims[i] - 1) // 2)
-            * (dims[j] * (dims[j] - 1) // 2)
-            * (size // (dims[i] * dims[j]))
-            for p, i in enumerate(self.axes)
-            for j in self.axes[p + 1 :]
-            if i > j
-        )
-        return -1 if exponent % 2 else 1
-
-    def _inverse_axes(self):
-        return tuple(self.axes.index(i) for i in range(len(self.axes)))
-
-    def _transform(self, adjoint):
-        if self.orientation in ("transpose", "adjoint"):
-            return replace(self, orientation="plain")
-        return replace(
-            self,
-            tensor_shape=tuple(self.tensor_shape[i] for i in self.axes),
-            axes=self._inverse_axes(),
-            orientation="plain",
-        )
-
-    def matvec(self, x):
-        shape, axes = self.tensor_shape, self.axes
-        if self.orientation in ("transpose", "adjoint"):
-            shape, axes = tuple(shape[i] for i in axes), self._inverse_axes()
-        x = action_input(self, x)
-        tensor = kernels.reshape(x, shape=(*shape, *x.shape[1:]))
-        tensor = kernels.moveaxis(tensor, source=axes, destination=tuple(range(len(axes))))
-        return kernels.reshape(tensor, shape=x.shape)
-
-
-@dataclass(frozen=True, repr=False, eq=False)
 class Selection(Leaf):
     """`x ↦ x[indices]`, picking k of n entries, repeats allowed: a k × n matrix of
     zeros and ones with one 1 per row. Its adjoint adds each entry back to where it was
     picked from. The indices are an array, so one plan serves new indices of the same
     length."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     indices: Array = field(metadata={"coordinate": lambda op: op.n})
     n: int = static()
@@ -404,7 +341,7 @@ class Sparse(Leaf):
     duplicates adding. The arrays are inputs, so one plan serves new entries and
     coordinates with the same number of entries; the shape is static."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     values: Array
     rows: Array = field(metadata={"coordinate": lambda op: op.size[0]})
@@ -463,7 +400,7 @@ class Linear(Leaf):
     lets derivatives reach them.
     """
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     bounded = False
 
@@ -503,7 +440,7 @@ class Linear(Leaf):
 class Zero(Leaf):
     """The zero map from 𝔽ⁿ to 𝔽ᵐ. It holds nothing."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     size: tuple[int, int] = static()
     scalar_type: DType = static(default=None)
@@ -527,10 +464,10 @@ class Zero(Leaf):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Circulant(Leaf):
-    """The circulant matrix with first column `column`. The Fourier transform
+    """The circulant matrix with first column `column`. The DFT transform
     diagonalizes it."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     column: Array
 
@@ -574,7 +511,7 @@ class Toeplitz(Leaf):
     part of the structure.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     column: Array
     row: Array | None
@@ -613,22 +550,10 @@ class Banded(Leaf):
     """A square banded matrix: `bands[i]` holds the diagonal at `offsets[i]`, positive
     above the main diagonal, each of length n − |offset|."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
-
-    def is_directly_solvable(self) -> bool:
-        return self.is_scalar_triangular()
-
-    def is_scalar_triangular(self) -> bool:
-        return min(self.offsets) >= 0 or max(self.offsets) <= 0
-
-    def inverse_diagonal_guards(self, values, *, rtol):
-        if not int(self.shape[0]):
-            return ()
-        scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in self.bands))
-        return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
 
     @property
     def shape(self):
@@ -639,7 +564,7 @@ class Banded(Leaf):
     def dtype(self):
         return promote_dtypes(*(canonical_dtype(band) for band in self.bands))
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         n = self.shape[0]
         d = kernels.zeros((n,), dtype=working_dtype(self.dtype), like=self.bands[0])
         off = kernels.real(d)
@@ -672,6 +597,22 @@ class Banded(Leaf):
         return reduce(add, pieces)
 
 
+is_directly_solvable.register(Banded, is_scalar_triangular)
+
+
+@is_scalar_triangular.register
+def _one_sided_bands(op: Banded) -> bool:
+    return min(op.offsets) >= 0 or max(op.offsets) <= 0
+
+
+@inverse_diagonal_guards.register
+def _banded_inverse_diagonal_guards(op: Banded, values, *, rtol):
+    if not int(op.shape[0]):
+        return ()
+    scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in op.bands))
+    return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class ToeplitzLevinson(Leaf):
     """A Hermitian positive definite Toeplitz matrix held as its Levinson–Durbin
@@ -679,13 +620,11 @@ class ToeplitzLevinson(Leaf):
     error variances. It has no `matvec`; it is solved with by the Gohberg–Semencul
     formula and gives its log determinant from the variances."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     bounded = False
     last: Array
     variances: Array
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -703,7 +642,7 @@ class BandedLU(Leaf):
     of a permutation and banded triangles expresses. It has no `matvec`; it is what the
     banded LU factorization returns, and is solved with directly."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     bounded = False
 
@@ -711,8 +650,6 @@ class BandedLU(Leaf):
     pivots: Array
     lower: int = static()
     upper: int = static()
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -724,15 +661,13 @@ class BandedLU(Leaf):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Fourier(Leaf):
-    """The unitary discrete Fourier transform on 𝔽ⁿ. It holds no scalars."""
+class DFT(Leaf):
+    """The unitary discrete DFT transform on 𝔽ⁿ. It holds no scalars."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     scalar_type: DType = static(default="complex", kw_only=True)
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -762,16 +697,14 @@ class Fourier(Leaf):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Sine(Leaf):
+class DST(Leaf):
     """The orthogonal discrete sine transform (DST-I) on ℝⁿ, which diagonalizes every
     symmetric tridiagonal Toeplitz matrix. It holds no scalars and is its own inverse."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     scalar_type: DType = static(default=None, kw_only=True)
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -791,11 +724,18 @@ class Sine(Leaf):
         return self
 
 
+@is_directly_solvable.register
+def _direct_leaf_solve(
+    op: Diagonal | Identity | Triangular | Permutation | ToeplitzLevinson | BandedLU | DFT | DST,
+) -> bool:
+    return True
+
+
 @dataclass(frozen=True, repr=False, eq=False)
-class Cosine(Leaf):
+class DCT(Leaf):
     """The orthonormal DCT-II on a cell-centered grid."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     properties: frozenset[Property] = static(default=frozenset((unitary,)), kw_only=True)
@@ -846,7 +786,7 @@ class Cosine(Leaf):
 class ReflectiveTridiagonal(Leaf):
     """A real symmetric tridiagonal stencil with cell-centered reflection."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     center: Array
     neighbor: Array
@@ -878,7 +818,7 @@ class ReflectiveTridiagonal(Leaf):
 class SymplecticForm(Operator):
     """The symplectic form J with upper-right block I and lower-left block −I."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     m: int = static()
     scalar_type: DType = static(default=None)

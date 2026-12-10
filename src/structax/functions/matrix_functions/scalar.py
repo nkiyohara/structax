@@ -8,7 +8,8 @@ from types import MappingProxyType
 
 from ... import kernels
 from ...checks import tolerance as roundoff
-from ...operators import Dense, MatrixFunction
+from ...operators import Dense, MatrixFunction, Operator
+from ...properties import require_operator
 
 _DOMAINS = ("complex", "positive", "nonnegative", "nonzero", "unit_disk")
 
@@ -28,7 +29,7 @@ class _ScalarFunction(MatrixFunction):
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name:
             raise ValueError("a scalar function needs a nonempty string name")
-        if self.name in ("sqrt", "exp", "log", "power"):
+        if self.name in ("sqrtm", "expm", "logm", "fractional_matrix_power"):
             raise ValueError(f"{self.name!r} is already a built-in matrix function")
         if not callable(self.fn):
             raise TypeError("fn must be callable")
@@ -36,8 +37,17 @@ class _ScalarFunction(MatrixFunction):
             raise TypeError("derivative and taylor must be callable")
         if not callable(self.declared_domain) and self.declared_domain not in _DOMAINS:
             raise ValueError(f"unknown scalar function domain {self.declared_domain!r}")
+        object.__setattr__(self, "__name__", self.name)
+        object.__setattr__(self, "__doc__", f"Construct {self.name}(A) for a square operator A.")
         # The expression stores this descriptor as static pytree data.
         hash(self)
+
+    def __repr__(self):
+        return f"<matrix function {self.__name__}>"
+
+    def __call__(self, a: Operator) -> Operator:
+        require_operator(self.__name__, a)
+        return super().__call__(a)
 
     @property
     def domain(self):
@@ -55,7 +65,7 @@ class _ScalarFunction(MatrixFunction):
         return kernels.ones(values.shape, dtype=values.dtype, like=values) * float("nan")
 
 
-def scalar_function(name, fn, *, derivative=None, domain="all", reference=None, taylor=None):
+def matrix_function(name, fn, *, derivative=None, domain="all", reference=None, taylor=None):
     """Define a scalar function whose call on an operator constructs f(A).
 
     Write callbacks with Structax kernels. They act elementwise and should commute
@@ -116,66 +126,89 @@ def _tanh_coefficient(center, order):
     return coefficients[-1]
 
 
-sin = scalar_function(
-    "sin",
+sinm = matrix_function(
+    "sinm",
     _sin,
     derivative=kernels.cos,
     taylor=lambda x, k: (
         (_sin if k % 2 == 0 else kernels.cos)(x) * ((-1) ** (k // 2) * _factorial_inverse(k))
     ),
 )
+"""The matrix sine of a square operator."""
 
 
-cos = scalar_function(
-    "cos",
+cosm = matrix_function(
+    "cosm",
     kernels.cos,
     derivative=lambda x: -_sin(x),
     taylor=lambda x, k: (
         (kernels.cos if k % 2 == 0 else _sin)(x) * ((-1) ** ((k + 1) // 2) * _factorial_inverse(k))
     ),
 )
+"""The matrix cosine of a square operator."""
 
 
-sinh = scalar_function(
-    "sinh",
+sinhm = matrix_function(
+    "sinhm",
     _sinh,
     derivative=_cosh,
     taylor=lambda x, k: (_cosh if k % 2 else _sinh)(x) * _factorial_inverse(k),
 )
+"""The hyperbolic matrix sine of a square operator."""
 
 
-cosh = scalar_function(
-    "cosh",
+coshm = matrix_function(
+    "coshm",
     _cosh,
     derivative=_sinh,
     taylor=lambda x, k: (_sinh if k % 2 else _cosh)(x) * _factorial_inverse(k),
 )
+"""The hyperbolic matrix cosine of a square operator."""
 
 
-tanh = scalar_function(
-    "tanh",
+tanhm = matrix_function(
+    "tanhm",
     _tanh,
     derivative=lambda x: 1 - _tanh(x) * _tanh(x),
     taylor=_tanh_coefficient,
     domain=lambda x: kernels.abs(_cosh(x)) > roundoff(1, x.dtype),
 )
+"""The hyperbolic matrix tangent of a square operator. Every eigenvalue must keep
+cosh away from zero."""
 
 
-inv_sqrt = scalar_function(
-    "inv_sqrt",
+inv_sqrtm = matrix_function(
+    "inv_sqrtm",
     lambda x: 1 / kernels.sqrt(x),
     derivative=lambda x: -0.5 / (x * kernels.sqrt(x)),
     domain="positive",
 )
+"""The inverse principal square root A⁻¹ᐟ² of an operator with positive real spectrum."""
+
+
+for _function, _name, _description in (
+    (sinm, "sinm", "The matrix sine of a square operator."),
+    (cosm, "cosm", "The matrix cosine of a square operator."),
+    (sinhm, "sinhm", "The hyperbolic matrix sine of a square operator."),
+    (coshm, "coshm", "The hyperbolic matrix cosine of a square operator."),
+    (tanhm, "tanhm", "The hyperbolic matrix tangent of a square operator."),
+    (inv_sqrtm, "inv_sqrtm", "The inverse square root of an operator with positive real spectrum."),
+):
+    object.__setattr__(_function, "__name__", _name)
+    object.__setattr__(_function, "__doc__", _description)
 
 
 BUILTIN_SCALAR_FUNCTIONS = MappingProxyType(
-    {f.name: f for f in (sin, cos, sinh, cosh, tanh, inv_sqrt)}
+    {f.name: f for f in (sinm, cosm, sinhm, coshm, tanhm, inv_sqrtm)}
 )
 
 
 def _domain(function):
-    if function.name == "power" and function.exponent < 0 and function.domain == "complex":
+    if (
+        function.name == "fractional_matrix_power"
+        and function.exponent < 0
+        and function.domain == "complex"
+    ):
         return "nonzero"
     return function.domain
 
@@ -195,7 +228,7 @@ def _map_nodes(a, nodes, *, schur=False):
         threshold = roundoff(a.shape[0], nodes.dtype) * kernels.abs(nodes) if schur else 0
         if (
             domain == "nonnegative"
-            and a.function.name in ("sqrt", "power")
+            and a.function.name in ("sqrtm", "fractional_matrix_power")
             and not schur
             and isinstance(a.operand, Dense)
             and nodes.dtype.kind != "c"
@@ -216,10 +249,54 @@ def _map_nodes(a, nodes, *, schur=False):
     else:
         allowed = finite
     safe = kernels.where(finite & allowed, nodes, 1)
-    if a.function.name == "sqrt":
+    if a.function.name == "sqrtm":
         # Sample differentiates this factor. Fixed zero modes contribute zero.
         nonzero = kernels.ne(safe, 0)
         mapped = kernels.where(nonzero, a.function.scalar(kernels.where(nonzero, safe, 1)), 0)
     else:
         mapped = a.function.scalar(safe)
     return safe, mapped, kernels.where(finite, allowed, True), finite & kernels.isfinite(mapped)
+
+
+def sqrtm(a: Operator) -> Operator:
+    """The principal square root of a square operator with nonnegative real eigenvalues.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    require_operator("sqrtm", a)
+    return MatrixFunction("sqrtm")(a)
+
+
+def expm(a: Operator) -> Operator:
+    """The exponential of a square operator.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    require_operator("expm", a)
+    return MatrixFunction("expm")(a)
+
+
+def logm(a: Operator) -> Operator:
+    """The principal logarithm of a square operator with positive real eigenvalues.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    require_operator("logm", a)
+    return MatrixFunction("logm")(a)
+
+
+def fractional_matrix_power(a: Operator, p: float) -> Operator:
+    """`aᵖ` for a square operator.
+
+    Any integer `p` is allowed, excluding zero eigenvalues when `p < 0`. A
+    non-integer `p` needs nonnegative real eigenvalues, and positive real eigenvalues
+    when `p < 0`.
+
+    Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
+    admissible Schur route.
+    """
+    require_operator("fractional_matrix_power", a)
+    return MatrixFunction("fractional_matrix_power", p)(a)

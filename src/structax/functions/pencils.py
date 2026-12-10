@@ -4,22 +4,15 @@ from dataclasses import dataclass
 
 from .. import checks, kernels
 from ..backends import register_kinds
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..kernels.declare import kernel
 from ..operators import Dense, Diagonal, Identity, Operator, inv
 from ..properties import Property, hermitian
 from ..queries import Query, apply, complex_dtype, diagonal, is_square, solve, working_precision
-from ..rules import shapes
+from ..rules import forms as factored_forms
 from ..rules.core import properties_of, reduction
-from .spectral import (
-    Eigenpairs,
-    _finite,
-    _Pencil,
-    _phase,
-    _positive_metric,
-    eigenpairs,
-    matrix_array,
-)
+from .spectral._common import _finite, _phase, _positive_metric, matrix_array
+from .spectral.queries import Eigenpairs, _Pencil, eigenpairs
 
 _QZ = "Moler & Stewart, SIAM J. Numer. Anal. 10 (1973), doi:10.1137/0710024"
 _PROOF = "Structax.CompatibleQZ.pencil"
@@ -29,7 +22,9 @@ _PROOF = "Structax.CompatibleQZ.pencil"
     Eigenpairs,
     when=_positive_metric,
     where=lambda a: hermitian not in properties_of(a.a),
-    forms=lambda a: (shapes.Request(a.b, shapes.root),) if int(a.shape[0]) else (),
+    forms=lambda a: (
+        (factored_forms.FormRequest(a.b, factored_forms.sqrt_factor),) if int(a.shape[0]) else ()
+    ),
     proof="Structax.CompatibleQZ.metric",
 )
 def metric_eigenpairs(a: _Pencil, forms, k, which):
@@ -37,7 +32,7 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
     dtype = complex_dtype(a)
     if not int(a.shape[0]):
         return kernels.zeros((0,), dtype=dtype), kernels.zeros((0, 0), dtype=dtype)
-    (root,) = shapes.root.parts(forms[0])
+    (root,) = factored_forms.sqrt_factor.parts(forms[0])
     if isinstance(a.a, Dense):
         left = ask(solve(root, matrix_array(a.a, working_precision(a))))
         whitened = Dense(ask(solve(root, left.conj().T)).conj().T)
@@ -57,13 +52,15 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
         & kernels.all(kernels.abs(norms - 1) <= tol)
         & kernels.all(error <= tol)
     )
-    statuses = [check(valid)]
+    statuses = [require(valid)]
     if isinstance(a.b, Dense):
         entries = a.b.matrix
         symmetric = kernels.all(
             kernels.abs(entries - entries.conj().T) <= tol * kernels.max(kernels.abs(entries))
         )
-        statuses.append(verify(hermitian, a.b, kernels.where(_finite(entries), symmetric, True)))
+        statuses.append(
+            verify_promise(hermitian, a.b, kernels.where(_finite(entries), symmetric, True))
+        )
     return guard(values, *statuses), v
 
 
@@ -71,7 +68,7 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
 class GeneralizedSchur(Query):
     """The full complex generalized Schur decomposition of a square pencil."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         return ((self.operator.shape, complex_dtype(self.operator)),) * 4
 
 
@@ -79,7 +76,7 @@ class GeneralizedSchur(Query):
 class PencilEigenpairs(Query):
     """The full homogeneous spectrum and right eigenvectors of a square pencil."""
 
-    def result(self, properties: frozenset[Property]):
+    def output_spec(self, properties: frozenset[Property]):
         a = self.operator
         return ((2, a.shape[0]), complex_dtype(a)), (a.shape, complex_dtype(a))
 
@@ -109,7 +106,7 @@ def generalized_schur(a: Operator, b: Operator) -> GeneralizedSchur:
     return GeneralizedSchur(operator=_pencil(a, b))
 
 
-def pencil_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
+def generalized_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
     """The homogeneous eigenvalues and right eigenvectors of the pencil (A, B).
 
     Each eigenvalue is a pair (α, β) with β A v = α B v, so that λ = α / β. A pair
@@ -152,7 +149,7 @@ def pencil_vectors(s, t):
 @reduction(
     GeneralizedSchur,
     where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.a, a.b)),
-    proof=_PROOF,
+    proof="Structax.CompatibleQZ.diagonal_qz",
 )
 def diagonal_qz(a: _Pencil):
     """A diagonal pencil is already in triangular coordinates."""
@@ -162,13 +159,13 @@ def diagonal_qz(a: _Pencil):
     magnitude = kernels.abs(beta)
     phase = kernels.where(magnitude > 0, beta / kernels.where(magnitude > 0, magnitude, 1), 1)
     s, t = eye * (phase.conj() * alpha), eye * magnitude
-    return guard(s, check(_finite(s, t))), t, eye * phase, eye
+    return guard(s, require(_finite(s, t))), t, eye * phase, eye
 
 
 @reduction(
     GeneralizedSchur,
-    forms=lambda a: tuple(shapes.Request(x, shapes.dense) for x in (a.a, a.b)),
-    proof=_PROOF,
+    forms=lambda a: tuple(factored_forms.FormRequest(x, factored_forms.dense) for x in (a.a, a.b)),
+    proof="Structax.CompatibleQZ.qz_reconstruction",
     reference=_QZ,
 )
 def dense_qz(a: _Pencil, forms):
@@ -189,13 +186,13 @@ def dense_qz(a: _Pencil, forms):
                 valid & _finite(az, target) & kernels.all(kernels.abs(az - target) <= tol * scale)
             )
             valid = valid & kernels.all(kernels.eq(kernels.tril(core, k=-1), 0))
-    return guard(s, status, check(valid)), t, q, z
+    return guard(s, status, require(valid)), t, q, z
 
 
 @reduction(
     PencilEigenpairs,
     where=lambda a: all(isinstance(x, (Diagonal, Identity)) for x in (a.a, a.b)),
-    proof=_PROOF,
+    proof="Structax.CompatibleQZ.diagonal_eigenpairs",
 )
 def diagonal_pencil_eigenpairs(a: _Pencil):
     """The stored homogeneous diagonal pairs already have coordinate eigenvectors."""
@@ -205,7 +202,7 @@ def diagonal_pencil_eigenpairs(a: _Pencil):
     valid = _finite(pairs) & kernels.all(
         kernels.where(kernels.eq(alpha, 0), kernels.ne(beta, 0), True)
     )
-    return guard(pairs, check(valid)), kernels.eye(n=a.shape[0], dtype=dtype)
+    return guard(pairs, require(valid)), kernels.eye(n=a.shape[0], dtype=dtype)
 
 
 @reduction(PencilEigenpairs, proof=_PROOF, reference=_QZ)
@@ -252,7 +249,7 @@ def homogeneous_eigenpairs(a: _Pencil):
         )
         valid = valid & kernels.all(checks.column_norm(lhs - rhs) <= tol)
         valid = valid & kernels.all(kernels.abs(checks.column_norm(v) - 1) <= tol)
-    return guard(pairs, status, check(valid)), v
+    return guard(pairs, status, require(valid)), v
 
 
 rules = (

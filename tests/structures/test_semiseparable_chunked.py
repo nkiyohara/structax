@@ -7,23 +7,18 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import by_name, use_backend
 from structax.ir import Region
 
-ss = importlib.import_module("structax.structures.semiseparable")
+ss = importlib.import_module("structax.structures._semiseparable")
 
 scans_backend = importlib.import_module("structax.backends.scans")
 
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
-
-
-@pytest.fixture(autouse=True)
-def precision():
-    with jax.enable_x64():
-        yield
 
 
 def entries(n=7, rank=2, dtype=np.float64, transition="diagonal"):
@@ -60,20 +55,16 @@ def dense(d, u, v, a, xp=np, lower=True):
     return xp.stack(columns, axis=1) if n else xp.zeros((0, 0), dtype=d.dtype)
 
 
-def close(actual, expected):
-    tolerance = 64 * np.finfo(np.asarray(expected).real.dtype).eps
-    np.testing.assert_allclose(actual, expected, rtol=tolerance, atol=tolerance)
-
-
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 @pytest.mark.parametrize("lower", [True, False])
 def test_numpy_all_orientations_and_tail(dtype, transition, lower):
+    tolerance = 64 * np.finfo(dtype).eps
     with use_backend("numpy"):
         for n in (6, 7):
             d, u, v, a, rhs = entries(n=n, dtype=dtype, transition=transition)
-            op = stx.semiseparable_triangular(d, u, v, a, lower=lower, chunk_size=3)
+            op = stx.state_space.semiseparable_triangular(d, u, v, a, lower=lower, chunk_size=3)
             matrix = dense(d, u, v, a, lower=lower)
             for leaf, reference in zip(
                 (op, op.T, op.H, op.conj()),
@@ -81,20 +72,23 @@ def test_numpy_all_orientations_and_tail(dtype, transition, lower):
                 strict=True,
             ):
                 for b in (rhs[:, 0], rhs):
-                    result = stx.compute(stx.solve(leaf, b), limits=stx.Limits(form=0))
-                    serial = stx.compute(stx.solve(replace(leaf, chunk_size=None), b))
+                    result = stx.results(stx.solve(leaf, b), limits=stx.Limits(max_dense_entries=0))
+                    serial = stx.results(stx.solve(replace(leaf, chunk_size=None), b))
                     assert result.ok and serial.ok
                     assert isinstance(result.value, np.ndarray)
-                    close(result.value, np.linalg.solve(reference, b))
-                    close(result.value, serial.value)
+                    assert_close(
+                        result.value, np.linalg.solve(reference, b), rtol=tolerance, atol=tolerance
+                    )
+                    assert_close(result.value, serial.value, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("n,rank", [(0, 2), (1, 2), (2, 2), (7, 0)])
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 def test_edge_sizes_and_empty_columns(n, rank, transition):
+    tolerance = 64 * np.finfo(np.float64).eps
     d, u, v, a, rhs = entries(n, rank, transition=transition)
-    op = stx.semiseparable_triangular(d, u, v, a, chunk_size=2)
+    op = stx.state_space.semiseparable_triangular(d, u, v, a, chunk_size=2)
     matrix = dense(d, u, v, a)
     for b in (rhs[:, 0], rhs, rhs[:, :0]):
         for leaf, reference in zip(
@@ -102,9 +96,11 @@ def test_edge_sizes_and_empty_columns(n, rank, transition):
             (matrix, matrix.T, matrix.conj().T, matrix.conj()),
             strict=True,
         ):
-            result = stx.compute(stx.solve(leaf, jnp.asarray(b)))
+            result = stx.results(stx.solve(leaf, jnp.asarray(b)))
             assert result.ok
-            close(result.value, np.linalg.solve(reference, b))
+            assert_close(
+                result.value, np.linalg.solve(reference, b), rtol=tolerance, atol=tolerance
+            )
 
 
 @pytest.mark.slow
@@ -117,9 +113,9 @@ def test_bad_pivots(pivot, backend):
     with use_backend(backend):
         d, u, v, a, rhs = entries()
         d[3] = pivot
-        op = stx.semiseparable_triangular(*map(convert, (d, u, v, a)), chunk_size=3)
+        op = stx.state_space.semiseparable_triangular(*map(convert, (d, u, v, a)), chunk_size=3)
         for checked in (False, True):
-            result = stx.compute(stx.solve(op, convert(rhs)), check=checked)
+            result = stx.results(stx.solve(op, convert(rhs)), verify_residuals=checked)
             assert np.all(np.asarray(result.status) == stx.Status.UNRESOLVED)
             assert np.isnan(np.asarray(result.value)).all()
 
@@ -128,29 +124,38 @@ def test_bad_pivots(pivot, backend):
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 def test_jax_parallel_and_sequential(dtype, transition, monkeypatch):
+    tolerance = 64 * np.finfo(dtype).eps
     d, u, v, a, rhs = entries(dtype=dtype, transition=transition)
-    op = stx.semiseparable_triangular(d, u, v, a, chunk_size=3)
+    op = stx.state_space.semiseparable_triangular(d, u, v, a, chunk_size=3)
     query = stx.solve(op.H, jnp.asarray(rhs))
     plan = stx.plan(query)
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
-    serial = plan(query)
+    serial = plan.results(query)
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
-    result = jax.jit(plan)(query)
+    result = jax.jit(lambda q: plan.results(q))(query)
     assert result.ok and serial.ok
-    close(result.value, np.linalg.solve(dense(d, u, v, a).conj().T, rhs))
-    close(result.value, serial.value)
+    assert_close(
+        result.value,
+        np.linalg.solve(dense(d, u, v, a).conj().T, rhs),
+        rtol=tolerance,
+        atol=tolerance,
+    )
+    assert_close(result.value, serial.value, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 def test_jax_equation_derivatives(transition, monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     d, u, v, a, b = entries(n=5, dtype=np.complex128, transition=transition)
     args = tuple(jnp.asarray(x) for x in (d, u, v, b, a) if x is not None)
 
     def structured(d, u, v, b, *steps):
-        op = stx.semiseparable_triangular(d, u, v, steps[0] if steps else None, chunk_size=2)
-        return stx.compute(stx.solve(op.H, b)).value
+        op = stx.state_space.semiseparable_triangular(
+            d, u, v, steps[0] if steps else None, chunk_size=2
+        )
+        return stx.compute(stx.solve(op.H, b))
 
     def reference(d, u, v, b, *steps):
         matrix = dense(d, u, v, steps[0] if steps else None, xp=jnp)
@@ -160,10 +165,15 @@ def test_jax_equation_derivatives(transition, monkeypatch):
     for actual, expected in zip(
         jax.jvp(structured, args, dots), jax.jvp(reference, args, dots), strict=True
     ):
-        close(actual, expected)
-    close(jax.jit(structured)(*args), reference(*args))
+        assert_close(actual, expected, rtol=tolerance, atol=tolerance)
+    assert_close(jax.jit(structured)(*args), reference(*args), rtol=tolerance, atol=tolerance)
     batch = tuple(jnp.stack((x, x + delta)) for x, delta in zip(args, dots, strict=True))
-    close(jax.jit(jax.vmap(structured))(*batch), jax.vmap(reference)(*batch))
+    assert_close(
+        jax.jit(jax.vmap(structured))(*batch),
+        jax.vmap(reference)(*batch),
+        rtol=tolerance,
+        atol=tolerance,
+    )
     for function in (structured, reference):
         gradient = jax.grad(
             lambda *xs: jnp.real(jnp.sum(function(*xs))), argnums=tuple(range(len(args)))
@@ -172,19 +182,22 @@ def test_jax_equation_derivatives(transition, monkeypatch):
             actual_gradient = gradient
         else:
             for actual, expected in zip(actual_gradient, gradient, strict=True):
-                close(actual, expected)
+                assert_close(actual, expected, rtol=tolerance, atol=tolerance)
 
 
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
 def test_torch_equation_derivatives(transition, dtype):
+    tolerance = 64 * np.finfo(dtype).eps
     torch = pytest.importorskip("torch")
     d, u, v, a, b = entries(n=5, transition=transition, dtype=dtype)
     args = tuple(torch.from_numpy(x).requires_grad_() for x in (d, u, v, b, a) if x is not None)
 
     def structured(d, u, v, b, *steps):
-        op = stx.semiseparable_triangular(d, u, v, steps[0] if steps else None, chunk_size=2)
-        return stx.compute(stx.solve(op.H, b)).value
+        op = stx.state_space.semiseparable_triangular(
+            d, u, v, steps[0] if steps else None, chunk_size=2
+        )
+        return stx.compute(stx.solve(op.H, b))
 
     def reference(d, u, v, b, *steps):
         matrix = dense(d, u, v, steps[0] if steps else None, xp=torch)
@@ -192,20 +205,20 @@ def test_torch_equation_derivatives(transition, dtype):
 
     with use_backend("torch"):
         result, expected = structured(*args), reference(*args)
-        close(result.detach(), expected.detach())
+        assert_close(result.detach(), expected.detach(), rtol=tolerance, atol=tolerance)
         for actual, expected in zip(
             torch.autograd.grad(result.real.sum(), args),
             torch.autograd.grad(expected.real.sum(), args),
             strict=True,
         ):
-            close(actual, expected)
+            assert_close(actual, expected, rtol=tolerance, atol=tolerance)
         direction = tuple(torch.full_like(x, 0.03) for x in args)
         for actual, expected in zip(
             torch.func.jvp(structured, args, direction),
             torch.func.jvp(reference, args, direction),
             strict=True,
         ):
-            close(actual.detach(), expected.detach())
+            assert_close(actual.detach(), expected.detach(), rtol=tolerance, atol=tolerance)
 
 
 def instructions(body):
@@ -218,18 +231,18 @@ def instructions(body):
 
 def test_block_cost_and_memory_limit():
     d, u, v, a, b = entries(n=17)
-    op = stx.semiseparable_triangular(d, u, v, a, chunk_size=4)
+    op = stx.state_space.semiseparable_triangular(d, u, v, a, chunk_size=4)
     query = stx.solve(op, b)
-    plan = stx.plan(query, limits=stx.Limits(form=0), check=False)
-    body = tuple(instructions(plan.program.body))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
+    body = tuple(instructions(plan._program.body))
     (solve,) = (ins for ins in body if ins.op == "_semiseparable_block_solve")
     assert solve.inputs[0].shape == (5, 4, 4)
     assert int(solve.work.flops) == 5 * 4**2 * (2 + 2)
     assert all(tuple(value.shape) != (17, 17) for ins in body for value in ins.outputs)
-    cost = stx.cost(query, limits=stx.Limits(form=0), check=False)
+    cost = stx.cost(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
     assert str(cost) == str(plan.cost())
-    with pytest.raises(stx.PlanningError, match="memory"):
-        stx.plan(query, limits=stx.Limits(form=0, memory=1))
+    with pytest.raises(stx.PlanningError, match="stored_entries"):
+        stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_stored_entries=1))
 
 
 @pytest.mark.parametrize("scale", [1e200, 1e-200])
@@ -261,6 +274,7 @@ def test_affine_range_failure_uses_sequential(scale, monkeypatch):
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_dense_boundary_scan_accepts_safe_noncommuting_transfers(dtype, monkeypatch):
+    tolerance = 64 * np.finfo(dtype).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     sequential = by_name("jax").kernels["_semiseparable_scan"]
     calls = []
@@ -282,53 +296,60 @@ def test_dense_boundary_scan_accepts_safe_noncommuting_transfers(dtype, monkeypa
     assert not calls
     expected = sequential(step, state, source, transfers)
     for actual, expected in zip(result[:2], expected[:2], strict=True):
-        close(actual, expected)
+        assert_close(actual, expected, rtol=tolerance, atol=tolerance)
 
 
 def test_local_overflow_falls_back_to_row_substitution(monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 7
     d = jnp.full(n, 1e-200)
     u = jnp.full((n, 1), 1e200)
     v = jnp.zeros((n, 1))
-    op = stx.semiseparable_triangular(d, u, v, chunk_size=3)
+    op = stx.state_space.semiseparable_triangular(d, u, v, chunk_size=3)
     _, valid = ss._chunked((u, v, None), d[:, None], 3, d)
     assert not valid
-    result = jax.jit(lambda b: stx.compute(stx.solve(op, b)))(d)
+    result = jax.jit(lambda b: stx.results(stx.solve(op, b)))(d)
     assert result.ok
-    close(result.value, np.ones(n))
+    assert_close(result.value, np.ones(n), rtol=tolerance, atol=tolerance)
 
 
 def test_chunk_product_underflow_preserves_the_original_equation(monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 7
     d = jnp.ones(n)
     u = jnp.zeros((n, 1)).at[4, 0].set(1e200)
     v = jnp.zeros((n, 1)).at[2, 0].set(1e200)
     a = jnp.ones((n - 1, 1)).at[2:4, 0].set(1e-200)
-    op = stx.semiseparable_triangular(d, u, v, a, chunk_size=3)
+    op = stx.state_space.semiseparable_triangular(d, u, v, a, chunk_size=3)
     expected = np.ones(n)
     expected[4] = 0
     for checked in (True, False):
-        result = jax.jit(lambda b: stx.compute(stx.solve(op, b), check=checked))(jnp.ones(n))
+        result = jax.jit(lambda b: stx.results(stx.solve(op, b), verify_residuals=checked))(
+            jnp.ones(n)
+        )
         assert result.ok
-        close(result.value, expected)
+        assert_close(result.value, expected, rtol=tolerance, atol=tolerance)
     # The independent backward-error action must also use the original recurrence.
-    close(op.matvec(jnp.asarray(expected)), np.ones(n))
+    assert_close(op.matvec(jnp.asarray(expected)), np.ones(n), rtol=tolerance, atol=tolerance)
 
 
 def test_cancellation_in_boundary_states(monkeypatch):
+    tolerance = 64 * np.finfo(np.float64).eps
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: True)
     n = 19
     # A rank-one representation of the lower triangular matrix of ones.
-    op = stx.semiseparable_triangular(jnp.ones(n), jnp.ones((n, 1)), jnp.ones((n, 1)), chunk_size=3)
+    op = stx.state_space.semiseparable_triangular(
+        jnp.ones(n), jnp.ones((n, 1)), jnp.ones((n, 1)), chunk_size=3
+    )
     rhs = jnp.full(n, 1e12).at[::2].add(0.125)
-    result = jax.jit(lambda b: stx.compute(stx.solve(op, b)))(rhs)
-    sequential = stx.compute(stx.solve(replace(op, chunk_size=None), rhs))
+    result = jax.jit(lambda b: stx.results(stx.solve(op, b)))(rhs)
+    sequential = stx.results(stx.solve(replace(op, chunk_size=None), rhs))
     expected = np.concatenate((np.asarray(rhs[:1]), np.diff(np.asarray(rhs))))
     assert result.ok and sequential.ok
-    close(result.value, expected)
-    close(result.value, sequential.value)
+    assert_close(result.value, expected, rtol=tolerance, atol=tolerance)
+    assert_close(result.value, sequential.value, rtol=tolerance, atol=tolerance)
 
 
 def test_rejected_nonfinite_trial_does_not_corrupt_equation_derivatives():
@@ -337,8 +358,8 @@ def test_rejected_nonfinite_trial_does_not_corrupt_equation_derivatives():
     a = jnp.full((6, 1), 1e200)
 
     def value(u, v):
-        op = stx.semiseparable_triangular(d, u, v, a, chunk_size=3)
-        return stx.compute(stx.solve(op, d)).value
+        op = stx.state_space.semiseparable_triangular(d, u, v, a, chunk_size=3)
+        return stx.compute(stx.solve(op, d))
 
     gradients = jax.jit(jax.grad(lambda u, v: value(u, v).sum(), argnums=(0, 1)))(u, v)
     for gradient in gradients:

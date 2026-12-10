@@ -22,7 +22,7 @@ def _columns(x):
 
 
 def _on_basis(basis, x):
-    return ask(apply(basis, x), columns=True)
+    return ask(apply(basis, x), per_column=True)
 
 
 def _square(a: Operator) -> None:

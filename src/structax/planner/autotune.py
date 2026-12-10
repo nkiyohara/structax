@@ -82,7 +82,7 @@ class CandidateTiming:
 class TuningResult:
     """Immutable measurement metadata; no arrays, callbacks or global tuning cache."""
 
-    target: CostModel
+    cost_model: CostModel
     candidates: tuple[CandidateTiming, ...]
     selected: int
     repeats: int
@@ -102,12 +102,12 @@ def tune_plan(
     arrays,
     rules,
     limits,
-    check,
+    verify_residuals,
     *,
     tune_candidates,
     tune_repeats,
-    compile_plan,
-    calibrate_target,
+    make_runner,
+    calibrate_hardware,
 ):
     """Measure feasible plans, using API-supplied compilation and calibration."""
     tune_candidates = validate_count("tune_candidates", tune_candidates)
@@ -115,44 +115,46 @@ def tune_plan(
     require_concrete(arrays)
     start = perf_counter()
     # Prove there is a feasible static plan before doing any calibration work.
-    base = compile_plan(structure, rules, limits, check, by_name(structure.backend).default_dtype)
+    base = make_runner(
+        structure, rules, limits, verify_residuals, by_name(structure.backend).default_dtype
+    )
     numeric = next(
         (a for a in arrays if canonical_dtype(a) != "key" and canonical_dtype(a).kind in "fc"),
         None,
     )
     device = array_device(numeric) if numeric is not None else None
     dtype = canonical_dtype(numeric) if numeric is not None else base.backend.default_dtype
-    target = (
-        limits.target
-        if limits.target is not None
-        else calibrate_target(
+    cost_model = (
+        limits.cost_model
+        if limits.cost_model is not None
+        else calibrate_hardware(
             backend=structure.backend, device=device, dtype=dtype, size=64, repeats=tune_repeats
         )
     )
-    if limits.target is None:
-        limits = replace(limits, target=target)
-        base = compile_plan(structure, rules, limits, check, base.backend.default_dtype)
+    if limits.cost_model is None:
+        limits = replace(limits, cost_model=cost_model)
+        base = make_runner(structure, rules, limits, verify_residuals, base.backend.default_dtype)
     inputs = strong_arrays(arrays, base.backend, structure)
     timings, best, best_time = [], None, float("inf")
-    policies = feasible_candidates(base.assembled.graph)
+    policies = feasible_candidates(base._assembled.graph)
     for index in range(tune_candidates):
         assembled = next(policies, None)
         if assembled is None:
             break
-        candidate = replace(base, assembled=assembled)
+        candidate = replace(base, _assembled=assembled)
         # Reject numerical failures on the supplied values before ranking time.
-        records, _ = candidate.call(*inputs)
+        records, _ = candidate._call(*inputs)
         valid = all(bool((status == 0).all()) for _, status, _ in records)
         if not valid:
             continue
-        seconds = measure(lambda: candidate.call(*inputs), repeats=tune_repeats)
-        work = candidate.program.work
+        seconds = measure(lambda: candidate._call(*inputs), repeats=tune_repeats)
+        work = candidate._program.work
         timings.append(
             CandidateTiming(
                 index,
                 tuple(r.name for r in candidate.rules_used),
                 seconds,
-                float(target_time(target, candidate.program.body, work)),
+                float(target_time(cost_model, candidate._program.body, work)),
                 work,
             )
         )
@@ -162,12 +164,12 @@ def tune_plan(
         raise ValueError("No tuned candidate returned OK on the supplied values")
     selected = min(timings, key=lambda entry: entry.seconds).index
     tuning = TuningResult(
-        target,
+        cost_model,
         tuple(timings),
         selected,
         tune_repeats,
         perf_counter() - start,
-        str(device) if device is not None else getattr(target, "device", None) or "default",
+        str(device) if device is not None else getattr(cost_model, "device", None) or "default",
         str(dtype),
     )
     return replace(best, tuning=tuning)

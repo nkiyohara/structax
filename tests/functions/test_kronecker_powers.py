@@ -7,15 +7,15 @@ import pytest
 
 import structax as stx
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _power(a, function):
-    return stx.power(a, -0.25) if function == "power" else getattr(stx, function)(a)
+    return (
+        stx.fractional_matrix_power(a, -0.25) if function == "power" else getattr(stx, function)(a)
+    )
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
-@pytest.mark.parametrize("function", ["power", "sqrt", "inv_sqrt"])
+@pytest.mark.parametrize("function", ["power", "sqrtm", "inv_sqrtm"])
 def test_positive_tensor_power(backend, function):
     convert = np.asarray if backend == "numpy" else jnp.asarray
     if backend == "torch":
@@ -34,13 +34,13 @@ def test_positive_tensor_power(backend, function):
                 if distributed
                 else _power(stx.kron(a, b), function)
             )
-            return stx.compute(operator @ rhs, limits=stx.Limits(form=4)).value.sum()
+            return stx.compute(operator @ rhs, limits=stx.Limits(max_dense_entries=4)).sum()
 
         def reference(t):
             a = np.array([[2.0, 0.2], [0.2, 3.0]]) + t * np.eye(2)
             b = np.array([[4.0, 0.1], [0.1, 2.0]]) + 0.3 * t * np.eye(2)
             values, basis = np.linalg.eigh(np.kron(a, b))
-            exponent = {"power": -0.25, "sqrt": 0.5, "inv_sqrt": -0.5}[function]
+            exponent = {"power": -0.25, "sqrtm": 0.5, "inv_sqrtm": -0.5}[function]
             return np.sum((basis * values**exponent) @ basis.T @ np.linspace(0.2, 1.0, 4))
 
         t = convert(np.array(0.17))
@@ -72,7 +72,7 @@ def test_tensor_power_derivative_cost_scales_with_factor_cubes():
         for n in (8, 16):
             a = stx.dense(np.diag(np.arange(n) + 1.0) + 0.01, stx.positive_definite)
             b = stx.dense(np.diag(np.arange(n) + 2.0) + 0.02, stx.positive_definite)
-            q = stx.power(stx.kron(a, b), -0.25) @ np.ones(n * n)
+            q = stx.fractional_matrix_power(stx.kron(a, b), -0.25) @ np.ones(n * n)
             cost = stx.cost(q, derivative="forward")
             costs.append(sum(float(work.flops) for work in cost.queries.values()))
         assert costs[1] / costs[0] < 9

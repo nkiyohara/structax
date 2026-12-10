@@ -42,18 +42,14 @@ from .array import (
     arange,
     argsort,
     astype,
-    broadcast_to,
     component_abs,
-    concatenate,
     conj,
     constant,
     cos,
-    diagonal,
     div,
     eq,
     exp,
     eye,
-    flip,
     frexp,
     gather,
     ge,
@@ -62,44 +58,56 @@ from .array import (
     imag,
     inverse_permutation,
     isfinite,
-    kron,
     ldexp,
     le,
     log,
     logical_and,
+    logical_not,
+    logical_or,
     lt,
     max,
     maximum,
-    moveaxis,
     mul,
     ne,
     neg,
-    normal,
     one_hot,
-    ones,
-    outer,
-    pad,
     permutation_sign,
+    pow,
     power,
     prod,
     rademacher,
+    random_key,
     real,
-    reshape,
     scatter_add,
     sort,
     split,
     split_key,
     sqrt,
     sub,
-    sum,
     sum_squares,
     transpose,
     tril,
     triu,
     where,
-    zeros,
 )
-from .cost import Cost, Poly, Work
+from .array import broadcast_to as broadcast_to
+from .array import concatenate as concatenate
+from .array import diag as diag
+from .array import diagonal as diagonal
+from .array import expand_dims as expand_dims
+from .array import flip as flip
+from .array import kron as kron
+from .array import moveaxis as moveaxis
+from .array import normal as normal
+from .array import ones as ones
+from .array import outer as outer
+from .array import pad as pad
+from .array import reshape as reshape
+from .array import stack as stack
+from .array import sum as sum
+from .array import zeros as zeros
+from .cost import Cost as Cost
+from .cost import Poly, Work
 from .declare import RegionArgument, declaration, describe, kernel, kernel_kind, resolve_dtype
 from .linalg import (
     cholesky,
@@ -109,6 +117,7 @@ from .linalg import (
     leave_one_out,
     lu,
     matmul,
+    matrix_power,
     pivots_to_permutation,
     qr,
     schur,
@@ -116,6 +125,8 @@ from .linalg import (
     svd,
     sylvester_triangular,
 )
+from .linalg import einsum as einsum
+from .linalg import slogdet as slogdet
 from .loops import (
     BatchedCG,
     CGLanczos,
@@ -142,14 +153,13 @@ from .structured import (
     banded_lu,
     banded_lu_solve,
     banded_substitution,
-    dst,
     fft,
     levinson,
 )
+from .structured import dst as dst
 
 __all__ = [
     "BatchedCG",
-    "Cost",
     "call",
     "call_adjoint",
     "call_if",
@@ -166,15 +176,8 @@ __all__ = [
     "banded_lu",
     "banded_lu_solve",
     "banded_substitution",
-    "broadcast_to",
-    "concatenate",
     "component_abs",
-    "kron",
-    "moveaxis",
     "one_hot",
-    "outer",
-    "pad",
-    "reshape",
     "split",
     "split_key",
     "add",
@@ -182,13 +185,10 @@ __all__ = [
     "conj",
     "constant",
     "cos",
-    "diagonal",
     "div",
-    "dst",
     "eq",
     "eye",
     "fft",
-    "flip",
     "gather",
     "frexp",
     "scatter_add",
@@ -213,6 +213,10 @@ __all__ = [
     "ldexp",
     "levinson",
     "log",
+    "logical_or",
+    "logical_not",
+    "matrix_power",
+    "pow",
     "logical_and",
     "lt",
     "max",
@@ -220,8 +224,6 @@ __all__ = [
     "mul",
     "ne",
     "neg",
-    "normal",
-    "ones",
     "permutation_sign",
     "prod",
     "real",
@@ -231,16 +233,15 @@ __all__ = [
     "qr",
     "leave_one_out",
     "rademacher",
+    "random_key",
     "svd",
     "sqrt",
     "sub",
-    "sum",
     "sum_squares",
     "transpose",
     "tril",
     "triu",
     "where",
-    "zeros",
     "declaration",
     "describe",
     "directional",

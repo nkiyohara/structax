@@ -3,7 +3,7 @@
 from typing import Any
 
 from .. import kernels
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..operators import (
     Dense,
     Selection,
@@ -21,19 +21,19 @@ Array = Any
 def determinant_of_part(part, operator):
     """Read a part determinant in the enclosing operator's result dtypes."""
     phase, magnitude = ask(slogdet(part))
-    (_, phase_type), (_, real_type) = slogdet(operator).result(frozenset())
+    (_, phase_type), (_, real_type) = slogdet(operator).output_spec(frozenset())
     return kernels.astype(phase, dtype=phase_type), kernels.astype(magnitude, dtype=real_type)
 
 
 def _checked_reciprocal(a, values):
-    valid = check(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     if positive_definite in core.properties_of(a):
         positive = kernels.all(
             kernels.isfinite(values)
             & (kernels.real(values) > 0)
             & kernels.eq(kernels.imag(values), 0)
         )
-        valid = kernels.maximum(valid, verify(positive_definite, a, positive))
+        valid = kernels.maximum(valid, verify_promise(positive_definite, a, positive))
     return guard(1 / values, valid)
 
 

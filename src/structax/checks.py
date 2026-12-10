@@ -27,6 +27,18 @@ def tolerance(n: int, dtype: Any, c: float = 8.0) -> float:
     return c * int(n) * np.finfo(dtype).eps
 
 
+def hermitian(a: Array) -> Array:
+    """Check both triangles on a common binary scale before taking their difference."""
+    if not int(a.shape[0]):
+        return k.all(k.isfinite(a))
+    magnitude = k.component_abs(a)
+    largest = k.max(magnitude)
+    _, exponent = k.frexp(largest)
+    scaled = k.ldexp(a, -exponent)
+    error = k.component_abs(scaled - k.conj(scaled).T)
+    return k.all(error <= tolerance(a.shape[0], a.dtype) * k.max(k.component_abs(scaled)))
+
+
 def backward_error(a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
     """‖b − A x‖ / (norm ‖x‖ + ‖b‖) per column, in the 2-norm, with 0/0 = 0,
     where `norm` is an upper bound on ‖A‖ (Rigal and Gaches, Journal of the ACM 14,

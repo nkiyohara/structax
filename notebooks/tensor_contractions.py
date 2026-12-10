@@ -1,10 +1,11 @@
 # ---
-# title: Partial traces and tensor unfoldings
+# title: Einsum, partial traces and tensor unfoldings
 # description: >-
-#   Reduce the density operator of a 40-site spin chain, an operator of order 3⁴⁰, to
-#   the state of a few sites and read off its spectrum and entropy; then fit, solve and
-#   differentiate with matricized CP and Tucker tensors, all without forming the large
-#   operators.
+#   Write structured matrices as einsum contractions with a matrix cut and get the
+#   same plans as Kronecker products and low-rank updates; differentiate contractions
+#   analytically; reduce the density operator of a 40-site spin chain, an operator of
+#   order 3⁴⁰, to the state of a few sites; then fit, solve and differentiate with
+#   matricized CP and Tucker tensors, all without forming the large operators.
 # category: Science and engineering
 # jupyter:
 #   kernelspec:
@@ -16,20 +17,28 @@
 # %% [markdown]
 # Operators on a tensor product space $\mathbb{C}^{n_1} \otimes \cdots \otimes
 # \mathbb{C}^{n_d}$ have order $n_1 \cdots n_d$, and matrices built by flattening a
-# $d$-way tensor have as many entries as the tensor itself. Two operations recur on
-# such objects. A *partial trace* sums out some of the factors, leaving an operator on
-# the rest: in quantum mechanics it turns the state of a whole system into the state of
-# a subsystem. An *unfolding* (matricization) groups the modes of a tensor into rows
-# and columns, the matrix through which tensor decompositions are fitted and analysed.
-# When the operator or the tensor is stored in factored form, both can be carried out
-# on the factors. This notebook does so, checks each result against a dense `einsum`
-# on a small instance, and then repeats it at sizes where the dense object could not
-# be stored.
+# $d$-way tensor have as many entries as the tensor itself. Index notation describes
+# both without forming either: a contraction names the factors, the indices they share
+# and the indices left open. `stx.einsum` takes that notation and returns an operator,
+# and a `|` in the output splits the open indices into rows and columns. The planner
+# then reads the structure off the contraction: a Kronecker product written as an
+# `einsum` is solved as a Kronecker product, and a sum of outer products as a
+# low-rank update.
 #
-# **You will use:** `stx.partial_trace`, `stx.tensor_train`, `stx.kron`,
-# `stx.cp_unfold`, `stx.tucker_unfold`, `stx.axis_permutation`, `stx.batch` and
-# `stx.Limits` (see the [operator](../reference/operators.md),
-# [structure](../reference/structures.md) and [query](../reference/queries.md)
+# Two further operations recur on tensor objects. A *partial trace* sums out some
+# of the factors, leaving an operator on the rest: in quantum mechanics it turns the
+# state of a whole system into the state of a subsystem. An *unfolding*
+# (matricization) groups the modes of a tensor into rows and columns, the matrix
+# through which tensor decompositions are fitted and analysed. When the operator or
+# the tensor is stored in factored form, both can be carried out on the factors. This
+# notebook checks each result against a dense `einsum` on a small instance, and then
+# repeats it at sizes where the dense object could not be stored.
+#
+# **You will use:** `stx.einsum`, `stx.partial_trace`, `stx.kron`, `stx.cp_unfold`,
+# `stx.tucker_unfold`, `stx.axis_permutation`, `stx.batch`, `stx.Limits` and the
+# `@stx.compute` decorator with its `plan`, `cost` and `diagram` (see the
+# [operator](../reference/operators.md), [structure](../reference/structures.md),
+# [query](../reference/queries.md) and [planning](../reference/planning.md)
 # references).
 #
 # **Hardware: GPU optional.** Every cell runs on a CPU in well under a minute. A GPU
@@ -44,15 +53,131 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
+from structax.structures import tensor_train
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
-MATRIX_FREE = stx.Limits(form=0)
+MATRIX_FREE = stx.Limits(max_dense_entries=0)
 
 # %% [markdown]
-# Each computation below is wrapped in `jax.jit`. Structax plans when the function is
-# traced, and JAX then compiles the planned program as one unit.
+# ## Matrices written as contractions
 #
+# The Kronecker product $K = A \otimes B$ has entries
+# $K_{(i,k),(j,l)} = A_{ij} B_{kl}$. In `einsum` notation that is `"ij,kl->ik|jl"`:
+# the output indices $i, k$ index the rows, $j, l$ the columns. Below, the same
+# solve and log determinant are asked of `stx.kron(A, B)` and of that contraction.
+# A function decorated with `@stx.compute` builds the queries and returns their
+# values; it also exposes the plan, its cost and its diagram for the same arguments.
+
+
+# %%
+def spd(n):
+    g = rng.standard_normal((n, n))
+    return g @ g.T / n + np.eye(n)
+
+
+a, b = spd(30), spd(40)
+y = jnp.asarray(rng.standard_normal(30 * 40))
+
+
+@stx.compute
+def kronecker(a, b, y):
+    K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
+    return stx.inv(K) @ y, stx.logdet(K)
+
+
+@stx.compute
+def contraction(a, b, y):
+    A, B = stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite)
+    K = stx.einsum("ij,kl->ik|jl", A, B)
+    return stx.inv(K) @ y, stx.logdet(K)
+
+
+(x_kron, logdet_kron), (x_einsum, logdet_einsum) = kronecker(a, b, y), contraction(a, b, y)
+print("same solve:", bool(np.allclose(x_kron, x_einsum, rtol=1e-12)))
+print("same log determinant:", bool(np.isclose(logdet_kron, logdet_einsum, rtol=1e-12)))
+print(kronecker.cost(a, b, y))
+print(contraction.cost(a, b, y))
+
+# %% [markdown]
+# The two plans do the same work: two Cholesky factorizations, of $30 \times 30$ and
+# $40 \times 40$, shared by the solve and the log determinant, and never the
+# $1200 \times 1200$ matrix. Only the checks differ slightly, because the residual
+# check applies $K$ as written, once through the Kronecker factors and once through
+# the contraction. The plan of the `einsum` shows how it got there:
+# `disconnected_kronecker` recognises that the network falls apart into two
+# components, one per factor, and hands the planner the Kronecker product.
+
+# %%
+print(contraction.plan(a, b, y).explain(brief=True))
+
+# %% [markdown]
+# The same holds for other shapes of network. A sum of outer products
+# $\sum_r u_{ir} u_{jr}$ is `"ir,jr->i|j"`, a low-rank matrix, and added to a
+# diagonal it is solved by the Woodbury identity on an $r \times r$ core.
+
+# %%
+n, r = 2000, 4
+d, u = rng.uniform(1.0, 2.0, n), rng.standard_normal((n, r))
+y = jnp.asarray(rng.standard_normal(n))
+
+
+@stx.compute
+def diagonal_plus_contraction(d, u, y):
+    K = stx.diag(d, stx.positive_definite) + stx.einsum("ir,jr->i|j", u, u)
+    K_inv = stx.inv(K)
+    return K_inv @ y, stx.logdet(K)
+
+
+x, logdet = diagonal_plus_contraction(d, u, y)
+used = {rule.name for rule in diagonal_plus_contraction.plan(d, u, y).rules_used}
+print("Woodbury and the determinant lemma:", {"woodbury", "logdet_lowrank_update"} <= used)
+
+# %% check="Checked against a dense solve"
+dense = np.diag(d) + u @ u.T
+print("solve matches:", bool(np.allclose(x, np.linalg.solve(dense, y), rtol=1e-10)))
+print("log determinant matches:", bool(np.isclose(logdet, np.linalg.slogdet(dense)[1])))
+
+# %% [markdown]
+# ## Contractions and their derivatives
+#
+# A contraction with no open index is a number. The trace of a product of three
+# matrices is `"ij,jk,ki->"`, and `stx.compute` evaluates it along a contraction
+# path chosen by the planner. Its derivative with respect to one factor is the
+# network with that factor cut out, the *environment* of the hole it leaves:
+#
+# $$
+# \frac{\partial}{\partial D_{jk}} \sum_{ijk} C_{ij} D_{jk} E_{ki} = (E C)_{kj}.
+# $$
+#
+# Structax derives the reverse pass this way, as contractions of the remaining
+# factors, rather than by differentiating the contraction path step by step.
+
+# %%
+c, dd, e = (jnp.asarray(rng.standard_normal(shape)) for shape in ((5, 6), (6, 7), (7, 5)))
+
+
+@stx.compute
+def trace_of_product(c, d, e):
+    return stx.einsum("ij,jk,ki->", c, d, e)
+
+
+gradient = jax.grad(trace_of_product, argnums=1)(c, dd, e)
+print("value matches tr(CDE):", bool(np.isclose(trace_of_product(c, dd, e), jnp.trace(c @ dd @ e))))
+print("∂/∂D matches (EC)ᵀ:", bool(np.allclose(gradient, (e @ c).T)))
+print(trace_of_product.plan(c, dd, e).explain(brief=True, derivative="reverse"))
+
+# %% [markdown]
+# `contract_pullback` is the analytical rule: for each factor it contracts the
+# cotangent with the rest of the network. The diagram of the primal plan shows the
+# contraction path, the cost of each step and the checks that guard the result
+# (`! finite`). It is Mermaid source, which renders in GitHub, Jupyter and most
+# documentation sites.
+
+# %%
+print(trace_of_product.diagram(c, dd, e))
+
+# %% [markdown]
 # ## The density operator of a spin chain
 #
 # The AKLT state is a ground state of the spin-1 chain with Hamiltonian
@@ -105,7 +230,7 @@ def density_cores(cores):
 
 def density_operator(length):
     cores = density_cores(mps_cores(length))
-    return stx.tensor_train(cores, stx.hermitian, stx.positive_semidefinite)
+    return tensor_train(cores, stx.hermitian, stx.positive_semidefinite)
 
 
 # %% [markdown]
@@ -138,10 +263,10 @@ reference = moved @ moved.conj().T
 
 
 @jax.jit
+@stx.compute(limits=stx.Limits(max_dense_entries=27**2))
 def reduced_small():
     rho = density_operator(small)
-    reduced = stx.partial_trace(rho, shape=(3,) * small, axes=traced)
-    return stx.compute(stx.matrix(reduced), limits=stx.Limits(form=reduced.shape[0] ** 2)).value
+    return stx.dense_entries(stx.partial_trace(rho, shape=(3,) * small, axes=traced))
 
 
 print("ambient order:", density_operator(small).shape[0])
@@ -150,7 +275,7 @@ error = np.abs(reduced_small() - reference).max() / np.abs(reference).max()
 print("partial trace matches einsum to 1e-13:", bool(error < 1e-13))
 
 # %% [markdown]
-# `Limits(form=27**2)` let the plan form the $27 \times 27$ result and nothing
+# `Limits(max_dense_entries=27**2)` let the plan form the $27 \times 27$ result and nothing
 # larger: no matrix of order $3^8$ was built.
 #
 # ## Forty sites
@@ -171,18 +296,22 @@ def middle(block):
     return tuple(range(start)) + tuple(range(start + block, length))
 
 
+SPECTRA = stx.Limits(max_dense_entries=3 ** (2 * 5))
+
+
 @jax.jit
+@stx.compute(limits=MATRIX_FREE)
 def chain_norm():
-    return stx.compute(stx.trace(density_operator(length)), limits=MATRIX_FREE).value
+    return stx.trace(density_operator(length))
 
 
 @jax.jit
+@stx.compute(limits=SPECTRA)
 def block_spectra(scale):
     rho = scale * density_operator(length)
-    queries = tuple(
+    return [
         stx.eigvals(stx.partial_trace(rho, shape=(3,) * length, axes=middle(ell))) for ell in blocks
-    )
-    return [r.value for r in stx.compute(queries, limits=stx.Limits(form=3 ** (2 * 5)))]
+    ]
 
 
 norm = chain_norm()
@@ -244,12 +373,12 @@ def mixed_state(scale, p):
 
 
 @jax.jit
+@stx.compute(limits=SPECTRA)
 def mixed_spectra(scale):
     rho = mixed_state(scale, noise)
-    queries = tuple(
+    return [
         stx.eigvals(stx.partial_trace(rho, shape=(3,) * length, axes=middle(ell))) for ell in blocks
-    )
-    return [r.value for r in stx.compute(queries, limits=stx.Limits(form=3 ** (2 * 5)))]
+    ]
 
 
 mixed_entropy, errors = [], []
@@ -266,9 +395,11 @@ print("entropies:", " ".join(f"{s:.4f}" for s in mixed_entropy))
 # For $p > 0$ the reduced state is positive definite, and linear systems with it need
 # only its action. For a block of $\ell = 8$ sites, of order $3^8 = 6561$, the plan
 # applies $\rho_8$ through the contracted train and the traced Kronecker term, and
-# conjugate gradients runs under `Limits(form=0)`. The state is a multiple of the
-# identity plus a term of rank at most four, so in exact arithmetic CG terminates within
-# five steps.
+# conjugate gradients runs under `Limits(max_dense_entries=0)`. The state is a multiple
+# of the identity plus a term of rank at most four, so in exact arithmetic CG terminates
+# within five steps. The cell measures the relative residual $\lVert \rho_8 x - b
+# \rVert / \lVert b \rVert$ itself, and `stx.results` returns the solve with its
+# status and iteration count.
 
 # %%
 ell = 8
@@ -281,8 +412,11 @@ def mixed_solve(scale, b):
     reduced = stx.partial_trace(rho, shape=(3,) * length, axes=middle(ell))
     reduced = stx.assume(reduced, stx.positive_definite)
     method = stx.CG(rtol=1e-10, preconditioner=None)
-    x = stx.compute(stx.solve(reduced, b, method=method), limits=MATRIX_FREE)
-    residual = stx.compute(stx.apply(reduced, x.value), limits=MATRIX_FREE).value - b
+    # The plan cannot yet re-apply ρ₈ independently for its own backward-error check,
+    # so the residual is measured here instead.
+    solve = stx.solve(reduced, b, method=method)
+    x = stx.results(solve, limits=MATRIX_FREE, verify_residuals=False)
+    residual = stx.compute(reduced @ x.value, limits=MATRIX_FREE) - b
     return x.ok, x.diagnostics.iterations, jnp.linalg.norm(residual) / jnp.linalg.norm(b)
 
 
@@ -351,16 +485,16 @@ y = jnp.asarray(rng.standard_normal(120))
 def cp_queries(factors, weights, x, y):
     m = stx.cp_unfold(factors, weights, row_modes=(0, 1))
     gram = m.H @ m
-    rhs = stx.compute(stx.apply(m.H, y), limits=MATRIX_FREE).value
+    rhs = stx.compute(m.H @ y, limits=MATRIX_FREE)
     cg = stx.CG(rtol=1e-12, preconditioner=None)
     queries = (
-        stx.apply(m, x),
+        m @ x,
         stx.norm(m),
         stx.diagonal(gram),
         stx.solve(gram + ridge * stx.identity(300), rhs, method=cg),
         stx.lstsq(m, y, method=stx.LSMR(rtol=1e-12)),
     )
-    return [r.value for r in stx.compute(queries, limits=MATRIX_FREE)]
+    return stx.compute(queries, limits=MATRIX_FREE)
 
 
 applied, frobenius, diagonal, ridge_fit, least_squares = cp_queries(factors, weights, x, y)
@@ -390,7 +524,7 @@ for name, error in checks.items():
 # %%
 def loss(factors):
     m = stx.cp_unfold(factors, weights, row_modes=(0, 1))
-    residual = stx.compute(stx.apply(m, x), limits=MATRIX_FREE).value - y
+    residual = stx.compute(m @ x, limits=MATRIX_FREE) - y
     return 0.5 * jnp.sum(residual**2)
 
 
@@ -418,8 +552,9 @@ def unfolded_norm(a, b, c):
 
 
 @jax.jit
+@stx.compute(limits=MATRIX_FREE)
 def batched_norms(a, b, c):
-    return stx.compute(stx.batch(unfolded_norm, a, b, c), limits=MATRIX_FREE).value
+    return stx.batch(unfolded_norm, a, b, c)
 
 
 norms = batched_norms(*stacked)
@@ -431,7 +566,7 @@ print("batched norms:", norms.shape, "| match einsum:", bool(np.allclose(norms, 
 #
 # With modes of sizes $(300, 400, 500, 600)$ and rank 8, $M$ is $120{,}000 \times
 # 300{,}000$, about 290 GB in double precision, while its factors and weights hold 14,408 numbers.
-# The action, norm, ridge fit and least-squares fit run with `Limits(form=0)`; the only
+# The action, norm, ridge fit and least-squares fit run with `MATRIX_FREE`; the only
 # long arrays are the vectors themselves. Raising each mode size tenfold makes them
 # $3 \times 10^7$ entries long, 240 MB each, the scale at which a GPU runtime pays off;
 # the defaults keep the CPU run short.
@@ -447,15 +582,15 @@ y = jnp.asarray(rng.standard_normal(300 * 400))
 @jax.jit
 def large_cp(factors, weights, x, y):
     m = stx.cp_unfold(factors, weights, row_modes=(0, 1))
-    rhs = stx.compute(stx.apply(m.H, y), limits=MATRIX_FREE).value
+    rhs = stx.compute(m.H @ y, limits=MATRIX_FREE)
     cg = stx.CG(rtol=1e-10, preconditioner=None)
     queries = (
-        stx.apply(m, x),
+        m @ x,
         stx.norm(m),
         stx.solve(m.H @ m + ridge * stx.identity(m.shape[1]), rhs, method=cg),
         stx.lstsq(m, y, method=stx.LSMR(rtol=1e-10)),
     )
-    results = stx.compute(queries, limits=MATRIX_FREE)
+    results = stx.results(queries, limits=MATRIX_FREE)
     return [r.value for r in results], [r.ok for r in results]
 
 
@@ -487,10 +622,10 @@ core = jnp.asarray(rng.standard_normal(core_shape))
 
 
 @jax.jit
+@stx.compute(limits=MATRIX_FREE)
 def tucker_queries(core, bases):
     m = stx.tucker_unfold(core, [stx.orthonormal(u) for u in bases], row_modes=1)
-    singular, frobenius = stx.compute((stx.svdvals(m), stx.norm(m)), limits=MATRIX_FREE)
-    return singular.value, frobenius.value
+    return stx.svdvals(m), stx.norm(m)
 
 
 singular, frobenius = tucker_queries(core, bases)
@@ -523,11 +658,9 @@ rows_02 = stx.cp_unfold(f, row_modes=(0, 2))
 rows_20 = stx.cp_unfold(f, row_modes=(2, 0))
 reorder = stx.axis_permutation((6, 8), (1, 0))
 v, w = rng.standard_normal(20), rng.standard_normal(7)
-results = stx.compute(
-    (stx.apply(swapped, v), stx.apply(reorder @ rows_02, w), stx.apply(rows_20, w)),
-    limits=MATRIX_FREE,
+swapped_v, permuted, direct = stx.compute(
+    (swapped @ v, reorder @ rows_02 @ w, rows_20 @ w), limits=MATRIX_FREE
 )
-swapped_v, permuted, direct = (r.value for r in results)
 print("K (A ⊗ B) Kᵀ = B ⊗ A:", bool(np.allclose(swapped_v, np.kron(b_small, a_small) @ v)))
 print("P M_(0,2) = M_(2,0):", bool(np.allclose(permuted, direct)))
 
@@ -544,7 +677,7 @@ modes = np.arange(2, 41, 2)
 ambient_rho, stored_rho, ambient_t, stored_cp, stored_tucker = [], [], [], [], []
 for d in modes:
     cores = density_cores(mps_cores(int(d)))
-    ambient_rho.append(float(stx.tensor_train(cores).shape[0]) ** 2)
+    ambient_rho.append(float(tensor_train(cores).shape[0]) ** 2)
     stored_rho.append(sum(c.size for c in cores))
     cp_f = [np.zeros((50, 8))] * int(d)
     cp = stx.cp_unfold(cp_f, row_modes=tuple(range(int(d) // 2)))

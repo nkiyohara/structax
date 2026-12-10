@@ -1,6 +1,6 @@
 """What a plan may spend."""
 
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, fields, replace
 from fractions import Fraction
 from math import isfinite, prod
 from numbers import Integral, Real
@@ -29,7 +29,7 @@ class CostModel(Protocol):
 
 
 @dataclass(frozen=True)
-class TargetProfile:
+class HardwareProfile:
     """An additive execution-time model at the supplied rates.
 
     Logical bytes count array operands read and written, before fusion or cache reuse.
@@ -48,7 +48,7 @@ class TargetProfile:
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip():
-            raise ValueError("Give the target profile a name")
+            raise ValueError("Give the hardware profile a name")
         for field in (
             "flops_per_second",
             "bytes_per_second",
@@ -118,42 +118,58 @@ class TargetProfile:
 class Limits:
     """The resources a plan may use. A plan that needs more is not a candidate.
 
-    `form` is the largest matrix, in entries, that a plan may form from an operator
-    that does not already store one. `None` allows no more entries than the largest
-    input array or the longest vector dimension of the queried operators. This permits
-    small axis factors without materializing a full structured matrix.
+    The default `Limits()` already keeps every plan from forming a matrix larger than
+    its inputs. For `diag(d) + low_rank(U)` of order 10⁶, a query that would need the
+    10¹² dense entries fails to plan with a `PlanningError` that names the limit,
+    instead of running out of memory. Tighten a limit to rule out more plans; loosen
+    one to allow them.
 
-    `memory` and `flops` cap the plan's cost formula evaluated at the input sizes.
-    `column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
+    `max_dense_entries` bounds the number of entries a plan may materialize from an operator
+    that does not already store one. `None` allows no more entries than the largest
+    input array or the longest vector dimension of the queried operators. A requested
+    tensor contraction or dense readout of a tensor expression also allows space for
+    its output. An explicit limit takes precedence.
+
+    `max_stored_entries` and `max_flops` cap the plan's cost formula evaluated at the input sizes.
+    `max_column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
     `working_dtype` elevates intermediate precision without truncating wider inputs.
     Query values and input derivatives retain their original dtypes. Supported targets
     are float16, float32, float64, complex64 and complex128. JAX requires
     `jax_enable_x64` for float64 or complex128 working precision.
-    `target` ranks plans by estimated time for an explicit, immutable cost model.
-    `budget` bounds each planning stage: goals, fusion proposals, extraction assignments
-    and candidate policies tried against work limits. Exhaustion raises `SearchBudgetExceeded`.
+    `cost_model` ranks plans by estimated time for an explicit, immutable cost model.
+    `search_budget` bounds operator saturation, goal expansion, fusion proposals, extraction
+    assignments and candidate policies tried against work limits. Exhaustion raises
+    `SearchBudgetExceeded`.
     """
 
-    form: int | None = None
-    memory: int | None = None
-    flops: int | None = None
-    column_loops: int | None = None
-    budget: int = 10_000
-    target: CostModel | None = None
+    max_dense_entries: int | None = None
+    max_stored_entries: int | None = None
+    max_flops: int | None = None
+    max_column_loops: int | None = None
+    search_budget: int = 10_000
+    cost_model: CostModel | None = None
     working_dtype: str | np.dtype | type | None = None
 
+    def __repr__(self):
+        options = (
+            f"{f.name}={getattr(self, f.name)!r}"
+            for f in fields(self)
+            if getattr(self, f.name) != f.default
+        )
+        return f"Limits({', '.join(options)})"
+
     def __post_init__(self):
-        if self.target is not None:
-            if not isinstance(getattr(self.target, "name", None), str) or not callable(
-                getattr(self.target, "estimate", None)
+        if self.cost_model is not None:
+            if not isinstance(getattr(self.cost_model, "name", None), str) or not callable(
+                getattr(self.cost_model, "estimate", None)
             ):
                 raise TypeError(
-                    "Limits.target must be a hashable CostModel with name and estimate()"
+                    "Limits.cost_model must be a hashable CostModel with name and estimate()"
                 )
             try:
-                hash(self.target)
+                hash(self.cost_model)
             except TypeError:
-                raise TypeError("Limits.target must be hashable") from None
+                raise TypeError("Limits.cost_model must be hashable") from None
         if self.working_dtype is not None:
             try:
                 dtype = np.dtype(self.working_dtype)
@@ -166,19 +182,31 @@ class Limits:
                     "Limits.working_dtype must be a supported floating or complex dtype"
                 )
             object.__setattr__(self, "working_dtype", dtype.name)
-        for name in ("form", "memory", "flops", "column_loops", "budget"):
+        for name in (
+            "max_dense_entries",
+            "max_stored_entries",
+            "max_flops",
+            "max_column_loops",
+            "search_budget",
+        ):
             value = getattr(self, name)
-            if value is None and name != "budget":
+            if value is None and name != "search_budget":
                 continue
             if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
                 raise ValueError(f"Limits.{name} must be a nonnegative integer")
             object.__setattr__(self, name, int(value))
 
-    def form_limit(self, inputs, *, dimension=0) -> int:
-        """The most entries a formed matrix may have: `form` when it is set, otherwise
+    def dense_entry_limit(self, inputs, *, dimension=0) -> int:
+        """The most entries a formed matrix may have: `max_dense_entries` when it is set, otherwise
         the largest input array or queried vector dimension."""
-        if self.form is not None:
-            return self.form
+        if self.max_dense_entries is not None:
+            return self.max_dense_entries
         return max(
             int(dimension), max((prod(map(int, value.shape)) for value in inputs), default=0)
         )
+
+    def _with_formation_budget(self, inputs, *, dimension):
+        """Keep the normal formation budget when a caller requests entries internally."""
+        if self.max_dense_entries is not None:
+            return self
+        return replace(self, max_dense_entries=self.dense_entry_limit(inputs, dimension=dimension))

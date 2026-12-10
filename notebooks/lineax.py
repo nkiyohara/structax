@@ -79,6 +79,7 @@ def covariance(noise):
     return stx.assume(prior + noise * stx.identity(y.size), stx.positive_definite)
 
 
+no_dense = stx.Limits(max_dense_entries=0)  # never form a 2,000 × 2,000 matrix
 print(f"K is {y.size:,} × {y.size:,}; its factors store {Ks.size + Kt.size:,} numbers")
 
 # %% [markdown]
@@ -92,7 +93,7 @@ print(f"K is {y.size:,} × {y.size:,}; its factors store {Ks.size + Kt.size:,} n
 
 # %% tab="JAX"
 def data_fit(noise):
-    alpha = stx.compute(stx.solve(covariance(noise), y), limits=stx.Limits(form=0)).value
+    alpha = stx.compute(stx.inv(covariance(noise)) @ y, limits=no_dense)
     return y @ alpha / 2, y - noise * alpha  # the data fit, and the posterior mean
 
 
@@ -115,7 +116,7 @@ from structax.interop.lineax import to_lineax
 
 
 def data_fit(noise):
-    operator = to_lineax(covariance(noise), limits=stx.Limits(form=0))
+    operator = to_lineax(covariance(noise), limits=no_dense)
     solution = lx.linear_solve(operator, y, lx.CG(rtol=1e-10, atol=1e-10, max_steps=1000))
     alpha = solution.value
     return y @ alpha / 2, y - noise * alpha  # the data fit, and the posterior mean
@@ -136,9 +137,10 @@ np.testing.assert_allclose(derivative, -alpha @ alpha / 2, rtol=1e-7)
 # `to_lineax` tags the Lineax operator from the promises on $K$, so `lx.CG` accepts it
 # as positive definite. Each multiplication by $K$ inside CG is the Structax plan for
 # `K @ x`, two small matrix products through the Kronecker form, and `jax.grad`
-# differentiates through `lx.linear_solve` as Lineax defines it. The limit `form=0`
-# applies to that plan: if a Lineax solver asks for the matrix, as `lx.Cholesky` does,
-# Structax raises a `PlanningError` instead of forming 2,000 × 2,000 entries.
+# differentiates through `lx.linear_solve` as Lineax defines it. The limit
+# `max_dense_entries=0` applies to that plan: if a Lineax solver asks for the matrix, as
+# `lx.Cholesky` does, Structax raises a `PlanningError` instead of forming 2,000 × 2,000
+# entries.
 #
 # Both tabs print the same numbers. The posterior mean removes most of the noise: along
 # one row of the grid, it follows the true field through the scattered data.
@@ -167,8 +169,8 @@ show(figure)
 
 # %%
 K = covariance(0.1)
-query = stx.solve(K, np.ones(y.size))
-print(stx.explain(query, limits=stx.Limits(form=0), names={K: "K"}, brief=True))
+query = stx.inv(K) @ np.ones(y.size)
+print(stx.explain(query, limits=no_dense, names={K: "K"}, brief=True))
 
 # %% [markdown]
 # The two factors are diagonalized separately, with `eigh` on $40 \times 40$ and on
@@ -191,8 +193,8 @@ import lineax as lx
 from structax.interop.lineax import to_lineax
 
 K = covariance(0.1)
-direct = stx.compute(stx.solve(K, y), limits=stx.Limits(form=0)).unwrap()
-operator = to_lineax(K, limits=stx.Limits(form=0))
+direct = stx.compute(stx.inv(K) @ y, limits=no_dense)
+operator = to_lineax(K, limits=no_dense)
 cg_steps = list(range(10, 201, 10))
 cg_errors = []
 for steps in cg_steps:
@@ -254,9 +256,9 @@ band = lx.TridiagonalLinearOperator(diagonal, off_diagonal, off_diagonal)
 
 Q = stx.assume(from_lineax(band), stx.positive_definite)
 queries = (stx.logdet(Q), stx.diagonal(stx.inv(Q)))
-logdet, variances = stx.unwrap(stx.compute(queries, limits=stx.Limits(form=0)))
+logdet, variances = stx.compute(queries, limits=no_dense)
 print(f"log det {logdet:.4f}, variances from {variances.min():.4f} to {variances.max():.4f}")
-print(stx.explain(queries, limits=stx.Limits(form=0), names={Q: "Q"}, brief=True))
+print(stx.explain(queries, limits=no_dense, names={Q: "Q"}, brief=True))
 
 # %% check="Checked against the closed form"
 np.testing.assert_allclose(logdet, np.log(1 - rho**2), rtol=1e-10)

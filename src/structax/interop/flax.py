@@ -15,7 +15,9 @@ from . import jax as _jax
 def _require_module(model, fallback):
     if not isinstance(model, nnx.Module):
         target = (
-            "plain PyTrees or Linen parameters" if fallback == "space" else "plain PyTree callables"
+            "plain PyTrees or Linen parameters"
+            if fallback == "pytree_coordinates"
+            else "plain PyTree callables"
         )
         raise TypeError(
             f"Expected a Flax NNX Module; use structax.interop.jax.{fallback} for {target}"
@@ -33,7 +35,7 @@ def _differential_action(f, graphdef, unravel, restore):
 
 @jax.tree_util.register_pytree_node_class
 @dataclass(frozen=True)
-class Space:
+class ModuleCoordinates:
     """Selected NNX state in flat coordinates, with the remaining state frozen."""
 
     vector: jax.Array
@@ -114,16 +116,16 @@ class Space:
         return cls._create(vector, graphdef, unravel, restore(arrays), filter_spec)
 
 
-def space(model: nnx.Module, filter_spec: Any = nnx.Param) -> Space:
+def module_coordinates(model: nnx.Module, filter_spec: Any = nnx.Param) -> ModuleCoordinates:
     """Select inexact parameters with an NNX filter; an empty selection is allowed."""
-    _require_module(model, "space")
+    _require_module(model, "pytree_coordinates")
     graphdef, selected, frozen = nnx.split(model, filter_spec, ...)
     if any(not _jax._inexact(value) for value in jax.tree.leaves(selected)):
         raise TypeError("Select only inexact array parameters with filter_spec")
     vector, unravel = ravel_pytree(selected)
     # Copy variable containers so later model updates do not change this space.
     frozen = jax.tree.map(lambda value: value, frozen)
-    return Space._create(vector, graphdef, unravel, frozen, filter_spec)
+    return ModuleCoordinates._create(vector, graphdef, unravel, frozen, filter_spec)
 
 
 @dataclass(frozen=True)
@@ -146,4 +148,4 @@ def linear(module: nnx.Module, in_example: Any, *args: Any) -> Operator:
     return _jax.linear(_LinearAction(graphdef), in_example, state, *args)
 
 
-__all__ = ["Space", "linear", "space"]
+__all__ = ["ModuleCoordinates", "module_coordinates", "linear"]

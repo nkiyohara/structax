@@ -17,7 +17,7 @@ import pytest
 
 import structax as stx
 from structax.backends import by_name
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.queries import logabsdet
 
 torch = pytest.importorskip("torch")
@@ -202,10 +202,10 @@ def test_plan_consumers(dtype, spd, lapack_calls):
 
     def answer(convert):
         request = queries(convert)
-        plan = stx.plan(request, limits=stx.Limits(form=0))
+        plan = stx.plan(request, limits=stx.Limits(max_dense_entries=0))
         if spd:
-            assert any(ins.op == "banded_inverse_diagonal" for ins in plan.program.body)
-        results = plan(request)
+            assert any(ins.op == "banded_inverse_diagonal" for ins in plan._program.body)
+        results = plan.results(request)
         assert all(np.all(np.asarray(r.status) == stx.Status.OK) for r in results)
         return tuple(r.value for r in results)
 
@@ -232,8 +232,8 @@ def test_sample_and_gradient(dtype, inverse, lapack_calls):
 
     def sample(d, off, key):
         a = stx.banded((off, d, off.conj()), (-1, 0, 1), stx.positive_definite)
-        query = stx.sample(stx.inv(a) if inverse else a, key, count=count)
-        return stx.plan(query, limits=stx.Limits(form=0))(query)
+        query = stx.sample(stx.inv(a) if inverse else a, key, num_samples=count)
+        return stx.plan(query, limits=stx.Limits(max_dense_entries=0)).results(query)
 
     d, off = (torch.from_numpy(x).requires_grad_() for x in (diagonal, below))
     noise = torch.randn((n, count), dtype=off.dtype, generator=torch.Generator().manual_seed(seed))
@@ -311,7 +311,7 @@ def test_breakdown_preserves_factors_status_and_nan(problem, status, routine, la
         a = _banded(matrix, convert, 1, 1, *((stx.positive_definite,) if spd else ()))
         determinant = stx.logdet(a) if spd else stx.slogdet(a)
         request = stx.solve(a, convert(_rhs(len(matrix), np.complex128))), determinant
-        return stx.plan(request, limits=stx.Limits(form=0))(request)
+        return stx.plan(request, limits=stx.Limits(max_dense_entries=0)).results(request)
 
     def factor():
         if spd:
@@ -444,7 +444,9 @@ def _benchmark():
         )
         a = stx.banded(bands, tuple(range(-width, width + 1)), stx.positive_definite)
         query = stx.solve(a, convert(np.linspace(-1, 1, n))), stx.logdet(a)
-        return stx.plan(query, limits=stx.Limits(form=0)).call, split(query)[1]
+        return stx.plan(query, limits=stx.Limits(max_dense_entries=0)).call, separate_inputs(query)[
+            1
+        ]
 
     def time(call, args, *, sync=lambda result: result):
         records, _ = sync(call(*args))

@@ -11,39 +11,60 @@ from operator import add
 from typing import Any
 
 from .. import kernels as k
-from ..answers import Status
+from ..algebra import TensorNetwork
 from ..errors import Unsupported
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..operators import (
     Banded,
     BlockDiagonal,
     Circulant,
     Dense,
     Diagonal,
-    Hadamard,
     Identity,
     Kronecker,
+    MappedDirectSum,
     Operator,
     Permutation,
     Product,
     Selection,
-    Stack,
     Sum,
     Toeplitz,
     Triangular,
     Zero,
-    product,
+    multi_dot,
     same,
 )
 from ..operators.helpers import checked_index_data, weight_value
 from ..properties import hermitian, positive_definite, positive_semidefinite
-from ..queries import Entries, Inertia, apply, eigvals, entries, entry_dtype, inertia, logabsdet
+from ..queries import (
+    Entries,
+    Inertia,
+    TensorEntries,
+    apply,
+    dense_entries,
+    eigvals,
+    entries,
+    entry_dtype,
+    inertia,
+    logabsdet,
+)
+from ..result import Status
 from .core import Pullback, derivative, properties_of, reduction, tangent
 from .derivatives import has_nested_action, operator_variation
 from .facts import positive_weights
 
 PROOF = "Structax.Protocols."
 Array = Any
+
+
+@reduction(
+    TensorEntries,
+    where=lambda a: not isinstance(a, TensorNetwork),
+    proof="Structax.Algebra.matrix_cut_invariant",
+)
+def contract_operator(a: Operator) -> Array:
+    """Reshape the matrix entries to the operator's tensor coordinates."""
+    return ask(dense_entries(a)).reshape(a.tensor_shape)
 
 
 def _coordinates(a, rows, cols):
@@ -130,10 +151,12 @@ def entries_sum(a: Sum, rows: Array, cols: Array) -> Array:
     )
 
 
-@reduction(Entries, proof=PROOF + "entries_hadamard")
-def entries_hadamard(a: Hadamard, rows: Array, cols: Array) -> Array:
+@reduction(Entries, where=lambda a: bool(a._entrywise_operands), proof=PROOF + "entries_hadamard")
+def entries_hadamard(a: TensorNetwork, rows: Array, cols: Array) -> Array:
     """Entry extraction commutes with entrywise multiplication."""
-    return ask(entries(a.left, rows, cols)) * ask(entries(a.right, rows, cols))
+    return ask(entries(a._entrywise_operands[0], rows, cols)) * ask(
+        entries(a._entrywise_operands[1], rows, cols)
+    )
 
 
 def _divmod(indices, divisor, bound):
@@ -165,14 +188,14 @@ def entries_kronecker(a: Kronecker, rows: Array, cols: Array) -> Array:
 
 
 @reduction(Entries, proof=PROOF + "entries_blocks")
-def entries_blocks(a: BlockDiagonal | Stack, rows: Array, cols: Array) -> Array:
+def entries_blocks(a: BlockDiagonal | MappedDirectSum, rows: Array, cols: Array) -> Array:
     """Read diagonal blocks, padding off-block entries with zero."""
     rows, cols, statuses = _coordinates(a, rows, cols)
     value = _zeros(a, rows)
     blocks = (
         a.blocks
         if isinstance(a, BlockDiagonal)
-        else (a.block(tuple(x[i] for x in a.arrays())) for i in range(a.count))
+        else (a.bind_block(tuple(x[i] for x in a.arrays())) for i in range(a.num_blocks))
     )
     row_start = col_start = 0
     for part in blocks:
@@ -202,7 +225,7 @@ def entries_product(a: Product, rows: Array, cols: Array) -> Array:
     if not all(map(int, a.shape)):
         return guard(_zeros(a, rows), *statuses)
     cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
-    left, right = product(*a.factors[:cut]), product(*a.factors[cut:])
+    left, right = multi_dot(a.factors[:cut]), multi_dot(a.factors[cut:])
     rank = int(left.shape[1])
     value = _zeros(a, rows)
     # Each summand is a vector of requested entries; no ambient dense matrix.
@@ -262,7 +285,7 @@ def _constant_counts(p, n, z):
 
 def _signs(values, atol):
     real = k.real(values)
-    status = check(
+    status = require(
         k.all(k.isfinite(values) & k.eq(k.imag(values), 0)), otherwise=int(Status.VIOLATED)
     )
     p = k.sum(k.astype(real > atol, dtype="index"))
@@ -288,11 +311,11 @@ def inertia_diagonal(a: Diagonal | Identity | Zero, atol: float) -> Array:
     where=lambda a: (
         all(p.shape[0] == p.shape[1] for p in a.blocks)
         if isinstance(a, BlockDiagonal)
-        else a.block().shape[0] == a.block().shape[1]
+        else a.bind_block().shape[0] == a.bind_block().shape[1]
     ),
     proof=PROOF + "inertia_blocks",
 )
-def inertia_blocks(a: BlockDiagonal | Stack, atol: float) -> Array:
+def inertia_blocks(a: BlockDiagonal | MappedDirectSum, atol: float) -> Array:
     """A direct sum concatenates spectra and adds their sign counts."""
     if isinstance(a, BlockDiagonal):
         return reduce(
@@ -301,9 +324,9 @@ def inertia_blocks(a: BlockDiagonal | Stack, atol: float) -> Array:
     arrays = a.arrays()
 
     def evaluate(*parts):
-        return ask(inertia(a.block(parts if arrays else ()), atol=atol))
+        return ask(inertia(a.bind_block(parts if arrays else ()), atol=atol))
 
-    values = k.map(evaluate, arrays or (k.arange(n=a.count),), count=a.count)
+    values = k.map(evaluate, arrays or (k.arange(n=a.num_blocks),), count=a.num_blocks)
     return k.sum(values, axis=0)
 
 
@@ -314,7 +337,7 @@ def inertia_scale(a: Sum, atol: float) -> Array:
         raise Unsupported("a nonzero eigenvalue cutoff needs the scaled spectrum")
     weight = a.weights[0]
     weight = weight_value(weight, entry_dtype(a))
-    valid = check(k.isfinite(weight) & k.eq(k.imag(weight), 0), otherwise=int(Status.VIOLATED))
+    valid = require(k.isfinite(weight) & k.eq(k.imag(weight), 0), otherwise=int(Status.VIOLATED))
     counts = ask(inertia(a.terms[0]))
     real = k.real(weight)
     return guard(
@@ -353,7 +376,7 @@ def inertia_positive(a: Sum, atol: float) -> Array:
         valid = valid & k.eq(counts[1], 0)
         if positive_definite in properties_of(part):
             valid = valid & k.eq(counts[2], 0)
-        statuses.append(check(valid, otherwise=int(Status.VIOLATED)))
+        statuses.append(require(valid, otherwise=int(Status.VIOLATED)))
     return guard(_constant_counts(a.shape[0], 0, 0), *statuses)
 
 
@@ -372,10 +395,10 @@ def inertia_kronecker(a: Kronecker, atol: float) -> Array:
 
 def _congruence_parts(a):
     for width in range(1, (len(a.factors) + 1) // 2):
-        basis = product(*a.factors[:width])
-        right = product(*a.factors[-width:])
+        basis = multi_dot(a.factors[:width])
+        right = multi_dot(a.factors[-width:])
         if basis.shape[0] == basis.shape[1] and same(basis.H, right):
-            return basis, product(*a.factors[width:-width])
+            return basis, multi_dot(a.factors[width:-width])
     return None
 
 
@@ -389,7 +412,7 @@ def inertia_congruence(a: Product, atol: float) -> Array:
     if atol:
         raise Unsupported("congruence does not preserve an absolute eigenvalue cutoff")
     basis, middle = _congruence_parts(a)
-    valid = check(k.isfinite(ask(logabsdet(basis))), otherwise=int(Status.VIOLATED))
+    valid = require(k.isfinite(ask(logabsdet(basis))), otherwise=int(Status.VIOLATED))
     return guard(ask(inertia(middle)), valid)
 
 
@@ -400,6 +423,7 @@ def inertia_spectral(a: Operator, atol: float) -> Array:
 
 
 rules = (
+    contract_operator,
     entries_stored,
     entries_sum,
     entries_hadamard,

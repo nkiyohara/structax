@@ -1,41 +1,48 @@
 """Properties that follow from structure. A fact never looks at values."""
 
+from ..algebra import TensorNetwork, TensorNode
 from ..backends import canonical_dtype
 from ..operators import (
-    Applied,
+    DFT,
+    DST,
+    AppliedFunction,
     BlockDiagonal,
     Circulant,
     Diagonal,
     Factored,
-    Fourier,
     Identity,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     Operator,
     Orthonormal,
     Permutation,
     PositiveScalar,
     Product,
-    Sine,
-    Stack,
     Sum,
     Toeplitz,
 )
-from ..operators.expressions import ProductExpression
+from ..operators.expressions import is_real
 from ..properties import (
+    diagonally_dominant,
     full_column_rank,
     full_row_rank,
     hermitian,
     invertible,
-    isometry,
+    isometric,
     normal,
     positive_definite,
+    positive_diagonal,
     positive_semidefinite,
+    skew_hermitian,
     symmetric,
+    symplectic,
     unitary,
 )
+from . import _network_facts as net
 from .core import Rule, fact
-from .shapes import congruent_product, gram_factor
+from .core import infer as infer
+from .forms import congruent_product, gram_factor
 
 
 @fact(positive_definite, unitary, proof="Structax.Algebra.identity_properties")
@@ -45,11 +52,11 @@ def identity_is_positive_definite(a: Identity) -> tuple[Operator, ...]:
 
 
 @fact(
-    isometry,
+    isometric,
     where=lambda a: a.orientation in ("plain", "conjugate") or int(a.shape[0]) == int(a.shape[1]),
     proof="Structax.Algebra.orthonormal_isometry",
 )
-def orthonormal_is_isometry(a: Orthonormal) -> tuple[Operator, ...]:
+def orthonormal_is_isometric(a: Orthonormal) -> tuple[Operator, ...]:
     """A matrix with orthonormal columns is an isometry."""
     return ()
 
@@ -97,7 +104,7 @@ def gram_is_positive_semidefinite(a: Product) -> tuple[Operator, ...]:
     where=lambda a: congruent_product(a) is not None,
     proof="Structax.Algebra.hermitian_congruence",
 )
-def hermitian_congruence(a: ProductExpression) -> tuple[Operator, ...]:
+def hermitian_congruence(a: Product) -> tuple[Operator, ...]:
     """X A Xᴴ is Hermitian when A is."""
     _, middle = congruent_product(a)
     return (middle,)
@@ -109,7 +116,7 @@ def hermitian_congruence(a: ProductExpression) -> tuple[Operator, ...]:
     where=lambda a: congruent_product(a) is not None,
     proof="Structax.Algebra.posSemidef_congruence",
 )
-def positive_semidefinite_congruence(a: ProductExpression) -> tuple[Operator, ...]:
+def positive_semidefinite_congruence(a: Product) -> tuple[Operator, ...]:
     """X D Xᴴ is positive semidefinite when D is. For real X, X D Xᵀ is the same operator."""
     _, middle = congruent_product(a)
     return (middle,)
@@ -191,7 +198,7 @@ factored_as_original = tuple(
         name=f"factored_{p.name}",
         proof="Structax.Algebra.factored_properties",
         statement=f"A factored operator is {p.name.replace('_', ' ')} when its original is.",
-        body=lambda a: (a.original,),
+        body=lambda a: (a.operator,),
         implies=(p,),
         when=p,
         where=lambda a: isinstance(a, Factored),
@@ -201,13 +208,13 @@ factored_as_original = tuple(
 
 
 @fact(unitary, symmetric, proof="Structax.Structured.fourier_unitary_symmetric")
-def fourier_properties(a: Fourier) -> tuple[Operator, ...]:
-    """The discrete Fourier transform is unitary and symmetric."""
+def fourier_properties(a: DFT) -> tuple[Operator, ...]:
+    """The discrete DFT transform is unitary and symmetric."""
     return ()
 
 
 @fact(unitary, symmetric, hermitian, proof="Structax.Structured.sine_unitary_symmetric")
-def sine_properties(a: Sine) -> tuple[Operator, ...]:
+def sine_properties(a: DST) -> tuple[Operator, ...]:
     """The discrete sine transform DST-I is real, orthogonal and symmetric, so it is unitary
     and Hermitian."""
     return ()
@@ -215,7 +222,7 @@ def sine_properties(a: Sine) -> tuple[Operator, ...]:
 
 @fact(normal, proof="Structax.Structured.circulant_normal")
 def circulant_normal(a: Circulant) -> tuple[Operator, ...]:
-    """A circulant is normal: the Fourier transform diagonalizes it."""
+    """A circulant is normal: the DFT transform diagonalizes it."""
     return ()
 
 
@@ -231,14 +238,14 @@ def implicit_toeplitz_hermitian(a: Toeplitz) -> tuple[Operator, ...]:
     return ()
 
 
-def _stack_block(a: Stack) -> tuple[Operator, ...]:
-    return (a.block(),)
+def _stack_block(a: MappedDirectSum) -> tuple[Operator, ...]:
+    return (a.bind_block(),)
 
 
 stack_facts = tuple(
     Rule(
         kind="fact",
-        name=f"{p.name}_stack",
+        name=f"{p.name}_mapped_direct_sum",
         statement=f"A stack of blocks is {p.name.replace('_', ' ')} when its blocks are.",
         body=_stack_block,
         implies=(p,),
@@ -249,7 +256,7 @@ stack_facts = tuple(
         hermitian,
         symmetric,
         normal,
-        isometry,
+        isometric,
         full_column_rank,
         full_row_rank,
         invertible,
@@ -273,17 +280,17 @@ def real_diagonal_hermitian(a: Diagonal) -> tuple[Operator, ...]:
 
 
 @fact(normal, when=normal, proof="Structax.Functions.normal")
-def normal_function(a: Applied) -> tuple[Operator, ...]:
+def normal_function(a: AppliedFunction) -> tuple[Operator, ...]:
     """A function of a normal matrix is normal in the same unitary basis."""
     return (a.operand,)
 
 
 def _positive_function_kind(a, domain):
-    from ..functions.matrix_functions.scalar import cosh, inv_sqrt
+    from ..functions.matrix_functions.scalar import coshm, inv_sqrtm
 
     if domain == "hermitian":
-        return a.function.name == "exp" or a.function is cosh
-    return a.function.name in ("power", "sqrt") or a.function is inv_sqrt
+        return a.function.name == "expm" or a.function is coshm
+    return a.function.name in ("fractional_matrix_power", "sqrtm") or a.function is inv_sqrtm
 
 
 @fact(
@@ -292,7 +299,7 @@ def _positive_function_kind(a, domain):
     where=lambda a: _positive_function_kind(a, "hermitian"),
     proof="Structax.Algebra.positive_function",
 )
-def positive_hermitian_function(a: Applied) -> tuple[Operator, ...]:
+def positive_hermitian_function(a: AppliedFunction) -> tuple[Operator, ...]:
     """Exponential and hyperbolic cosine are strictly positive on the real spectrum."""
     return (a.operand,)
 
@@ -303,7 +310,7 @@ def positive_hermitian_function(a: Applied) -> tuple[Operator, ...]:
     where=lambda a: _positive_function_kind(a, "positive"),
     proof="Structax.Algebra.positive_function",
 )
-def positive_definite_function(a: Applied) -> tuple[Operator, ...]:
+def positive_definite_function(a: AppliedFunction) -> tuple[Operator, ...]:
     """Real powers and square roots preserve a strictly positive spectrum."""
     return (a.operand,)
 
@@ -311,15 +318,322 @@ def positive_definite_function(a: Applied) -> tuple[Operator, ...]:
 @fact(
     positive_semidefinite,
     when=positive_semidefinite,
-    where=lambda a: a.function.name == "sqrt",
+    where=lambda a: a.function.name == "sqrtm",
     proof="Structax.Algebra.nonnegative_function",
 )
-def positive_semidefinite_sqrt(a: Applied) -> tuple[Operator, ...]:
+def positive_semidefinite_sqrt(a: AppliedFunction) -> tuple[Operator, ...]:
     """Square roots preserve a nonnegative spectrum."""
     return (a.operand,)
 
 
+@fact(
+    hermitian,
+    when=symmetric,
+    where=lambda a: is_real(a.dtype),
+    proof="Structax.Algebra.real_hermitian_iff_symmetric",
+)
+def real_symmetric_is_hermitian(a: Operator) -> tuple[Operator, ...]:
+    """A real symmetric matrix equals its conjugate transpose."""
+    return (a,)
+
+
+@fact(
+    symmetric,
+    when=hermitian,
+    where=lambda a: is_real(a.dtype),
+    proof="Structax.Algebra.real_hermitian_iff_symmetric",
+)
+def real_hermitian_is_symmetric(a: Operator) -> tuple[Operator, ...]:
+    """A real Hermitian matrix equals its transpose."""
+    return (a,)
+
+
+@fact(
+    positive_definite,
+    unitary,
+    where=net.identity_wiring,
+    proof="Structax.Algebra.identity_properties",
+)
+def tensor_identity_properties(a: TensorNetwork) -> tuple[Operator, ...]:
+    """Identity wiring is positive definite and unitary."""
+    return ()
+
+
+@fact(
+    positive_definite,
+    where=net.positive_scaled_identity,
+    proof="Structax.Algebra.positive_scaled_identity",
+)
+def tensor_positive_scaled_identity(a: TensorNetwork) -> tuple[Operator, ...]:
+    """A positive real scalar multiple of identity wiring is positive definite."""
+    return ()
+
+
+@fact(unitary, where=net.axis_permutation, proof="Structax.Algebra.unitary_of_orthonormal_square")
+def tensor_permutation_unitary(a: TensorNetwork) -> tuple[Operator, ...]:
+    """A bijective rewiring is a permutation, so it is unitary."""
+    return ()
+
+
+@fact(symmetric, where=net.diagonal_wiring, proof="Structax.Algebra.diagonal_symmetric")
+def tensor_diagonal_symmetric(a: TensorNetwork) -> tuple[Operator, ...]:
+    """A diagonal matrix equals its transpose over either field."""
+    return ()
+
+
+@fact(normal, where=net.diagonal_wiring, proof="Structax.Spectral.diagonal_normal")
+def tensor_diagonal_normal(a: TensorNetwork) -> tuple[Operator, ...]:
+    """A diagonal matrix is normal."""
+    return ()
+
+
+@fact(
+    positive_definite,
+    when=positive_diagonal,
+    where=net.diagonal_wiring,
+    proof="Structax.Algebra.positive_definite_diagonal",
+)
+def tensor_positive_diagonal(a: TensorNetwork) -> tuple[Operator, ...]:
+    """A diagonal matrix with strictly positive real entries is positive definite."""
+    return (a,)
+
+
+@fact(
+    hermitian,
+    when=symmetric,
+    where=net.node_is_real,
+    proof="Structax.Algebra.real_hermitian_iff_symmetric",
+)
+def real_symmetric_tensor_node(a: TensorNode) -> tuple[TensorNode, ...]:
+    """A real symmetric generator is Hermitian."""
+    return (a,)
+
+
+@fact(
+    symmetric,
+    when=hermitian,
+    where=net.node_is_real,
+    proof="Structax.Algebra.real_hermitian_iff_symmetric",
+)
+def real_hermitian_tensor_node(a: TensorNode) -> tuple[TensorNode, ...]:
+    """A real Hermitian generator is symmetric."""
+    return (a,)
+
+
+@fact(
+    symmetric,
+    where=lambda a: isinstance(a.value, Diagonal),
+    proof="Structax.Algebra.diagonal_symmetric",
+)
+def diagonal_tensor_node(a: TensorNode) -> tuple[Operator, ...]:
+    """A stored diagonal generator equals its transpose."""
+    return ()
+
+
+@fact(
+    preserves=True,
+    where=net.operator_generator,
+    proof="Structax.Algebra.matrix_cut_property",
+)
+def tensor_stored_node_facts(a: TensorNode) -> tuple[Operator, ...]:
+    """The stored generator has the same properties as its storage-backed operator."""
+    return (a.value,)
+
+
+def _single_generator(a: TensorNetwork) -> tuple[TensorNode, ...]:
+    return (net.source_node(net.single_node(a)),)
+
+
+def _transposed_generator(a: TensorNetwork) -> tuple[TensorNode, ...]:
+    return (net.source_node(net.single_node(a, transpose=True)),)
+
+
+_single_generator_properties = (
+    diagonally_dominant,
+    full_column_rank,
+    full_row_rank,
+    hermitian,
+    invertible,
+    isometric,
+    normal,
+    positive_definite,
+    positive_diagonal,
+    positive_semidefinite,
+    skew_hermitian,
+    symmetric,
+    symplectic,
+    unitary,
+)
+
+
+@fact(
+    preserves=True,
+    where=net.unchanged_single_node,
+    proof="Structax.Algebra.matrix_cut_property",
+)
+def tensor_single_node_facts(a: TensorNetwork) -> tuple[TensorNode, ...]:
+    """An unchanged generator and the network at its stored cut have the same properties."""
+    return _single_generator(a)
+
+
+tensor_conjugated_node_facts = tuple(
+    Rule(
+        kind="fact",
+        name=f"tensor_conjugated_node_{p.name}",
+        proof="Structax.Algebra.matrix_cut_invariant",
+        statement=f"Conjugation preserves {p.name.replace('_', ' ')} at the generator cut.",
+        body=_single_generator,
+        implies=(p,),
+        when=p,
+        where=net.conjugated_single_node,
+    )
+    for p in _single_generator_properties
+)
+
+
+tensor_transposed_node_facts = tuple(
+    Rule(
+        kind="fact",
+        name=f"tensor_transposed_node_{after.name}",
+        proof="Structax.Algebra.matrix_cut_invariant",
+        statement=f"The transpose inherits {after.name.replace('_', ' ')} from its generator.",
+        body=_transposed_generator,
+        implies=(after,),
+        when=before,
+        where=lambda a: net.single_node(a, transpose=True) is not None,
+    )
+    for before, after in (
+        *(
+            (p, p)
+            for p in (
+                hermitian,
+                invertible,
+                normal,
+                positive_definite,
+                positive_diagonal,
+                positive_semidefinite,
+                skew_hermitian,
+                symmetric,
+                symplectic,
+                unitary,
+            )
+        ),
+        (full_row_rank, full_column_rank),
+        (full_column_rank, full_row_rank),
+    )
+)
+
+
+@fact(
+    hermitian,
+    when=hermitian,
+    where=lambda a: net.congruence_sides(a, adjoint=True) is not None,
+    proof="Structax.Algebra.hermitian_congruence",
+)
+def tensor_hermitian_congruence(a: TensorNetwork) -> tuple[Operator | TensorNode, ...]:
+    """Congruence by a matrix and its adjoint preserves Hermitian symmetry."""
+    return (net.congruence_sides(a, adjoint=True)[1],)
+
+
+@fact(
+    positive_semidefinite,
+    when=positive_semidefinite,
+    where=lambda a: net.congruence_sides(a, adjoint=True) is not None,
+    proof="Structax.Algebra.posSemidef_congruence",
+)
+def tensor_positive_semidefinite_congruence(a: TensorNetwork) -> tuple[Operator | TensorNode, ...]:
+    """Congruence by a matrix and its adjoint preserves positive semidefiniteness."""
+    return (net.congruence_sides(a, adjoint=True)[1],)
+
+
+def _invertible_congruence(a):
+    sides = net.congruence_sides(a, adjoint=True)
+    if sides is None:
+        return False
+    flank, _ = sides
+    return isinstance(flank.value, (Permutation, Orthonormal)) and (
+        flank.signature.outputs.size == flank.signature.inputs.size
+    )
+
+
+@fact(
+    positive_definite,
+    when=positive_definite,
+    where=_invertible_congruence,
+    proof="Structax.Algebra.posDef_congruence",
+)
+def tensor_positive_definite_congruence(a: TensorNetwork) -> tuple[Operator | TensorNode, ...]:
+    """Congruence by a structurally invertible generator preserves positive definiteness."""
+    return (net.congruence_sides(a, adjoint=True)[1],)
+
+
+@fact(
+    symmetric,
+    when=symmetric,
+    where=lambda a: net.congruence_sides(a, adjoint=False) is not None,
+    proof="Structax.Algebra.symmetric_congruence",
+)
+def tensor_symmetric_congruence(a: TensorNetwork) -> tuple[Operator | TensorNode, ...]:
+    """Congruence by a matrix and its transpose preserves symmetry."""
+    return (net.congruence_sides(a, adjoint=False)[1],)
+
+
+def _matched_tensor_parts(a: TensorNetwork) -> tuple[Operator | TensorNode, ...]:
+    return net.kronecker_parts(a, matched=True)
+
+
+def _independent_tensor_parts(a: TensorNetwork) -> tuple[Operator | TensorNode, ...]:
+    return net.kronecker_parts(a, matched=False)
+
+
+tensor_product_facts = tuple(
+    Rule(
+        kind="fact",
+        name=f"tensor_kronecker_{p.name}",
+        proof=(
+            "Structax.Algebra.isometry_through_products"
+            if p is isometric
+            else f"Structax.Algebra.{p.name}_through_products"
+        ),
+        statement=f"A Kronecker product inherits {p.name.replace('_', ' ')} from every part.",
+        body=_matched_tensor_parts if matched else _independent_tensor_parts,
+        implies=(p,),
+        when=p,
+        where=lambda a, matched=matched: bool(net.kronecker_parts(a, matched=matched)),
+    )
+    for p, matched in (
+        (symmetric, True),
+        (hermitian, True),
+        (normal, True),
+        (positive_definite, True),
+        (positive_semidefinite, True),
+        (isometric, False),
+        (invertible, False),
+        (unitary, False),
+    )
+)
+
 rules = (
+    tensor_identity_properties,
+    tensor_positive_scaled_identity,
+    tensor_permutation_unitary,
+    tensor_diagonal_symmetric,
+    tensor_diagonal_normal,
+    tensor_positive_diagonal,
+    diagonal_tensor_node,
+    tensor_stored_node_facts,
+    real_symmetric_tensor_node,
+    real_hermitian_tensor_node,
+    tensor_single_node_facts,
+    *tensor_conjugated_node_facts,
+    *tensor_transposed_node_facts,
+    tensor_hermitian_congruence,
+    tensor_positive_semidefinite_congruence,
+    tensor_positive_definite_congruence,
+    tensor_symmetric_congruence,
+    *tensor_product_facts,
+    real_symmetric_is_hermitian,
+    real_hermitian_is_symmetric,
     positive_hermitian_function,
     positive_definite_function,
     positive_semidefinite_sqrt,
@@ -332,7 +646,7 @@ rules = (
     sine_properties,
     circulant_normal,
     identity_is_positive_definite,
-    orthonormal_is_isometry,
+    orthonormal_is_isometric,
     unitary_leaf,
     unitary_product,
     invertible_product,

@@ -1,0 +1,135 @@
+"""Nested results preserve shared values and apply each enclosing failure."""
+
+from dataclasses import dataclass
+
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.fields import Structured, static
+from structax.result import _reject_exact_for_explicit_nan
+
+
+def result(value, status=stx.Status.OK):
+    return stx.Result(value, np.asarray(status, dtype=np.int32), stx.Diagnostics())
+
+
+def test_distinct_nested_results_preserve_each_value_and_container():
+    answers = stx.values(tuple(result({"val": result(np.asarray(float(i)))}) for i in range(12)))
+    np.testing.assert_array_equal([answer["val"] for answer in answers], np.arange(12))
+    assert len({id(answer) for answer in answers}) == len(answers)
+
+
+def test_repeated_references_share_the_projection_in_the_same_status_scope():
+    child = result(np.array([1.0, 2.0]))
+    shared = {"val": child}
+    parent = result([shared, shared, {"val": child}])
+    first, second = stx.values((parent, parent))
+    assert first is second and first[0] is first[1]
+    assert first[0]["val"] is first[2]["val"]
+    np.testing.assert_array_equal(first[0]["val"], child.value)
+
+
+@dataclass(frozen=True)
+class Record(Structured):
+    data: object
+    metadata: object = static()
+
+
+@dataclass(frozen=True)
+class Opaque(Structured):
+    _result_tree_leaf = True
+    data: object
+
+
+def test_parent_failure_masks_nested_results_and_only_dynamic_record_fields():
+    data = np.array([2.0, 3.0])
+    good = result(data)
+    opaque = Opaque(data)
+    record = Record((data, opaque), metadata=good)
+    failed = result((good, record), stx.Status.VIOLATED)
+    ((nested, projected), unaffected) = stx.values((failed, good))
+    assert np.isnan(nested).all() and np.isnan(projected.data[0]).all()
+    assert projected.metadata is good and projected.data[1] is opaque
+    np.testing.assert_array_equal(unaffected, data)
+    with pytest.raises(stx.NumericalError) as caught:
+        stx.values(failed, errors="raise")
+    assert caught.value.status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.bool_])
+def test_failed_parent_of_exact_leaf_raises(dtype):
+    failed = result(result(np.asarray(1, dtype=dtype)), stx.Status.VIOLATED)
+    with pytest.raises(stx.NumericalError) as caught:
+        stx.values(failed)
+    assert caught.value.status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.bool_])
+def test_explicit_nan_requires_inexact_results_even_when_ok(dtype):
+    tree = {"answers": [result(np.ones(2)), result(np.array(1, dtype=dtype))]}
+    with pytest.raises(
+        ValueError, match=r"output\['answers'\]\[1\].*stx\.results.*errors=\"raise\""
+    ):
+        _reject_exact_for_explicit_nan(tree)
+    assert stx.values(tree, errors=None)["answers"][1] == 1
+
+
+def test_explicit_nan_allows_inexact_results_and_ignores_static_metadata():
+    tree = result(Record(result(np.ones(2)), metadata=np.array(1)))
+    _reject_exact_for_explicit_nan(tree)
+    np.testing.assert_array_equal(stx.values(tree, errors="nan").data, np.ones(2))
+
+
+@pytest.mark.parametrize("kind", ["inertia", "einsum"])
+def test_explicit_nan_validator_finds_exact_query_roots_in_mixed_trees(kind):
+    a = stx.diag(np.array([1.0, -2.0]), stx.hermitian)
+    query = stx.inertia(a) if kind == "inertia" else stx.einsum("i->i", np.arange(3))
+    answers = stx.results({"trace": stx.trace(a), "exact": query})
+    with pytest.raises(ValueError, match=r"output\['exact'\].*cannot represent"):
+        _reject_exact_for_explicit_nan(answers)
+    np.testing.assert_array_equal(stx.values(answers, errors=None)["exact"], answers["exact"].value)
+
+
+def test_batch_status_masks_whole_matrix_when_column_count_equals_batch_size():
+    data = np.arange(27.0).reshape(3, 3, 3)
+    whole = stx.values(result(data, [0, stx.Status.VIOLATED, 0]))
+    assert np.isnan(whole[1]).all()
+    np.testing.assert_equal(whole[[0, 2]], data[[0, 2]])
+    status = np.diag([stx.Status.UNRESOLVED] * 3)
+    columns = stx.values(result(data, status))
+    np.testing.assert_equal(columns, np.where(status[:, None, :] == 0, data, np.nan))
+
+
+def test_mapped_scalar_status_keeps_its_axis_for_square_batches_of_vectors():
+    import jax
+    import jax.numpy as jnp
+
+    values = jnp.arange(9.0).reshape(3, 3)
+    codes = jnp.array([0, stx.Status.VIOLATED, 0])
+    answers = jax.vmap(lambda v, s: stx.Result(v, s, stx.Diagnostics()))(values, codes)
+    np.testing.assert_array_equal(
+        stx.values(answers), np.where(codes[:, None] == 0, values, np.nan)
+    )
+
+
+def test_raising_a_nested_result_reports_its_output_path():
+    failed = result(np.array(2.0), stx.Status.UNRESOLVED)
+    with pytest.raises(stx.NumericalError, match=r"output\['answers'\]\[1\].*UNRESOLVED"):
+        stx.values({"answers": [result(np.ones(2)), failed]}, errors="raise")
+
+
+def test_traced_failure_reports_concrete_measurements_and_its_output_path():
+    import jax
+    import jax.numpy as jnp
+
+    @jax.jit
+    def checked(code, residual):
+        diagnostics = stx.Diagnostics(backward_error=residual, iterations=7, origin="solve")
+        answer = stx.Result(jnp.array(2.0), code, diagnostics)
+        return stx.values({"fit": answer}, errors="raise")["fit"]
+
+    with pytest.raises(RuntimeError, match=r"output\['fit'\].*VIOLATED.*iterations=7") as error:
+        checked(jnp.int32(stx.Status.VIOLATED), jnp.array(1e-3)).block_until_ready()
+    assert "backward_error=()" not in str(error.value)
+    assert "origin='solve'" in str(error.value)

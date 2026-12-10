@@ -107,7 +107,7 @@ def test_empty_mapped_program_uses_result_types(backend, monkeypatch):
         monkeypatch.setattr(torch.func, "vmap", unexpected)
     from structax import kernels, use_backend
     from structax.ir import Builder, Value, run
-    from structax.ir.run import run_batch
+    from structax.ir.runtime import run_batch
 
     with use_backend(backend):
         x = Value((0, 3), np.dtype("float64"))

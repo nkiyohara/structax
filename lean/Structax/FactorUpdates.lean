@@ -39,41 +39,9 @@ theorem qr_update [LinearOrder n] [LocallyFiniteOrderBot n]
       (∀ i, ∃ r : ℝ, 0 < r ∧ T i i = RCLike.ofReal r) := by
   exact Structax.Dense.qr _ h
 
-omit [Fintype m] in
-/-- A left rotation of R and the inverse rotation of Q preserve their product. -/
-lemma rotation_product [DecidableEq n]
-    (Q : Matrix m n 𝕜) (R G : Matrix n n 𝕜) (hG : Gᴴ * G = 1) :
-    (Q * Gᴴ) * (G * R) = Q * R := by
-  simp only [Matrix.mul_assoc]
-  rw [← Matrix.mul_assoc Gᴴ G, hG, Matrix.one_mul]
-
-/-- Right unitary rotations preserve the orthonormality of a thin basis. -/
-lemma rotation_orthonormal [DecidableEq n]
-    (Q : Matrix m n 𝕜) (G : Matrix n n 𝕜)
-    (hQ : Qᴴ * Q = 1) (hG : G * Gᴴ = 1) :
-    (Q * Gᴴ)ᴴ * (Q * Gᴴ) = 1 := by
-  simp only [Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose,
-    Matrix.mul_assoc]
-  rw [← Matrix.mul_assoc Qᴴ Q, hQ, Matrix.one_mul, hG]
-
-omit [Fintype m] in
-/-- A transformation preserving a signed metric preserves the corresponding
- Gram matrix. Ordinary and hyperbolic rotations are instances of this identity. -/
-lemma signed_gram_invariant (X : Matrix m n 𝕜) (J G : Matrix n n 𝕜)
-    (hG : G * J * Gᴴ = J) :
-    (X * G) * J * (X * G)ᴴ = X * J * Xᴴ := by
-  simp only [Matrix.conjTranspose_mul, Matrix.mul_assoc]
-  have h := congrArg (fun A => X * A * Xᴴ) hG
-  simpa only [Matrix.mul_assoc] using h
-
-/-- The first scalar downdate pivot must be strictly positive. -/
-lemma downdate_pivot (d t : ℝ) (hd : 0 < d) (ht : 0 ≤ t) :
-    0 < d ^ 2 - t ^ 2 ↔ t < d := by
-  constructor <;> intro h <;> nlinarith
-
 /-- Solving the banded upper core after projection gives a left inverse and
  satisfies the least-squares normal equation. Bandwidth does not affect the identity. -/
-theorem banded_qr_lstsq [DecidableEq n]
+lemma banded_qr_lstsq [DecidableEq n]
     (Q : Matrix m n 𝕜) (R : Matrix n n 𝕜)
     (hQ : Qᴴ * Q = 1) (hR : IsUnit R) :
     (R⁻¹ * Qᴴ) * (Q * R) = 1 ∧
@@ -86,5 +54,32 @@ theorem banded_qr_lstsq [DecidableEq n]
   · simp only [Matrix.conjTranspose_mul, Matrix.mul_assoc]
     rw [← Matrix.mul_assoc R R⁻¹, hright, Matrix.one_mul,
       ← Matrix.mul_assoc Qᴴ Q, hQ, Matrix.one_mul]
+
+/-- Projecting a right-hand side and solving the upper core leaves a residual
+orthogonal to every column of the represented matrix. -/
+theorem banded_qr_lstsq_residual [DecidableEq n]
+    (Q : Matrix m n 𝕜) (R : Matrix n n 𝕜) (b : m → 𝕜)
+    (hQ : Qᴴ * Q = 1) (hR : IsUnit R) :
+    let x := R⁻¹ *ᵥ (Qᴴ *ᵥ b)
+    (Q * R)ᴴ *ᵥ ((Q * R) *ᵥ x - b) = 0 := by
+  dsimp only
+  have h := (banded_qr_lstsq Q R hQ hR).2
+  simp only [Matrix.mulVec_sub, Matrix.mulVec_mulVec, Matrix.mul_assoc] at *
+  rw [h, sub_self]
+
+omit [Fintype n] in
+/-- Expand triangular storage by masking the unused half and replacing the
+stored diagonal with ones when the triangular leaf is declared unit. -/
+theorem matrix_triangular [LinearOrder n] (A : Matrix n n 𝕜) (lower unit : Bool) :
+    let B := Matrix.of fun i j ↦
+      if (if lower then j < i else i < j) ∨ (unit = false ∧ i = j) then A i j else 0
+    (if unit then B + 1 else B) = Matrix.of fun i j ↦
+      if i = j then (if unit then 1 else A i i)
+      else if (if lower then j < i else i < j) then A i j else 0 := by
+  ext i j
+  by_cases h : i = j
+  · subst j
+    cases lower <;> cases unit <;> simp
+  · cases lower <;> cases unit <;> simp [h]
 
 end Structax.FactorUpdates

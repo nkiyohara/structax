@@ -29,19 +29,24 @@ $p = 1{,}153$, but at a million parameters $J^{\mathsf T} J$ would hold $10^{12}
 entries. Conjugate gradients never needs it: each iteration takes one product
 $J v$, a forward-mode derivative of the model (a JVP), and one product $J^{\mathsf T} u$,
 a reverse-mode derivative (a VJP). Structax builds the operator from the model,
-and `stx.Limits(form=0)` turns "never forms a matrix" from a hope into a guarantee
+and `stx.Limits(max_dense_entries=0)` turns "never forms a matrix" from a hope into a
+guarantee
 that the planner enforces.
 
 The same step runs in five frameworks below. Each wraps its own model in flat
-parameter coordinates with `space(model)`; from there the Structax lines are
+parameter coordinates, with `module_coordinates(model)` for a module or
+`pytree_coordinates(params)` for a tree of arrays; from there the Structax lines are
 identical.
 
 **Hardware:** CPU. A GPU is optional, for larger networks or datasets.
 
-**You will use:** `space(model).jacobian` from [`structax.interop`](../reference/interop.md),
+**You will use:** `module_coordinates(model).jacobian` and `pytree_coordinates` from
+[`structax.interop`](../reference/interop.md),
 [`curvature.gauss_newton`](../reference/curvature.md), a named
-[`stx.CG`](../reference/methods.md), and [`stx.Limits(form=0)`](../reference/planning.md),
-which forbids forming any matrix.
+[`stx.CG`](../reference/methods.md),
+[`stx.Limits(max_dense_entries=0)`](../reference/planning.md), which forbids forming
+any matrix, and `stx.results`, which returns each step with its
+status and CG iteration count.
 
 ## The data
 
@@ -65,7 +70,7 @@ loss of sin x on the samples: 0.0785
 
 ## Why the solve must be iterative
 
-Under `stx.Limits(form=0)` no plan may form a matrix, so a direct factorization is
+Under `stx.Limits(max_dense_entries=0)` no plan may form a matrix, so a direct factorization is
 off the table and the solve has to be an iteration. An iteration runs only when you
 name it. Ask without `method=` and the planner refuses *before running anything*,
 and lists what would work. A tiny stand-in shows it:
@@ -75,13 +80,14 @@ import jax.numpy as jnp
 
 import structax as stx
 from structax import curvature
-from structax.interop.jax import space
+from structax.interop.jax import pytree_coordinates
 
+MATRIX_FREE = stx.Limits(max_dense_entries=0)
 params = {"w": jnp.ones((8, 16))}
-J = space(params).jacobian(lambda p: jnp.tanh(p["w"]).sum(axis=1))
+J = pytree_coordinates(params).jacobian(lambda p: jnp.tanh(p["w"]).sum(axis=1))
 H = curvature.gauss_newton(J, damping=1.0)
 try:
-    stx.plan(stx.solve(H, jnp.ones(128)), limits=stx.Limits(form=0), names={H: "H"})
+    stx.plan(stx.inv(H) @ jnp.ones(128), limits=MATRIX_FREE, names={H: "H"})
 except stx.PlanningError as error:
     print(error)
 ```
@@ -89,19 +95,12 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(H, y)
   at       H
-  missing  lu: forming the matrix needs 64 entries; the limit is 0
-           woodbury [update H.terms[0]]: unmet Apply
-  options  limits=stx.Limits(form=64)
-           limits=stx.Limits(form=16384)
-           stx.solve(H, y, method=stx.BiCGSTAB())
-           stx.solve(H, y, method=stx.Chebyshev())
-           stx.solve(H, y, method=stx.FlexibleCG())
-           stx.solve(H, y, method=stx.FlexibleGMRES())
-           stx.solve(H, y, method=stx.BlockCG())
-           stx.solve(H, y, method=stx.BlockGMRES())
-           stx.solve(H, y, method=stx.CG())
-           stx.solve(H, y, method=stx.MINRES())
-           stx.solve(H, y, method=stx.GMRES())
+  missing  lu: forming the matrix needs 64 entries; Limits.max_dense_entries is 0
+           woodbury [update: H.terms[0]]: needs apply(…)
+  options  stx.solve(H, y, method=stx.Auto())
+           limits=stx.Limits(max_dense_entries=64)
+           limits=stx.Limits(max_dense_entries=16384)
+           stx.solve(H, y, method=stx.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
 ```
 
 `curvature.gauss_newton(J, damping=1.0)` is the operator $J^{\mathsf T} J + \lambda I$
@@ -113,11 +112,12 @@ definite.
 ## One step, five frameworks
 
 Every tab trains the same $1 \to 32 \to 32 \to 1$ tanh network for eight steps, and
-every step is one `stx.compute`:
+every step is one call to `stx.results`, which returns the step with its status and
+diagnostics so the loop can print the CG iteration count:
 
-1. `coords = space(model)` flattens the parameters into a vector;
+1. `coords = module_coordinates(model)` flattens the parameters into a vector;
 2. `coords.jacobian(residual)` is $J$, applied by JVPs and VJPs;
-3. `stx.solve(H, -g, method=cg)` runs CG on $J^{\mathsf T} J + I$, under `Limits(form=0)`;
+3. `stx.solve(H, -g, method=cg)` runs CG on $J^{\mathsf T} J + I$ under `MATRIX_FREE`;
 4. the step is mapped back into the framework's own parameter structure.
 
 The step's status is `OK` only when CG meets the tolerance you set; otherwise it is
@@ -164,10 +164,10 @@ detail.
 
     @jax.jit
     def gauss_newton_step(params):
-        coords = space(params)
+        coords = pytree_coordinates(params)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(jax.grad(loss)(params))
-        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+        delta = stx.results(stx.solve(H, -g, method=cg), limits=MATRIX_FREE)
         return coords.unravel(coords.vector + delta.value), delta
 
 
@@ -195,7 +195,7 @@ detail.
 
         ```python
         _, delta = gauss_newton_step(params)
-        coords = space(params)
+        coords = pytree_coordinates(params)
         J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
         H = J.T @ J + np.eye(coords.size)
         expected = np.linalg.solve(H, -J.T @ residual(params))
@@ -265,7 +265,7 @@ detail.
     import jax
     from flax import nnx
 
-    from structax.interop.flax import space
+    from structax.interop.flax import module_coordinates
 
     jax.config.update("jax_enable_x64", True)
     x, y = jnp.asarray(x_data), jnp.asarray(y_data)
@@ -298,10 +298,10 @@ detail.
 
     @nnx.jit
     def gauss_newton_step(model):
-        coords = space(model)
+        coords = module_coordinates(model)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(nnx.grad(loss)(model))
-        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+        delta = stx.results(stx.solve(H, -g, method=cg), limits=MATRIX_FREE)
         nnx.update(model, coords.state(coords.vector + delta.value))
         return delta
 
@@ -329,7 +329,7 @@ detail.
     ??? success "One step checked against a dense solve"
 
         ```python
-        coords = space(model)
+        coords = module_coordinates(model)
         J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
         expected = np.linalg.solve(J.T @ J + np.eye(coords.size), -J.T @ residual(model))
         delta = gauss_newton_step(model)
@@ -347,7 +347,7 @@ detail.
     import flax.linen as nn
     import jax
 
-    from structax.interop.jax import space
+    from structax.interop.jax import pytree_coordinates
 
     jax.config.update("jax_enable_x64", True)
     x, y = jnp.asarray(x_data), jnp.asarray(y_data)
@@ -377,10 +377,10 @@ detail.
 
     @jax.jit
     def gauss_newton_step(params):
-        coords = space(params)
+        coords = pytree_coordinates(params)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(jax.grad(loss)(params))
-        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+        delta = stx.results(stx.solve(H, -g, method=cg), limits=MATRIX_FREE)
         return coords.unravel(coords.vector + delta.value), delta
 
 
@@ -408,7 +408,7 @@ detail.
 
         ```python
         _, delta = gauss_newton_step(params)
-        coords = space(params)
+        coords = pytree_coordinates(params)
         J = jax.jacfwd(lambda v: residual(coords.unravel(v)))(coords.vector)
         expected = np.linalg.solve(J.T @ J + np.eye(coords.size), -J.T @ residual(params))
         np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
@@ -417,7 +417,7 @@ detail.
 === "Equinox"
 
     An Equinox model is a pytree with arrays and non-array leaves (the activation).
-    `eqx.filter_jit` traces only the arrays, `structax.interop.equinox.space` gives
+    `eqx.filter_jit` traces only the arrays, `module_coordinates` gives
     coordinates to those arrays alone, and `eqx.apply_updates` adds the step.
 
     ```python
@@ -425,7 +425,7 @@ detail.
     import equinox as eqx
     import jax
 
-    from structax.interop.equinox import space
+    from structax.interop.equinox import module_coordinates
 
     jax.config.update("jax_enable_x64", True)
     x, y = jnp.asarray(x_data), jnp.asarray(y_data)
@@ -444,10 +444,10 @@ detail.
 
     @eqx.filter_jit
     def gauss_newton_step(model):
-        coords = space(model)
+        coords = module_coordinates(model)
         H = curvature.gauss_newton(coords.jacobian(residual), damping=1.0)
         g = coords.ravel(eqx.filter_grad(loss)(model))
-        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+        delta = stx.results(stx.solve(H, -g, method=cg), limits=MATRIX_FREE)
         return eqx.apply_updates(model, coords.unravel(delta.value)), delta
 
 
@@ -476,7 +476,7 @@ detail.
 
         ```python
         _, delta = gauss_newton_step(model)
-        coords = space(model)
+        coords = module_coordinates(model)
         J = jax.jacfwd(lambda v: residual(eqx.apply_updates(model, coords.unravel(v))))(
             jnp.zeros(coords.size)
         )
@@ -487,7 +487,7 @@ detail.
 === "PyTorch"
 
     PyTorch runs eagerly, with derivatives through `torch.autograd` and `torch.func`.
-    `space(model)` reads the module's named parameters; `jacobian(residual, x)`
+    `module_coordinates(model)` reads the module's named parameters; `jacobian(residual, x)`
     passes the input through to the residual, and the step is added to the parameters
     in place under `torch.no_grad()`.
 
@@ -495,7 +495,7 @@ detail.
     # pip install "structax[torch]"
     import torch
 
-    from structax.interop.torch import space
+    from structax.interop.torch import module_coordinates
 
     x_t, y_t = torch.from_numpy(x_data), torch.from_numpy(y_data)
     torch.manual_seed(0)
@@ -520,11 +520,11 @@ detail.
 
 
     def gauss_newton_step(model):
-        coords = space(model)
+        coords = module_coordinates(model)
         H = curvature.gauss_newton(coords.jacobian(residual, x_t), damping=1.0)
         names, params = zip(*model.named_parameters())
         g = coords.ravel(dict(zip(names, torch.autograd.grad(loss(model), params))))
-        delta = stx.compute(stx.solve(H, -g, method=cg), limits=stx.Limits(form=0))
+        delta = stx.results(stx.solve(H, -g, method=cg), limits=MATRIX_FREE)
         with torch.no_grad():
             for name, update in coords.unravel(delta.value).items():
                 model.get_parameter(name).add_(update)
@@ -553,7 +553,7 @@ detail.
     ??? success "One step checked against a dense solve"
 
         ```python
-        coords = space(model)
+        coords = module_coordinates(model)
         J = torch.func.jacrev(
             lambda v: torch.func.functional_call(model, coords.unravel(v), (x_t,))[:, 0] - y_t
         )(coords.vector)
@@ -593,12 +593,12 @@ error bars on exactly that.
 
 ## What Structax did
 
-Each Gauss–Newton step is one `stx.compute`. `space(model)` gives the parameters
+Each Gauss–Newton step is one `stx.results`. `module_coordinates(model)` gives the parameters
 flat coordinates, and `jacobian` wraps the residual function as an operator that
 can only be applied: a product $J v$ is a Jacobian-vector product of the model and
 $J^{\mathsf T} u$ a vector-Jacobian product. No $64 \times 1{,}153$ Jacobian and no
 $1{,}153 \times 1{,}153$ curvature matrix exists at any point, and
-`stx.Limits(form=0)` would have refused a plan that built one. The dense checks
+`stx.Limits(max_dense_entries=0)` would have refused a plan that built one. The dense checks
 in each tab form both, once, only to confirm the answer.
 
 The same code scales: the memory of a step is a few parameter-sized vectors, and

@@ -10,8 +10,6 @@ from structax.ir import Region, run
 from structax.ir.trace import variation
 from structax.queries import logabsdet
 
-jax.config.update("jax_enable_x64", True)
-
 
 def _complex(rng, shape):
     return jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
@@ -36,8 +34,8 @@ def test_apply_and_quad_tangents_of_a_complex_product_with_multiple_rhs(inverse)
         op = stx.dense(a) @ stx.dense(b)
         if inverse:
             op = stx.inv(op)
-        y, q = stx.compute((stx.apply(op, rhs), stx.quad(op, rhs)))
-        return y.value, q.value
+        y, q = stx.compute((stx.apply(op, rhs), stx.quadratic_form(op, rhs)))
+        return y, q
 
     def dense(a, b, rhs):
         matrix = a @ b
@@ -62,12 +60,12 @@ def test_gauss_newton_cg_quadratic_has_transposed_tangents_for_point_parameters_
     def query(x, weights, vectors):
         j = stx.jacobian(residual, x, weights)
         h = stx.assume(j.H @ j + 0.7 * stx.identity(3), stx.positive_definite)
-        return stx.quad(stx.inv(h), vectors, method=method)
+        return stx.quadratic_form(stx.inv(h), vectors, method=method)
 
-    plan = stx.plan(query(*primals), limits=stx.Limits(form=0))
+    plan = stx.plan(query(*primals), limits=stx.Limits(max_dense_entries=0))
 
     def structured(*args):
-        return plan(query(*args)).value
+        return plan(query(*args))
 
     def dense(x, weights, vectors):
         j = jax.jacfwd(residual)(x, weights)
@@ -86,9 +84,9 @@ def test_gauss_newton_cg_quadratic_has_transposed_tangents_for_point_parameters_
         sum(jnp.vdot(bar, delta) for bar, delta in zip(bars, directions, strict=True)),
         rtol=1e-10,
     )
-    reverse = plan.reverse.scalar_program
+    reverse = plan._reverse.scalar_program
     assert "conjugate_gradient" in set(_operations(reverse.body))
-    assert not variation(reverse.body, reverse.inputs[-len(plan.program.inputs) :])[1]
+    assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 
 def test_logdet_tangent_of_a_complex_inverse():
@@ -98,7 +96,7 @@ def test_logdet_tangent_of_a_complex_inverse():
     da = da + da.conj().T
 
     def structured(m):
-        return stx.compute(stx.logdet(stx.inv(stx.dense(m, stx.positive_definite)))).value
+        return stx.compute(stx.logdet(stx.inv(stx.dense(m, stx.positive_definite))))
 
     _compare(structured, lambda m: -jnp.linalg.slogdet(m)[1], (a,), (da,))
 
@@ -123,7 +121,9 @@ def test_circulant_derivatives_use_the_primal_precision(quantity, complex_):
     properties = (stx.positive_definite,) if quantity == "logdet" else ()
 
     def structured(c):
-        return stx.compute(ask(stx.circulant(c, *properties)), limits=stx.Limits(form=0)).value
+        return stx.compute(
+            ask(stx.circulant(c, *properties)), limits=stx.Limits(max_dense_entries=0)
+        )
 
     def dense(c):
         return reference(jnp.stack((c, c[::-1])))
@@ -140,17 +140,17 @@ def test_circulant_derivatives_use_the_primal_precision(quantity, complex_):
     np.testing.assert_allclose(cotangent, expected_cotangent, rtol=1e-12)
 
 
-@pytest.mark.parametrize("direct_sum", [False, True])
-def test_hermitian_eigenvalue_derivatives_follow_the_sorted_values(direct_sum):
+@pytest.mark.parametrize("mapped_direct_sum", [False, True])
+def test_hermitian_eigenvalue_derivatives_follow_the_sorted_values(mapped_direct_sum):
     entries = jnp.array([3.0, 1.0])
     direction, bar = jnp.array([7.0, 5.0]), jnp.array([11.0, 13.0])
 
     def spectrum(x):
-        if direct_sum:
+        if mapped_direct_sum:
             a = stx.block_diag(stx.diag(x[:1], stx.hermitian), stx.diag(x[1:], stx.hermitian))
         else:
             a = stx.diag(x, stx.hermitian)
-        return stx.compute(stx.eigvals(a)).value
+        return stx.compute(stx.eigvals(a))
 
     value, change = jax.jvp(spectrum, (entries,), (direction,))
     (adjoint,) = jax.vjp(spectrum, entries)[1](bar)
@@ -160,13 +160,78 @@ def test_hermitian_eigenvalue_derivatives_follow_the_sorted_values(direct_sum):
     np.testing.assert_allclose(jnp.vdot(change, bar), jnp.vdot(direction, adjoint))
 
 
+@pytest.mark.parametrize("which", ["smallest", "largest"])
+@pytest.mark.parametrize("hermitian", [False, True])
+def test_exact_partial_eigenvalue_derivatives_follow_primal_order(hermitian, which):
+    entries = jnp.array([3.0, -7.0, 1.0, 8.0])
+    direction = jnp.array([0.2, -0.3, 0.5, -0.7])
+    scales = jnp.array([2.0, 5.0])
+    if hermitian:
+        order = np.argsort(np.kron(entries, scales))
+        order = order[::-1] if which == "largest" else order
+    else:
+        entries = entries + 1j * jnp.array([2.0, 0.5, -1.0, 4.0])
+        direction = direction + 0.3j
+        spectrum = np.kron(entries, scales)
+        magnitude = np.abs(spectrum)
+        order = np.argsort(-magnitude if which == "largest" else magnitude)
+    selected = order[:2]
+    bar = jnp.array([0.3, -0.7], dtype=entries.dtype)
+    if not hermitian:
+        bar = bar + 1j * jnp.array([0.25, 0.1])
+
+    def query(x):
+        properties = (stx.hermitian,) if hermitian else ()
+        a = stx.kron(stx.diag(x, *properties), stx.diag(scales, *properties))
+        return stx.compute(stx.eigvals(a, k=2, which=which))
+
+    def reference(x):
+        return jnp.kron(x, scales)[selected]
+
+    _compare(query, reference, (entries,), (direction,))
+    (actual,) = jax.vjp(query, entries)[1](bar)
+    (expected,) = jax.vjp(reference, entries)[1](bar)
+    np.testing.assert_allclose(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "entries,k,which,resolved",
+    [
+        ([5.0, 2.0, -2.0], None, "largest", False),
+        ([5.0, 2.0, -2.0], 2, "largest", False),
+        ([5.0, 2.0, -2.0], 1, "largest", True),
+        ([5.0, 2.0, -2.0], 1, "smallest", False),
+        ([5.0, 2.0, 2.0], 1, "largest", False),
+    ],
+)
+def test_eigenvalue_derivatives_check_full_separation_and_selected_magnitude_order(
+    entries, k, which, resolved
+):
+    entries = jnp.array(entries, dtype=complex)
+
+    def spectrum(x):
+        return stx.compute(
+            stx.eigvals(stx.diag(x), k=k, which=which), limits=stx.Limits(max_dense_entries=9)
+        )
+
+    primal, change = jax.jvp(spectrum, (entries,), (jnp.ones_like(entries),))
+    (gradient,) = jax.vjp(spectrum, entries)[1](jnp.ones_like(primal))
+    assert np.isfinite(primal).all()
+    if resolved:
+        np.testing.assert_array_equal(change, [1.0])
+        np.testing.assert_array_equal(gradient, [1.0, 0.0, 0.0])
+    else:
+        assert np.isnan(change).all()
+        assert np.isnan(gradient).all()
+
+
 @pytest.mark.parametrize("adjoint_first", [False, True])
 def test_gram_spectrum_explains_the_missing_eigenvectors_in_both_modes(adjoint_first):
     entries = jnp.array([[1.0], [2.0]])
     x = stx.dense(entries.T if adjoint_first else entries)
     gram = x.H @ x if adjoint_first else x @ x.H
-    plan = stx.plan(stx.eigvals(gram), limits=stx.Limits(form=2))
-    for program in (lambda: plan.forward.program, lambda: plan.reverse.scalar_program):
+    plan = stx.plan(stx.eigvals(gram), limits=stx.Limits(max_dense_entries=2))
+    for program in (lambda: plan._forward.program, lambda: plan._reverse.scalar_program):
         with pytest.raises(stx.Unsupported, match="Gram spectrum needs its eigenvectors"):
             program()
 
@@ -184,7 +249,7 @@ def test_logdet_closure_derivatives_against_jacobi(inverse):
                 stx.diag(x, stx.positive_definite),
                 stx.diag(jnp.array([5.0, 7.0]), stx.positive_definite),
             )
-        return stx.compute(stx.logdet(a)).value
+        return stx.compute(stx.logdet(a))
 
     _, change = jax.jvp(logdet, (entries,), (direction,))
     (adjoint,) = jax.vjp(logdet, entries)[1](jnp.array(1.0))
@@ -198,7 +263,7 @@ def test_logdet_derivative_of_a_kronecker_product_promised_positive_as_a_whole()
         product = stx.kron(
             stx.diag(-x, stx.invertible), stx.diag(jnp.array([-5.0, -7.0]), stx.invertible)
         )
-        return stx.compute(stx.logdet(stx.assume(product, stx.positive_definite))).value
+        return stx.compute(stx.logdet(stx.assume(product, stx.positive_definite)))
 
     entries = jnp.array([2.0, 3.0])
     direction = jnp.array([0.3, -1.2])
@@ -218,7 +283,7 @@ def test_trace_and_diagonal_jvps_of_the_same_complex_inverse(estimate):
     def structured(m):
         inverse = stx.inv(stx.dense(m))
         queries = tuple(q(inverse, method=method, key=key) for q in (stx.trace, stx.diagonal))
-        return tuple(answer.value for answer in stx.compute(queries))
+        return stx.compute(queries)
 
     def dense(m):
         diagonal = (
@@ -241,7 +306,7 @@ def test_log_magnitude_and_phase_jvps(complex_matrix):
     def structured(m):
         op = stx.dense(m)
         magnitude, determinant = stx.compute((logabsdet(op), stx.slogdet(op)))
-        return magnitude.value, determinant.value
+        return magnitude, determinant
 
     def dense(m):
         phase, magnitude = jnp.linalg.slogdet(m)
@@ -259,8 +324,8 @@ def test_sample_jvp_of_a_dense_root_reuses_the_key_for_multiple_draws():
     z = kernels.normal(key, shape=(3, 4), dtype=a.dtype)
 
     def samples(m):
-        query = stx.sample(stx.dense(m, stx.positive_definite), key, count=4)
-        return stx.compute(query).value
+        query = stx.sample(stx.dense(m, stx.positive_definite), key, num_samples=4)
+        return stx.compute(query)
 
     _compare(samples, lambda m: jnp.linalg.cholesky(m) @ z, (a,), (da,))
 
@@ -278,7 +343,7 @@ def test_lstsq_tangent_includes_rotations_and_rectangular_null_spaces(shape, rto
     directions = (_complex(rng, matrix.shape), _complex(rng, rhs.shape))
 
     def structured(a, b):
-        return stx.compute(stx.lstsq(stx.dense(a), b, rtol=rtol)).value
+        return stx.compute(stx.lstsq(stx.dense(a), b, rtol=rtol))
 
     def dense(a, b):
         u, s, vh = jnp.linalg.svd(a, full_matrices=False)
@@ -290,7 +355,7 @@ def test_lstsq_tangent_includes_rotations_and_rectangular_null_spaces(shape, rto
 
 def test_truncated_lstsq_tangent_at_the_cutoff():
     def solve(values, rtol):
-        return stx.compute(stx.lstsq(stx.diag(values), jnp.ones(2), rtol=rtol)).value
+        return stx.compute(stx.lstsq(stx.diag(values), jnp.ones(2), rtol=rtol))
 
     values, delta = (jnp.array([2.0, 1.0]),), (jnp.ones(2),)
     _, unresolved = jax.jvp(lambda s: solve(s, 0.5), values, delta)
@@ -299,12 +364,39 @@ def test_truncated_lstsq_tangent_at_the_cutoff():
     np.testing.assert_array_equal(constant, jnp.zeros(2))
 
 
+@pytest.mark.parametrize("rank,matrix_free", [(None, False), (1, False), (None, True)])
+def test_lstsq_derivatives_require_full_rank_or_an_explicit_rank_promise(rank, matrix_free):
+    entries = jnp.array([2.0, 0.0])
+    rhs = jnp.array([3.0, 4.0])
+
+    def fit(x, b):
+        if matrix_free:
+            a = stx.linear(lambda v, d: d * v, (2, 2), x.dtype, inputs=(x,))
+            method = stx.LSMR(rtol=1e-12, max_iterations=10)
+            return stx.compute(
+                stx.lstsq(a, b, method=method), limits=stx.Limits(max_dense_entries=0)
+            )
+        return stx.compute(stx.lstsq(stx.diag(x), b, rank=rank))
+
+    primal, change = jax.jvp(fit, (entries, rhs), (jnp.array([0.5, 0.0]), jnp.ones(2)))
+    entries_bar, rhs_bar = jax.vjp(fit, entries, rhs)[1](jnp.ones(2))
+    np.testing.assert_array_equal(primal, [1.5, 0.0])
+    if rank is None:
+        assert np.isnan(change).all()
+        assert np.isnan(entries_bar).all()
+        assert np.isnan(rhs_bar).all()
+    else:
+        np.testing.assert_array_equal(change, [0.125, 0.0])
+        np.testing.assert_array_equal(entries_bar, [-0.75, 0.0])
+        np.testing.assert_array_equal(rhs_bar, [0.5, 0.0])
+
+
 @pytest.mark.parametrize("k", [None, 2])
 def test_complex_singular_value_tangents_follow_decreasing_value_order(k):
     rng = np.random.default_rng(45)
     a, da = _complex(rng, (6, 4)), _complex(rng, (6, 4))
     _compare(
-        lambda m: stx.compute(stx.svdvals(stx.dense(m), k=k)).value,
+        lambda m: stx.compute(stx.svdvals(stx.dense(m), k=k)),
         lambda m: jnp.linalg.svd(m, compute_uv=False)[:k],
         (a,),
         (da,),
@@ -323,7 +415,7 @@ def test_complex_eigenvalue_tangent_with_a_rotating_unitary_basis():
 
     def structured(x, v):
         operator = stx.orthonormal(x)
-        return stx.compute(stx.eigvals(operator @ stx.diag(v) @ operator.H)).value
+        return stx.compute(stx.eigvals(operator @ stx.diag(v) @ operator.H))
 
     def dense(x, v):
         return jnp.linalg.eigvals(x @ jnp.diag(v) @ x.conj().T)[order]
@@ -338,13 +430,13 @@ def test_repeated_spectral_values_give_an_unresolved_tangent(query):
     def ask(values):
         return query(stx.diag(values, stx.hermitian))
 
-    primal, tangent = jax.jvp(lambda v: stx.compute(ask(v)).value, (values,), (delta,))
+    primal, tangent = jax.jvp(lambda v: stx.compute(ask(v)), (values,), (delta,))
     assert np.isfinite(primal).all()
     assert np.isnan(tangent).all()
     plan = stx.plan(ask(values))
-    answer, *held = run(plan.program, (values,), plan.backend)
+    answer, *held = run(plan._program, (values,), plan.backend)
     inputs = (values, *(r.value for r in held), answer.value, delta)
-    (record,) = run(plan.forward.program, inputs, plan.backend)
+    (record,) = run(plan._forward.program, inputs, plan.backend)
     assert record.status == stx.Status.UNRESOLVED
 
 
@@ -378,8 +470,8 @@ def test_partial_spectral_tangent_uses_the_held_vectors(query, method):
             return jnp.linalg.eigvalsh(m)[::-1][:2]
         return jnp.linalg.svd(m, compute_uv=False)[:2]
 
-    _compare(lambda m: stx.compute(ask(m)).value, dense, (a,), (da,))
-    operations = _operations(stx.plan(ask(a)).forward.program.body)
+    _compare(lambda m: stx.compute(ask(m)), dense, (a,), (da,))
+    operations = _operations(stx.plan(ask(a))._forward.program.body)
     assert all(kernels.declaration(op).kind != "iteration" for op in operations)
 
 
@@ -393,7 +485,7 @@ def test_square_root_tangent_for_a_nonsymmetric_direction_and_multiple_rhs():
     da = _complex(rng, a.shape)
 
     def apply(m, rhs):
-        return stx.compute(stx.apply(stx.sqrt(stx.dense(m, stx.positive_definite)), rhs)).value
+        return stx.compute(stx.apply(stx.sqrtm(stx.dense(m, stx.positive_definite)), rhs))
 
     _, tangent = jax.jvp(apply, (a, b), (da, db))
     expected = solve_sylvester(root, root, da) @ b + root @ db
@@ -407,7 +499,7 @@ def test_exponential_tangent_against_dense_expm():
     rhs, drhs = _complex(rng, (3,)), _complex(rng, (3,))
 
     def apply(m, b):
-        return stx.compute(stx.apply(stx.exp(stx.dense(m, stx.hermitian)), b)).value
+        return stx.compute(stx.apply(stx.expm(stx.dense(m, stx.hermitian)), b))
 
     _compare(apply, lambda m, b: jax.scipy.linalg.expm(m) @ b, (a, rhs), (da, drhs))
 
@@ -417,19 +509,19 @@ def test_exponential_tangent_against_dense_expm():
     [
         pytest.param(stx.apply, id="apply"),
         pytest.param(stx.solve, id="solve"),
-        pytest.param(stx.quad, id="quad"),
-        pytest.param(lambda a, b: stx.quad(stx.inv(a), b), id="inverse-quad"),
+        pytest.param(stx.quadratic_form, id="quad"),
+        pytest.param(lambda a, b: stx.quadratic_form(stx.inv(a), b), id="inverse-quad"),
         pytest.param(lambda a, b: stx.diagonal(a), id="diagonal"),
         pytest.param(lambda a, b: stx.trace(a), id="trace"),
         pytest.param(lambda a, b: stx.logdet(a), id="logdet"),
         pytest.param(lambda a, b: logabsdet(a), id="logabsdet"),
         pytest.param(lambda a, b: stx.slogdet(a), id="slogdet"),
-        pytest.param(lambda a, b: stx.sample(a, jax.random.key(19), count=2), id="sample"),
+        pytest.param(lambda a, b: stx.sample(a, jax.random.key(19), num_samples=2), id="sample"),
         pytest.param(stx.lstsq, id="lstsq"),
         pytest.param(lambda a, b: stx.lstsq(a, b, rtol=0.3), id="truncated-lstsq"),
         pytest.param(lambda a, b: stx.svdvals(a), id="svdvals"),
         pytest.param(lambda a, b: stx.eigvals(a), id="eigvals"),
-        pytest.param(lambda a, b: stx.apply(stx.sqrt(a), b), id="function"),
+        pytest.param(lambda a, b: stx.apply(stx.sqrtm(a), b), id="function"),
     ],
 )
 def test_complex_jvp_and_vjp_are_dual_for_every_query(query):
@@ -440,7 +532,7 @@ def test_complex_jvp_and_vjp_are_dual_for_every_query(query):
     directions = (_complex(rng, a.shape), _complex(rng, b.shape))
 
     def value(matrix, rhs):
-        return stx.compute(query(stx.dense(matrix, stx.positive_definite), rhs)).value
+        return stx.compute(query(stx.dense(matrix, stx.positive_definite), rhs))
 
     primal, tangent = jax.jvp(value, (a, b), directions)
 
@@ -473,7 +565,7 @@ def test_rectangular_factors_with_nested_inverses_act_on_multiple_tangent_column
     def action(d):
         inverse = stx.inv(stx.diag(d, stx.positive_definite))
         a = compose(stx.dense(left) @ inverse, inverse @ stx.dense(right))
-        return stx.compute(a @ rhs, limits=stx.Limits(form=0)).value
+        return stx.compute(a @ rhs, limits=stx.Limits(max_dense_entries=0))
 
     def reference(d):
         x, y = left / d, right / d[:, None]
@@ -491,11 +583,11 @@ def test_matrix_exponential_uses_its_schur_action_in_both_directions():
     seed = jnp.array([[0.7, -0.2], [0.6, 1.1]])
 
     def form(a):
-        return stx.to_dense(stx.exp(stx.dense(a)))
+        return stx.to_dense(stx.expm(stx.dense(a)))
 
     _compare(form, jax.scipy.linalg.expm, (a,), (direction,))
-    plan = stx.plan(stx.matrix(stx.exp(stx.dense(a))))
-    for derivative in (plan.forward.program, plan.reverse.scalar_program):
+    plan = stx.plan(stx.dense_entries(stx.expm(stx.dense(a))))
+    for derivative in (plan._forward.program, plan._reverse.scalar_program):
         assert "schur" not in _operations(derivative.body)
     _, back = jax.vjp(form, a)
     _, expected = jax.vjp(jax.scipy.linalg.expm, a)
@@ -512,7 +604,7 @@ def test_horizontal_block_applies_the_variations_of_its_inverse_and_dense_blocks
 
     def action(d, a, b):
         op = stx.block(((stx.inv(stx.diag(d)), stx.dense(a)),))
-        return stx.compute(op @ b, limits=stx.Limits(form=0)).value
+        return stx.compute(op @ b, limits=stx.Limits(max_dense_entries=0))
 
     def dense(d, a, b):
         return b[:2] / d[:, None] + a @ b[2:]
@@ -528,11 +620,11 @@ def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
     from structax.ir import hold
     from structax.operators import Diagonal
     from structax.queries import Apply
-    from structax.rules.closure import matrix_from_dense
+    from structax.rules.closure import dense_entries_from_dense
     from structax.rules.core import Pullback
-    from structax.rules.derivatives import matrix_pullback
-    from structax.rules.factorizations import form_matrix
-    from structax.rules.tangents import matrix_tangent
+    from structax.rules.derivatives import dense_entries_pullback
+    from structax.rules.factorizations import materialize_dense
+    from structax.rules.tangents import dense_entries_tangent
 
     @stx.rules.reduction(Apply)
     def product(a: Diagonal, vector):
@@ -559,7 +651,15 @@ def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
         )
 
     rules = stx.rules.Rules(
-        (matrix_from_dense, form_matrix, product, push, pull, matrix_tangent, matrix_pullback)
+        (
+            dense_entries_from_dense,
+            materialize_dense,
+            product,
+            push,
+            pull,
+            dense_entries_tangent,
+            dense_entries_pullback,
+        )
     )
     d = jnp.array([3.0, 5.0])
     rhs = jnp.array([[3.0, -2.0], [1.0, 4.0]])
@@ -567,9 +667,9 @@ def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
     def requests(d):
         a = stx.diag(d)
         matrix, action = stx.compute(
-            (stx.matrix(a), a @ rhs), rules=rules, limits=stx.Limits(form=4)
+            (stx.dense_entries(a), a @ rhs), rules=rules, limits=stx.Limits(max_dense_entries=4)
         )
-        return matrix.value, action.value
+        return matrix, action
 
     def reference(d):
         return jnp.diag(d), d[:, None] * rhs

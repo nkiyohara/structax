@@ -2,11 +2,28 @@
 
 from collections.abc import Callable, Mapping
 from functools import wraps
+from sys import modules
 from typing import Any, Protocol
 
 import numpy as np
+from array_api_compat import array_namespace as compat_namespace
 
 Array = Any
+
+
+def is_torch_array(value):
+    """Recognize tensor subclasses without importing an optional backend or tracing a cache."""
+    torch = modules.get("torch")
+    return torch is not None and isinstance(value, getattr(torch, "Tensor", ()))
+
+
+def array_namespace(*arrays):
+    """Use the Torch namespace directly when Dynamo traces a tensor computation."""
+    if arrays and all(is_torch_array(a) for a in arrays):
+        from array_api_compat import torch as xp
+
+        return xp
+    return compat_namespace(*arrays)
 
 
 def working_dtype(*types):
@@ -77,6 +94,82 @@ class Backend(Protocol):
     def default_dtype(self) -> Any:
         """The default real floating dtype of this backend."""
 
+    @staticmethod
+    def stop_gradient(x: Array) -> Array:
+        """Return the same value with zero derivative through this operation."""
+        return x
+
+    @staticmethod
+    def random_gamma(key: Array, concentration: Array, shape: tuple[int, ...], dtype: Any) -> Array:
+        """Draw unit-scale gamma variates with the given concentration and output shape."""
+
+    @staticmethod
+    def is_compiling() -> bool:
+        """Whether the backend is currently recording operations with its compiler."""
+        return False
+
+    @staticmethod
+    def device_of(x: Array) -> Any:
+        """The array's device, when known without reading array data."""
+        return getattr(x, "device", None)
+
+    @staticmethod
+    def asarray(x: Any, *, like: Array = None, dtype: Any = None) -> Array:
+        """Convert to a native array, using the reference placement where available."""
+
+    def sample_key(self, key: Any, *, like: Array) -> Array:
+        """Normalize a seed or native generator into a key for the supplied array."""
+        return self.asarray(key, like=like)
+
+    @staticmethod
+    def gammaln(x: Array) -> Array:
+        """Return the log of the absolute value of gamma, elementwise."""
+
+    @staticmethod
+    def while_loop(predicate: Callable, body: Callable, state: Any) -> Any:
+        """Apply `body` while `predicate(state)` holds."""
+        while predicate(state):
+            state = body(state)
+        return state
+
+    @staticmethod
+    def cond(predicate: Array, yes: Callable, no: Callable) -> Any:
+        """Evaluate one branch of a conditional on an array scalar."""
+        return yes() if predicate else no()
+
+    def split_args(self, tree: Any) -> tuple[Callable, tuple[Any, ...]]:
+        """Return a restorer and the dynamic leaves of an argument tree."""
+        raise NotImplementedError(f"Cannot split differentiable arguments on {self.name}")
+
+    def cotangent_fill(self, tree: Any, fill: float) -> Any:
+        """Fill inexact cotangents and supply the native zeros for exact leaves."""
+        raise NotImplementedError(f"Cannot build cotangents on {self.name}")
+
+    @staticmethod
+    def associative_scan(combine: Callable, elements: tuple[Array, ...]) -> tuple[Array, ...]:
+        """Inclusive prefixes along the leading axis, with a balanced reduction tree."""
+        xp = array_namespace(elements[0])
+
+        def prefixes(arrays):
+            n = arrays[0].shape[0]
+            if n < 2:
+                return arrays
+            pairs = combine(tuple(a[: n - 1 : 2] for a in arrays), tuple(a[1::2] for a in arrays))
+            odd = prefixes(pairs)
+            even_tail = combine(
+                tuple(a[: (n - 1) // 2] for a in odd), tuple(a[2::2] for a in arrays)
+            )
+            out = []
+            for original, odd_part, even_part in zip(arrays, odd, even_tail, strict=True):
+                even = xp.concat((original[:1], even_part), axis=0)
+                interleaved = xp.stack((even[: n // 2], odd_part), axis=1).reshape(
+                    (-1, *original.shape[1:])
+                )
+                out.append(xp.concat((interleaved, even[-1:]), axis=0) if n % 2 else interleaved)
+            return tuple(out)
+
+        return prefixes(elements)
+
     kernels: Mapping[str, Callable[..., Any]]
     """The routine for each kernel, by the kernel's name. A kernel that takes regions
     receives them as functions. A missing name makes plans that need it fail at
@@ -133,24 +226,39 @@ class Backend(Protocol):
         reverse mode. Its input and result are cotangents in the pairing Re⟨ȳ, dy⟩.
         With `has_aux`, `function` returns (value, aux) and the result is (cotangents, aux)."""
 
-    def jvp(self, function: Callable, x: Any, tangent: Any) -> Any:
+    def jvp(self, function: Callable, x: Any, tangent: Any, *, like: Any = None) -> Any:
         """The derivative of `function` at `x` along `tangent`, by the backend's own
-        forward mode: the action of the Jacobian of a user's function."""
+        forward mode. `like` provides the result structure for a zero derivative."""
 
-    def output_spec(self, function: Callable, *arrays: Array) -> tuple[tuple[int, ...], np.dtype]:
-        """The shape and dtype of `function(*arrays)`, learned without computing it where
-        the backend can trace abstractly (JAX); PyTorch learns them by one evaluation."""
+    def grad(self, function: Callable) -> Callable:
+        """Return a function differentiating a scalar result with respect to argument zero."""
 
-    def is_concrete(self, value: Any) -> bool:
+    def output_spec(
+        self, function: Callable, *arrays: Array, abstract_only: bool = False
+    ) -> tuple[tuple[int, ...], np.dtype] | None:
+        """The result shape and dtype of `function(*arrays)`.
+
+        When `abstract_only` is true, return None if the backend needs an eager evaluation.
+        """
+
+    @staticmethod
+    def is_concrete(value: Any) -> bool:
         """Whether `value` holds numbers that can be read now, rather than being traced
         under a transformation. Decided from its type and storage alone, so asking never
         reads a traced value; printing a result asks before it shows a status."""
 
-    def check_traced_status(self, status: Any, fail: Callable) -> None:
+    @classmethod
+    def check_traced_status(cls, status: Any, fail: Callable) -> None:
         """Call `fail` with the worst nonzero status when the traced computation runs."""
         raise TypeError(
-            f"Cannot unwrap a traced result on {self.name}. Return .value and .status instead."
+            f"Cannot unwrap a traced result on {cls.name}. Return .value and .status instead."
         )
+
+    @staticmethod
+    def assert_status(status: Any, message: str, fail: Callable) -> None:
+        """Assert that every status is zero, with the backend's runtime assertion."""
+        ok = status == 0
+        assert ok if isinstance(ok, bool) else ok.all(), message
 
     def register(self, kind: type, data: tuple[str, ...], static: tuple[str, ...]) -> None:
         """Make instances of `kind` containers of arrays for the backend's

@@ -5,6 +5,7 @@ public import Mathlib.Analysis.Fourier.ZMod
 public import Mathlib.LinearAlgebra.Matrix.Circulant
 public import Mathlib.LinearAlgebra.Matrix.Trace
 public import Mathlib.LinearAlgebra.Matrix.NonsingularInverse
+public import Mathlib.LinearAlgebra.Matrix.Permutation
 public import Mathlib.LinearAlgebra.Matrix.SchurComplement
 public import Structax.Dense
 
@@ -13,6 +14,20 @@ public section
 /-! # Selections, structured storage, and block queries -/
 
 open scoped Matrix ComplexOrder
+
+/-- Diagonal storage is indexed by column minus row. An absent band is zero.
+For Toeplitz and circulant storage the entry is independent of the row; a
+transpose reverses the offset and reads the original row coordinate. -/
+theorem Structax.Structured.stored_diagonal {R : Type*} [Zero R] [Star R]
+    (band : ℤ → Option (ℤ → R)) (i k : ℤ) :
+    let A : Matrix ℤ ℤ R := Matrix.of fun i j ↦ ((band (j - i)).map (· i)).getD 0
+    A i (i + k) = ((band k).map (· i)).getD 0 ∧
+    Aᵀ i (i + k) = ((band (-k)).map (· (i + k))).getD 0 ∧
+    A.map star i (i + k) = star (((band k).map (· i)).getD 0) ∧
+    Aᴴ i (i + k) = star (((band (-k)).map (· (i + k))).getD 0) := by
+  have h₁ : i + k - i = k := by omega
+  have h₂ : i - (i + k) = -k := by omega
+  simp [Matrix.transpose_apply, Matrix.conjTranspose_apply, h₁, h₂]
 
 /-- The matrix which gathers the entries indexed by `f`, including repeated picks. -/
 @[expose] def Structax.selectionMatrix {R k n : Type*} [Zero R] [One R] [DecidableEq n]
@@ -185,6 +200,15 @@ theorem Structax.Structured.banded_lu_det {R n : Type*} [CommRing R]
     (hL : L.IsLowerTriangular) (hU : U.IsUpperTriangular) :
     (L * U).det = (∏ i, L i i) * ∏ i, U i i := by
   rw [Matrix.det_mul, Matrix.det_of_isLowerTriangular L hL, Matrix.det_of_isUpperTriangular hU]
+
+/-- A pivoted unit-lower factorization contributes the permutation sign and
+the product of upper-triangular pivots. -/
+theorem Structax.Structured.pivoted_banded_lu_det {R n : Type*} [CommRing R]
+    [Fintype n] [LinearOrder n] (σ : Equiv.Perm n) (L U : Matrix n n R)
+    (hL : L.IsLowerTriangular) (hU : U.IsUpperTriangular) (hd : ∀ i, L i i = 1) :
+    (σ.permMatrix R * (L * U)).det = (Equiv.Perm.sign σ : R) * ∏ i, U i i := by
+  rw [Matrix.det_mul, Matrix.det_permutation, Structax.Structured.banded_lu_det L U hL hU]
+  simp [hd]
 
 /-- A blockwise factorization assembles by taking direct sums of the bases and
 concatenating the diagonal entries. Taking every entry to be one gives the root form. -/

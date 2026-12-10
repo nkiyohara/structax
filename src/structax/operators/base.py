@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
+from functools import singledispatch
 from numbers import Number
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, overload
 
@@ -51,6 +52,12 @@ class _ArrayOperand(Protocol):
     def dtype(self) -> Any: ...
 
 
+@singledispatch
+def as_tensor_network(operand):
+    """Lift an operator into its registered tensor representation."""
+    raise TypeError(f"No tensor representation for {type(operand).__name__}")
+
+
 @dataclass(frozen=True, repr=False, eq=False, kw_only=True)
 class Operator(Structured):
     """A linear map from 𝔽ⁿ to 𝔽ᵐ, described by how it is built.
@@ -61,49 +68,18 @@ class Operator(Structured):
     has one when all its parts do.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
-    directly_solvable: ClassVar[bool] = False
-
-    def is_directly_solvable(self) -> bool:
-        """Whether this structure has a direct solve rule without factorization."""
-        return self.directly_solvable
-
-    def is_structured_block_bidiagonal(self) -> bool:
-        """Whether block bidiagonal rules should preserve the blocks' structure."""
-        return False
-
-    def has_specialized_apply(self) -> bool:
-        """Whether a dedicated structure-specific apply rule replaces `apply_leaf`."""
-        return self.is_structured_block_bidiagonal()
-
-    def is_scalar_triangular(self) -> bool:
-        """Whether scalar triangular identities apply to this operator."""
-        return False
-
-    def inverse_diagonal_guards(self, values, *, rtol):
-        """Additional Boolean checks for reciprocal triangular pivots.
-
-        The caller checks the pivots themselves. Implementations check stored
-        entries and pivot scales using the supplied one-entry relative tolerance.
-        Return an iterable of scalar predicates, computed only with kernels.
-        """
+    @property
+    def _stored_statuses(self):
         return ()
 
-    supports_principal_slice: ClassVar[bool] = False
-
-    def slice_principal(self, start: int, stop: int, valid) -> "Operator":
-        """Extract the contiguous principal submatrix `[start:stop, start:stop]`."""
-        raise Unsupported(f"{type(self).__name__} does not support contiguous principal slicing")
-
-    has_stored_frobenius_parts: ClassVar[bool] = False
-
-    def stored_frobenius_parts(self) -> tuple[Any, ...]:
-        """Disjoint stored entry arrays whose squared magnitudes sum to ‖A‖_F²."""
-        raise Unsupported(f"{type(self).__name__} does not expose stored Frobenius parts")
+    def known_inverse(self):
+        """An exact inverse already available in this representation, if any."""
+        return None
 
     bounded: ClassVar[bool] = True
-    bound_fields: ClassVar[tuple[str, ...] | None] = None
+    _bound_fields: ClassVar[tuple[str, ...] | None] = None
 
     properties: frozenset[Property] = static(default=frozenset())
 
@@ -115,6 +91,9 @@ class Operator(Structured):
             if len(text) <= 210 or depth == 0:
                 return text
 
+    def _display_shape(self):
+        return "×".join(str(int(size)) for size in self.shape)
+
     def _display_expression(self):
         return self
 
@@ -124,10 +103,15 @@ class Operator(Structured):
         raise NotImplementedError
 
     @property
+    def tensor_shape(self) -> tuple[int, ...]:
+        """Shape of the explicit entries, retaining the axes of a tensor boundary."""
+        return self.shape
+
+    @property
     def dtype(self) -> DType:
         """The result type of the scalars the operator holds, `None` when it holds no scalars,
         as a permutation does, and the token `"complex"` when its scalars are complex at the
-        precision of what it meets, as the Fourier transform's are."""
+        precision of what it meets, as the DFT transform's are."""
         raise NotImplementedError
 
     def matvec(self, x: Array) -> Array:
@@ -137,13 +121,13 @@ class Operator(Structured):
         `stx.apply` for a planned product. Kinds without a direct action, such as
         `Inverse`, raise `Unsupported`.
         """
-        return self.apply_parts(x, lambda part, value: part.matvec(value))
+        return self._apply_parts(x, lambda part, value: part.matvec(value))
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         """Apply a composite operator using `action(part, vector)` for its children."""
         raise Unsupported(f"{type(self).__name__} has no direct action")
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         """Stored diagonal entries and absolute off-diagonal row sums, or None.
 
         Implementations must use O(stored entries) work without forming the map.
@@ -159,7 +143,11 @@ class Operator(Structured):
     @property
     def H(self) -> "Operator":
         """The adjoint (conjugate transpose)."""
-        if self.properties.intersection((hermitian, positive_definite, positive_semidefinite)):
+        from .expressions import is_real
+
+        if self.properties.intersection((hermitian, positive_definite, positive_semidefinite)) or (
+            symmetric in self.properties and is_real(self.dtype)
+        ):
             return self
         if skew_hermitian in self.properties:
             return -self
@@ -168,9 +156,26 @@ class Operator(Structured):
     @property
     def T(self) -> "Operator":
         """The transpose."""
-        if symmetric in self.properties:
+        from .expressions import is_real
+
+        if symmetric in self.properties or (
+            self.properties.intersection((hermitian, positive_definite, positive_semidefinite))
+            and is_real(self.dtype)
+        ):
             return self
         return self._transform(False)
+
+    def sum(self, axis=None):
+        """Sum the selected tensor axes."""
+        return as_tensor_network(self).sum(axis)
+
+    def mean(self, axis=None):
+        """Average the selected tensor axes."""
+        return as_tensor_network(self).mean(axis)
+
+    def transpose(self, axes=None):
+        """Transpose the operator or permute its tensor axes."""
+        return self.T if axes is None else as_tensor_network(self).transpose(axes)
 
     def conj(self) -> "Operator":
         """Entrywise conjugation, distributed through the expression to its leaves."""
@@ -183,16 +188,16 @@ class Operator(Structured):
     @property
     def real(self) -> "Operator":
         """The entrywise real part as a real linear map."""
-        from .expressions import component
+        from .expressions import real_part
 
-        return component(self, False)
+        return real_part(self)
 
     @property
     def imag(self) -> "Operator":
         """The entrywise imaginary part as a real linear map."""
-        from .expressions import component
+        from .expressions import imag_part
 
-        return component(self, True)
+        return imag_part(self)
 
     def __add__(self, other: "Operator") -> "Operator":
         from .expressions import _summands
@@ -222,7 +227,9 @@ class Operator(Structured):
     def __mul__(self, scalar: Array) -> "Operator":
         from .expressions import Sum, _summands
 
-        if isinstance(scalar, Operator) or getattr(scalar, "shape", ()) != ():
+        if isinstance(scalar, Operator):
+            return NotImplemented
+        if getattr(scalar, "shape", ()) != ():
             raise TypeError("operator scaling needs a scalar")
         if not hasattr(scalar, "dtype") and not isinstance(scalar, Number):
             return NotImplemented
@@ -248,7 +255,7 @@ class Operator(Structured):
     def __matmul__(self, other: "Operator | Array") -> "Operator | Apply":
         """The product with another operator, or, with an array b, the query `A b`, to be
         answered by `stx.compute`. `matvec` is the product computed right away."""
-        from .builders import product
+        from .builders import multi_dot
 
         if not isinstance(other, Operator):
             if not hasattr(other, "shape") or not hasattr(other, "dtype"):
@@ -257,14 +264,14 @@ class Operator(Structured):
             from ..queries import apply
 
             return apply(self, other)
-        return product(self, other)
+        return multi_dot((self, other))
 
     def __rmatmul__(self, other: Array) -> "Apply":
         """The lazy product of a row vector and this operator."""
         if not hasattr(other, "shape") or not hasattr(other, "dtype"):
             return NotImplemented
         if len(other.shape) == 2:
-            raise ValueError("For a matrix B on the left of A, use stx.compute(A.T @ B.T).value.T")
+            raise ValueError("For a matrix B on the left of A, use stx.compute(A.T @ B.T).T")
         if len(other.shape) != 1:
             raise ValueError("left multiplication of an operator needs a one-dimensional vector")
         return self.T @ other
@@ -315,6 +322,10 @@ class Operator(Structured):
         return result
 
     __array_priority__ = 1000
+    __array_ufunc__ = None
+
+    def __array__(self, dtype=None, copy=None):
+        raise TypeError("Cannot convert Operator directly to an array; use stx.to_dense(op).")
 
     def _transform(self, adjoint):
         raise Unsupported(f"{type(self).__name__} has no orientation rule")
@@ -333,7 +344,7 @@ class Leaf(Operator):
     with transposed.
     """
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     orientation: Orientation = static(default="plain")
 
@@ -361,7 +372,7 @@ class Leaf(Operator):
 class Entrywise(Leaf):
     """Entries defined on a domain that can be restricted before evaluation."""
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     def _on_support(self, support):
         raise NotImplementedError
@@ -370,10 +381,14 @@ class Entrywise(Leaf):
 def bounded(a: Operator) -> bool:
     def visit(part):
         if isinstance(part, Operator):
-            names = part.bound_fields
+            names = part._bound_fields
             if names is None:
                 names = (item.name for item in fields(part) if not item.metadata.get("static"))
             return part.bounded and all(visit(getattr(part, name)) for name in names)
+        if isinstance(part, Structured):
+            return all(
+                visit(getattr(part, f.name)) for f in fields(part) if not f.metadata.get("static")
+            )
         if isinstance(part, (tuple, list)):
             return all(map(visit, part))
         return True
@@ -408,10 +423,19 @@ def same(a: Operator, b: Operator) -> bool:
 
 def canonical_sum(weights, terms, *, shape, dtype):
     """Construct a sum in first-seen order without reading array values."""
-    from .expressions import Sum
+    from .expressions import Inverse, Pseudoinverse, Sum, operators_in
     from .leaves import Zero
 
-    weights, terms = coalesce_terms(weights, terms, same)
+    # A zero coefficient still has to validate the domain of an inverse.
+    weights, terms = coalesce_terms(
+        weights,
+        terms,
+        same,
+        lambda term: any(
+            isinstance(op, (Inverse, Pseudoinverse)) or op._stored_statuses
+            for op in operators_in(term)
+        ),
+    )
     if not terms:
         return Zero(shape, dtype)
     result = Sum(weights, terms)

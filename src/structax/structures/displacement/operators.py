@@ -8,13 +8,14 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
-from ...ir import check, guard
+from ...ir import guard, require
 from ...ir.trace import Value
 from ...operators import (
     Array,
     Leaf,
     Operator,
 )
+from ...operators.capabilities import is_directly_solvable
 from ...operators.expressions import column_norm_product
 from ...operators.helpers import array_input
 from ...properties import Property, assume
@@ -32,7 +33,7 @@ def _dtype(*arrays):
 class CauchyLike(Leaf):
     """The entries (U Vᴴ)ᵢⱼ / (ωᵢ − λⱼ) for disjoint row and column nodes."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     omega: Array
     lam: Array
@@ -121,7 +122,7 @@ def loewner(mu: Array, lam: Array, w: Array, v: Array, *properties: Property) ->
 
 def _guard_separation(values, separated):
     return (
-        guard(values, check(separated))
+        guard(values, require(separated))
         if isinstance(values, Value)
         else k.where(separated, values, float("nan"))
     )
@@ -131,15 +132,13 @@ def _guard_separation(values, separated):
 class GKOFactor(Leaf):
     """Pivoted LU stored as the source and the generator rows at each pivot."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     source: CauchyLike
     permutation: Array
     left_pivots: Array
     right_pivots: Array
     pivots: Array
-
-    directly_solvable: ClassVar[bool] = True
 
     @property
     def shape(self):
@@ -154,6 +153,11 @@ class GKOFactor(Leaf):
 
     def norm_bound(self):
         return self.source.norm_bound()
+
+
+@is_directly_solvable.register
+def _gko_factor_solve(op: GKOFactor) -> bool:
+    return True
 
 
 register_kinds()

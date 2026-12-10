@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import reduce
 from operator import index
 from typing import Any
@@ -11,7 +12,6 @@ import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
-from ..answers import Status
 from ..backends import arithmetic_dtype, canonical_dtype, working_dtype
 from ..fields import (
     array_leaves,
@@ -24,10 +24,11 @@ from ..properties import (
     full_column_rank,
     full_row_rank,
     implied,
-    isometry,
+    isometric,
     positive_semidefinite,
 )
-from .positive import PositiveScalar, checked_positive
+from ..result import Status
+from .positive_scalars import PositiveScalar, checked_positive
 
 Array = Any
 
@@ -225,7 +226,7 @@ def transposed_properties(properties):
     swapped = {
         full_column_rank: full_row_rank,
         full_row_rank: full_column_rank,
-        isometry: full_row_rank,
+        isometric: full_row_rank,
     }
     return frozenset(swapped.get(p, p) for p in properties if p != diagonally_dominant)
 
@@ -332,13 +333,34 @@ def checked_psd_diagonal(values, properties):
     return guard(values, check(valid, otherwise=int(Status.VIOLATED)))
 
 
-def coalesce_terms(weights, terms, equal):
+def _combined_weight(left, right):
+    literals = (int, float, complex)
+    types = type(left), type(right)
+    if types == (int, int) or not all(kind in literals for kind in types):
+        return left + right
+    try:
+        result = left + right
+        exact_real = Fraction(left.real) + Fraction(right.real)
+        exact_imag = Fraction(left.imag) + Fraction(right.imag)
+        if (Fraction(result.real), Fraction(result.imag)) == (exact_real, exact_imag):
+            return result
+    except (ValueError, OverflowError):
+        pass
+    # Keep the two literals as separate terms. A later cancellation may make
+    # their full sum representable without losing a smaller coefficient.
+    return NotImplemented
+
+
+def coalesce_terms(weights, terms, equal, keep_zero=None):
     """Combine structurally equal terms, dropping only literal scalar zeros."""
     combined, unique = [], []
     for weight, term in zip(weights, terms, strict=True):
         for i, previous in enumerate(unique):
             if equal(previous, term):
-                combined[i] = combined[i] + weight
+                total = _combined_weight(combined[i], weight)
+                if total is NotImplemented:
+                    continue
+                combined[i] = total
                 break
         else:
             unique.append(term)
@@ -347,5 +369,6 @@ def coalesce_terms(weights, terms, equal):
         (weight, term)
         for weight, term in zip(combined, unique, strict=True)
         if not (type(weight) in (int, float, complex) and weight == 0)
+        or (keep_zero is not None and keep_zero(term))
     ]
     return tuple(zip(*retained, strict=True)) if retained else ((), ())

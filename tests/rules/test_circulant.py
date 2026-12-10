@@ -6,39 +6,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
 from structax.ir import run
-from structax.planner.structure import split
+from structax.planner.structure import separate_inputs
 from structax.rules.core import infer
 from structax.rules.structured import circulant_column
 
-jax.config.update("jax_enable_x64", True)
-
 PD = stx.positive_definite
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def convert(x):
-            return torch.as_tensor(np.asarray(x).copy())
-
-        key = torch.tensor(31)
-    elif name == "jax":
-        convert, key = jnp.asarray, jax.random.key(31)
-    else:
-        convert, key = np.asarray, np.asarray(31)
-    with stx.use_backend(name):
-        yield name, convert, key
-
-
-def array(value):
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
 
 
 def circulant_dense(column):
@@ -47,48 +24,51 @@ def circulant_dense(column):
 
 @pytest.mark.parametrize("scale", [1e-20, 1.0, 1e20])
 def test_rounded_hermitian_circulant_solve(backend, scale):
-    _, convert, _ = backend
+    convert = backend.array
     n = 9
     rng = np.random.default_rng(0)
     lam = 1 + rng.uniform(0, 1, n)
     lam = (lam + np.roll(lam[::-1], 1)) / 2
     c = np.real(np.fft.ifft(lam)) * scale
-    result = stx.compute(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(n))))
+    result = stx.results(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(n))))
     assert result.ok
     np.testing.assert_allclose(
-        array(result.value), np.linalg.solve(circulant_dense(c), np.ones(n)), rtol=3e-14
+        to_host_array(result.value), np.linalg.solve(circulant_dense(c), np.ones(n)), rtol=3e-14
     )
 
 
 @pytest.mark.parametrize("complex_column", [False, True])
 def test_circulant_rejects_genuine_hermitian_violations(backend, complex_column):
-    _, convert, _ = backend
+    convert = backend.array
     c = np.array([3.0, 0.2, 0.0, 0.2])
     if complex_column:
         c = c.astype(complex)
         c[0] += 1e-3j
     else:
         c[1] += 1e-3
-    result = stx.compute(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(4))))
+    result = stx.results(stx.solve(stx.circulant(convert(c), PD), convert(np.ones(4))))
     assert result.status == stx.Status.VIOLATED
 
 
 def test_complex_hermitian_circulant_retains_complex_actions(backend):
-    _, convert, _ = backend
+    convert = backend.array
     eigenvalues = 1 + np.random.default_rng(4).uniform(size=9)
     column = np.fft.ifft(eigenvalues)
     rhs = np.arange(1.0, 10.0)
-    result = stx.compute(stx.solve(stx.circulant(convert(column), PD), convert(rhs)))
-    assert result.ok and array(result.value).dtype.kind == "c"
+    result = stx.results(stx.solve(stx.circulant(convert(column), PD), convert(rhs)))
+    assert result.ok and to_host_array(result.value).dtype.kind == "c"
     np.testing.assert_allclose(
-        array(result.value), np.linalg.solve(circulant_dense(column), rhs), rtol=3e-14, atol=3e-14
+        to_host_array(result.value),
+        np.linalg.solve(circulant_dense(column), rhs),
+        rtol=3e-14,
+        atol=3e-14,
     )
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("kind", ["logdet", "inverse_trace"])
 def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
-    name, convert, _ = backend
+    name, convert = backend.name, backend.array
     n = 12
     k = np.arange(n)
     c = np.exp(-np.minimum(k, n - k) / 2.0) + (k == 0)
@@ -98,11 +78,11 @@ def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
     def f(s):
         a = (
             stx.circulant(convert(c), PD)
-            + stx.positive(s) * stx.identity(n)
+            + stx.positive_scalar(s) * stx.identity(n)
             + stx.low_rank(convert(u))
         )
         query = stx.logdet(a) if kind == "logdet" else stx.trace(stx.inv(a))
-        return stx.compute(query).value
+        return stx.compute(query)
 
     s = convert(0.7)
     inverse = np.linalg.inv(base + 0.7 * np.eye(n))
@@ -110,7 +90,7 @@ def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
         np.linalg.slogdet(base + 0.7 * np.eye(n))[1] if kind == "logdet" else np.trace(inverse)
     )
     derivative = np.trace(inverse) if kind == "logdet" else -np.trace(inverse @ inverse)
-    np.testing.assert_allclose(array(f(s)), expected, rtol=3e-14)
+    np.testing.assert_allclose(to_host_array(f(s)), expected, rtol=3e-14)
     if name == "jax":
         actual = jax.jit(jax.grad(f))(s)
     elif name == "torch":
@@ -120,7 +100,7 @@ def test_circulant_shift_update_value_and_reverse_derivative(backend, kind):
         # NumPy supplies primal arithmetic; its derivative is checked by differences.
         actual = (f(s + 1e-5) - f(s - 1e-5)) / 2e-5
     np.testing.assert_allclose(
-        array(actual), derivative, rtol=2e-9 if name == "numpy" else 3e-14, atol=3e-14
+        to_host_array(actual), derivative, rtol=2e-9 if name == "numpy" else 3e-14, atol=3e-14
     )
 
 
@@ -158,13 +138,13 @@ SAMPLE_CASES = [
 @pytest.mark.slow
 @pytest.mark.parametrize("kind,composition", SAMPLE_CASES)
 def test_positive_samples_exact_covariance_and_derivatives(backend, kind, composition):
-    name, convert, key = backend
+    name, convert, key = backend.name, backend.array, backend.key(31)
     base, matrix = sample_base(kind, convert)
     u = np.random.default_rng(2).standard_normal((4, 2)) / 4
     update = stx.low_rank(convert(u))
 
     def covariance(s):
-        weight = stx.positive(s)
+        weight = stx.positive_scalar(s)
         if composition == "weighted_update":
             return base + weight * update
         if composition == "shift_update":
@@ -178,8 +158,8 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         if composition == "shift_update"
         else 0.7 * matrix
     )
-    query = stx.sample(covariance(convert(0.7)), key, count=64)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    query = stx.sample(covariance(convert(0.7)), key, num_samples=64)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     if composition != "scaled":
         assert "sample_sum" in plan.explain()
     # Replay the actual sampling program on orthogonal independent noise coordinates.
@@ -199,19 +179,19 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         return convert(real.astype(dtype))
 
     numerical = SimpleNamespace(kernels={**plan.backend.kernels, "normal": normal})
-    _, inputs = split(query, backend=name)
-    output = run(plan.program, inputs, numerical)[0]
-    assert int(array(output.status)) == stx.Status.OK
-    z = array(output.value)
+    _, inputs = separate_inputs(query, backend=name)
+    output = run(plan._program, inputs, numerical)[0]
+    assert int(to_host_array(output.status)) == stx.Status.OK
+    z = to_host_array(output.value)
     np.testing.assert_allclose(z @ z.T, expected, rtol=3e-14, atol=3e-14)
 
     def f(s):
         return stx.compute(
-            stx.sample(covariance(s), key, count=3), limits=stx.Limits(form=0)
-        ).value.sum()
+            stx.sample(covariance(s), key, num_samples=3), limits=stx.Limits(max_dense_entries=0)
+        ).sum()
 
     s = convert(0.7)
-    difference = (array(f(s + 1e-5)) - array(f(s - 1e-5))) / 2e-5
+    difference = (to_host_array(f(s + 1e-5)) - to_host_array(f(s - 1e-5))) / 2e-5
     if name == "jax":
         derivative = jax.grad(f)(s)
         np.testing.assert_allclose(
@@ -222,35 +202,35 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         derivative = pytest.importorskip("torch").autograd.grad(f(s), s)[0]
     else:
         derivative = (f(s + 2e-5) - f(s - 2e-5)) / 4e-5
-    np.testing.assert_allclose(array(derivative), difference, rtol=2e-8, atol=2e-9)
+    np.testing.assert_allclose(to_host_array(derivative), difference, rtol=2e-8, atol=2e-9)
     for bad in (0.0, -0.1, np.nan, np.inf):
-        failed = plan(stx.sample(covariance(convert(bad)), key, count=64))
+        failed = plan.results(stx.sample(covariance(convert(bad)), key, num_samples=64))
         assert failed.status == stx.Status.VIOLATED
-        assert np.isnan(array(failed.value)).all()
+        assert np.isnan(to_host_array(failed.value)).all()
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("n", [8, 16])
 def test_positive_scaled_inverse_uses_kronecker_diagonal(backend, n):
-    _, convert, _ = backend
+    convert = backend.array
     a = stx.toeplitz(convert([3.0, 0.2]), PD, n=n)
     base = stx.kron(a, a)
-    literal = stx.plan(stx.diagonal(stx.inv(2.0 * base)), limits=stx.Limits(form=0))
-    query = stx.diagonal(stx.inv(stx.positive(convert(2.0)) * base))
-    promised = stx.plan(query, limits=stx.Limits(form=0))
+    literal = stx.plan(stx.diagonal(stx.inv(2.0 * base)), limits=stx.Limits(max_dense_entries=0))
+    query = stx.diagonal(stx.inv(stx.positive_scalar(convert(2.0)) * base))
+    promised = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "diagonal_kron" in promised.explain()
     assert "diagonal_by_columns" not in promised.explain()
     # The only extra work is the fixed-size runtime scalar promise check.
-    assert promised.program.work.flops.value == literal.program.work.flops.value + 6
+    assert promised._program.work.flops.value == literal._program.work.flops.value + 6
     np.testing.assert_allclose(
-        array(promised(query).value),
-        array(literal(stx.diagonal(stx.inv(2.0 * base))).value),
+        to_host_array(promised(query)),
+        to_host_array(literal(stx.diagonal(stx.inv(2.0 * base)))),
         rtol=3e-14,
     )
     for bad in (0.0, -1.0, np.nan, np.inf):
-        failed = promised(stx.diagonal(stx.inv(stx.positive(convert(bad)) * base)))
+        failed = promised.results(stx.diagonal(stx.inv(stx.positive_scalar(convert(bad)) * base)))
         assert failed.status == stx.Status.VIOLATED
-        assert np.isnan(array(failed.value)).all()
+        assert np.isnan(to_host_array(failed.value)).all()
 
 
 @pytest.mark.slow
@@ -265,7 +245,9 @@ def test_scaled_inverse_diagonal_offsets_and_derivative(offset):
     expected = np.diagonal(np.linalg.inv(dense), offset=offset).sum()
 
     def f(s):
-        return stx.compute(stx.diagonal(stx.inv(stx.positive(s) * base), offset=offset)).value.sum()
+        return stx.compute(
+            stx.diagonal(stx.inv(stx.positive_scalar(s) * base), offset=offset)
+        ).sum()
 
     np.testing.assert_allclose(f(jnp.asarray(2.0)), expected / 2, rtol=3e-14, atol=1e-15)
     np.testing.assert_allclose(jax.grad(f)(jnp.asarray(2.0)), -expected / 4, rtol=3e-14, atol=1e-15)
@@ -276,38 +258,35 @@ def test_unconstrained_array_shift_gets_positive_guidance():
     with pytest.raises(stx.PlanningError) as error:
         stx.plan(
             stx.solve(a + jnp.asarray(0.7) * stx.identity(5), jnp.ones(5), method=stx.CG()),
-            limits=stx.Limits(form=0),
+            limits=stx.Limits(max_dense_entries=0),
         )
-    assert any("stx.positive(s)" in option for option in error.value.options)
-    constrained = a + stx.positive(jnp.asarray(0.7)) * stx.identity(5)
-    assert PD in infer(constrained, stx.rules.default_rules)
-    assert stx.compute(
-        stx.solve(constrained, jnp.ones(5), method=stx.CG()), limits=stx.Limits(form=0)
+    assert any("stx.positive_scalar(s)" in option for option in error.value.options)
+    constrained = a + stx.positive_scalar(jnp.asarray(0.7)) * stx.identity(5)
+    assert PD in infer(constrained, stx.default_rules)
+    assert stx.results(
+        stx.solve(constrained, jnp.ones(5), method=stx.CG()),
+        limits=stx.Limits(max_dense_entries=0),
     ).ok
 
 
 def test_toeplitz_diagonal_sum_infers_pd_and_suggests_cg_and_circulants():
     a = stx.toeplitz(jnp.exp(-jnp.arange(5.0)), PD) + stx.diag(jnp.arange(1.0, 6.0), PD)
-    assert PD in infer(a, stx.rules.default_rules)
+    assert PD in infer(a, stx.default_rules)
     with pytest.raises(stx.PlanningError) as error:
-        stx.plan(stx.solve(a, jnp.ones(5)), limits=stx.Limits(form=0))
+        stx.plan(stx.solve(a, jnp.ones(5)), limits=stx.Limits(max_dense_entries=0))
     options = " ".join(error.value.options)
     assert "stx.CG()" in options
-    assert "stx.chan_preconditioner" in options and "stx.strang_preconditioner" in options
-    preconditioner = stx.chan_preconditioner(a.terms[0])
-    assert stx.compute(
+    assert (
+        "stx.preconditioning.chan_preconditioner" in options
+        and "stx.preconditioning.strang_preconditioner" in options
+    )
+    preconditioner = stx.preconditioning.chan_preconditioner(a.terms[0])
+    assert stx.results(
         stx.solve(a, jnp.ones(5), method=stx.CG(preconditioner=preconditioner)),
-        limits=stx.Limits(form=0),
+        limits=stx.Limits(max_dense_entries=0),
     ).ok
 
 
-@pytest.fixture(autouse=False)
-def precision():
-    with jax.enable_x64():
-        yield
-
-
-@pytest.mark.usefixtures("precision")
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
 def test_public_circulant_column_respects_orientation(orientation):
     column = np.array([4.0, 0.5 + 0.2j, -0.1j])

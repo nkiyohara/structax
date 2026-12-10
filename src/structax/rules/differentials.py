@@ -4,11 +4,12 @@ their separation, and the coefficients of a truncated pseudoinverse. Each is sta
 and read in either direction."""
 
 from dataclasses import replace
+from functools import reduce
 
 from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..ir import ask, check
+from ..ir import ask, require
 from ..methods import SLQ, Hutchinson, Lanczos
 from ..methods import tolerance as method_tolerance
 from ..operators import (
@@ -25,11 +26,21 @@ from ..operators import (
     Triangular,
     diag,
     inv,
+    kron,
     operators_in,
     same,
 )
-from ..queries import Diag, LeastSquares, SVDvals, Trace, apply, diagonal, solve, working_precision
-from . import shapes, spectral
+from ..queries import (
+    DiagonalEntries,
+    LeastSquares,
+    SingularValues,
+    Trace,
+    apply,
+    diagonal,
+    solve,
+    working_precision,
+)
+from . import forms, spectral
 from .closure import as_original
 from .named import sign_probes
 from .schur_values import magnitude_order
@@ -51,7 +62,7 @@ def pseudoinverse_rank_checks(a):
     if isinstance(a, (Kronecker, BlockDiagonal)):
         axes = a.factors if isinstance(a, Kronecker) else a.blocks
         return tuple(status for axis in axes for status in pseudoinverse_rank_checks(axis))
-    parts = shapes.isometric.parts(a)
+    parts = forms.isometric.parts(a)
     if parts is None:
         raise Unsupported("the pseudoinverse derivative needs saved isometric factors")
     _, core, _ = parts
@@ -59,7 +70,42 @@ def pseudoinverse_rank_checks(a):
         # The triangular solve has already checked its pivots.
         return ()
     _, sigma, _ = spectral.singular_parts(a)
-    return (check(kernels.all(spectral.resolved_singular_values(a, sigma))),)
+    return (require(kernels.all(spectral.resolved_singular_values(a, sigma))),)
+
+
+def least_squares_rank_checks(query):
+    """An unstated exact rank must be full for the least-squares variation."""
+    a = query.operator
+    full_rank = min(map(int, a.shape))
+    if query.rank is not None or query.rtol is not None or not full_rank:
+        return ()
+    form = a.factorization if isinstance(a, Factored) else a
+    parts = forms.isometric.parts(form)
+    if parts is None:
+        return (_least_squares_projection_check(query),)
+    if min(map(int, parts[1].shape)) < full_rank:
+        return (require(kernels.constant(value=False, dtype="bool")),)
+    return pseudoinverse_rank_checks(form)
+
+
+def _least_squares_projection_check(query):
+    """Certify rank from the projector on the smaller side using the selected fit."""
+    a = query.operator
+    if a.shape[0] < a.shape[1]:
+        a = a.H
+    n = a.shape[1]
+
+    def error(index):
+        unit = kernels.one_hot(index, n=n, dtype=working_precision(a, query.vector))
+        rhs = ask(apply(a, unit))
+        projected = ask(replace(query, operator=a, vector=rhs))
+        difference = kernels.abs(projected - unit)
+        return kernels.sum(difference * difference)
+
+    errors = kernels.map(error, (kernels.arange(n=n),), count=n, column_loop=True)
+    # A deficient projector has Frobenius distance at least one from identity.
+    # Leave a margin for rounding and errors in an iterative fit.
+    return require(kernels.sum(errors) < 0.25)
 
 
 def require_apply(a):
@@ -75,7 +121,7 @@ def require_apply(a):
 
 def projection_fit(a, vector):
     """A⁺ A b as a least-squares problem, with the projector's rank or cutoff."""
-    rhs = ask(apply(a.operand, vector), columns=True)
+    rhs = ask(apply(a.operand, vector), per_column=True)
     return LeastSquares(operator=a.operand, vector=rhs, rtol=a.rtol, rank=a.rank)
 
 
@@ -86,7 +132,7 @@ def jacobi_variation(query, operator):
     fixed = query.operator
     if query.method is None and isinstance(operator, Dense):
         inverse = ask(
-            solve(fixed, kernels.eye(n=operator.shape[0], dtype=operator.dtype)), columns=True
+            solve(fixed, kernels.eye(n=operator.shape[0], dtype=operator.dtype)), per_column=True
         )
         return kernels.sum(kernels.transpose(inverse) * operator.oriented(operator.matrix))
     if query.method is None and _shared_transform(fixed, operator) is not None:
@@ -97,16 +143,16 @@ def jacobi_variation(query, operator):
         return column[0] * lags[0] + kernels.sum(
             column[1:] * kernels.conj(lags[1:]) + row[1:] * lags[1:]
         )
-    if isinstance(query.method, SLQ) and query.method.solve is not None:
+    if isinstance(query.method, SLQ) and query.method.inner_method is not None:
         method = query.method
-        probes = sign_probes(fixed, query.key, method.probes)
+        probes = sign_probes(fixed, query.key, method.num_probes)
         if isinstance(fixed, Inverse):
-            right = ask(solve(fixed.operand, probes, method=method.solve))
+            right = ask(solve(fixed.operand, probes, method=method.inner_method))
             left, image = probes, -ask(apply(operator.operand, right))
         else:
-            left = ask(solve(fixed.H, probes, method=method.solve))
+            left = ask(solve(fixed.H, probes, method=method.inner_method))
             image = ask(apply(operator, probes))
-        return kernels.sum(kernels.sum(kernels.conj(left) * image, axis=0) / method.probes)
+        return kernels.sum(kernels.sum(kernels.conj(left) * image, axis=0) / method.num_probes)
     if isinstance(fixed, Inverse):
         return -ask(Trace(operator=fixed @ operator.operand))
     return ask(Trace(operator=inv(fixed) @ operator))
@@ -157,7 +203,7 @@ def _shared_transform(fixed, varied):
 
 def _hermitian_toeplitz_form(a):
     while isinstance(a, Factored):
-        a = a.form
+        a = a.factorization
     return isinstance(a, ToeplitzLevinson)
 
 
@@ -168,10 +214,10 @@ def inverse_probe_solutions(query):
     method = query.method
     if not isinstance(query.operator, Inverse) or not isinstance(method, Hutchinson):
         return None
-    if method.solve is None:
+    if method.inner_method is None:
         return None
-    probes = sign_probes(query.operator, query.key, method.probes)
-    return probes, ask(apply(query.operator, probes, method=method.solve))
+    probes = sign_probes(query.operator, query.key, method.num_probes)
+    return probes, ask(apply(query.operator, probes, method=method.inner_method))
 
 
 def projected_column(left, operator, right, index):
@@ -181,33 +227,58 @@ def projected_column(left, operator, right, index):
     return ask(apply(left.H, ask(apply(operator, column))))
 
 
-def eigenvalue_variation(fixed, operator, value):
+def eigenvalue_variation(fixed, value, k, which, *, original):
     """dλᵢ = (X⁻¹ dA X)ᵢᵢ with the eigenvectors X of the plan's eigen form held fixed, and
-    −λᵢ² (X⁻¹ dK X)ᵢᵢ for an inverse A = K⁻¹, in the order of the answer: ascending for a
-    Hermitian spectrum, decreasing magnitude otherwise. Without a saved eigen form
-    there is no derivative."""
-    parts = shapes.eigen.parts(fixed)
+    −λᵢ² (X⁻¹ dK X)ᵢᵢ for an inverse A = K⁻¹, in the order of the requested spectrum."""
+    parts = _eigen_parts(fixed)
     if parts is None:
-        if shapes.gram_factor(operator) is not None:
+        if forms.gram_factor(original) is not None:
             raise Unsupported(
                 "the derivative of a Gram spectrum needs its eigenvectors, "
                 "which this plan does not form"
             )
         raise Unsupported("the derivative needs the saved eigenvectors")
     basis, middle = parts
-    inverse = isinstance(operator, Inverse)
-    varied = operator.operand if inverse else operator
-    changes = ask(Diag(operator=inv(basis) @ varied @ basis))
-    hermitian = value.dtype.kind != "c"
     eigenvalues = ask(diagonal(middle))
-    if inverse:
-        changes = -eigenvalues * changes * eigenvalues
-    order = (
-        kernels.argsort(kernels.real(eigenvalues))
-        if hermitian
-        else magnitude_order(eigenvalues, "largest")
-    )
-    return as_original(kernels.gather(changes, order), value.dtype)
+    values = as_original(eigenvalues, value.dtype)
+    statuses = [eigenvalue_separation(values)]
+    hermitian = value.dtype.kind != "c"
+    if hermitian:
+        order = kernels.argsort(values)
+        if k is not None and which == "largest":
+            order = kernels.flip(order)
+    else:
+        order = magnitude_order(values, "largest" if k is None else which)
+        n = int(values.shape[0])
+        if n > 1:
+            magnitudes = kernels.abs(kernels.gather(values, order))
+            gap = tolerance(n, magnitudes.dtype) * kernels.max(magnitudes)
+            # Include the first omitted magnitude, since a tie there changes selection.
+            magnitudes = magnitudes if k is None else magnitudes[: k + 1]
+            separated = kernels.abs(magnitudes[1:] - magnitudes[:-1]) > gap
+            statuses.append(require(kernels.all(separated)))
+    order = order[:k]
+
+    def variation(operator):
+        inverse = isinstance(operator, Inverse)
+        varied = operator.operand if inverse else operator
+        changes = ask(DiagonalEntries(operator=inv(basis) @ varied @ basis))
+        if inverse:
+            changes = -eigenvalues * changes * eigenvalues
+        return as_original(kernels.gather(changes, order), value.dtype)
+
+    return variation, statuses
+
+
+def _eigen_parts(a):
+    if not isinstance(a, Kronecker):
+        return forms.eigen.parts(a)
+    # Exact Kronecker spectra can be read from the axes without saving a whole form.
+    parts = tuple(_eigen_parts(axis) for axis in a.factors)
+    if any(part is None for part in parts):
+        return None
+    bases, middles = zip(*parts, strict=True)
+    return kron(*bases), diag(reduce(kernels.kron, (ask(diagonal(m)) for m in middles)))
 
 
 def eigenvalue_separation(values):
@@ -226,7 +297,7 @@ def eigenvalue_separation(values):
     else:
         ordered = kernels.sort(values)
         distinct = kernels.gt(ordered[1:] - ordered[:-1], gap)
-    return check(kernels.all(distinct))
+    return require(kernels.all(distinct))
 
 
 def singular_value_separation(ordered, inactive, dimension):
@@ -237,7 +308,7 @@ def singular_value_separation(ordered, inactive, dimension):
     apart = kernels.gt(ordered[:-1] - ordered[1:], gap)
     distinct = kernels.all(kernels.where(inactive[:-1] & inactive[1:], True, apart))
     positive = kernels.all(kernels.where(inactive, True, kernels.gt(ordered, gap)))
-    return check(distinct & positive)
+    return require(distinct & positive)
 
 
 def ritz_directions(query, held):
@@ -253,12 +324,12 @@ def ritz_directions(query, held):
     valid = kernels.all(converged) & separated
     right = vectors[:, :k]
     left = right
-    if isinstance(query, SVDvals):
+    if isinstance(query, SingularValues):
         positive = kernels.gt(theta[:k], gap)
         valid = valid & kernels.all(positive)
         singular = kernels.sqrt(kernels.where(positive, theta[:k], 1))
         left = ask(apply(query.operator, right)) / singular[None, :]
-    return left, right, check(valid)
+    return left, right, require(valid)
 
 
 def truncation(sigma, rtol, dimension):
@@ -269,7 +340,7 @@ def truncation(sigma, rtol, dimension):
     scale = kernels.max(sigma) if int(sigma.shape[0]) else 0
     threshold = rtol * scale
     gap = tolerance(dimension, sigma.dtype) * scale
-    separated = check(kernels.all(kernels.gt(kernels.abs(sigma - threshold), gap)))
+    separated = require(kernels.all(kernels.gt(kernels.abs(sigma - threshold), gap)))
     return keep, reciprocal, separated
 
 
@@ -293,12 +364,12 @@ def truncated_coefficients(sigma, keep, reciprocal, s, active, h):
 def divided_differences(function, values, f, lam, f_lam):
     """Column j of the first divided differences of f on the eigenvalues:
     (f(λᵢ) − f(λⱼ)) / (λᵢ − λⱼ), and f′(λᵢ) where λᵢ = λⱼ."""
-    if function.name == "sqrt":
+    if function.name == "sqrtm":
         return 1 / (f + f_lam)
     delta = values - lam
     # The midpoint slope has quadratic relative error in a close pair. It also
     # gives the derivative on an entire repeated-eigenvalue subspace.
-    scale = 1 if function.name == "exp" else kernels.maximum(kernels.abs(values), kernels.abs(lam))
+    scale = 1 if function.name == "expm" else kernels.maximum(kernels.abs(values), kernels.abs(lam))
     near = kernels.le(kernels.abs(delta), tolerance(1, values.dtype, c=1.0) ** (1 / 3) * scale)
     quotient = (f - f_lam) / kernels.where(near, 1, delta)
     return kernels.where(near, function.slope(lam + 0.5 * delta), quotient)
@@ -306,7 +377,7 @@ def divided_differences(function, values, f, lam, f_lam):
 
 def inverse_endpoints(a):
     """First and last inverse columns, reusing saved Levinson generators."""
-    form = a.form if isinstance(a, Factored) else a
+    form = a.factorization if isinstance(a, Factored) else a
     if isinstance(form, ToeplitzLevinson):
         last = form.last / form.variances[-1]
         if form.orientation in ("transpose", "conjugate"):

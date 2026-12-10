@@ -4,34 +4,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax import kernels as k
-from structax.operators import PositiveScalar, Sum, positive, same
-from structax.operators.positive import checked_positive
-from structax.planner.structure import join, split
+from structax.operators import PositiveScalar, Sum, positive_scalar, same
+from structax.operators.positive_scalars import checked_positive
+from structax.planner.structure import bind_inputs, separate_inputs
 from structax.rules.core import infer
-
-jax.config.update("jax_enable_x64", True)
-
-
-@pytest.fixture(params=["numpy", "jax", "torch"])
-def backend(request):
-    name = request.param
-    if name == "torch":
-        torch = pytest.importorskip("torch")
-
-        def convert(value):
-            return torch.as_tensor(np.asarray(value).copy())
-    else:
-        convert = np.asarray if name == "numpy" else jnp.asarray
-    with stx.use_backend(name):
-        yield name, convert
-
-
-def array(value):
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
-
 
 U = np.array([[0.2, 0.4], [-0.1, 0.3], [0.5, -0.2], [0.1, 0.6], [-0.3, 0.1]])
 
@@ -42,7 +22,10 @@ D = np.linspace(0.8, 1.2, 5)
 
 def operator(convert, s=1.3, eps=0.7, *, diagonal=False):
     base = stx.diag(convert(D), stx.positive_definite) if diagonal else stx.identity(5)
-    return positive(convert(s)) * stx.low_rank(convert(U)) + positive(convert(eps)) * base
+    return (
+        positive_scalar(convert(s)) * stx.low_rank(convert(U))
+        + positive_scalar(convert(eps)) * base
+    )
 
 
 def query_for(a, b, kind):
@@ -51,37 +34,37 @@ def query_for(a, b, kind):
     if kind == "logdet":
         return stx.logdet(a)
     if kind == "quad":
-        return stx.quad(stx.inv(a), b)
-    return stx.root(a, method=stx.QRCholesky() if kind == "qr" else None)
+        return stx.quadratic_form(stx.inv(a), b)
+    return stx.sqrt_factor(a, method=stx.QRCholesky() if kind == "qr" else None)
 
 
 @pytest.mark.parametrize("value", [0, -1, -0.5, float("nan"), float("inf"), -float("inf")])
 def test_invalid_literals(value):
     with pytest.raises(ValueError, match="positive"):
-        positive(value)
+        positive_scalar(value)
 
 
 @pytest.mark.parametrize("value", [True, False, 1j, 2 + 0j, "2", None])
 def test_invalid_scalar_types(value):
     with pytest.raises(TypeError):
-        positive(value)
+        positive_scalar(value)
 
 
 def test_array_metadata_validation(backend):
-    _, convert = backend
+    convert = backend.array
     for value in (convert(True), convert(2 + 0j)):
         with pytest.raises(TypeError):
-            positive(value)
+            positive_scalar(value)
     with pytest.raises(ValueError, match="scalar"):
-        positive(convert([1.0]))
+        positive_scalar(convert([1.0]))
     for value in (0.0, -1.0, np.nan, np.inf):
-        promised = positive(convert(value))
-        assert np.isnan(array(checked_positive(promised)))
+        promised = positive_scalar(convert(value))
+        assert np.isnan(to_host_array(checked_positive(promised)))
 
 
 def test_arithmetic_closure_and_arrays(backend):
-    _, convert = backend
-    p, q = positive(convert(2.0)), positive(convert(3.0))
+    convert = backend.array
+    p, q = positive_scalar(convert(2.0)), positive_scalar(convert(3.0))
     for actual, expected in (
         (p * q, 6),
         (p + q, 5),
@@ -95,7 +78,7 @@ def test_arithmetic_closure_and_arrays(backend):
         (p**0, 1),
     ):
         assert isinstance(actual, PositiveScalar)
-        np.testing.assert_allclose(array(checked_positive(actual)), expected, rtol=2e-15)
+        np.testing.assert_allclose(to_host_array(checked_positive(actual)), expected, rtol=2e-15)
     for actual, expected in (
         (-p, -2),
         (-1 * p, -2),
@@ -105,59 +88,59 @@ def test_arithmetic_closure_and_arrays(backend):
         (p - 1, 1),
     ):
         assert not isinstance(actual, PositiveScalar)
-        np.testing.assert_allclose(array(actual), expected)
+        np.testing.assert_allclose(to_host_array(actual), expected)
     mask = convert([0.0, 1.0, 0.0, 2.0])
     for actual in (mask / p, p * mask / 4, mask * p / 4):
-        np.testing.assert_allclose(array(actual), [0, 0.5, 0, 1])
-    result = stx.compute(stx.diagonal(stx.diag(mask / p)), limits=stx.Limits(form=0))
+        np.testing.assert_allclose(to_host_array(actual), [0, 0.5, 0, 1])
+    result = stx.results(stx.diagonal(stx.diag(mask / p)), limits=stx.Limits(max_dense_entries=0))
     assert result.ok
-    np.testing.assert_allclose(array(result.value), [0, 0.5, 0, 1])
-    assert positive(p) is p and p.conjugate() is p
+    np.testing.assert_allclose(to_host_array(result.value), [0, 0.5, 0, 1])
+    assert positive_scalar(p) is p and p.conjugate() is p
 
 
 def test_weight_normal_form_and_structure(backend):
-    _, convert = backend
+    convert = backend.array
     value = convert(2.0)
-    p, a = positive(value), stx.identity(5)
-    for scaled in (p * a, a * p, a / p, (p * a) * positive(convert(3.0)), (p * a).H):
+    p, a = positive_scalar(value), stx.identity(5)
+    for scaled in (p * a, a * p, a / p, (p * a) * positive_scalar(convert(3.0)), (p * a).H):
         assert isinstance(scaled, Sum)
         assert isinstance(scaled.weights[0], PositiveScalar)
-    assert same(p * a, positive(value) * a)
+    assert same(p * a, positive_scalar(value) * a)
     assert not same(p * a, value * a)
-    promised, values = split(p * a)
-    untagged, _ = split(value * a)
-    changed, _ = split(positive(convert(7.0)) * a)
+    promised, values = separate_inputs(p * a)
+    untagged, _ = separate_inputs(value * a)
+    changed, _ = separate_inputs(positive_scalar(convert(7.0)) * a)
     assert promised != untagged
     assert len({promised, untagged}) == 2
     assert promised == changed and hash(promised) == hash(changed)
-    restored = join(promised, values)
+    restored = bind_inputs(promised, values)
     assert isinstance(restored.weights[0], PositiveScalar)
     assert restored.weights[0].value is value
-    np.testing.assert_allclose(array(restored.matvec(convert(B))), 2 * B)
+    np.testing.assert_allclose(to_host_array(restored.matvec(convert(B))), 2 * B)
 
 
 @pytest.mark.parametrize("kind", ["solve", "logdet", "quad", "qr", "root"])
 @pytest.mark.parametrize("diagonal", [False, True])
 def test_lowrank_queries_and_invalid_promises(backend, kind, diagonal):
-    _, convert = backend
+    convert = backend.array
     a = operator(convert, diagonal=diagonal)
     assert {stx.positive_definite, stx.positive_semidefinite, stx.hermitian} <= infer(
-        a, stx.rules.default_rules
+        a, stx.default_rules
     )
     query = query_for(a, convert(B), kind)
-    plan = stx.plan(query, limits=stx.Limits(form=25 if kind in ("root", "qr") else 4))
-    result = plan(query)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=25 if kind in ("root", "qr") else 4))
+    result = plan.results(query)
     assert result.ok, plan.explain()
     reference = 1.3 * U @ U.T + 0.7 * (np.diag(D) if diagonal else np.eye(5))
     if kind in ("root", "qr"):
         expected = np.linalg.cholesky(reference)
-        assert "qr_lowrank_root" in plan.explain()
-        assert not any(ins.op == "cholesky" for ins in plan.program.body)
+        assert "qr_lowrank_sqrt_factor" in plan.explain()
+        assert not any(ins.op == "cholesky" for ins in plan._program.body)
         # The square output is unavoidable, but no updated 5 x 5 Gram matrix is formed.
-        qr_index = next(i for i, ins in enumerate(plan.program.body) if ins.op == "qr")
+        qr_index = next(i for i, ins in enumerate(plan._program.body) if ins.op == "qr")
         assert not any(
             ins.op == "matmul" and ins.outputs[0].shape == (5, 5)
-            for ins in plan.program.body[:qr_index]
+            for ins in plan._program.body[:qr_index]
         )
     elif kind == "solve":
         expected = np.linalg.solve(reference, B)
@@ -166,41 +149,43 @@ def test_lowrank_queries_and_invalid_promises(backend, kind, diagonal):
         expected = B @ np.linalg.solve(reference, B)
     else:
         expected = np.linalg.slogdet(reference)[1]
-    np.testing.assert_allclose(array(result.value), expected, rtol=5e-14, atol=5e-14)
+    np.testing.assert_allclose(to_host_array(result.value), expected, rtol=5e-14, atol=5e-14)
     for bad in (0.0, -0.1, np.nan, np.inf, -np.inf):
         for s, eps in ((bad, 0.7), (1.3, bad)):
             bad_query = query_for(operator(convert, s, eps, diagonal=diagonal), convert(B), kind)
-            failed = plan(bad_query)
+            failed = plan.results(bad_query)
             assert failed.status == stx.Status.VIOLATED, (kind, s, eps, failed)
-            assert np.isnan(array(failed.value)).all()
+            assert np.isnan(to_host_array(failed.value)).all()
 
 
 def test_sum_direct_evaluation_guards(backend):
-    _, convert = backend
+    convert = backend.array
     for bad in (0.0, -1.0, np.nan, np.inf):
         a = operator(convert, bad)
-        assert np.isnan(array(a.matvec(convert(B)))).all()
-        assert np.isnan(array(a.norm_bound())).all()
+        assert np.isnan(to_host_array(a.matvec(convert(B)))).all()
+        assert np.isnan(to_host_array(a.norm_bound())).all()
     # The public operand protocol must keep checks in plans as well as eager kernels.
-    np.testing.assert_allclose(array(k.log(positive(convert(2.0)))), np.log(2))
+    np.testing.assert_allclose(to_host_array(k.log(positive_scalar(convert(2.0)))), np.log(2))
 
 
 def test_jax_transformations_and_static_inference():
     def scalar(p):
         return checked_positive(p)
 
-    p = positive(jnp.asarray(2.0))
+    p = positive_scalar(jnp.asarray(2.0))
     assert isinstance(jax.jit(lambda p: p * p)(p), PositiveScalar)
     np.testing.assert_allclose(jax.grad(scalar)(p).value, 1)
-    batched = jax.vmap(positive)(jnp.array([1.0, 2.0, 3.0]))
+    batched = jax.vmap(positive_scalar)(jnp.array([1.0, 2.0, 3.0]))
     np.testing.assert_allclose(batched.value, [1, 2, 3])
     np.testing.assert_allclose(jax.vmap(scalar)(batched), [1, 2, 3])
 
     @jax.jit
     def run(s, eps):
-        a = positive(s) * stx.low_rank(jnp.asarray(U)) + positive(eps) * stx.identity(5)
-        assert stx.positive_definite in infer(a, stx.rules.default_rules)
-        return stx.compute(stx.logdet(a), limits=stx.Limits(form=4))
+        a = positive_scalar(s) * stx.low_rank(jnp.asarray(U)) + positive_scalar(eps) * stx.identity(
+            5
+        )
+        assert stx.positive_definite in infer(a, stx.default_rules)
+        return stx.results(stx.logdet(a), limits=stx.Limits(max_dense_entries=4))
 
     assert run(jnp.asarray(1.3), jnp.asarray(0.7)).ok
     for bad in (0.0, -1.0, np.nan, np.inf):
@@ -211,8 +196,12 @@ def test_jax_transformations_and_static_inference():
 @pytest.mark.parametrize("kind", ["solve", "logdet", "quad", "qr", "root"])
 def test_jax_derivatives(kind):
     def f(w):
-        a = positive(w[0]) * stx.low_rank(jnp.asarray(U)) + positive(w[1]) * stx.identity(5)
-        value = stx.compute(query_for(a, jnp.asarray(B), kind), limits=stx.Limits(form=25)).value
+        a = positive_scalar(w[0]) * stx.low_rank(jnp.asarray(U)) + positive_scalar(
+            w[1]
+        ) * stx.identity(5)
+        value = stx.compute(
+            query_for(a, jnp.asarray(B), kind), limits=stx.Limits(max_dense_entries=25)
+        )
         return jnp.sum(value)
 
     def reference(w):
@@ -242,8 +231,8 @@ def test_torch_backward(kind):
     u, b = torch.as_tensor(U), torch.as_tensor(B)
     w = torch.tensor([1.3, 0.7], dtype=torch.float64, requires_grad=True)
     with stx.use_backend("torch"):
-        a = positive(w[0]) * stx.low_rank(u) + positive(w[1]) * stx.identity(5)
-        value = stx.compute(query_for(a, b, kind), limits=stx.Limits(form=25)).value.sum()
+        a = positive_scalar(w[0]) * stx.low_rank(u) + positive_scalar(w[1]) * stx.identity(5)
+        value = stx.compute(query_for(a, b, kind), limits=stx.Limits(max_dense_entries=25)).sum()
         reference = w[0] * (u @ u.T) + w[1] * torch.eye(5, dtype=w.dtype)
         if kind in ("root", "qr"):
             expected = torch.linalg.cholesky(reference).sum()
@@ -259,27 +248,30 @@ def test_torch_backward(kind):
 
 
 def test_invalid_arithmetic_cannot_restore_a_promise(backend):
-    _, convert = backend
-    bad = positive(convert(-2.0))
+    convert = backend.array
+    bad = positive_scalar(convert(-2.0))
     for value in (bad * bad, bad / bad, bad**0, 1 / bad):
-        assert np.isnan(array(checked_positive(value)))
+        assert np.isnan(to_host_array(checked_positive(value)))
 
 
 def test_unweighted_diagonal_base(backend):
-    _, convert = backend
-    a = positive(convert(1.3)) * stx.low_rank(convert(U)) + stx.diag(
+    convert = backend.array
+    a = positive_scalar(convert(1.3)) * stx.low_rank(convert(U)) + stx.diag(
         convert(D), stx.positive_definite
     )
-    result = stx.compute(stx.root(a), limits=stx.Limits(form=25))
+    result = stx.results(stx.sqrt_factor(a), limits=stx.Limits(max_dense_entries=25))
     assert result.ok
     np.testing.assert_allclose(
-        array(result.value), np.linalg.cholesky(1.3 * U @ U.T + np.diag(D)), rtol=3e-14, atol=3e-14
+        to_host_array(result.value),
+        np.linalg.cholesky(1.3 * U @ U.T + np.diag(D)),
+        rtol=3e-14,
+        atol=3e-14,
     )
 
 
 @pytest.mark.parametrize("ridge", [False, True])
 def test_lowrank_lstsq_column_status_is_independent(backend, ridge):
-    _, convert = backend
+    convert = backend.array
     from structax.rules.lowrank import lstsq_ridge, lstsq_right_diagonal
 
     a = stx.dense(convert(U), stx.full_column_rank)
@@ -295,14 +287,14 @@ def test_lowrank_lstsq_column_status_is_independent(backend, ridge):
     rhs = np.arange(reference.shape[0] * 2, dtype=float).reshape(-1, 2) / 10
     rhs[0, 0] = np.nan
     query = stx.lstsq(a, convert(rhs))
-    plan = stx.plan(query, limits=stx.Limits(form=10))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=10))
     assert rule.batchable and rule.name in plan.explain()
-    result = plan(query)
-    assert array(result.status)[0] != stx.Status.OK
-    assert array(result.status)[1] == stx.Status.OK
-    assert np.isnan(array(result.value)[:, 0]).all()
+    result = plan.results(query)
+    assert to_host_array(result.status)[0] != stx.Status.OK
+    assert to_host_array(result.status)[1] == stx.Status.OK
+    assert np.isnan(to_host_array(result.value)[:, 0]).all()
     np.testing.assert_allclose(
-        array(result.value)[:, 1],
+        to_host_array(result.value)[:, 1],
         np.linalg.lstsq(reference, rhs[:, 1], rcond=None)[0],
         rtol=3e-13,
         atol=3e-13,
@@ -310,12 +302,12 @@ def test_lowrank_lstsq_column_status_is_independent(backend, ridge):
 
 
 def test_default_root_preserves_unpromised_update_signs(backend):
-    _, convert = backend
+    convert = backend.array
     # An SPD sum need not have positive weights. Only promised signs choose QR.
     a = stx.assume(
         convert(-0.1) * stx.low_rank(convert(U)) + stx.identity(5), stx.positive_definite
     )
-    result = stx.compute(stx.root(a), limits=stx.Limits(form=25))
+    result = stx.results(stx.sqrt_factor(a), limits=stx.Limits(max_dense_entries=25))
     assert result.ok
-    root = array(result.value)
+    root = to_host_array(result.value)
     np.testing.assert_allclose(root @ root.T, np.eye(5) - 0.1 * U @ U.T, atol=3e-14)

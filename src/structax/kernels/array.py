@@ -28,6 +28,8 @@ gt = elementwise("gt", 2)
 ge = elementwise("ge", 2)
 eq = elementwise("eq", 2)
 ne = elementwise("ne", 2)
+logical_or = elementwise("logical_or", 2)
+logical_not = elementwise("logical_not", 1)
 logical_and = elementwise("logical_and", 2)
 isfinite = elementwise("isfinite", 1)
 where = elementwise("where", 3)
@@ -145,8 +147,18 @@ def _padded(x, *, before=0, after=0):
 def pad(x, *, before=0, after=0): ...
 
 
-@kernel(result=lambda x: ((min(x.shape),), x.dtype), flops=lambda x: 0)
-def diagonal(x): ...
+def _diagonal(x, *, offset=0):
+    m, n = x.shape
+    length = min(m, n - offset) if offset >= 0 else min(m + offset, n)
+    return (builtins.max(length, 0),), x.dtype
+
+
+@kernel(result=_diagonal, flops=lambda x, **_: 0)
+def diagonal(x, *, offset=0): ...
+
+
+@kernel(result=lambda x: ((x.shape[0], x.shape[0]), x.dtype), flops=lambda x: 0)
+def diag(x): ...
 
 
 @kernel(result=lambda x: (x.shape, x.dtype), flops=lambda x: 0)
@@ -154,7 +166,8 @@ def inverse_permutation(x): ...
 
 
 @kernel(result=lambda x: ((), "index"), flops=lambda x: 3 * x.shape[0], memory=lambda x: x.shape[0])
-def permutation_sign(x): ...
+def permutation_sign(x):
+    """The permutation matrix determinant (`Structax.AxisPerm.determinant`)."""
 
 
 @kernel(
@@ -205,12 +218,16 @@ def tril(x, *, k=0): ...
 def triu(x, *, k=0): ...
 
 
-@kernel(result=lambda *, value, dtype: ((), dtype), flops=lambda **_: 0, depth=lambda **_: 0)
-def constant(*, value, dtype): ...
+@kernel(
+    result=lambda like=None, *, value, dtype: (np.shape(value), dtype),
+    flops=lambda *args, **_: 0,
+    depth=lambda *args, **_: 0,
+)
+def constant(like=None, *, value, dtype): ...
 
 
-@kernel(result=lambda *, n, dtype: ((n, n), dtype), flops=lambda **_: 0)
-def eye(*, n, dtype): ...
+@kernel(result=lambda like=None, *, n, dtype: ((n, n), dtype), flops=lambda *args, **_: 0)
+def eye(like=None, *, n, dtype): ...
 
 
 @kernel(
@@ -460,3 +477,39 @@ def arange(source=None, *, n): ...
     flops=lambda i, *, n, dtype: entries(i.shape) * n,
 )
 def one_hot(i, *, n, dtype): ...
+
+
+def _expanded_shape(x, axis, count):
+    (axis,) = _axes(axis, len(x.shape) + 1)
+    return (*x.shape[:axis], count, *x.shape[axis:])
+
+
+@kernel(
+    result=lambda x, *, axis: (_expanded_shape(x, axis, 1), x.dtype),
+    flops=lambda x, *, axis: 0,
+    memory=lambda x, *, axis: 0,
+)
+def expand_dims(x, *, axis): ...
+
+
+def _stacked(*xs, axis=0):
+    if not xs or any(x.shape != xs[0].shape for x in xs):
+        raise ValueError("stack needs at least one array and identical operand shapes")
+    return _expanded_shape(xs[0], axis, len(xs)), np.result_type(*(canonical_dtype(x) for x in xs))
+
+
+@_sequence_argument
+@kernel(result=_stacked, flops=lambda *xs, **_: 0)
+def stack(*xs, axis=0): ...
+
+
+@kernel(
+    result=lambda x, y: (broadcast(x.shape, y.shape), None),
+    flops=lambda x, y: entries(broadcast(x.shape, y.shape)),
+)
+def pow(x, y): ...
+
+
+@kernel(result=lambda seed: ((), "key"), flops=lambda seed: 0)
+def random_key(seed):
+    """Construct the backend's scalar-seed random key."""

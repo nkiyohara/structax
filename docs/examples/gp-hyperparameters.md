@@ -41,16 +41,20 @@ $I + \tilde\Phi^{\mathsf T} \tilde\Phi$: the Woodbury identity for the solve and
 matrix determinant lemma for the log determinant, at $O(n m^2)$ cost. The gradient
 is a few more solves with the same factor; no factorization is differentiated.
 
-The Structax line, `stx.identity(n) + stx.low_rank(Phi / noise)`, is the same in every
-framework below. Only the automatic differentiation and the optimizer change: JAX
-with SciPy's L-BFGS, PyTorch with `torch.optim.LBFGS`, and NumPy with a
-derivative-free grid search.
+The Structax part is one function, `marginal_terms`, defined with the data below and
+shared by every framework: it builds $K = I + \tilde\Phi \tilde\Phi^{\mathsf T}$ from
+`stx.identity(n) + stx.low_rank(Phi)` and returns `stx.inv(K) @ y` and
+`stx.logdet(K)`. It takes JAX arrays, PyTorch tensors or NumPy arrays and returns the
+same kind. Only the automatic differentiation and the optimizer change: JAX with
+SciPy's L-BFGS, PyTorch with `torch.optim.LBFGS`, and NumPy with a derivative-free
+grid search.
 
 **Hardware:** CPU. A GPU is optional, for larger networks or datasets.
 
 **You will use:** [`stx.identity` and `stx.low_rank`](../reference/operators.md),
-[`stx.solve` and `stx.logdet`](../reference/queries.md) in one `stx.compute`,
-inside `jax.value_and_grad` or `torch.autograd`, and
+[`stx.inv` and `stx.logdet`](../reference/queries.md) in one `@stx.compute` function,
+its `.explain`, `.cost` and `.diagram` ([planning](../reference/planning.md)), inside
+`jax.value_and_grad` or `torch.autograd`, and
 [`stx.use_backend("numpy")`](../reference/planning.md).
 
 ## The data and the features
@@ -59,16 +63,24 @@ Ten thousand noisy samples of $\sin x + 0.3 \sin 3x$ on $[0, 10]$, and 64 random
 frequencies and phases. These NumPy arrays are shared by every framework below.
 
 ```python
+import jax
 import numpy as np
 
 import structax as stx
 
+jax.config.update("jax_enable_x64", True)  # float64 in every framework below
 rng = np.random.default_rng(0)
 n, m = 10_000, 64
 x = rng.uniform(0, 10, n)
 y = np.sin(x) + 0.3 * np.sin(3 * x) + 0.1 * rng.standard_normal(n)
 w, b = rng.standard_normal(m), rng.uniform(0, 2 * np.pi, m)
 print(f"a dense K would store {n * n:,} entries; the core I + ΦᵀΦ stores {m * m:,}")
+
+
+@stx.compute
+def marginal_terms(Phi, y):
+    K = stx.identity(n) + stx.low_rank(Phi)  # I + ΦΦᵀ
+    return stx.inv(K) @ y, stx.logdet(K)
 ```
 
 ```text
@@ -79,47 +91,43 @@ a dense K would store 100,000,000 entries; the core I + ΦᵀΦ stores 4,096
 
 A plan depends only on the structure and the shapes, not on the values, so a
 stand-in with zeros shows what Structax will do before any data is involved.
-`stx.explain` prints the steps; `stx.cost` counts their floating-point operations.
+`.plan(...).explain()` prints the steps; `.cost(...)` counts their floating-point
+operations.
 
 ```python
-K = stx.identity(n) + stx.low_rank(np.zeros((n, m)))
-queries = (stx.solve(K, np.zeros(n)), stx.logdet(K))
-print(stx.explain(queries, names={K: "K"}, brief=True))
-print(stx.cost(queries))
+stand_in = np.zeros((n, m)), np.zeros(n)
+print(marginal_terms.plan(*stand_in).explain(brief=True))
+print(marginal_terms.cost(*stand_in))
 ```
 
 ```text
 solve(K, y)
-  woodbury  (K)  [update K.terms[1]]
+  woodbury  (K)  [update: K.terms[1]]
     apply_sum  (K)
       apply_leaf  (K.terms[0])
-      apply_product  (within K)
+      apply_product  (intermediate of K)
         apply_leaf  (K.terms[1].factors[1])
-        through_a_form  (within K)
-          cholesky  (within K)  [shared by solve(K, y), logdet(K)]
-            form_matrix  (within K)  [shared by solve(K, y), logdet(K)]
-              apply_sum  (within K)
-                apply_leaf  (within K)
-                apply_product  (within K)
-                  apply_leaf  (K.terms[1].factors[0])
-                  apply_leaf  (K.terms[1].factors[1])
-          apply_product  (within K)
-            solve_triangular  (within K)
-            solve_triangular  (within K)
+        through_a_form  (intermediate of K)
+          cholesky  (intermediate of K)  [shared by solve(K, y), logdet(K)]
+            materialize_dense  (intermediate of K)  [shared by solve(K, y), logdet(K)]
+              apply_leaf  (K.terms[1].factors[1])
+          apply_product  (intermediate of K)
+            solve_triangular  (intermediate of K)
+            solve_triangular  (intermediate of K)
         apply_leaf  (K.terms[1].factors[0])
 logdet(K)
-  logdet_lowrank_update  (K)  [update K.terms[1]]
+  logdet_lowrank_update  (K)  [update: K.terms[1]]
     logdet_congruent  (K.terms[0])
       logabsdet_unitary  (K.terms[0])
-    through_a_form  (within K)
-      cholesky  (within K)  [shared]
-      logdet_congruent  (within K)
-        logabsdet_leaf  (within K)
-stage | flops | stored entries | depth
-factor | 82667862 | 1308675 | 11
-solve(K, y) | 1331316 | 49290 | 29
-logdet(K) | 334 | 211 | 21
-checks | 3420130 | 790212 | 94
+    through_a_form  (intermediate of K)
+      cholesky  (intermediate of K)  [shared]
+      logdet_congruent  (intermediate of K)
+        logabsdet_leaf  (intermediate of K)
+stage         |    flops | stored entries | depth
+factor        | 41067863 |          24581 |    10
+solve(Phi, y) |  1321252 |          39226 |    27
+logdet(Phi)   |      337 |            214 |    22
+checks        |  3420128 |         790212 |    92
 ```
 
 Read it from the top. `woodbury` answers the solve and `logdet_lowrank_update` the
@@ -127,6 +135,75 @@ log determinant, and both lean on **one** Cholesky factorization of the $64 \tim
 core, marked `[shared by solve(K, y), logdet(K)]`. Forming and factoring that core is
 the `factor` row, about $8 \times 10^7$ operations; a dense $K$ would need roughly
 4,000 times as many, and storage for $10^8$ numbers.
+
+`.diagram` draws the program that runs, one node per array operation, as a Mermaid
+flowchart; paste it into any Mermaid viewer, or save it with
+`diagram.save("plan.mmd")`. This one is small enough to read whole. The only
+factorization is `cholesky` at $m^3/3$ flops, and the only work that grows with $n$
+is the products with $\Phi$ (`matmul`, $nm^2$ for the core). The diagram names sizes
+by its own symbols, here $n = 10{,}000$ and $m = 64$, and marks the costliest node and
+the checks each output carries (`!`).
+
+```python
+print(marginal_terms.diagram(*stand_in))
+```
+
+```text
+flowchart LR
+  v0["Phi: f64[n, m]"]
+  v1["y: f64[n]"]
+  v2["constant<br/>-1"]
+  v3["transpose"]
+  v4["matmul<br/>m·n FLOPs"]
+  v5["eye"]
+  v6["matmul<br/>m²·n FLOPs"]:::hot
+  v7["add<br/>m² FLOPs"]
+  v8["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+  v9["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v10["diagonal<br/>! finite"]
+  v11["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v12["matmul<br/>m·n FLOPs"]
+  v13["mul<br/>n FLOPs"]
+  v14["add<br/>n FLOPs<br/>! positive_definite<br/>! finite<br/>! unresolved<br/>! residual"]
+  v15["constant<br/>2"]
+  v16["constant<br/>0<br/>! positive_definite<br/>! unresolved"]
+  v17["abs<br/>m FLOPs"]
+  v18["log<br/>m FLOPs"]
+  v19["sum<br/>m FLOPs"]
+  v20["mul<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v21["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved<br/>! finite"]
+  v22["output 0"]
+  v23["output 1"]
+  v0 --> v3
+  v3 --> v4
+  v1 --> v4
+  v3 --> v6
+  v0 --> v6
+  v5 --> v7
+  v6 --> v7
+  v7 --> v8
+  v8 --> v9
+  v4 --> v9
+  v8 --> v10
+  v8 --> v11
+  v9 --> v11
+  v0 --> v12
+  v11 --> v12
+  v2 --> v13
+  v12 --> v13
+  v1 --> v14
+  v13 --> v14
+  v10 --> v17
+  v17 --> v18
+  v18 --> v19
+  v15 --> v20
+  v19 --> v20
+  v16 --> v21
+  v20 --> v21
+  v14 --> v22
+  v21 --> v23
+  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+```
 
 Derivatives reuse the same factor. With $\alpha = K^{-1} y$,
 $d(y^{\mathsf T} K^{-1} y) = -\alpha^{\mathsf T} dK\,\alpha$ and
@@ -140,9 +217,9 @@ to that framework's optimizer.
 
 === "JAX"
 
-    `jax.value_and_grad` differentiates straight through `stx.compute`, and `jax.jit`
-    compiles the objective and its gradient into one program. SciPy's L-BFGS-B drives
-    it from NumPy; a callback records each iterate for the figures further down. The
+    `jax.value_and_grad` differentiates straight through `marginal_terms`, and `jax.jit`
+    compiles the objective and its gradient into one program. SciPy's L-BFGS-B drives it
+    from NumPy; a callback records each iterate for the figures further down. The
     hyperparameters are optimized in log space, so they stay positive.
 
     ```python
@@ -159,10 +236,9 @@ to that framework's optimizer.
 
     def nll(log_hypers):
         lengthscale, amplitude, noise = jnp.exp(log_hypers)
-        K = stx.identity(n) + stx.low_rank(features(x, lengthscale, amplitude) / noise)
-        alpha, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
+        alpha, logdet = marginal_terms(features(x, lengthscale, amplitude) / noise, y)
         normalizer = n * jnp.log(2 * jnp.pi * noise**2)
-        return (y @ alpha.value / noise**2 + logdet.value + normalizer) / 2
+        return (y @ alpha / noise**2 + logdet + normalizer) / 2
 
 
     value_and_grad = jax.jit(jax.value_and_grad(nll))
@@ -213,18 +289,23 @@ to that framework's optimizer.
     With the hyperparameters fitted, the posterior at new points $x_*$ is two more solves
     with the same $K$: the mean $k_*^{\mathsf T} (\sigma^2 K)^{-1} y$ and the variance
     $k(x_*, x_*) - k_*^{\mathsf T} (\sigma^2 K)^{-1} k_*$, where $k_* = \Phi \varphi(x_*)$.
-    Both go in one `stx.compute`, so they share one factorization.
+    Both are products with one $K^{-1}$, so they share one factorization.
 
     ```python
+    @stx.compute
+    def posterior_solves(Phi, y, cross):
+        K_inv = stx.inv(stx.identity(n) + stx.low_rank(Phi))
+        return K_inv @ y, K_inv @ cross
+
+
     @jax.jit
     def posterior(log_hypers, points):
         lengthscale, amplitude, noise = jnp.exp(log_hypers)
         Phi, Phi_new = features(x, lengthscale, amplitude), features(points, lengthscale, amplitude)
-        K = stx.identity(n) + stx.low_rank(Phi / noise)
         cross = Phi @ Phi_new.T  # k(x, x*), n × len(points)
-        alpha, v = stx.compute((stx.solve(K, y), stx.solve(K, cross)))
-        mean = cross.T @ alpha.value / noise**2
-        variance = jnp.sum(Phi_new**2, axis=1) - jnp.sum(cross * v.value, axis=0) / noise**2
+        alpha, v = posterior_solves(Phi / noise, y, cross)
+        mean = cross.T @ alpha / noise**2
+        variance = jnp.sum(Phi_new**2, axis=1) - jnp.sum(cross * v, axis=0) / noise**2
         return mean, variance
 
 
@@ -245,9 +326,10 @@ to that framework's optimizer.
 
 === "PyTorch"
 
-    The same objective with `torch` tensors. `torch.autograd` differentiates through
-    `stx.compute`, and `torch.optim.LBFGS` with a strong Wolfe line search minimizes it.
-    The data are converted once, under new names, so the NumPy arrays stay as they are.
+    The same objective with `torch` tensors. `torch.autograd` differentiates through the
+    same `marginal_terms`, and `torch.optim.LBFGS` with a strong Wolfe line search
+    minimizes it. The data are converted once, under new names, so the NumPy arrays stay
+    as they are.
 
     ```python
     # pip install "structax[torch]"
@@ -259,10 +341,9 @@ to that framework's optimizer.
     def nll(log_hypers):
         lengthscale, amplitude, noise = log_hypers.exp()
         Phi = amplitude * (2 / m) ** 0.5 * torch.cos(torch.outer(x_t / lengthscale, w_t) + b_t)
-        K = stx.identity(n) + stx.low_rank(Phi / noise)
-        alpha, logdet = stx.compute((stx.solve(K, y_t), stx.logdet(K)))
+        alpha, logdet = marginal_terms(Phi / noise, y_t)
         normalizer = n * torch.log(2 * torch.pi * noise**2)
-        return (y_t @ alpha.value / noise**2 + logdet.value + normalizer) / 2
+        return (y_t @ alpha / noise**2 + logdet + normalizer) / 2
 
 
     log_hypers = torch.log(torch.tensor([1.0, 1.0, 0.3], dtype=torch.float64)).requires_grad_()
@@ -309,14 +390,13 @@ to that framework's optimizer.
 
     The NumPy backend runs plans eagerly on NumPy arrays and has no derivatives, so this
     tab evaluates the likelihood on a small grid of hyperparameters and keeps the best;
-    any derivative-free optimizer from SciPy works the same way. `stx.unwrap` returns the
-    plain arrays of the results.
+    any derivative-free optimizer from SciPy works the same way. Under
+    `stx.use_backend("numpy")`, `marginal_terms` returns NumPy arrays.
 
     ```python
     def nll(lengthscale, amplitude, noise):
         Phi = amplitude * np.sqrt(2 / m) * np.cos(np.outer(x / lengthscale, w) + b)
-        K = stx.identity(n) + stx.low_rank(Phi / noise)
-        alpha, logdet = stx.unwrap(stx.compute((stx.solve(K, y), stx.logdet(K))))
+        alpha, logdet = marginal_terms(Phi / noise, y)
         return (y @ alpha / noise**2 + logdet + n * np.log(2 * np.pi * noise**2)) / 2
 
 

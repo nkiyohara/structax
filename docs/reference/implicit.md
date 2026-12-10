@@ -1,11 +1,12 @@
 # Implicit functions
 
-`structax.implicit` finds roots, stationary points and fixed points by iterations whose
+`stx.implicit` finds roots, stationary points and fixed points by iterations whose
 linear steps are Structax solves with a structured Jacobian or Hessian. The iterations
-are not differentiated: first derivatives come from the implicit function theorem, as
-one more solve at the solution.
+are never differentiated: the first derivative is one more planned solve at the
+solution, by the implicit function theorem, so memory does not grow with the number of
+iterations.
 
-Guide → [Derivatives: roots and optima](../guide/derivatives.md#roots-and-optima)
+Guide → [Derivatives](../guide/derivatives.md)
 
 ## Summary
 
@@ -16,20 +17,38 @@ Guide → [Derivatives: roots and optima](../guide/derivatives.md#roots-and-opti
 | [`fixed_point`](#structax.implicit.fixed_point)`(g, x0, *args)` | $x = g(x, \theta)$ by Anderson acceleration | $\partial_\theta x = (I - \partial_x g)^{-1} \partial_\theta g$ |
 | [`BFGS`](#structax.implicit.BFGS), [`LBFGS`](#structax.implicit.LBFGS) | Quasi-Newton iterations for `minimize(method=...)` | The exact Hessian at the solution |
 
-## Solvers
-
 ::: structax.implicit
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [find_root, minimize, fixed_point]
+      members: false
+
+## Solvers
+
+::: structax.implicit.find_root
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.implicit.minimize
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.implicit.fixed_point
+    options:
+      heading_level: 3
+      show_root_full_path: false
 
 ## Quasi-Newton methods
 
-::: structax.implicit
+::: structax.implicit.BFGS
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [BFGS, LBFGS]
+      show_root_full_path: false
+
+::: structax.implicit.LBFGS
+    options:
+      heading_level: 3
+      show_root_full_path: false

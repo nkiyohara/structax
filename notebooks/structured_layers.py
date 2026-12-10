@@ -26,8 +26,9 @@
 # determinants of normalizing flows; and the Gram matrix of a Khatri–Rao product. Each
 # result is checked against a dense computation.
 #
-# **You'll use:** `stx.low_rank`, `stx.kron`, `stx.direct_sum`, `stx.permutation`,
-# `stx.select` and `stx.hadamard` ([Operators](../reference/operators.md));
+# **You'll use:** `stx.low_rank`, `stx.kron`, `stx.mapped_direct_sum`,
+# `stx.permutation`, `stx.selection` and the entrywise product `stx.multiply`
+# ([Operators](../reference/operators.md));
 # `stx.logdet`, `stx.logabsdet` and `stx.diagonal` ([Queries](../reference/queries.md));
 # `stx.cost`, `stx.explain` and `stx.Limits`
 # ([Planning and execution](../reference/planning.md)).
@@ -81,12 +82,12 @@ n, rank = U.shape
 L = U @ U.H
 normalizer = stx.assume(stx.identity(n) + L, stx.positive_definite)
 subset = np.array([3, 141, 572, 1009, 1650])
-select = stx.select(subset, n)
+select = stx.selection(subset, n)
 L_S = stx.assume(select @ L @ select.H, stx.positive_definite)
 
 queries = stx.logdet(normalizer), stx.logdet(L_S), stx.diagonal(stx.inv(normalizer))
-limits = stx.Limits(form=rank**2)  # room for the 48 × 48 core, nothing larger
-log_z, log_det_s, inverse_diagonal = (r.unwrap() for r in stx.compute(queries, limits=limits))
+limits = stx.Limits(max_dense_entries=rank**2)  # room for the 48 × 48 core, nothing larger
+log_z, log_det_s, inverse_diagonal = stx.compute(queries, limits=limits, errors="raise")
 log_probability, inclusion = log_det_s - log_z, 1 - inverse_diagonal
 print(stx.cost(queries, limits=limits))
 print(f"log Pr(S) for the five items: {log_probability:.2f}")
@@ -225,7 +226,9 @@ lora = stx.dense(w0) + stx.low_rank(B, A.T)
 def monarch_layer(left, right):
     blocks = left.shape[0]
     P = stx.permutation(np.arange(blocks**2).reshape(blocks, blocks).T.ravel())
-    return P.H @ stx.direct_sum(stx.dense, left) @ P @ stx.direct_sum(stx.dense, right)
+    return (
+        P.H @ stx.mapped_direct_sum(stx.dense, left) @ P @ stx.mapped_direct_sum(stx.dense, right)
+    )
 
 
 def walsh_layer(levels):
@@ -236,7 +239,7 @@ def walsh_layer(levels):
 def rope_layer(angles):
     cos, sin = np.cos(angles), np.sin(angles)
     rotations = np.stack([np.stack([cos, -sin], -1), np.stack([sin, cos], -1)], -2)
-    return stx.direct_sum(stx.dense, rotations)
+    return stx.mapped_direct_sum(stx.dense, rotations)
 
 
 left, right = rng.normal(size=(2, k, k, k))
@@ -247,12 +250,12 @@ monarch, walsh, rope = monarch_layer(left, right), walsh_layer(10), rope_layer(a
 def flops(query, limits):
     """Flops of the factor stage and the queries of a plan, without its output checks."""
     cost = stx.cost(query, limits=limits)
-    return cost.factor.flops.value + sum(q.flops.value for q in cost.queries.values())
+    return int(cost.factor.flops) + sum(int(q.flops) for q in cost.queries.values())
 
 
 layers = {"LoRA": lora, "Monarch": monarch, "Walsh–Hadamard": walsh, "RoPE": rope}
-no_forming = stx.Limits(form=0)
-outputs = {name: stx.compute(op @ X, limits=no_forming).unwrap() for name, op in layers.items()}
+no_forming = stx.Limits(max_dense_entries=0)
+outputs = {name: stx.compute(op @ X, limits=no_forming) for name, op in layers.items()}
 for name, op in layers.items():
     print(f"{name}: {flops(op @ X, no_forming):.2e} flops")
 print(f"dense: {d * d * batch:.2e} flops")
@@ -261,7 +264,7 @@ print(f"dense: {d * d * batch:.2e} flops")
 # **What Structax did.** Each layer is applied factor by factor: LoRA as $W_0X + B(AX)$,
 # Monarch as two batched block products and two index shuffles, Walsh–Hadamard as one
 # $2 \times 2$ factor per axis of a $2^{10}$ tensor, and RoPE as 512 independent rotations.
-# `Limits(form=0)` guarantees that no layer was formed as a $1024 \times 1024$ matrix.
+# `Limits(max_dense_entries=0)` guarantees that no layer was formed as a $1024 \times 1024$ matrix.
 # LoRA costs about as much as its frozen dense weight; its saving is in the $2dr$ trainable
 # entries, and it never adds $BA$ into $W_0$. The other three use about 16 to 510 times
 # fewer flops than a dense layer of the same width.
@@ -344,10 +347,11 @@ pixels = 64 * 64
 (planar, sylvester, conv), parameters = flow_jacobians(x, pixels, rng, M)
 
 queries = tuple(stx.logabsdet(J) for J in (planar, sylvester, conv))
-small_core = stx.Limits(form=M * M)
+small_core = stx.Limits(max_dense_entries=M * M)
 
 
 @jax.jit
+@stx.compute(limits=small_core)
 def flow_log_dets(x_in):
     slope = 1 - jnp.tanh(parameters["w"] @ x_in + 0.2) ** 2
     slopes = 1 - jnp.tanh(parameters["R2"] @ parameters["Q1"].T @ x_in + parameters["c"]) ** 2
@@ -357,13 +361,7 @@ def flow_log_dets(x_in):
     s_op = stx.identity(d) + stx.dense(parameters["Q1"] @ parameters["R1"]) @ stx.diag(
         slopes
     ) @ stx.dense(parameters["R2"] @ parameters["Q1"].T)
-    return tuple(
-        r.unwrap()
-        for r in stx.compute(
-            (stx.logabsdet(p_op), stx.logabsdet(s_op), stx.logabsdet(conv)),
-            limits=small_core,
-        )
-    )
+    return stx.logabsdet(p_op), stx.logabsdet(s_op), stx.logabsdet(conv)
 
 
 log_dets = list(flow_log_dets(x))
@@ -373,7 +371,7 @@ print(stx.explain(queries[1], limits=small_core, brief=True))
 # **What Structax did.** The matrix determinant lemma,
 # $\det(I_d + PQ^\top) = \det(I_M + Q^\top P)$, reduced the planar Jacobian to a
 # scalar and the Sylvester Jacobian to an $M \times M$ determinant;
-# `Limits(form=M * M)` allowed nothing larger to be formed. The convolution's
+# `Limits(max_dense_entries=M * M)` allowed nothing larger to be formed. The convolution's
 # log determinant is $p \log\lvert\det W\rvert$ from a single $3 \times 3$ factor, though
 # its Jacobian has $12{,}288$ rows.
 
@@ -480,14 +478,14 @@ I_, J_, R = 300, 200, 16
 a = rng.normal(size=(I_, R)) + 1j * rng.normal(size=(I_, R))
 b = rng.normal(size=(J_, R)) + 1j * rng.normal(size=(J_, R))
 A, B = stx.dense(a), stx.dense(b)
-Z = stx.kron(A, B) @ stx.select((R + 1) * np.arange(R), R * R).H
+Z = stx.kron(A, B) @ stx.selection((R + 1) * np.arange(R), R * R).H
 print(Z.shape)
 
 identity = np.eye(R)
-for gram in (Z.H @ Z, stx.hadamard(A.H @ A, B.H @ B)):
+for gram in (Z.H @ Z, stx.multiply(A.H @ A, B.H @ B)):
     query = gram @ identity
-    gram_matrix = stx.compute(query, limits=stx.Limits(form=R * R)).unwrap()
-    print(stx.cost(query, limits=stx.Limits(form=R * R)))
+    gram_matrix = stx.compute(query, limits=stx.Limits(max_dense_entries=R * R))
+    print(stx.cost(query, limits=stx.Limits(max_dense_entries=R * R)))
 
 # %% [markdown]
 # **What Structax did.** Both forms give the same $16 \times 16$ Gram matrix without
@@ -531,5 +529,5 @@ np.testing.assert_allclose(gram_matrix, z.conj().T @ z, rtol=1e-12)
 # - [Second-order training](second-order-training.md): curvature of a whole network as a
 #   structured operator.
 # - [Signals](signals.md): Fourier, Toeplitz and Hankel actions without dense matrices.
-# - [Planning and limits](../guide/planning-and-limits.md): what `Limits(form=...)`
+# - [Planning and limits](../guide/planning-and-limits.md): what `Limits(max_dense_entries=...)`
 #   allows, and reading `stx.cost`.

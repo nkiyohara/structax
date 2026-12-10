@@ -9,34 +9,35 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..backends import arithmetic_dtype, canonical_dtype, register_kinds, working_dtype
 from ..checks import tolerance
 from ..fields import static
-from ..ir import ask, guard, verify
+from ..ir import ask, guard, verify_promise
 from ..operators import (
+    DFT,
     Array,
     Circulant,
     Diagonal,
     Entrywise,
-    Fourier,
-    Hadamard,
     Kronecker,
     Operator,
     Product,
     Selection,
     Sparse,
+    dft,
     diag,
-    fourier,
     identity,
     kron,
     same,
-    select,
+    selection,
 )
-from ..operators.expressions import ProductExpression
 from ..operators.helpers import promote_dtypes, static_size
-from ..properties import Property, assume, hermitian, positive_definite
-from ..queries import Diag, LogDet, Trace, apply, diagonal
+from ..properties import Property, assume, hermitian, positive_definite, positive_semidefinite
+from ..queries import DiagonalEntries, LogDet, Trace, apply, diagonal
+from ..rules import fact
 from ..rules.core import reduction, rewrite
+from ..rules.forms import congruent_product
 from .boundary import BoundaryConvolution
 
 _TRANSPOSED = ("transpose", "adjoint")
@@ -81,7 +82,7 @@ def _sum_range(term, count, like, *, tile_size=1):
 
 
 class _PointKernel(Entrywise):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     def _on_support(self, support):
         if isinstance(support, Sparse):
@@ -106,7 +107,7 @@ class _PointKernel(Entrywise):
 class TiledKernel(_PointKernel):
     """A point kernel evaluated in blocks or at individual pairs of points."""
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     left: Array
     right: Array
@@ -283,7 +284,7 @@ def tiled_kernel(
     return assume(TiledKernel(left, right, params, kernel, width, scalar_type, bound), *properties)
 
 
-@reduction(Diag, where=_PointKernel._cartesian, proof="Structax.Tiled.diagonal_kernel")
+@reduction(DiagonalEntries, where=_PointKernel._cartesian, proof="Structax.Tiled.diagonal_kernel")
 def diagonal_tiled_kernel(a: _PointKernel, offset: int) -> Array:
     """Read k(xᵢ, yⱼ) at the paired indices of the requested diagonal."""
     row, col, count = diagonal(a, offset).span()
@@ -422,7 +423,7 @@ def _sparse_on_points(kernel, supports, mask_index, dtype):
 
 
 class _RestrictedKernel(_PointKernel):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     def _domain(self):
         kernel, supports = self.source._domain()
@@ -437,8 +438,8 @@ class _RestrictedKernel(_PointKernel):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class _SelectedKernel(_RestrictedKernel, ProductExpression):
-    serializable: ClassVar[bool] = False
+class _SelectedKernel(_RestrictedKernel):
+    _serializable: ClassVar[bool] = False
     source: _PointKernel
     support: Selection
 
@@ -457,7 +458,7 @@ class _SelectedKernel(_RestrictedKernel, ProductExpression):
         source = self.source
         middle = (
             source.factors
-            if isinstance(source, ProductExpression) and not source.properties
+            if isinstance(source, (Product, _SelectedKernel)) and not source.properties
             else (source,)
         )
         factors = (self.support, *middle) if self.axis == 0 else (*middle, self.support)
@@ -486,8 +487,8 @@ class _SelectedKernel(_RestrictedKernel, ProductExpression):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _MaskedKernel(_RestrictedKernel):
-    serializable: ClassVar[bool] = False
-    bound_fields = ()
+    _serializable: ClassVar[bool] = False
+    _bound_fields = ()
 
     source: _PointKernel
     support: Sparse
@@ -497,11 +498,9 @@ class _MaskedKernel(_RestrictedKernel):
         return self._size(self.support.shape)
 
     def _display_expression(self):
-        return Hadamard(
-            self.in_orientation(self.source),
-            self.in_orientation(self.support),
-            properties=self.properties,
-        )
+        left = TensorNetwork.from_array(self.in_orientation(self.source))
+        right = TensorNetwork.from_array(self.in_orientation(self.support))
+        return replace(left.multiply(right), properties=self.properties)
 
     @property
     def dtype(self):
@@ -509,6 +508,28 @@ class _MaskedKernel(_RestrictedKernel):
 
     def norm_bound(self):
         return self._representation().norm_bound()
+
+
+@fact(
+    hermitian,
+    when=hermitian,
+    proof="Structax.Algebra.hermitian_congruence",
+    where=lambda a: congruent_product(Product(a.factors)) is not None,
+)
+def hermitian_selected_kernel(a: _SelectedKernel):
+    """A principal restriction preserves Hermitian symmetry."""
+    return (congruent_product(Product(a.factors))[1],)
+
+
+@fact(
+    positive_semidefinite,
+    when=positive_semidefinite,
+    proof="Structax.Algebra.posSemidef_congruence",
+    where=lambda a: congruent_product(Product(a.factors)) is not None,
+)
+def positive_semidefinite_selected_kernel(a: _SelectedKernel):
+    """A principal restriction preserves positive semidefiniteness."""
+    return (congruent_product(Product(a.factors))[1],)
 
 
 def _gathers(part):
@@ -580,12 +601,12 @@ def _periodic_spectrum(column, spectrum, grid):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _PeriodicSpectrum(Diagonal):
-    """The Fourier eigenvalues of a periodic convolution."""
+    """The DFT eigenvalues of a periodic convolution."""
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
 
-def convolve(
+def convolution(
     kernel: Array,
     input_shape: Sequence[int],
     *properties: Property,
@@ -655,13 +676,13 @@ def convolve(
         spectrum = _periodic_spectrum(column, spectrum, grid)
     spectrum = spectrum * sqrt(size)
 
-    transform = kron(*(fourier(n) for n in grid))
+    transform = kron(*(dft(n) for n in grid))
     middle = _PeriodicSpectrum(spectrum) if periodic else diag(spectrum)
     operator = transform.H @ middle @ transform
     if shape != grid:
-        operator = operator @ select(_grid_indices(kernel, shape, grid, zero), size).H
+        operator = operator @ selection(_grid_indices(kernel, shape, grid, zero), size).H
     if output != grid or origin != zero:
-        operator = select(_grid_indices(kernel, output, grid, origin), size) @ operator
+        operator = selection(_grid_indices(kernel, output, grid, origin), size) @ operator
     return assume(operator, *properties)
 
 
@@ -674,7 +695,7 @@ def _fourier_sandwich(a):
         return None
     basis, middle, dual = center
     axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
-    grid = tuple(int(axis.n) for axis in axes if isinstance(axis, Fourier))
+    grid = tuple(int(axis.n) for axis in axes if isinstance(axis, DFT))
     if (
         not isinstance(middle, Diagonal)
         or len(grid) != len(axes)
@@ -715,22 +736,22 @@ def logdet_periodic_convolution(a: Circulant | Product) -> Array:
     positive = kernels.all(kernels.real(values) > 0)
     return guard(
         kernels.sum(kernels.log(magnitude)),
-        verify(hermitian, a, symmetric),
-        verify(positive_definite, a, positive & symmetric),
+        verify_promise(hermitian, a, symmetric),
+        verify_promise(positive_definite, a, positive & symmetric),
     )
 
 
 @reduction(
-    Diag,
+    DiagonalEntries,
     where=lambda a: _fourier_sandwich(a) is not None,
     proof="Structax.Tiled.diagonal_fourier_sandwich",
 )
 def diagonal_fourier_sandwich(a: Product, offset: int) -> Array:
-    """Read a Fourier sandwich at the paired row and column displacements."""
+    """Read a DFT sandwich at the paired row and column displacements."""
     left, basis, middle, right, grid = _fourier_sandwich(a)
     query = diagonal(a, offset)
     row, col, count = query.span()
-    _, dtype = query.result(frozenset())
+    _, dtype = query.output_spec(frozenset())
     weights = middle.values
     if not int(count):
         return kernels.zeros((count,), dtype=dtype, like=weights)
@@ -748,6 +769,8 @@ def diagonal_fourier_sandwich(a: Product, offset: int) -> Array:
 
 
 rules = (
+    hermitian_selected_kernel,
+    positive_semidefinite_selected_kernel,
     diagonal_tiled_kernel,
     trace_tiled_kernel,
     select_tiled_kernel,

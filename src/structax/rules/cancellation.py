@@ -6,8 +6,9 @@ from operator import matmul
 
 from .. import kernels
 from ..fields import Structured, array_leaves, map_leaves
-from ..ir import Value, ask, guard, verify
+from ..ir import Value, ask, guard, verify_promise
 from ..operators import (
+    Banded,
     Dense,
     Diagonal,
     Factored,
@@ -15,11 +16,15 @@ from ..operators import (
     Inverse,
     Permutation,
     Product,
+    Selection,
     Triangular,
+    guard_operator,
+    identity,
     identity_like,
     inv,
 )
-from ..properties import invertible
+from ..operators.helpers import checked_index_data, promote_dtypes
+from ..properties import hermitian, invertible, unitary
 from ..queries import Query, slogdet
 from .core import properties_of, reduction, rewrite
 from .forwarding import forward_query
@@ -132,7 +137,7 @@ def _nonsingular(a):
 
 
 def _certificate(a, holds):
-    status = verify(invertible, a, holds)
+    status = verify_promise(invertible, a, holds)
     # A status can itself depend on guarded inputs (for example, safe indices).
     # Include those numeric statuses explicitly: checking a sanitized value must
     # never erase the failure that required sanitizing it.
@@ -163,6 +168,58 @@ def cancel_inverse_product(a: Product):
             yield _carry_guards(_replace_pair(a, i) * unit, a.factors[i], a.factors[i + 1])
 
 
+@rewrite(proof="Structax.Hypergraph.network_inverse_cancellation")
+def cancel_checked_wire_product(a: Product):
+    """Cancel a matched selection and embedding, an involution, or a stored inverse pair."""
+    for i, (left, right) in enumerate(zip(a.factors, a.factors[1:])):
+        if (
+            isinstance(left, Selection)
+            and isinstance(right, Selection)
+            and left.interval is not None
+            and left.interval == right.interval
+            and left.orientation in ("plain", "conjugate")
+            and right.orientation in ("transpose", "adjoint")
+        ):
+            status = kernels.maximum(left.index_status(), right.index_status())
+        elif (
+            isinstance(left, Permutation)
+            and _same_values(left, right)
+            and {hermitian, unitary} <= properties_of(left)
+        ):
+            size = int(left.shape[0])
+            indices, bounds = checked_index_data(left.indices, size)
+            expected = kernels.arange(indices, n=size)
+            twice = kernels.gather(indices, indices) if size else indices
+            valid = verify_promise(hermitian, left, kernels.all(kernels.eq(twice, expected)))
+            status = kernels.maximum(bounds, valid)
+        else:
+            part = next(
+                (
+                    stored
+                    for stored, op in ((left, right), (right, left))
+                    if isinstance(stored, Banded) and _same_values(stored, op.known_inverse())
+                ),
+                None,
+            )
+            if part is None or part.offsets != (0, -1):
+                continue
+            main, sub = part.bands
+            valid = kernels.all(kernels.isfinite(main) & kernels.ne(main, 0))
+            valid = valid & kernels.all(kernels.isfinite(sub))
+            status = _certificate(part, valid)
+        guards = dict.fromkeys(
+            code
+            for value in array_leaves((left, right))
+            if isinstance(value, Value)
+            for code in value.guards
+        )
+        for code in guards:
+            status = kernels.maximum(status, code)
+        unit = identity(left.shape[0], dtype=promote_dtypes(left.dtype, right.dtype))
+        replacement = guard_operator(unit, status)
+        yield _replace_pair(a, i, replacement)
+
+
 def _general_choices(a):
     if isinstance(a, Product):
         for i, part in _pairs(a):
@@ -184,7 +241,7 @@ def cancel_inverse_product_query(query: Query, *, choice):
 def _form(a):
     # Factored is an explicit retained equality, not a user promise that two
     # unrelated arrays agree. The planner normally substitutes this form first.
-    return a.form if isinstance(a, Factored) else a
+    return a.factorization if isinstance(a, Factored) else a
 
 
 def _root_pairs(a):
@@ -214,7 +271,7 @@ def _root_pairs(a):
 
 
 @rewrite(proof=_PROOF + "cancel_inverse_root_factor")
-def cancel_inverse_root_factor(a: Product):
+def cancel_inverse_sqrt_factor(a: Product):
     """Cancel a root or adjoint against an inverse root product or Gram product.
 
     The surviving inverse checks the same square factor for singularity. Matching
@@ -237,4 +294,9 @@ def cancel_inverse_root_factor(a: Product):
             yield _carry_guards(_replace_pair(a, i), a.factors[i], a.factors[i + 1])
 
 
-rules = (cancel_inverse_product, cancel_inverse_product_query, cancel_inverse_root_factor)
+rules = (
+    cancel_inverse_product,
+    cancel_checked_wire_product,
+    cancel_inverse_product_query,
+    cancel_inverse_sqrt_factor,
+)

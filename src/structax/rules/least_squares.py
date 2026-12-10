@@ -4,10 +4,10 @@ from typing import Any
 
 from .. import checks, kernels
 from ..errors import Unsupported
-from ..ir import ask, check, guard
-from ..operators import Block, BlockDiagonal, Kronecker, Operator, Stack, block_diag, diag
+from ..ir import ask, guard, require
+from ..operators import Block, BlockDiagonal, Kronecker, MappedDirectSum, Operator, block_diag, diag
 from ..queries import LeastSquares, lstsq, working_precision
-from . import shapes
+from . import forms as factored_forms
 from .core import factorization, reduction
 from .forwarding import as_original
 from .spectral import _rank_mask, singular_parts
@@ -29,7 +29,7 @@ def _global_fit(a, form, vector, rtol, rank):
 @reduction(
     LeastSquares,
     batchable=True,
-    forms=lambda a: (shapes.Request(a, shapes.isometric),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.isometric),),
     proof="Structax.KronMulti.global_cutoff",
 )
 def lstsq_global_tensor(
@@ -44,25 +44,27 @@ def lstsq_global_tensor(
 
 
 @factorization(
-    shapes.isometric,
-    forms=lambda a: (shapes.Request(a, shapes.each(shapes.isometric)),),
+    factored_forms.isometric,
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.each(factored_forms.isometric)),),
     proof="Structax.KronMulti.isometric_stack",
 )
-def isometric_stack_global(a: Stack, forms: Any) -> Operator:
+def isometric_mapped_direct_sum_global(a: MappedDirectSum, forms: Any) -> Operator:
     """Expose each mapped singular basis to global cutoffs and their residual check."""
     (stack,) = forms
     arrays = stack.arrays()
-    return block_diag(*(stack.block(tuple(x[i] for x in arrays)) for i in range(stack.count)))
+    return block_diag(
+        *(stack.bind_block(tuple(x[i] for x in arrays)) for i in range(stack.num_blocks))
+    )
 
 
 @reduction(
     LeastSquares,
     batchable=True,
-    forms=lambda a: (shapes.Request(a, shapes.isometric),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.isometric),),
     proof="Structax.KronMulti.global_cutoff",
 )
-def lstsq_stack_global(
-    a: Stack, forms: Any, vector: Any, rtol: float | None, rank: int | None
+def lstsq_mapped_direct_sum_global(
+    a: MappedDirectSum, forms: Any, vector: Any, rtol: float | None, rank: int | None
 ) -> Any:
     """Use one global singular-value threshold across every block of a stack."""
     return _global_fit(a, forms[0], vector, rtol, rank)
@@ -74,21 +76,23 @@ def lstsq_stack_global(
     where=lambda a: int(a.shape[0]) >= int(a.shape[1]),
     proof="Structax.SamplingLsq.lstsq_stack",
 )
-def lstsq_stack(a: Stack, vector: Any, rtol: float | None, rank: int | None) -> Any:
+def lstsq_mapped_direct_sum(
+    a: MappedDirectSum, vector: Any, rtol: float | None, rank: int | None
+) -> Any:
     """Keep the mapped full-rank solve when no truncation or global rank is requested."""
     _no_truncation(rtol, rank)
-    value = a.H.apply_parts(vector, lambda block, rhs: ask(lstsq(block.H, rhs), columns=True))
+    value = a.H._apply_parts(vector, lambda block, rhs: ask(lstsq(block.H, rhs), per_column=True))
     value = as_original(value, working_precision(a, vector))
-    return guard(value, check(kernels.all(kernels.isfinite(value), axis=0), per_column=True))
+    return guard(value, require(kernels.all(kernels.isfinite(value), axis=0), per_column=True))
 
 
 def _coupled(a):
     if len(a.rows) != 1 or len(a.rows[0]) != 2:
         return False
     shared, local = a.rows[0]
-    if not isinstance(local, (BlockDiagonal, Stack)):
+    if not isinstance(local, (BlockDiagonal, MappedDirectSum)):
         return False
-    blocks = local.blocks if isinstance(local, BlockDiagonal) else (local.block(),)
+    blocks = local.blocks if isinstance(local, BlockDiagonal) else (local.bind_block(),)
     return (
         0 < int(shared.shape[1])
         and int(a.shape[0]) >= int(a.shape[1])
@@ -99,11 +103,11 @@ def _coupled(a):
 def _coupled_forms(a):
     shared, local = a.rows[0]
     parts = (
-        (shapes.Request(local, shapes.each(shapes.dense)),)
-        if isinstance(local, Stack)
-        else tuple(shapes.Request(b, shapes.dense) for b in local.blocks)
+        (factored_forms.FormRequest(local, factored_forms.each(factored_forms.dense)),)
+        if isinstance(local, MappedDirectSum)
+        else tuple(factored_forms.FormRequest(b, factored_forms.dense) for b in local.blocks)
     )
-    return (shapes.Request(shared, shapes.dense), *parts)
+    return (factored_forms.FormRequest(shared, factored_forms.dense), *parts)
 
 
 def _reflect(vector, primal, weight):
@@ -141,7 +145,7 @@ def _eliminate(local, shared, rhs, dtype):
         head.append(rotated[0])
         panel, shared, rhs = rest[1:], reflected[1:], rotated[1:]
     r = _rows(upper)
-    valid = check(checks.resolved(kernels.diagonal(r), kernels.max(kernels.abs(r))))
+    valid = require(checks.resolved(kernels.diagonal(r), kernels.max(kernels.abs(r))))
     return guard(r, valid), _rows(top), _rows(head), shared, rhs
 
 
@@ -167,19 +171,19 @@ def lstsq_coupled_qr(
     shared, *local = forms
     matrix = kernels.astype(shared.oriented(shared.matrix), dtype=dtype)
     rhs = kernels.astype(vector, dtype=dtype)
-    if isinstance(local[0], Stack):
+    if isinstance(local[0], MappedDirectSum):
         (stack,) = local
-        rows = stack.block().shape[0]
-        a_rows = kernels.reshape(matrix, shape=(stack.count, rows, *matrix.shape[1:]))
-        b_rows = kernels.reshape(rhs, shape=(stack.count, rows, *rhs.shape[1:]))
+        rows = stack.bind_block().shape[0]
+        a_rows = kernels.reshape(matrix, shape=(stack.num_blocks, rows, *matrix.shape[1:]))
+        b_rows = kernels.reshape(rhs, shape=(stack.num_blocks, rows, *rhs.shape[1:]))
 
         def eliminate(*args):
-            return _eliminate(stack.block(args[:-2]), *args[-2:], dtype)
+            return _eliminate(stack.bind_block(args[:-2]), *args[-2:], dtype)
 
         r, top, head, tail, reduced_rhs = kernels.map(
-            eliminate, (*stack.arrays(), a_rows, b_rows), count=stack.count
+            eliminate, (*stack.arrays(), a_rows, b_rows), count=stack.num_blocks
         )
-        reduced = kernels.reshape(tail, shape=(stack.count * tail.shape[1], matrix.shape[1]))
+        reduced = kernels.reshape(tail, shape=(stack.num_blocks * tail.shape[1], matrix.shape[1]))
         target = kernels.reshape(reduced_rhs, shape=(reduced.shape[0], *rhs.shape[1:]))
     else:
         sizes = tuple(part.shape[0] for part in local)
@@ -191,11 +195,13 @@ def lstsq_coupled_qr(
         reduced, target = kernels.concatenate(tails), kernels.concatenate(targets)
 
     q, reduced_r = kernels.qr(reduced)
-    valid = check(checks.resolved(kernels.diagonal(reduced_r), kernels.max(kernels.abs(matrix))))
+    valid = require(checks.resolved(kernels.diagonal(reduced_r), kernels.max(kernels.abs(matrix))))
     projected = kernels.matmul(kernels.conj(kernels.transpose(q)), target)
     x = guard(kernels.solve_triangular(reduced_r, projected, lower=False), valid)
-    if isinstance(local[0], Stack):
-        y = kernels.map(lambda r, c, d: _recover(r, c, d, x), (r, top, head), count=stack.count)
+    if isinstance(local[0], MappedDirectSum):
+        y = kernels.map(
+            lambda r, c, d: _recover(r, c, d, x), (r, top, head), count=stack.num_blocks
+        )
         locals_fit = kernels.reshape(y, shape=(stack.shape[1], *rhs.shape[1:]))
     else:
         locals_fit = kernels.concatenate(
@@ -205,9 +211,9 @@ def lstsq_coupled_qr(
 
 
 rules = (
-    isometric_stack_global,
+    isometric_mapped_direct_sum_global,
     lstsq_global_tensor,
-    lstsq_stack_global,
-    lstsq_stack,
+    lstsq_mapped_direct_sum_global,
+    lstsq_mapped_direct_sum,
     lstsq_coupled_qr,
 )

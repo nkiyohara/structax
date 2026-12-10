@@ -1,5 +1,6 @@
 module
 
+public import Structax.FourierPhase
 public import Mathlib.LinearAlgebra.Matrix.SchurComplement
 public import Mathlib.LinearAlgebra.Matrix.Block
 public import Mathlib.LinearAlgebra.Matrix.Trace
@@ -15,20 +16,29 @@ variable {R m n r : Type*} [Field R] [StarRing R]
 variable [Fintype m] [DecidableEq m] [Fintype n] [DecidableEq n] [Fintype r] [DecidableEq r]
 
 omit [DecidableEq r] in
-/-- A Cauchy-like matrix `diag(ω) C - C diag(λ) = U Vᴴ` has diagonal entries
-determined directly by its displacement generators when `ω i ≠ λ i`. -/
-theorem Structax.Displacement.cauchy_diagonal
+/-- An entry of a rectangular Cauchy-like matrix is determined by its two
+displacement generators when the paired row and column nodes are distinct. -/
+theorem Structax.Displacement.cauchy_entry
+    (ω : m → R) (μ : n → R) (C : Matrix m n R) (U : Matrix m r R) (V : Matrix n r R)
+    (hdisp : Matrix.diagonal ω * C - C * Matrix.diagonal μ = U * Vᴴ)
+    (i : m) (j : n) (hsep : ω i - μ j ≠ 0) :
+    C i j = (U * Vᴴ) i j / (ω i - μ j) := by
+  have h := congrFun (congrFun hdisp i) j
+  simp only [Matrix.sub_apply, Matrix.diagonal_mul, Matrix.mul_diagonal] at h
+  have hfac : (ω i - μ j) * C i j = (U * Vᴴ) i j := by
+    calc
+      (ω i - μ j) * C i j = ω i * C i j - C i j * μ j := by ring
+      _ = (U * Vᴴ) i j := h
+  exact eq_div_of_mul_eq hsep (by rw [mul_comm]; exact hfac)
+
+omit [DecidableEq r] in
+/-- The paired coordinates of a square Cauchy-like matrix give its main diagonal. -/
+lemma Structax.Displacement.cauchy_diagonal
     (ω μ : m → R) (C : Matrix m m R) (U V : Matrix m r R)
     (hdisp : Matrix.diagonal ω * C - C * Matrix.diagonal μ = U * Vᴴ)
     (i : m) (hsep : ω i - μ i ≠ 0) :
-    C i i = (U * Vᴴ) i i / (ω i - μ i) := by
-  have h := congrFun (congrFun hdisp i) i
-  simp only [Matrix.sub_apply, Matrix.diagonal_mul, Matrix.mul_diagonal] at h
-  have hfac : (ω i - μ i) * C i i = (U * Vᴴ) i i := by
-    calc
-      (ω i - μ i) * C i i = ω i * C i i - C i i * μ i := by ring
-      _ = (U * Vᴴ) i i := h
-  exact eq_div_of_mul_eq hsep (by rw [mul_comm]; exact hfac)
+    C i i = (U * Vᴴ) i i / (ω i - μ i) :=
+  Structax.Displacement.cauchy_entry ω μ C U V hdisp i i hsep
 
 omit [DecidableEq r] in
 /-- The trace of a Cauchy-like matrix sums its generator diagonal quotients. -/
@@ -40,13 +50,7 @@ theorem Structax.Displacement.cauchy_trace
   rw [Matrix.trace]
   apply Finset.sum_congr rfl
   intro i _
-  have h := congrFun (congrFun hdisp i) i
-  simp only [Matrix.sub_apply, Matrix.diagonal_mul, Matrix.mul_diagonal] at h
-  have hfac : (ω i - μ i) * C i i = (U * Vᴴ) i i := by
-    calc
-      (ω i - μ i) * C i i = ω i * C i i - C i i * μ i := by ring
-      _ = (U * Vᴴ) i i := h
-  exact eq_div_of_mul_eq (hsep i) (by rw [mul_comm]; exact hfac)
+  exact Structax.Displacement.cauchy_diagonal ω μ C U V hdisp i (hsep i)
 
 omit [DecidableEq r] in
 /-- The Heinig transformation `C = F T D₀⁻¹ Fᴴ` recovers `T = Fᴴ C F D₀` and maps a
@@ -82,14 +86,6 @@ theorem Structax.Displacement.heinig
       _ = F * (G * Bᴴ) * D0⁻¹ * Fᴴ := by rw [hdisp]
       _ = (F * G) * (F * D0⁻¹ᴴ * B)ᴴ := by
             simp [Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose, Matrix.mul_assoc]
-
-/-- The determinant of a unitary matrix has unit modulus: `star (det F) * det F = 1`. -/
-theorem Structax.Displacement.fourier_det
-    (F : Matrix n n R) (hF : Fᴴ * F = 1) :
-    star F.det * F.det = 1 := by
-  have h := congrArg Matrix.det hF
-  rw [Matrix.det_mul, Matrix.det_conjTranspose, Matrix.det_one] at h
-  exact h
 
 /-- One generalized Schur reflection with parameter `γ` scales the hyperbolic norm
 `star u * u - star v * v` by `1 - star γ * γ`. -/

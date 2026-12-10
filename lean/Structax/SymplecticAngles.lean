@@ -151,21 +151,6 @@ theorem principal_angles_complement [DecidableEq p] (U : Matrix n p 𝕜) (V : M
       simp [P]
     _ = 1 := hV
 
-omit [DecidableEq n] in
-/-- A right singular vector of one cross-Gram matrix is an eigenvector of the
-other Gram matrix with the complementary squared singular value. -/
-lemma paired_singular_values {C : Matrix p q ℝ} {R : Matrix n q ℝ} [Fintype q]
-    {v : q → ℝ} (hv : v ≠ 0) {σ μ : ℝ}
-    (h : Cᴴ * C + Rᴴ * R = 1)
-    (hc : (Cᴴ * C) *ᵥ v = σ ^ 2 • v) (hr : (Rᴴ * R) *ᵥ v = μ ^ 2 • v) :
-    σ ^ 2 + μ ^ 2 = 1 := by
-  obtain ⟨i, hi⟩ := Function.ne_iff.mp hv
-  have hv' := congrArg (fun A : Matrix q q ℝ ↦ (A *ᵥ v) i) h
-  simp only [Matrix.add_mulVec, Matrix.one_mulVec, hc, hr, Pi.add_apply, Pi.smul_apply,
-    smul_eq_mul] at hv'
-  apply (mul_right_cancel₀ hi : (σ ^ 2 + μ ^ 2) * v i = 1 * v i → _)
-  simpa [add_mul] using hv'
-
 theorem principal_angles_variation (s c : ℝ → ℝ) (ds dc t : ℝ)
     (hs : HasDerivAt s ds t) (hc : HasDerivAt c dc t)
     (hs₁ : s t ≠ -1) (hs₂ : s t ≠ 1) (hc₁ : c t ≠ -1) (hc₂ : c t ≠ 1) :

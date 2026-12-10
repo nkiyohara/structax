@@ -4,11 +4,9 @@ import pytest
 
 from structax import Status, Unsupported, kernels
 from structax.backends import backend_of, use_backend
-from structax.ir import Builder, Output, Value, check, guard, run
+from structax.ir import Builder, Output, Value, guard, require, run
 from structax.ir.program import Region
 from structax.ir.trace import variation
-
-jax.config.update("jax_enable_x64", True)
 
 
 def test_equal_instructions_are_shared_and_dead_instructions_are_pruned():
@@ -18,7 +16,7 @@ def test_equal_instructions_are_shared_and_dead_instructions_are_pruned():
         assert first is x + 2.0
         unused = first * x
         assert unused not in (first, x)
-        status = check(kernels.all(first > 0))
+        status = require(kernels.all(first > 0))
         out = guard(first, status)
         assert status in (out + x).guards
         program = builder.finish((Output(out, status),))
@@ -36,7 +34,7 @@ def test_map_returns_one_status_for_all_columns_of_its_slices(rows):
     x = Value((rows, 3), np.dtype("float64"))
 
     def checked(row):
-        return guard(row, check(row > 0, per_column=True))
+        return guard(row, require(row > 0, per_column=True))
 
     with Builder((x,)) as builder:
         out = kernels.map(checked, x, count=rows)
@@ -46,6 +44,31 @@ def test_map_returns_one_status_for_all_columns_of_its_slices(rows):
     np.testing.assert_array_equal(answer.value, data)
     assert answer.status.shape == ()
     assert answer.status == (Status.UNRESOLVED if rows else Status.OK)
+
+
+@pytest.mark.parametrize("axis", [0, 1, -1, (0, 1)])
+def test_flip_keeps_column_failures_with_their_values(axis):
+    x = Value((2, 3), np.dtype("float64"))
+    with Builder((x,)) as builder:
+        checked = guard(x, require(kernels.all(x > 0, axis=0), per_column=True))
+        flipped = kernels.flip(checked, axis=axis)
+        program = builder.finish(builder.result(flipped, columns=(3,)))
+    data = np.array([[-1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    (answer,) = run(program, (data,), backend_of(data))
+    expected = np.flip(data, axis=axis)
+    np.testing.assert_array_equal(answer.value, expected)
+    np.testing.assert_array_equal(answer.status, (expected < 0).any(axis=0) * Status.UNRESOLVED)
+
+
+def test_flip_reduces_a_guard_without_matching_output_columns():
+    x = Value((2, 3), np.dtype("float64"))
+    with Builder((x,)) as builder:
+        rows = require(kernels.all(x > 0, axis=1), per_column=True)
+        flipped = kernels.flip(guard(x, rows), axis=1)
+        program = builder.finish(builder.result(flipped, columns=(3,)))
+    data = np.array([[-1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    (answer,) = run(program, (data,), backend_of(data))
+    np.testing.assert_array_equal(answer.status, [Status.UNRESOLVED] * 3)
 
 
 def test_variation_enters_a_region_declared_under_another_kernel_name():
@@ -139,8 +162,8 @@ def test_slq_inverse_differentiation_has_no_dtype_warnings():
     def estimate(values):
         operator = stx.dense(jnp.diag(values), stx.positive_definite)
         inverse = stx.assume(stx.inv(operator), stx.positive_definite)
-        query = stx.logdet(inverse, method=stx.SLQ(2, steps=2), key=jax.random.key(15))
-        return stx.compute(query).value
+        query = stx.logdet(inverse, method=stx.SLQ(2, num_steps=2), key=jax.random.key(15))
+        return stx.compute(query)
 
     values = jnp.array([2.0, 5.0])
     value, gradient = jax.value_and_grad(estimate)(values)

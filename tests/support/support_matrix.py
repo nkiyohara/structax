@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_close, to_host_array
 
 import structax as stx
 
@@ -15,14 +16,14 @@ TRANSFORM_CASES = ("dense_lu", "banded_lu", "sparse_gmres")
 
 
 @pytest.fixture(params=("jax", "torch"))
-def backend(request):
+def cpu_backend(request):
     return request.getfixturevalue(request.param + "_cpu")
 
 
 @pytest.fixture
 def jax_cpu():
     device = jax.devices("cpu")[0]
-    with jax.enable_x64(), jax.default_device(device):
+    with jax.default_device(device):
         yield SimpleNamespace(
             name="jax",
             device=device,
@@ -49,7 +50,7 @@ def torch_cpu():
         name="torch",
         device=device,
         array=array,
-        host=lambda x: x.detach().numpy(),
+        host=to_host_array,
         key=lambda seed: array(seed, "int64"),
         normal=normal,
         torch=torch,
@@ -162,7 +163,7 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
         reference = _block_matrix(np.diag(d), np.tril(matrix))
     elif case == "stack":
         blocks = np.stack((matrix, matrix.T * 2))
-        operator = stx.direct_sum(stx.dense, array(blocks))
+        operator = stx.mapped_direct_sum(stx.dense, array(blocks))
         reference = _block_matrix(*blocks)
     else:
         is_cg = case == "sparse_cg"
@@ -183,9 +184,9 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
     return stx.solve(operator, rhs, method=method), _wide(reference), _wide(vector)
 
 
-def _close(actual, expected, dtype, *, eps_multiple=64):
+def assert_within_roundoff(actual, expected, dtype, *, eps_multiple=64):
     tolerance = eps_multiple * np.finfo(dtype).eps
-    np.testing.assert_allclose(actual, expected, rtol=tolerance, atol=tolerance)
+    assert_close(actual, expected, rtol=tolerance, atol=tolerance)
 
 
 def _value(result, backend, dtype):
@@ -199,7 +200,7 @@ def _value(result, backend, dtype):
 
 def _transform_problem(backend, dtype, case):
     query, matrix, rhs = _problem(backend, dtype, case)
-    plan = stx.plan(query, limits=stx.Limits(form=0))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
 
     def request(scale, vector):
         queries, _, _ = _problem(backend, dtype, case, scale=scale, rhs=vector)
@@ -225,7 +226,7 @@ def _exported_solve(dtype):
     plan = stx.plan(query(*inputs))
 
     def run(d, b):
-        return plan(query(d, b))
+        return plan.results(query(d, b))
 
     def arrays(d, b):
         result = run(d, b)

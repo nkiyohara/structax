@@ -80,20 +80,6 @@ theorem solve (A Q T : Matrix m m R) (L M : Matrix n n R)
   rw [Matrix.mulVec_mulVec, intertwine A Q T L M h, ← Matrix.mulVec_mulVec,
     triangular_substitution T hT L M z b hz]
 
-omit [LinearOrder m] in
-lemma recover_rhs [StarRing R] (Q : Matrix m m R) (hQ : Qᴴ * Q = 1) (b : m × n → R) :
-    (Q ⊗ₖ (1 : Matrix n n R)) *ᵥ ((Qᴴ ⊗ₖ (1 : Matrix n n R)) *ᵥ b) = b := by
-  rw [Matrix.mulVec_mulVec, ← Matrix.mul_kronecker_mul, mul_eq_one_comm.mp hQ,
-    Matrix.mul_one, Matrix.one_kronecker_one, Matrix.one_mulVec]
-
-omit [LinearOrder m] [DecidableEq m] [DecidableEq n] in
-lemma swap_equation (K : Matrix (m × n) (m × n) R) (x b : m × n → R)
-    (h : K *ᵥ x = b) :
-    K.submatrix Prod.swap Prod.swap *ᵥ (x ∘ Prod.swap) = b ∘ Prod.swap := by
-  change K.submatrix Prod.swap (Equiv.prodComm n m) *ᵥ (x ∘ Prod.swap) = _
-  rw [Matrix.submatrix_mulVec_equiv]
-  simpa [Function.comp_def] using congrArg (fun f ↦ f ∘ Prod.swap) h
-
 omit [Fintype m] [Fintype n] [DecidableEq n] in
 lemma triangular_blocks (T : Matrix m m R) (hT : T.IsUpperTriangular) (L M : Matrix n n R) :
     (T ⊗ₖ L + (1 : Matrix m m R) ⊗ₖ M).BlockTriangular Prod.fst := by
@@ -135,23 +121,5 @@ theorem determinant [StarRing R] (A Q T : Matrix m m R) (L M : Matrix n n R)
     simpa only [W, mul_comm] using hd
   rw [he, (triangular_blocks T hT L M).det_fintype]
   exact Finset.prod_congr rfl fun i _ ↦ diagonal_block T L M i
-
-omit [Fintype m] [Fintype n] [DecidableEq n] [LinearOrder m] in
-/-- Swapping the grid coordinates puts a small second axis first. -/
-lemma swap_axes (A : Matrix m m R) (L M : Matrix n n R) :
-    (L ⊗ₖ A + M ⊗ₖ (1 : Matrix m m R)).submatrix Prod.swap Prod.swap =
-      A ⊗ₖ L + (1 : Matrix m m R) ⊗ₖ M := by
-  ext ⟨i, k⟩ ⟨j, l⟩
-  simp [Matrix.submatrix, Prod.swap, mul_comm]
-
-/-- A coordinate permutation preserves the determinant, so the same diagonal
-blocks handle the small second axis as well. -/
-lemma determinant_second [StarRing R] (A Q T : Matrix m m R) (L M : Matrix n n R)
-    (hQ : Qᴴ * Q = 1) (h : A * Q = Q * T) (hT : T.IsUpperTriangular) :
-    (L ⊗ₖ A + M ⊗ₖ (1 : Matrix m m R)).det = ∏ i, (T i i • L + M).det := by
-  rw [← Matrix.det_submatrix_equiv_self (Equiv.prodComm m n)]
-  change ((L ⊗ₖ A + M ⊗ₖ (1 : Matrix m m R)).submatrix Prod.swap Prod.swap).det = _
-  rw [swap_axes]
-  exact determinant A Q T L M hQ h hT
 
 end Structax.OneSidedSchur

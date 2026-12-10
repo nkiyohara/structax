@@ -26,16 +26,3 @@ theorem Structax.Boundary.diagonal_sandwich {R n : Type*} [CommRing R]
   apply Finset.sum_congr rfl
   intro k _
   ring
-
-/-- Squared cosine modes are a constant mode plus a doubled frequency. -/
-lemma Structax.Boundary.cosine_square (x : ℝ) :
-    Real.cos x * Real.cos x = (1 + Real.cos (2 * x)) / 2 := by
-  rw [Real.cos_two_mul]
-  ring
-
-/-- Squared sine modes are a constant mode minus a doubled frequency. -/
-lemma Structax.Boundary.sine_square (x : ℝ) :
-    Real.sin x * Real.sin x = (1 - Real.cos (2 * x)) / 2 := by
-  have h := Real.sin_sq_add_cos_sq x
-  rw [Real.cos_two_mul]
-  nlinarith

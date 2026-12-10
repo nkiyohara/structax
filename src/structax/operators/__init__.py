@@ -28,11 +28,11 @@ applies and never needs a choice:
   and `inv` passes through Kronecker products, direct sums and scalars in the same way;
 - `inv(Q)` is `Q.H` for a unitary `Q`, and `Q.H @ Q` is the identity when the columns
   of `Q` are orthonormal; `Q @ Q.H` is the identity only for a square `Q`;
-- an untruncated pseudoinverse is its own inverse operation; an isometry's
+- an untruncated pseudoinverse is its own inverse operation; an isometric's
   pseudoinverse is its adjoint, and transposition goes through a pseudoinverse;
 - a subexpression with a promise of its own is kept as a unit, so the promise is never
   spread over, or lost from, its parts;
-- `inv` passes through a direct_sum as through any direct sum, and `.H` and `.T` apply to
+- `inv` passes through a mapped_direct_sum as through any direct sum, and `.H` and `.T` apply to
   its blocks; the blocks are put in normal form when they are rebuilt;
 - declared properties are a field of the operator, not a wrapper around it;
 - an identity without a dtype, alone or inside a part without a dtype, takes the dtype
@@ -44,89 +44,103 @@ Kronecker products together, are not part of the normal form. They are rules.
 Building an expression never touches array values, apart from arithmetic on scalar weights.
 """
 
-from .base import Entrywise, Leaf, Operator, Orientation, bounded, same
+from importlib import import_module as _import_module
+from typing import TYPE_CHECKING
+
+from .base import Entrywise, Leaf, Orientation
+from .base import Operator as Operator
+from .base import bounded as bounded
+from .base import same as same
+from .builders import banded as banded
+from .builders import block as block
+from .builders import block_diag as block_diag
+from .builders import circulant as circulant
 from .builders import (
-    axis_permutation,
-    banded,
-    block,
-    block_diag,
-    circulant,
-    coefficient,
-    cosine,
-    dense,
-    diag,
-    direct_sum,
-    exp,
-    fourier,
-    hadamard,
-    hankel,
-    identity,
-    identity_like,
-    inv,
-    inverse_operand,
-    kron,
-    kron_sum,
-    linear,
-    log,
-    low_rank,
-    null_space,
-    orth_complement,
-    orthonormal,
-    permutation,
-    pinv,
-    polar,
-    power,
-    product,
-    reflective_tridiagonal,
-    select,
-    sine,
-    sparse,
-    sqrt,
-    symplectic_form,
-    toeplitz,
-    triangular,
-    tridiagonal_toeplitz,
+    coefficient as coefficient,
 )
-from .differential import hessian, jacobian
+from .builders import dct as dct
+from .builders import dense as dense
+from .builders import dft as dft
+from .builders import diag as diag
+from .builders import dst as dst
+from .builders import hankel as hankel
+from .builders import identity as identity
+from .builders import identity_like as identity_like
+from .builders import inv as inv
+from .builders import (
+    inverse_operand as inverse_operand,
+)
+from .builders import kron as kron
+from .builders import kron_sum as kron_sum
+from .builders import linear as linear
+from .builders import low_rank as low_rank
+from .builders import mapped_direct_sum as mapped_direct_sum
+from .builders import multi_dot as multi_dot
+from .builders import multiply as multiply
+from .builders import null_space as null_space
+from .builders import orth_complement as orth_complement
+from .builders import orthonormal as orthonormal
+from .builders import permutation as permutation
+from .builders import pinv as pinv
+from .builders import polar as polar
+from .builders import reflective_tridiagonal as reflective_tridiagonal
+from .builders import selection as selection
+from .builders import sparse as sparse
+from .builders import symplectic_form as symplectic_form
+from .builders import toeplitz as toeplitz
+from .builders import triangular as triangular
+from .builders import tridiagonal_toeplitz as tridiagonal_toeplitz
+from .differential import hessian as hessian
+from .differential import jacobian as jacobian
 from .expressions import (
-    Applied,
+    AppliedFunction,
     Block,
     BlockDiagonal,
-    Component,
     Factored,
     FixedExpression,
-    FunctionVariation,
-    Hadamard,
+    ImagPart,
     Inverse,
     Kronecker,
+    MappedDirectSum,
     MatrixFunction,
     NullSpace,
     Product,
     Pseudoinverse,
-    SingularValueMap,
-    Stack,
+    RealPart,
+    SingularValueFunction,
     Sum,
-    operators_in,
-    selected_kronecker_positions,
-    split_block_inputs,
+    imag_part,
+    real_part,
 )
-from .helpers import Array, DType
+from .expressions import (
+    FunctionVariation as FunctionVariation,
+)
+from .expressions import (
+    operators_in as operators_in,
+)
+from .expressions import (
+    selected_kronecker_positions as selected_kronecker_positions,
+)
+from .expressions import (
+    split_block_inputs as split_block_inputs,
+)
+from .helpers import Array as Array
+from .helpers import DType as DType
 from .leaves import (
-    AxisPermutation,
+    DCT,
+    DFT,
+    DST,
     Banded,
     BandedLU,
     Circulant,
-    Cosine,
     Dense,
     Diagonal,
-    Fourier,
     Identity,
     Linear,
     Orthonormal,
     Permutation,
     ReflectiveTridiagonal,
     Selection,
-    Sine,
     Sparse,
     SymplecticForm,
     Toeplitz,
@@ -134,30 +148,30 @@ from .leaves import (
     Triangular,
     Zero,
 )
-from .positive import PositiveScalar, positive
+from .positive_scalars import PositiveScalar
+from .positive_scalars import positive_scalar as positive_scalar
+
+if TYPE_CHECKING:
+    from .guarded import Guarded as Guarded
+    from .guarded import guard_operator as guard_operator
 
 __all__ = [
-    "polar",
-    "symplectic_form",
     "SymplecticForm",
-    "SingularValueMap",
+    "SingularValueFunction",
     "PositiveScalar",
-    "positive",
-    "Component",
-    "Array",
-    "DType",
-    "Operator",
+    "RealPart",
+    "ImagPart",
+    "real_part",
+    "imag_part",
     "Orientation",
     "Leaf",
     "Entrywise",
     "Dense",
-    "RowwiseKron",
     "Diagonal",
     "Identity",
     "Triangular",
     "Orthonormal",
     "Permutation",
-    "AxisPermutation",
     "Selection",
     "Sparse",
     "Linear",
@@ -167,84 +181,31 @@ __all__ = [
     "Banded",
     "ToeplitzLevinson",
     "BandedLU",
-    "Fourier",
-    "Sine",
-    "Cosine",
+    "DFT",
+    "DST",
+    "DCT",
     "ReflectiveTridiagonal",
     "Sum",
     "Product",
     "Kronecker",
-    "selected_kronecker_positions",
-    "split_block_inputs",
     "BlockDiagonal",
     "Block",
-    "Hadamard",
-    "Stack",
+    "MappedDirectSum",
     "MatrixFunction",
-    "Applied",
+    "AppliedFunction",
     "Inverse",
     "Pseudoinverse",
     "NullSpace",
     "Factored",
+    "Guarded",
     "FixedExpression",
-    "FunctionVariation",
-    "dense",
-    "diag",
-    "identity",
-    "identity_like",
-    "triangular",
-    "tridiagonal_toeplitz",
-    "orthonormal",
-    "permutation",
-    "axis_permutation",
-    "select",
-    "sparse",
-    "linear",
-    "product",
-    "kron",
-    "rowwise_kron",
-    "kron_sum",
-    "block",
-    "block_diag",
-    "hadamard",
-    "hankel",
-    "circulant",
-    "toeplitz",
-    "banded",
-    "fourier",
-    "sine",
-    "cosine",
-    "reflective_tridiagonal",
-    "direct_sum",
-    "sqrt",
-    "exp",
-    "log",
-    "power",
-    "inv",
-    "pinv",
-    "null_space",
-    "orth_complement",
-    "operators_in",
-    "inverse_operand",
-    "coefficient",
-    "jacobian",
-    "hessian",
-    "low_rank",
-    "bounded",
-    "same",
 ]
 
 
 def __getattr__(name: str):
-    # Load the independent leaf after the expression package has initialized.
-    if name in {"RowwiseKron", "rowwise_kron"}:
-        from importlib import import_module
-
-        module = import_module(".rowwise_kron", __name__)
-        globals().update(RowwiseKron=module.RowwiseKron, rowwise_kron=module.rowwise_kron)
-        return globals()[name]
+    if name in ("Guarded", "guard_operator"):
+        # Load after package initialization so Guarded can extend the common base.
+        module = _import_module(".guarded", __name__)
+        globals().update(Guarded=module.Guarded, guard_operator=module.guard_operator)
+        return getattr(module, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__():
-    return sorted(set(globals()) | {"RowwiseKron", "rowwise_kron"})

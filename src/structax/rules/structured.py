@@ -1,7 +1,7 @@
 """Circulant, Toeplitz and banded matrices, the transforms that diagonalize them, and
 stacks of small operators.
 
-A circulant is diagonal in the Fourier basis, and a symmetric tridiagonal Toeplitz
+A circulant is diagonal in the DFT basis, and a symmetric tridiagonal Toeplitz
 matrix in the sine basis, so both are `eigen` forms with a unitary basis: everything
 the closure rules know about such forms applies, including the separation of the axes
 of a Kronecker sum. A banded matrix keeps its band through Cholesky and through LU, and
@@ -18,9 +18,10 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..backends import canonical_dtype
 from ..checks import resolved, tolerance
-from ..ir import ask, check, guard, verify
+from ..ir import ask, guard, require, verify_promise
 from ..kernels import structured as structured_kernels
 from ..operators import (
     Banded,
@@ -28,32 +29,32 @@ from ..operators import (
     Circulant,
     Dense,
     Diagonal,
-    Hadamard,
     Identity,
     Inverse,
+    MappedDirectSum,
     Operator,
     Product,
     Selection,
-    Stack,
     Sum,
     Toeplitz,
     ToeplitzLevinson,
+    dft,
     diag,
-    direct_sum,
-    fourier,
+    dst,
     identity,
     inv,
+    mapped_direct_sum,
     same,
-    sine,
 )
+from ..operators.capabilities import inverse_diagonal_guards, is_scalar_triangular
 from ..properties import assume, hermitian, positive_definite, unitary
 from ..queries import (
     Apply,
-    Diag,
-    Eigvals,
+    DiagonalEntries,
+    Eigenvalues,
     LogAbsDet,
     LogDet,
-    Quad,
+    QuadraticForm,
     Query,
     SLogDet,
     Trace,
@@ -62,7 +63,7 @@ from ..queries import (
     logabsdet,
     slogdet,
 )
-from . import shapes
+from . import forms as factored_forms
 from .closure import diagonal_block_parts
 from .core import factorization, properties_of, reduction
 from .factorizations import separate_with_identity
@@ -86,7 +87,7 @@ def _family(kind: type) -> Any:
             len(operators) >= 2
             and all(a.shape == operators[0].shape for a in operators)
             and all(
-                shapes.identity_weight(a) is not None
+                factored_forms.identity_weight(a) is not None
                 or (isinstance(a, kind) and (kind is not Toeplitz or _tridiagonal_toeplitz(a)))
                 for a in operators
             )
@@ -99,13 +100,13 @@ def _family(kind: type) -> Any:
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     proof="Structax.Structured.circulant",
     reference="P. J. Davis, Circulant Matrices, 1979",
 )
 def diagonalize_circulant(a: Circulant) -> Operator:
-    """C = Fᴴ diag(√n · F c) F, with F the unitary Fourier transform."""
-    return _in_basis(fourier(a.shape[0]).H, _circulant_values(a))
+    """C = Fᴴ diag(√n · F c) F, with F the unitary DFT transform."""
+    return _in_basis(dft(a.shape[0]).H, _circulant_values(a))
 
 
 def _circulant_values(a):
@@ -116,7 +117,7 @@ def _circulant_values(a):
         holds = (kernels.abs(kernels.imag(column[0])) <= threshold) & kernels.all(
             kernels.abs(column[1:] - kernels.conj(kernels.flip(column[1:]))) <= threshold
         )
-        values = guard(kernels.real(values), verify(hermitian, a, holds))
+        values = guard(kernels.real(values), verify_promise(hermitian, a, holds))
     return values
 
 
@@ -127,7 +128,7 @@ def _in_basis(basis, values):
 def _family_forms(pair, basis, spectrum):
     forms = []
     for a in pair:
-        weight = shapes.identity_weight(a)
+        weight = factored_forms.identity_weight(a)
         values = (
             spectrum(a)
             if weight is None
@@ -138,26 +139,26 @@ def _family_forms(pair, basis, spectrum):
 
 
 @factorization(
-    shapes.separated,
+    factored_forms.separated,
     where=_family(Circulant),
     fallback_for=separate_with_identity,
     proof="Structax.Structured.circulant_family",
 )
 def diagonalize_circulants(pair: tuple[Operator, ...]) -> tuple[Operator, ...]:
     """Circulants of one order, and multiples of the identity, are diagonalized by the
-    same Fourier transform."""
-    return _family_forms(pair, fourier(pair[0].shape[0]).H, _circulant_values)
+    same DFT transform."""
+    return _family_forms(pair, dft(pair[0].shape[0]).H, _circulant_values)
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     where=_tridiagonal_toeplitz,
     proof="Structax.Structured.sine",
     reference="G. Strang, The discrete cosine transform, SIAM Review 41 (1999)",
 )
 def diagonalize_tridiagonal_toeplitz(a: Toeplitz) -> Operator:
     """tridiag(b, a, b) = S diag(a + 2b cos(kπ/(n+1))) S, with S the sine transform."""
-    return _in_basis(sine(a.n), _sine_values(a))
+    return _in_basis(dst(a.n), _sine_values(a))
 
 
 def _sine_values(a):
@@ -167,7 +168,7 @@ def _sine_values(a):
 
 
 @factorization(
-    shapes.separated,
+    factored_forms.separated,
     where=_family(Toeplitz),
     fallback_for=separate_with_identity,
     proof="Structax.Structured.sine_family",
@@ -177,7 +178,7 @@ def diagonalize_tridiagonal_toeplitzes(
 ) -> tuple[Operator, ...]:
     """Real symmetric tridiagonal Toeplitz matrices of one order, and multiples of the
     identity, are diagonalized by the same sine transform."""
-    return _family_forms(pair, sine(pair[0].shape[0]), _sine_values)
+    return _family_forms(pair, dst(pair[0].shape[0]), _sine_values)
 
 
 # Banded matrices.
@@ -204,7 +205,7 @@ def _one_sided(a):
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
     verifies=(positive_definite,),
     proof="Structax.Structured.banded_cholesky",
@@ -216,14 +217,14 @@ def banded_cholesky(a: Banded) -> Operator:
     width = max(abs(k) for k in a.offsets)
     packed = _pack(a, width, 0)
     lower = structured_kernels.banded_cholesky(packed, width=width)
-    lower = guard(lower, verify(positive_definite, a, kernels.all(kernels.isfinite(lower))))
+    lower = guard(lower, verify_promise(positive_definite, a, kernels.all(kernels.isfinite(lower))))
     bands = tuple(lower[d, : int(a.shape[0]) - d] for d in range(width + 1))
     factor = Banded(bands, tuple(-d for d in range(width + 1)))
     return a.in_orientation(factor @ factor.H)
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     proof="Structax.Structured.banded_lu",
     reference="Golub & Van Loan, §4.3",
 )
@@ -234,7 +235,7 @@ def banded_lu(a: Banded) -> Operator:
     packed = _pack(a, lower, upper)
     factors, pivots = structured_kernels.banded_lu(packed, lower=lower, upper=upper)
     pivot = factors[lower + upper]
-    valid = check(resolved(pivot, kernels.max(kernels.abs(packed))))
+    valid = require(resolved(pivot, kernels.max(kernels.abs(packed))))
     return BandedLU(guard(factors, valid), pivots, lower, upper, orientation=a.orientation)
 
 
@@ -262,7 +263,7 @@ def solve_banded_triangular(a: Inverse, vector: Array) -> Array:
     value = structured_kernels.banded_substitution(
         packed, vector, width=width, orientation=orientation
     )
-    return guard(value, check(resolved(packed[0], kernels.max(kernels.abs(packed)))))
+    return guard(value, require(resolved(packed[0], kernels.max(kernels.abs(packed)))))
 
 
 def _inverse_of_banded_lu(a: Inverse) -> bool:
@@ -280,7 +281,7 @@ def solve_banded_lu(a: Inverse, vector: Array) -> Array:
     )
 
 
-@reduction(SLogDet, proof="Structax.Structured.banded_lu_det")
+@reduction(SLogDet, proof="Structax.Structured.pivoted_banded_lu_det")
 def slogdet_banded_lu(a: BandedLU) -> tuple[Array, Array]:
     """det A is the product of the diagonal of U, with the sign of the row swaps."""
     diagonal = a.factors[a.lower + a.upper]
@@ -334,7 +335,7 @@ def _inverse_of_banded_root(a: Product) -> bool:
     proof="Structax.Structured.selected_inversion",
     reference="A. M. Erisman and W. F. Tinney, Communications of the ACM 18 (1975)",
 )
-def selected_inversion(query: Diag) -> Array:
+def selected_inversion(query: DiagonalEntries) -> Array:
     """diag((L Lᴴ)⁻¹) for a banded lower triangular L, from the entries of the inverse
     within the band alone, in O(n w²)."""
     a = query.operator
@@ -342,11 +343,11 @@ def selected_inversion(query: Diag) -> Array:
     width = -min(lower.offsets)
     packed = _pack(lower, width, 0)
     values = structured_kernels.banded_inverse_diagonal(packed, width=width)
-    valid = check(resolved(packed[0], kernels.max(kernels.abs(packed))))
+    valid = require(resolved(packed[0], kernels.max(kernels.abs(packed))))
     return guard(kernels.astype(values, dtype=a.dtype), valid)
 
 
-@reduction(Diag, proof="Matrix.of_apply")
+@reduction(DiagonalEntries, proof="Structax.Structured.stored_diagonal")
 def diagonal_structured(a: Circulant | Toeplitz | Banded, offset: int) -> Array:
     """Read the stored band or repeat the entry of a constant diagonal."""
     if offset:
@@ -384,7 +385,7 @@ def diagonal_structured(a: Circulant | Toeplitz | Banded, offset: int) -> Array:
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     when=(hermitian, positive_definite),
     verifies=(hermitian, positive_definite),
     proof="Structax.Structured.levinson",
@@ -399,8 +400,10 @@ def levinson(a: Toeplitz) -> Operator:
         row = kernels.pad(a.row, after=a.n - a.row.shape[0])
         holds = holds & kernels.all(kernels.eq(row[1:], kernels.conj(column[1:])))
     column = kernels.astype(column, dtype=a.dtype)
-    last, variances = structured_kernels.levinson(guard(column, verify(hermitian, a, holds)))
-    status = verify(
+    last, variances = structured_kernels.levinson(
+        guard(column, verify_promise(hermitian, a, holds))
+    )
+    status = verify_promise(
         positive_definite, a, kernels.all(kernels.isfinite(variances) & (variances > 0))
     )
     return ToeplitzLevinson(
@@ -452,59 +455,66 @@ def logdet_toeplitz(a: ToeplitzLevinson) -> Array:
 
 
 def _stack_part(blocks, shape, position):
-    part = shape.parts(blocks.block())[position]
+    part = shape.parts(blocks.bind_block())[position]
     if isinstance(part, Identity):
-        return identity(blocks.count * part.n, dtype=part.dtype)
+        return identity(blocks.num_blocks * part.n, dtype=part.dtype)
     arrays = blocks.arrays()
     if not arrays:
-        return Stack(part, blocks.count)
-    return direct_sum(lambda *slices: shape.parts(blocks.block(slices))[position], *arrays)
+        return MappedDirectSum(part, blocks.num_blocks)
+    return mapped_direct_sum(
+        lambda *slices: shape.parts(blocks.bind_block(slices))[position], *arrays
+    )
 
 
 @factorization(
-    (shapes.root, shapes.congruence, shapes.solvable, shapes.eigen),
-    forms=lambda a, *, shape: (shapes.Request(a, shapes.each(shape)),),
+    (
+        factored_forms.sqrt_factor,
+        factored_forms.congruence,
+        factored_forms.solvable,
+        factored_forms.eigen,
+    ),
+    forms=lambda a, *, shape: (factored_forms.FormRequest(a, factored_forms.each(shape)),),
     proof="Structax.Structured.stack_form",
 )
-def stack_form(a: Stack, forms: Any, *, requests: Any) -> Operator:
+def mapped_direct_sum_form(a: MappedDirectSum, forms: Any, *, requests: Any) -> Operator:
     """A direct sum of blocks in the same root, congruence, solvable or eigen form has
     that form: the block bases and factors are taken in direct sum, and diagonal entries
     are concatenated."""
     (blocks,) = forms
     shape = requests[0].shape.element
-    if shape == shapes.solvable:
+    if shape == factored_forms.solvable:
         return blocks
     basis = _stack_part(blocks, shape, 0)
-    if shape == shapes.root:
+    if shape == factored_forms.sqrt_factor:
         return basis @ basis.H
     middle = _stack_part(blocks, shape, 1)
-    if isinstance(middle, Stack):
-        diagonal = middle.operand
+    if isinstance(middle, MappedDirectSum):
+        diagonal = middle.block
         values = kernels.reshape(diagonal.values, shape=(middle.shape[0],))
         middle = diag(diagonal.oriented(values))
-    if shape == shapes.congruence:
+    if shape == factored_forms.congruence:
         return basis @ middle @ basis.H
-    if isinstance(basis, Stack) and unitary in properties_of(basis):
+    if isinstance(basis, MappedDirectSum) and unitary in properties_of(basis):
         basis = assume(basis, unitary)
     return basis @ middle @ inv(basis)
 
 
 def _block_query(query):
-    if not isinstance(query.operator, Stack):
+    if not isinstance(query.operator, MappedDirectSum):
         return False
     if isinstance(query, Apply):
         return True
-    if isinstance(query, Eigvals) and query.k is not None:
+    if isinstance(query, Eigenvalues) and query.k is not None:
         return False
-    if isinstance(query, Diag) and query.offset:
+    if isinstance(query, DiagonalEntries) and query.offset:
         return False
-    block = query.operator.block()
+    block = query.operator.bind_block()
     return block.shape[0] == block.shape[1] and isinstance(
-        query, (Diag, Trace, Quad, LogDet, LogAbsDet, SLogDet, Eigvals)
+        query, (DiagonalEntries, Trace, QuadraticForm, LogDet, LogAbsDet, SLogDet, Eigenvalues)
     )
 
 
-# The direct_sum map reduces child statuses across RHS columns.
+# The mapped_direct_sum map reduces child statuses across RHS columns.
 @reduction(Query, batchable=False, where=_block_query, proof="Structax.Structured.blockwise")
 def blockwise(query: Query) -> Any:
     """A query on a direct sum of blocks is the same query on each block, combined: a
@@ -512,31 +522,35 @@ def blockwise(query: Query) -> Any:
     concatenation. The blocks are visited by a map, once each."""
     a = query.operator
     if isinstance(query, Apply):
-        return a.apply_parts(query.vector, lambda part, x: ask(apply(part, x), columns=True))
+        return a._apply_parts(query.vector, lambda part, x: ask(apply(part, x), per_column=True))
     arrays = a.arrays()
-    if isinstance(query, Quad):
+    if isinstance(query, QuadraticForm):
         rhs = kernels.reshape(
-            query.vector, shape=(a.count, a.block().shape[1], *query.vector.shape[1:])
+            query.vector, shape=(a.num_blocks, a.bind_block().shape[1], *query.vector.shape[1:])
         )
 
         def evaluate(*parts):
-            return ask(replace(query, operator=a.block(parts[:-1]), vector=parts[-1]), columns=True)
+            return ask(
+                replace(query, operator=a.bind_block(parts[:-1]), vector=parts[-1]), per_column=True
+            )
 
-        values = kernels.map(evaluate, (*arrays, rhs), count=a.count)
+        values = kernels.map(evaluate, (*arrays, rhs), count=a.num_blocks)
     else:
 
         def evaluate(*parts):
-            return ask(replace(query, operator=a.block(parts if arrays else ())))
+            return ask(replace(query, operator=a.bind_block(parts if arrays else ())))
 
-        values = kernels.map(evaluate, arrays or (kernels.arange(n=a.count),), count=a.count)
+        values = kernels.map(
+            evaluate, arrays or (kernels.arange(n=a.num_blocks),), count=a.num_blocks
+        )
     if isinstance(query, SLogDet):
         phases, magnitudes = values
         return kernels.prod(phases), kernels.sum(magnitudes)
-    if isinstance(query, (Diag, Eigvals)):
+    if isinstance(query, (DiagonalEntries, Eigenvalues)):
         flat = kernels.reshape(values, shape=(a.shape[0],))
-        if isinstance(query, Eigvals) and hermitian in properties_of(a):
+        if isinstance(query, Eigenvalues) and hermitian in properties_of(a):
             return kernels.sort(kernels.real(flat))
-        if isinstance(query, Eigvals):
+        if isinstance(query, Eigenvalues):
             return kernels.gather(flat, magnitude_order(flat, "largest"))
         return flat
     return kernels.sum(values, axis=0)
@@ -545,18 +559,18 @@ def blockwise(query: Query) -> Any:
 @reduction(
     Query,
     where=lambda q: (
-        isinstance(q.operator, Stack)
-        and (q.offset or q.operator.block().shape[0] != q.operator.block().shape[1])
+        isinstance(q.operator, MappedDirectSum)
+        and (q.offset or q.operator.bind_block().shape[0] != q.operator.bind_block().shape[1])
     ),
     proof="Matrix.blockDiagonal_apply",
 )
-def diagonal_stack(query: Diag) -> Array:
+def diagonal_mapped_direct_sum(query: DiagonalEntries) -> Array:
     """Read diagonals inside the stacked blocks, with zeros between them."""
     a = query.operator
-    (length,), dtype = query.result(frozenset())
+    (length,), dtype = query.output_spec(frozenset())
     if not int(length):
         return kernels.zeros((length,), dtype=dtype)
-    m, n = a.block().shape
+    m, n = a.bind_block().shape
     arrays = a.arrays()
     offset = query.offset
     if m == n:
@@ -565,19 +579,20 @@ def diagonal_stack(query: Diag) -> Array:
             return kernels.zeros((length,), dtype=dtype)
 
         def evaluate(*parts):
-            values = ask(diagonal(a.block(parts if arrays else ()), offset))
+            values = ask(diagonal(a.bind_block(parts if arrays else ()), offset))
             return kernels.pad(values, after=gap)
 
-        values = kernels.map(evaluate, arrays or kernels.arange(n=a.count), count=a.count)
+        values = kernels.map(evaluate, arrays or kernels.arange(n=a.num_blocks), count=a.num_blocks)
         return kernels.reshape(values, shape=(a.shape[0],))[:length]
 
     # Block i can contribute only when its local offset, k + i(m − n), fits.
     rows, cols, k = (int(m), int(n), offset) if m > n else (int(n), int(m), -offset)
     step = rows - cols
     first = max(0, -((rows - 1 + k) // step))
-    last = min(int(a.count) - 1, (cols - 1 - k) // step)
+    last = min(int(a.num_blocks) - 1, (cols - 1 - k) // step)
     blocks = (
-        (i * m, i * n, a.block(tuple(array[i] for array in arrays))) for i in range(first, last + 1)
+        (i * m, i * n, a.bind_block(tuple(array[i] for array in arrays)))
+        for i in range(first, last + 1)
     )
     return diagonal_block_parts(query, blocks)
 
@@ -632,7 +647,9 @@ def _identity_as_leaf(part, first, dtype):
 
 
 @factorization(
-    shapes.leaf, where=shapes.homogeneous_leaf_sum, proof="Structax.Structured.combine_terms"
+    factored_forms.leaf,
+    where=factored_forms.homogeneous_leaf_sum,
+    proof="Structax.Structured.combine_terms",
 )
 def combine_terms(a: Sum) -> Operator:
     """A weighted sum of Toeplitz matrices of one order is the Toeplitz matrix of the
@@ -687,9 +704,16 @@ def combine_terms(a: Sum) -> Operator:
 
 
 @factorization(
-    (shapes.root, shapes.congruence, shapes.solvable, shapes.eigen),
-    where=shapes.homogeneous_leaf_sum,
-    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    (
+        factored_forms.sqrt_factor,
+        factored_forms.congruence,
+        factored_forms.solvable,
+        factored_forms.eigen,
+    ),
+    where=factored_forms.homogeneous_leaf_sum,
+    forms=lambda a, *, shape: (
+        factored_forms.FormRequest(factored_forms.FormRequest(a, factored_forms.leaf), shape),
+    ),
     proof="Structax.Structured.through_combined_leaf",
 )
 def through_combined_leaf(a: Sum, forms: Any) -> Operator:
@@ -706,12 +730,12 @@ def _selection_sandwich(factors):
         and right.orientation in ("plain", "conjugate")
         and left.n == right.n
         and left.same_picks(right)
-        and all(shapes.diagonal_expression(part) for part in middle)
+        and all(factored_forms.diagonal_expression(part) for part in middle)
     )
 
 
 @factorization(
-    shapes.diagonal,
+    factored_forms.diagonal,
     where=lambda a: _selection_sandwich(a.factors),
     proof="Structax.Structured.select_contraction",
     reference="M. Binois, R. B. Gramacy and M. Ludkovski, "
@@ -728,14 +752,18 @@ def contract_selection(a: Product) -> Operator:
     if len(middle) == 1 and isinstance(middle[0], Diagonal):
         weights = middle[0].oriented(middle[0].values)
     elif middle and not all(isinstance(part, Identity) for part in middle):
-        ones = kernels.ones(indices.shape, dtype=diagonal(a).result(frozenset())[1], like=indices)
+        ones = kernels.ones(
+            indices.shape, dtype=diagonal(a).output_spec(frozenset())[1], like=indices
+        )
         weights = ask(apply(reduce(matmul, middle), ones))
     else:
         count = indices.shape[0]
         dtype = np.int64 if int(count) > np.iinfo(np.int32).max else np.int32
         ones = kernels.ones((count,), dtype=dtype, like=indices)
         counts = kernels.scatter_add(ones, indices, n=selection.n)
-        return diag(kernels.astype(counts, dtype=diagonal(a).result(frozenset())[1]), *a.properties)
+        return diag(
+            kernels.astype(counts, dtype=diagonal(a).output_spec(frozenset())[1]), *a.properties
+        )
     return diag(kernels.scatter_add(weights, indices, n=selection.n), *a.properties)
 
 
@@ -747,7 +775,7 @@ def _contraction_ranges(a):
             factors = a.factors[start : stop + 1]
             if _selection_sandwich(factors) and len(factors) < len(a.factors):
                 yield start, stop + 1
-            if not shapes.diagonal_expression(a.factors[stop]):
+            if not factored_forms.diagonal_expression(a.factors[stop]):
                 break
 
 
@@ -763,14 +791,14 @@ def apply_selection_contraction(a: Product, vector: Array) -> Array:
     end = len(factors)
     for start, stop in reversed(tuple(_contraction_ranges(a))):
         if stop < end:
-            vector = ask(apply(reduce(matmul, factors[stop:end]), vector), columns=True)
+            vector = ask(apply(reduce(matmul, factors[stop:end]), vector), per_column=True)
         contraction = reduce(matmul, factors[start:stop])
         entries = ask(diagonal(contraction))
         if contraction.dtype is None:
             entries = kernels.astype(entries, dtype=vector.dtype)
         vector = diag(entries).matvec(vector)
         end = start
-    return ask(apply(reduce(matmul, factors[:end]), vector), columns=True) if end else vector
+    return ask(apply(reduce(matmul, factors[:end]), vector), per_column=True) if end else vector
 
 
 @reduction(
@@ -778,19 +806,19 @@ def apply_selection_contraction(a: Product, vector: Array) -> Array:
     where=lambda q: (
         isinstance(q.operator, Inverse)
         and not q.offset
-        and q.operator.operand.is_scalar_triangular()
+        and is_scalar_triangular(q.operator.operand)
     ),
     proof="Structax.Closure.diagonal_inverse_triangular",
 )
-def diagonal_inverse_triangular(query: Diag) -> Array:
+def diagonal_inverse_triangular(query: DiagonalEntries) -> Array:
     """The inverse triangle has reciprocal pivots, with the solve's pivot checks."""
     from .closure import _checked_reciprocal
 
     a = query.operator.operand
     values = ask(diagonal(a))
     result = _checked_reciprocal(a, values)
-    for valid in a.inverse_diagonal_guards(values, rtol=tolerance(1, values.dtype)):
-        result = guard(result, check(valid))
+    for valid in inverse_diagonal_guards(a, values, rtol=tolerance(1, values.dtype)):
+        result = guard(result, require(valid))
     return result
 
 
@@ -803,7 +831,7 @@ def diagonal_inverse_triangular(query: Diag) -> Array:
     ),
     proof="Structax.Structured.diagonal_inv_circulant",
 )
-def diagonal_inv_circulant(query: Diag) -> Array:
+def diagonal_inv_circulant(query: DiagonalEntries) -> Array:
     """Every inverse circulant diagonal entry is the mean reciprocal spectrum."""
     from .closure import _checked_reciprocal, as_original
 
@@ -812,7 +840,7 @@ def diagonal_inv_circulant(query: Diag) -> Array:
     values = _checked_reciprocal(a, spectrum)
     value = kernels.sum(values) / int(a.shape[0])
     return as_original(
-        kernels.broadcast_to(value, shape=(a.shape[0],)), query.result(frozenset())[1]
+        kernels.broadcast_to(value, shape=(a.shape[0],)), query.output_spec(frozenset())[1]
     )
 
 
@@ -838,9 +866,9 @@ def _bands(a):
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=_banded_expression,
-    forms=lambda a: tuple(shapes.Request(p, shapes.leaf) for p in a.factors),
+    forms=lambda a: tuple(factored_forms.FormRequest(p, factored_forms.leaf) for p in a.factors),
     proof="Structax.Structured.multiply_banded",
 )
 def multiply_banded(a: Product, forms: Any) -> Operator:
@@ -869,9 +897,9 @@ def multiply_banded(a: Product, forms: Any) -> Operator:
 
 
 @factorization(
-    shapes.leaf,
-    where=lambda a: _banded_expression(a) and not shapes.homogeneous_leaf_sum(a),
-    forms=lambda a: tuple(shapes.Request(p, shapes.leaf) for p in a.terms),
+    factored_forms.leaf,
+    where=lambda a: _banded_expression(a) and not factored_forms.homogeneous_leaf_sum(a),
+    forms=lambda a: tuple(factored_forms.FormRequest(p, factored_forms.leaf) for p in a.terms),
     proof="Structax.Structured.combine_terms",
 )
 def combine_banded_expressions(a: Sum, forms: Any) -> Operator:
@@ -880,9 +908,11 @@ def combine_banded_expressions(a: Sum, forms: Any) -> Operator:
 
 
 @factorization(
-    (shapes.solvable, shapes.congruence, shapes.root),
+    (factored_forms.solvable, factored_forms.congruence, factored_forms.sqrt_factor),
     where=_banded_expression,
-    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    forms=lambda a, *, shape: (
+        factored_forms.FormRequest(factored_forms.FormRequest(a, factored_forms.leaf), shape),
+    ),
     proof="Structax.Structured.through_combined_leaf",
 )
 def through_banded_expression(a: Product | Sum, forms: Any) -> Operator:
@@ -893,25 +923,30 @@ def through_banded_expression(a: Product | Sum, forms: Any) -> Operator:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: _stored_lowrank(a.left) and _stored_lowrank(a.right),
+    where=lambda a: (
+        bool(a._entrywise_operands)
+        and (
+            _stored_lowrank(a._entrywise_operands[0]) and _stored_lowrank(a._entrywise_operands[1])
+        )
+    ),
     proof="Structax.Closure.hadamard_lowrank",
 )
-def hadamard_lowrank(a: Hadamard, vector: Array) -> Array:
+def hadamard_lowrank(a: TensorNetwork, vector: Array) -> Array:
     """Row-wise tensor products of the two bases give rank r times s generators."""
 
     def factors(part):
         left, right = part.factors
         return left.oriented(left.matrix), right.T.oriented(right.matrix)
 
-    u, v = factors(a.left)
-    p, q = factors(a.right)
+    u, v = factors(a._entrywise_operands[0])
+    p, q = factors(a._entrywise_operands[1])
     left = kernels.reshape(
         u[:, :, None] * p[:, None, :], shape=(a.shape[0], u.shape[1] * p.shape[1])
     )
     right = kernels.reshape(
         v[:, :, None] * q[:, None, :], shape=(a.shape[1], v.shape[1] * q.shape[1])
     )
-    return ask(apply(Dense(left) @ Dense(right).T, vector), columns=True)
+    return ask(apply(Dense(left) @ Dense(right).T, vector), per_column=True)
 
 
 def _stored_lowrank(a):
@@ -944,11 +979,11 @@ rules = (
     logabsdet_banded_triangular,
     selected_inversion,
     diagonal_structured,
-    diagonal_stack,
+    diagonal_mapped_direct_sum,
     levinson,
     solve_toeplitz,
     logdet_toeplitz,
-    stack_form,
+    mapped_direct_sum_form,
     blockwise,
     combine_terms,
     through_combined_leaf,

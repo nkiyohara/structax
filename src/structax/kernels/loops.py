@@ -42,7 +42,7 @@ def _batched_cg_regions(action, b, precondition=None, *, max_iterations, steps, 
     shape = np.shape(b)
     if len(shape) != 2:
         raise ValueError("Batched CG needs a matrix of right-hand sides")
-    count = Poly.symbol("k", max(max_iterations, steps))
+    count = Poly.symbol("iters", max(max_iterations, steps))
     params = ((b, shape),)
     return (
         RegionArgument(0, "action", params, count + 1, independent_columns=True),
@@ -79,9 +79,9 @@ def _batched_cg_flops(action, b, precondition=None, **options):
 
 
 def _batched_cg_memory(action, b, precondition=None, **options):
-    workspace = _body_work(action).memory
+    workspace = _body_work(action).stored_entries
     if precondition is not None:
-        workspace = max(workspace, _body_work(precondition).memory)
+        workspace = max(workspace, _body_work(precondition).stored_entries)
     outputs = _batched_cg_types(action, b, precondition, **options)
     return 8 * prod(b.shape) + workspace + sum(prod(shape) for shape, _ in outputs)
 
@@ -89,7 +89,7 @@ def _batched_cg_memory(action, b, precondition=None, **options):
 def _cg_regions(action, b, precondition=None, *, max_iterations, **options):
     shape = np.shape(b)
     columns = prod(shape[1:])
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     parameters = ((b, shape[:1]),)
     return (
         RegionArgument(
@@ -137,9 +137,9 @@ def _cg_flops(action, b, precondition=None, **options):
 
 def _cg_memory(action, b, precondition=None, **options):
     values = _cg_types(action, b, precondition)
-    workspace = _body_work(action).memory
+    workspace = _body_work(action).stored_entries
     if precondition is not None:
-        workspace = max(workspace, _body_work(precondition).memory)
+        workspace = max(workspace, _body_work(precondition).stored_entries)
     return 5 * b.shape[0] + workspace + sum(prod(shape) for shape, _ in values)
 
 
@@ -242,9 +242,14 @@ def _cg_lanczos_regions(rhs, starts, status, *actions, steps, max_iterations, **
     n, columns = rhs.shape
     joint = (n, columns + starts.shape[1])
     phases = [
-        ("action", ((rhs, joint),), Poly.symbol("k", min(max_iterations, steps)), True),
+        ("action", ((rhs, joint),), Poly.symbol("iters", min(max_iterations, steps)), True),
         ("action", ((rhs, rhs.shape),), max(0, max_iterations - steps) + 1, True),
-        ("precondition", ((rhs, rhs.shape),), Poly.symbol("k", max_iterations), int(columns) > 1),
+        (
+            "precondition",
+            ((rhs, rhs.shape),),
+            Poly.symbol("iters", max_iterations),
+            int(columns) > 1,
+        ),
     ]
     if steps > max_iterations:
         phases.append(("action", ((starts, starts.shape),), steps - max_iterations, True))
@@ -290,7 +295,7 @@ def _cg_lanczos_flops(rhs, starts, status, *actions, **options):
 
 
 def _cg_lanczos_memory(rhs, starts, status, *actions, **options):
-    workspace = max(_body_work(action).memory for action in actions)
+    workspace = max(_body_work(action).stored_entries for action in actions)
     outputs = _cg_lanczos_types(rhs, starts, status, *actions, **options)
     return (
         8 * prod(rhs.shape)
@@ -359,7 +364,7 @@ def _pivoted_types(action, diagonal, *, rank):
         rank * _body_work(action).flops + (4 * rank + 14) * rank * diagonal.shape[0]
     ),
     memory=lambda action, diagonal, *, rank: (
-        (2 * rank + 8) * diagonal.shape[0] + _body_work(action).memory
+        (2 * rank + 8) * diagonal.shape[0] + _body_work(action).stored_entries
     ),
     kind="factorization",
     regions=_pivoted_regions,
@@ -387,7 +392,7 @@ def _mapped_types(function, *arrays, count, column_loop=False):
 
 def _mapped_memory(function, *arrays, count, column_loop=False):
     outputs = _mapped_types(function, *arrays, count=count)
-    return _body_work(function).memory + sum(prod(shape) for shape, _ in outputs)
+    return _body_work(function).stored_entries + sum(prod(shape) for shape, _ in outputs)
 
 
 def _map_inputs(operation):
@@ -415,7 +420,7 @@ def map(function: Callable[..., Any], inputs: Any, *, count: int, column_loop: b
 
 def _minres_regions(action, b, precondition=None, *, max_iterations, **options):
     columns = prod(b.shape[1:])
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     parameters = ((b, b.shape[:1]),)
     return (
         RegionArgument(
@@ -470,7 +475,7 @@ def minres(
 
 
 def _gmres_flops(action, b, precondition=None, **options):
-    steps = Poly.symbol("k", options["max_iterations"])
+    steps = Poly.symbol("iters", options["max_iterations"])
     width = min(options["restart"], options["max_iterations"], b.shape[0])
     return _cg_flops(action, b, precondition, **options) + steps * (
         (6 * width + 12) * b.shape[0] + 4 * width
@@ -507,7 +512,7 @@ def gmres(
 
 def _lsmr_regions(action, adjoint, b, *, columns, max_iterations, **options):
     count = prod(b.shape[1:])
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     return (
         RegionArgument(0, "action", ((b, (columns,)),), (steps + 1) * count, depth_times=steps + 1),
         RegionArgument(
@@ -550,7 +555,7 @@ def _lsmr_memory(action, adjoint, b, *, columns, **options):
         10 * (columns + b.shape[0])
         + columns
         + (2 * columns + 3) * prod(b.shape[1:])
-        + max(_body_work(action).memory, _body_work(adjoint).memory)
+        + max(_body_work(action).stored_entries, _body_work(adjoint).stored_entries)
     )
 
 
@@ -625,7 +630,7 @@ def _lanczos_flops(action, start, *, k, max_iterations, **options):
 
 def _lanczos_memory(action, start, *, k, max_iterations, **options):
     size = min(start.shape[0], max_iterations)
-    return (size + 4 * k + 5) * start.shape[0] + 4 * size**2 + _body_work(action).memory
+    return (size + 4 * k + 5) * start.shape[0] + 4 * size**2 + _body_work(action).stored_entries
 
 
 @_returns(Ritz)
@@ -648,7 +653,7 @@ def _lobpcg_regions(action, start, precondition=None, *, max_iterations, **optio
     if len(start.shape) != 2:
         raise ValueError("LOBPCG needs a block of starting vectors")
     n, count = start.shape
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     parameters = ((start, (n,)),)
     return (
         RegionArgument(
@@ -661,7 +666,7 @@ def _lobpcg_regions(action, start, precondition=None, *, max_iterations, **optio
 def _lobpcg_flops(action, start, precondition=None, **options):
     forward, pre = _lobpcg_regions(action, start, precondition, **options)
     n, count = start.shape
-    steps = Poly.symbol("k", int(options["max_iterations"]))
+    steps = Poly.symbol("iters", int(options["max_iterations"]))
     width = count + min(n, 2 * count)
     local = 12 * n * (2 * count) ** 2 + 8 * n * width**2 + 9 * width**3
     flops = (
@@ -672,9 +677,9 @@ def _lobpcg_flops(action, start, precondition=None, **options):
 
 def _lobpcg_memory(action, start, precondition=None, **options):
     n, count = start.shape
-    space = _body_work(action).memory
+    space = _body_work(action).stored_entries
     if precondition is not None:
-        space = max(space, _body_work(precondition).memory)
+        space = max(space, _body_work(precondition).stored_entries)
     return 16 * n * count + 5 * (count + min(n, 2 * count)) ** 2 + space
 
 
@@ -740,7 +745,7 @@ def _tridiagonal_flops(action, starts, *, steps):
 
 def _tridiagonal_memory(action, starts, *, steps):
     n, m = starts.shape
-    workspace = (steps + 4) * n + 4 * steps + _body_work(action).memory
+    workspace = (steps + 4) * n + 4 * steps + _body_work(action).stored_entries
     return (workspace if int(m) else 0) + 2 * steps * m + 1
 
 
@@ -782,7 +787,7 @@ def _log_factor_flops(action, starts, *, steps):
 
 def _log_factor_memory(action, starts, *, steps):
     n, m = starts.shape
-    workspace = (2 * steps + 7) * n + 8 * steps**2 + _body_work(action).memory
+    workspace = (2 * steps + 7) * n + 8 * steps**2 + _body_work(action).stored_entries
     return 2 * n * steps * m + (workspace if int(m) else 0) + 1
 
 
@@ -847,7 +852,7 @@ def _directional_inputs(operation):
 @kernel(
     result=_directional_types,
     flops=lambda function, *arrays: 3 * _body_work(function).flops,
-    memory=lambda function, *arrays: 2 * _body_work(function).memory,
+    memory=lambda function, *arrays: 2 * _body_work(function).stored_entries,
     regions=_directional_regions,
     per_column_status=True,
 )
@@ -860,7 +865,7 @@ def directional(function: Callable[..., Any], points: Any, tangents: Any) -> Any
 
 
 def _iterative_regions(action, b, x0, low, high, precondition=None, *, max_iterations, **options):
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     count = prod(b.shape[1:])
     # Includes true residual checks and two actions per BiCGSTAB step.
     calls = (4 * steps + 3) * count
@@ -967,7 +972,7 @@ def _shifted_gmres_flops(action, b, shifts, *, max_iterations, **options):
 def _shifted_gmres_memory(action, b, shifts, *, max_iterations, **options):
     n, s = b.shape[0], shifts.shape[0]
     m = min(n, max_iterations)
-    return _body_work(action).memory + 4 * n * (m + 1) + 4 * (m + 1) * m + 4 * n * s
+    return _body_work(action).stored_entries + 4 * n * (m + 1) + 4 * (m + 1) * m + 4 * n * s
 
 
 @kernel(

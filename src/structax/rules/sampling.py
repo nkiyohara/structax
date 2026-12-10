@@ -3,14 +3,14 @@
 from typing import Any
 
 from .. import checks, methods
-from ..answers import Status
 from ..errors import Unsupported
-from ..ir import ask, check, guard
+from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..methods import Method
 from ..operators import Inverse
 from ..properties import positive_definite
 from ..queries import Sample, apply, sample, solve, working_precision
+from ..result import Status
 from .core import reduction
 from .forwarding import as_original
 
@@ -22,16 +22,16 @@ from .forwarding import as_original
     proof="Structax.SamplingLsq.perturb_and_map",
     reference="G. Papandreou and A. L. Yuille, Gaussian Sampling by Local Perturbations (2010)",
 )
-def sample_precision(a: Inverse, key: Any, count: int | None, method: Method | None) -> Any:
+def sample_precision(a: Inverse, key: Any, num_samples: int | None, method: Method | None) -> Any:
     """If b has covariance P, then x = P⁻¹ b has covariance P⁻¹ for positive definite P."""
     if key is None:
         raise Unsupported("a sample needs a random key")
     if method is not None and not (hasattr(method, "rtol") and hasattr(method, "atol")):
         raise Unsupported("a precision sample needs a solve method with a residual tolerance")
     precision = a.operand
-    rhs = ask(sample(precision, key, count=count))
+    rhs = ask(sample(precision, key, num_samples=num_samples))
     result = ask(solve(precision, rhs, method=method))
-    if method is None and not current().check:
+    if method is None and not current().verify_residuals:
         return as_original(result, working_precision(a))
     try:
         product = precision.matvec(result)
@@ -39,10 +39,10 @@ def sample_precision(a: Inverse, key: Any, count: int | None, method: Method | N
         product = ask(apply(precision, result))
     if method is None:
         error = checks.backward_error(product, result, rhs, precision.norm_bound())
-        valid = check(error <= checks.tolerance(precision.shape[0], result.dtype))
+        valid = require(error <= checks.tolerance(precision.shape[0], result.dtype))
     else:
         rtol = methods.tolerance(method, result.dtype)
-        valid = check(
+        valid = require(
             checks.within_tolerance(product, rhs, rtol, method.atol), Status.NOT_CONVERGED
         )
     return guard(as_original(result, working_precision(a)), valid)
