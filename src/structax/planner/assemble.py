@@ -668,7 +668,11 @@ class Fragments:
             # input bindings available when a rule delegates to a smaller operand.
             saved = (saved or {}) | {v: x for v, x in bound.items() if v in self.graph.saved_inputs}
             bound = saved | bound
-        if isinstance(candidate.goal, Form) and candidate.goal.shape.element and candidate.forms:
+        # A dependency on the element form requires a map. A dependency on the
+        # same each(form) of an equivalent stack already supplies all its blocks.
+        if isinstance(candidate.goal, Form) and any(
+            form.shape == candidate.goal.shape.element for form, _ in candidate.forms
+        ):
             self.calls[key] = self._mapped_form(candidate, actuals, saved)
             return self.calls[key]
         backend = candidate.operator.structure.backend

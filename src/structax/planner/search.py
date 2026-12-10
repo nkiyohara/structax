@@ -1251,7 +1251,14 @@ class _Search:
                     statuses += tuple(
                         code for op in operators.operators_in(rhs) for code in op._stored_statuses
                     )
-                    rhs = ask(TensorEntries(operator=rhs))
+                    if (
+                        isinstance(query, Apply)
+                        and operators.coefficient(query.operator) is not None
+                    ):
+                        # The solve and its residual check share the RHS readout.
+                        rhs = ask(RightHandSideEntries(operator=rhs))
+                    else:
+                        rhs = ask(TensorEntries(operator=rhs))
                 if (
                     signature is not None
                     and len(signature.inputs) > 1

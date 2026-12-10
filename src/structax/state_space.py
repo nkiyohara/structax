@@ -403,27 +403,28 @@ class LinearGaussianStateSpace(Structured):
         validate_errors(errors)
         limits = Limits() if limits is None else limits
         rules = default_rules if rules is None else rules
-        values = []
         statuses = []
-        for a in (transitions, process_noise, observation_matrices, observation_noise):
+
+        def form_entries(a):
             if isinstance(a, Operator):
-                # The domain constructor explicitly requests these small local
-                # matrices. As with to_dense, an explicit caller limit prevails.
-                answer = execute_results(
-                    dense_entries(a), limits=limits, rules=rules, verify_residuals=verify_residuals
+                formation_limits = limits._with_formation_budget(
+                    array_leaves(a), dimension=max(a.shape, key=int)
                 )
-                a = answer.value
+                answer = execute_results(
+                    dense_entries(a),
+                    limits=formation_limits,
+                    rules=rules,
+                    verify_residuals=verify_residuals,
+                )
                 statuses.append(answer.status)
-            values.append(a)
-        if isinstance(initial_covariance, Operator):
-            answer = execute_results(
-                dense_entries(initial_covariance),
-                limits=limits,
-                rules=rules,
-                verify_residuals=verify_residuals,
-            )
-            initial_covariance = answer.value
-            statuses.append(answer.status)
+                return answer.value
+            return a
+
+        values = [
+            form_entries(a)
+            for a in (transitions, process_noise, observation_matrices, observation_noise)
+        ]
+        initial_covariance = form_entries(initial_covariance)
         stationary = isinstance(initial_covariance, str)
         if stationary:
             if initial_covariance != "stationary":

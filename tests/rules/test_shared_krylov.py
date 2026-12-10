@@ -104,7 +104,7 @@ def assert_shared(plan, separate):
     (recurrence,) = [step for step in plan._program.body if step.op in KRYLOV_KERNELS]
     assert action_calls(plan) < sum(map(action_calls, separate))
     # The recurrence appears in one cost row, even though both roots use it.
-    assert sum("k" in str(amount.flops) for amount in plan.cost().queries.values()) == 1
+    assert sum("iters" in str(amount.flops) for amount in plan.cost().queries.values()) == 1
     return recurrence
 
 

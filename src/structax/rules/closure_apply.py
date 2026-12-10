@@ -8,6 +8,7 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..checks import backward_error, resolved, tolerance
 from ..errors import Unsupported
+from ..fields import literal_one
 from ..ir import ask, guard, hold, require, verify_promise
 from ..ir.trace import current
 from ..methods import Method
@@ -92,13 +93,11 @@ def apply_leaf(a: Leaf, vector: Array) -> Array:
 def apply_sum(a: Sum, vector: Array) -> Array:
     """(Σ wₜ Aₜ) x = Σ wₜ (Aₜ x)."""
     dtype = apply(a, vector).output_spec(frozenset())[1]
-    return reduce(
-        add,
-        (
-            weight_value(w, dtype) * as_original(ask(apply(term, vector), per_column=True), dtype)
-            for w, term in zip(a.weights, a.terms, strict=True)
-        ),
-    )
+    images = []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        image = as_original(ask(apply(term, vector), per_column=True), dtype)
+        images.append(image if literal_one(weight) else weight_value(weight, dtype) * image)
+    return reduce(add, images)
 
 
 @reduction(

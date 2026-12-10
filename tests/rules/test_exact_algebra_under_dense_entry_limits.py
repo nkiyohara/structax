@@ -212,13 +212,21 @@ def test_periodic_circulant_blocks(phase):
 
 
 def test_arbitrary_restriction_does_not_get_periodic_blocks():
-    c = stx.circulant(np.arange(24.0))
-    r = stx.selection(np.array([0, 3, 5, 9, 12, 15, 18, 21]), 24)
+    column = np.arange(24.0)
+    indices = np.array([0, 3, 5, 9, 12, 15, 18, 21])
+    c = stx.circulant(column)
+    r = stx.selection(indices, 24)
     coefficient = stx.identity(24) + c.H @ r.H @ r @ c
-    with pytest.raises(stx.PlanningError, match="forming the matrix needs 576 entries"):
-        stx.plan(
-            stx.solve(coefficient, np.ones(24)), rules=rules, limits=stx.Limits(max_dense_entries=9)
-        )
+    rhs = np.ones(24)
+    query = stx.solve(coefficient, rhs)
+    # An arbitrary restriction permits a rank-eight update with an 8×8 core.
+    with pytest.raises(stx.PlanningError, match="forming the matrix needs 64 entries"):
+        stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=9))
+    plan = stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=64))
+    assert "blockwise_periodic_gram" not in {rule.name for rule in plan.rules_used}
+    selected = column[(indices[:, None] - np.arange(24)) % 24]
+    expected = np.linalg.solve(np.eye(24) + selected.T @ selected, rhs)
+    np.testing.assert_allclose(plan(query, errors="raise"), expected, atol=1e-12)
 
 
 def test_periodic_phase_and_weights_are_dynamic():

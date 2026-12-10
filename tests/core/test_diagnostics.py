@@ -488,7 +488,8 @@ def test_lean_condition_proofs_exist():
         "cond_unitary_eq_one",
         "cond_identity_eq_one",
         "cond_lower_bound_one",
-        "cond_scale_invariant",
+        "cond_diagonal_norms",
+        "cond_spectral",
         "cond_kronecker_mul",
     ):
         assert f"theorem {name}" in source or f"lemma {name}" in source

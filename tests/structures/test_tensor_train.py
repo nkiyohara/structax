@@ -10,6 +10,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.ir import Builder, Value
+from structax.ir.program import column_loops
 from structax.operators import Product, Sum
 from structax.structures import (
     tensor_train,
@@ -293,13 +294,20 @@ def test_declarative_sum_and_product_compute_without_dense_formation():
         actual, (expected @ rhs, np.trace(expected), np.linalg.norm(expected)), strict=True
     ):
         assert_same_dtype_and_values(value, reference)
-    norm_plan = stx.plan(queries[-1], limits=limits)
-    assert {r.name for r in norm_plan.rules_used} == {
+    norm = queries[-1]
+    streamed = stx.plan(norm, limits=limits)
+    closure = stx.plan(norm, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
+    assert column_loops(streamed._program) == 1
+    assert column_loops(closure._program) == 0
+    assert streamed._program.work.flops < closure._program.work.flops
+    assert {r.name for r in closure.rules_used} == {
         "through_tensor_train_closure",
         "combine_tensor_train_terms",
         "multiply_tensor_train_terms",
         "norm_tensor_train",
     }
+    for plan in (streamed, closure):
+        assert_same_dtype_and_values(plan(norm), np.linalg.norm(expected))
 
 
 def test_declarative_apply_falls_back_for_incompatible_modes():

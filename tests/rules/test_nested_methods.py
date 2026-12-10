@@ -132,4 +132,4 @@ def test_explain_and_cost_name_the_inner_method():
     assert "stx.Hutchinson(num_probes=10, inner_method=stx.CG(rtol=1e-12))" in text
     assert "conjugate_gradients" in text
     (row,) = stx.cost(query).queries.values()
-    assert "k" in str(row.flops)
+    assert "iters" in str(row.flops)

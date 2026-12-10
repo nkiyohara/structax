@@ -196,7 +196,11 @@ class _PlannedOperator(lx.FunctionLinearOperator):
         return to_lineax(self.operator().T, limits=self.fn.limits)
 
     def as_matrix(self):
-        result = execute_results(dense_entries(self.operator()), limits=self.fn.limits)
+        operator = self.operator()
+        limits = self.fn.limits._with_formation_budget(
+            self.fn.arrays, dimension=max(operator.shape, key=int)
+        )
+        result = execute_results(dense_entries(operator), limits=limits)
         return jnp.where(result.ok, result.value.astype(self.in_structure().dtype), jnp.nan)
 
 

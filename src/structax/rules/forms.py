@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import reduce
 from math import prod, sqrt
-from operator import matmul
+from operator import itemgetter, matmul
 from typing import Literal
 
 from ..backends import canonical_dtype
@@ -155,9 +155,36 @@ def _eigen(a: Operator) -> tuple[Operator, ...] | None:
 LowRankChoice = int | tuple[int, ...]
 
 
+def _product_cuts(a: Product) -> Iterator[tuple[int, tuple[int, ...]]]:
+    """Prefer cuts between existing factors, then look inside nested products."""
+    for i, factor in enumerate(a.factors[1:], start=1):
+        yield int(factor.shape[0]), (i,)
+    for i, factor in enumerate(a.factors):
+        if not isinstance(factor, Product):
+            continue
+        if factor.properties:
+            # A Gram retains its PSD and Hermitian facts from the paired
+            # factors. Keep groups carrying other promises intact.
+            parts = factor.factors
+            half = len(parts) // 2
+            if (
+                not factor.properties <= implied((positive_semidefinite,))
+                or len(parts) % 2
+                or not all(
+                    adjoint_update_bases(left, right)
+                    for left, right in zip(parts[:half], reversed(parts[half:]), strict=True)
+                )
+            ):
+                continue
+        for rank, cut in _product_cuts(factor):
+            yield rank, (i, *cut)
+
+
 def _lowrank_rank(a: Operator) -> int | None:
-    if isinstance(a, Product) and _tall(a.factors[0].shape) and _tall(a.factors[-1].shape[::-1]):
-        return min(int(a.factors[0].shape[1]), int(a.factors[-1].shape[0]))
+    if isinstance(a, Product):
+        rank, _ = min(_product_cuts(a), key=itemgetter(0), default=(min(map(int, a.shape)), ()))
+        if rank < min(map(int, a.shape)):
+            return rank
     if isinstance(a, Kronecker):
         rank = prod(
             rank if (rank := _lowrank_rank(part)) is not None else min(map(int, part.shape))
@@ -166,11 +193,6 @@ def _lowrank_rank(a: Operator) -> int | None:
         if rank < min(map(int, a.shape)):
             return rank
     return None
-
-
-def _tall(shape) -> bool:
-    rows, columns = shape
-    return int(columns) < int(rows)
 
 
 def _positive_literal(w):
@@ -214,7 +236,7 @@ def lowrank_choices(a: Sum) -> Iterator[tuple[tuple[str, Operator], LowRankChoic
         indices = tuple(ranks)
         positions = ", ".join(map(str, indices))
         yield (f"grouped update (terms {positions})", a), indices
-    canonical = {_update_class(a.terms[i], a.weights[i]): i for i in ranks}
+    canonical = {(rank, _update_class(a.terms[i], a.weights[i])): i for i, rank in ranks.items()}
     for i in sorted(canonical.values()):
         yield ("update", a.terms[i]), i
 
@@ -228,10 +250,31 @@ def update_parts(term) -> tuple[Operator, Operator, Operator]:
     return left, middle, last
 
 
+def _thin_update_parts(term):
+    """Use a narrower internal cut when the outer factors overstate the rank."""
+    if isinstance(term, Product):
+        # The existing decomposition already exposes both outer widths.
+        width = min(int(term.factors[0].shape[1]), int(term.factors[-1].shape[0]))
+        rank, cut = min(_product_cuts(term), key=itemgetter(0), default=(width, ()))
+        if rank < width:
+            left, right = _split_product(term, cut)
+            return left, identity(rank, dtype=term.dtype), right
+    return update_parts(term)
+
+
+def _split_product(term: Product, cut: tuple[int, ...]) -> tuple[Operator, Operator]:
+    i, *inner = cut
+    left, right = term.factors[:i], term.factors[i:]
+    if inner:
+        left_part, right_part = _split_product(right[0], tuple(inner))
+        left, right = (*left, left_part), (right_part, *right[1:])
+    return reduce(matmul, left), reduce(matmul, right)
+
+
 def _kron_update_axis(part):
     rows, columns = part.shape
     if _lowrank_rank(part) is not None:
-        left, middle, right = update_parts(part)
+        left, middle, right = _thin_update_parts(part)
         if middle.shape[0] != middle.shape[1]:
             left, right = lowrank_factors(left, middle, right)
             middle = identity(left.shape[1], dtype=part.dtype)
@@ -286,7 +329,7 @@ def weighted_lowrank_parts(
     """Read the sum as A + w U C Y."""
     base = lowrank_base(a, choice)
     if isinstance(choice, int):
-        left, middle, right = update_parts(a.terms[choice])
+        left, middle, right = _thin_update_parts(a.terms[choice])
         # A nonnegative diagonal can be absorbed without inverting it or
         # taking an eigensquare root of the potentially rank-deficient Gram.
         if (
@@ -299,7 +342,7 @@ def weighted_lowrank_parts(
             middle = identity(left.shape[1], dtype=left.dtype)
         return base, left, middle, right, a.weights[choice]
 
-    updates = tuple((*update_parts(a.terms[i]), a.weights[i]) for i in choice)
+    updates = tuple((*_thin_update_parts(a.terms[i]), a.weights[i]) for i in choice)
     if (basis := _grouped_gram(updates)) is not None:
         return base, basis, identity(basis.shape[1], dtype=basis.dtype), basis.H, 1
     if all(middle.shape[0] == middle.shape[1] for _, middle, _, _ in updates):

@@ -1,6 +1,6 @@
 """What a plan may spend."""
 
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from fractions import Fraction
 from math import isfinite, prod
 from numbers import Integral, Real
@@ -190,3 +190,9 @@ class Limits:
         return max(
             int(dimension), max((prod(map(int, value.shape)) for value in inputs), default=0)
         )
+
+    def _with_formation_budget(self, inputs, *, dimension):
+        """Keep the normal formation budget when a caller requests entries internally."""
+        if self.max_dense_entries is not None:
+            return self
+        return replace(self, max_dense_entries=self.dense_entry_limit(inputs, dimension=dimension))

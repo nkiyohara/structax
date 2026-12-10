@@ -392,6 +392,7 @@ def test_unchecked_student_condition():
 def _bound_cases(large, small):
     """Scalar witnesses whose bounds are known independently of the implementation."""
     from structax import operators as op
+    from structax.algebra.network import TensorSlice
     from structax.functions.compatible import _KernelShift
     from structax.structures import _semiseparable as semi
     from structax.structures import hierarchical as hier
@@ -451,6 +452,7 @@ def _bound_cases(large, small):
         large,
         (
             op.Dense(m),
+            TensorSlice(np.stack((one, m), axis=1), axis=1, index=1),
             stx.einsum("ij->ij", m),
             d,
             tiled._PeriodicSpectrum(x),

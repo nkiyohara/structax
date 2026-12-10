@@ -198,6 +198,10 @@ def _ldexp(x, exponent):
 
 def _matmul(a, b):
     a, b = _promote(a, b)
+    if a.ndim == b.ndim == 3 and a.shape[0] == b.shape[0]:
+        # A shared batch axis needs no flattening or broadcasting. Using bmm
+        # directly also preserves forward AD on lazy complex adjoint views.
+        return torch.bmm(a, b)
     return a @ b
 
 

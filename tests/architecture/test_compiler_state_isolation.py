@@ -155,12 +155,17 @@ def test_custom_rule_defaults_invalidate_fingerprint():
 def test_plan_contract_and_cache_invalidation(network):
     from structax.algebra import TensorNetwork
     from structax.api import Plan, clear_plan_caches
+    from structax.operators import Operator
     from structax.planner.goals import GoalGraph
     from structax.rules.core import equivalence
 
     visited = []
 
-    @equivalence(statement="Observe the tensor network during saturation.", proof="rfl")
+    @equivalence(
+        statement="Observe a tensor input during saturation.",
+        proof="rfl",
+        where=lambda a: len(a.nodes) == 1 and not isinstance(a.nodes[0].value, Operator),
+    )
     def observe(operator: TensorNetwork):
         visited.append(operator)
         return ()
@@ -174,7 +179,9 @@ def test_plan_contract_and_cache_invalidation(network):
         assert type(plan) is Plan
         assert isinstance(plan._graph, GoalGraph)
         assert bool(visited) == network
+        visits = len(visited)
         assert plan is stx.plan(query, rules=rules)
+        assert len(visited) == visits
         with stx.record_plans() as recording:
             answer = plan.compile()(query)
         assert answer == 3
@@ -189,6 +196,7 @@ def test_plan_contract_and_cache_invalidation(network):
         assert plan.telemetry
         clear_plan_caches()
         assert stx.plan(query, rules=rules) is not plan
+        assert (len(visited) > visits) == network
 
 
 def test_contraction_reports_the_promises_its_kernels_check():

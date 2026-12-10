@@ -398,9 +398,14 @@ def _register_sparse_backend(name):
         (_sparse_qr_factor, _run_qr_factor, ("analysis",)),
         (_sparse_qr_apply, _run_qr_apply, ("analysis", "adjoint")),
     ):
+        implementation = (
+            _torch_qr_apply
+            if name == "torch" and kernel is _sparse_qr_apply
+            else jit(partial(routine, xp=xp, fori=fori, put=put), static_argnames=options)
+        )
         backend.kernels.setdefault(
             kernel.__name__,
-            jit(partial(routine, xp=xp, fori=fori, put=put), static_argnames=options),
+            implementation,
         )
     backend.kernels.setdefault(_sparse_indices.__name__, indices)
 
@@ -513,6 +518,33 @@ def _sparse_qr_apply(cosine, sine, vector, *, analysis, adjoint):
     """Apply the thin Q or Qᴴ directly from saved unitary rotations."""
 
 
+def _rotate_qr_rows(c, s, x, y, *, adjoint):
+    if adjoint:
+        return c * x + s * y, -s.conj() * x + c * y
+    return c * x - s * y, s.conj() * x + c * y
+
+
+def _torch_qr_apply(cosine, sine, vector, *, analysis, adjoint):
+    import torch
+
+    m, n = analysis.size
+    count = n if adjoint else m
+    if not analysis.rotations:
+        return vector.new_zeros((count, *vector.shape[1:]))
+
+    # Keep individual rows so an update can acquire a mapped axis from either
+    # the rotations or the vector without copying the rest of the workspace.
+    source = list(vector.unbind(0))
+    target = [vector.new_zeros(vector.shape[1:])] * count
+    head, tail = (target, source) if adjoint else (source, target)
+    order = range(analysis.rotations) if adjoint else range(analysis.rotations - 1, -1, -1)
+    for t in order:
+        i, j = analysis.rotation_rows[t], analysis.rotation_cols[t]
+        x, y = _rotate_qr_rows(cosine[t], sine[t], head[j], tail[i], adjoint=adjoint)
+        head[j], tail[i] = x.to(vector.dtype), y.to(vector.dtype)
+    return torch.stack(target)
+
+
 def _run_qr_apply(cosine, sine, vector, *, analysis, adjoint, xp, fori, put):
     device = getattr(vector, "device", None)
     rows = xp.asarray(analysis.rotation_rows, dtype=xp.int32, device=device)
@@ -533,12 +565,7 @@ def _run_qr_apply(cosine, sine, vector, *, analysis, adjoint, xp, fori, put):
         head, tail = state
         t = step if adjoint else analysis.rotations - 1 - step
         i, j = rows[t], cols[t]
-        c, s = cosine[t], sine[t]
-        x, y = head[j], tail[i]
-        if adjoint:
-            a, b = c * x + s * y, -xp.conj(s) * x + c * y
-        else:
-            a, b = c * x - s * y, xp.conj(s) * x + c * y
+        a, b = _rotate_qr_rows(cosine[t], sine[t], head[j], tail[i], adjoint=adjoint)
         return put(head, j, a), put(tail, i, b)
 
     if analysis.rotations:
