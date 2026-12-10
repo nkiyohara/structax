@@ -5,7 +5,7 @@ from ..backends import canonical_dtype
 from ..operators import (
     DFT,
     DST,
-    Applied,
+    AppliedFunction,
     BlockDiagonal,
     Circulant,
     Diagonal,
@@ -29,7 +29,7 @@ from ..properties import (
     full_row_rank,
     hermitian,
     invertible,
-    isometry,
+    isometric,
     normal,
     positive_definite,
     positive_diagonal,
@@ -42,7 +42,7 @@ from ..properties import (
 from . import _network_facts as net
 from .core import Rule, fact
 from .core import infer as infer
-from .shapes import congruent_product, gram_factor
+from .forms import congruent_product, gram_factor
 
 
 @fact(positive_definite, unitary, proof="Structax.Algebra.identity_properties")
@@ -52,11 +52,11 @@ def identity_is_positive_definite(a: Identity) -> tuple[Operator, ...]:
 
 
 @fact(
-    isometry,
+    isometric,
     where=lambda a: a.orientation in ("plain", "conjugate") or int(a.shape[0]) == int(a.shape[1]),
     proof="Structax.Algebra.orthonormal_isometry",
 )
-def orthonormal_is_isometry(a: Orthonormal) -> tuple[Operator, ...]:
+def orthonormal_is_isometric(a: Orthonormal) -> tuple[Operator, ...]:
     """A matrix with orthonormal columns is an isometry."""
     return ()
 
@@ -245,7 +245,7 @@ def _stack_block(a: MappedDirectSum) -> tuple[Operator, ...]:
 stack_facts = tuple(
     Rule(
         kind="fact",
-        name=f"{p.name}_stack",
+        name=f"{p.name}_mapped_direct_sum",
         statement=f"A stack of blocks is {p.name.replace('_', ' ')} when its blocks are.",
         body=_stack_block,
         implies=(p,),
@@ -256,7 +256,7 @@ stack_facts = tuple(
         hermitian,
         symmetric,
         normal,
-        isometry,
+        isometric,
         full_column_rank,
         full_row_rank,
         invertible,
@@ -280,7 +280,7 @@ def real_diagonal_hermitian(a: Diagonal) -> tuple[Operator, ...]:
 
 
 @fact(normal, when=normal, proof="Structax.Functions.normal")
-def normal_function(a: Applied) -> tuple[Operator, ...]:
+def normal_function(a: AppliedFunction) -> tuple[Operator, ...]:
     """A function of a normal matrix is normal in the same unitary basis."""
     return (a.operand,)
 
@@ -289,8 +289,8 @@ def _positive_function_kind(a, domain):
     from ..functions.matrix_functions.scalar import coshm, inv_sqrtm
 
     if domain == "hermitian":
-        return a.function.name == "exp" or a.function is coshm
-    return a.function.name in ("power", "sqrt") or a.function is inv_sqrtm
+        return a.function.name == "expm" or a.function is coshm
+    return a.function.name in ("fractional_matrix_power", "sqrtm") or a.function is inv_sqrtm
 
 
 @fact(
@@ -299,7 +299,7 @@ def _positive_function_kind(a, domain):
     where=lambda a: _positive_function_kind(a, "hermitian"),
     proof="Structax.Algebra.positive_function",
 )
-def positive_hermitian_function(a: Applied) -> tuple[Operator, ...]:
+def positive_hermitian_function(a: AppliedFunction) -> tuple[Operator, ...]:
     """Exponential and hyperbolic cosine are strictly positive on the real spectrum."""
     return (a.operand,)
 
@@ -310,7 +310,7 @@ def positive_hermitian_function(a: Applied) -> tuple[Operator, ...]:
     where=lambda a: _positive_function_kind(a, "positive"),
     proof="Structax.Algebra.positive_function",
 )
-def positive_definite_function(a: Applied) -> tuple[Operator, ...]:
+def positive_definite_function(a: AppliedFunction) -> tuple[Operator, ...]:
     """Real powers and square roots preserve a strictly positive spectrum."""
     return (a.operand,)
 
@@ -318,10 +318,10 @@ def positive_definite_function(a: Applied) -> tuple[Operator, ...]:
 @fact(
     positive_semidefinite,
     when=positive_semidefinite,
-    where=lambda a: a.function.name == "sqrt",
+    where=lambda a: a.function.name == "sqrtm",
     proof="Structax.Algebra.nonnegative_function",
 )
-def positive_semidefinite_sqrt(a: Applied) -> tuple[Operator, ...]:
+def positive_semidefinite_sqrt(a: AppliedFunction) -> tuple[Operator, ...]:
     """Square roots preserve a nonnegative spectrum."""
     return (a.operand,)
 
@@ -404,7 +404,7 @@ def tensor_positive_diagonal(a: TensorNetwork) -> tuple[Operator, ...]:
     where=net.node_is_real,
     proof="Structax.Algebra.real_hermitian_iff_symmetric",
 )
-def real_symmetric_tensor_generator(a: TensorNode) -> tuple[TensorNode, ...]:
+def real_symmetric_tensor_node(a: TensorNode) -> tuple[TensorNode, ...]:
     """A real symmetric generator is Hermitian."""
     return (a,)
 
@@ -415,7 +415,7 @@ def real_symmetric_tensor_generator(a: TensorNode) -> tuple[TensorNode, ...]:
     where=net.node_is_real,
     proof="Structax.Algebra.real_hermitian_iff_symmetric",
 )
-def real_hermitian_tensor_generator(a: TensorNode) -> tuple[TensorNode, ...]:
+def real_hermitian_tensor_node(a: TensorNode) -> tuple[TensorNode, ...]:
     """A real Hermitian generator is symmetric."""
     return (a,)
 
@@ -425,7 +425,7 @@ def real_hermitian_tensor_generator(a: TensorNode) -> tuple[TensorNode, ...]:
     where=lambda a: isinstance(a.value, Diagonal),
     proof="Structax.Algebra.diagonal_symmetric",
 )
-def diagonal_tensor_generator(a: TensorNode) -> tuple[Operator, ...]:
+def diagonal_tensor_node(a: TensorNode) -> tuple[Operator, ...]:
     """A stored diagonal generator equals its transpose."""
     return ()
 
@@ -435,7 +435,7 @@ def diagonal_tensor_generator(a: TensorNode) -> tuple[Operator, ...]:
     where=net.operator_generator,
     proof="Structax.Algebra.matrix_cut_property",
 )
-def tensor_stored_generator_facts(a: TensorNode) -> tuple[Operator, ...]:
+def tensor_stored_node_facts(a: TensorNode) -> tuple[Operator, ...]:
     """The stored generator has the same properties as its storage-backed operator."""
     return (a.value,)
 
@@ -454,7 +454,7 @@ _single_generator_properties = (
     full_row_rank,
     hermitian,
     invertible,
-    isometry,
+    isometric,
     normal,
     positive_definite,
     positive_diagonal,
@@ -471,15 +471,15 @@ _single_generator_properties = (
     where=net.unchanged_single_node,
     proof="Structax.Algebra.matrix_cut_property",
 )
-def tensor_single_generator_facts(a: TensorNetwork) -> tuple[TensorNode, ...]:
+def tensor_single_node_facts(a: TensorNetwork) -> tuple[TensorNode, ...]:
     """An unchanged generator and the network at its stored cut have the same properties."""
     return _single_generator(a)
 
 
-tensor_conjugated_generator_facts = tuple(
+tensor_conjugated_node_facts = tuple(
     Rule(
         kind="fact",
-        name=f"tensor_conjugated_generator_{p.name}",
+        name=f"tensor_conjugated_node_{p.name}",
         proof="Structax.Algebra.matrix_cut_invariant",
         statement=f"Conjugation preserves {p.name.replace('_', ' ')} at the generator cut.",
         body=_single_generator,
@@ -491,10 +491,10 @@ tensor_conjugated_generator_facts = tuple(
 )
 
 
-tensor_transposed_generator_facts = tuple(
+tensor_transposed_node_facts = tuple(
     Rule(
         kind="fact",
-        name=f"tensor_transposed_generator_{after.name}",
+        name=f"tensor_transposed_node_{after.name}",
         proof="Structax.Algebra.matrix_cut_invariant",
         statement=f"The transpose inherits {after.name.replace('_', ' ')} from its generator.",
         body=_transposed_generator,
@@ -590,7 +590,11 @@ tensor_product_facts = tuple(
     Rule(
         kind="fact",
         name=f"tensor_kronecker_{p.name}",
-        proof=f"Structax.Algebra.{p.name}_through_products",
+        proof=(
+            "Structax.Algebra.isometry_through_products"
+            if p is isometric
+            else f"Structax.Algebra.{p.name}_through_products"
+        ),
         statement=f"A Kronecker product inherits {p.name.replace('_', ' ')} from every part.",
         body=_matched_tensor_parts if matched else _independent_tensor_parts,
         implies=(p,),
@@ -603,7 +607,7 @@ tensor_product_facts = tuple(
         (normal, True),
         (positive_definite, True),
         (positive_semidefinite, True),
-        (isometry, False),
+        (isometric, False),
         (invertible, False),
         (unitary, False),
     )
@@ -616,13 +620,13 @@ rules = (
     tensor_diagonal_symmetric,
     tensor_diagonal_normal,
     tensor_positive_diagonal,
-    diagonal_tensor_generator,
-    tensor_stored_generator_facts,
-    real_symmetric_tensor_generator,
-    real_hermitian_tensor_generator,
-    tensor_single_generator_facts,
-    *tensor_conjugated_generator_facts,
-    *tensor_transposed_generator_facts,
+    diagonal_tensor_node,
+    tensor_stored_node_facts,
+    real_symmetric_tensor_node,
+    real_hermitian_tensor_node,
+    tensor_single_node_facts,
+    *tensor_conjugated_node_facts,
+    *tensor_transposed_node_facts,
     tensor_hermitian_congruence,
     tensor_positive_semidefinite_congruence,
     tensor_positive_definite_congruence,
@@ -642,7 +646,7 @@ rules = (
     sine_properties,
     circulant_normal,
     identity_is_positive_definite,
-    orthonormal_is_isometry,
+    orthonormal_is_isometric,
     unitary_leaf,
     unitary_product,
     invertible_product,

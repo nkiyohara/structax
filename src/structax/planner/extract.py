@@ -9,16 +9,19 @@ from math import prod
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
 from ..kernels import Work
-from .assemble import LimitExceeded, assemble, exceeds_work_limits
+from .assemble import assemble, exceeds_work_limits, resource_limit_error
 from .goals import Candidate, Form, Goal, GoalGraph, with_selected_methods
 from .internal_queries import JointQuery
 
 
-class NoPlan(PlanningError):
-    """Selection found no policy; the diagnostic layer can explain the refusals."""
-
-    def __init__(self):
-        super().__init__("plan", "goals", ("no candidate policy answers every root",), ())
+def _no_policy():
+    return PlanningError(
+        "plan",
+        "goals",
+        ("no candidate policy answers every root",),
+        (),
+        details={"no_policy": True},
+    )
 
 
 def extract(graph: GoalGraph) -> dict[Goal, Candidate]:
@@ -35,13 +38,13 @@ def extract(graph: GoalGraph) -> dict[Goal, Candidate]:
     Instructions that two different goals happen to share are merged when the program
     is assembled, which selection does not anticipate.
 
-    Ties go to less memory, then to fewer instructions. Raises `NoPlan` when a root
+    Ties go to less memory, then to fewer instructions. Raises `PlanningError` when a root
     has no solution, and `SearchBudgetExceeded` when
     either expansion or extraction exhausts the budget before proving optimality.
     """
     choice = select(graph)
     if choice is None:
-        raise NoPlan()
+        raise _no_policy()
     return choice
 
 
@@ -50,14 +53,14 @@ def assemble_feasible(graph, choice):
     limits = graph.limits
     if (
         limits.max_flops is None
-        and limits.max_memory_entries is None
+        and limits.max_stored_entries is None
         and limits.max_column_loops is None
     ):
         return assemble(with_selected_methods(graph, choice), choice)
 
     for assembled in feasible_candidates(graph, choice):
         return assembled
-    raise NoPlan()
+    raise _no_policy()
 
 
 def feasible_candidates(graph, choice=None):
@@ -72,7 +75,7 @@ def feasible_candidates(graph, choice=None):
     # shared calls. Enumerate candidate policies in the same order as extraction.
     uncapped = replace(
         graph,
-        limits=replace(limits, max_flops=None, max_memory_entries=None, max_column_loops=None),
+        limits=replace(limits, max_flops=None, max_stored_entries=None, max_column_loops=None),
     )
     pending = [((), 0, uncapped, choice)]
     partitions = 1
@@ -113,8 +116,8 @@ def feasible_candidates(graph, choice=None):
             limits.max_column_loops is not None
             and column_loops(first.program) > limits.max_column_loops
         ):
-            raise LimitExceeded(graph, column_loops=column_loops(first.program))
-        raise LimitExceeded(graph, work=first.program.work)
+            raise resource_limit_error(graph, column_loops=column_loops(first.program))
+        raise resource_limit_error(graph, work=first.program.work)
 
 
 def total(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Work:
@@ -190,7 +193,7 @@ class _Selection:
                     cost = candidate.cost
                     work = cost.work
                     primary = cost.action_calls if graph.limits.cost_model is None else cost.seconds
-                    score = (primary, _number(work.flops), _number(work.memory), cost.size)
+                    score = (primary, _number(work.flops), _number(work.stored_entries), cost.size)
                     self.cost[key] = _scale(score, passes)
                 goals[goal] = len(self.goals)
                 self.goals.append(goal)

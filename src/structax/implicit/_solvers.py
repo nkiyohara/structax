@@ -82,18 +82,18 @@ def require_explicit_parameters(function):
 class BFGS(Method):
     """BFGS primal iterations; implicit derivatives use the exact final Hessian.
 
-    ``scale`` is the positive initial inverse-Hessian scale. ``solve`` optionally
+    ``scale`` is the positive initial inverse-Hessian scale. ``inner_method`` optionally
     names the linear method used for implicit derivatives, such as ``stx.CG()``.
     The full history is retained, bounded by ``max_iterations``.
     """
 
     scale: float = static(default=1.0)
-    solve: Method | None = None
+    inner_method: Method | None = None
 
     def __post_init__(self):
         self._real("scale", positive=True)
-        if self.solve is not None and not isinstance(self.solve, Method):
-            raise TypeError("BFGS solve must be a Method or None")
+        if self.inner_method is not None and not isinstance(self.inner_method, Method):
+            raise TypeError("BFGS inner_method must be a Method or None")
 
 
 @dataclass(frozen=True)
@@ -171,7 +171,7 @@ def _default_limits(n, coefficient, method, limits):
                 (f"{n} coordinates exceed the default dense cap of 256",),
                 (
                     "supply a structured jacobian= or hessian=",
-                    "select linear_method=stx.GMRES() (or stx.MINRES() for a Hermitian Hessian)",
+                    "select inner_method=stx.GMRES() (or stx.MINRES() for a Hermitian Hessian)",
                     "set limits=stx.Limits(max_dense_entries=n*n) to allow a larger dense solve",
                 ),
             )
@@ -603,7 +603,7 @@ def _vector_minimize(
     *args,
     hessian=None,
     method: BFGS | LBFGS | None = None,
-    linear_method: Method | None = None,
+    inner_method: Method | None = None,
     constraints=None,
     limits=None,
     atol=1e-10,
@@ -611,12 +611,12 @@ def _vector_minimize(
     rules=None,
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol=None,
-    check_minimum=True,
+    verify_minimum=True,
 ) -> Result:
     """One vector-coordinate minimization path for all primal methods."""
     if method is not None and not isinstance(method, BFGS):
         raise TypeError(
-            "minimize method must be BFGS(), LBFGS(), or None; use linear_method for Newton solves"
+            "minimize method must be BFGS(), LBFGS(), or None; use inner_method for Newton solves"
         )
     optimizer = method
     if optimizer is not None and constraints is not None:
@@ -630,11 +630,11 @@ def _vector_minimize(
     xp = array_namespace(x0)
     n = x0.shape[0]
     if optimizer is not None:
-        if linear_method is not None:
+        if inner_method is not None:
             raise ValueError(
-                "linear_method applies to Newton; use BFGS.solve for derivative solves"
+                "inner_method applies to Newton; use BFGS.inner_method for derivative solves"
             )
-        linear_method = optimizer.solve
+        inner_method = optimizer.inner_method
     if constraints is None:
         m = 0
     else:
@@ -647,7 +647,7 @@ def _vector_minimize(
             a.dtype not in (None, "real") and canonical_dtype(a.dtype).kind != "f"
         ) or canonical_dtype(b).kind != "f":
             raise TypeError("constraints must be real floating point")
-    limits = _default_limits(n + m, hessian, linear_method, limits)
+    limits = _default_limits(n + m, hessian, inner_method, limits)
     if hessian is None:
         hessian = _objective_hessian(objective, backend)
 
@@ -680,13 +680,13 @@ def _vector_minimize(
             x0,
             *args,
             jacobian=hessian,
-            method=linear_method,
+            method=inner_method,
             limits=limits,
             atol=atol,
             max_iterations=max_iterations,
             rules=rules,
             primal_solver=quasi_newton if optimizer is not None else None,
-            certify=certify if check_minimum else None,
+            certify=certify if verify_minimum else None,
             accept=finite_objective,
             derivative_method=derivative_method,
             derivative_rtol=derivative_rtol,
@@ -725,12 +725,12 @@ def _vector_minimize(
         a,
         b,
         jacobian=kkt,
-        method=linear_method,
+        method=inner_method,
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
         rules=rules,
-        certify=certify if check_minimum else None,
+        certify=certify if verify_minimum else None,
         accept=lambda z, params: finite_objective(z[:n], params[0]),
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,

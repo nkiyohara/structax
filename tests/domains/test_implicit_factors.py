@@ -207,7 +207,7 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
             lambda x, p: diagonal * x + x**3 - p,
             array([0.0, 0.0]),
             p,
-            linear_method=forward_method,
+            inner_method=forward_method,
             derivative_method="direct",
             limits=stx.Limits(max_dense_entries=4),
             atol=1e-12,

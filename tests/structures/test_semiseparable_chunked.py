@@ -14,7 +14,7 @@ import structax as stx
 from structax.backends import by_name, use_backend
 from structax.ir import Region
 
-ss = importlib.import_module("structax.structures.semiseparable")
+ss = importlib.import_module("structax.structures._semiseparable")
 
 scans_backend = importlib.import_module("structax.backends.scans")
 
@@ -241,8 +241,8 @@ def test_block_cost_and_memory_limit():
     assert all(tuple(value.shape) != (17, 17) for ins in body for value in ins.outputs)
     cost = stx.cost(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
     assert str(cost) == str(plan.cost())
-    with pytest.raises(stx.PlanningError, match="memory"):
-        stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_memory_entries=1))
+    with pytest.raises(stx.PlanningError, match="stored_entries"):
+        stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_stored_entries=1))
 
 
 @pytest.mark.parametrize("scale", [1e200, 1e-200])

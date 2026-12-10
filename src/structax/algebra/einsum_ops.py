@@ -6,7 +6,7 @@ from functools import reduce
 from string import ascii_letters
 
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Dense,
     Diagonal,
     ImagPart,
@@ -31,7 +31,7 @@ def tensor_signature(op):
     """Preserve tensor coordinates across ordinary operator arithmetic."""
     if isinstance(op, TensorNetwork):
         return op.signature
-    if isinstance(op, (Applied, RealPart, ImagPart, Inverse, Pseudoinverse)):
+    if isinstance(op, (AppliedFunction, RealPart, ImagPart, Inverse, Pseudoinverse)):
         sig = tensor_signature(op.operand)
         return sig.T if isinstance(op, (Inverse, Pseudoinverse)) else sig
     if isinstance(op, Sum):
@@ -79,7 +79,7 @@ def _operator_as_network(x):
         g = TensorNetwork.from_diagonal(x.values)
         return g.H if x.orientation in ("adjoint", "conjugate") else g
     if isinstance(x, Orthonormal) and x.orientation != "plain":
-        # Keep Q and its views on the same stored generator for isometry cancellation.
+        # Keep Q and its views on the same stored generator for isometric cancellation.
         if x.orientation == "adjoint":
             return TensorNetwork.from_array(x.H).H
         if x.orientation == "transpose":
@@ -101,14 +101,14 @@ def as_operator(x, *, out_axes, in_axes) -> TensorNetwork:
     )
 
 
-def sum(operand, axis=None) -> TensorNetwork:
+def sum(a, axis=None) -> TensorNetwork:
     """Sum the specified boundary positions in codomain-first order."""
-    return as_tensor_network(operand).sum(axis)
+    return as_tensor_network(a).sum(axis)
 
 
-def mean(operand, axis=None) -> TensorNetwork:
+def mean(a, axis=None) -> TensorNetwork:
     """Average over the specified free axes, or over all axes by default."""
-    return as_tensor_network(operand).mean(axis)
+    return as_tensor_network(a).mean(axis)
 
 
 def _labels(term, *, rank=None, batch=()):

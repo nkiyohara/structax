@@ -21,7 +21,7 @@ from ..queries import (
     working_precision,
 )
 from ..result import Status
-from ..rules import shapes
+from ..rules import forms as factored_forms
 from ..rules.core import Pullback, derivative, fact, reduction, tangent
 from ..rules.derivatives import operator_variation
 
@@ -33,8 +33,8 @@ _DERIVATIVE = "Structax.CompatibleQZ.sensitivity"
 class _KernelShift(Operator):
     """A + α N Nᴴ, with α on the scale of A whenever a bound is available."""
 
-    serializable: ClassVar[bool] = False
-    bound_fields = ("coefficient",)
+    _serializable: ClassVar[bool] = False
+    _bound_fields = ("coefficient",)
     coefficient: Operator
     kernel: Operator
 
@@ -56,7 +56,7 @@ class _KernelShift(Operator):
             return _KernelShift(self.coefficient.H, self.kernel)
         return _KernelShift(self.coefficient.T, self.kernel.conj())
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         component = action(self.kernel.H, vector)
         scale = self.norm_bound()
         shift = 1 if scale is None else scale
@@ -76,13 +76,13 @@ def definite_kernel_shift(a: _KernelShift):
 
 
 def _act(a, x):
-    return ask(apply(a, x), columns=True)
+    return ask(apply(a, x), per_column=True)
 
 
 @reduction(Apply, batchable=True, proof=_PROOF)
 def apply_kernel_shift(a: _KernelShift, vector):
     """Apply the projector through its two thin factors."""
-    return a.apply_parts(vector, _act)
+    return a._apply_parts(vector, _act)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -171,12 +171,12 @@ def diagonal_kernel_solve(a: _KernelShift, vector):
 @reduction(
     CompatibleSolve,
     when=hermitian,
-    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
     proof="Structax.CompatibleQZ.full_rank",
 )
 def resolved_kernel_solve(a: _KernelShift, forms, vector):
     """Certify that the shifted spectrum separates from zero before dividing."""
-    basis, spectrum = shapes.eigen.parts(forms[0])
+    basis, spectrum = factored_forms.eigen.parts(forms[0])
     values = ask(diagonal(spectrum))
     ok = checks.resolved(values, kernels.max(kernels.abs(values)))
     divisors = kernels.where(kernels.ne(values, 0), values, 1)
@@ -195,7 +195,7 @@ def resolved_kernel_solve(a: _KernelShift, forms, vector):
 def iterative_kernel_solve(query: CompatibleSolve):
     """Use the requested iteration with the kernel shift applied matrix-free."""
     a = query.operator
-    x = ask(solve(a, query.vector, method=query.method), columns=True)
+    x = ask(solve(a, query.vector, method=query.method), per_column=True)
     return _verify_solution(a, query.vector, x, query.method)
 
 
@@ -262,7 +262,7 @@ def _bordered(query, kernel, f):
     rhs = f - _act(kernel, mu)
     # Direct primals retain an eigen form of the shift. Named iterations keep
     # its action and use the original method on the sensitivity right-hand side.
-    y = ask(solve(query.operator, rhs, method=query.method), columns=True)
+    y = ask(solve(query.operator, rhs, method=query.method), per_column=True)
     return y, mu
 
 

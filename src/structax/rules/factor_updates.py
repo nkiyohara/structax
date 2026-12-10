@@ -17,7 +17,7 @@ from ..structures.factor_updates import (
     map_factor_leaves,
     qr_parts,
 )
-from . import shapes
+from . import forms
 from .core import factorization, reduction
 
 _REFERENCE = "Golub & Van Loan, Matrix Computations, 4th ed., Johns Hopkins 2013, §12.5"
@@ -60,7 +60,7 @@ def _qr_sum(a):
 
 
 @factorization(
-    shapes.root,
+    forms.sqrt_factor,
     where=_root_sum,
     proof="Structax.FactorUpdates.cholesky_update",
     reference=_REFERENCE,
@@ -72,7 +72,7 @@ def updated_cholesky(a: Sum):
 
 
 @factorization(
-    shapes.isometric,
+    forms.isometric,
     where=_qr_sum,
     proof="Structax.FactorUpdates.qr_update",
     reference=_REFERENCE,
@@ -94,14 +94,14 @@ def banded_qr_lstsq(a: Product, vector: Any, rtol: float | None, rank: int | Non
     if rtol is not None or rank is not None:
         raise Unsupported("A truncated banded QR fit needs singular values")
     q, r = qr_parts(a)
-    projected = ask(apply(q.H, vector), columns=True)
-    return ask(solve(r, projected), columns=True)
+    projected = ask(apply(q.H, vector), per_column=True)
+    return ask(solve(r, projected), per_column=True)
 
 
 @reduction(DenseEntries, proof="Structax.FactorUpdates.matrix_triangular")
-def matrix_triangular(a: Triangular):
+def dense_entries_triangular(a: Triangular):
     """Read a stored triangle, including its orientation and unit diagonal."""
     return a.entries()
 
 
-rules = (updated_cholesky, updated_qr, banded_qr_lstsq, matrix_triangular)
+rules = (updated_cholesky, updated_qr, banded_qr_lstsq, dense_entries_triangular)

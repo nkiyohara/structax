@@ -31,7 +31,7 @@ from ...queries import (
     working_precision,
 )
 from ...result import Status
-from ...rules import shapes
+from ...rules import forms
 from ...rules.closure import as_original
 from ...rules.core import (
     Pullback,
@@ -120,7 +120,7 @@ def _selected_inverse(lower, middle):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _SelectedSparseTriangular(SparseTriangular):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
     inverse_lower: Array = field(kw_only=True)
     inverse_upper: Array = field(kw_only=True)
 
@@ -130,7 +130,7 @@ def _selected_form_parts(a):
     return (a,) if parts is not None and isinstance(parts[2], _SelectedSparseTriangular) else None
 
 
-_selected_form = shapes.Shape(
+_selected_form = forms.FactoredForm(
     "sparse factors with selected inverse", _selected_form_parts, part_names=("factors",)
 )
 
@@ -140,7 +140,7 @@ def _supports_selected_inverse(a):
 
 
 def _inverse_requests(a):
-    return (shapes.Request(a, shapes.congruence),), (shapes.Request(a, shapes.solvable),)
+    return (forms.FormRequest(a, forms.congruence),), (forms.FormRequest(a, forms.solvable),)
 
 
 @factorization(
@@ -174,7 +174,7 @@ def sparse_factors_with_selected_inverse(a: Operator, forms: Any) -> Operator:
 
 
 def _selected_request(a):
-    return (shapes.Request(a, _selected_form),)
+    return (forms.FormRequest(a, _selected_form),)
 
 
 def _selected_coefficient(a):

@@ -28,11 +28,11 @@ applies and never needs a choice:
   and `inv` passes through Kronecker products, direct sums and scalars in the same way;
 - `inv(Q)` is `Q.H` for a unitary `Q`, and `Q.H @ Q` is the identity when the columns
   of `Q` are orthonormal; `Q @ Q.H` is the identity only for a square `Q`;
-- an untruncated pseudoinverse is its own inverse operation; an isometry's
+- an untruncated pseudoinverse is its own inverse operation; an isometric's
   pseudoinverse is its adjoint, and transposition goes through a pseudoinverse;
 - a subexpression with a promise of its own is kept as a unit, so the promise is never
   spread over, or lost from, its parts;
-- `inv` passes through a direct_sum as through any direct sum, and `.H` and `.T` apply to
+- `inv` passes through a mapped_direct_sum as through any direct sum, and `.H` and `.T` apply to
   its blocks; the blocks are put in normal form when they are rebuilt;
 - declared properties are a field of the operator, not a wrapper around it;
 - an identity without a dtype, alone or inside a part without a dtype, takes the dtype
@@ -47,30 +47,34 @@ Building an expression never touches array values, apart from arithmetic on scal
 from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
 
-from .base import Entrywise, Leaf, Orientation, bounded, same
+from .base import Entrywise, Leaf, Orientation
 from .base import Operator as Operator
+from .base import bounded as bounded
+from .base import same as same
 from .builders import banded as banded
 from .builders import block as block
 from .builders import block_diag as block_diag
 from .builders import circulant as circulant
 from .builders import (
-    coefficient,
-    inverse_operand,
+    coefficient as coefficient,
 )
 from .builders import dct as dct
 from .builders import dense as dense
 from .builders import dft as dft
 from .builders import diag as diag
-from .builders import direct_sum as direct_sum
 from .builders import dst as dst
 from .builders import hankel as hankel
 from .builders import identity as identity
 from .builders import identity_like as identity_like
 from .builders import inv as inv
+from .builders import (
+    inverse_operand as inverse_operand,
+)
 from .builders import kron as kron
 from .builders import kron_sum as kron_sum
 from .builders import linear as linear
 from .builders import low_rank as low_rank
+from .builders import mapped_direct_sum as mapped_direct_sum
 from .builders import multi_dot as multi_dot
 from .builders import multiply as multiply
 from .builders import null_space as null_space
@@ -89,12 +93,11 @@ from .builders import tridiagonal_toeplitz as tridiagonal_toeplitz
 from .differential import hessian as hessian
 from .differential import jacobian as jacobian
 from .expressions import (
-    Applied,
+    AppliedFunction,
     Block,
     BlockDiagonal,
     Factored,
     FixedExpression,
-    FunctionVariation,
     ImagPart,
     Inverse,
     Kronecker,
@@ -104,15 +107,25 @@ from .expressions import (
     Product,
     Pseudoinverse,
     RealPart,
-    SingularValueMap,
+    SingularValueFunction,
     Sum,
     imag_part,
-    operators_in,
     real_part,
-    selected_kronecker_positions,
-    split_block_inputs,
 )
-from .helpers import Array, DType
+from .expressions import (
+    FunctionVariation as FunctionVariation,
+)
+from .expressions import (
+    operators_in as operators_in,
+)
+from .expressions import (
+    selected_kronecker_positions as selected_kronecker_positions,
+)
+from .expressions import (
+    split_block_inputs as split_block_inputs,
+)
+from .helpers import Array as Array
+from .helpers import DType as DType
 from .leaves import (
     DCT,
     DFT,
@@ -144,14 +157,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SymplecticForm",
-    "SingularValueMap",
+    "SingularValueFunction",
     "PositiveScalar",
     "RealPart",
     "ImagPart",
     "real_part",
     "imag_part",
-    "Array",
-    "DType",
     "Orientation",
     "Leaf",
     "Entrywise",
@@ -177,26 +188,17 @@ __all__ = [
     "Sum",
     "Product",
     "Kronecker",
-    "selected_kronecker_positions",
-    "split_block_inputs",
     "BlockDiagonal",
     "Block",
     "MappedDirectSum",
     "MatrixFunction",
-    "Applied",
+    "AppliedFunction",
     "Inverse",
     "Pseudoinverse",
     "NullSpace",
     "Factored",
     "Guarded",
-    "guard_operator",
     "FixedExpression",
-    "FunctionVariation",
-    "operators_in",
-    "inverse_operand",
-    "coefficient",
-    "bounded",
-    "same",
 ]
 
 

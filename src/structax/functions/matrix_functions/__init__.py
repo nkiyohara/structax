@@ -28,9 +28,9 @@ from .derivatives import (
 )
 from .exact import (
     matrix_function_eigen,
+    matrix_function_of_eigen,
     matrix_function_schur,
     normal_schur_eigen,
-    scalar_function_of_eigen,
 )
 from .exp_closures import closure_differentials
 from .exp_closures import rules as exponential_rules
@@ -96,7 +96,7 @@ rules = (
     augmented_phi_action,
     phi_action_pullback,
     phi_action_tangent,
-    scalar_function_of_eigen,
+    matrix_function_of_eigen,
     matrix_function_eigen,
     normal_schur_eigen,
     matrix_function_schur,
@@ -168,7 +168,7 @@ __all__ = [
     "reorder",
     "rules",
     "matrix_function",
-    "scalar_function_of_eigen",
+    "matrix_function_of_eigen",
     "shared_chebyshev",
     "sinm",
     "sinhm",

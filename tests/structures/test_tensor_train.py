@@ -209,7 +209,7 @@ def test_large_train_stays_matrix_free():
     for query, value, rule in cases:
         plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=1000))
         assert not plan._forms
-        assert plan._program.work.memory < prod(a.shape)
+        assert plan._program.work.stored_entries < prod(a.shape)
         assert rule in {r.name for r in plan.rules_used}
         answer = plan.results(query)
         assert answer.ok

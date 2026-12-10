@@ -14,10 +14,10 @@ from ..limits import Limits
 from ..methods import Auto, Method
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Apply, Contract, QuadraticForm, Query
+from ..queries import Apply, QuadraticForm, Query, TensorEntries
 from ..rules import Rule, Rules
 from ..rules.core import RewriteStep as RewriteStep
-from ..rules.shapes import Shape
+from ..rules.forms import FactoredForm
 from .preconditioners import PreconditionerChoice
 from .structure import InputLayout, InputSlot, bind_inputs, separate_inputs
 
@@ -76,7 +76,7 @@ class Form(_CachedGoal):
     """The goal of giving operators in a shape: one operator, or several jointly."""
 
     operators: Any
-    shape: Shape
+    shape: FactoredForm
 
 
 Goal = Answer | Form
@@ -216,7 +216,7 @@ def operand(operator, backend):
 def require_query(tree):
     """Return a query, interpreting a bare tensor network as a contraction."""
     if isinstance(tree, TensorNetwork):
-        return Contract(operator=tree)
+        return TensorEntries(operator=tree)
     if not isinstance(tree, Query):
         array = not isinstance(tree, Operator) and hasattr(tree, "shape") and hasattr(tree, "dtype")
         given = "an array" if array else type(tree).__name__

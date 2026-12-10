@@ -46,7 +46,7 @@ from ..operators import (
 )
 from ..operators.base import canonical_sum
 from ..properties import Property, assume
-from ..rules import Rule, Rules, core_rules, infer, network_rewrite
+from ..rules import Rule, Rules, core_rules, equivalence, infer
 from ..rules.core import RewriteStep
 from ..rules.facts import stack_facts
 
@@ -188,7 +188,7 @@ def _coalesced_sum(op, weights):
         return op
 
 
-@network_rewrite(
+@equivalence(
     statement="Distribute finite scalar weights and collect like terms in a weighted sum.",
     proof="add_smul",
     where=lambda a: not any(part._stored_statuses for part in operators_in(a)),
@@ -814,7 +814,7 @@ class OperatorEGraph:
             if (
                 self.complete
                 and self._rewrites
-                and self._rewrites.equivalences_for(type(term.operator))
+                and self._rewrites.saturation_rules_for(type(term.operator))
             ):
                 for children in product(*options):
                     if children not in seen:
@@ -1052,7 +1052,7 @@ class OperatorEGraph:
             i, _ = self._pending.popitem(last=False)
             op = self._terms[i].operator
             inputs = None
-            for rule in self._rewrites.equivalences_for(type(op)):
+            for rule in self._rewrites.saturation_rules_for(type(op)):
                 needed = (rule.when,) if isinstance(rule.when, Property) else rule.when
                 if (i, rule) in self._tried or not all(
                     prop in self._evidence[self.find(i)] for prop in needed

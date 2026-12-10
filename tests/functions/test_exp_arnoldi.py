@@ -315,7 +315,7 @@ def test_matrix_free_projection_and_core_memory():
         u, v, b = _low_rank_data()
         q = stx.apply(stx.expm(stx.low_rank(u, v)), b)
         with pytest.raises(stx.PlanningError):
-            stx.plan(q, limits=stx.Limits(max_dense_entries=0, max_memory_entries=2))
+            stx.plan(q, limits=stx.Limits(max_dense_entries=0, max_stored_entries=2))
 
 
 def test_original_solve_promise_and_incoming_status():

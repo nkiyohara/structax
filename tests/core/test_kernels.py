@@ -76,7 +76,7 @@ def test_logarithmic_work_renames_sizes_inside_the_atom():
     _, dst = k.describe("dst", a, axis=1)
     assert dst.flops.value == pytest.approx(5 * 12 * np.log2(12))
     assert "log₂(2 n + 2)" in str(dst.flops.substitute({"$0": "m", "$1": "n"}))
-    assert dst.memory.value == 5 * (12 + 5)
+    assert dst.stored_entries.value == 5 * (12 + 5)
     assert "factor | 23 | 0" in str(
         k.Cost(k.Work(work.substitute({"$0": 5, "$1": 5})), {}, k.Work(), {})
     )
@@ -134,7 +134,7 @@ def test_scatter_add_accumulates_repeated_rows(backend, dtype, shape):
     np.testing.assert_array_equal(_reference_array(actual), expected)
     spec, work = k.describe("scatter_add", x, i, n=6)
     assert spec == ((expected.shape, dtype),)
-    assert work.flops == data.size and work.memory == expected.size
+    assert work.flops == data.size and work.stored_entries == expected.size
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -166,7 +166,7 @@ def test_filled_arrays_follow_the_source_device_and_requested_dtype(name):
     make = jax.jit(lambda a: create((3, 2), dtype=np.complex64, like=a))
     np.testing.assert_array_equal(make(jnp.zeros(4, dtype=jnp.int16)), array.numpy())
     _, work = k.describe(name, source, shape=(3, 2), dtype=np.complex64)
-    assert work.flops == 0 and work.memory == 6
+    assert work.flops == 0 and work.stored_entries == 6
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -328,7 +328,7 @@ def test_builder_shares_factor_and_runs_on_actual_arrays():
     assert [op.op for op in program.body].count("cholesky") == 1
     first = program.body[0]
     assert str(first.work.flops) == "1/3 n^3"
-    assert str(first.work.memory) == "n^2"
+    assert str(first.work.stored_entries) == "n^2"
     h = np.array([[3.0, 0.4, 0], [0.4, 2.0, 0.2], [0, 0.2, 4.0]])
     rhs = np.array([1.0, 2.0, 3.0])
     answer, logdet = ir.run(program, (h, rhs), backend_of(h))
@@ -406,7 +406,7 @@ def test_schema_preserves_dimensions_and_promotes_types():
 
 def test_kernel_kinds_identify_factorizations_and_iterations():
     # Include lazily registered kernels independently of test execution order.
-    from structax.structures.semiseparable.mimo import semisep_banded_qr
+    from structax.structures._semiseparable.mimo import semisep_banded_qr
 
     marked = {name: kind for name in _declarations if (kind := k.kernel_kind(name)) is not None}
     assert marked == {
@@ -472,7 +472,7 @@ def test_broadcast_to_preserves_entries_and_dtype_and_costs_the_output(backend, 
     shape = (m, 4, 2)
     types, work = k.describe("broadcast_to", value, shape=shape)
     assert types == ((shape, np.dtype(dtype)),)
-    assert work.flops == 0 and str(work.memory) == "8 m"
+    assert work.flops == 0 and str(work.stored_entries) == "8 m"
 
     def expand(x):
         return k.broadcast_to(x, shape=shape)
@@ -1008,17 +1008,17 @@ def test_region_costs_use_named_iteration_limit_and_shared_workspace():
     assert work.flops.value == 40 * 3 * (49 + 5 * 7) + fixed.flops.value
     _, with_precondition = k.describe("conjugate_gradient", action, b, action, max_iterations=40)
     assert with_precondition.flops - work.flops == precondition.times * n**2
-    assert "iters" in str(work.flops) and "iters" not in str(work.memory)
+    assert "iters" in str(work.flops) and "iters" not in str(work.stored_entries)
     _, ten = k.describe("conjugate_gradient", action, b, rtol=1e-8, atol=0, max_iterations=10)
     assert work.flops - fixed.flops == 4 * (ten.flops - fixed.flops)
-    assert work.memory == ten.memory
+    assert work.stored_entries == ten.stored_entries
     batch = ir.Value((count, n), v.dtype)
     (mapped_region,) = k.declaration("map").regions(action, batch, count=count)
     assert mapped_region.parameters == ((batch, (n,)),) and mapped_region.times is count
     outputs, mapped = k.describe("map", action, batch, count=count)
     assert outputs == (((count, n), v.dtype), ((count,), status.dtype))
     assert str(mapped.flops) == "m n^2"
-    assert str(mapped.memory) == "m n + m + n"
+    assert str(mapped.stored_entries) == "m n + m + n"
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -1364,7 +1364,7 @@ def test_krylov_schemas_charge_true_residual_actions_and_block_widths():
             declared = k.declaration(instruction.op)
             args = declared.regions(*instruction.inputs, **dict(instruction.static))
             assert tuple(int(arg.times) for arg in args) == budgets.pop(instruction.op)
-            assert instruction.work.flops > 0 and instruction.work.memory > 0
+            assert instruction.work.flops > 0 and instruction.work.stored_entries > 0
     assert not budgets
 
 
@@ -1556,18 +1556,18 @@ def test_lanczos_quadrature_declaration_checks_steps_and_costs_each_column():
     recurrence = instructions["lanczos_tridiagonal"]
     assert recurrence.outputs[-1].shape == () and recurrence.outputs[-1].dtype == np.int32
     assert recurrence.work.flops == steps * count * n**2 + 4 * n * steps**2 * count
-    assert recurrence.work.memory >= steps * n + (2 * steps - 1) * count
+    assert recurrence.work.stored_entries >= steps * n + (2 * steps - 1) * count
     factor = instructions["log_quadrature_factors"]
     (action,) = k.declaration(factor.op).regions(*factor.inputs, **dict(factor.static))
     assert action.times == (2 * steps - 2) * count
     assert factor.work.flops >= action.times * n**2
-    assert factor.work.memory >= 2 * n * count * steps
+    assert factor.work.stored_entries >= 2 * n * count * steps
     gauss = instructions["gauss_quadrature"].work
     assert gauss.flops == 9 * steps**3 * count
-    assert gauss.memory >= 2 * steps * count + steps**2
+    assert gauss.stored_entries >= 2 * steps * count + steps**2
     sizes = [ir.Value((s, 1), np.float64) for s in (steps, steps - 1)]
     _, single = k.describe("gauss_quadrature", *sizes)
-    assert gauss.memory - single.memory == 2 * steps * (count - 1)
+    assert gauss.stored_entries - single.stored_entries == 2 * steps * (count - 1)
 
 
 def test_linear_primitive_instantiates_zero_directions_and_preserves_unused_cotangents():

@@ -323,10 +323,10 @@ def test_spider_reduction():
 
 def test_cancellation_requires_same_generator_and_private_wires():
     q = np.array([[0, 1j], [1, 0], [0, 0]], np.complex64)
-    Q = matrix(q, properties=(stx.isometry,))
+    Q = matrix(q, properties=(stx.isometric,))
     assert (Q.H @ Q).structural_key == TensorNetwork.from_wire(Axis(2)).structural_key
     assert len((Q @ Q.H).nodes) == 2
-    assert len((Q.H @ matrix(q.copy(), properties=(stx.isometry,))).nodes) == 2
+    assert len((Q.H @ matrix(q.copy(), properties=(stx.isometric,))).nodes) == 2
     assert len((Q.H @ TensorNetwork.from_diagonal(np.arange(3)) @ Q).nodes) == 2
     assert len(Q.multiply(Q.H.T).nodes) == 2
     u = matrix(q[:2], properties=(stx.unitary,))
@@ -456,17 +456,17 @@ def test_storage_roundtrip(backend):
 
 def test_transformed_isometries_and_consumed_premises():
     with stx.use_backend("numpy"):
-        q = stx.assume(matrix(np.eye(3, 2)), stx.isometry)
+        q = stx.assume(matrix(np.eye(3, 2)), stx.isometric)
         for transpose in (q.T, q.H):
             assert stx.full_row_rank in transpose.properties
-            assert stx.isometry not in transpose.properties
+            assert stx.isometric not in transpose.properties
         u = stx.assume(matrix(np.eye(2)), stx.unitary)
         assert all(stx.unitary in transposed.properties for transposed in (u.T, u.H))
-        operand = matrix(np.eye(3, 2), properties=(stx.isometry,))
+        operand = matrix(np.eye(3, 2), properties=(stx.isometric,))
         product = operand.H @ operand
         plan = stx.plan(product)
         np.testing.assert_allclose(plan(product), np.eye(2))
-        assert any(prop == stx.isometry for _, prop in plan.relied_on)
+        assert any(prop == stx.isometric for _, prop in plan.relied_on)
         assert any(
             step.rule.proof == "Structax.Hypergraph.isometry_cancel" for step in plan.rewrite_steps
         )

@@ -236,13 +236,13 @@ def test_slq_traces(function, reference):
     a = np.eye(n) + 0.2 * np.outer(v, v)
     target = (n - 1) * reference(1.0) + reference(1.2)
     f = function(stx.dense(a, stx.positive_definite))
-    query = stx.trace(f, method=stx.SLQ(64, steps=2), key=jax.random.key(40))
+    query = stx.trace(f, method=stx.SLQ(64, num_steps=2), key=jax.random.key(40))
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=0))
     out = jax.jit(lambda: plan.results(query))()
     assert out.ok and out.diagnostics.standard_error > 0
     np.testing.assert_array_equal(out.value, jax.jit(lambda: plan.results(query))().value)
     np.testing.assert_allclose(out.value, target, atol=4 * out.diagnostics.standard_error)
-    assert "trace_function_slq" in plan.explain() and "form_matrix" not in plan.explain()
+    assert "trace_function_slq" in plan.explain() and "materialize_dense" not in plan.explain()
 
 
 POSITIVE_LOG = mf.matrix_function(
@@ -258,7 +258,7 @@ def test_slq_rejects_ritz_nodes_outside_the_declared_domain(false_promise):
     property_ = stx.positive_definite if false_promise else stx.hermitian
     function = logm if false_promise else POSITIVE_LOG
     a = stx.diag(np.array([-1.0, 2.0]), property_)
-    query = stx.trace(function(a), method=stx.SLQ(3, steps=2), key=jax.random.key(0))
+    query = stx.trace(function(a), method=stx.SLQ(3, num_steps=2), key=jax.random.key(0))
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     expected = stx.Status.VIOLATED if false_promise else stx.Status.UNRESOLVED
     assert answer.status == expected and np.isnan(answer.value)
@@ -285,15 +285,16 @@ def test_lanczos_action_and_nonconvergence(kind):
         matrix = np.kron(factor, matrix)
     b = np.cos(np.arange(matrix.shape[0], dtype=float))
     f = expm(a)
-    query = stx.apply(f, b, method=mf.LanczosFunction(steps=12, rtol=1e-9))
+    query = stx.apply(f, b, method=mf.LanczosFunction(num_steps=12, rtol=1e-9))
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=0))
     assert query.method.describe() in plan.explain()
     answer = jax.jit(lambda: plan.results(query))()
     assert_ok_value(answer, sla.expm(matrix) @ b, rtol=2e-10, atol=1e-8)
     assert 0 < answer.diagnostics.iterations <= 12
-    assert "form_matrix" not in plan.explain()
+    assert "materialize_dense" not in plan.explain()
     short = stx.results(
-        stx.apply(f, b, method=mf.LanczosFunction(steps=1)), limits=stx.Limits(max_dense_entries=0)
+        stx.apply(f, b, method=mf.LanczosFunction(num_steps=1)),
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert np.all(short.status == stx.Status.NOT_CONVERGED) and np.isnan(short.value).all()
 
@@ -336,7 +337,7 @@ def test_lanczos_column_statuses_and_zero_start(false_promise):
     a = stx.diag(np.array([-1.0, 2.0]), property_)
     starts = np.eye(2)
     starts = np.column_stack((starts, np.zeros(2)))
-    query = stx.apply(function(a), starts, method=mf.LanczosFunction(steps=2))
+    query = stx.apply(function(a), starts, method=mf.LanczosFunction(num_steps=2))
     result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     if false_promise:
         # The stored diagonal disproves a property of the entire operator, even
@@ -366,11 +367,11 @@ def test_torch_cpu():
     symmetric = torch.from_numpy(np.diag([0.5, 1.0, 1.5]))
     f = mf.cosm(stx.dense(symmetric, stx.hermitian))
     answer = stx.results(
-        stx.apply(f, rhs.detach(), method=mf.LanczosFunction(steps=3)),
+        stx.apply(f, rhs.detach(), method=mf.LanczosFunction(num_steps=3)),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert_ok_value(answer, np.cos(np.diag(symmetric.numpy())) * b, rtol=2e-10, atol=2e-10)
-    query = stx.trace(f, method=stx.SLQ(4, steps=3), key=torch.tensor(7, dtype=torch.int64))
+    query = stx.trace(f, method=stx.SLQ(4, num_steps=3), key=torch.tensor(7, dtype=torch.int64))
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert_ok_value(answer, np.sum(np.cos(np.diag(symmetric.numpy()))), rtol=2e-10, atol=2e-10)
 
@@ -395,7 +396,7 @@ def test_cross_lane_composition_and_diagnostics():
     # 1. LanczosFunction exposes error_indicator on public Diagnostics (#31)
     k_op = stx.dense(matrix, stx.positive_definite)
     lanczos_res = stx.results(
-        stx.apply(stx.logm(k_op), rhs, method=stx.LanczosFunction(steps=10, rtol=1e-7)),
+        stx.apply(stx.logm(k_op), rhs, method=stx.LanczosFunction(num_steps=10, rtol=1e-7)),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert lanczos_res.ok
@@ -470,7 +471,9 @@ def test_direct_exports_and_rule_identity():
     assert set(mf.rules) <= set(functions.rules)
     assert set(spectral.rules) <= set(functions.rules)
     assert len(mf.rules) == 70
-    assert len(spectral.rules) == 27
+    assert len(spectral.rules) == 23
+    assert set(functions.subspaces.rules).isdisjoint(spectral.rules)
+    assert set(functions.subspaces.rules) <= set(functions.rules)
     assert len(functions.rules) == 110
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.default_rules) == 1
@@ -544,7 +547,7 @@ EXPECTED_RULES = (
     ("chebyshev_pullback", "Structax.SpectralExtra.chebyshev"),
     ("apply_taylor_exp", "Structax.SpectralExtra.exp_action"),
     ("augmented_phi_action", "Structax.SpectralExtra.phi_power"),
-    ("scalar_function_of_eigen", "Structax.Functions.of_eigen"),
+    ("matrix_function_of_eigen", "Structax.Functions.of_eigen"),
     ("matrix_function_eigen", "Structax.Functions.of_eigen"),
     ("normal_schur_eigen", "Structax.Functions.normal_schur"),
     ("matrix_function_schur", "Structax.Functions.schur_parlett"),
@@ -555,8 +558,8 @@ EXPECTED_RULES = (
     ("matrix_function_trace_pullback", "Structax.Functions.frechet_block"),
     ("matrix_function_diagonal_tangent", "Structax.Functions.frechet_block"),
     ("matrix_function_diagonal_pullback", "Structax.Functions.frechet_block"),
-    ("matrix_function_quad_tangent", "Structax.Functions.frechet_block"),
-    ("matrix_function_quad_pullback", "Structax.Functions.frechet_block"),
+    ("matrix_function_quadratic_form_tangent", "Structax.Functions.frechet_block"),
+    ("matrix_function_quadratic_form_pullback", "Structax.Functions.frechet_block"),
     ("lanczos_hermitian_domain", "Structax.Functions.lanczos_hermitian_domain"),
     ("lanczos_positive_domain", "Structax.Functions.lanczos_positive_domain"),
     ("lanczos_nonnegative_domain", "Structax.Functions.lanczos_nonnegative_domain"),

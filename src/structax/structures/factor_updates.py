@@ -94,8 +94,8 @@ def _budget(limits, *, flops, memory, formed=0, inputs=()):
         raise TypeError("limits must be a Limits instance")
     if limits.max_flops is not None and flops > limits.max_flops:
         raise Unsupported("The factor update exceeds Limits.max_flops")
-    if limits.max_memory_entries is not None and memory > limits.max_memory_entries:
-        raise Unsupported("The factor update exceeds Limits.max_memory_entries")
+    if limits.max_stored_entries is not None and memory > limits.max_stored_entries:
+        raise Unsupported("The factor update exceeds Limits.max_stored_entries")
     if formed > limits.dense_entry_limit(inputs):
         raise Unsupported("The factor update exceeds Limits.max_dense_entries")
 

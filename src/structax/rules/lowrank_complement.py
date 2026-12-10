@@ -19,7 +19,7 @@ from ..operators import (
 )
 from ..planner.internal_queries import ResidualAction
 from ..queries import Apply, DiagonalEntries, apply, norm, solve
-from . import derivatives, shapes, tangents
+from . import derivatives, forms, tangents
 from .core import (
     Pullback,
     derivative,
@@ -60,11 +60,11 @@ def _lowrank_complement(a):
             gram = core.terms[y]
             if isinstance(gram, Zero):
                 return gram
-            factor = shapes.gram_factor(gram)
+            factor = forms.gram_factor(gram)
             if (
                 factor is not None
                 and int(factor.shape[1]) < int(factor.shape[0])
-                and shapes.gram_factor(_without_properties(gram)) is not None
+                and forms.gram_factor(_without_properties(gram)) is not None
             ):
                 return factor
     return None
@@ -98,10 +98,10 @@ def _inner_inverse(a):
 def lowrank_complement_tangent(query: Apply, value, d):
     """d(C b) = C db + A⁻¹ dA A⁻¹ b, where C = I − A⁻¹."""
     a = _inner_inverse(query.operator)
-    x = ask(apply(a, query.vector), columns=True)
-    change = d(lambda q: ask(apply(_inner_inverse(q.operator).operand, x), columns=True))
-    direct = ask(apply(query.operator, d(lambda q: q.vector)), columns=True)
-    return direct + ask(apply(a, change), columns=True)
+    x = ask(apply(a, query.vector), per_column=True)
+    change = d(lambda q: ask(apply(_inner_inverse(q.operator).operand, x), per_column=True))
+    direct = ask(apply(query.operator, d(lambda q: q.vector)), per_column=True)
+    return direct + ask(apply(a, change), per_column=True)
 
 
 @derivative(
@@ -113,12 +113,12 @@ def lowrank_complement_tangent(query: Apply, value, d):
 def lowrank_complement_pullback(query: Apply, value, cotangent):
     """Pair dA with the two inverse actions, using the complement for the RHS."""
     a = _inner_inverse(query.operator)
-    x = ask(apply(a, query.vector), columns=True)
-    z = ask(apply(a.H, cotangent), columns=True)
-    adjoint = ask(apply(query.operator.H, cotangent), columns=True)
+    x = ask(apply(a, query.vector), per_column=True)
+    z = ask(apply(a.H, cotangent), per_column=True)
+    adjoint = ask(apply(query.operator.H, cotangent), per_column=True)
 
     def scalar(operator):
-        change = ask(apply(_inner_inverse(operator).operand, x), columns=True)
+        change = ask(apply(_inner_inverse(operator).operand, x), per_column=True)
         return kernels.real(kernels.sum(kernels.conj(z) * change))
 
     return Pullback({"vector": as_original(adjoint, query.vector.dtype)}, scalar)
@@ -165,14 +165,14 @@ def apply_push_through(a: Product, vector, *, choice):
     """
     i, stop, base, basis, middle, right, weight = choice
     if stop < len(a.factors):
-        vector = ask(apply(multi_dot(a.factors[stop:]), vector), columns=True)
-    small = shapes.lowrank_core(base, basis, middle @ right, weight, a.dtype)
-    coordinates = ask(solve(small, vector), columns=True)
-    value = ask(apply(inv(base) @ basis, coordinates), columns=True)
+        vector = ask(apply(multi_dot(a.factors[stop:]), vector), per_column=True)
+    small = forms.lowrank_core(base, basis, middle @ right, weight, a.dtype)
+    coordinates = ask(solve(small, vector), per_column=True)
+    value = ask(apply(inv(base) @ basis, coordinates), per_column=True)
     if current().verify_residuals:
         coefficient = a.factors[i].operand
-        rhs = ask(apply(basis, vector), columns=True)
-        restored = ask(ResidualAction(operator=coefficient, vector=value), columns=True)
+        rhs = ask(apply(basis, vector), per_column=True)
+        restored = ask(ResidualAction(operator=coefficient, vector=value), per_column=True)
         bound = coefficient.norm_bound()
         if (
             bound is None
@@ -194,7 +194,7 @@ def apply_push_through(a: Product, vector, *, choice):
         value = guard(
             value, require(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
         )
-    return ask(apply(multi_dot(a.factors[:i]), value), columns=True) if i else value
+    return ask(apply(multi_dot(a.factors[:i]), value), per_column=True) if i else value
 
 
 rules = (

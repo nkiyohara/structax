@@ -63,7 +63,9 @@ def test_explicit_factor_query_adapter_uses_the_selected_space():
 
     a = np.array([[2.0, 0.0], [0.0, 3.0], [1.0, 1.0]])
     with stx.use_backend("numpy"):
-        retained = stx.factor(stx.dense(a), for_queries=QueryFactory(least_squares, "codomain"))
+        retained = stx.factor(
+            stx.dense(a), for_queries=QueryFactory(least_squares, "output_vector")
+        )
         answer = stx.compute(stx.lstsq(retained, np.ones(3)))
     assert calls == [(3,)]
     np.testing.assert_allclose(answer, np.linalg.lstsq(a, np.ones(3), rcond=None)[0])
@@ -154,11 +156,11 @@ def test_plan_contract_and_cache_invalidation(network):
     from structax.algebra import TensorNetwork
     from structax.api import Plan, clear_plan_caches
     from structax.planner.goals import GoalGraph
-    from structax.rules.core import network_rewrite
+    from structax.rules.core import equivalence
 
     visited = []
 
-    @network_rewrite(statement="Observe the tensor network during saturation.", proof="rfl")
+    @equivalence(statement="Observe the tensor network during saturation.", proof="rfl")
     def observe(operator: TensorNetwork):
         visited.append(operator)
         return ()

@@ -230,4 +230,4 @@ def test_nested_cutoff_derivative_is_explicitly_refused(constructor, mode):
     operator = constructor(stx.dense(jnp.diag(jnp.array([2.0, 0.1]))), rtol=0.2)
     plan = stx.plan((operator + stx.identity(2)) @ jnp.ones(2))
     with pytest.raises(stx.Unsupported, match="truncated|cutoff"):
-        _ = plan.forward.program if mode == "forward" else plan.reverse.scalar_program
+        _ = plan._forward.program if mode == "forward" else plan._reverse.scalar_program

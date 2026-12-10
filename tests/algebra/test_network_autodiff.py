@@ -174,7 +174,7 @@ def test_structured_seed_cancellation_and_fixed_seed_hvp():
     q = np.array([[1, 0], [0, 1j], [0, 0]], np.complex64)
     x = np.array([2j, 3], np.complex64)
     sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
-    Q = TensorNetwork.from_array(q, sig, properties=(stx.isometry,))
+    Q = TensorNetwork.from_array(q, sig, properties=(stx.isometric,))
     X = TensorNetwork.from_array(x)
     g, seed = Q @ X, Q @ X
     ix = next(i for i, f in enumerate(g.nodes) if f.value is x)

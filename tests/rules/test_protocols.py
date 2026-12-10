@@ -22,7 +22,7 @@ from structax.operators.capabilities import (
     stored_frobenius_parts,
 )
 from structax.queries import Apply
-from structax.rules import protocols, reduction, shapes
+from structax.rules import forms, protocols, reduction
 
 RULES = stx.default_rules
 
@@ -165,7 +165,7 @@ def test_entries_match_independent_dense(backend, kind, orientation):
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), np.diag(diagonal)]])
     elif kind == "stack":
         matrices = np.stack([matrix, matrix * 2])
-        a = stx.direct_sum(stx.dense, backend.array(matrices))
+        a = stx.mapped_direct_sum(stx.dense, backend.array(matrices))
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), matrix * 2]])
     elif kind == "multiply":
         a, matrix = stx.multiply(a, a), matrix * matrix
@@ -292,7 +292,7 @@ def test_inertia_structural(backend, kind):
     elif kind == "blocks":
         a, expected = stx.block_diag(a, stx.identity(2)), [3, 1, 1]
     elif kind == "stack":
-        a, expected = stx.direct_sum(stx.diag, backend.array(np.stack([d, -d]))), [2, 2, 2]
+        a, expected = stx.mapped_direct_sum(stx.diag, backend.array(np.stack([d, -d]))), [2, 2, 2]
     elif kind == "positive":
         a, expected = (
             stx.diag(backend.array(np.array([2.0, 3.0])), stx.positive_definite) + stx.identity(2),
@@ -546,9 +546,9 @@ def test_custom_leaf_capability_supports_composite_solve():
     register_kinds()
     with use_backend("numpy"):
         custom = CustomDiagonal(np.array([2.0, 3.0, 4.0]))
-        assert shapes.solvable.parts(custom) == (custom,)
+        assert forms.solvable.parts(custom) == (custom,)
         coefficient = stx.diag(np.array([3.0, 2.0, 5.0])) @ custom
-        assert shapes.solvable.parts(coefficient) == (coefficient,)
+        assert forms.solvable.parts(coefficient) == (coefficient,)
         rhs = np.arange(1.0, 4.0)
         query = stx.solve(coefficient, rhs)
         plan = stx.plan(
@@ -582,7 +582,7 @@ def test_capabilities_respect_static_structure(factory, solvable, triangular):
         operator = factory()
         assert is_directly_solvable(operator) is solvable
         assert is_scalar_triangular(operator) is triangular
-        assert (shapes.solvable.parts(operator) is not None) is solvable
+        assert (forms.solvable.parts(operator) is not None) is solvable
 
 
 @pytest.mark.parametrize("first", ["structax.rules", "structax.api", "structax.preconditioning"])

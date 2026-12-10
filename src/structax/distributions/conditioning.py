@@ -25,7 +25,7 @@ from ..operators import (
 )
 from ..queries import apply, dense_entries, solve, working_precision
 from ..result import Result, Status
-from ..rules import shapes
+from ..rules import forms
 from ._common import (
     _adjoint,
     _align_outputs,
@@ -88,7 +88,7 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
     posterior = precision + backproject @ observation
     saved = isinstance(model.operator, Factored)
     source = model.operator.factorization if saved else model.operator
-    root_parts = shapes.root.parts(source) if model._form == "covariance" else None
+    root_parts = forms.sqrt_factor.parts(source) if model._form == "covariance" else None
     if root_parts:
         mean = model.mean.results()
         projected = model._compute(apply(observation, mean.value))

@@ -291,8 +291,8 @@ def contraction_paths(
             ssa
             or (limits.max_flops is None or t.flops <= limits.max_flops)
             and (
-                limits.max_memory_entries is None
-                or max(t.memory, t.peak) <= limits.max_memory_entries
+                limits.max_stored_entries is None
+                or max(t.memory, t.peak) <= limits.max_stored_entries
             )
         )
 
@@ -727,7 +727,7 @@ def emit_contraction(network, tree, *, vector=None, allow_output=False):
         if x.dtype.kind == "b":
             x = k.astype(x, dtype=np.float32)
         value = factors[i].value
-        return cast(ask(apply(value.T if transpose else value, x), columns=aligned))
+        return cast(ask(apply(value.T if transpose else value, x), per_column=aligned))
 
     result = compile_contraction(
         node,

@@ -41,7 +41,7 @@ def system(complex_values=False):
 
 def method(kind, **kwargs):
     if kind is Chebyshev:
-        kwargs.update(bounds=(1.0, 7.0))
+        kwargs.update(interval=(1.0, 7.0))
     return kind(rtol=1e-10, max_iterations=100, preconditioner=None, **kwargs)
 
 
@@ -119,7 +119,8 @@ def test_chebyshev_invalid_runtime_bounds(backend, bounds):
     convert = backend.array
     a, b = system()
     m = Chebyshev(
-        preconditioner=None, bounds=(convert(np.asarray(bounds[0])), convert(np.asarray(bounds[1])))
+        preconditioner=None,
+        interval=(convert(np.asarray(bounds[0])), convert(np.asarray(bounds[1]))),
     )
     answer = stx.results(query(convert(a), convert(b), m))
     assert int(answer.status) == stx.Status.VIOLATED
@@ -305,9 +306,9 @@ def test_block_nonfinite_column_isolation(backend, kind):
 
 def test_chebyshev_runtime_bounds_reuse_one_jit_plan():
     a, b = map(jnp.asarray, system())
-    m = Chebyshev(preconditioner=None, bounds=(jnp.array(1.0), jnp.array(7.0)))
+    m = Chebyshev(preconditioner=None, interval=(jnp.array(1.0), jnp.array(7.0)))
     plan = stx.plan(query(a, b, m))
-    run = jax.jit(lambda lo, hi: plan.results(query(a, b, replace(m, bounds=(lo, hi)))))
+    run = jax.jit(lambda lo, hi: plan.results(query(a, b, replace(m, interval=(lo, hi)))))
     assert run(jnp.array(1.0), jnp.array(7.0)).ok
     assert int(run(jnp.array(-1.0), jnp.array(7.0)).status) == stx.Status.VIOLATED
 

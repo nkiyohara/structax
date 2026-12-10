@@ -683,7 +683,7 @@ def mixed_lean_proofs(mixed_jax_precision):
     contraction = stx.einsum("ij,j->i", u, jnp.array([1.0, 2.0]))
     plans = stx.plan((solve, contraction)), stx.plan(solve)
     assert all(type(plan) is stx.api.Plan for plan in plans)
-    return tuple(lean.proof(plan, library) for plan in plans)
+    return tuple(lean.prove(plan, library) for plan in plans)
 
 
 def test_mixed_lean_export_retains_solve_theorem_references(mixed_lean_proofs):

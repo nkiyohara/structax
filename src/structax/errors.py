@@ -3,6 +3,8 @@
 Numerical trouble is returned as `Status`; explicitly unwrapping failure raises NumericalError.
 """
 
+import re
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -24,6 +26,11 @@ class Unsupported(StructaxError):
     """An operation that this operator, backend or rule does not provide."""
 
 
+_KRYLOV_OPTION = re.compile(
+    r"method=stx\.(CG|GMRES|MINRES|BiCGSTAB|FlexibleCG|FlexibleGMRES|BlockCG|BlockGMRES|Chebyshev)\(\)"
+)
+
+
 class PlanningError(StructaxError):
     """No plan answers the queries under the given rules, limits and promises.
 
@@ -43,26 +50,43 @@ class PlanningError(StructaxError):
         missing: Sequence[str],
         options: Sequence[str],
         *,
-        task: Mapping[str, Any] | None = None,
+        details: Mapping[str, Any] | None = None,
     ) -> None:
         self.query = query
         self.where = where
         self.missing = tuple(missing)
         self.options = tuple(options)
-        self._task = dict(task or {})
+        self._details = dict(details or {})
         super().__init__(query, where, self.missing, self.options)
 
-    def task(self) -> Mapping[str, Any]:
+    def details(self) -> Mapping[str, Any]:
         """The failure as plain data: the structure, shapes, dtypes and promises of the
         expression, the rules that were tried and why each stopped, and the options.
 
         It contains no array values, so it can be shared to ask for a missing rule.
         """
-        return self._task.copy()
+        return self._details.copy()
+
+    def _display_options(self):
+        groups = defaultdict(list)
+        for option in self.options:
+            match = _KRYLOV_OPTION.search(option)
+            if match:
+                groups[_KRYLOV_OPTION.sub("method={}", option)].append((option, match[1]))
+        display = dict.fromkeys(self.options)
+        for alternatives in groups.values():
+            if len(alternatives) < 3:
+                continue
+            example = next((a for a in alternatives if a[1] in {"CG", "GMRES"}), alternatives[0])
+            others = ", ".join(method for _, method in alternatives if method != example[1])
+            display[alternatives[0][0]] = f"{example[0]} (also {others})"
+            for option, _ in alternatives[1:]:
+                del display[option]
+        return [summary or option for option, summary in display.items()]
 
     def __str__(self):
         missing = "\n           ".join(self.missing)
-        options = "\n           ".join(self.options) or "none"
+        options = "\n           ".join(self._display_options()) or "none"
         return (
             f"cannot answer  {self.query}\n  at       {self.where}\n"
             f"  missing  {missing}\n  options  {options}"

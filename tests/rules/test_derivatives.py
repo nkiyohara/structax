@@ -92,7 +92,7 @@ def test_joint_direct_solve_preserves_the_gmres_action_in_both_derivatives():
 
     plan = stx.plan(queries(rhs))
     assert plan._forms
-    for program in (plan.forward.program, plan.reverse.scalar_program):
+    for program in (plan._forward.program, plan._reverse.scalar_program):
         (action,) = (step.inputs[0] for step in program.body if step.op == "gmres")
         assert sum(ins.op == "matmul" for ins in action.body) == 1
 
@@ -381,7 +381,7 @@ def test_partial_spectrum_pullback_uses_the_saved_ritz_vectors(query, method):
 
     step = _difference(lambda t: objective(float(t)))
     np.testing.assert_allclose(jax.grad(objective)(0.0), step, rtol=1e-6)
-    program = stx.plan(problem(0.0)).reverse.scalar_program
+    program = stx.plan(problem(0.0))._reverse.scalar_program
     assert all(ins.op not in ("lanczos", "lobpcg") for ins in program.body)
 
 
@@ -412,7 +412,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
 
     np.testing.assert_allclose(jax.jit(jax.grad(objective))(0.0), jax.grad(reference)(0.0))
     plan = stx.plan(queries(0.0))
-    scalar = plan.reverse.scalar_program
+    scalar = plan._reverse.scalar_program
     sample, logdet = [project(scalar, (result,)) for result in scalar.results]
     assert any(ins.op == "cholesky" for ins in sample.body)
     assert all(kernels.declaration(ins.op).kind != "factorization" for ins in logdet.body)
@@ -423,7 +423,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
 
     rules = stx.default_rules.without("logdet_pullback").extend(varies_a_factor)
     with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor"):
-        _ = stx.plan(queries(0.0), rules=rules).reverse.scalar_program
+        _ = stx.plan(queries(0.0), rules=rules)._reverse.scalar_program
 
     @stx.rules.tangent(LogDet)
     def varies_a_factor_in_forward(query, value, d):
@@ -431,7 +431,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
 
     rules = stx.default_rules.without("logdet_tangent").extend(varies_a_factor_in_forward)
     with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor_in_forward"):
-        _ = stx.plan(queries(0.0), rules=rules).forward.program
+        _ = stx.plan(queries(0.0), rules=rules)._forward.program
     np.testing.assert_allclose(jax.jvp(objective, (0.0,), (1.0,))[1], jax.grad(reference)(0.0))
 
 
@@ -440,25 +440,26 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
     from structax.ir import ask
     from structax.operators import Diagonal, Product
     from structax.queries import Sample
-    from structax.rules import factorization, factorizations, reduction, shapes
+    from structax.rules import factorization, factorizations, reduction
+    from structax.rules import forms as factored_forms
 
-    @factorization(shapes.root, when=stx.positive_definite)
+    @factorization(factored_forms.sqrt_factor, when=stx.positive_definite)
     def permuted_root(a: Diagonal):
         permutation = stx.permutation(kernels.flip(kernels.arange(n=a.shape[0])))
-        (plain,) = shapes.root.parts(factorizations.root_diagonal.body(a))
+        (plain,) = factored_forms.sqrt_factor.parts(factorizations.sqrt_factor_diagonal.body(a))
         factor = plain @ permutation
         return factor @ factor.H
 
-    @reduction(Sample, forms=lambda a: (shapes.Request(a, shapes.root),))
+    @reduction(Sample, forms=lambda a: (factored_forms.FormRequest(a, factored_forms.sqrt_factor),))
     def draw(a: Diagonal, forms, key, num_samples):
-        (factor,) = shapes.root.parts(forms[0])
+        (factor,) = factored_forms.sqrt_factor.parts(forms[0])
         if num_samples is not None and not isinstance(factor, Product):
             raise stx.Unsupported("this joint test requires the permuted root for a batch")
         shape = a.shape[:1] if num_samples is None else (a.shape[0], num_samples)
         z = kernels.normal(key, shape=shape, dtype=a.dtype)
         return ask(stx.apply(factor, z))
 
-    rules = stx.default_rules.without("sample_from_root").extend(permuted_root, draw)
+    rules = stx.default_rules.without("sample_from_sqrt_factor").extend(permuted_root, draw)
     keys = jax.random.split(jax.random.key(9))
     d = jnp.array([1.0, 2.0, 4.0])
 
@@ -485,9 +486,10 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
 def test_sample_refuses_an_iteration_inside_its_selected_root():
     from structax import kernels
     from structax.operators import Diagonal
-    from structax.rules import factorization, shapes
+    from structax.rules import factorization
+    from structax.rules import forms as factored_forms
 
-    @factorization(shapes.root, when=stx.positive_definite)
+    @factorization(factored_forms.sqrt_factor, when=stx.positive_definite)
     def iterative_root(a: Diagonal):
         entries = kernels.conjugate_gradient(
             lambda v: v, a.values, precondition=None, rtol=1e-12, atol=0.0, max_iterations=1
@@ -495,16 +497,16 @@ def test_sample_refuses_an_iteration_inside_its_selected_root():
         factor = stx.diag(kernels.sqrt(entries))
         return factor @ factor.H
 
-    rules = stx.default_rules.without("root_diagonal", "sample_diagonal_congruence").extend(
+    rules = stx.default_rules.without("sqrt_factor_diagonal", "sample_diagonal_congruence").extend(
         iterative_root
     )
     d = stx.diag(jnp.array([1.0, 2.0, 3.0]), stx.positive_definite)
     plan = stx.plan(stx.sample(d, jax.random.key(3)), rules=rules)
     assert "iterative_root" in plan.explain()
     with pytest.raises(stx.Unsupported, match="conjugate_gradient in sample_pullback"):
-        _ = plan.reverse.scalar_program
+        _ = plan._reverse.scalar_program
     with pytest.raises(stx.Unsupported, match="conjugate_gradient in sample_tangent"):
-        _ = plan.forward.program
+        _ = plan._forward.program
 
 
 def test_forward_masks_only_the_failed_rhs_column():
@@ -535,5 +537,5 @@ def test_nested_function_without_eigenbasis_has_derivative_program(mode):
     a = stx.dense(jnp.array([[2.0, 0.2], [0.2, 3.0]]))
     b = stx.dense(jnp.array([[1.0, 0.5], [-0.2, 1.5]]))
     plan = stx.plan(stx.apply(a @ stx.expm(b), jnp.ones(2)))
-    program = plan.forward.program if mode == "forward" else plan.reverse.scalar_program
+    program = plan._forward.program if mode == "forward" else plan._reverse.scalar_program
     assert program.results

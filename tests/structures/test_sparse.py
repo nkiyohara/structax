@@ -272,7 +272,7 @@ def test_estimators_without_forming(sparse_backend):
     key = make_key(3)
     matrix = dense(v, r, c, shape)
     logdet = stx.results(
-        stx.logdet(B, method=stx.SLQ(probes=64, steps=30), key=key),
+        stx.logdet(B, method=stx.SLQ(num_probes=64, num_steps=30), key=key),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert logdet.ok

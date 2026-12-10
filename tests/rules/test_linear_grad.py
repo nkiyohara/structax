@@ -100,8 +100,8 @@ def test_banded_reverse_cost_is_linear(width):
             query = stx.logdet(stx.banded(values, offsets, stx.positive_definite))
             plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
             costs.append(flops(plan.cost(derivative="reverse")))
-            assert column_loops(plan.reverse.scalar_program) == 0
-            assert column_loops(plan.forward.program) == 0
+            assert column_loops(plan._reverse.scalar_program) == 0
+            assert column_loops(plan._forward.program) == 0
     assert 3.8 < costs[1] / costs[0] < 4.2
 
 
@@ -305,7 +305,7 @@ def test_banded_logdet_keeps_quadrature_derivative():
         edge = jnp.full(3, 0.15)
         a = stx.banded((x, edge, edge), (0, -1, 1), stx.positive_definite)
         return stx.compute(
-            stx.logdet(a, method=stx.SLQ(3, steps=2), key=key),
+            stx.logdet(a, method=stx.SLQ(3, num_steps=2), key=key),
             limits=stx.Limits(max_dense_entries=0),
         )
 

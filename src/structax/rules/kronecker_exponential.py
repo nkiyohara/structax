@@ -8,10 +8,10 @@ from ..functions.matrix_functions import matrix_function_pullback, matrix_functi
 from ..functions.matrix_functions import rules as matrix_function_rules
 from ..ir import guard, hold, require
 from ..kernels.kron_multi import kron_axis_exponential
-from ..operators import Applied, Inverse, Kronecker, MatrixFunction, Sum, dense, kron
+from ..operators import AppliedFunction, Inverse, Kronecker, MatrixFunction, Sum, dense, kron
 from ..planner.internal_queries import ResidualAction
 from ..queries import Apply, DiagonalEntries, Query, Trace, apply, working_precision
-from . import shapes
+from . import forms as factored_forms
 from .core import (
     Pullback,
     derivative,
@@ -26,7 +26,11 @@ _EXP = "Structax.KronMulti.exponential"
 
 
 def _independent_exponential(a):
-    axes = kron_axes(a.operand) if isinstance(a, Applied) and a.function.name == "exp" else None
+    axes = (
+        kron_axes(a.operand)
+        if isinstance(a, AppliedFunction) and a.function.name == "expm"
+        else None
+    )
     return axes is not None and not axes[3]
 
 
@@ -34,7 +38,7 @@ def _exponential_axis_forms(a):
     if isinstance(a, Inverse):
         a = a.operand
     axes, _, _, _ = kron_axes(a.operand)
-    return tuple(shapes.Request(axis, _triangular_schur) for axis in axes)
+    return tuple(factored_forms.FormRequest(axis, _triangular_schur) for axis in axes)
 
 
 def _weighted_axis(axis, weight):
@@ -51,7 +55,7 @@ def _axis_exp(axis, weight, form, name):
     )
 
     basis, core = _triangular_schur.parts(form)
-    f = MatrixFunction("exp")(_weighted_axis(axis, weight))
+    f = MatrixFunction("expm")(_weighted_axis(axis, weight))
     t, reverse = _upper_core(core)
     t = weight * t
     labels = cluster_labels(f.function, kernels.diagonal(t))
@@ -79,7 +83,7 @@ def _axis_exp(axis, weight, form, name):
     reference="M. Caliari et al., A μ-mode integrator for solving evolution equations "
     "in Kronecker form, arXiv:2103.01691",
 )
-def exponential_kronecker_sum(a: Applied, forms, vector):
+def exponential_kronecker_sum(a: AppliedFunction, forms, vector):
     """The exponential of independent Kronecker-axis terms factors across the axes."""
     from ..functions.matrix_functions.schur_parlett import function_result
 
@@ -112,7 +116,7 @@ def _exponential_linearization(a, held):
         for j, (axis, weight) in enumerate(zip(axes, weights, strict=True)):
             variable = _weighted_axis(axis, weight)
             factors = (*fixed[:j], variable, *fixed[j + 1 :])
-            value = value + scale * Kronecker(factors).apply_parts(
+            value = value + scale * Kronecker(factors)._apply_parts(
                 b,
                 lambda part, x: (
                     polynomial_action(variable, x, *polynomials[j])
@@ -159,10 +163,12 @@ def query_exponential_kron_multi(query: Query, forms):
     ResidualAction,
     batchable=True,
     where=_independent_exponential,
-    forms=lambda a: tuple(shapes.Request(axis, shapes.dense) for axis in kron_axes(a.operand)[0]),
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(axis, factored_forms.dense) for axis in kron_axes(a.operand)[0]
+    ),
     proof=_EXP,
 )
-def exponential_kron_residual(a: Applied, forms, vector):
+def exponential_kron_residual(a: AppliedFunction, forms, vector):
     """Check the original axis exponentials independently of the saved Schur forms."""
     _, weights, shift, _ = kron_axes(a.operand)
     factors = tuple(

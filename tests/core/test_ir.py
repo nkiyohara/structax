@@ -162,7 +162,7 @@ def test_slq_inverse_differentiation_has_no_dtype_warnings():
     def estimate(values):
         operator = stx.dense(jnp.diag(values), stx.positive_definite)
         inverse = stx.assume(stx.inv(operator), stx.positive_definite)
-        query = stx.logdet(inverse, method=stx.SLQ(2, steps=2), key=jax.random.key(15))
+        query = stx.logdet(inverse, method=stx.SLQ(2, num_steps=2), key=jax.random.key(15))
         return stx.compute(query)
 
     values = jnp.array([2.0, 5.0])

@@ -44,7 +44,7 @@ from .operators import (
 
 
 def _planned(a, x):
-    return ask(apply(a, x), columns=True)
+    return ask(apply(a, x), per_column=True)
 
 
 def _constant_diagonal(a):

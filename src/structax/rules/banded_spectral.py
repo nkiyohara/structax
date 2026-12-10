@@ -16,7 +16,7 @@ from ..kernels.banded_spectral import (
 from ..operators import Array, Banded, Dense, Diagonal, Identity, Inverse, Sum, diag, orthonormal
 from ..properties import hermitian, positive_definite
 from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, working_precision
-from . import shapes
+from . import forms
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from .derivatives import eigvals_pullback, logdet_pullback
 from .differentials import eigenvalue_separation
@@ -188,10 +188,10 @@ def eigvals_hermitian_banded(a: Banded, k: int | None, which: str) -> Array:
 
 
 @factorization(
-    shapes.eigen,
+    forms.eigen,
     when=hermitian,
     where=narrow,
-    forms_matrix=True,
+    materializes_dense=True,
     proof="Structax.BandedSpectral.banded_eigenbasis",
     reference=_SPECTRAL,
 )
@@ -211,7 +211,7 @@ def secular_parts(a):
         return None
     for i in range(2):
         diagonal, update = a.terms[i], a.terms[1 - i]
-        factor = shapes.gram_factor(update)
+        factor = forms.gram_factor(update)
         if isinstance(diagonal, (Diagonal, Identity)) and isinstance(factor, Dense):
             if 0 < factor.shape[1] < a.shape[0]:
                 return diagonal, factor, a.weights[i], a.weights[1 - i]
@@ -254,10 +254,10 @@ def eigvals_secular(a: Sum, k: int | None, which: str) -> Array:
 
 
 @factorization(
-    shapes.eigen,
+    forms.eigen,
     when=hermitian,
     where=lambda a: secular_parts(a) is not None,
-    forms_matrix=True,
+    materializes_dense=True,
     proof="Structax.BandedSpectral.secular_eigenbasis",
     reference=_SPECTRAL,
 )

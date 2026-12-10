@@ -36,7 +36,7 @@ def _scope(program, bindings):
 
 def _analytical_scope(plan, program, args, records, directions, body, reverse):
     # The execution boundary may retain unrounded answers after the forms.
-    working = plan.forward.assembled
+    working = plan._forward.assembled
     roots, held = records[: plan._root_count], records[plan._root_count :]
     count = len(working.program.results) - len(roots)
     answers = tuple(v for r in roots for v in components(r.value))
@@ -68,7 +68,7 @@ def _analytical_scope(plan, program, args, records, directions, body, reverse):
             ("cotangent seed" if v is not None else "zero cotangent", v) for v in weights
         )
         bindings.extend(("active cotangent", v) for v in masks)
-        bindings.extend(("varied input", args[i]) for i in plan.reverse.floating)
+        bindings.extend(("varied input", args[i]) for i in plan._reverse.floating)
     else:
         bindings.extend(("tangent seed", directions.get(v)) for v in args if differentiable(v))
     return _scope(program, bindings)
@@ -90,7 +90,7 @@ def derivative_graph(plan, mode, names):
     outputs = records[: plan._root_count]
     names = [
         key if key is not None else name
-        for key, name in zip(report.output_keys(plan.structure.tree), names, strict=True)
+        for key, name in zip(report.output_keys(plan._layout.tree), names, strict=True)
     ]
     primals = [(v, f"input {i}") for i, v in enumerate(inputs) if differentiable(v)]
     answers = [
@@ -119,7 +119,7 @@ def derivative_graph(plan, mode, names):
     if derivative.results:
         scope = _analytical_scope(plan, derivative, inputs, records, directions, body, reverse)
         operation = "analytical_vjp" if reverse else "analytical_jvp"
-        work = plan.reverse.work if reverse else derivative.work
+        work = plan._reverse.work if reverse else derivative.work
         deltas = tuple(_fresh(v) for v, _ in images)
         code = Value((), np.dtype("int32"))
         # Both derivative paths mask their results using the primal statuses.

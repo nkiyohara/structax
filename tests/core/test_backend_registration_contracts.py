@@ -78,7 +78,7 @@ def test_unchecked_plans():
         for name, query in _queries():
             rules = stx.default_rules
             if name == "precision_sample":
-                rules = rules.without("root_inverse")  # Exercise the perturb-and-solve rule.
+                rules = rules.without("sqrt_factor_inverse")  # Exercise the perturb-and-solve rule.
             plan = stx.plan(query, verify_residuals=False, rules=rules)
             body = list(_instructions(plan._program))
             producers = {out: ins.op for ins in body for out in ins.outputs}
@@ -393,8 +393,8 @@ def _bound_cases(large, small):
     """Scalar witnesses whose bounds are known independently of the implementation."""
     from structax import operators as op
     from structax.functions.compatible import _KernelShift
+    from structax.structures import _semiseparable as semi
     from structax.structures import hierarchical as hier
-    from structax.structures import semiseparable as semi
     from structax.structures import sparse_direct as sparse
     from structax.structures import tensor_ops, tiled, toeplitz
     from structax.structures.block_bands.operators import BandedQ, BlockBanded, BlockBidiagonal
@@ -529,8 +529,8 @@ def test_operator_norm_registry():
     # These base classes and implicit actions explicitly inherit the no-bound protocol.
     unbounded = set(
         """
-        Operator Leaf Entrywise Applied Inverse Linear Pseudoinverse
-        ActionVariation FunctionVariation SingularValueMap BandedLU ToeplitzLevinson
+        Operator Leaf Entrywise AppliedFunction Inverse Linear Pseudoinverse
+        ActionVariation FunctionVariation SingularValueFunction BandedLU ToeplitzLevinson
         _Frames _MetricMap _Pencil _PointKernel _RestrictedKernel _ScipyLinear
     """.split()
     )
@@ -727,7 +727,7 @@ def _method_queries(rtol, atol, iterations):
             stx.eigenpairs(coefficient, k=1, key=np.asarray(1), method=cls(rtol=rtol, **options)),
         )
     for cls in (methods.ArnoldiFunction, methods.LanczosFunction, methods.TaylorExp):
-        options = {} if cls is methods.TaylorExp else {"steps": 1}
+        options = {} if cls is methods.TaylorExp else {"num_steps": 1}
         yield cls, stx.apply(stx.expm(dense), b, method=cls(rtol=rtol, **options))
     blocks = block_tridiagonal(b[:, None, None], b[:3, None, None] * 0.1)
     yield CyclicReduction, stx.solve(blocks, b, method=CyclicReduction(rtol=rtol, atol=atol))

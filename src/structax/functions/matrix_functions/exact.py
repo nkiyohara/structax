@@ -7,10 +7,10 @@ from ...backends import working_dtype
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
-from ...operators import Applied, Dense, Operator, Triangular, diag, orthonormal
+from ...operators import AppliedFunction, Dense, Operator, Triangular, diag, orthonormal
 from ...properties import hermitian, normal, unitary
 from ...queries import Apply, DiagonalEntries, QuadraticForm, Query, Trace, diagonal
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.core import factorization, properties_of, reduction
 from ._common import Array, _on_basis
 from .scalar import _domain, _ScalarFunction
@@ -26,11 +26,11 @@ from .schur_parlett import (
 
 
 def _eigen_request(a):
-    return (shapes.Request(a.operand, shapes.eigen),)
+    return (factored_forms.FormRequest(a.operand, factored_forms.eigen),)
 
 
 def _spectral_parts(a, form):
-    basis, middle = shapes.eigen.parts(form)
+    basis, middle = factored_forms.eigen.parts(form)
     if unitary not in properties_of(basis):
         raise Unsupported("a matrix function needs a unitary eigenbasis")
     values = ask(diagonal(middle))
@@ -50,15 +50,15 @@ def _spectral_parts(a, form):
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     forms=_eigen_request,
     proof="Structax.Functions.of_eigen",
     reference="N. J. Higham, Functions of Matrices, 2008",
 )
-def scalar_function_of_eigen(a: Applied, forms: Any) -> Operator:
+def matrix_function_of_eigen(a: AppliedFunction, forms: Any) -> Operator:
     """Apply the scalar function in the operand's unitary eigenbasis."""
     basis, values, mapped = _spectral_parts(a, forms[0])
-    if a.function.name == "sqrt":
+    if a.function.name == "sqrtm":
         # A sample's fixed zero modes have zero derivative.
         nonzero = kernels.ne(values, 0)
         safe = a.function.scalar(kernels.where(nonzero, values, 1))
@@ -69,7 +69,7 @@ def scalar_function_of_eigen(a: Applied, forms: Any) -> Operator:
 def _exact_function_query(q):
     return (
         q.method is None
-        and isinstance(q.operator, Applied)
+        and isinstance(q.operator, AppliedFunction)
         and isinstance(q, (Apply, DiagonalEntries, Trace, QuadraticForm))
     )
 
@@ -102,7 +102,7 @@ def matrix_function_eigen(query: Query, forms: Any) -> Array:
 
 
 def _stored(a):
-    return (shapes.Request(a, shapes.dense),)
+    return (factored_forms.FormRequest(a, factored_forms.dense),)
 
 
 def _complex_schur(entries):
@@ -112,7 +112,7 @@ def _complex_schur(entries):
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     when=normal,
     where=lambda a: hermitian not in properties_of(a),
     forms=_stored,
@@ -140,11 +140,11 @@ def normal_schur_eigen(a: Operator, forms: Any) -> Operator:
 
 
 def _schur_request(a):
-    return (shapes.Request(a.operand, shapes.schur),)
+    return (factored_forms.FormRequest(a.operand, factored_forms.schur),)
 
 
 def _schur_parts(form):
-    basis, core = shapes.schur.parts(form)
+    basis, core = factored_forms.schur.parts(form)
     if isinstance(core, Triangular):
         entries = core.entries()
         lower = core.lower != (core.orientation in ("adjoint", "transpose"))

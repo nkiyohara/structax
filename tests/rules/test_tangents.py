@@ -84,7 +84,7 @@ def test_gauss_newton_cg_quadratic_has_transposed_tangents_for_point_parameters_
         sum(jnp.vdot(bar, delta) for bar, delta in zip(bars, directions, strict=True)),
         rtol=1e-10,
     )
-    reverse = plan.reverse.scalar_program
+    reverse = plan._reverse.scalar_program
     assert "conjugate_gradient" in set(_operations(reverse.body))
     assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
@@ -140,13 +140,13 @@ def test_circulant_derivatives_use_the_primal_precision(quantity, complex_):
     np.testing.assert_allclose(cotangent, expected_cotangent, rtol=1e-12)
 
 
-@pytest.mark.parametrize("direct_sum", [False, True])
-def test_hermitian_eigenvalue_derivatives_follow_the_sorted_values(direct_sum):
+@pytest.mark.parametrize("mapped_direct_sum", [False, True])
+def test_hermitian_eigenvalue_derivatives_follow_the_sorted_values(mapped_direct_sum):
     entries = jnp.array([3.0, 1.0])
     direction, bar = jnp.array([7.0, 5.0]), jnp.array([11.0, 13.0])
 
     def spectrum(x):
-        if direct_sum:
+        if mapped_direct_sum:
             a = stx.block_diag(stx.diag(x[:1], stx.hermitian), stx.diag(x[1:], stx.hermitian))
         else:
             a = stx.diag(x, stx.hermitian)
@@ -231,7 +231,7 @@ def test_gram_spectrum_explains_the_missing_eigenvectors_in_both_modes(adjoint_f
     x = stx.dense(entries.T if adjoint_first else entries)
     gram = x.H @ x if adjoint_first else x @ x.H
     plan = stx.plan(stx.eigvals(gram), limits=stx.Limits(max_dense_entries=2))
-    for program in (lambda: plan.forward.program, lambda: plan.reverse.scalar_program):
+    for program in (lambda: plan._forward.program, lambda: plan._reverse.scalar_program):
         with pytest.raises(stx.Unsupported, match="Gram spectrum needs its eigenvectors"):
             program()
 
@@ -436,7 +436,7 @@ def test_repeated_spectral_values_give_an_unresolved_tangent(query):
     plan = stx.plan(ask(values))
     answer, *held = run(plan._program, (values,), plan.backend)
     inputs = (values, *(r.value for r in held), answer.value, delta)
-    (record,) = run(plan.forward.program, inputs, plan.backend)
+    (record,) = run(plan._forward.program, inputs, plan.backend)
     assert record.status == stx.Status.UNRESOLVED
 
 
@@ -471,7 +471,7 @@ def test_partial_spectral_tangent_uses_the_held_vectors(query, method):
         return jnp.linalg.svd(m, compute_uv=False)[:2]
 
     _compare(lambda m: stx.compute(ask(m)), dense, (a,), (da,))
-    operations = _operations(stx.plan(ask(a)).forward.program.body)
+    operations = _operations(stx.plan(ask(a))._forward.program.body)
     assert all(kernels.declaration(op).kind != "iteration" for op in operations)
 
 
@@ -587,7 +587,7 @@ def test_matrix_exponential_uses_its_schur_action_in_both_directions():
 
     _compare(form, jax.scipy.linalg.expm, (a,), (direction,))
     plan = stx.plan(stx.dense_entries(stx.expm(stx.dense(a))))
-    for derivative in (plan.forward.program, plan.reverse.scalar_program):
+    for derivative in (plan._forward.program, plan._reverse.scalar_program):
         assert "schur" not in _operations(derivative.body)
     _, back = jax.vjp(form, a)
     _, expected = jax.vjp(jax.scipy.linalg.expm, a)
@@ -620,11 +620,11 @@ def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
     from structax.ir import hold
     from structax.operators import Diagonal
     from structax.queries import Apply
-    from structax.rules.closure import matrix_from_dense
+    from structax.rules.closure import dense_entries_from_dense
     from structax.rules.core import Pullback
-    from structax.rules.derivatives import matrix_pullback
-    from structax.rules.factorizations import form_matrix
-    from structax.rules.tangents import matrix_tangent
+    from structax.rules.derivatives import dense_entries_pullback
+    from structax.rules.factorizations import materialize_dense
+    from structax.rules.tangents import dense_entries_tangent
 
     @stx.rules.reduction(Apply)
     def product(a: Diagonal, vector):
@@ -651,7 +651,15 @@ def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
         )
 
     rules = stx.rules.Rules(
-        (matrix_from_dense, form_matrix, product, push, pull, matrix_tangent, matrix_pullback)
+        (
+            dense_entries_from_dense,
+            materialize_dense,
+            product,
+            push,
+            pull,
+            dense_entries_tangent,
+            dense_entries_pullback,
+        )
     )
     d = jnp.array([3.0, 5.0])
     rhs = jnp.array([[3.0, -2.0], [1.0, 4.0]])

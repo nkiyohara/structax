@@ -26,10 +26,10 @@ from ..operators import (
 from ..operators.helpers import weight_dtype
 from ..queries import (
     Apply,
-    Contract,
     DenseEntries,
     DiagonalEntries,
     QuadraticForm,
+    TensorEntries,
     Trace,
     action_shape,
 )
@@ -339,10 +339,10 @@ def _network_entries(network, resolve, nonzero):
 
 def _query_entries(query, resolve, nonzero):
     op = query.operator
-    if isinstance(query, Contract) and isinstance(op, TensorNetwork):
+    if isinstance(query, TensorEntries) and isinstance(op, TensorNetwork):
         return _network_entries(op, resolve, nonzero)
     matrix = _matrix_entries(op, resolve, nonzero)
-    if isinstance(query, Contract):
+    if isinstance(query, TensorEntries):
         return matrix.reshape(tuple(map(int, op.tensor_shape)))
     if isinstance(query, DenseEntries):
         return matrix

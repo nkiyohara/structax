@@ -27,7 +27,7 @@ from structax.rules.closure_apply import (
     apply_leaf,
     apply_product,
     apply_product_column,
-    quad_from_apply,
+    quadratic_form_from_apply,
 )
 from structax.rules.closure_det import slogdet_leaf
 from structax.rules.closure_parts import weighted_dense_parts
@@ -273,7 +273,7 @@ FORWARD_RULES = Rules(
         forward_diagonal,
         checked_diagonal,
         replace(slogdet_leaf, where=lambda a: a.dtype.kind == "c"),
-        quad_from_apply,
+        quadratic_form_from_apply,
     )
 )
 

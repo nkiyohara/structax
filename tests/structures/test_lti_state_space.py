@@ -11,13 +11,13 @@ from support.cases import representative_cases
 import structax as stx
 from structax.backends import use_backend
 from structax.operators import Diagonal, Sum, bounded, operators_in
+from structax.structures._semiseparable import causal_state_space
 from structax.structures.lti_state_space import (
     LTIStateSpace,
     bilinear_step,
     lti_state_space,
     zoh_step,
 )
-from structax.structures.semiseparable import causal_state_space
 
 RULES = stx.default_rules
 
@@ -147,7 +147,7 @@ def test_dplr_both_modes(dtype, rank):
         plan = stx.plan(query, rules=FFT_RULES, limits=LIMITS)
         names = {rule.name for rule in plan.rules_used}
         assert "lti_dplr_to_toeplitz" in names
-        assert "form_matrix" not in names
+        assert "materialize_dense" not in names
         forward, reverse = plan.results(query)
         assert np.all(np.asarray(forward.status) == stx.Status.OK)
         assert_close(forward.value, matrix @ rhs, rtol=5e-13, atol=5e-13)

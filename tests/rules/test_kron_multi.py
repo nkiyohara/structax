@@ -120,17 +120,17 @@ def test_exponential_queries(registered_backend, axes):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("structure", ("kron", "direct_sum", "stack"))
+@pytest.mark.parametrize("structure", ("kron", "mapped_direct_sum", "stack"))
 def test_global_cutoff(registered_backend, structure):
     arrays = [np.array([[10.0, 0], [0, 0.1], [0, 0]]), np.array([[0.05, 0], [0, 0], [0, 0]])]
     operators = tuple(stx.dense(registered_backend.array(a)) for a in arrays)
     if structure == "kron":
         op, matrix = stx.kron(*operators), reduce(np.kron, arrays)
-    elif structure == "direct_sum":
+    elif structure == "mapped_direct_sum":
         op, matrix = stx.block_diag(*operators), block_diag(*arrays)
     else:
         op, matrix = (
-            stx.direct_sum(stx.dense, registered_backend.array(np.stack(arrays))),
+            stx.mapped_direct_sum(stx.dense, registered_backend.array(np.stack(arrays))),
             block_diag(*arrays),
         )
     rhs = np.arange(matrix.shape[0] * 2, dtype=float).reshape(-1, 2)
@@ -355,7 +355,7 @@ def test_positive_logdet(registered_backend):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("structure", ("kron", "direct_sum", "stack"))
+@pytest.mark.parametrize("structure", ("kron", "mapped_direct_sum", "stack"))
 @pytest.mark.parametrize("wide", (False, True))
 def test_global_cutoff_rotated_complex(registered_backend, structure, wide):
     left = np.array([[1, 1j, 0], [1j, 1, 0], [0, 0, np.sqrt(2)]]) / np.sqrt(2)
@@ -367,11 +367,11 @@ def test_global_cutoff_rotated_complex(registered_backend, structure, wide):
     if structure == "kron":
         op = stx.kron(*(stx.dense(registered_backend.array(a)) for a in arrays))
         matrix = reduce(np.kron, arrays)
-    elif structure == "direct_sum":
+    elif structure == "mapped_direct_sum":
         op = stx.block_diag(*(stx.dense(registered_backend.array(a)) for a in arrays))
         matrix = block_diag(*arrays)
     else:
-        op = stx.direct_sum(stx.dense, registered_backend.array(np.stack(arrays)))
+        op = stx.mapped_direct_sum(stx.dense, registered_backend.array(np.stack(arrays)))
         matrix = block_diag(*arrays)
     cutoff = 0.02
     rhs = np.arange(matrix.shape[0] * 2).reshape(-1, 2) * (1 + 0.3j)
@@ -486,13 +486,17 @@ def test_exponential_queries_smoke(registered_backend, axes):
     test_exponential_queries(registered_backend, axes)
 
 
-@pytest.mark.parametrize(*representative_cases(("structure", ("kron", "direct_sum", "stack"))))
+@pytest.mark.parametrize(
+    *representative_cases(("structure", ("kron", "mapped_direct_sum", "stack")))
+)
 def test_global_cutoff_smoke(registered_backend, structure):
     test_global_cutoff(registered_backend, structure)
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("wide", (False, True)), ("structure", ("kron", "direct_sum", "stack")))
+    *representative_cases(
+        ("wide", (False, True)), ("structure", ("kron", "mapped_direct_sum", "stack"))
+    )
 )
 def test_global_cutoff_rotated_complex_smoke(registered_backend, structure, wide):
     test_global_cutoff_rotated_complex(registered_backend, structure, wide)

@@ -10,8 +10,8 @@ import pytest
 import structax as stx
 from structax.backends import by_name
 from structax.planner.structure import separate_inputs
+from structax.structures._semiseparable import semiseparable
 from structax.structures.lti_state_space import lti_state_space
-from structax.structures.semiseparable import semiseparable
 
 torch = pytest.importorskip("torch")
 
@@ -385,8 +385,8 @@ def test_compiled_plans_match_eager_and_jax(kind):
     if kind in ("semiseparable", "lti"):
         assert any(ins.op == "_semiseparable_associative_scan" for ins in plan._program.body)
     _, arrays = separate_inputs(q)
-    expected, _ = plan.call(*arrays)
-    actual, _ = torch.compile(plan.call, backend="eager", fullgraph=True)(*arrays)
+    expected, _ = plan._call(*arrays)
+    actual, _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
     torch.testing.assert_close(actual, expected)
     jax_result = stx.compute(query(jnp.asarray), limits=limits, rules=rules)
     ((value, status, _),) = actual
@@ -496,7 +496,7 @@ def test_compiled_multi_rhs_cg_plan_gradient():
     )
     plan = stx.plan(query)
     _, arrays = separate_inputs(query)
-    (((result, status, _),), _) = torch.compile(plan.call, backend="aot_eager", fullgraph=True)(
+    (((result, status, _),), _) = torch.compile(plan._call, backend="aot_eager", fullgraph=True)(
         *arrays
     )
     assert (status == stx.Status.OK).all()

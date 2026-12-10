@@ -133,8 +133,8 @@ def lqr_problem():
         Q,
         R,
         dict(
-            q_terminal=2 * Q,
-            s=S,
+            terminal_q=2 * Q,
+            cross_cost=S,
             linear_state=q[:-1],
             terminal_linear=q[-1],
             linear_control=r,
@@ -148,7 +148,7 @@ def optimal_trajectory(a, b, Q, R, terms):
     """Solve the equality-constrained quadratic program with states and controls as variables."""
     T, n, m = b.shape
     states = (T + 1) * n
-    w = block_diag(*([Q] * T), terms["q_terminal"], *([R] * T))
+    w = block_diag(*([Q] * T), terms["terminal_q"], *([R] * T))
     constraints = np.zeros((states, len(w)))
     constraints[:n, :n] = np.eye(n)
     for t in range(T):
@@ -156,8 +156,8 @@ def optimal_trajectory(a, b, Q, R, terms):
         y = slice((t + 1) * n, (t + 2) * n)
         u = slice(states + t * m, states + (t + 1) * m)
         constraints[y, x], constraints[y, y], constraints[y, u] = -a[t], np.eye(n), -b[t]
-        w[x, u] = terms["s"][t]
-        w[u, x] = terms["s"][t].T
+        w[x, u] = terms["cross_cost"][t]
+        w[u, x] = terms["cross_cost"][t].T
     linear = np.r_[
         terms["linear_state"].ravel(), terms["terminal_linear"], terms["linear_control"].ravel()
     ]

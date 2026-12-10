@@ -32,8 +32,8 @@ def test_diagonal_properties_suggestions_and_display():
     report = stx.suggest_structure(np.diag([2.0, 3.0, 5.0]))
     assert report.shape == (3, 3) and report.dtype == np.dtype("float64")
     assert report.symmetric and report.hermitian and report.positive_definite
-    assert report.is_diagonal and report.is_triangular == "lower"
-    assert not report.is_toeplitz and not report.is_circulant and not report.unitary
+    assert report.diagonal and report.triangular == "lower"
+    assert not report.toeplitz and not report.circulant and not report.unitary
     assert (report.lower_bandwidth, report.upper_bandwidth) == (0, 0)
     assert report.density == 1 / 3
     assert report.suggestions[0] == "stx.diag(..., stx.positive_definite)"
@@ -45,20 +45,20 @@ def test_diagonal_properties_suggestions_and_display():
 def test_tridiagonal_toeplitz_and_banded_spd():
     matrix = toeplitz([3.0, -1.0, 0.0, 0.0, 0.0])
     report = stx.suggest_structure(matrix)
-    assert report.is_toeplitz and not report.is_circulant
-    assert report.positive_definite and report.is_triangular is None
+    assert report.toeplitz and not report.circulant
+    assert report.positive_definite and report.triangular is None
     assert (report.lower_bandwidth, report.upper_bandwidth) == (1, 1)
     assert "stx.toeplitz(..., stx.positive_definite)" in report.suggestions
     assert "stx.banded(..., ..., stx.positive_definite)" in report.suggestions
     matrix[2, 2] = 4
     banded = stx.suggest_structure(matrix)
-    assert banded.positive_definite and not banded.is_toeplitz
+    assert banded.positive_definite and not banded.toeplitz
 
 
 @pytest.mark.parametrize("column", [[1.0, 2.0, 3.0], [1j, 2.0, 3 - 1j]])
 def test_circulant_real_and_complex(column):
     report = stx.suggest_structure(circulant(column))
-    assert report.is_circulant and report.is_toeplitz
+    assert report.circulant and report.toeplitz
     assert report.suggestions[0] == "stx.circulant(...)"
 
 
@@ -66,7 +66,7 @@ def test_triangular_sparse_and_general_dense():
     lower = np.tril(np.arange(1.0, 17.0).reshape(4, 4))
     for matrix, side in ((lower, "lower"), (lower.T, "upper")):
         report = stx.suggest_structure(matrix)
-        assert report.is_triangular == side and report.positive_definite is None
+        assert report.triangular == side and report.positive_definite is None
         assert f"stx.triangular(..., lower={side == 'lower'})" in report.suggestions
     sparse = np.zeros((10, 10))
     sparse[2, 8], sparse[9, 1] = 2, -3
@@ -76,7 +76,7 @@ def test_triangular_sparse_and_general_dense():
     assert (report.lower_bandwidth, report.upper_bandwidth) == (8, 6)
     general = stx.suggest_structure(np.array([[1.0, 2, 4], [3, 5, 7]]))
     assert not general.symmetric and not general.hermitian and not general.unitary
-    assert general.positive_definite is None and not general.is_toeplitz
+    assert general.positive_definite is None and not general.toeplitz
     assert general.suggestions == ("stx.dense(...)",)
 
 
@@ -94,9 +94,9 @@ def test_unitary_and_complex_hermitian_indefinite():
 
 def test_tolerance_scale_empty_and_large_matrices():
     matrix = np.array([[2.0, 1e-10], [0, 3.0]])
-    assert stx.suggest_structure(matrix).is_diagonal
-    assert not stx.suggest_structure(matrix, rtol=0).is_diagonal
-    assert stx.suggest_structure(matrix * 1e-100).is_diagonal
+    assert stx.suggest_structure(matrix).diagonal
+    assert not stx.suggest_structure(matrix, rtol=0).diagonal
+    assert stx.suggest_structure(matrix * 1e-100).diagonal
     empty = stx.suggest_structure(np.zeros((0, 3)))
     assert empty.density == 0 and empty.positive_definite is None
     assert stx.suggest_structure(np.eye(513)).positive_definite is None
@@ -398,7 +398,7 @@ def test_plan_roundtrip_without_search(backend, tmp_path, monkeypatch, kind):
 
     monkeypatch.setattr(import_module("structax.api.plans"), "search", forbidden)
     loaded = load_plan(path)
-    assert loaded.structure == plan.structure
+    assert loaded._layout == plan._layout
     assert loaded._graph.verify_residuals is False
     assert loaded.explain() == plan.explain()
     got = loaded.results(query)
@@ -455,8 +455,8 @@ def test_disk_cache_and_atomic_readers(tmp_path):
     with use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2))
         plan = stx.plan(query)
-        key = plan_cache_key(plan.structure, plan.limits, True, plan.rules)
-        assert key != plan_cache_key(plan.structure, plan.limits, False, plan.rules)
+        key = plan_cache_key(plan._layout, plan.limits, True, plan.rules)
+        assert key != plan_cache_key(plan._layout, plan.limits, False, plan.rules)
         calls = []
 
         def build():
@@ -473,7 +473,7 @@ def test_disk_cache_and_atomic_readers(tmp_path):
             if i % 2:
                 save_plan(plan, path)
             else:
-                assert load_plan(path).structure == plan.structure
+                assert load_plan(path)._layout == plan._layout
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(write_or_read, range(16)))

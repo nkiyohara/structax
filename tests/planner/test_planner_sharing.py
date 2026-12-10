@@ -116,7 +116,7 @@ def test_derivative_reports_are_symbolic_and_uniform(backend, mode, monkeypatch)
     assert str(
         stx.cost(queries, names={operator.terms[0]: "n"}, derivative=mode, limits=plan.limits)
     )
-    derivative = plan.reverse.scalar_program if mode == "reverse" else plan.forward.program
+    derivative = plan._reverse.scalar_program if mode == "reverse" else plan._forward.program
     assert counts(derivative)["cholesky"] == counts(derivative)["lu"] == 0
     assert column_loops(derivative) == 0
 
@@ -191,10 +191,10 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
         for group in plan._assembled.held
     )
     uncached = Reverse(replace(plan._assembled, held=without_products), plan.backend)
-    cached = counts(plan.reverse.scalar_program)
+    cached = counts(plan._reverse.scalar_program)
     repeated = counts(uncached.scalar_program)
     assert cached["matmul"] < repeated["matmul"]
-    prelude, residual, _ = plan.reverse._partition((True, True))
+    prelude, residual, _ = plan._reverse._partition((True, True))
     prelude_counts = counts(prelude)
     assert prelude_counts["matmul"] + prelude_counts["solve_triangular"] > 0
     assert set(prelude.body).isdisjoint(residual.body)
@@ -329,7 +329,7 @@ def test_inverse_estimator_remedies_include_keys_and_inner_solvers(quantity, met
         stx.plan(quantity(stx.inv(a)), limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
     for method in methods:
         assert any(
-            f"stx.{method}(" in option and "solve=stx.CG(" in option and "key=..." in option
+            f"stx.{method}(" in option and "inner_method=stx.CG(" in option and "key=..." in option
             for option in failure.value.options
         )
 
@@ -449,7 +449,7 @@ def test_fixed_random_key_derivative_reports(mode):
 
     a = stx.diag(jnp.array([1.1, 2.1, 1.7]), stx.positive_definite)
     b = stx.diag(jnp.array([1.5, 3.0, 2.5]), stx.positive_definite)
-    query = stx.logdet(stx.inv(a) + b, method=stx.SLQ(4, steps=2), key=jax.random.key(13))
+    query = stx.logdet(stx.inv(a) + b, method=stx.SLQ(4, num_steps=2), key=jax.random.key(13))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert f"Derivative ({mode})" in plan.explain(derivative=mode)
     assert any(mode in label for label in plan.cost(derivative=mode).queries)

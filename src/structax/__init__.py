@@ -73,8 +73,8 @@ from .functions.matrix_functions import (
     sqrtm,
     tanhm,
 )
-from .functions.pencils import generalized_schur, pencil_eigenpairs
-from .functions.polar import singular_value_function
+from .functions.pencils import generalized_eigenpairs, generalized_schur
+from .functions.singular_values import singular_value_function
 from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
 from .functions.subspaces import principal_angles
 from .limits import Limits
@@ -118,7 +118,6 @@ from .operators import (
     dense,
     dft,
     diag,
-    direct_sum,
     dst,
     hankel,
     hessian,
@@ -130,6 +129,7 @@ from .operators import (
     kron_sum,
     linear,
     low_rank,
+    mapped_direct_sum,
     multi_dot,
     null_space,
     orth_complement,
@@ -154,7 +154,7 @@ from .properties import (
     full_row_rank,
     hermitian,
     invertible,
-    isometry,
+    isometric,
     normal,
     positive_definite,
     positive_diagonal,
@@ -273,7 +273,7 @@ __all__ = [
     "multi_dot",
     "block",
     "block_diag",
-    "direct_sum",
+    "mapped_direct_sum",
     "linear",
     "jacobian",
     "hessian",
@@ -308,7 +308,7 @@ __all__ = [
     "full_column_rank",
     "full_row_rank",
     "unitary",
-    "isometry",
+    "isometric",
     "normal",
     "skew_hermitian",
     "symplectic",
@@ -339,7 +339,7 @@ __all__ = [
     "eigenpairs",
     "singular_triplets",
     "generalized_schur",
-    "pencil_eigenpairs",
+    "generalized_eigenpairs",
     "principal_angles",
     "krylov_projection",
     "phi_action",

@@ -22,7 +22,7 @@ from .convolution import toeplitz_grid_apply, toeplitz_grid_frobenius, toeplitz_
 class BCCB(Leaf):
     """A scalar multilevel circulant with a modular first-column kernel."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
     kernel: Array
 
     @property
@@ -85,7 +85,7 @@ class BlockCirculant(BCCB):
 class BTTB(Leaf):
     """A scalar multilevel Toeplitz matrix with centered signed-lag storage."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
     kernel: Array
     grid: tuple[int, ...] = static()
 
@@ -121,7 +121,7 @@ class BlockToeplitz(Leaf):
     adjoints of lower blocks; the zero block must still be promised Hermitian.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
     column: Array
     row: Array | None
 

@@ -12,6 +12,7 @@ from support.arrays import to_backend_array, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
+from structax.sparsity import update_sparse_cholesky
 from structax.structures import sparse_direct
 from structax.structures.sparse_direct import (
     SparseOrdering,
@@ -20,7 +21,6 @@ from structax.structures.sparse_direct import (
     inertia,
     rules,
     selected_inverse_entries,
-    sparse_cholesky_update,
     static_sparse,
 )
 
@@ -32,16 +32,16 @@ RULES = stx.default_rules.extend(*(rule for rule in rules if rule not in stx.def
 @pytest.fixture(autouse=False)
 def sparse_solvable_shape(monkeypatch):
     # Standalone lane wiring. The Wave Gate adds SparseTriangular to _solvable.
-    shapes = stx.rules.shapes
+    forms = stx.rules.forms
     lower = SparseTriangular(np.ones(1), (0,), (0,), (1, 1))
-    if shapes.solvable.parts(lower) is None:
-        original = shapes._solvable
+    if forms.solvable.parts(lower) is None:
+        original = forms._solvable
 
         def solvable(a):
             return (a,) if isinstance(a, SparseTriangular) else original(a)
 
-        monkeypatch.setattr(shapes, "_solvable", solvable)
-        monkeypatch.setattr(shapes, "solvable", replace(shapes.solvable, parts=solvable))
+        monkeypatch.setattr(forms, "_solvable", solvable)
+        monkeypatch.setattr(forms, "solvable", replace(forms.solvable, parts=solvable))
 
 
 def _plan(query, limits=LIMITS):
@@ -140,11 +140,11 @@ def test_fill_limit_refuses_planning():
         _plan(stx.solve(a, np.ones(len(matrix), dtype=np.float32)))
     assert any(
         f"nnz(L)={nnz}, max_nnz={nnz - 1}" in attempt["reason"]
-        for attempt in error.value.task()["attempts"]
+        for attempt in error.value.details()["attempts"]
     )
     small = _reference(np.array([[2.0, 1.0], [1.0, 2.0]], np.float32), stx.positive_definite)
-    with pytest.raises(stx.PlanningError, match="memory"):
-        _plan(stx.solve(small, jnp.ones(2)), stx.Limits(max_dense_entries=0, max_memory_entries=1))
+    with pytest.raises(stx.PlanningError, match="stored_entries"):
+        _plan(stx.solve(small, jnp.ones(2)), stx.Limits(max_dense_entries=0, max_stored_entries=1))
 
 
 @pytest.mark.usefixtures("sparse_solvable_shape")
@@ -363,7 +363,7 @@ def test_explicit_cholesky_rank_one_update(alpha):
     factored = stx.factor(a, rules=RULES, limits=LIMITS)
     lower = factored.factorization.factors[1]
     u = jnp.array([0.0, 1j, 0.5, 0.0], dtype=jnp.complex64)
-    query = sparse_cholesky_update(lower, u, alpha)
+    query = update_sparse_cholesky(lower, u, sign=alpha)
     plan = _plan(query)
     result = plan.results(query)
     assert result.ok and "update_sparse_cholesky" in plan.explain()
@@ -374,7 +374,7 @@ def test_explicit_cholesky_rank_one_update(alpha):
     assert solution.ok
     np.testing.assert_allclose(solution.value, np.linalg.solve(wanted, rhs), rtol=3e-6, atol=1e-6)
 
-    invalid = sparse_cholesky_update(lower, jnp.array([1.0, 0.0, 1.0, 0.0]))
+    invalid = update_sparse_cholesky(lower, jnp.array([1.0, 0.0, 1.0, 0.0]))
     result = _answer(invalid)
     assert int(result.status) == stx.Status.VIOLATED
     assert np.isnan(result.value).all()
@@ -614,7 +614,7 @@ def test_batched_sparse_cholesky_update_with_fill_and_permutation(alpha):
     u = np.zeros((9, 2), dtype=np.complex64)
     u[[0, 8], 0] = [1 + 0.2j, -0.7]
     u[[0, 4], 1] = [-0.2j, 0.6]
-    update = sparse_cholesky_update(factor, _reference(u), alpha)
+    update = update_sparse_cholesky(factor, _reference(u), sign=alpha)
     plan = _plan(update)
     assert sum(ins.op == "_sparse_update" for ins in plan._program.body) == 1
     result = plan.results(update)
@@ -628,7 +628,7 @@ def test_batched_sparse_cholesky_update_with_fill_and_permutation(alpha):
     assert solution.ok
     np.testing.assert_allclose(solution.value, np.linalg.solve(wanted, rhs), rtol=2e-6, atol=8e-7)
 
-    bad = _answer(sparse_cholesky_update(factor, _reference(u), -30))
+    bad = _answer(update_sparse_cholesky(factor, _reference(u), sign=-30))
     assert bad.status == stx.Status.UNRESOLVED
     assert np.all(np.isnan(bad.value))
 
@@ -831,7 +831,7 @@ def test_dense_update_columns_have_one_factor_status():
     matrix = _cycle(np.float32)
     factor = stx.factor(_reference(matrix, stx.positive_definite), rules=RULES, limits=LIMITS)
     u = jnp.array([[0.3, 0.0], [0, 0.2], [0.4, 0.3], [0.2, -0.1]], dtype=jnp.float32)
-    query = sparse_cholesky_update(factor, u, -0.25)
+    query = update_sparse_cholesky(factor, u, sign=-0.25)
     answer = _answer(query)
     assert answer.ok and answer.status.shape == ()
     rhs = jnp.ones(4, dtype=u.dtype)

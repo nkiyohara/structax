@@ -276,7 +276,7 @@ def test_diagonal_congruence_and_root_thin_solves(backend, normalized):
         stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r), errors="raise"
     )
     np.testing.assert_allclose(answer, expected, rtol=1e-10, atol=1e-10)
-    assert "congruence_through_root" in str(
+    assert "congruence_through_sqrt_factor" in str(
         stx.explain(stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r))
     )
     diagonal = stx.compute(

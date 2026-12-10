@@ -8,18 +8,18 @@ from typing import Any
 from .. import checks, kernels
 from ..fields import array_leaves, map_leaves, map_nodes
 from ..functions.matrix_functions import inv_sqrtm
-from ..functions.polar import singular_nodes
+from ..functions.singular_values import singular_nodes
 from ..functions.spectral import matrix_array, singular_triplets
 from ..ir import ask, guard, hold, require, verify_promise
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Block,
     Dense,
     Diagonal,
     Identity,
     MatrixFunction,
     Product,
-    SingularValueMap,
+    SingularValueFunction,
     Sum,
     block,
     dense,
@@ -28,7 +28,7 @@ from ..operators import (
     same,
 )
 from ..planner.internal_queries import ResidualAction
-from ..properties import full_column_rank, invertible, isometry, positive_definite, unitary
+from ..properties import full_column_rank, invertible, isometric, positive_definite, unitary
 from ..queries import (
     Apply,
     DenseEntries,
@@ -44,7 +44,8 @@ from ..queries import (
     working_precision,
 )
 from ..result import Status
-from . import derivatives, norms, protocols, shapes, spectral, tangents
+from . import derivatives, norms, protocols, spectral, tangents
+from . import forms as factored_forms
 from .closure_parts import weighted_dense_parts
 from .core import Pullback, derivative, fact, factorization, reduction, tangent
 from .derivatives import _columns, _pair, apply_pullback, operator_variation
@@ -63,10 +64,10 @@ def polar_argument(a):
     if isinstance(a, Product):
         for i in (-1, 0):
             function = a.factors[i]
-            if not isinstance(function, Applied):
+            if not isinstance(function, AppliedFunction):
                 continue
             x = reduce(matmul, a.factors[:-1] if i == -1 else a.factors[1:])
-            gram = shapes.gram_factor(function.operand)
+            gram = factored_forms.gram_factor(function.operand)
             if i == -1 and x.shape[1] <= x.shape[0] and gram is not None and same(gram, x.H):
                 return x, function
             if i == 0 and x.shape[0] <= x.shape[1] and gram is not None and same(gram, x):
@@ -75,20 +76,24 @@ def polar_argument(a):
 
 
 def _is_polar(a):
-    if isinstance(a, SingularValueMap):
+    if isinstance(a, SingularValueFunction):
         return _full_polar(a) and a.rank != 0
     parts = polar_argument(a)
     if parts is None:
         return False
     function = parts[1].function
-    return function is inv_sqrtm or function == MatrixFunction("power", -0.5)
+    return function is inv_sqrtm or function == MatrixFunction("fractional_matrix_power", -0.5)
 
 
 def _singular_forms(a):
-    x = a.operand if isinstance(a, SingularValueMap) else polar_argument(a)[0]
+    x = a.operand if isinstance(a, SingularValueFunction) else polar_argument(a)[0]
     if isinstance(x, (Diagonal, Identity)):
-        return (shapes.Request(x, shapes.isometric),)
-    return (shapes.Request(x, shapes.isometric if thin_parts(x) is not None else shapes.dense),)
+        return (factored_forms.FormRequest(x, factored_forms.isometric),)
+    return (
+        factored_forms.FormRequest(
+            x, factored_forms.isometric if thin_parts(x) is not None else factored_forms.dense
+        ),
+    )
 
 
 def _singular_basis(x, stored):
@@ -117,18 +122,18 @@ def _full_polar(a):
     where=lambda a: _full_polar(a) and a.shape[0] == a.shape[1],
     proof="Structax.PolarSVD.square_unitary",
 )
-def square_polar_unitary(a: SingularValueMap):
+def square_polar_unitary(a: SingularValueFunction):
     """A full square polar factor of an invertible map is unitary."""
     return (a.operand,)
 
 
 @fact(
-    isometry,
+    isometric,
     when=full_column_rank,
     where=lambda a: _full_polar(a) and a.shape[0] > a.shape[1],
     proof="Structax.PolarSVD.compact_polar",
 )
-def tall_polar_isometry(a: SingularValueMap):
+def tall_polar_isometric(a: SingularValueFunction):
     """A full tall polar factor of a full-column-rank map has orthonormal columns."""
     return (a.operand,)
 
@@ -141,9 +146,9 @@ def tall_polar_isometry(a: SingularValueMap):
     proof="Structax.PolarWY.polar",
     reference=POLAR,
 )
-def apply_polar(a: Product | SingularValueMap, forms: Any, vector: Array) -> Array:
+def apply_polar(a: Product | SingularValueFunction, forms: Any, vector: Array) -> Array:
     """Apply the thin polar factor U Vᴴ of X without forming its Gram matrix."""
-    x, function = (a.operand, None) if isinstance(a, SingularValueMap) else polar_argument(a)
+    x, function = (a.operand, None) if isinstance(a, SingularValueFunction) else polar_argument(a)
     dtype = apply(a, vector).output_spec(frozenset())[1]
     u, sigma, vh = _singular_basis(x, forms[0])
     finite = kernels.all(kernels.isfinite(sigma))
@@ -171,10 +176,10 @@ def apply_polar(a: Product | SingularValueMap, forms: Any, vector: Array) -> Arr
 
 def polar_variation(varied, rhs, held, fixed):
     """Apply the polar tangent through the Sylvester equation in singular coordinates."""
-    x = varied.operand if isinstance(varied, SingularValueMap) else polar_argument(varied)[0]
+    x = varied.operand if isinstance(varied, SingularValueFunction) else polar_argument(varied)[0]
     u, sigma, vh = held["u"], held["sigma"], held["vh"]
     # A nested inverse or matrix function needs the saved input for its own variation.
-    if isinstance(fixed, SingularValueMap):
+    if isinstance(fixed, SingularValueFunction):
         fixed_x = fixed.operand
     else:
         parts = polar_argument(fixed)
@@ -300,13 +305,13 @@ def _map_weights(a, s, statuses):
 @reduction(
     (Apply, Trace, Norm, Entries, QuadraticForm, DiagonalEntries, DenseEntries),
     where=lambda q: (
-        isinstance(q.operator, SingularValueMap)
+        isinstance(q.operator, SingularValueFunction)
         and isinstance(q.operator.operand, (Diagonal, Identity))
     ),
     batchable=True,
     proof="Structax.PolarSVD.singular_function",
 )
-def diagonal_singular_map(query: Query):
+def diagonal_singular_value_function(query: Query):
     """Map the magnitudes of diagonal entries while retaining their complex phases."""
     a = query.operator
     entries = kernels.astype(ask(diagonal(a.operand)), dtype=working_precision(a))
@@ -322,9 +327,9 @@ def diagonal_singular_map(query: Query):
 
 
 @reduction(ResidualAction, batchable=True, proof="Structax.PolarSVD.singular_function")
-def residual_singular_map(a: SingularValueMap, vector):
+def residual_singular_value_function(a: SingularValueFunction, vector):
     """Evaluate the defining singular map on the candidate solution."""
-    return ask(apply(a, vector), columns=True)
+    return ask(apply(a, vector), per_column=True)
 
 
 def _map_data(a, forms):
@@ -347,7 +352,7 @@ def _map_data(a, forms):
     forms=_singular_forms,
     proof="Structax.PolarSVD.singular_function",
 )
-def apply_singular_map(a: SingularValueMap, forms, vector):
+def apply_singular_value_function(a: SingularValueFunction, forms, vector):
     """Scale paired singular coordinates, including only resolved retained modes."""
     u, _, vh, weights = _map_data(a, forms)
     return as_original((u * weights) @ (vh @ vector), working_precision(a, vector))
@@ -412,13 +417,13 @@ def linearize_nested_singular_maps(query, primal_slots):
     value and differential at A₀. Only the factor actions depend on moving slots.
     A root singular-map rule already has its own saved bases and differential.
     """
-    if isinstance(query.operator, SingularValueMap) or not any(
-        isinstance(part, SingularValueMap) for part in operators_in(query.operator)
+    if isinstance(query.operator, SingularValueFunction) or not any(
+        isinstance(part, SingularValueFunction) for part in operators_in(query.operator)
     ):
         return query
 
     def linearize(node):
-        if not isinstance(node, SingularValueMap):
+        if not isinstance(node, SingularValueFunction):
             return node
         if all(slot not in primal_slots for slot in array_leaves(node)):
             return node
@@ -454,10 +459,10 @@ def _singular_variation(varied, rhs, held, fixed):
 @tangent(
     Apply,
     specializes=apply_tangent,
-    producers=(apply_singular_map, diagonal_singular_map),
+    producers=(apply_singular_value_function, diagonal_singular_value_function),
     proof="Structax.PolarSVD.loewner_blocks",
 )
-def singular_map_tangent(query: Apply, value, d, *, held):
+def singular_value_function_tangent(query: Apply, value, d, *, held):
     """Differentiate the scalar images and paired singular subspaces."""
     if query.operator.rank == 0:
         return kernels.zeros(value.shape, dtype=value.dtype)
@@ -474,10 +479,10 @@ def singular_map_tangent(query: Apply, value, d, *, held):
 @derivative(
     Apply,
     specializes=apply_pullback,
-    producers=(apply_singular_map, diagonal_singular_map),
+    producers=(apply_singular_value_function, diagonal_singular_value_function),
     proof="Structax.PolarSVD.loewner_blocks",
 )
-def singular_map_pullback(query: Apply, value, cotangent, *, held):
+def singular_value_function_pullback(query: Apply, value, cotangent, *, held):
     """Transpose the real-linear singular-value differential with held bases."""
     if query.operator.rank == 0:
         return Pullback(
@@ -492,7 +497,7 @@ def singular_map_pullback(query: Apply, value, cotangent, *, held):
 
 
 def _mapped_query(q):
-    return isinstance(q.operator, SingularValueMap) and q.method is None
+    return isinstance(q.operator, SingularValueFunction) and q.method is None
 
 
 def _fixed_data(query, held):
@@ -517,21 +522,21 @@ def _fixed_data(query, held):
 @reduction(
     QuadraticForm, forms=_singular_forms, batchable=True, proof="Structax.PolarSVD.singular_quad"
 )
-def quad_singular_map(a: SingularValueMap, forms, vector):
+def quadratic_form_singular_value_function(a: SingularValueFunction, forms, vector):
     """Contract bᴴ U diag(f(s)) Vᴴ b in the paired bases."""
     u, _, vh, w = _map_data(a, forms)
     return kernels.sum(vector.conj() * ((u * w) @ (vh @ vector)), axis=0)
 
 
 @reduction(Trace, forms=_singular_forms, proof="Structax.PolarSVD.singular_trace")
-def trace_singular_map(a: SingularValueMap, forms):
+def trace_singular_value_function(a: SingularValueFunction, forms):
     """Contract paired columns to read the trace in singular coordinates."""
     u, _, vh, w = _map_data(a, forms)
     return kernels.sum((u * w) * vh.T)
 
 
 @reduction(Entries, forms=_singular_forms, proof="Structax.PolarSVD.singular_entry")
-def entries_singular_map(a: SingularValueMap, forms, rows, cols):
+def entries_singular_value_function(a: SingularValueFunction, forms, rows, cols):
     """Gather the requested basis rows and contract their singular coordinates."""
     u, _, vh, w = _map_data(a, forms)
     rows, cols, statuses = _coordinates(a, rows, cols)
@@ -543,7 +548,7 @@ def entries_singular_map(a: SingularValueMap, forms, rows, cols):
 
 
 @reduction(Norm, forms=_singular_forms, proof="Structax.SelectionLowRank.frobenius_singular")
-def norm_singular_map(a: SingularValueMap, forms, ord):
+def norm_singular_value_function(a: SingularValueFunction, forms, ord):
     """Unitary invariance reduces both norms to the mapped singular values."""
     _, _, _, w = _map_data(a, forms)
     if not int(w.shape[0]):
@@ -628,7 +633,12 @@ def _readout_differentials():
     for query, forward, reverse, predicate in (
         (Trace, tangents.trace_tangent, derivatives.trace_pullback, _mapped_query),
         (Entries, protocols.entries_tangent, protocols.entries_pullback, _mapped_query),
-        (QuadraticForm, tangents.quad_tangent, derivatives.quad_pullback, _mapped_query),
+        (
+            QuadraticForm,
+            tangents.quadratic_form_tangent,
+            derivatives.quadratic_form_pullback,
+            _mapped_query,
+        ),
         (
             Norm,
             norms.norm_tangent,
@@ -649,21 +659,21 @@ def _readout_differentials():
             rule = decorator(
                 query, where=predicate, specializes=base, proof="Structax.PolarSVD.loewner_blocks"
             )(body)
-            yield replace(rule, name="singular_map_" + base.name)
+            yield replace(rule, name="singular_value_function_" + base.name)
 
 
 @reduction(
     Trace,
     where=lambda a: (
-        a.function in (MatrixFunction("sqrt"), MatrixFunction("power", 0.5))
-        and shapes.gram_factor(a.operand) is not None
+        a.function in (MatrixFunction("sqrtm"), MatrixFunction("fractional_matrix_power", 0.5))
+        and factored_forms.gram_factor(a.operand) is not None
     ),
     proof="Structax.PolarWY.trace_sqrt_gram",
     reference=POLAR,
 )
-def trace_sqrt_gram(a: Applied) -> Array:
+def trace_sqrt_gram(a: AppliedFunction) -> Array:
     """The trace of the square root of a Gram matrix is the sum of the singular values."""
-    values = ask(svdvals(shapes.gram_factor(a.operand)))
+    values = ask(svdvals(factored_forms.gram_factor(a.operand)))
     result = kernels.sum(values)
     return as_original(
         guard(result, require(kernels.isfinite(result))),
@@ -713,7 +723,7 @@ def _panel_columns(a):
 
 
 @factorization(
-    shapes.dense,
+    factored_forms.dense,
     where=lambda a: _panel_columns(a) is not None,
     proof="Structax.PolarWY.panel_entries",
 )
@@ -734,9 +744,11 @@ def _panel_cross(a):
 
 
 @factorization(
-    shapes.dense,
+    factored_forms.dense,
     where=lambda a: _panel_cross(a) is not None,
-    forms=lambda a: tuple(shapes.Request(p, shapes.dense) for p in _panel_cross(a)),
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(p, factored_forms.dense) for p in _panel_cross(a)
+    ),
     proof="Structax.PolarWY.panel_cross",
 )
 def cross_columns(a: Product, forms: Any) -> Dense:
@@ -747,7 +759,7 @@ def cross_columns(a: Product, forms: Any) -> Dense:
 
 def _wy_forms(a):
     u, v = _rank_one_steps(a)
-    return tuple(shapes.Request(p, shapes.dense) for p in (u, v, v.H @ u))
+    return tuple(factored_forms.FormRequest(p, factored_forms.dense) for p in (u, v, v.H @ u))
 
 
 @reduction(
@@ -770,18 +782,18 @@ def apply_compact_wy(a: Product, forms: Any, vector: Array) -> Array:
 
 
 rules = (
-    quad_singular_map,
-    trace_singular_map,
-    entries_singular_map,
-    norm_singular_map,
+    quadratic_form_singular_value_function,
+    trace_singular_value_function,
+    entries_singular_value_function,
+    norm_singular_value_function,
     *_readout_differentials(),
     square_polar_unitary,
-    tall_polar_isometry,
-    diagonal_singular_map,
-    residual_singular_map,
-    apply_singular_map,
-    singular_map_tangent,
-    singular_map_pullback,
+    tall_polar_isometric,
+    diagonal_singular_value_function,
+    residual_singular_value_function,
+    apply_singular_value_function,
+    singular_value_function_tangent,
+    singular_value_function_pullback,
     apply_polar,
     polar_tangent,
     polar_pullback,

@@ -18,9 +18,9 @@ from typing import Any, Literal
 import numpy as np
 from array_api_compat import array_namespace, is_torch_array
 
-from ._domain import domain_function
 from .api import compute
 from .api import results as execute_results
+from .api.domain_functions import domain_function
 from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
@@ -122,8 +122,8 @@ class ScalingSolution(Structured):
     log_u: Array
     log_v: Array
     operator: Operator
-    rows: Array
-    cols: Array
+    row_sums: Array
+    col_sums: Array
     row_residual: Array
     col_residual: Array
     iterations: Array
@@ -139,7 +139,7 @@ class ScalingSolution(Structured):
     def v(self):
         return array_namespace(self.log_v).exp(self.log_v)
 
-    def apply(self, x):
+    def matvec(self, x):
         """Apply the scaled plan to a vector or a matrix of columns."""
         return compute(apply(self.operator, x), rules=self.rules, limits=self.limits)
 
@@ -155,7 +155,7 @@ class ScalingSolution(Structured):
         for start in range(0, n, width):
             span = slice(start, start + width)
             basis = xp.astype(indices[:, None] == indices[span], self.log_u.dtype)
-            yield span, self.apply(basis)
+            yield span, self.matvec(basis)
 
     def inner(self, cost):
         """Evaluate the transport cost sum(P * cost) in panels of columns."""
@@ -166,12 +166,12 @@ class ScalingSolution(Structured):
 
     def _potentials_solve(self, left, right):
         xp = array_namespace(self.log_u)
-        if left.shape != self.rows.shape or right.shape != self.cols.shape:
+        if left.shape != self.row_sums.shape or right.shape != self.col_sums.shape:
             raise ValueError("potential and marginal directions must match the marginal shapes")
         # The first column equation is redundant on the equal-total-mass domain.
         rhs = xp.concat((left, right[1:]))
-        row = self.apply(xp.ones_like(self.cols))
-        col = self.rmatvec(xp.ones_like(self.rows))
+        row = self.matvec(xp.ones_like(self.col_sums))
+        col = self.rmatvec(xp.ones_like(self.row_sums))
         system = _anchored_jacobian(self.operator, row, col)
         valid = xp.all(xp.isfinite(self.log_u))
         result = _sensitivity(system, rhs, self.derivative_method, valid, self.limits, self.rules)
@@ -186,7 +186,7 @@ class ScalingSolution(Structured):
         if kernel_tangent is not None and log_kernel_tangent is not None:
             raise ValueError("supply at most one kernel variation")
         xp = array_namespace(self.log_u)
-        if d_rows.shape != self.rows.shape or d_cols.shape != self.cols.shape:
+        if d_rows.shape != self.row_sums.shape or d_cols.shape != self.col_sums.shape:
             raise ValueError("marginal directions must match the marginal shapes")
         scale = xp.maximum(xp.max(xp.abs(d_rows)), xp.max(xp.abs(d_cols)))
         scale = xp.where(scale > 0, scale, 1)
@@ -206,7 +206,7 @@ class ScalingSolution(Structured):
                 raise ValueError("kernel_tangent must be an operator with the kernel shape")
             dp = _balanced_operator(kernel_tangent, None, self.log_u, self.log_v)
             row_change, col_change = compute(
-                (apply(dp, xp.ones_like(self.cols)), apply(dp.T, xp.ones_like(self.rows))),
+                (apply(dp, xp.ones_like(self.col_sums)), apply(dp.T, xp.ones_like(self.row_sums))),
                 limits=self.limits,
                 rules=self.rules,
             )
@@ -246,7 +246,9 @@ class ScalingSolution(Structured):
         The Sinkhorn divergence subtracts half the sum of both self-transport
         costs from the cross-transport cost, using the same epsilon throughout.
         """
-        return epsilon * (self.rows @ self.log_u + self.cols @ self.log_v - self.rows.sum())
+        return epsilon * (
+            self.row_sums @ self.log_u + self.col_sums @ self.log_v - self.row_sums.sum()
+        )
 
 
 register_kinds(ScalingSolution)

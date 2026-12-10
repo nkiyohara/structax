@@ -44,7 +44,7 @@ from ..queries import (
     working_precision,
 )
 from ..result import Result, Status
-from ..rules import infer, shapes
+from ..rules import forms, infer
 from ._common import (
     _adjoint,
     _align_outputs,
@@ -72,7 +72,7 @@ def _root_operator(model, like):
         return diag(entries), diagonal.status
 
     saved = model.factor()
-    parts = shapes.root.parts(saved.operator.factorization)
+    parts = forms.sqrt_factor.parts(saved.operator.factorization)
     if parts is not None:
         root, status = parts[0], saved.operator.status
     else:
@@ -251,7 +251,7 @@ def _geometry_root(model: Gaussian, like):
     if isinstance(operator, Banded):
         operator = factor(operator, for_queries=sample, rules=model._rules, limits=model.limits)
     if isinstance(operator, Factored):
-        parts = shapes.root.parts(operator.factorization)
+        parts = forms.sqrt_factor.parts(operator.factorization)
         if parts is not None:
             basis = parts[0]
             saved = _result(kernels.real(like), status=_worst(operator.status))

@@ -212,9 +212,13 @@ def inverse_graph_pullback(query: DiagonalEntries, value: Array, cotangent: Arra
     a, method = query.operator, query.method
     colors, _ = _graph_colors(a, method, query.offset)
     pairs = []
-    adjoint_method = method.solve._adjoint() if isinstance(method.solve, ADI) else method.solve
+    adjoint_method = (
+        method.inner_method._adjoint()
+        if isinstance(method.inner_method, ADI)
+        else method.inner_method
+    )
     for probe in _probes(a, colors, dict.fromkeys(colors)):
-        right = ask(apply(a, probe, method=method.solve))
+        right = ask(apply(a, probe, method=method.inner_method))
         left = ask(apply(a.H, probe * cotangent, method=adjoint_method))
         pairs.append((kernels.conj(left), right))
 
@@ -243,9 +247,9 @@ def inverse_graph_tangent(query: DiagonalEntries, value: Array, d: Any) -> Array
     colors, indices = _graph_colors(a, method, query.offset)
 
     def action(probe):
-        right = ask(apply(a, probe, method=method.solve))
+        right = ask(apply(a, probe, method=method.inner_method))
         change = d(lambda varied: ask(apply(varied.operator.operand, right)))
-        return -ask(apply(a, change, method=method.solve))
+        return -ask(apply(a, change, method=method.inner_method))
 
     return _recover(a, colors, indices, indices, action)
 

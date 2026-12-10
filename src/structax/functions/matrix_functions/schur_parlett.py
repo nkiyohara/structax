@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from ... import kernels
 from ...ir import ask, guard, require, verify_promise
-from ...operators import Applied, MatrixFunction, Operator
+from ...operators import AppliedFunction, MatrixFunction, Operator
 from ...properties import invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, QuadraticForm, Query, apply
 from ...result import Status
@@ -31,7 +31,7 @@ SCHUR_PARLETT = "P. I. Davies and N. J. Higham, SIAM J. Matrix Anal. Appl. 25 (2
 
 
 def spectrum(
-    a: Applied, nodes: Array, *, ritz: bool = False, schur: bool = False
+    a: AppliedFunction, nodes: Array, *, ritz: bool = False, schur: bool = False
 ) -> tuple[Array, Array]:
     """Return safe spectral nodes and guarded scalar values of ``a.function``.
 
@@ -84,7 +84,7 @@ def cluster_labels(function: MatrixFunction, values: Array) -> Array:
     magnitude_x, magnitude_y = kernels.abs(x), kernels.abs(y)
     local = -kernels.maximum(-magnitude_x, -magnitude_y)
     domain = _domain(function)
-    if domain == "complex" and function.name != "power":
+    if domain == "complex" and function.name != "fractional_matrix_power":
         local = 1
     elif function is tanhm:
         distance = kernels.abs(_cosh(values))
@@ -156,12 +156,14 @@ def _coefficient(function, center, k):
         return function.slope(center)
     if isinstance(function, _ScalarFunction) and function.taylor is not None:
         return function.taylor(center, k)
-    if function.name == "exp":
+    if function.name == "expm":
         return kernels.exp(center) * _factorial_inverse(k)
-    if function.name == "log":
+    if function.name == "logm":
         return ((-1) ** (k - 1) / k) * kernels.power(center, exponent=-k)
-    if function.name in ("sqrt", "power") and not isinstance(function, _ScalarFunction):
-        exponent = 0.5 if function.name == "sqrt" else function.exponent
+    if function.name in ("sqrtm", "fractional_matrix_power") and not isinstance(
+        function, _ScalarFunction
+    ):
+        exponent = 0.5 if function.name == "sqrtm" else function.exponent
     elif function is inv_sqrtm:
         exponent = -0.5
     else:
@@ -202,7 +204,9 @@ def _taylor_table(function, values, labels):
         yield sum(terms[1:], terms[0])
 
 
-def atomic_blocks(a: Applied, core: Array, values: Array, mapped: Array, labels: Array) -> Array:
+def atomic_blocks(
+    a: AppliedFunction, core: Array, values: Array, mapped: Array, labels: Array
+) -> Array:
     """Evaluate diagonal clusters of an upper-triangular core by Newton interpolation.
 
     ``values`` are the core diagonal, ``mapped`` its scalar function values, and
@@ -256,7 +260,9 @@ def parlett(core: Array, atomic: Array, labels: Array) -> Array:
     return result
 
 
-def hermite(a: Applied, values: Array, mapped: Array, labels: Array) -> tuple[Array, list[Array]]:
+def hermite(
+    a: AppliedFunction, values: Array, mapped: Array, labels: Array
+) -> tuple[Array, list[Array]]:
     """Return Newton nodes and coefficients on two copies of the spectrum.
 
     The polynomial matches ``a.function`` and the derivatives needed for its
@@ -296,5 +302,7 @@ def polynomial_action(
     # Real results can use complex coefficients internally for conjugate pairs.
     result = coefficients[-1] * vector
     for k in range(len(coefficients) - 2, -1, -1):
-        result = ask(apply(a, result), columns=True) - nodes[k] * result + coefficients[k] * vector
+        result = (
+            ask(apply(a, result), per_column=True) - nodes[k] * result + coefficients[k] * vector
+        )
     return guard(result, require(kernels.all(kernels.isfinite(result))))

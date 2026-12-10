@@ -223,7 +223,7 @@ def test_gp_nll_has_no_column_maps_and_exact_ad():
         return stx.quadratic_form(stx.inv(k), y), stx.logdet(k)
 
     p = stx.plan(queries(d, u))
-    for program in (p._program, p.reverse.scalar_program):
+    for program in (p._program, p._reverse.scalar_program):
         assert all(i.op != "map" for i in program.body)
 
     def actual(d, u):

@@ -153,9 +153,9 @@ def test_adding_a_feasible_memory_cap_keeps_an_exact_plan():
     a, b, c, d = (stx.dense(jnp.asarray(m), stx.positive_definite) for m in matrices)
     query = stx.logdet(stx.kron(a, b) + stx.kron(c, d))
     uncapped = stx.plan(query, limits=stx.Limits(max_dense_entries=256))
-    cap = int(uncapped._program.work.memory)
-    capped = stx.plan(query, limits=stx.Limits(max_dense_entries=256, max_memory_entries=cap))
-    assert capped._program.work.memory <= cap
+    cap = int(uncapped._program.work.stored_entries)
+    capped = stx.plan(query, limits=stx.Limits(max_dense_entries=256, max_stored_entries=cap))
+    assert capped._program.work.stored_entries <= cap
     first, second, third, fourth = matrices
     expected = np.linalg.slogdet(np.kron(first, second) + np.kron(third, fourth))[1]
     for plan in (uncapped, capped):
@@ -163,7 +163,7 @@ def test_adding_a_feasible_memory_cap_keeps_an_exact_plan():
 
 
 @pytest.mark.parametrize(
-    "field", ["search_budget", "max_flops", "max_dense_entries", "max_memory_entries"]
+    "field", ["search_budget", "max_flops", "max_dense_entries", "max_stored_entries"]
 )
 def test_resource_limits_are_serializable_nonnegative_integers(field):
     setting = stx.Limits(**{field: np.int64(64)})

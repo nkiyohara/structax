@@ -35,7 +35,7 @@ from ..queries import (
     apply,
     entries,
 )
-from . import shapes
+from . import forms as factored_forms
 from .core import factorization, reduction, rewrite
 from .forwarding import forward_query
 from .lowrank import PROOF, lowrank, thin_parts, thin_requests
@@ -75,7 +75,7 @@ def select_distributes(a: Product):
 
 
 @factorization(
-    shapes.diagonal,
+    factored_forms.diagonal,
     where=lambda a: _principal(a) and a.factors[0].distinct and isinstance(a.factors[1], Diagonal),
     proof=PROOF + "select_diagonal",
 )
@@ -97,7 +97,7 @@ def _slice(a):
     )
 
 
-@factorization(shapes.leaf, where=_slice, proof=PROOF + "slice_entries")
+@factorization(factored_forms.leaf, where=_slice, proof=PROOF + "slice_entries")
 def select_contiguous(a: Product) -> Operator:
     """A contiguous principal submatrix retains its bands or displacement generators."""
     left, middle, _ = a.factors
@@ -132,7 +132,7 @@ def select_contiguous(a: Product) -> Operator:
 
 @reduction(
     Query,
-    forms=lambda a: (shapes.Request(a, shapes.leaf),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.leaf),),
     where=lambda q: isinstance(q.operator, Product) and _slice(q.operator),
     proof=PROOF + "slice_entries",
 )
@@ -234,7 +234,7 @@ def _kronecker_rows(grid, selection):
     return guard(k.reshape(value, shape=(count, grid.shape[1])), *indices.guards)
 
 
-@factorization(shapes.dense, where=_selected_dense, proof="Structax.AxisPerm.select_dense")
+@factorization(factored_forms.dense, where=_selected_dense, proof="Structax.AxisPerm.select_dense")
 def selected_dense_form(a: Product) -> Operator:
     """Store only selected rows/columns; a Kronecker slice reads factor entries."""
     left, middle, right = _selected_core(a)
@@ -255,7 +255,7 @@ def selected_dense_form(a: Product) -> Operator:
 
 @reduction(
     Query,
-    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
     where=lambda q: isinstance(q.operator, Product) and _selected_dense(q.operator),
     proof="Structax.AxisPerm.select_dense",
 )

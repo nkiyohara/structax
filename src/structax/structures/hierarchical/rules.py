@@ -10,18 +10,18 @@ from ...ir import ask
 from ...operators import Array, Diagonal, Identity, Inverse, Operator, Product, Sum, inv, same
 from ...properties import hermitian, positive_definite, symmetric
 from ...queries import Apply, DiagonalEntries, Query, SLogDet, Trace, diagonal
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.core import factorization, properties_of, reduction
 from ...rules.forwarding import forward_query
 from .algorithms import add_hodlr, selected_general_hss, selected_hodlr, selected_hss
 from .algorithms import hodlr_cholesky as _hodlr_cholesky
 from .algorithms import hss_cholesky as _hss_cholesky
 from .algorithms import hss_nested_inverse as _hss_ulv
-from .algorithms import slogdet_hodlr_root as _slogdet_hodlr_root
-from .algorithms import slogdet_hss_root as _slogdet_hss_root
+from .algorithms import slogdet_hodlr_sqrt_factor as _slogdet_hodlr_root
+from .algorithms import slogdet_hss_sqrt_factor as _slogdet_hss_root
 from .algorithms import slogdet_hss_ulv as _slogdet_hss_ulv
-from .algorithms import solve_hodlr_root as _solve_hodlr_root
-from .algorithms import solve_hss_root as _solve_hss_root
+from .algorithms import solve_hodlr_sqrt_factor as _solve_hodlr_root
+from .algorithms import solve_hss_sqrt_factor as _solve_hss_root
 from .algorithms import solve_hss_ulv as _solve_hss_ulv
 from .operators import HODLR, HSS, HSSULV, HODLRFactor, HSSRoot, _adjoint, _cast, _join
 
@@ -50,7 +50,7 @@ def trace_hierarchical(a: HODLR | HSS) -> Array:
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
     verifies=(hermitian, positive_definite),
     proof="Structax.Hierarchical.hodlr_cholesky",
@@ -67,19 +67,19 @@ def hodlr_cholesky(a: HODLR) -> Operator:
     where=lambda a: isinstance(a.operand, HODLRFactor),
     proof="Structax.Hierarchical.hodlr_root_solve",
 )
-def solve_hodlr_root(a: Inverse, vector: Array) -> Array:
+def solve_hodlr_sqrt_factor(a: Inverse, vector: Array) -> Array:
     "Invert each local triangular factor in reverse product order."
     return _solve_hodlr_root(a, vector)
 
 
 @reduction(SLogDet, proof="Structax.Hierarchical.hodlr_root_det")
-def slogdet_hodlr_root(a: HODLRFactor) -> tuple[Array, Array]:
+def slogdet_hodlr_sqrt_factor(a: HODLRFactor) -> tuple[Array, Array]:
     "Only the triangular leaf and core factors contribute to the determinant."
     return _slogdet_hodlr_root(a)
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
     verifies=(hermitian, positive_definite),
     where=lambda a: positive_definite in properties_of(a),
@@ -97,13 +97,13 @@ def hss_cholesky(a: HSS) -> Operator:
     where=lambda a: isinstance(a.operand, HSSRoot),
     proof="Structax.HierarchicalSelected.hss_root_solve",
 )
-def solve_hss_root(a: Inverse, vector: Array) -> Array:
+def solve_hss_sqrt_factor(a: Inverse, vector: Array) -> Array:
     "Substitute through the shared symmetric elimination tree."
     return _solve_hss_root(a, vector)
 
 
 @reduction(SLogDet, proof="Structax.HierarchicalSelected.hss_root_det")
-def slogdet_hss_root(a: HSSRoot) -> tuple[Array, Array]:
+def slogdet_hss_sqrt_factor(a: HSSRoot) -> tuple[Array, Array]:
     "Sum the local pivot log determinants of the symmetric tree."
     return _slogdet_hss_root(a)
 
@@ -129,7 +129,7 @@ def _selected_root(a):
     proof="Structax.HierarchicalSelected.inverse_diagonal",
     reference=_ULV,
 )
-def diagonal_inverse_root(q: DiagonalEntries) -> Array:
+def diagonal_inverse_sqrt_factor(q: DiagonalEntries) -> Array:
     "Select the inverse leaf blocks by the factor's tree recursion."
     root = _selected_root(q.operator)
     values = selected_hodlr(root.tree) if isinstance(root, HODLRFactor) else selected_hss(root)
@@ -141,13 +141,13 @@ def diagonal_inverse_root(q: DiagonalEntries) -> Array:
     where=lambda a: _selected_root(a) is not None,
     proof="Structax.HierarchicalSelected.inverse_trace",
 )
-def trace_inverse_root(a: Product) -> Array:
+def trace_inverse_sqrt_factor(a: Product) -> Array:
     "Sum the selected inverse diagonal using the same root factor."
     return k.sum(ask(diagonal(a)))
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     where=lambda a: positive_definite not in properties_of(a),
     proof="Structax.HierarchicalSelected.nested_factor",
     reference=_ULV,
@@ -220,7 +220,7 @@ def _hodlr_sum(a):
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=_hodlr_sum,
     proof="Structax.HierarchicalSelected.hodlr_sum",
 )
@@ -304,7 +304,7 @@ def _shifted_hierarchy(a, kind):
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=lambda a: _diagonal_sum(a, HODLR),
     proof="Structax.Hierarchical.absorb_diagonal",
 )
@@ -314,7 +314,7 @@ def sum_hodlr_diagonal(a: Sum) -> Operator:
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=lambda a: _diagonal_sum(a, HSS),
     proof="Structax.Hierarchical.absorb_diagonal",
 )
@@ -324,9 +324,11 @@ def sum_hss_diagonal(a: Sum) -> Operator:
 
 
 @factorization(
-    (shapes.solvable, shapes.root, shapes.congruence),
+    (factored_forms.solvable, factored_forms.sqrt_factor, factored_forms.congruence),
     where=lambda a: _hodlr_sum(a) or _diagonal_sum(a, HODLR) or _diagonal_sum(a, HSS),
-    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    forms=lambda a, *, shape: (
+        factored_forms.FormRequest(factored_forms.FormRequest(a, factored_forms.leaf), shape),
+    ),
     proof="Structax.Closure.factor_through_form",
 )
 def shifted_hierarchy_form(a: Sum, forms: Any) -> Operator:
@@ -339,7 +341,7 @@ def _shifted_hierarchy_request(a):
     if isinstance(subject, Sum) and (
         _hodlr_sum(subject) or _diagonal_sum(subject, HODLR) or _diagonal_sum(subject, HSS)
     ):
-        return (shapes.Request(subject, shapes.leaf),)
+        return (factored_forms.FormRequest(subject, factored_forms.leaf),)
     return ()
 
 
@@ -365,13 +367,13 @@ rules = (
     diagonal_hierarchical,
     trace_hierarchical,
     hodlr_cholesky,
-    solve_hodlr_root,
-    slogdet_hodlr_root,
+    solve_hodlr_sqrt_factor,
+    slogdet_hodlr_sqrt_factor,
     hss_cholesky,
-    solve_hss_root,
-    slogdet_hss_root,
-    diagonal_inverse_root,
-    trace_inverse_root,
+    solve_hss_sqrt_factor,
+    slogdet_hss_sqrt_factor,
+    diagonal_inverse_sqrt_factor,
+    trace_inverse_sqrt_factor,
     hss_ulv,
     diagonal_inverse_hss_ulv,
     trace_inverse_hss_ulv,

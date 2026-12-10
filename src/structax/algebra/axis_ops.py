@@ -13,7 +13,7 @@ from ..fields import array_leaves
 from ..operators import Selection, banded, block_diag, identity
 from ..operators.base import as_tensor_network
 from ..operators.builders import permutation_from_bijection
-from ..properties import assume, hermitian, isometry, symmetric, unitary
+from ..properties import assume, hermitian, isometric, symmetric, unitary
 from .network import TensorNetwork
 from .numpy_ops import as_dimension_tuple, distinct_axis_positions, expand_dims
 from .space import Axis, Signature, TensorSpace
@@ -113,7 +113,7 @@ def _pad(n, width, *, like=None):
     left, right = map(index, width)
     if min(left, right) < 0:
         raise ValueError("pad widths must be nonnegative")
-    return assume(_interval(left, left + n, left + n + right, like).H, isometry)
+    return assume(_interval(left, left + n, left + n + right, like).H, isometric)
 
 
 def zero_padding(n, pad_width):
@@ -227,7 +227,7 @@ def cumsum(a, axis=None, *, dtype=None):
     if axis is None:
         g, axis = g.reshape((-1,)), 0
     if dtype is None:
-        dtype = g.accumulation_dtype()
+        dtype = g._accumulation_dtype()
     return _vector_map(
         g, axis, lambda n, dt, like: prefix_sum_kernel(int(n), dtype=dt, like=like), dtype
     )

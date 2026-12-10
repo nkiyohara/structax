@@ -38,7 +38,7 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
     rhs = rng.normal(size=count * n)
 
     def queries(o, d, b):
-        blocks = stx.direct_sum(
+        blocks = stx.mapped_direct_sum(
             lambda a, v: stx.banded((a, v, a), (-1, 0, 1), stx.positive_definite), o, d
         )
         return stx.solve(blocks, b), stx.logdet(blocks)
@@ -832,9 +832,11 @@ def _nested_estimate(estimator, matrix, diagonal, key, *, rtol=1e-12):
     )
     cg = stx.CG(rtol=rtol, max_iterations=8, preconditioner=stx.diag(diagonal))
     if estimator is stx.Hutchinson:
-        return stx.trace(stx.inv(a), method=stx.Hutchinson(7, solve=cg), key=key)
+        return stx.trace(stx.inv(a), method=stx.Hutchinson(7, inner_method=cg), key=key)
     return stx.logdet(
-        a, method=stx.SLQ(7, steps=matrix.shape[0], solve=cg, derivative="logdet"), key=key
+        a,
+        method=stx.SLQ(7, num_steps=matrix.shape[0], inner_method=cg, derivative="logdet"),
+        key=key,
     )
 
 
@@ -916,7 +918,9 @@ def test_slq_applies_a_promised_inverse_by_its_named_solve():
         )
         inverse = stx.assume(stx.inv(a), stx.positive_definite)
         cg = stx.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
-        query = stx.logdet(inverse, method=stx.SLQ(4, steps=2, solve=cg), key=jax.random.key(15))
+        query = stx.logdet(
+            inverse, method=stx.SLQ(4, num_steps=2, inner_method=cg), key=jax.random.key(15)
+        )
         answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
         assert answer.ok
         np.testing.assert_allclose(answer.value, -np.log(10.0), rtol=1e-12)

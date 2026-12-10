@@ -11,9 +11,9 @@ from typing import Any, Literal, Self
 import numpy as np
 
 from .. import kernels
-from .._domain import domain_function, validate_errors
 from ..api import factor
 from ..api import results as execute_results
+from ..api.domain_functions import domain_function, validate_errors
 from ..api.registry import default_rules
 from ..backends import canonical_dtype, register_kinds
 from ..checks import tolerance
@@ -181,7 +181,7 @@ class Gaussian(Structured):
     @classmethod
     def from_covariance(
         cls,
-        cov: Operator,
+        covariance: Operator,
         mean=None,
         *,
         limits: Limits = Limits(),
@@ -195,10 +195,10 @@ class Gaussian(Structured):
         """Construct from a covariance; the mean defaults to zero."""
         if working_dtype is not None:
             limits = replace(limits, working_dtype=working_dtype)
-        cov = _positive_operator(cov)
-        parameter = None if mean is None else _vector(mean, cov.shape[0])
+        covariance = _positive_operator(covariance)
+        parameter = None if mean is None else _vector(mean, covariance.shape[0])
         return cls._create(
-            cov,
+            covariance,
             parameter,
             "covariance",
             limits,
@@ -645,7 +645,7 @@ class Gaussian(Structured):
         if isinstance(policy, LanczosFunction):
             return policy
         return LanczosFunction(
-            steps=policy.max_iterations or min(30, self.operator.shape[0]), rtol=policy.rtol
+            num_steps=policy.max_iterations or min(30, self.operator.shape[0]), rtol=policy.rtol
         )
 
     def _sample(self, key, num_samples, method):

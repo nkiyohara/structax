@@ -99,7 +99,7 @@ def test_dense_solve_and_logdet_under_jit_and_reverse_mode():
     operator = stx.dense(matrix, stx.positive_definite)
     plan = stx.plan((stx.solve(operator, rhs), stx.logdet(operator)))
     forward = [instruction.op for instruction in plan._program.body]
-    backward = [instruction.op for instruction in plan.reverse.scalar_program.body]
+    backward = [instruction.op for instruction in plan._reverse.scalar_program.body]
     assert forward.count("cholesky") == 1
     assert "solve_triangular" in backward
     assert {"lu", "cholesky", "eigh"}.isdisjoint(backward)
@@ -195,7 +195,7 @@ def test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_i
             queries = (stx.diagonal(stx.inv(h)), stx.trace(stx.inv(h)))
 
     plan = stx.plan(queries)
-    scalar = plan.reverse.scalar_program
+    scalar = plan._reverse.scalar_program
     varied = set(scalar.inputs[-len(plan._program.inputs) :])
     _check_instructions(scalar.body, varied)
 
@@ -252,10 +252,10 @@ def test_pullback_rejects_a_factorization_inside_a_map_and_selects_a_valid_trace
         (trace_by_mapped_cholesky, stx.rules.derivatives.trace_pullback)
     )
     with pytest.raises(Unsupported, match=r"Trace\(Dense\).*cholesky"):
-        stx.plan(q, rules=only_cholesky).reverse.scalar_program
+        stx.plan(q, rules=only_cholesky)._reverse.scalar_program
 
     safe = only_cholesky.extend(trace_by_map)
-    program = stx.plan(q, rules=safe).reverse.scalar_program
+    program = stx.plan(q, rules=safe)._reverse.scalar_program
     (mapped,) = [ins for ins in program.body if ins.op == "map"]
     assert "cholesky" not in [ins.op for ins in mapped.inputs[0].body]
     grad = jax.grad(
@@ -280,7 +280,7 @@ def test_unused_factorization_in_a_map_with_a_subquery_is_pruned():
     matrix = jnp.array([[2.0, 0.2], [0.2, 3.0]])
     query = stx.trace(stx.dense(matrix))
     plan = stx.plan(query, rules=rules)
-    for program in (plan._program, plan.reverse.scalar_program):
+    for program in (plan._program, plan._reverse.scalar_program):
         (mapped,) = (ins for ins in program.body if ins.op == "map")
         assert all(ins.op != "cholesky" for ins in mapped.inputs[0].body)
     np.testing.assert_allclose(plan(query), np.trace(matrix))
@@ -309,7 +309,7 @@ def test_pullback_verifier_refuses_cholesky_on_a_subquery_right_hand_side():
     np.testing.assert_allclose(plan(query), np.trace(matrix))
     message = r"No admissible derivative for Trace\(Dense\): varied inputs reach cholesky"
     with pytest.raises(Unsupported, match=message):
-        _ = plan.reverse.scalar_program
+        _ = plan._reverse.scalar_program
     with pytest.raises(Unsupported, match=message):
         jax.grad(lambda a: stx.compute(stx.trace(stx.dense(a)), rules=rules))(matrix)
 
@@ -349,7 +349,7 @@ def test_pullback_checks_a_dense_form_reached_through_a_rewrite():
     @reduction(
         Trace,
         when=stx.positive_definite,
-        forms=lambda a: (stx.rules.shapes.Request(a, stx.rules.shapes.dense),),
+        forms=lambda a: (stx.rules.forms.FormRequest(a, stx.rules.forms.dense),),
     )
     def trace_from_lower(a: Dense, forms):
         lower = kernels.cholesky(forms[0].matrix)

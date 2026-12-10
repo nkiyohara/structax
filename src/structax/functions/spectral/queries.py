@@ -205,9 +205,9 @@ def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps
     if len(b.shape) != 1:
         raise ValueError("a Krylov projection needs one starting vector")
     if isinstance(method, Arnoldi):
-        if method.restarts != 1:
+        if method.num_restarts != 1:
             raise ValueError("a Krylov projection needs unrestarted Arnoldi")
-        default = method.subspace
+        default = method.subspace_dim
     elif isinstance(method, Lanczos):
         default = method.max_iterations
     else:
@@ -222,7 +222,7 @@ def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps
 # The planner binds both operands through the coefficient of the query.
 @dataclass(frozen=True, repr=False, eq=False)
 class _Pencil(Operator):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
     bounded = False
 
     a: Operator
@@ -245,7 +245,7 @@ class _MetricMap(Operator):
     left: Operator
     right: Operator
     bounded = False
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     @property
     def shape(self):

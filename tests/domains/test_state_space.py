@@ -427,7 +427,7 @@ def test_transition_time_conventions_and_invalid_times():
             result = LinearGaussianStateSpace(args[0], covariance, *args[2:]).smooth.results(y)
             assert result.status == code
         with pytest.raises(stx.PlanningError):
-            LinearGaussianStateSpace(*args, limits=stx.Limits(max_memory_entries=1)).smooth.results(
+            LinearGaussianStateSpace(*args, limits=stx.Limits(max_stored_entries=1)).smooth.results(
                 y
             )
         with pytest.raises(stx.PlanningError):
@@ -526,9 +526,9 @@ def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
         assert len(queries) == 4
         explanation = str(stx.explain(queries, **options))
         assert options["rules"] is global_rules
-        assert "inverse_blocks_from_root" in explanation
+        assert "inverse_blocks_from_sqrt_factor" in explanation
         assert "block_tridiagonal_cholesky" in explanation
-    assert sum(rule.name == "inverse_blocks_from_root" for rule in global_rules) == 1
+    assert sum(rule.name == "inverse_blocks_from_sqrt_factor" for rule in global_rules) == 1
 
 
 def test_tightly_spaced_matern_precision_roundoff():

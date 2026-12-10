@@ -77,7 +77,7 @@ def test_shifted_incompatible_method_uses_independent_solve():
 def test_verified_projection_relation(hermitian):
     rng = np.random.default_rng(85)
     matrix = rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8))
-    method = Arnoldi(subspace=5)
+    method = Arnoldi(subspace_dim=5)
     if hermitian:
         method = stx.Lanczos(max_iterations=5)
         matrix = matrix + matrix.conj().T
@@ -227,7 +227,7 @@ def test_nonnormal_exponential_action_multiple_rhs(complex_case):
     entries = jnp.asarray(matrix)
     a = stx.linear(lambda v, m: m @ v, matrix.shape, entries.dtype, inputs=(entries,))
     for t in (0, 0.7):
-        method = TaylorExp(rtol=1e-12, scale=3, max_terms=32)
+        method = TaylorExp(rtol=1e-12, num_substeps=3, max_terms=32)
         values = stx.compute(
             stx.apply(stx.expm(t * a), b, method=method), limits=NO_FORM, errors="raise"
         )
@@ -322,7 +322,7 @@ def test_det_poly_thin_repeated_spectrum_and_structured_direct_sums():
         structured(det_polynomial(gram, 7), limits=small).unwrap(), _minors(v @ v.T, 7)
     )
     entries = np.array([[2.0, 3.0], [5.0, 7.0]])
-    stack = stx.direct_sum(stx.diag, entries)
+    stack = stx.mapped_direct_sum(stx.diag, entries)
     combined = stx.block_diag(gram, stack)
     dense = scipy.linalg.block_diag(v @ v.T, np.diag(entries.ravel()))
     np.testing.assert_allclose(

@@ -9,7 +9,7 @@ from ...ir import ask, guard, measure, require
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.scans import semiseparable_scan
 from ...methods import TaylorExp, tolerance
-from ...operators import Applied, Operator
+from ...operators import AppliedFunction, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...result import Status
 from ...rules.closure import as_original
@@ -97,7 +97,7 @@ def _taylor(action, rhs, bound, method):
         bound,
         rtol=tolerance(method, rhs.dtype),
         max_terms=int(method.max_terms),
-        scale=int(method.scale),
+        scale=int(method.num_substeps),
     )
     measure("iterations", iterations)
     return values, passed
@@ -111,9 +111,9 @@ def _taylor(action, rhs, bound, method):
     proof="Structax.SpectralExtra.exp_action",
     reference=_AL_MOHY_HIGHAM,
 )
-def apply_taylor_exp(a: Applied, vector: Array, method: TaylorExp):
+def apply_taylor_exp(a: AppliedFunction, vector: Array, method: TaylorExp):
     """Apply exp(A) with scaled Taylor steps and only actions of A."""
-    if a.function.name != "exp":
+    if a.function.name != "expm":
         raise Unsupported("TaylorExp applies only to exp(A)")
     coefficient = a.operand
     rhs = as_original(_columns(vector), working_precision(coefficient, vector))
@@ -174,13 +174,13 @@ def _fixed_exp(action, rhs, method):
         initial = kernels.concatenate((value[None], value[None]))
 
         def term(state, degree):
-            following = action(state[0]) / (method.scale * degree)
+            following = action(state[0]) / (method.num_substeps * degree)
             return kernels.concatenate((following[None], (state[1] + following)[None])), degree
 
         result, _ = semiseparable_scan(term, initial, degrees)
         return result[1], kernels.sum(degrees)
 
-    value, _ = semiseparable_scan(stage, rhs, kernels.arange(rhs, n=method.scale))
+    value, _ = semiseparable_scan(stage, rhs, kernels.arange(rhs, n=method.num_substeps))
     return value
 
 
@@ -201,7 +201,7 @@ def _phi_linearization(query, varied, sides):
     size = n + p
 
     def primal(x):
-        image = ask(apply(a, x[:n]), columns=True)
+        image = ask(apply(a, x[:n]), per_column=True)
         if not p:
             return image
         tail = x[n:]
@@ -234,7 +234,7 @@ def _phi_adjoint_rhs(query, bar):
         initial = kernels.concatenate(tuple(zero for _ in range(order)) + (rhs,))
 
         def action(x):
-            image = ask(apply(a.H, x[:n]), columns=True)
+            image = ask(apply(a.H, x[:n]), per_column=True)
             if order:
                 image += x[n : 2 * n]
                 return kernels.concatenate((image, x[2 * n :], zero))

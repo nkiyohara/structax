@@ -5,7 +5,7 @@ docstring is its statement. The first parameter is the operator the rule is abou
 its annotation says which kinds of operator the rule applies to.
 
 - `equivalence`: a storage-preserving equality between operator representations,
-  registered by `network_rewrite` and shared across goals by the operator e-graph.
+  registered by `equivalence` and shared across goals by the operator e-graph.
 - `rewrite`: other expressions for the same map. Applying a
   rewrite is a choice the planner may take, such as pulling out a common factor.
   Simplifications that always apply belong to the normal form.
@@ -192,7 +192,7 @@ class Rule:
     reference: str | None = None
     batchable: bool = False
     structured_rhs: bool = False
-    forms_matrix: bool = False
+    materializes_dense: bool = False
     holds_forms: bool = True
     via: Callable[[Query], Query | None] | None = None
     equivalent_when: Callable[..., bool] | None = None
@@ -243,7 +243,7 @@ def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     return declare
 
 
-def network_rewrite(*, statement: str, proof: str, when: Properties = (), where=None):
+def equivalence(*, statement: str, proof: str, when: Properties = (), where=None):
     """Declare an equality between typed network representations.
 
     The body takes one annotated operator and yields equivalent operators built
@@ -304,20 +304,20 @@ def factorization(
     forms: Callable[..., Any] | None = None,
     fallback_for: Rule | None = None,
     verifies: tuple[Property, ...] = (),
-    forms_matrix: bool = False,
+    materializes_dense: bool = False,
     proof: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
     """An operator equal to the given one, of the form `gives`, built from its values.
 
-    `gives` is a shape from `structax.rules.shapes`, or a tuple of shapes for a rule that
+    `gives` is a form from `structax.rules.forms`, or a tuple of forms for a rule that
     gives several; its `forms` function then receives the requested one as `shape=`. The
     planner uses the rule when a reduction asks for that form. A rule that factors
     several operators jointly takes a tuple of them and returns one result for each,
     sharing factors.
 
     `forms`, when given, maps the operator to the forms of it or of its parts that the
-    body needs, as a tuple of `shapes.Request`s; the body receives the results as its
+    body needs, as a tuple of `forms.FormRequest`s; the body receives the results as its
     second argument. It may yield several such tuples when there is a choice, and the
     body is then run once for each. Declaring forms outside the body is what lets a body
     be run a single time, with every choice already made. A body that names a
@@ -334,7 +334,7 @@ def factorization(
         forms=forms,
         fallback_for=fallback_for,
         verifies=verifies,
-        forms_matrix=forms_matrix,
+        materializes_dense=materializes_dense,
         proof=proof,
         reference=reference,
     )
@@ -370,7 +370,7 @@ def reduction(
     With `structured_rhs=True`, an action rule receives the original operator-valued
     right-hand side with its tensor axes intact.
     A straight-line rule that forwards the named method to a single
-    `ask(..., columns=True)` inherits its diagnostics. A measurement by the caller
+    `ask(..., per_column=True)` inherits its diagnostics. A measurement by the caller
     with the same name takes precedence.
     With `choices`, the rule is a candidate once per structural choice: `choices(a)`
     reads structure only and yields `((role, operator), value)` pairs in a fixed order,
@@ -617,7 +617,7 @@ class Rules:
         """Rewrites for any supplied operand type, keeping rule order across targets."""
         return self._typed("rewrite", (operator_type, *other_types))
 
-    def equivalences_for(self, operator_type):
+    def saturation_rules_for(self, operator_type):
         """All structural equality rules for this operand, in registration order."""
         key = "operator equalities", operator_type
         if key not in self._dispatch:
@@ -645,7 +645,7 @@ class Rules:
         return self._typed("fact", (operator_type,))
 
     @property
-    def network_rewrites(self):
+    def equivalences(self):
         """Storage-preserving network equalities in registration order."""
         return self.of_kind("equivalence")
 

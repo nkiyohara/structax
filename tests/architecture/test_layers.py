@@ -211,7 +211,13 @@ def _import_model():
                     # module. Private symbols still belong to the declaring module.
                     if (
                         _owner(target) != _owner(module)
-                        and any(_private(part) for part in target.split("."))
+                        and any(
+                            _private(part)
+                            for part in target.removeprefix(
+                                "structax.structures._semiseparable."
+                            ).split(".")
+                        )
+                        and target != "structax.structures._semiseparable"
                         and not _private_layer_peer(module, target)
                     ):
                         private.add((module, target, symbol or "<module>"))
@@ -422,7 +428,7 @@ def test_structures_form_an_acyclic_dag():
     )
 
 
-@pytest.mark.parametrize("module", ["shapes", "structured", "__init__"])
+@pytest.mark.parametrize("module", ["forms", "structured", "__init__"])
 def test_rules_have_no_runtime_structure_imports(module):
     _, edges, _ = _runtime_graph_and_private_imports()
     owner = "structax.rules" + ("" if module == "__init__" else f".{module}")
@@ -516,7 +522,7 @@ def test_shared_scans_do_not_import_semiseparable():
         (source, target)
         for source in sources
         for target in edges[source]
-        if target.startswith("structax.structures.semiseparable")
+        if target.startswith("structax.structures._semiseparable")
     }
 
 
@@ -599,7 +605,7 @@ def test_lti_displacement_dependencies_have_one_direction():
 
 def test_semiseparable_family_dependencies_are_explicit():
     modules, edges, _ = _runtime_graph_and_private_imports()
-    package = "structax.structures.semiseparable"
+    package = "structax.structures._semiseparable"
     members = {name for name in modules if _owner(name) == package}
     assert members == {
         package,

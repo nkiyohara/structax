@@ -20,7 +20,7 @@ from ..operators.helpers import array_input, promote_dtypes, static_size
 from ..operators.positive_scalars import PositiveScalar, checked_positive
 from ..properties import Property, assume
 from ..queries import Apply, DiagonalEntries, Norm, Query, Trace, real_dtype, working_precision
-from ..rules import shapes
+from ..rules import forms as factored_forms
 from ..rules.core import factorization, properties_of, reduction
 from ..rules.forwarding import forward_query
 
@@ -34,7 +34,7 @@ _REFERENCE = (
 class TensorTrain(Leaf):
     """A matrix product operator with cores of shape `(left, rows, columns, right)`."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     cores: tuple[Array, ...]
 
@@ -301,7 +301,9 @@ def _matching_trains(a):
 def _train_part_requests(a):
     parts = a.terms if isinstance(a, Sum) else a.factors
     return tuple(
-        shapes.Request(part, shapes.leaf) for part in parts if not isinstance(part, TensorTrain)
+        factored_forms.FormRequest(part, factored_forms.leaf)
+        for part in parts
+        if not isinstance(part, TensorTrain)
     )
 
 
@@ -344,7 +346,7 @@ def _train_parts(parts, forms, dtype):
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=_matching_trains,
     forms=_train_part_requests,
     proof="Structax.TensorTrain.add",
@@ -360,7 +362,7 @@ def combine_tensor_train_terms(a: Sum, forms=()) -> TensorTrain:
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=_matching_trains,
     forms=_train_part_requests,
     proof="Structax.TensorTrain.matmul",
@@ -373,7 +375,7 @@ def multiply_tensor_train_terms(a: Product, forms=()) -> TensorTrain:
 
 def _tt_closure_requests(a):
     if isinstance(a, (Sum, Product)) and _matching_trains(a):
-        return (shapes.Request(a, shapes.leaf),)
+        return (factored_forms.FormRequest(a, factored_forms.leaf),)
     return ()
 
 

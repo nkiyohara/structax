@@ -316,7 +316,8 @@ def test_domain_signatures_and_error_policy():
             assert "errors" not in signature(model.log_prob.results).parameters
             assert (
                 repr(model.log_prob)
-                == f"<domain function {type(model).__module__}.{type(model).__name__}.log_prob>"
+                == f"<domain function structax.distributions.{type(model).__name__}"
+                ".log_prob(x, *, event_axis=None, key=None)>"
             )
             assert "event_axis=0" in repr(model) and "Rules(" not in repr(model)
             with pytest.raises(ValueError, match="errors"):
@@ -895,7 +896,7 @@ def test_method_configuration_precision_and_statuses(backend):
     )
     methods = {
         Apply: stx.CG(rtol=1e-10),
-        LogDet: stx.SLQ(16, steps=3),
+        LogDet: stx.SLQ(16, num_steps=3),
         DiagonalEntries: stx.XDiag(8),
     }
     model = Gaussian.from_covariance(
@@ -1049,7 +1050,7 @@ def test_masked_condition_jit_gradient_and_fixed_failure_status():
 
 
 def test_jit_method_mapping_and_single_estimator():
-    method = {Apply: stx.CG(rtol=1e-10), LogDet: stx.SLQ(8, steps=3)}
+    method = {Apply: stx.CG(rtol=1e-10), LogDet: stx.SLQ(8, num_steps=3)}
 
     @jax.jit
     def evaluate(diagonal):
@@ -1064,7 +1065,9 @@ def test_jit_method_mapping_and_single_estimator():
         rtol=2e-9,
         atol=2e-9,
     )
-    g = Gaussian.from_covariance(stx.diag(jnp.array([1.0, 2.0, 3.0])), method=stx.SLQ(8, steps=3))
+    g = Gaussian.from_covariance(
+        stx.diag(jnp.array([1.0, 2.0, 3.0])), method=stx.SLQ(8, num_steps=3)
+    )
     assert_close(
         g.log_prob.results(jnp.ones(3), key=jax.random.key(0)).unwrap(),
         multivariate_normal.logpdf(np.ones(3), cov=np.diag([1.0, 2.0, 3.0])),
@@ -1182,7 +1185,7 @@ def test_large_scale_methods_without_formation():
         n = 100_000
         methods = {
             Apply: stx.CG(rtol=1e-10),
-            LogDet: stx.SLQ(2, steps=2),
+            LogDet: stx.SLQ(2, num_steps=2),
             DiagonalEntries: stx.XDiag(4),
         }
         model = Gaussian.from_covariance(
@@ -1255,7 +1258,7 @@ def test_precision_sampling_preserves_the_draw_and_solve(check):
     diagonal, column = jnp.arange(2.0, 6.0), jnp.ones((4, 1))
     precision = stx.diag(diagonal, stx.positive_definite) + stx.low_rank(column)
     key = jax.random.key(7)
-    rules = default_rules.without("root_inverse", "sample_inverse_whitened_update")
+    rules = default_rules.without("sqrt_factor_inverse", "sample_inverse_whitened_update")
     query = stx.sample(stx.inv(precision), key, num_samples=2)
     plan = stx.plan(
         query, rules=rules, limits=stx.Limits(max_dense_entries=2), verify_residuals=check
@@ -1685,7 +1688,7 @@ def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
     matrix = np.diag(d) + np.asarray(u @ u.T)
     key = jax.random.key(5)
     query = stx.sample(stx.inv(p), key, num_samples=3, method=method)
-    selected = stx.default_rules.without("root_inverse", "sample_inverse_whitened_update")
+    selected = stx.default_rules.without("sqrt_factor_inverse", "sample_inverse_whitened_update")
     plan = stx.plan(query, rules=selected, limits=stx.Limits(max_dense_entries=2))
     assert "sample_precision" in plan.explain(brief=True)
     assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan._program.body if ins.outputs)

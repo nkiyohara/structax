@@ -275,7 +275,7 @@ def test_all_minimizers_certify_stationary_initial_points(method, curvature, sta
     answer = minimize.results(objective, jnp.zeros(2), method=method)
     assert answer.status == status
     assert np.isnan(answer.value).all()
-    stationary = minimize.results(objective, jnp.zeros(2), method=method, check_minimum=False)
+    stationary = minimize.results(objective, jnp.zeros(2), method=method, verify_minimum=False)
     assert stationary.ok
     np.testing.assert_array_equal(stationary.value, np.zeros(2))
 

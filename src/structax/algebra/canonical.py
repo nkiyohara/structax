@@ -9,7 +9,7 @@ from ..fields import array_leaves
 from ..kernels.declare import SymbolicValue, active_builder
 from ..operators import Identity, Operator, Zero, operators_in, same
 from ..operators.helpers import promote_dtypes
-from ..properties import isometry, unitary
+from ..properties import isometric, unitary
 from .nodes import TensorNode, Wire, _Coefficient
 from .space import Axis, Signature, TensorSpace
 from .topology import Partition, components
@@ -86,7 +86,7 @@ def _cancellation(nodes, wires, boundary):
     degree = Counter(chain(boundary, *(f.ports for f in nodes)))
     candidates = defaultdict(list)
     for i, f in enumerate(nodes):
-        if isometry not in f.known_properties:
+        if isometric not in f.known_properties:
             continue
         legs = [(f.output_ports, f.input_ports, "columns")]
         if unitary in f.known_properties:
@@ -99,10 +99,10 @@ def _cancellation(nodes, wires, boundary):
             key = f.signature, side, inner
             for j, other in candidates[key, not f.conjugated]:
                 if same(f.value, nodes[j].value):
-                    premise = unitary if side == "rows" else isometry
+                    premise = unitary if side == "rows" else isometric
                     if unitary in getattr(f.value, "properties", ()) or (
                         unitary in f.known_properties
-                        and isometry not in getattr(f.value, "properties", ())
+                        and isometric not in getattr(f.value, "properties", ())
                     ):
                         premise = unitary
                     return (i, j), inner, tuple(zip(outer, other, strict=True)), (premise, side)
@@ -294,7 +294,7 @@ def canonicalize(nodes, wires, output_ports, input_ports, joins, coefficient):
         cancelled = tuple(nodes[i] for i in removed)
         nodes = tuple(f for i, f in enumerate(nodes) if i not in removed)
         nodes += _coefficient(cancelled, retained=nodes, cancellations=(law,))
-        # Each consumed index has already been summed by the isometry law.
+        # Each consumed index has already been summed by the isometric law.
         keep = [w for w in range(len(wires)) if w not in consumed]
         labels = {w: i for i, w in enumerate(keep)}
         nodes, wires, output_ports, input_ports = _fuse(

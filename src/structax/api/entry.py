@@ -133,14 +133,6 @@ class _ComputePolicy(Generic[_P]):
     def diagram(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Diagram:
         """Draw the builder's plan, naming input slots from its arguments."""
         sig = signature(self.build_queries)
-        # Older callers supplied input_names to the renderer. A builder that
-        # accepts that keyword always gets it.
-        if "input_names" in kwargs:
-            try:
-                sig.bind(*args, **kwargs)
-            except TypeError:
-                labels = kwargs.pop("input_names")
-                return self.plan(*args, **kwargs).diagram(input_names=labels)
         query = self.build_queries(*args, **kwargs)
         planned = plan(
             query, verify_residuals=self.verify_residuals, rules=self.rules, limits=self.limits

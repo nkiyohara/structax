@@ -18,7 +18,7 @@ from ._lean_tensor import _matrix_entries
 
 def _property_statement(matrix, prop):
     match prop.name:
-        case "isometry":
+        case "isometric":
             return f"{matrix}ᴴ * {matrix} = 1"
         case "unitary":
             return f"{matrix}ᴴ * {matrix} = 1 ∧ {matrix} * {matrix}ᴴ = 1"
@@ -65,7 +65,7 @@ class _PlanPremises:
         # canonicalization. Order follows traversal of the original query tree.
         records = iter(plan._cancellations)
         self.cancellations = []
-        for query in query_leaves(plan.structure.tree):
+        for query in query_leaves(plan._layout.tree):
             count = sum(
                 len(coeff.cancellations)
                 for op in operators_in(query)

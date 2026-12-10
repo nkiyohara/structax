@@ -200,10 +200,10 @@ def test_frechet_factorizations_use_fixed_bounded_inputs():
                 if isinstance(argument, Region):
                     check_body(argument.body)
 
-    forward, reverse = plan.forward.program, plan.reverse.scalar_program
+    forward, reverse = plan._forward.program, plan._reverse.scalar_program
     check_body(forward.body)
     check_body(reverse.body)
-    assert not variation(forward.body, forward.inputs[-len(plan.forward.floating) :])[1]
+    assert not variation(forward.body, forward.inputs[-len(plan._forward.floating) :])[1]
     assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 

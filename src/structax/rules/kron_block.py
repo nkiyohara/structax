@@ -46,7 +46,8 @@ from ..queries import (
     trace,
     working_precision,
 )
-from . import core, shapes
+from . import core
+from . import forms as factored_forms
 from .core import factorization, properties_of, reduction, rewrite
 from .factorizations import _diagonal_values
 from .forwarding import as_original
@@ -93,11 +94,11 @@ def _on_axis(axis, selected, remaining):
 
 
 @factorization(
-    shapes.blockwise,
+    factored_forms.blockwise,
     where=lambda a: _grid(a) is not None,
     proof="Structax.KronBlock.diagonal_kron_blockwise",
 )
-def kron_diagonal_to_stack(a: Sum) -> Operator:
+def kron_diagonal_to_mapped_direct_sum(a: Sum) -> Operator:
     """A diagonal Kronecker axis gives one block per coordinate on that axis.
     A full-grid diagonal contributes its matching entries to each block."""
     axis, widths = _grid(a)
@@ -171,13 +172,17 @@ def _blockwise_query(query):
 @reduction(
     Query,
     where=_blockwise_query,
-    forms=lambda a: (shapes.Request(a.operand if isinstance(a, Inverse) else a, shapes.blockwise),),
+    forms=lambda a: (
+        factored_forms.FormRequest(
+            a.operand if isinstance(a, Inverse) else a, factored_forms.blockwise
+        ),
+    ),
     proof="Structax.KronBlock.permute_kron_diagonal_blockwise",
 )
 def query_kron_blocks(query: Query, forms: Any):
     """A permutation preserves determinants and moves the samples and diagonal entries
     of the direct sum back to the original order."""
-    basis, blocks = shapes.blockwise.parts(forms[0])
+    basis, blocks = factored_forms.blockwise.parts(forms[0])
     if not isinstance(basis, (Identity, Permutation)):
         raise Unsupported("the block basis must be a permutation")
     if isinstance(query, SLogDet):
@@ -185,7 +190,7 @@ def query_kron_blocks(query: Query, forms: Any):
     if isinstance(query, Sample):
         return ask(
             apply(basis, ask(sample(blocks, query.key, num_samples=query.num_samples))),
-            columns=True,
+            per_column=True,
         )
     return ask(apply(basis, ask(diagonal(inv(blocks)))))
 
@@ -296,7 +301,7 @@ def kron_axes(coefficient):
 def _multi_forms(a):
     coefficient = a.operand if isinstance(a, Inverse) else a
     axes, _, _, _ = kron_axes(coefficient)
-    return tuple(shapes.Request(axis, _triangular_schur) for axis in axes)
+    return tuple(factored_forms.FormRequest(axis, _triangular_schur) for axis in axes)
 
 
 def _multi_parts(coefficient, forms):
@@ -442,13 +447,13 @@ def _inverse_sum_forms(a):
     axes, _, _, _ = kron_axes(a.operand)
     for axis in axes:
         if hermitian in properties_of(axis):
-            yield (shapes.Request(axis, shapes.eigen),)
+            yield (factored_forms.FormRequest(axis, factored_forms.eigen),)
 
 
 def _inverse_sum_blocks(a, forms, requests):
     axes, weights, shift, _ = kron_axes(a.operand)
     selected = next(i for i, axis in enumerate(axes) if same(axis, requests[0].operators))
-    basis, eigenvalues = shapes.eigen.parts(forms[0])
+    basis, eigenvalues = factored_forms.eigen.parts(forms[0])
     if unitary not in properties_of(basis):
         raise Unsupported("the separated eigenbasis must be unitary")
     values = weights[selected] * _diagonal_values(eigenvalues) + shift
@@ -513,7 +518,7 @@ rules = (
     logdet_kron_multi,
     eigvals_kron_multi,
     diagonal_inverse_kron_multi,
-    kron_diagonal_to_stack,
+    kron_diagonal_to_mapped_direct_sum,
     query_kron_blocks,
     distribute_kron_lowrank_over_diagonal,
 )

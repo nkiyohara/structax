@@ -3,7 +3,7 @@
 from dataclasses import replace
 from numbers import Real
 
-from ...operators import Applied, Kronecker, kron
+from ...operators import AppliedFunction, Kronecker, kron
 from ...properties import positive_definite
 from ...queries import Apply, Query
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
@@ -18,12 +18,12 @@ def _power_product(query):
     a = query.operator
     return (
         query.method is None
-        and isinstance(a, Applied)
+        and isinstance(a, AppliedFunction)
         and isinstance(a.operand, Kronecker)
         and (
-            a.function.name == "sqrt"
+            a.function.name == "sqrtm"
             or a.function is inv_sqrtm
-            or a.function.name == "power"
+            or a.function.name == "fractional_matrix_power"
             and isinstance(a.function.exponent, Real)
         )
         and all(positive_definite in properties_of(p) for p in a.operand.factors)

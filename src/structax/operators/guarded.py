@@ -18,7 +18,7 @@ from .helpers import Array, DType, transposed_properties
 class Guarded(Operator):
     """A linear map whose query results inherit a stored numerical status."""
 
-    bound_fields = ("operator",)
+    _bound_fields = ("operator",)
 
     operator: Operator
     # Status codes are integer indices into Status, including after an entry cast.
@@ -83,11 +83,11 @@ class Guarded(Operator):
     def matvec(self, x):
         return self.operator.matvec(x)
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         return action(self.operator, vector)
 
-    def diagonal_margins(self):
-        return self.operator.diagonal_margins()
+    def _diagonal_margins(self):
+        return self.operator._diagonal_margins()
 
     def norm_bound(self):
         return self.operator.norm_bound()

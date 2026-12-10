@@ -38,7 +38,7 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
         choice = select(graph)
         if choice is None:
             return False
-        if limits.max_memory_entries is not None or limits.max_flops is not None:
+        if limits.max_stored_entries is not None or limits.max_flops is not None:
             try:
                 choice = assemble_feasible(graph, choice).choice
             except SearchBudgetExceeded:

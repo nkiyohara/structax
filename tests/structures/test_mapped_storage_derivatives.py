@@ -21,7 +21,9 @@ def flops(cost):
 
 def storage(cost):
     return float(
-        cost.factor.memory + cost.checks.memory + sum(w.memory for w in cost.queries.values())
+        cost.factor.stored_entries
+        + cost.checks.stored_entries
+        + sum(w.stored_entries for w in cost.queries.values())
     )
 
 
@@ -65,13 +67,13 @@ def test_implicit_upper_mapped_constructors(backend):
     expected = np.stack([np.linalg.solve(band_matrix(x, y), z) for x, y, z in zip(ds, ls, rhs)])
     query = stx.batch(
         lambda d, lower, b: stx.solve(
-            stx.structures.block_tridiagonal(d, lower, stx.positive_definite), b
+            stx.structures.block_tridiagonal(d, lower, None, stx.positive_definite), b
         ),
         *map(array, (ds, ls, rhs)),
     )
     assert_close(value(query), expected, rtol=2e-11, atol=2e-11)
-    op = stx.direct_sum(
-        lambda d, lower: stx.structures.block_tridiagonal(d, lower, stx.positive_definite),
+    op = stx.mapped_direct_sum(
+        lambda d, lower: stx.structures.block_tridiagonal(d, lower, None, stx.positive_definite),
         array(ds),
         array(ls),
     )
@@ -89,7 +91,7 @@ def test_joint_selected_inverse_derivatives(backend, complex_):
     lower = array(lower)
 
     def query(diagonal):
-        op = stx.structures.block_tridiagonal(diagonal, lower, stx.positive_definite)
+        op = stx.structures.block_tridiagonal(diagonal, lower, None, stx.positive_definite)
         return (
             stx.solve(op, rhs),
             stx.structures.inverse_blocks(op),
@@ -138,7 +140,9 @@ def test_banded_determinant_linear_cost(backend, query_name):
         costs, entries = [], []
         for n in [8, 16, 32]:
             d, lower = band_data(n)
-            op = stx.structures.block_tridiagonal(array(d), array(lower), stx.positive_definite)
+            op = stx.structures.block_tridiagonal(
+                array(d), array(lower), None, stx.positive_definite
+            )
             query = getattr(stx, query_name)(op)
             cost = stx.cost(query, derivative=mode, limits=LIMITS)
             costs.append(flops(cost))
@@ -159,7 +163,7 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
     direction = array(np.ones_like(d) * (1 + 0.3j if complex_ else 1))
 
     def action(diagonal):
-        op = stx.direct_sum(stx.state_space.semiseparable_triangular, diagonal, u, v)
+        op = stx.mapped_direct_sum(stx.state_space.semiseparable_triangular, diagonal, u, v)
         return value(stx.apply(op, rhs)).real.sum()
 
     point = array(d)
@@ -279,9 +283,9 @@ def test_periodic_mapped_construction(backend, n):
     matrix[-2:, :2] += corner_lower
     matrix[:2, -2:] += corner_upper
     inputs = tuple(
-        array(np.stack((x, x))) for x in (lower, diagonal, upper, corner_lower, corner_upper)
+        array(np.stack((x, x))) for x in (diagonal, lower, upper, corner_lower, corner_upper)
     )
-    op = stx.direct_sum(stx.structures.periodic_block_tridiagonal, *inputs)
+    op = stx.mapped_direct_sum(stx.structures.periodic_block_tridiagonal, *inputs)
     rhs = array(np.arange(4 * n, dtype=float))
     expected = np.concatenate(
         (matrix @ to_host_array(rhs)[: 2 * n], matrix @ to_host_array(rhs)[2 * n :])
@@ -352,8 +356,8 @@ def test_two_leading_axes_symmetric_band_derivatives(backend):
     def query(diagonal):
         return stx.batch(
             lambda d, lwr, b: (
-                stx.solve(stx.structures.block_tridiagonal(d, lwr, stx.positive_definite), b),
-                stx.logdet(stx.structures.block_tridiagonal(d, lwr, stx.positive_definite)),
+                stx.solve(stx.structures.block_tridiagonal(d, lwr, None, stx.positive_definite), b),
+                stx.logdet(stx.structures.block_tridiagonal(d, lwr, None, stx.positive_definite)),
             ),
             diagonal,
             lower,
@@ -448,7 +452,9 @@ def test_empty_band_determinant_derivatives(backend):
 
     def objective(diagonal):
         return value(
-            stx.logdet(stx.structures.block_tridiagonal(diagonal, point, stx.positive_definite))
+            stx.logdet(
+                stx.structures.block_tridiagonal(diagonal, point, None, stx.positive_definite)
+            )
         )
 
     assert_close(objective(point), 0.0, rtol=2e-11, atol=2e-11)

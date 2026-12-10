@@ -16,8 +16,9 @@ from structax.algebra import Axis, TensorNetwork, einsum
 from structax.backends import by_name
 from structax.ir import ask
 from structax.operators import Dense
-from structax.queries import Contract
-from structax.rules import Rules, reduction, shapes
+from structax.queries import TensorEntries
+from structax.rules import Rules, reduction
+from structax.rules import forms as factored_forms
 
 
 @pytest.fixture(scope="module")
@@ -134,7 +135,7 @@ def test_weighted_wires_reduction_trace_and_order():
 
     def queries(weights):
         reduced = einsum("iji,jk->k|", a, TensorNetwork.from_diagonal(weights).H)
-        return Contract(reduced), Contract(copy)
+        return TensorEntries(operator=reduced), TensorEntries(operator=copy)
 
     with stx.use_backend("numpy"):
         plan = stx.plan(queries(w), limits=Limits(max_dense_entries=27))
@@ -257,7 +258,7 @@ def test_rectangular_tucker_apply_pullback(unseeded_nan_column):
         np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-5)
         for cotangent, reference in zip(pullback(seed), dense_pullback(seed), strict=True):
             np.testing.assert_allclose(cotangent, reference, rtol=2e-5, atol=2e-5)
-        program = plan.reverse.scalar_program
+        program = plan._reverse.scalar_program
         assert max(prod(out.shape) for ins in program.body for out in ins.outputs) <= p * q
 
 
@@ -371,15 +372,15 @@ def test_explicit_decompositions(form):
     from structax.rules.schur import schur_factorization
 
     decompositions = {
-        "lu": (lu, shapes.solvable, stx.full_column_rank),
-        "qr": (qr, shapes.isometric, stx.full_column_rank),
-        "eigh": (eigh, shapes.eigen, stx.positive_definite),
-        "cholesky": (cholesky, shapes.root, stx.positive_definite),
-        "schur": (schur_factorization, shapes.schur, stx.full_column_rank),
+        "lu": (lu, factored_forms.solvable, stx.full_column_rank),
+        "qr": (qr, factored_forms.isometric, stx.full_column_rank),
+        "eigh": (eigh, factored_forms.eigen, stx.positive_definite),
+        "cholesky": (cholesky, factored_forms.sqrt_factor, stx.positive_definite),
+        "schur": (schur_factorization, factored_forms.schur, stx.full_column_rank),
     }
     chosen, shape, promise = decompositions[form]
 
-    @reduction(Contract, forms=lambda a: (shapes.Request(a, shape),))
+    @reduction(TensorEntries, forms=lambda a: (factored_forms.FormRequest(a, shape),))
     def contract_from_form(a: Dense, forms):
         return ask(stx.dense_entries(forms[0]))
 
@@ -398,7 +399,10 @@ def test_explicit_decompositions(form):
     with stx.use_backend("numpy"):
         with stx.record_plans() as recording:
             saved = stx.factor(
-                stx.dense(a, promise), for_queries=Contract, rules=rules, limits=limits
+                stx.dense(a, promise),
+                for_queries=lambda op: TensorEntries(operator=op),
+                rules=rules,
+                limits=limits,
             )
         (plan,) = recording.plans
         assert chosen in plan.rules_used
@@ -466,7 +470,7 @@ def test_multi_axis_schur(product):
 def test_selected_pairwise_order(monkeypatch):
     rng = np.random.default_rng(42)
     a, b, c = [rng.normal(size=s) for s in ((12, 2), (2, 19), (19, 3))]
-    query = Contract(einsum("ia,ab,bj->i|j", a, b, c))
+    query = TensorEntries(operator=einsum("ia,ab,bj->i|j", a, b, c))
     products = []
     kernels = by_name("numpy").kernels
     contract = kernels["einsum"]
@@ -552,7 +556,9 @@ def test_cancelled_network_preserves_factor_status(check):
         d = stx.diag(np.array([2.0, 3.0]))
         op = TensorNetwork.from_array(stx.operators.Factored(d, d, np.int32(stx.Status.VIOLATED)))
         result = stx.results(
-            Contract(op - op), limits=Limits(max_dense_entries=4), verify_residuals=check
+            TensorEntries(operator=op - op),
+            limits=Limits(max_dense_entries=4),
+            verify_residuals=check,
         )
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()

@@ -38,7 +38,7 @@ from .algorithms import (
 class Semiseparable(Leaf):
     """A diagonal and two strict triangles stored in generator form."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     diagonal: Array
     u: Array
@@ -118,7 +118,7 @@ def _slice_semiseparable(op: Semiseparable, start: int, stop: int, valid):
 class SemiseparableTriangular(Leaf):
     """A triangular matrix stored as a diagonal and a strict-triangle recurrence."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     diagonal: Array | None
     u: Array | None
@@ -411,7 +411,7 @@ class BlockSemiseparable(Leaf):
     b: Array
     c: Array
     d: Array | Operator
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     def __post_init__(self):
         if any(len(x.shape) != 3 for x in (self.b, self.c)):
@@ -519,7 +519,7 @@ class SemiseparableQR(Leaf):
     cosine: Array
     sine: Array
     stride: int = static()
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     @property
     def shape(self):

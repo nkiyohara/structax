@@ -25,7 +25,7 @@ from .factor import (
     solve_sparse_triangular,
     sparse_cholesky,
     sparse_ldlt,
-    sparse_ldlt_root,
+    sparse_ldlt_sqrt_factor,
     sparse_lu,
     sparse_pinv_pullback,
     sparse_pinv_tangent,
@@ -54,7 +54,6 @@ from .updates import (
     update_sparse_cholesky,
     update_sparse_cholesky_columns,
 )
-from .updates import sparse_cholesky_update as sparse_cholesky_update
 
 rules = (
     sparse_qr,
@@ -66,7 +65,7 @@ rules = (
     assemble_sparse_product,
     sparse_cholesky,
     sparse_ldlt,
-    sparse_ldlt_root,
+    sparse_ldlt_sqrt_factor,
     sparse_lu,
     sparse_factors_with_selected_inverse,
     solve_sparse_triangular,
@@ -102,7 +101,7 @@ __all__ = [
     "assemble_sparse_product",
     "sparse_cholesky",
     "sparse_ldlt",
-    "sparse_ldlt_root",
+    "sparse_ldlt_sqrt_factor",
     "sparse_lu",
     "solve_sparse_triangular",
     "slogdet_sparse_triangular",
@@ -121,7 +120,6 @@ __all__ = [
     "Inertia",
     "inertia_from_congruence",
     "SparseCholeskyUpdate",
-    "update_sparse_cholesky",
     "update_sparse_cholesky_columns",
 ]
 

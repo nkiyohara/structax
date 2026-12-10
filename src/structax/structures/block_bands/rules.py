@@ -47,7 +47,7 @@ from ...queries import (
     working_precision,
 )
 from ...result import Status
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.closure_parts import determinant_of_part
 from ...rules.core import (
     Pullback,
@@ -90,7 +90,7 @@ _SELECTED = "A. M. Erisman and W. F. Tinney, Commun. ACM 18 (1975)"
 )
 def apply_structured_block_bidiagonal(a: BlockBidiagonal, vector: Array) -> Array:
     """Apply each diagonal and adjacent block through its own planned action."""
-    return a.apply_parts(vector, lambda part, value: ask(apply(part, value), columns=True))
+    return a._apply_parts(vector, lambda part, value: ask(apply(part, value), per_column=True))
 
 
 @rewrite(
@@ -103,7 +103,7 @@ def empty_block_banded(a: BlockBanded | BlockBidiagonal):
 
 
 @factorization(
-    (shapes.root, shapes.solvable),
+    (factored_forms.sqrt_factor, factored_forms.solvable),
     when=positive_definite,
     where=_is_tridiagonal,
     verifies=(positive_definite,),
@@ -120,7 +120,7 @@ def _needs_lu(a):
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     where=_needs_lu,
     proof="Structax.BlockBanded.lu",
     reference=_BANDED,
@@ -253,7 +253,7 @@ def _is_block_tridiagonal_inverse(a):
 
 
 def _inverse_factor_request(a):
-    return (shapes.Request(a.operand, shapes.solvable),)
+    return (factored_forms.FormRequest(a.operand, factored_forms.solvable),)
 
 
 @reduction(
@@ -409,16 +409,16 @@ def selected_inverse_block_cyclic(query: DiagonalEntries | Entries) -> Array:
     InverseBlocks,
     when=positive_definite,
     where=_is_tridiagonal,
-    forms=lambda a: (shapes.Request(a, shapes.root),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.sqrt_factor),),
     proof="Structax.BlockBanded.selected_inverse",
     reference=_SELECTED,
 )
-def inverse_blocks_from_root(a: BlockBanded, forms: Any, offset: int):
+def inverse_blocks_from_sqrt_factor(a: BlockBanded, forms: Any, offset: int):
     """Recover selected covariances from the shared bidiagonal Cholesky root.
 
     Each backward update preserves PSD by `Structax.ControlGramians.propagate_posSemidef`.
     """
-    (root,) = shapes.root.parts(forms[0])
+    (root,) = factored_forms.sqrt_factor.parts(forms[0])
     if not isinstance(root, BlockBidiagonal) or root.structured or abs(offset) > 1:
         raise Unsupported("selected covariance recurrence requires a bidiagonal array root")
     pivots, below = root.diagonal, root.off_diagonal
@@ -566,7 +566,9 @@ def _qr_parts(form):
     return None
 
 
-_banded_qr = shapes.Shape("banded QR", _qr_parts, part_names=("left factor", "right factor"))
+_banded_qr = factored_forms.FactoredForm(
+    "banded QR", _qr_parts, part_names=("left factor", "right factor")
+)
 
 
 def _can_qr(a):
@@ -589,7 +591,7 @@ def banded_qr(a: Banded | BlockBanded) -> Operator:
 @reduction(
     LeastSquares,
     batchable=True,
-    forms=lambda a: (shapes.Request(a, _banded_qr),),
+    forms=lambda a: (factored_forms.FormRequest(a, _banded_qr),),
     proof="Structax.BlockBanded.banded_lstsq",
     reference=_QR,
 )
@@ -605,14 +607,14 @@ def least_squares_banded(
         raise Unsupported("banded QR least squares requires the default rank and tolerance")
     left, right = _banded_qr.parts(forms[0])
     if isinstance(left, BandedQ):
-        coordinates = ask(apply(left.H, vector), columns=True)
-        return ask(solve(right, coordinates), columns=True)
-    coordinates = ask(solve(left, vector), columns=True)
-    return ask(apply(right.H, coordinates), columns=True)
+        coordinates = ask(apply(left.H, vector), per_column=True)
+        return ask(solve(right, coordinates), per_column=True)
+    coordinates = ask(solve(left, vector), per_column=True)
+    return ask(apply(right.H, coordinates), per_column=True)
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     where=lambda a: (
         a.shape[0] == a.shape[1]
         and (
@@ -621,7 +623,7 @@ def least_squares_banded(
             else not _is_tridiagonal(a)
         )
     ),
-    forms=lambda a: (shapes.Request(a, _banded_qr),),
+    forms=lambda a: (factored_forms.FormRequest(a, _banded_qr),),
     fallback_for=banded_lu,
     proof="Structax.BlockBanded.banded_qr",
     reference=_QR,
@@ -662,7 +664,7 @@ def _small_projected_inverse(a):
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     where=_small_projected_inverse,
     proof="Structax.BlockBanded.projected_qr",
     reference=_QR,
@@ -714,7 +716,7 @@ def diagonal_inv_block_bidiagonal(a: Inverse, offset: int) -> Array:
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=lambda a: _packed_layout(a) is not None,
     proof="Structax.BlockBanded.combine_bands",
 )
@@ -724,7 +726,7 @@ def combine_block_banded_terms(a: Sum) -> Operator:
 
 
 @factorization(
-    shapes.leaf,
+    factored_forms.leaf,
     where=lambda a: _packed_layout(a) is not None,
     proof="Structax.BlockBanded.multiply_bands",
 )
@@ -733,7 +735,7 @@ def multiply_block_banded(a: Product) -> Operator:
     return _pack_expression(a)
 
 
-_block_combination = shapes.Shape(
+_block_combination = factored_forms.FactoredForm(
     "block_combination", lambda a: (a,) if isinstance(a, (BlockDiagonal, MappedDirectSum)) else None
 )
 
@@ -753,7 +755,7 @@ def combine_block_diagonal_terms(a: Sum) -> Operator:
     where=lambda a: _aligned_sum(a, MappedDirectSum),
     proof="Structax.BlockBanded.combine_direct_sum",
 )
-def combine_stack_diagonal(a: Sum) -> Operator:
+def combine_mapped_direct_sum_diagonal(a: Sum) -> Operator:
     """A scalar diagonal shift splits over the blocks of a stack."""
     return _combine_direct_sum(a, MappedDirectSum)
 
@@ -775,12 +777,12 @@ def _block_closure_requests(a):
     subject = a.operand if isinstance(a, Inverse) else a
     options = []
     if isinstance(subject, (Sum, Product)) and _packed_layout(subject) is not None:
-        options.append((shapes.Request(subject, shapes.leaf),))
+        options.append((factored_forms.FormRequest(subject, factored_forms.leaf),))
     if (
         isinstance(subject, Sum)
         and (_aligned_sum(subject, BlockDiagonal) or _aligned_sum(subject, MappedDirectSum))
     ) or (isinstance(subject, Product) and _aligned_product(subject)):
-        options.append((shapes.Request(subject, _block_combination),))
+        options.append((factored_forms.FormRequest(subject, _block_combination),))
     return tuple(options)
 
 
@@ -798,10 +800,10 @@ def through_block_closure(query: Query, forms: Any) -> Any:
 
 
 @factorization(
-    (shapes.solvable, shapes.root, shapes.congruence),
+    (factored_forms.solvable, factored_forms.sqrt_factor, factored_forms.congruence),
     where=lambda a: bool(_block_closure_requests(a)),
     forms=lambda a, *, shape: tuple(
-        (shapes.Request(option[0], shape),) for option in _block_closure_requests(a)
+        (factored_forms.FormRequest(option[0], shape),) for option in _block_closure_requests(a)
     ),
     proof="Structax.Closure.factor_through_form",
 )
@@ -814,7 +816,7 @@ rules = (
     selected_inverse_entries,
     inverse_blocks_tangent,
     inverse_blocks_pullback,
-    inverse_blocks_from_root,
+    inverse_blocks_from_sqrt_factor,
     selected_inverse_blocks,
     solve_block_cyclic_auto,
     slogdet_block_cyclic,
@@ -826,7 +828,7 @@ rules = (
     combine_block_banded_terms,
     multiply_block_banded,
     combine_block_diagonal_terms,
-    combine_stack_diagonal,
+    combine_mapped_direct_sum_diagonal,
     multiply_aligned_block_diagonal,
     through_block_closure,
     block_closure_form,

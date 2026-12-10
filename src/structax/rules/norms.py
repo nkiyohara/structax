@@ -40,7 +40,7 @@ from ..queries import (
     working_precision,
 )
 from ..result import Status
-from . import shapes
+from . import forms as factored_forms
 from ._network_facts import single_node
 from .core import Pullback, derivative, reduction, tangent
 from .lowrank import PROOF, concat_lowrank, thin_parts
@@ -110,7 +110,7 @@ def norm_stored(a: Operator, ord: str | int) -> Any:
 
 
 @reduction(Norm, proof=PROOF + "frobenius_isometry")
-def norm_isometry(a: Permutation | Selection | Identity | DFT | Zero, ord: str | int) -> Any:
+def norm_isometric(a: Permutation | Selection | Identity | DFT | Zero, ord: str | int) -> Any:
     """The Frobenius norm of a selection is √k and that of a unitary is √n."""
     if ord != "fro":
         raise Unsupported("entry counts compute the Frobenius norm")
@@ -154,7 +154,7 @@ def norm_scaled(a: Sum, ord: str | int) -> Any:
 
 @reduction(
     Norm,
-    forms=lambda a: (shapes.Request(a, shapes.isometric),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.isometric),),
     where=lambda a: thin_parts(a) is not None or isinstance(a, Sum) and concat_lowrank.where(a),
     proof=PROOF + "frobenius_singular",
 )
@@ -195,7 +195,7 @@ def _needs_frobenius_fallback(a):
 
 @reduction(
     Norm,
-    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
     where=_needs_frobenius_fallback,
     proof=PROOF + "frobenius_entries",
 )
@@ -308,7 +308,7 @@ def spectral_norm_tangent(query: Norm, value: Any, d: Any, *, delegate) -> Any:
 
 rules = (
     norm_stored,
-    norm_isometry,
+    norm_isometric,
     norm_blocks,
     norm_scaled,
     norm_singular,

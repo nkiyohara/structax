@@ -11,7 +11,7 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
-from .._domain import domain_function, validate_errors
+from ..api.domain_functions import domain_function, validate_errors
 from ..api.registry import default_rules
 from ..backends import backend_of, canonical_dtype, register_kinds
 from ..fields import Structured, array_leaves, static
@@ -41,7 +41,7 @@ from .gaussian import Gaussian
 class StudentT(Structured):
     """A Student-t distribution with scalar degrees of freedom and an operator scale.
 
-    The operator holds the scale matrix or its inverse, as named by `form`, and is
+    The operator holds the scale matrix or its inverse, as named by `parameterization`, and is
     promised positive definite. Densities and draws use the input backend.
     Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
     Samples hold their events on the same axis, so `log_prob(sample(...))` reads
@@ -54,7 +54,7 @@ class StudentT(Structured):
     df: Any
     loc: Any
     operator: Operator
-    form: Literal["scale", "inverse_scale"] = static(kw_only=True, default="scale")
+    parameterization: Literal["scale", "inverse_scale"] = static(kw_only=True, default="scale")
     limits: Limits = static(kw_only=True, default=Limits())
     rules: Rules | None = static(kw_only=True, default=None, repr=False)
     errors: Literal["nan", "raise"] = static(default="nan", kw_only=True)
@@ -67,8 +67,8 @@ class StudentT(Structured):
         object.__setattr__(self, "event_axis", index(self.event_axis))
         _validate_method(self.method)
         object.__setattr__(self, "rules", default_rules if self.rules is None else self.rules)
-        if self.form not in ("scale", "inverse_scale"):
-            raise ValueError("form must be 'scale' or 'inverse_scale'")
+        if self.parameterization not in ("scale", "inverse_scale"):
+            raise ValueError("parameterization must be 'scale' or 'inverse_scale'")
         object.__setattr__(self, "operator", _positive_operator(self.operator))
         dtype = working_precision(self.operator)
         if dtype == "complex" or getattr(dtype, "kind", None) == "c":
@@ -96,7 +96,7 @@ class StudentT(Structured):
 
     def __repr__(self):
         return (
-            f"StudentT({self.form}={self.operator!r}, "
+            f"StudentT({self.parameterization}={self.operator!r}, "
             f"event_axis={self.event_axis}, errors={self.errors!r})"
         )
 
@@ -152,7 +152,7 @@ class StudentT(Structured):
             df,
             loc,
             inverse_scale,
-            form="inverse_scale",
+            parameterization="inverse_scale",
             limits=limits,
             errors=errors,
             verify_residuals=verify_residuals,
@@ -162,11 +162,11 @@ class StudentT(Structured):
         )
 
     def _gaussian(self):
-        form = "covariance" if self.form == "scale" else "precision"
+        parameterization = "covariance" if self.parameterization == "scale" else "precision"
         return Gaussian._create(
             self.operator,
             self.loc,
-            form,
+            parameterization,
             self.limits,
             rules=self.rules,
             errors=self.errors,
@@ -260,7 +260,9 @@ class StudentT(Structured):
     def marginal(self, indices) -> "StudentT":
         """Exact coordinate marginal, with unchanged degrees of freedom."""
         selected = self._gaussian().marginal(indices)
-        return replace(self, operator=selected.operator, loc=selected._parameter, form="scale")
+        return replace(
+            self, operator=selected.operator, loc=selected._parameter, parameterization="scale"
+        )
 
     def condition_on_coordinates(self, indices, values) -> "StudentT":
         """The conditional law of the other coordinates given ``x[indices] = values``.
@@ -306,7 +308,11 @@ class StudentT(Structured):
         # Keep invalid df in the resulting law so all subsequent queries inherit it.
         updated_df = kernels.where(status == int(Status.OK), df + len(observed), self.df)
         return replace(
-            self, df=updated_df, loc=updated_loc, operator=multiplier * schur, form="scale"
+            self,
+            df=updated_df,
+            loc=updated_loc,
+            operator=multiplier * schur,
+            parameterization="scale",
         )
 
 

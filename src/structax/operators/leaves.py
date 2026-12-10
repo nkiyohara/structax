@@ -36,7 +36,7 @@ from .helpers import (
 class Dense(Leaf):
     """A stored matrix."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     matrix: Array
 
@@ -48,7 +48,7 @@ class Dense(Leaf):
     def dtype(self):
         return canonical_dtype(self.matrix)
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         entries = kernels.astype(self.oriented(self.matrix), dtype=working_dtype(self.dtype))
         d = kernels.diagonal(entries)
         index = kernels.arange(entries, n=self.shape[0])
@@ -66,7 +66,7 @@ class Dense(Leaf):
 class Diagonal(Leaf):
     """`diag(values)`."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     values: Array
 
@@ -78,7 +78,7 @@ class Diagonal(Leaf):
     def dtype(self):
         return canonical_dtype(self.values)
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         d = kernels.astype(self.values, dtype=working_dtype(self.dtype))
         if self.orientation in ("adjoint", "conjugate"):
             d = kernels.conj(d)
@@ -102,7 +102,7 @@ class Diagonal(Leaf):
 class Identity(Leaf):
     """The identity on 𝔽ⁿ."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     scalar_type: DType = static(default=None)
@@ -131,7 +131,7 @@ class Triangular(Leaf):
     """A triangular matrix. Only the named triangle of `matrix` is read; `unit` takes the
     diagonal as ones."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     matrix: Array
     lower: bool = static(default=True)
@@ -187,7 +187,7 @@ def _scalar_triangle(op: Triangular) -> bool:
 class Orthonormal(Leaf):
     """A matrix with orthonormal columns: unitary when square, an isometry when tall."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     matrix: Array
 
@@ -216,7 +216,7 @@ class Permutation(Leaf):
     """`x ↦ x[indices]`. The indices are an array, since a pivoted factorization
     computes them."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     indices: Array = field(metadata={"coordinate": lambda op: op.indices.shape[0]})
     scalar_type: DType = static(default=None, kw_only=True)
@@ -260,7 +260,7 @@ class Selection(Leaf):
     picked from. The indices are an array, so one plan serves new indices of the same
     length."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     indices: Array = field(metadata={"coordinate": lambda op: op.n})
     n: int = static()
@@ -341,7 +341,7 @@ class Sparse(Leaf):
     duplicates adding. The arrays are inputs, so one plan serves new entries and
     coordinates with the same number of entries; the shape is static."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     values: Array
     rows: Array = field(metadata={"coordinate": lambda op: op.size[0]})
@@ -400,7 +400,7 @@ class Linear(Leaf):
     lets derivatives reach them.
     """
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     bounded = False
 
@@ -440,7 +440,7 @@ class Linear(Leaf):
 class Zero(Leaf):
     """The zero map from 𝔽ⁿ to 𝔽ᵐ. It holds nothing."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     size: tuple[int, int] = static()
     scalar_type: DType = static(default=None)
@@ -467,7 +467,7 @@ class Circulant(Leaf):
     """The circulant matrix with first column `column`. The DFT transform
     diagonalizes it."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     column: Array
 
@@ -511,7 +511,7 @@ class Toeplitz(Leaf):
     part of the structure.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     column: Array
     row: Array | None
@@ -550,7 +550,7 @@ class Banded(Leaf):
     """A square banded matrix: `bands[i]` holds the diagonal at `offsets[i]`, positive
     above the main diagonal, each of length n − |offset|."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
@@ -564,7 +564,7 @@ class Banded(Leaf):
     def dtype(self):
         return promote_dtypes(*(canonical_dtype(band) for band in self.bands))
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         n = self.shape[0]
         d = kernels.zeros((n,), dtype=working_dtype(self.dtype), like=self.bands[0])
         off = kernels.real(d)
@@ -620,7 +620,7 @@ class ToeplitzLevinson(Leaf):
     error variances. It has no `matvec`; it is solved with by the Gohberg–Semencul
     formula and gives its log determinant from the variances."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     bounded = False
     last: Array
@@ -642,7 +642,7 @@ class BandedLU(Leaf):
     of a permutation and banded triangles expresses. It has no `matvec`; it is what the
     banded LU factorization returns, and is solved with directly."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     bounded = False
 
@@ -664,7 +664,7 @@ class BandedLU(Leaf):
 class DFT(Leaf):
     """The unitary discrete DFT transform on 𝔽ⁿ. It holds no scalars."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     scalar_type: DType = static(default="complex", kw_only=True)
@@ -701,7 +701,7 @@ class DST(Leaf):
     """The orthogonal discrete sine transform (DST-I) on ℝⁿ, which diagonalizes every
     symmetric tridiagonal Toeplitz matrix. It holds no scalars and is its own inverse."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     scalar_type: DType = static(default=None, kw_only=True)
@@ -735,7 +735,7 @@ def _direct_leaf_solve(
 class DCT(Leaf):
     """The orthonormal DCT-II on a cell-centered grid."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     n: int = static()
     properties: frozenset[Property] = static(default=frozenset((unitary,)), kw_only=True)
@@ -786,7 +786,7 @@ class DCT(Leaf):
 class ReflectiveTridiagonal(Leaf):
     """A real symmetric tridiagonal stencil with cell-centered reflection."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     center: Array
     neighbor: Array
@@ -818,7 +818,7 @@ class ReflectiveTridiagonal(Leaf):
 class SymplecticForm(Operator):
     """The symplectic form J with upper-right block I and lower-left block −I."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     m: int = static()
     scalar_type: DType = static(default=None)

@@ -34,7 +34,9 @@ def test_a_block_diagonal_samples_block_by_block():
     a = random_spd(3, seed=rng)
     K = stx.block_diag(stx.dense(a, stx.positive_definite), stx.diag(d[:2], stx.positive_definite))
     query = stx.sample(K, jax.random.key(1), num_samples=draws)
-    assert "root_block_diagonal" in stx.explain(query, limits=stx.Limits(max_dense_entries=9))
+    assert "sqrt_factor_block_diagonal" in stx.explain(
+        query, limits=stx.Limits(max_dense_entries=9)
+    )
     expected = np.zeros((5, 5))
     expected[:3, :3], expected[3:, 3:] = a, np.diag(d[:2])
     covariance_close(
@@ -291,10 +293,10 @@ def test_a_false_promise_on_a_term_is_reported():
     assert np.isnan(answer.value).all()
 
 
-@pytest.mark.parametrize("kind", ["direct_sum", "congruence"])
+@pytest.mark.parametrize("kind", ["mapped_direct_sum", "congruence"])
 def test_a_bad_block_or_congruence_middle_invalidates_all_draws(kind):
     middle = stx.diag(jnp.array([2.0, -1.0]), stx.positive_definite)
-    if kind == "direct_sum":
+    if kind == "mapped_direct_sum":
         K = stx.block_diag(stx.identity(1), middle)
     else:
         x = stx.dense(jnp.array([[1.0, 0.0], [2.0, 0.0], [-1.0, 0.0]]))

@@ -9,7 +9,7 @@ import structax as stx
 from structax.algebra import Axis, TensorNetwork
 from structax.errors import PlanningError
 from structax.operators import Factored, guard_operator
-from structax.queries import Contract
+from structax.queries import TensorEntries
 from structax.rules.tensor_network import rules as tensor_network_rules
 
 
@@ -32,14 +32,14 @@ def assert_value(result, expected):
 @pytest.mark.parametrize("shape", [(), (3,), (2, 3), (2, 3, 4), (0, 2), (2, 0), (2, 0, 3)])
 def test_contract_preserves_axes_and_dtype(shape):
     data = np.arange(prod(shape), dtype=np.float32).reshape(shape)
-    query = Contract(TensorNetwork.from_array(data))
+    query = TensorEntries(operator=TensorNetwork.from_array(data))
     compiled = plan(query, max_dense_entries=0)
     assert_value(compiled.results(query), data)
     assert compiled(query).dtype == data.dtype
     assert set(compiled.rules_used).intersection(tensor_network_rules)
     if 0 in shape:
         (empty,) = [i for i in compiled._program.body if i.op == "zeros"]
-        assert int(empty.work.flops) == int(empty.work.memory) == 0
+        assert int(empty.work.flops) == int(empty.work.stored_entries) == 0
         assert all(int(work.flops) == 0 for work in compiled.cost().queries.values())
 
 
@@ -49,7 +49,7 @@ def test_repeated_boundary_ports_embed_a_weighted_copy():
     reference = np.zeros((3, 3, 3), dtype=w.dtype)
     i = np.arange(3)
     reference[i, i, i] = w.conj()
-    queries = Contract(net), stx.dense_entries(net)
+    queries = TensorEntries(operator=net), stx.dense_entries(net)
     tensor, matrix = plan(queries, max_dense_entries=27).results(queries)
     assert_value(tensor, reference)
     assert_value(matrix, reference.reshape(net.shape))
@@ -62,7 +62,7 @@ def test_weighted_chain_uses_cheapest_order_and_budgets_formation():
     rng = np.random.default_rng(811)
     a, b, c = (rng.normal(size=shape) for shape in ((30, 2), (2, 40), (40, 3)))
     net = stx.einsum("ij,jk,kl->il", a, b, c)
-    query = Contract(net)
+    query = TensorEntries(operator=net)
     compiled = plan(query, max_dense_entries=90)
     assert_value(compiled.results(query), a @ b @ c)
     binary = [i for i in compiled._program.body if i.op == "einsum" and len(i.inputs) == 2]
@@ -84,7 +84,7 @@ def test_weighted_chain_uses_cheapest_order_and_budgets_formation():
 def test_scalar_contraction_rejects_oversized_intermediate():
     rng = np.random.default_rng(621)
     matrices = tuple(rng.normal(size=(4, 4)) for _ in range(3))
-    query = Contract(stx.einsum("ij,jk,ki->", *matrices))
+    query = TensorEntries(operator=stx.einsum("ij,jk,ki->", *matrices))
     with pytest.raises(PlanningError):
         plan(query, max_dense_entries=15)
     assert_value(plan(query, max_dense_entries=16).results(query), np.einsum("ij,jk,ki", *matrices))
@@ -106,7 +106,7 @@ def test_structured_generator_delegation(kind):
     query = stx.apply(net, x)
     compiled = plan(query, max_dense_entries=0)
     assert_value(compiled.results(query), reference @ x)
-    query = Contract(net)
+    query = TensorEntries(operator=net)
     assert_value(plan(query, max_dense_entries=49).results(query), reference)
 
 
@@ -120,7 +120,7 @@ def test_rebound_stored_status_reaches_output(kind, empty):
         net = TensorNetwork.from_array(leaf)
         if empty:
             net = net.tensor_product(TensorNetwork.from_array(np.empty(0)))
-        return Contract(net)
+        return TensorEntries(operator=net)
 
     query = make(stx.Status.OK)
     compiled = plan(query, max_dense_entries=4)
@@ -131,7 +131,7 @@ def test_rebound_stored_status_reaches_output(kind, empty):
 
 
 def test_nonfinite_contraction_has_a_failure_status():
-    query = Contract(stx.einsum("i,i->", np.array([np.inf]), np.ones(1)))
+    query = TensorEntries(operator=stx.einsum("i,i->", np.array([np.inf]), np.ones(1)))
     result = plan(query).results(query)
     assert not result.ok
     assert np.isnan(result.value)
@@ -170,7 +170,9 @@ def test_observables_on_complex_network_under_formation_cap():
 def test_high_rank_boundary_exceeds_the_einsum_alphabet():
     left = np.array([1.0, -2.0]).reshape((2,) + (1,) * 26)
     right = np.array([3.0, 4.0]).reshape((1,) * 26 + (2,))
-    query = Contract(TensorNetwork.from_array(left).tensor_product(TensorNetwork.from_array(right)))
+    query = TensorEntries(
+        operator=TensorNetwork.from_array(left).tensor_product(TensorNetwork.from_array(right))
+    )
     expected = np.outer(left.ravel(), right.ravel()).reshape(left.shape + right.shape)
     assert_value(plan(query, max_dense_entries=4).results(query), expected)
 
@@ -248,7 +250,7 @@ def test_norm_of_composed_structured_leaves_under_formation_limit():
     )
 
 
-@pytest.mark.parametrize("query", [Contract, stx.dense_entries])
+@pytest.mark.parametrize("query", [lambda a: TensorEntries(operator=a), stx.dense_entries])
 def test_implicit_formation_allowance_includes_requested_output(query):
     data = np.arange(6.0).reshape(3, 2)
     result = query(stx.einsum("ir,jr->ij", data, data))

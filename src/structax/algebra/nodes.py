@@ -9,7 +9,7 @@ from typing import Any
 from .. import kernels
 from ..fields import Structured, array_leaves, static
 from ..operators import Identity, Operator, Orthonormal
-from ..properties import Property, hermitian, implied, isometry, unitary
+from ..properties import Property, hermitian, implied, isometric, unitary
 from .space import Axis, Signature
 
 
@@ -81,8 +81,8 @@ class TensorNode(Structured):
             raise ValueError("identity and Hermitian generators require an endomorphism")
         if unitary in props and self.signature.outputs.size != self.signature.inputs.size:
             raise ValueError("unitary needs equally sized spaces")
-        if isometry in props and self.signature.outputs.size < self.signature.inputs.size:
-            raise ValueError("an isometry needs at least as many rows as columns")
+        if isometric in props and self.signature.outputs.size < self.signature.inputs.size:
+            raise ValueError("an isometric map needs at least as many rows as columns")
 
     @cached_property
     def known_properties(self):
@@ -93,7 +93,7 @@ class TensorNode(Structured):
         if isinstance(self.value, Orthonormal):
             m, n = self.value.shape
             if m >= n:
-                props.add(isometry)
+                props.add(isometric)
             if m == n:
                 props.add(unitary)
         return implied(props)

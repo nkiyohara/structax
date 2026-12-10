@@ -9,7 +9,7 @@ from ..kernels.cost import Work
 def _batch_work(work, count, *, sequential=False):
     return Work(
         work.flops * count,
-        work.memory * count,
+        work.stored_entries * count,
         work.depth * (count if sequential else int(count != 0)),
         tuple((name, amount * count) for name, amount in work.kernel_flops),
     )

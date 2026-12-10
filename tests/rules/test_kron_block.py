@@ -15,7 +15,7 @@ from structax.operators import Product
 from structax.rules.identities import factor_out_kronecker
 from structax.rules.kron_block import (
     distribute_kron_lowrank_over_diagonal,
-    kron_diagonal_to_stack,
+    kron_diagonal_to_mapped_direct_sum,
     query_kron_blocks,
 )
 
@@ -98,7 +98,7 @@ def test_joint_lowrank_plan(m, n, form, axis, complex_data):
     ]
     assert steps and {step.choice[1] for step in steps} == {axis}
     assert f"[axis {axis} of K.terms[0]]" in plan.explain()
-    assert kron_diagonal_to_stack in plan.rules_used
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
     small = min(m, n)
     sizes = factor_sizes(plan)
     assert (small, small) in sizes
@@ -142,7 +142,10 @@ def test_direct_sum_queries(axis):
         stx.sample(k, jax.random.key(axis), num_samples=count),
     )
     plan = stx.plan(queries, rules=RULES, limits=stx.Limits(max_dense_entries=n**2))
-    assert kron_diagonal_to_stack in plan.rules_used and query_kron_blocks in plan.rules_used
+    assert (
+        kron_diagonal_to_mapped_direct_sum in plan.rules_used
+        and query_kron_blocks in plan.rules_used
+    )
     solve, logdet, inverse_diagonal, sample = plan.results(queries)
     check_solve_and_logdet((solve, logdet), matrix, y)
     assert inverse_diagonal.ok and sample.ok
@@ -163,7 +166,7 @@ def test_array_scalar_weight_on_identity_axis_reuses_block_plan():
 
     array_queries = queries(jnp.asarray(1.5))
     plan = stx.plan(array_queries, limits=limits)
-    assert kron_diagonal_to_stack in plan.rules_used
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
     python_results = stx.results(queries(1.5), limits=limits)
     for array, python in zip(plan.results(array_queries), python_results, strict=True):
         assert array.ok and python.ok
@@ -260,7 +263,7 @@ def test_torch_cpu():
     arrays = [torch.tensor(part, device="cpu") for part in parts]
     queries = solve_and_logdet(coefficient(*arrays), torch.tensor(y, device="cpu"))
     plan = stx.plan(queries, rules=RULES)
-    assert kron_diagonal_to_stack in plan.rules_used
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
     results = plan.results(queries)
     assert all(isinstance(result.value, torch.Tensor) for result in results)
     check_solve_and_logdet(results, dense_coefficient(*parts), y)
@@ -287,7 +290,7 @@ def _check_grouped_lowrank_updates(m, n):
     ) + np.diag(noise)
     queries = solve_and_logdet(k, y)
     plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=100))
-    assert kron_diagonal_to_stack in plan.rules_used
+    assert kron_diagonal_to_mapped_direct_sum in plan.rules_used
     assert "grouped update" in plan.explain()
     check_solve_and_logdet(plan.results(queries), expected, y)
 

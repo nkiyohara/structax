@@ -360,14 +360,14 @@ class Work:
     """
 
     flops: Poly | int = 0
-    memory: Poly | int = 0
+    stored_entries: Poly | int = 0
     depth: Poly | int | None = None
     kernel_flops: tuple[tuple[str, Poly], ...] = ()
 
     def __post_init__(self):
         if self.depth is None:
-            object.__setattr__(self, "depth", int(self.flops != 0 or self.memory != 0))
-        for name in ("flops", "memory", "depth"):
+            object.__setattr__(self, "depth", int(self.flops != 0 or self.stored_entries != 0))
+        for name in ("flops", "stored_entries", "depth"):
             object.__setattr__(self, name, Poly.constant(getattr(self, name)))
         if not self.kernel_flops:
             classes = {"other": self.flops} if self.flops.terms else {}
@@ -397,9 +397,13 @@ class Work:
         )
 
     @classmethod
-    def _from_partition(cls, flops, memory, depth, classes):
+    def _from_partition(cls, flops, stored_entries, depth, classes):
         result = object.__new__(cls)
-        for name, amount in (("flops", flops), ("memory", memory), ("depth", depth)):
+        for name, amount in (
+            ("flops", flops),
+            ("stored_entries", stored_entries),
+            ("depth", depth),
+        ):
             object.__setattr__(result, name, amount)
         result._set_classes(classes)
         return result
@@ -425,7 +429,9 @@ class Work:
                 for name, amount in work.kernel_flops
             ):
                 return sum(works, finish() + work)
-            for total, amount in zip(totals, (work.flops, work.memory, work.depth), strict=True):
+            for total, amount in zip(
+                totals, (work.flops, work.stored_entries, work.depth), strict=True
+            ):
                 total.add(amount)
             for name, amount in work.kernel_flops:
                 if name not in classes:
@@ -437,7 +443,7 @@ class Work:
         """Rename all symbolic dimensions, including depth and class arithmetic."""
         return Work(
             self.flops.substitute(mapping),
-            self.memory.substitute(mapping),
+            self.stored_entries.substitute(mapping),
             self.depth.substitute(mapping),
             tuple((name, amount.substitute(mapping)) for name, amount in self.kernel_flops),
         )
@@ -450,13 +456,13 @@ class Work:
                 classes[name] = classes.get(name, zero) + amount
             return Work._from_partition(
                 self.flops + other.flops,
-                self.memory + other.memory,
+                self.stored_entries + other.stored_entries,
                 self.depth + other.depth,
                 classes,
             )
         return Work(
             self.flops + other.flops,
-            self.memory + other.memory,
+            self.stored_entries + other.stored_entries,
             self.depth + other.depth,
             self.kernel_flops + other.kernel_flops,
         )
@@ -482,8 +488,8 @@ class Cost:
     def dominant(self) -> tuple[str, Work] | None:
         """The stage with the most flops, breaking ties by stored entries."""
         stages = (("factor", self.factor), *self.queries.items(), ("checks", self.checks))
-        name, work = max(stages, key=lambda stage: (stage[1].flops, stage[1].memory))
-        return (name, work) if work.flops != 0 or work.memory != 0 else None
+        name, work = max(stages, key=lambda stage: (stage[1].flops, stage[1].stored_entries))
+        return (name, work) if work.flops != 0 or work.stored_entries != 0 else None
 
     def _rows(self):
         def total(value):
@@ -495,7 +501,7 @@ class Cost:
             return str(poly)
 
         for name, work in (("factor", self.factor), *self.queries.items(), ("checks", self.checks)):
-            yield name, total(work.flops), total(work.memory), total(work.depth)
+            yield name, total(work.flops), total(work.stored_entries), total(work.depth)
 
     def _size_bindings(self) -> str:
         return ", ".join(
@@ -506,7 +512,8 @@ class Cost:
     def __str__(self) -> str:
         table = ["stage | flops | stored entries | depth"]
         table.extend(
-            f"{name} | {flops} | {memory} | {depth}" for name, flops, memory, depth in self._rows()
+            f"{name} | {flops} | {stored_entries} | {depth}"
+            for name, flops, stored_entries, depth in self._rows()
         )
         if self.sizes:
             table.append(self._size_bindings())
@@ -516,9 +523,9 @@ class Cost:
         """Show the cost by stage in a notebook."""
         rows = "".join(
             f'<tr><th scope="row" style="text-align:left;font-weight:normal">{escape(name)}</th>'
-            f"<td><code>{escape(flops)}</code></td><td><code>{escape(memory)}</code></td>"
+            f"<td><code>{escape(flops)}</code></td><td><code>{escape(stored_entries)}</code></td>"
             f"<td><code>{escape(depth)}</code></td></tr>"
-            for name, flops, memory, depth in self._rows()
+            for name, flops, stored_entries, depth in self._rows()
         )
         sizes = f"<p>Sizes <code>{escape(self._size_bindings())}</code></p>" if self.sizes else ""
         return (

@@ -26,7 +26,7 @@ def forward_query(query: Query, operator: Operator):
     the parent's columns for every query kind; scalar and tuple results use their original
     schemas. Casting uses ordinary differentiable kernels and retains guards.
     """
-    value = ask(replace(query, operator=operator), columns=True)
+    value = ask(replace(query, operator=operator), per_column=True)
     schema = query.output_spec(properties_of(query.operator))
     if isinstance(value, tuple):
         return tuple(as_original(v, part[1]) for v, part in zip(value, schema, strict=True))

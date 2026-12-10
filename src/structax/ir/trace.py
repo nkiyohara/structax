@@ -513,16 +513,16 @@ def measure(name: DiagnosticName, value: Value) -> None:
     current().diagnostics[name] = value
 
 
-def ask(query: Query, *, columns: bool = False) -> Value | tuple[Value, ...]:
+def ask(query: Query, *, per_column: bool = False) -> Value | tuple[Value, ...]:
     """The value or tuple of values of a smaller query, to be answered by the plan.
 
     The planner decides how after the body returns, choosing among all the ways to
     answer it so that work shared across the whole plan is counted once. The statuses
     of that answer become guards of the returned value.
-    With `columns=True` its columns must be the caller's columns in order; otherwise
+    With `per_column=True` its columns must be the caller's columns in order; otherwise
     their statuses are reduced to a single worst status.
     """
-    return current().hole(query, columns=columns)
+    return current().hole(query, columns=per_column)
 
 
 def require(holds: Value, otherwise: Status = Status.UNRESOLVED, *, per_column=False) -> Value:

@@ -6,7 +6,7 @@ from .. import kernels
 from ..errors import Unsupported
 from ..ir import ask
 from ..operators import (
-    Applied,
+    AppliedFunction,
     BlockDiagonal,
     Inverse,
     MappedDirectSum,
@@ -26,7 +26,8 @@ from ..queries import (
     SLogDet,
     diagonal,
 )
-from . import core, shapes
+from . import core
+from . import forms as factored_forms
 from .closure_parts import Array
 from .core import reduction
 from .forwarding import as_original, forward_query
@@ -35,10 +36,10 @@ from .schur_values import magnitude_order
 
 @reduction(
     DenseEntries,
-    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
     proof="Structax.Closure.matrix_from_dense",
 )
-def matrix_from_dense(a: Operator, forms: Any) -> Array:
+def dense_entries_from_dense(a: Operator, forms: Any) -> Array:
     """A stored matrix gives all entries in its declared orientation."""
     (stored,) = forms
     return stored.oriented(stored.matrix)
@@ -52,8 +53,8 @@ def _coefficient(a):
 
 def _to_solve_with(a: Operator) -> Any:
     """A request for the operand of an inverse, or for `a` itself, in solvable form."""
-    if isinstance(a, Applied):
-        return (shapes.Request(a, shapes.eigen),)
+    if isinstance(a, AppliedFunction):
+        return (factored_forms.FormRequest(a, factored_forms.eigen),)
     coefficient = _coefficient(a)
     subject = a if coefficient is None else coefficient
     # A direct sum delegates these queries to its blocks. Factoring the whole sum
@@ -63,13 +64,13 @@ def _to_solve_with(a: Operator) -> Any:
         return ()
     options = (
         []
-        if shapes.solvable.parts(subject) is not None
-        else [(shapes.Request(subject, shapes.solvable),)]
+        if factored_forms.solvable.parts(subject) is not None
+        else [(factored_forms.FormRequest(subject, factored_forms.solvable),)]
     )
     if isinstance(a, Inverse):
-        options.append((shapes.Request(subject, shapes.blockwise),))
-    if shapes.homogeneous_leaf_sum(subject):
-        options.append((shapes.Request(subject, shapes.leaf),))
+        options.append((factored_forms.FormRequest(subject, factored_forms.blockwise),))
+    if factored_forms.homogeneous_leaf_sum(subject):
+        options.append((factored_forms.FormRequest(subject, factored_forms.leaf),))
     return tuple(options)
 
 
@@ -80,7 +81,10 @@ def _to_solve_with(a: Operator) -> Any:
         (
             isinstance(query, (LogDet, SLogDet, LogAbsDet, DiagonalEntries))
             or isinstance(query, Apply)
-            and (isinstance(query.operator, Applied) or _coefficient(query.operator) is not None)
+            and (
+                isinstance(query.operator, AppliedFunction)
+                or _coefficient(query.operator) is not None
+            )
         )
         and bool(_to_solve_with(query.operator))
     ),
@@ -101,7 +105,7 @@ def through_a_form(query: Query, forms: Any) -> Any:
 
 @reduction(
     Eigenvalues,
-    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
     proof="Structax.Spectral.eigvals_from_eigen",
 )
 def eigvals_from_eigen(a: Operator, forms: Any, k: int | None, which: str) -> Array:
@@ -110,7 +114,7 @@ def eigvals_from_eigen(a: Operator, forms: Any, k: int | None, which: str) -> Ar
     """
     if k is not None:
         raise Unsupported("a partial spectrum needs a named iterative method")
-    _, middle = shapes.eigen.parts(forms[0])
+    _, middle = factored_forms.eigen.parts(forms[0])
     properties = core.properties_of(a)
     _, dtype = Eigenvalues(operator=a).output_spec(properties)
     values = as_original(ask(diagonal(middle)), dtype)
@@ -122,7 +126,7 @@ def eigvals_from_eigen(a: Operator, forms: Any, k: int | None, which: str) -> Ar
 
 
 rules = (
-    matrix_from_dense,
+    dense_entries_from_dense,
     through_a_form,
     eigvals_from_eigen,
 )

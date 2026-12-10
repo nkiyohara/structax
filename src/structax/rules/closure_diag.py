@@ -46,15 +46,15 @@ from ..queries import (
     trace,
     working_precision,
 )
-from . import shapes
+from . import forms as factored_forms
 from .closure_parts import Array, _checked_reciprocal, _selected_principal
 from .core import factorization, reduction
 from .forwarding import as_original
 
 
 @factorization(
-    shapes.diagonal,
-    where=lambda a: shapes.diagonal_expression(a.operand),
+    factored_forms.diagonal,
+    where=lambda a: factored_forms.diagonal_expression(a.operand),
     proof="Structax.Closure.diagonal_inverse_diagonal",
 )
 def inverse_diagonal_form(a: Inverse) -> Operator:
@@ -64,7 +64,7 @@ def inverse_diagonal_form(a: Inverse) -> Operator:
 
 @reduction(
     DiagonalEntries,
-    where=lambda a: shapes.diagonal_expression(a.operand),
+    where=lambda a: factored_forms.diagonal_expression(a.operand),
     proof="Structax.Closure.diagonal_inverse_diagonal",
 )
 def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
@@ -82,7 +82,8 @@ def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
         isinstance(q.operator, Product)
         and not q.offset
         and any(
-            shapes.diagonal_expression(p) for p in (q.operator.factors[0], q.operator.factors[-1])
+            factored_forms.diagonal_expression(p)
+            for p in (q.operator.factors[0], q.operator.factors[-1])
         )
     ),
     proof="Structax.Closure.diagonal_outer",
@@ -92,9 +93,9 @@ def diagonal_outer(query: DiagonalEntries) -> Array:
     parts = list(query.operator.factors)
     count = query.span()[2]
     scales = []
-    while len(parts) > 1 and shapes.diagonal_expression(parts[0]):
+    while len(parts) > 1 and factored_forms.diagonal_expression(parts[0]):
         scales.append(ask(diagonal(parts.pop(0)))[:count])
-    while len(parts) > 1 and shapes.diagonal_expression(parts[-1]):
+    while len(parts) > 1 and factored_forms.diagonal_expression(parts[-1]):
         scales.append(ask(diagonal(parts.pop()))[:count])
     dtype = query.output_spec(frozenset())[1]
     values = (*scales, ask(diagonal(reduce(matmul, parts))))
@@ -118,12 +119,12 @@ def _stored_thin_factor(part: Operator) -> bool:
     )
 
 
-def _thin_product_forms(a: Product) -> tuple[shapes.Request, ...]:
+def _thin_product_forms(a: Product) -> tuple[factored_forms.FormRequest, ...]:
     left, right = _thin_product_halves(a)
     requests = []
     for part in (left.T, right):
         if not _stored_thin_factor(part):
-            requests.append(shapes.Request(part, shapes.dense))
+            requests.append(factored_forms.FormRequest(part, factored_forms.dense))
     return tuple(requests)
 
 
@@ -149,7 +150,7 @@ def diagonal_thin_product(query: DiagonalEntries, forms: Any) -> Array:
         if _stored_thin_factor(part):
             leaf = part.factors[-1]
             return ask(apply(reduce(matmul, part.factors[:-1]), leaf.oriented(leaf.matrix)))
-        stored = shapes.dense.parts(next(formed))[0]
+        stored = factored_forms.dense.parts(next(formed))[0]
         return stored.oriented(stored.matrix)
 
     return kernels.sum(rows(left.T) * rows(right), axis=0)
@@ -161,7 +162,7 @@ def diagonal_thin_product(query: DiagonalEntries, forms: Any) -> Array:
         isinstance(q.operator, Product)
         and not q.offset
         and isinstance(q.operator.factors[0], Permutation)
-        and shapes.adjoint_pair(q.operator.factors[0], q.operator.factors[-1])
+        and factored_forms.adjoint_pair(q.operator.factors[0], q.operator.factors[-1])
     ),
     proof="Structax.Closure.diagonal_permutation_conjugate",
 )
@@ -178,12 +179,12 @@ def diagonal_permutation_conjugate(query: DiagonalEntries) -> Array:
 
 @reduction(
     Trace,
-    forms=lambda a: (shapes.Request(a, shapes.eigen),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
     proof="Structax.Closure.trace_from_eigen",
 )
 def trace_from_eigen(a: Operator, forms: Any) -> Array:
     """Similarity preserves trace, including eigen forms of inverse operators."""
-    _, middle = shapes.eigen.parts(forms[0])
+    _, middle = factored_forms.eigen.parts(forms[0])
     return as_original(kernels.sum(ask(diagonal(middle))), trace(a).output_spec(frozenset())[1])
 
 
@@ -344,12 +345,12 @@ def diagonal_inverse_weighted(a: Inverse, offset: int) -> Array:
 
 
 @reduction(
-    DiagonalEntries, where=lambda a: bool(a.entrywise_operands), proof="Matrix.hadamard_apply"
+    DiagonalEntries, where=lambda a: bool(a._entrywise_operands), proof="Matrix.hadamard_apply"
 )
 def diagonal_hadamard(a: TensorNetwork, offset: int) -> Array:
     """An entrywise product is the product of the two diagonals at the same offset."""
-    return ask(diagonal(a.entrywise_operands[0], offset)) * ask(
-        diagonal(a.entrywise_operands[1], offset)
+    return ask(diagonal(a._entrywise_operands[0], offset)) * ask(
+        diagonal(a._entrywise_operands[1], offset)
     )
 
 
@@ -618,7 +619,7 @@ def _column_by_action(a, index, dtype, start):
 
 @reduction(
     DiagonalEntries,
-    where=lambda a: not shapes.diagonal_expression(a),
+    where=lambda a: not factored_forms.diagonal_expression(a),
     proof="Matrix.mulVec_single_one",
 )
 def diagonal_by_columns(a: Operator, offset: int) -> Array:
@@ -697,13 +698,16 @@ def _cuts(a):
     for cut in range(1, len(a.factors)):
         left = reduce(matmul, a.factors[:cut])
         right = reduce(matmul, a.factors[cut:])
-        yield shapes.Request(left, shapes.dense), shapes.Request(right, shapes.dense)
+        yield (
+            factored_forms.FormRequest(left, factored_forms.dense),
+            factored_forms.FormRequest(right, factored_forms.dense),
+        )
 
 
 @reduction(Trace, forms=_cuts, proof="Structax.Closure.trace_mul")
 def trace_of_stored_product(a: Product, forms: Any) -> Array:
     """tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product."""
-    left, right = (shapes.dense.parts(form)[0] for form in forms)
+    left, right = (factored_forms.dense.parts(form)[0] for form in forms)
     return kernels.sum(left.oriented(left.matrix) * kernels.transpose(right.oriented(right.matrix)))
 
 

@@ -142,7 +142,7 @@ def test_determinants_contract_each_factor_or_sparse_support(backend, quantity, 
         def operator(t):
             blocks = convert(base) + t * convert(np.eye(2)[None, :, :])
             if family == "stack":
-                return stx.direct_sum(lambda m: stx.dense(m, stx.positive_definite), blocks)
+                return stx.mapped_direct_sum(lambda m: stx.dense(m, stx.positive_definite), blocks)
             if family == "sparse":
                 rows, cols = np.nonzero(matrix(0.0))
                 values = convert(matrix(0.0)[rows, cols]) + t * convert(
@@ -344,7 +344,7 @@ def test_direct_sum_derivative_cost_grows_with_block_count(family, mode):
         for count in (4, 8):
             matrices = np.array([[[2.0 + i, 0.1], [0.1, 3.0 + i]] for i in range(count)])
             if family == "stack":
-                a = stx.direct_sum(lambda m: stx.dense(m, stx.positive_definite), matrices)
+                a = stx.mapped_direct_sum(lambda m: stx.dense(m, stx.positive_definite), matrices)
             else:
                 a = stx.block_diag(*(stx.dense(m, stx.positive_definite) for m in matrices))
             if family == "product":

@@ -329,7 +329,9 @@ def test_graph_probing_exact_and_inverse_estimate(autodiff_backend):
     colors = np.asarray(probing.color_graph(rows, cols, n, distance=2))
     same_color = colors[:, None] == colors
     expected = np.sum(np.where(same_color, exact_inverse, 0), axis=1)
-    method = stx.sparsity.GraphProbing(rows, cols, solve=stx.CG(preconditioner=None, rtol=1e-12))
+    method = stx.sparsity.GraphProbing(
+        rows, cols, inner_method=stx.CG(preconditioner=None, rtol=1e-12)
+    )
     query = stx.diagonal(stx.inv(a), method=method)
     plan = stx.plan(query, rules=RULES, limits=NO_FORM)
     assert "Approximate the inverse diagonal" in plan.explain()
@@ -345,7 +347,9 @@ def test_graph_probing_differentiates_the_colored_estimate():
     rows, cols = np.nonzero(_laplacian(n))
     colors = np.asarray(probing.color_graph(rows, cols, n, distance=2))
     same_color = jnp.asarray(colors[:, None] == colors)
-    method = stx.sparsity.GraphProbing(rows, cols, solve=stx.CG(preconditioner=None, rtol=1e-12))
+    method = stx.sparsity.GraphProbing(
+        rows, cols, inner_method=stx.CG(preconditioner=None, rtol=1e-12)
+    )
     seed = jnp.arange(1.0, n + 1)
 
     def observed(x):

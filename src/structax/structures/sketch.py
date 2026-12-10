@@ -22,7 +22,7 @@ class SparseSketch(Leaf):
     ``Structax.WaveletSketch.sparse_sketch_adjoint`` proves the scatter/gather identity.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     buckets: Array
     signs: Array

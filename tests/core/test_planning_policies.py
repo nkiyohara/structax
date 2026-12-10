@@ -27,7 +27,7 @@ def test_solver_families_and_shifted_chebyshev(backend):
         operator,
         array([1.0, 1.0, 1.0]),
         [0.1, 0.2],
-        method=stx.Chebyshev(bounds=(1.0, 4.0), preconditioner=None),
+        method=stx.Chebyshev(interval=(1.0, 4.0), preconditioner=None),
     )
     planned = stx.plan(queries)
     assert "shared_shifted_lanczos" not in {rule.name for rule in planned.rules_used}
@@ -58,7 +58,7 @@ def test_distribution_rejects_unsupported_policies(method):
 def test_distribution_keys_and_density_uncertainty(backend):
     array = backend.array
     operator = stx.dense(array([[2.0, 1.0], [1.0, 3.0]]), stx.positive_definite)
-    model = Gaussian.from_covariance(operator, method=stx.SLQ(10, steps=2))
+    model = Gaussian.from_covariance(operator, method=stx.SLQ(10, num_steps=2))
     x = array([0.0, 0.0])
     with pytest.raises(ValueError, match="explicit caller key"):
         model.log_prob(x)
@@ -242,13 +242,13 @@ def test_public_api_has_one_spelling_and_explicit_keywords():
 def test_direct_sum_shape_only_and_builder_keyword_symmetry():
     arrays = np.stack([np.eye(2), 2 * np.eye(2)])
     with stx.use_backend("numpy"):
-        operator = stx.direct_sum(stx.dense, arrays)
+        operator = stx.mapped_direct_sum(stx.dense, arrays)
         np.testing.assert_allclose(stx.to_dense(operator), np.diag([1.0, 1.0, 2.0, 2.0]))
     with pytest.raises((TypeError, AttributeError)):
-        stx.direct_sum(lambda a: stx.dense(a if a[0, 0] > 0 else -a), arrays)
+        stx.mapped_direct_sum(lambda a: stx.dense(a if a[0, 0] > 0 else -a), arrays)
     for condition in (bool, lambda a: a == 0, lambda a: a != 0):
         with pytest.raises(TypeError, match="shape-only"):
-            stx.direct_sum(lambda a: stx.dense(a if condition(a) else a), arrays)
+            stx.mapped_direct_sum(lambda a: stx.dense(a if condition(a) else a), arrays)
     for builder in (stx.hankel, stx.structures.block_toeplitz):
         assert inspect.signature(builder).parameters["row"].kind is inspect.Parameter.KEYWORD_ONLY
     assert list(inspect.signature(stx.structures.block_tridiagonal).parameters)[:2] == [
@@ -257,7 +257,7 @@ def test_direct_sum_shape_only_and_builder_keyword_symmetry():
     ]
     assert (
         inspect.signature(stx.structures.block_tridiagonal).parameters["upper"].kind
-        is inspect.Parameter.KEYWORD_ONLY
+        is inspect.Parameter.POSITIONAL_OR_KEYWORD
     )
     assert (
         inspect.signature(stx.identity).parameters["dtype"].kind is inspect.Parameter.KEYWORD_ONLY
@@ -315,7 +315,7 @@ def test_other_distribution_estimators_require_caller_keys(method):
 def test_complex_density_standard_error_and_student_variance_scaling():
     with stx.use_backend("numpy"):
         operator = stx.dense(np.array([[2.0, 0.5j], [-0.5j, 3.0]]), stx.positive_definite)
-        model = Gaussian.from_covariance(operator, method=stx.SLQ(10, steps=2))
+        model = Gaussian.from_covariance(operator, method=stx.SLQ(10, num_steps=2))
         x = np.zeros(2, dtype=complex)
         determinant = stx.results(model.log_prob_terms(x, key=7)[-1])
         density = model.log_prob.results(x, key=7)

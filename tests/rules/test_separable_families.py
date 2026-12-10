@@ -9,7 +9,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.operators import Operator
-from structax.rules import shapes
+from structax.rules import forms as factored_forms
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -78,7 +78,10 @@ def test_joint_weighted_identities_and_repeated_pencil():
         def output_spec(self, properties):
             return (), working_precision(self.operator)
 
-    @reduction(JointTrace, forms=lambda a: (shapes.Request(a.factors, shapes.separated),))
+    @reduction(
+        JointTrace,
+        forms=lambda a: (factored_forms.FormRequest(a.factors, factored_forms.separated),),
+    )
     def joint_trace(a: stx.operators.Kronecker, forms):
         result = 1
         for form in forms[0]:

@@ -271,7 +271,7 @@ def _root_pairs(a):
 
 
 @rewrite(proof=_PROOF + "cancel_inverse_root_factor")
-def cancel_inverse_root_factor(a: Product):
+def cancel_inverse_sqrt_factor(a: Product):
     """Cancel a root or adjoint against an inverse root product or Gram product.
 
     The surviving inverse checks the same square factor for singularity. Matching
@@ -298,5 +298,5 @@ rules = (
     cancel_inverse_product,
     cancel_checked_wire_product,
     cancel_inverse_product_query,
-    cancel_inverse_root_factor,
+    cancel_inverse_sqrt_factor,
 )

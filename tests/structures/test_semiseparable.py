@@ -10,14 +10,14 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.kernels.scans import semiseparable_associative_scan, semiseparable_scan
-from structax.structures.semiseparable import (
+from structax.structures._semiseparable import (
     Semiseparable,
     SemiseparableTriangular,
     causal_state_space,
     semiseparable,
     semiseparable_triangular,
 )
-from structax.structures.semiseparable.rules import rules
+from structax.structures._semiseparable.rules import rules
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -38,16 +38,16 @@ ORIENTATIONS = (
 @pytest.fixture
 def root_shapes(monkeypatch):
     # Exercise the same whitelist entry that joins this lane at the Wave Gate.
-    shapes = stx.rules.shapes
-    original = shapes.solvable.parts
+    forms = stx.rules.forms
+    original = forms.solvable.parts
     triangle = semiseparable_triangular(np.ones(2), np.ones((2, 1)), np.ones((2, 1)))
     if original(triangle) is None:
 
         def solvable(a):
             return (a,) if isinstance(a, SemiseparableTriangular) else original(a)
 
-        monkeypatch.setattr(shapes, "_solvable", solvable)
-        monkeypatch.setattr(shapes, "solvable", replace(shapes.solvable, parts=solvable))
+        monkeypatch.setattr(forms, "_solvable", solvable)
+        monkeypatch.setattr(forms, "solvable", replace(forms.solvable, parts=solvable))
 
 
 def array(rng, shape, dtype):
@@ -406,7 +406,7 @@ def test_torch_cpu(root_shapes):
     )
 
 
-PACKAGE = "structax.structures.semiseparable"
+PACKAGE = "structax.structures._semiseparable"
 
 
 def test_public_exports_and_scan_aliases():

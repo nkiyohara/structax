@@ -134,7 +134,7 @@ def test_lowrank_queries_and_invalid_promises(backend, kind, diagonal):
     reference = 1.3 * U @ U.T + 0.7 * (np.diag(D) if diagonal else np.eye(5))
     if kind in ("root", "qr"):
         expected = np.linalg.cholesky(reference)
-        assert "qr_lowrank_root" in plan.explain()
+        assert "qr_lowrank_sqrt_factor" in plan.explain()
         assert not any(ins.op == "cholesky" for ins in plan._program.body)
         # The square output is unavoidable, but no updated 5 x 5 Gram matrix is formed.
         qr_index = next(i for i, ins in enumerate(plan._program.body) if ins.op == "qr")

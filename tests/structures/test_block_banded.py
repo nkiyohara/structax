@@ -152,7 +152,7 @@ def test_cholesky_queries_on_a_state_space_precision():
     key = jax.random.key(5)
 
     def workload(diagonal):
-        a = block_tridiagonal(diagonal, lower, stx.positive_definite, upper=None)
+        a = block_tridiagonal(diagonal, lower, None, stx.positive_definite)
         assert a.H is a
         return (
             stx.solve(a, rhs),
@@ -202,7 +202,7 @@ def long_workload(n, symmetric):
     b = 4
     bands = tridiagonal_bands(n, b, symmetric=symmetric)
     properties = (stx.positive_definite,) if symmetric else ()
-    a = block_tridiagonal(bands[1], bands[0], *properties, upper=bands[2])
+    a = block_tridiagonal(bands[1], bands[0], bands[2], *properties)
     rhs = np.linspace(-0.3, 0.8, n * b * 2).reshape(n * b, 2)
     determinant = stx.logdet(a) if symmetric else stx.logabsdet(a)
     queries = (stx.solve(a, rhs), determinant, stx.diagonal(stx.inv(a)))
@@ -312,8 +312,8 @@ def test_declarative_entries_and_diagonals_use_selected_inverse_blocks(backend, 
     operator = block_tridiagonal(
         array(np.repeat(main[None], count, axis=0)),
         array(np.repeat(lower[None], count - 1, axis=0)),
+        array(np.repeat(upper[None], count - 1, axis=0)),
         *properties,
-        upper=array(np.repeat(upper[None], count - 1, axis=0)),
     )
     reference = sum(
         kron(diags(np.ones(count - abs(offset)), offset, shape=(count, count)), block)
@@ -338,7 +338,9 @@ def test_declarative_entries_and_diagonals_use_selected_inverse_blocks(backend, 
     queries = stx.entries(inv_a, rows, cols), stx.diagonal(inv_a), stx.diagonal(inv_a, 1)
     planned = stx.plan(queries, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
     assert "selected_inverse_block_cyclic" in names(planned)
-    assert ("inverse_blocks_from_root" if positive else "selected_inverse_blocks") in names(planned)
+    assert ("inverse_blocks_from_sqrt_factor" if positive else "selected_inverse_blocks") in names(
+        planned
+    )
     references = (
         expected(rows, cols),
         expected(range(n), range(n)),
@@ -374,8 +376,8 @@ def test_cholesky_promise_and_unresolved_block_pivot():
     lower = np.ones((1, 1, 1))
     d = np.array([[[1.0]], [[0.5]]])
     for a in (
-        block_tridiagonal(d, lower, stx.positive_definite, upper=None),
-        block_tridiagonal(4 * d, lower, stx.positive_definite, upper=-lower),
+        block_tridiagonal(d, lower, None, stx.positive_definite),
+        block_tridiagonal(4 * d, lower, -lower, stx.positive_definite),
     ):
         q = stx.solve(a, np.ones(2))
         answer = plan(q).results(q)
@@ -466,7 +468,8 @@ def test_periodic_corners_use_woodbury():
     bands = tridiagonal_bands(n, b)
     corner_lower = np.array([[0.3, 0.2], [-0.1, 0.4]])
     corner_upper = np.array([[0.1, -0.4], [0.3, 0.2]])
-    periodic = periodic_block_tridiagonal(*bands, corner_lower, corner_upper)
+    lower, diagonal, upper = bands
+    periodic = periodic_block_tridiagonal(diagonal, lower, upper, corner_lower, corner_upper)
     matrix = dense_bands(bands, (-1, 0, 1), (n, n))
     matrix[-b:, :b], matrix[:b, -b:] = corner_lower, corner_upper
     rhs = np.linspace(-0.5, 0.6, n * b)
@@ -505,7 +508,7 @@ def test_jax_jit_grad_and_jvp_match_dense(method):
     rhs = jnp.linspace(-1, 1, matrix.shape[0])
 
     def query(t):
-        a = block_tridiagonal(diagonal + t * shift, lower, stx.positive_definite, upper=None)
+        a = block_tridiagonal(diagonal + t * shift, lower, None, stx.positive_definite)
         return stx.solve(a, rhs, method=method)
 
     planned = plan(query(0.0))
@@ -532,7 +535,7 @@ def test_jax_direct_query_derivatives_match_dense(symmetric):
     properties = (stx.positive_definite,) if symmetric else ()
 
     def queries(t):
-        a = block_tridiagonal(diagonal + t * jnp.eye(2), lower, *properties, upper=upper)
+        a = block_tridiagonal(diagonal + t * jnp.eye(2), lower, upper, *properties)
         determinant = stx.logdet(a) if symmetric else stx.logabsdet(a)
         return stx.solve(a, rhs), determinant, stx.diagonal(stx.inv(a))
 
@@ -566,7 +569,7 @@ def test_sample_jax_differentiates_the_root_with_the_same_key(inverse):
     noise = jax.random.normal(key, (6,), dtype=matrix.dtype)
 
     def query(t):
-        a = block_tridiagonal(diagonal + t * jnp.eye(2), lower, stx.positive_definite, upper=None)
+        a = block_tridiagonal(diagonal + t * jnp.eye(2), lower, None, stx.positive_definite)
         return stx.sample(stx.inv(a) if inverse else a, key)
 
     planned = plan(query(0.0))
@@ -613,9 +616,7 @@ def test_block_scans_across_backends(backend, n, dtype):
                     upper = lower.swapaxes(-1, -2).conj()
             bands = tuple(x.astype(dtype) for x in (lower, diagonal, upper))
             properties = (stx.positive_definite,) if symmetric else ()
-            a = block_tridiagonal(
-                array(bands[1]), array(bands[0]), *properties, upper=array(bands[2])
-            )
+            a = block_tridiagonal(array(bands[1]), array(bands[0]), array(bands[2]), *properties)
             rhs = np.linspace(0.1, 1.0, 2 * n * width, dtype=dtype).reshape(n * width, 2)
             determinant = stx.logdet(a) if symmetric else stx.logabsdet(a)
             queries = (stx.solve(a, array(rhs)), determinant, stx.diagonal(stx.inv(a)))
@@ -643,7 +644,7 @@ def test_pytorch_cpu_block_routes():
     bands = tridiagonal_bands(n, b, symmetric=True)
     matrix = torch.tensor(dense_bands(bands, (-1, 0, 1), (n, n)))
     lower, diagonal, upper = tuple(torch.tensor(array) for array in bands)
-    a = block_tridiagonal(diagonal, lower, stx.positive_definite, upper=None)
+    a = block_tridiagonal(diagonal, lower, None, stx.positive_definite)
     rhs = torch.linspace(-0.2, 0.9, n * b, dtype=matrix.dtype)
     key = torch.tensor(82, dtype=torch.int64)
     queries = (
@@ -676,7 +677,7 @@ def test_pytorch_cpu_block_routes():
         torch.testing.assert_close(value, reference, rtol=2e-13, atol=2e-14)
 
     corner_lower, corner_upper = lower[0], upper[0]
-    periodic = periodic_block_tridiagonal(lower, diagonal, upper, corner_lower, corner_upper)
+    periodic = periodic_block_tridiagonal(diagonal, lower, upper, corner_lower, corner_upper)
     matrix[-b:, :b], matrix[:b, -b:] = corner_lower, corner_upper
     torch.testing.assert_close(periodic.matvec(rhs), matrix @ rhs)
     query = stx.solve(periodic, rhs)
@@ -689,7 +690,7 @@ RULE_NAMES = (
     "selected_inverse_entries",
     "inverse_blocks_tangent",
     "inverse_blocks_pullback",
-    "inverse_blocks_from_root",
+    "inverse_blocks_from_sqrt_factor",
     "selected_inverse_blocks",
     "solve_block_cyclic_auto",
     "slogdet_block_cyclic",
@@ -701,7 +702,7 @@ RULE_NAMES = (
     "combine_block_banded_terms",
     "multiply_block_banded",
     "combine_block_diagonal_terms",
-    "combine_stack_diagonal",
+    "combine_mapped_direct_sum_diagonal",
     "multiply_aligned_block_diagonal",
     "through_block_closure",
     "block_closure_form",
@@ -777,9 +778,7 @@ def test_solve_logdet_and_cyclic_reduction(backend, positive):
     rhs = rng.normal(size=(10, 2))
     with jax.enable_x64(), use_backend(backend):
         properties = (stx.positive_definite,) if positive else ()
-        operator = block_tridiagonal(
-            convert(diagonal), convert(lower), *properties, upper=convert(upper)
-        )
+        operator = block_tridiagonal(convert(diagonal), convert(lower), convert(upper), *properties)
         queries = (
             stx.solve(operator, convert(rhs)),
             stx.solve(operator, convert(rhs), method=CyclicReduction()),

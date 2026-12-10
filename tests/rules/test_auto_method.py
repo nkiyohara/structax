@@ -40,8 +40,8 @@ def linear(matrix, *properties):
         {"rtol": -1.0},
         {"atol": float("nan")},
         {"max_iterations": 0},
-        {"probes": 0},
-        {"steps": 1.5},
+        {"num_probes": 0},
+        {"num_steps": 1.5},
         {"restart": 0},
         {"preconditioner": "unknown"},
     ],
@@ -139,7 +139,7 @@ def test_rectangular_least_squares_uses_lsmr():
 )
 def test_keyed_estimators_select_a_nested_solve_and_report_standard_error(query, estimator):
     operator = stx.inv(kron_sum(a, b, c, extra=True))
-    policy = stx.Auto(probes=12, rtol=1e-10)
+    policy = stx.Auto(num_probes=12, rtol=1e-10)
 
     def estimate(key):
         return query(operator, method=policy, key=key)
@@ -150,7 +150,7 @@ def test_keyed_estimators_select_a_nested_solve_and_report_standard_error(query,
     first = plan.results(estimate(key))
     second = plan(estimate(jax.random.key(21)))
     expected = stx.results(
-        query(operator, method=estimator(12, solve=policy), key=key),
+        query(operator, method=estimator(12, inner_method=policy), key=key),
         limits=no_form,
     )
     assert first.ok
@@ -165,7 +165,7 @@ def test_keyed_estimators_select_a_nested_solve_and_report_standard_error(query,
 
 def test_small_trace_probe_budget_uses_hutchinson():
     operator = stx.inv(kron_sum(a, b, c, extra=True))
-    query = stx.trace(operator, method=stx.Auto(probes=2), key=jax.random.key(3))
+    query = stx.trace(operator, method=stx.Auto(num_probes=2), key=jax.random.key(3))
     assert stx.plan(query, limits=no_form).methods == (stx.Hutchinson, stx.CG)
 
 
@@ -189,22 +189,22 @@ def test_exact_trace_needs_no_key():
 def test_memory_cap_selects_the_cheapest_feasible_method():
     matrix = np.diag(np.arange(1.0, 41.0)) + np.ones((40, 40))
     operator = linear(matrix)
-    query = stx.trace(operator, method=stx.Auto(probes=6), key=jax.random.key(17))
+    query = stx.trace(operator, method=stx.Auto(num_probes=6), key=jax.random.key(17))
     approximate = stx.plan(query, limits=no_form)
     assert approximate.methods == (stx.HutchPP,)
 
     exact = stx.plan(stx.trace(operator), limits=no_form)
-    memory = int(exact._program.work.memory)
-    assert approximate._program.work.memory > memory
+    memory = int(exact._program.work.stored_entries)
+    assert approximate._program.work.stored_entries > memory
     assert approximate._program.work.flops < exact._program.work.flops
-    constrained = stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_memory_entries=memory))
+    constrained = stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_stored_entries=memory))
     assert constrained.exact
     np.testing.assert_allclose(constrained(query), np.trace(matrix))
 
 
 def test_joint_solve_and_log_determinants_use_cg_and_slq():
     operator = kron_sum(a, b, c, extra=True)
-    policy = stx.Auto(probes=32)
+    policy = stx.Auto(num_probes=32)
     key = jax.random.key(43)
     queries = (
         stx.solve(operator, rhs, method=policy),
@@ -215,7 +215,7 @@ def test_joint_solve_and_log_determinants_use_cg_and_slq():
     plan = stx.plan(queries, limits=no_form)
     assert plan.methods == (stx.CG, stx.SLQ)
     assert "logdet_slq" in plan.explain()
-    assert "stx.SLQ(probes=32" in plan.explain()
+    assert "stx.SLQ(num_probes=32" in plan.explain()
     solution, logdet, magnitude, signed = stx.results(queries, limits=no_form)
     assert all(answer.ok for answer in (solution, logdet, magnitude, signed))
     phase, signed_magnitude = signed.value
@@ -280,7 +280,7 @@ def test_solve_survives_jit_grad_and_jvp(extra):
 def test_slq_derivatives_estimate_the_exact_derivative_on_the_same_probes():
     matrix, left, right = map(jnp.asarray, (a, b, c))
     key = jax.random.key(11)
-    method = stx.Auto(rtol=1e-10, probes=12)
+    method = stx.Auto(rtol=1e-10, num_probes=12)
     direction = jnp.array([[2.0, -0.1], [-0.1, 1.0]])
 
     def value(x):
@@ -288,7 +288,7 @@ def test_slq_derivatives_estimate_the_exact_derivative_on_the_same_probes():
         query = stx.logdet(operator, method=method, key=key)
         return stx.compute(query, limits=no_form)
 
-    z = jax.random.rademacher(key, (4, method.probes), dtype=matrix.dtype)
+    z = jax.random.rademacher(key, (4, method.num_probes), dtype=matrix.dtype)
     variation = jnp.kron(direction, left) + jnp.kron(right, direction)
     dense = dense_sum(matrix, left, right, extra=True, kron=jnp.kron)
     expected = jnp.mean(jnp.sum(z * jnp.linalg.solve(dense, variation @ z), axis=0))
@@ -380,7 +380,7 @@ def test_cg_spectral_budget_requires_positive_finite_bounds(interval):
 
 def test_slq_standard_error_excludes_quadrature_bias():
     operator = stx.diag(jnp.array([1.0, 9.0]), stx.positive_definite)
-    query = stx.logdet(operator, method=stx.SLQ(probes=32, steps=1), key=jax.random.key(0))
+    query = stx.logdet(operator, method=stx.SLQ(num_probes=32, num_steps=1), key=jax.random.key(0))
     answer = stx.results(query)
     # Every sign probe has Rayleigh quotient 5. Additional probes cannot
     # resolve the quadrature bias of the one-step Lanczos approximation.

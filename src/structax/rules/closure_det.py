@@ -13,7 +13,7 @@ from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
 from ..kernels.linalg import mimo_block_slogdet
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Block,
     BlockDiagonal,
     Dense,
@@ -44,13 +44,14 @@ from ..queries import (
     working_precision,
 )
 from ..result import Status
-from . import core, shapes
+from . import core
+from . import forms as factored_forms
 from .closure_parts import Array, determinant_of_part
 from .core import reduction
-from .forwarding import as_original
-from .shapes import (
+from .forms import (
     unit_block,
 )
+from .forwarding import as_original
 
 
 def _magnitude_of_part(part, operator):
@@ -59,7 +60,7 @@ def _magnitude_of_part(part, operator):
 
 
 def _square_congruence(a):
-    parts = shapes.congruent_product(a)
+    parts = factored_forms.congruent_product(a)
     return parts is not None and parts[0].shape[0] == parts[0].shape[1]
 
 
@@ -67,7 +68,7 @@ def _square_congruence(a):
 def slogdet_congruent(a: Product) -> tuple[Array, Array]:
     """det(X M Xᴴ) = |det X|² det M: the phase is that of det M, and the log magnitude
     is that of M plus twice that of X."""
-    basis, middle = shapes.congruent_product(a)
+    basis, middle = factored_forms.congruent_product(a)
     phase, magnitude = determinant_of_part(middle, a)
     basis_magnitude = _magnitude_of_part(basis, a)
     return kernels.where(
@@ -90,7 +91,7 @@ def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
     SLogDet,
     when=unitary,
     where=lambda a: not isinstance(a, Identity) and not array_leaves(a),
-    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
     proof="Structax.Closure.slogdet_unitary",
 )
 def slogdet_unitary_form(a: Leaf, forms):
@@ -293,7 +294,7 @@ def _needs_definiteness_check(a):
 @reduction(
     LogDet,
     where=_needs_definiteness_check,
-    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
     proof="Structax.Dense.cholesky",
 )
 def logdet_checked_dense(a: Operator, forms: Any) -> Array:
@@ -309,7 +310,9 @@ def logdet_checked_dense(a: Operator, forms: Any) -> Array:
         _needs_definiteness_check(a) and all(part.shape[0] == part.shape[1] for part in a.factors)
     ),
     forms=lambda a: tuple(
-        shapes.Request(part, shapes.dense) for part in a.factors if part.shape != (1, 1)
+        factored_forms.FormRequest(part, factored_forms.dense)
+        for part in a.factors
+        if part.shape != (1, 1)
     ),
     proof="Structax.Closure.logdet_kron",
 )
@@ -359,7 +362,7 @@ def logabsdet_leaf(a: Diagonal | Triangular | Permutation | Identity) -> Array:
 @reduction(LogAbsDet, where=_square_congruence, proof="Structax.Closure.det_congr")
 def logabsdet_congruent(a: Product) -> Array:
     """log |det(X M Xᴴ)| = 2 log |det X| + log |det M|."""
-    basis, middle = shapes.congruent_product(a)
+    basis, middle = factored_forms.congruent_product(a)
     return 2 * _magnitude_of_part(basis, a) + _magnitude_of_part(middle, a)
 
 
@@ -405,8 +408,8 @@ def logdet_block_diagonal(a: BlockDiagonal) -> Array:
 @reduction(
     LogDet,
     forms=lambda a: (
-        (shapes.Request(a, shapes.congruence),),
-        (shapes.Request(a, shapes.blockwise),),
+        (factored_forms.FormRequest(a, factored_forms.congruence),),
+        (factored_forms.FormRequest(a, factored_forms.blockwise),),
     ),
     proof="Structax.Closure.inertia",
 )
@@ -415,7 +418,7 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal
     M it also verifies definiteness, by Sylvester's law of inertia."""
     (form,) = forms
-    basis, middle = shapes.congruence.parts(form) or shapes.blockwise.parts(form)
+    basis, middle = factored_forms.congruence.parts(form) or factored_forms.blockwise.parts(form)
     magnitude = _magnitude_of_part(basis, a)
     if isinstance(middle, Identity):
         return guard(2 * magnitude, _basis_status(a, magnitude))
@@ -447,14 +450,14 @@ def _basis_status(a, magnitude):
     LogDet,
     where=lambda a: (
         _square_congruence(a)
-        and shapes.congruence.parts(a) is None
-        and shapes.blockwise.parts(a) is None
+        and factored_forms.congruence.parts(a) is None
+        and factored_forms.blockwise.parts(a) is None
     ),
     proof="Structax.Closure.inertia",
 )
 def logdet_congruent_product(a: Product) -> Array:
     """A square congruence needs only a planned finite log magnitude for its basis."""
-    basis, middle = shapes.congruent_product(a)
+    basis, middle = factored_forms.congruent_product(a)
     magnitude = _magnitude_of_part(basis, a)
     return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
 
@@ -483,10 +486,10 @@ def logdet_weighted(a: Sum) -> Array:
 
 @reduction(
     LogAbsDet,
-    where=lambda a: a.function.name == "exp",
+    where=lambda a: a.function.name == "expm",
     proof="Structax.ExpClosures.logabsdet_exp",
 )
-def logabsdet_exp(a: Applied) -> Array:
+def logabsdet_exp(a: AppliedFunction) -> Array:
     """The logarithm of the determinant magnitude of exp(A) is Re tr(A)."""
     value = ask(trace(a.operand))
     return guard(kernels.real(value), require(kernels.isfinite(value)))
@@ -494,10 +497,10 @@ def logabsdet_exp(a: Applied) -> Array:
 
 @reduction(
     LogDet,
-    where=lambda a: a.function.name == "exp" and hermitian in core.properties_of(a.operand),
+    where=lambda a: a.function.name == "expm" and hermitian in core.properties_of(a.operand),
     proof="Structax.Closure.logdet_exp",
 )
-def logdet_exp(a: Applied) -> Array:
+def logdet_exp(a: AppliedFunction) -> Array:
     """The log determinant of a Hermitian exponential is its operand's real trace."""
     value = ask(trace(a.operand))
     return guard(
@@ -508,21 +511,24 @@ def logdet_exp(a: Applied) -> Array:
 @reduction(
     LogDet,
     where=lambda a: (
-        a.function.name == "power" and positive_definite in core.properties_of(a.operand)
+        a.function.name == "fractional_matrix_power"
+        and positive_definite in core.properties_of(a.operand)
     ),
     proof="Structax.Closure.logdet_power",
 )
-def logdet_power(a: Applied) -> Array:
+def logdet_power(a: AppliedFunction) -> Array:
     """A real power of a positive matrix scales its log determinant."""
     return a.function.exponent * ask(logdet(a.operand))
 
 
 @reduction(
     SLogDet,
-    where=lambda a: a.function.name == "power" and float(a.function.exponent).is_integer(),
+    where=lambda a: (
+        a.function.name == "fractional_matrix_power" and float(a.function.exponent).is_integer()
+    ),
     proof="Structax.Closure.slogdet_power",
 )
-def slogdet_power(a: Applied) -> tuple[Array, Array]:
+def slogdet_power(a: AppliedFunction) -> tuple[Array, Array]:
     """Integer powers raise the phase and multiply the log magnitude."""
     p = int(a.function.exponent)
     if p == 0:
@@ -540,7 +546,7 @@ def slogdet_power(a: Applied) -> tuple[Array, Array]:
 def _positive_inverse_sum(a):
     from .identities import _inverse_terms
 
-    return _inverse_terms(a) is not None and shapes.positive_literal_weights(a)
+    return _inverse_terms(a) is not None and factored_forms.positive_literal_weights(a)
 
 
 @reduction(LogDet, where=_positive_inverse_sum, proof="Structax.Closure.logdet_sum_of_inverses")

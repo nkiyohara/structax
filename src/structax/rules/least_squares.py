@@ -7,7 +7,7 @@ from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..operators import Block, BlockDiagonal, Kronecker, MappedDirectSum, Operator, block_diag, diag
 from ..queries import LeastSquares, lstsq, working_precision
-from . import shapes
+from . import forms as factored_forms
 from .core import factorization, reduction
 from .forwarding import as_original
 from .spectral import _rank_mask, singular_parts
@@ -29,7 +29,7 @@ def _global_fit(a, form, vector, rtol, rank):
 @reduction(
     LeastSquares,
     batchable=True,
-    forms=lambda a: (shapes.Request(a, shapes.isometric),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.isometric),),
     proof="Structax.KronMulti.global_cutoff",
 )
 def lstsq_global_tensor(
@@ -44,11 +44,11 @@ def lstsq_global_tensor(
 
 
 @factorization(
-    shapes.isometric,
-    forms=lambda a: (shapes.Request(a, shapes.each(shapes.isometric)),),
+    factored_forms.isometric,
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.each(factored_forms.isometric)),),
     proof="Structax.KronMulti.isometric_stack",
 )
-def isometric_stack_global(a: MappedDirectSum, forms: Any) -> Operator:
+def isometric_mapped_direct_sum_global(a: MappedDirectSum, forms: Any) -> Operator:
     """Expose each mapped singular basis to global cutoffs and their residual check."""
     (stack,) = forms
     arrays = stack.arrays()
@@ -60,10 +60,10 @@ def isometric_stack_global(a: MappedDirectSum, forms: Any) -> Operator:
 @reduction(
     LeastSquares,
     batchable=True,
-    forms=lambda a: (shapes.Request(a, shapes.isometric),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.isometric),),
     proof="Structax.KronMulti.global_cutoff",
 )
-def lstsq_stack_global(
+def lstsq_mapped_direct_sum_global(
     a: MappedDirectSum, forms: Any, vector: Any, rtol: float | None, rank: int | None
 ) -> Any:
     """Use one global singular-value threshold across every block of a stack."""
@@ -76,10 +76,12 @@ def lstsq_stack_global(
     where=lambda a: int(a.shape[0]) >= int(a.shape[1]),
     proof="Structax.SamplingLsq.lstsq_stack",
 )
-def lstsq_stack(a: MappedDirectSum, vector: Any, rtol: float | None, rank: int | None) -> Any:
+def lstsq_mapped_direct_sum(
+    a: MappedDirectSum, vector: Any, rtol: float | None, rank: int | None
+) -> Any:
     """Keep the mapped full-rank solve when no truncation or global rank is requested."""
     _no_truncation(rtol, rank)
-    value = a.H.apply_parts(vector, lambda block, rhs: ask(lstsq(block.H, rhs), columns=True))
+    value = a.H._apply_parts(vector, lambda block, rhs: ask(lstsq(block.H, rhs), per_column=True))
     value = as_original(value, working_precision(a, vector))
     return guard(value, require(kernels.all(kernels.isfinite(value), axis=0), per_column=True))
 
@@ -101,11 +103,11 @@ def _coupled(a):
 def _coupled_forms(a):
     shared, local = a.rows[0]
     parts = (
-        (shapes.Request(local, shapes.each(shapes.dense)),)
+        (factored_forms.FormRequest(local, factored_forms.each(factored_forms.dense)),)
         if isinstance(local, MappedDirectSum)
-        else tuple(shapes.Request(b, shapes.dense) for b in local.blocks)
+        else tuple(factored_forms.FormRequest(b, factored_forms.dense) for b in local.blocks)
     )
-    return (shapes.Request(shared, shapes.dense), *parts)
+    return (factored_forms.FormRequest(shared, factored_forms.dense), *parts)
 
 
 def _reflect(vector, primal, weight):
@@ -209,9 +211,9 @@ def lstsq_coupled_qr(
 
 
 rules = (
-    isometric_stack_global,
+    isometric_mapped_direct_sum_global,
     lstsq_global_tensor,
-    lstsq_stack_global,
-    lstsq_stack,
+    lstsq_mapped_direct_sum_global,
+    lstsq_mapped_direct_sum,
     lstsq_coupled_qr,
 )

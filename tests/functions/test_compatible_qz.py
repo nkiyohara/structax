@@ -178,7 +178,7 @@ def test_homogeneous_pencil(backend):
 
     def run(a, b):
         pair = stx.dense(a), stx.dense(b)
-        qz, eig = stx.results((stx.generalized_schur(*pair), stx.pencil_eigenpairs(*pair)))
+        qz, eig = stx.results((stx.generalized_schur(*pair), stx.generalized_eigenpairs(*pair)))
         return qz.value, eig.value, qz.status, eig.status
 
     out, eig, sq, se = (jax.jit(run) if name == "jax" else run)(arr(a), arr(b))
@@ -203,7 +203,7 @@ def test_homogeneous_pencil(backend):
 def test_indeterminate_pencil(backend):
     arr = backend.array
     op = stx.dense(arr(np.diag([1.0, 0.0])))
-    assert int(stx.results(stx.pencil_eigenpairs(op, op)).status) == stx.Status.UNRESOLVED
+    assert int(stx.results(stx.generalized_eigenpairs(op, op)).status) == stx.Status.UNRESOLVED
 
 
 def test_pencil_separate_scales(backend):
@@ -214,7 +214,9 @@ def test_pencil_separate_scales(backend):
     for build, limits in ((stx.dense, stx.Limits()), (stx.diag, stx.Limits(max_dense_entries=0))):
         data = (a, b) if build is stx.dense else (np.diag(a).copy(), np.diag(b).copy())
         pairs, v = stx.compute(
-            stx.pencil_eigenpairs(*(build(arr(x)) for x in data)), limits=limits, errors="raise"
+            stx.generalized_eigenpairs(*(build(arr(x)) for x in data)),
+            limits=limits,
+            errors="raise",
         )
         alpha, beta = np.asarray(pairs)
         assert sum(beta == 0) == sum(alpha == 0) == 1
@@ -230,7 +232,7 @@ def test_unresolved_common_null_direction(backend):
     arr = backend.array
     x = np.arange(1.0, 4.0)
     a = stx.dense(arr(np.outer(x, x)))
-    assert int(stx.results(stx.pencil_eigenpairs(a, a)).status) == stx.Status.UNRESOLVED
+    assert int(stx.results(stx.generalized_eigenpairs(a, a)).status) == stx.Status.UNRESOLVED
     bad = stx.dense(arr(np.diag([1.0, np.nan, 0.0])))
     assert int(stx.results(stx.generalized_schur(bad, a)).status) == stx.Status.UNRESOLVED
 
@@ -242,7 +244,7 @@ def test_empty_pencils(backend):
     for query, shapes in (
         (stx.eigenpairs(a, metric=b), ((0,), (0, 0))),
         (stx.generalized_schur(a, b), ((0, 0),) * 4),
-        (stx.pencil_eigenpairs(a, b), ((2, 0), (0, 0))),
+        (stx.generalized_eigenpairs(a, b), ((2, 0), (0, 0))),
     ):
         assert tuple(tuple(x.shape) for x in stx.compute(query, errors="raise")) == shapes
 

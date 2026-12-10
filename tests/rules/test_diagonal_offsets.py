@@ -19,7 +19,7 @@ def matrix(shape, seed=0):
     return (rng.normal(size=shape) + 1j * rng.normal(size=shape)).astype(np.complex64)
 
 
-def direct_sum(*blocks):
+def mapped_direct_sum(*blocks):
     shape = tuple(sum(b.shape[i] for b in blocks) for i in (0, 1))
     total = np.zeros(shape, dtype=np.result_type(*blocks))
     row = col = 0
@@ -83,17 +83,17 @@ def cases():
     yield (
         "block diagonal square",
         stx.block_diag(stx.dense(square), stx.identity(2)),
-        direct_sum(square, eye[:2, :2]),
+        mapped_direct_sum(square, eye[:2, :2]),
     )
     yield (
         "block diagonal rectangular",
         stx.block_diag(a, stx.dense(tall), stx.dense(square)),
-        (direct_sum(wide, tall, square)),
+        (mapped_direct_sum(wide, tall, square)),
     )
 
     for name, mat in (("square", square), ("rectangular", wide)):
         batch = np.stack((mat, 2j * mat, -mat, mat.conj()))
-        yield f"stack {name}", stx.direct_sum(stx.dense, batch), direct_sum(*batch)
+        yield f"stack {name}", stx.mapped_direct_sum(stx.dense, batch), mapped_direct_sum(*batch)
 
     yield "product", a @ stx.dense(tall), wide @ tall
     d = column[:4]
@@ -200,7 +200,7 @@ def test_hutchinson_uses_the_paired_probe_columns():
     a = jnp.asarray(matrix((5, 7)))
     key, method = jax.random.key(14), stx.Hutchinson(4096)
     op = stx.dense(a)
-    z = kernels.rademacher(key, shape=(a.shape[1], method.probes), dtype=a.dtype)
+    z = kernels.rademacher(key, shape=(a.shape[1], method.num_probes), dtype=a.dtype)
     images = a @ z
     offsets = (-3, 0, 2, 100)
     answers = stx.results(tuple(stx.diagonal(op, k, method=method, key=key) for k in offsets))
@@ -210,10 +210,12 @@ def test_hutchinson_uses_the_paired_probe_columns():
         row, col = max(-k, 0), max(k, 0)
         r, c = slice(row, row + expected.size), slice(col, col + expected.size)
         samples = z[c].conj() * images[r]
-        np.testing.assert_allclose(answer.value, (samples / method.probes).sum(axis=1), atol=2e-6)
+        np.testing.assert_allclose(
+            answer.value, (samples / method.num_probes).sum(axis=1), atol=2e-6
+        )
         np.testing.assert_allclose(
             answer.diagnostics.standard_error,
-            samples.std(axis=1, ddof=1) / method.probes**0.5,
+            samples.std(axis=1, ddof=1) / method.num_probes**0.5,
             atol=1e-7,
         )
         assert np.all(np.abs(answer.value - expected) < 5 * answer.diagnostics.standard_error)
@@ -247,7 +249,7 @@ def test_jax_offset_diagonal_differentiation(complex_values, estimated, offset):
             return jnp.diagonal(a, offset=offset)
         r, c = max(-offset, 0), max(offset, 0)
         n = max(0, min(a.shape[0] - r, a.shape[1] - c))
-        probes = kernels.rademacher(key, shape=(a.shape[1], method.probes), dtype=a.dtype)
+        probes = kernels.rademacher(key, shape=(a.shape[1], method.num_probes), dtype=a.dtype)
         return (probes[c : c + n].conj() * (a @ probes)[r : r + n]).mean(axis=1)
 
     actual, tangent = jax.jit(lambda a, da: jax.jvp(value, (a,), (da,)))(data, change)
@@ -276,8 +278,8 @@ def test_inverse_hutchinson_offset_differentiates_the_same_solves(offset):
         a = a @ a.conj().T + 2 * jnp.eye(4)
         change = jnp.asarray(matrix(a.shape, 12), dtype=a.dtype)
         key = jax.random.key(15)
-        method = stx.Hutchinson(7, solve=stx.CG(rtol=1e-12, preconditioner=None))
-        probes = kernels.rademacher(key, shape=(4, method.probes), dtype=a.dtype)
+        method = stx.Hutchinson(7, inner_method=stx.CG(rtol=1e-12, preconditioner=None))
+        probes = kernels.rademacher(key, shape=(4, method.num_probes), dtype=a.dtype)
         row, col = max(-offset, 0), max(offset, 0)
         count = 4 - abs(offset)
 

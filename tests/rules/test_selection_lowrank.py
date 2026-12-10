@@ -193,7 +193,7 @@ def test_qr_root(float64_backend, complex_values):
     query = stx.sqrt_factor(a, method=stx.QRCholesky())
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=64))
     result = plan.results(query)
-    assert result.ok and "qr_lowrank_root" in plan.explain()
+    assert result.ok and "qr_lowrank_sqrt_factor" in plan.explain()
     assert plan.exact and plan.methods == (stx.QRCholesky,)
     root = to_host_array(result.value)
     np.testing.assert_allclose(root @ root.conj().T, np.diag(d) + u @ u.conj().T, atol=2e-14)
@@ -508,7 +508,7 @@ def test_qr_root_positive_term_weights(float64_backend, identity_base, dynamic):
     r = to_host_array(result.value)
     expected = 0.7 * u @ u.T + 1.3 * (np.eye(8) if identity_base else np.diag(d))
     np.testing.assert_allclose(r @ r.T, expected, atol=3e-14)
-    assert "qr_lowrank_root" in plan.explain()
+    assert "qr_lowrank_sqrt_factor" in plan.explain()
     if dynamic:
         for bad in (-0.7, 0.0, np.nan):
             q = stx.sqrt_factor(update * xp(bad) + base * w2, method=stx.QRCholesky())

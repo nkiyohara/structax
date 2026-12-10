@@ -25,7 +25,7 @@ def tensor(values, *, dtype=torch.float64, **kwargs):
 def test_sparse_import_actions_solves_round_trips_and_gradients(
     layout, static_pattern, complex_values
 ):
-    from structax.interop.scipy import to_scipy
+    from structax.interop.scipy import to_scipy_sparse
 
     dtype = torch.complex128 if complex_values else torch.float64
     off = 1j if complex_values else 1.0
@@ -46,7 +46,9 @@ def test_sparse_import_actions_solves_round_trips_and_gradients(
         stx.solve(operator, rhs, method=method), limits=stx.Limits(max_dense_entries=0)
     )
     torch.testing.assert_close(answer.unwrap(), torch.linalg.solve(matrix, rhs))
-    np.testing.assert_array_equal(to_scipy(operator.H).toarray(), matrix.mH.resolve_conj().numpy())
+    np.testing.assert_array_equal(
+        to_scipy_sparse(operator.H).toarray(), matrix.mH.resolve_conj().numpy()
+    )
     gradient = torch.autograd.grad(answer.value.real.sum(), source)[0].to_dense()
     dense = matrix.clone().requires_grad_(True)
     expected = torch.autograd.grad(torch.linalg.solve(dense, rhs).real.sum(), dense)[0]

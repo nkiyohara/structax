@@ -8,7 +8,7 @@ from structax.algebra import Axis, Signature, TensorNetwork, TensorNode, TensorS
 from structax.algebra.evaluate import evaluate_dense
 from structax.egraph import saturate_operators
 from structax.operators import Circulant, Diagonal, Kronecker, Product, Sum, same
-from structax.rules import Rules, infer, shapes
+from structax.rules import Rules, forms, infer
 from structax.rules.identities import woodbury
 from structax.rules.lowrank import lowrank
 from structax.rules.tensor_network_rewrites import (
@@ -21,9 +21,9 @@ from structax.rules.tensor_network_rewrites import (
     expose_tucker_gram,
     expose_tucker_modes,
     expose_wire_gram,
-    peel_boundary_isometry,
+    peel_boundary_isometric,
     separating_bond_product,
-    single_tensor_generator,
+    single_tensor_node,
     tensor_matrix_chain,
 )
 from structax.rules.tensor_network_rewrites import rules as tensor_network_rewrites
@@ -39,7 +39,7 @@ def test_single_generator_keeps_storage_orientation_and_coefficient(coefficient)
     assert graph.complete
     ((other, path),) = [(op, path) for op, path in graph.equivalents(network) if path]
     (step,) = path
-    assert step.rule is single_tensor_generator
+    assert step.rule is single_tensor_node
     assert step.source is network and step.result is other
     if coefficient != 1 or isinstance(coefficient, complex):
         assert isinstance(other, Sum)
@@ -63,7 +63,7 @@ def test_single_generator_exposes_fourier_solve():
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         expected = np.linalg.solve(np.column_stack([np.roll(column, i) for i in range(16)]), rhs)
         np.testing.assert_allclose(plan(query), expected, atol=2e-6)
-    assert single_tensor_generator in plan.rules_used
+    assert single_tensor_node in plan.rules_used
     assert any(rule.name == "diagonalize_circulant" for rule in plan.rules_used)
 
 
@@ -98,7 +98,7 @@ def test_stored_promise_is_checked_after_exposing_the_generator(first, status):
         assert plan.results(query).status == status
     assert plan.verified == (("K.nodes[0].value", stx.positive_definite),)
     assert plan.relied_on == ()
-    assert tuple(step.rule for step in plan.rewrite_steps) == (single_tensor_generator,)
+    assert tuple(step.rule for step in plan.rewrite_steps) == (single_tensor_node,)
 
 
 def test_congruence_lifts_the_child_proof_and_saturation_is_idempotent():
@@ -116,7 +116,7 @@ def test_congruence_lifts_the_child_proof_and_saturation_is_idempotent():
     assert len(members) == 2
     ((other, (step,)),) = [(op, path) for op, path in members if path]
     assert same(other, base + leaf)
-    assert step.rule is single_tensor_generator
+    assert step.rule is single_tensor_node
     assert step.source is network
     assert same(step.result, leaf)
     graph.saturate(rules, limits)
@@ -145,7 +145,7 @@ def test_many_network_summands_do_not_enumerate_subsets():
     assert len(variants) == len(networks) + 1
     op, path = variants[-1]
     assert all(same(part, net.nodes[0].value) for part, net in zip(op.terms, networks, strict=True))
-    assert tuple(step.rule for step in path) == (single_tensor_generator,) * len(networks)
+    assert tuple(step.rule for step in path) == (single_tensor_node,) * len(networks)
 
 
 def test_positive_diagonal_plus_network_gram_uses_rank_sized_woodbury():
@@ -287,7 +287,7 @@ def test_separating_cut_only_recognizes_structural_gram(relation):
     left, right_factor = product.factors
     gram = relation in {"adjoint", "real-transpose"}
     assert same(left.H, right_factor) == gram
-    assert (shapes.gram_factor(product) is not None) == gram
+    assert (forms.gram_factor(product) is not None) == gram
     assert (stx.positive_semidefinite in infer(product, stx.default_rules)) == gram
     expected_right = values.T if relation == "transpose" else values.conj().T
     with stx.use_backend("numpy"):
@@ -310,7 +310,7 @@ def test_separating_cuts_keep_flat_congruence_center(center_kind):
     assert same(left, stx.dense(values))
     assert lowrank.parts(product) is not None
     assert middle.shape == (3, 3)
-    assert shapes.gram_factor(product) is None
+    assert forms.gram_factor(product) is None
     assert stx.hermitian not in infer(product, stx.default_rules)
     with stx.use_backend("numpy"):
         np.testing.assert_allclose(middle.matvec(np.eye(3)), np.diag(weights.conj()))
@@ -471,7 +471,7 @@ def test_topology_copy_wire_is_not_a_permutation_or_a_diagonal():
         assert not _topology_alternatives(repeated, expose_permutation_wires)
 
 
-def test_topology_peels_complex_isometry_in_its_stored_orientation():
+def test_topology_peels_complex_isometric_in_its_stored_orientation():
     values = np.linalg.qr(_topology_data(83, (7, 3)))[0]
     q = stx.orthonormal(values)
     core = stx.diag(np.array([1, 3, 2], dtype=np.float32))
@@ -481,8 +481,8 @@ def test_topology_peels_complex_isometry_in_its_stored_orientation():
     matrix = TensorNetwork.from_array(core)
     network = lifted @ matrix @ lifted.H
     with stx.use_backend("numpy"):
-        left, middle, right = _check_topology(network, peel_boundary_isometry).factors
-        assert not _topology_alternatives(lifted @ matrix @ lifted.T, peel_boundary_isometry)
+        left, middle, right = _check_topology(network, peel_boundary_isometric).factors
+        assert not _topology_alternatives(lifted @ matrix @ lifted.T, peel_boundary_isometric)
     assert same(left, q) and same(right, adjoint)
     assert same(middle, core)
 
@@ -544,7 +544,7 @@ def test_topology_cp_cut_and_rank_gram_keep_the_weights_and_both_mode_groups():
             if isinstance(alt, Product) and isinstance(alt.factors[2], TensorNetwork)
         )
         np.testing.assert_allclose(evaluate_dense(factored_core), core.matvec(np.eye(2)), rtol=2e-6)
-        assert all(part.shape == (2, 2) for part in factored_core.entrywise_operands)
+        assert all(part.shape == (2, 2) for part in factored_core._entrywise_operands)
 
 
 def test_topology_wire_gram_exposes_circulant_storage_without_fft():
@@ -671,7 +671,7 @@ def test_unitary_congruence_reaches_the_diagonal_spectrum():
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         np.testing.assert_allclose(np.sort(plan(query)), eigenvalues)
     assert any(rule.name == "eigvals_from_eigen" for rule in plan.rules_used)
-    step = next(step for step in plan.rewrite_steps if step.rule is peel_boundary_isometry)
+    step = next(step for step in plan.rewrite_steps if step.rule is peel_boundary_isometric)
     left, middle, right = step.result.factors
     assert same(left.H, right)
     assert stx.positive_definite in middle.properties

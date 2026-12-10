@@ -36,7 +36,7 @@ def _trial_regions(trial, fallback, *arrays):
         ins.work.flops for region in (trial, trial, fallback) for ins in region.body
     ),
     memory=lambda trial, fallback, *xs: sum(
-        ins.work.memory for region in (trial, trial, fallback) for ins in region.body
+        ins.work.stored_entries for region in (trial, trial, fallback) for ins in region.body
     ),
     regions=_trial_regions,
 )
@@ -68,7 +68,7 @@ def scan_work(step, state, *arrays):
 
 
 def scan_memory(step, state, *arrays):
-    return sum(ins.work.memory for ins in step.body) + sum(
+    return sum(ins.work.stored_entries for ins in step.body) + sum(
         prod(shape) for shape, _ in scan_results(step, state, *arrays)
     )
 

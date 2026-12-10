@@ -51,14 +51,15 @@ from ..properties import (
 )
 from ..queries import SqrtFactor, apply, entry_dtype, working_precision
 from ..result import Status
-from . import core, shapes
+from . import core
+from . import forms as factored_forms
 from .core import factorization, reduction
 from .lowrank import capacitance_entries
 
-working_dense = shapes.Shape(
+working_dense = factored_forms.FactoredForm(
     "dense in working precision",
     lambda a: (a,) if isinstance(a, Dense) and a.dtype.kind in "fc" else None,
-    part_names=shapes.dense.part_names,
+    part_names=factored_forms.dense.part_names,
 )
 
 
@@ -69,19 +70,19 @@ def _stored(a: Operator) -> Any:
     shape = (
         working_dense
         if not isinstance(a, Dense) and isinstance(dtype, np.dtype) and dtype.kind in "iu"
-        else shapes.dense
+        else factored_forms.dense
     )
-    return (shapes.Request(a, shape),)
+    return (factored_forms.FormRequest(a, shape),)
 
 
 @reduction(
     SqrtFactor,
-    where=lambda a: isinstance(shapes.gram_factor(a), Dense),
+    where=lambda a: isinstance(factored_forms.gram_factor(a), Dense),
     proof="Structax.SelectionLowRank.stored_gram_root",
 )
-def root_stored_gram(a: Product):
+def sqrt_factor_stored_gram(a: Product):
     """Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint."""
-    factor = shapes.gram_factor(a)
+    factor = factored_forms.gram_factor(a)
     u = kernels.astype(factor.oriented(factor.matrix), dtype=working_precision(a))
     if int(u.shape[1]) > int(u.shape[0]):
         _, r = kernels.qr(u.conj().T)
@@ -93,12 +94,12 @@ def root_stored_gram(a: Product):
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=positive_definite,
     verifies=(positive_definite,),
     proof="Structax.Diagonal.root",
 )
-def root_diagonal(a: Diagonal) -> Operator:
+def sqrt_factor_diagonal(a: Diagonal) -> Operator:
     """diag(d) = S Sᴴ with S = diag(√d), for finite d > 0."""
     factor = _diagonal_root(a.values, a)
     return factor @ factor.H
@@ -112,32 +113,36 @@ def _diagonal_root(values, subject):
 
 
 @factorization(
-    shapes.root,
-    forms=lambda a: tuple(shapes.Request(axis, shapes.root) for axis in a.factors),
+    factored_forms.sqrt_factor,
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(axis, factored_forms.sqrt_factor) for axis in a.factors
+    ),
     proof="Structax.Kron.root",
 )
-def root_kron(a: Kronecker, forms: Any) -> Operator:
+def sqrt_factor_kron(a: Kronecker, forms: Any) -> Operator:
     """kron(A₁, …, A_k) = S Sᴴ with S = kron(S₁, …, S_k) when each Aᵢ = Sᵢ Sᵢᴴ,
     since the Kronecker product is multiplicative and commutes with the adjoint."""
-    factor = kron(*(shapes.root.parts(form)[0] for form in forms))
+    factor = kron(*(factored_forms.sqrt_factor.parts(form)[0] for form in forms))
     return factor @ factor.H
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     where=lambda a: all(part.shape[0] == part.shape[1] for part in a.blocks),
-    forms=lambda a: tuple(shapes.Request(part, shapes.root) for part in a.blocks),
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(part, factored_forms.sqrt_factor) for part in a.blocks
+    ),
     proof="Structax.Closure.root_direct_sum",
 )
-def root_block_diagonal(a: BlockDiagonal, forms: Any) -> Operator:
+def sqrt_factor_block_diagonal(a: BlockDiagonal, forms: Any) -> Operator:
     """A₁ ⊕ … ⊕ A_k = S Sᴴ with S = S₁ ⊕ … ⊕ S_k when each Aᵢ = Sᵢ Sᵢᴴ, since the direct
     sum is multiplicative and commutes with the adjoint."""
-    factor = block_diag(*(shapes.root.parts(form)[0] for form in forms))
+    factor = block_diag(*(factored_forms.sqrt_factor.parts(form)[0] for form in forms))
     return factor @ factor.H
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
     verifies=(positive_definite,),
     proof="Structax.Dense.cholesky",
@@ -148,7 +153,7 @@ def cholesky(a: Operator, stored: Any) -> Operator:
     """A = L Lᴴ with L lower triangular. For finite input, a breakdown refutes positive
     definiteness given that A is Hermitian. The factorization uses the lower triangle."""
     (form,) = stored
-    (matrix,) = shapes.dense.parts(form)
+    (matrix,) = factored_forms.dense.parts(form)
     entries = matrix.matrix
     lower = kernels.cholesky(entries)
     finite = kernels.all(kernels.isfinite(entries))
@@ -159,7 +164,7 @@ def cholesky(a: Operator, stored: Any) -> Operator:
 
 
 @factorization(
-    shapes.solvable,
+    factored_forms.solvable,
     where=lambda a: int(a.shape[0]) == int(a.shape[1]),
     forms=_stored,
     proof="Structax.Dense.lu",
@@ -168,7 +173,7 @@ def cholesky(a: Operator, stored: Any) -> Operator:
 def lu(a: Operator, stored: Any) -> Operator:
     """A = P L U with partial pivoting, for a square matrix."""
     (form,) = stored
-    (matrix,) = shapes.dense.parts(form)
+    (matrix,) = factored_forms.dense.parts(form)
     packed, pivots = kernels.lu(matrix.matrix)
     packed = guard(packed, require(kernels.all(kernels.isfinite(packed))))
     row_permutation = permutation_from_bijection(kernels.pivots_to_permutation(pivots))
@@ -177,7 +182,7 @@ def lu(a: Operator, stored: Any) -> Operator:
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     when=hermitian,
     forms=_stored,
     proof="Structax.Dense.eigh",
@@ -185,7 +190,7 @@ def lu(a: Operator, stored: Any) -> Operator:
 )
 def eigh(a: Operator, stored: Any) -> Operator:
     """A = Q Λ Qᴴ with Q unitary and Λ real, reading the lower triangle only."""
-    (matrix,) = shapes.dense.parts(stored[0])
+    (matrix,) = factored_forms.dense.parts(stored[0])
     entries = matrix.matrix
     values, vectors = kernels.eigh(entries)
     valid = kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors))
@@ -200,7 +205,7 @@ def eigh(a: Operator, stored: Any) -> Operator:
 
 
 @factorization(
-    shapes.isometric,
+    factored_forms.isometric,
     where=lambda a: int(a.shape[0]) >= int(a.shape[1]),
     when=full_column_rank,
     forms=_stored,
@@ -210,12 +215,12 @@ def eigh(a: Operator, stored: Any) -> Operator:
 def qr(a: Operator, stored: Any) -> Operator:
     """A = Q R with Q of orthonormal columns and R upper triangular, for a tall matrix of
     full column rank."""
-    (matrix,) = shapes.dense.parts(stored[0])
+    (matrix,) = factored_forms.dense.parts(stored[0])
     return _qr(matrix.oriented(matrix.matrix))
 
 
 @factorization(
-    shapes.isometric,
+    factored_forms.isometric,
     where=lambda a: int(a.shape[0]) <= int(a.shape[1]),
     when=full_row_rank,
     forms=_stored,
@@ -224,7 +229,7 @@ def qr(a: Operator, stored: Any) -> Operator:
 def lq(a: Operator, stored: Any) -> Operator:
     """A = L Qᴴ with L lower triangular and Q of orthonormal columns, for a wide matrix of
     full row rank."""
-    (matrix,) = shapes.dense.parts(stored[0])
+    (matrix,) = factored_forms.dense.parts(stored[0])
     adjoint = matrix.H
     return _qr(adjoint.oriented(adjoint.matrix)).H
 
@@ -239,12 +244,15 @@ def _qr(matrix):
 
 
 @factorization(
-    shapes.isometric, forms=_stored, proof="Structax.Dense.svd", reference="Golub & Van Loan, §8.6"
+    factored_forms.isometric,
+    forms=_stored,
+    proof="Structax.Dense.svd",
+    reference="Golub & Van Loan, §8.6",
 )
 def svd(a: Operator, stored: Any) -> Operator:
     """A = U Σ Vᴴ with U and V of orthonormal columns and Σ diagonal, nonnegative and
     decreasing, for a matrix of any shape and rank."""
-    (matrix,) = shapes.dense.parts(stored[0])
+    (matrix,) = factored_forms.dense.parts(stored[0])
     u, values, vh = kernels.svd(matrix.matrix)
     valid = require(
         kernels.all(kernels.isfinite(values))
@@ -274,32 +282,33 @@ def _identity_family(operators):
     return (
         len(operators) >= 2
         and all(a.shape == operators[0].shape for a in operators)
-        and len(_distinct(tuple(a for a in operators if shapes.identity_weight(a) is None))) <= 1
+        and len(_distinct(tuple(a for a in operators if factored_forms.identity_weight(a) is None)))
+        <= 1
     )
 
 
 def _non_identity_eigen(operators):
-    other = next((a for a in operators if shapes.identity_weight(a) is None), None)
+    other = next((a for a in operators if factored_forms.identity_weight(a) is None), None)
     if other is None:
         other = identity(operators[0].shape[0], dtype=operators[0].dtype)
-    return ((shapes.Request(other, shapes.eigen),),)
+    return ((factored_forms.FormRequest(other, factored_forms.eigen),),)
 
 
 @factorization(
-    shapes.separated,
+    factored_forms.separated,
     where=_identity_family,
     forms=_non_identity_eigen,
     proof="Structax.Separable.separate_with_identity",
 )
 def separate_with_identity(operators: tuple[Operator, ...], forms: Any) -> tuple[Operator, ...]:
     """A unitary eigenbasis also diagonalizes scalar identities and repeats of its operator."""
-    basis, middle = shapes.eigen.parts(forms[0])
+    basis, middle = factored_forms.eigen.parts(forms[0])
     if unitary not in core.properties_of(basis):
         raise Unsupported("separating with the identity needs a unitary eigenbasis")
     unit = kernels.ones((operators[0].shape[0],), dtype=middle.dtype)
     return tuple(
         basis
-        @ (middle if (weight := shapes.identity_weight(a)) is None else diag(weight * unit))
+        @ (middle if (weight := factored_forms.identity_weight(a)) is None else diag(weight * unit))
         @ basis.H
         for a in operators
     )
@@ -307,11 +316,15 @@ def separate_with_identity(operators: tuple[Operator, ...], forms: Any) -> tuple
 
 def _distinct_family(operators):
     parts = _distinct(operators)
-    return (shapes.Request(tuple(parts[i] for i in _axis_order(parts)), shapes.separated),)
+    return (
+        factored_forms.FormRequest(
+            tuple(parts[i] for i in _axis_order(parts)), factored_forms.separated
+        ),
+    )
 
 
 @factorization(
-    shapes.separated,
+    factored_forms.separated,
     where=lambda operators: (
         not _identity_family(operators) and 2 <= len(_distinct(operators)) < len(operators)
     ),
@@ -327,7 +340,7 @@ def separate_repeated(operators: tuple[Operator, ...], forms: Any) -> tuple[Oper
 
 
 @factorization(
-    shapes.separated,
+    factored_forms.separated,
     where=_pencil,
     when=((hermitian, positive_definite), (hermitian,)),
     forms=lambda pair: (tuple(_stored(a)[0] for a in pair),),
@@ -341,7 +354,7 @@ def pencil(pair: tuple[Operator, Operator], stored: Any) -> tuple[Operator, Oper
     With A = L Lᴴ and L⁻¹ B L⁻ᴴ = Q Λ Qᴴ, take X = L Q. This is the simultaneous
     diagonalization of a positive definite and a Hermitian matrix by congruence.
     """
-    first, second = (shapes.dense.parts(form)[0] for form in stored)
+    first, second = (factored_forms.dense.parts(form)[0] for form in stored)
     lower = kernels.cholesky(first.matrix)
     if first.orientation in ("transpose", "conjugate"):
         lower = kernels.conj(lower)
@@ -400,13 +413,15 @@ def _aligned(a: Sum) -> bool:
 def _axis_families(a: Sum) -> Any:
     """For each axis, a request to reduce that axis's factors jointly."""
     return tuple(
-        shapes.Request(tuple(parts[i] for i in _axis_order(parts)), shapes.separated)
+        factored_forms.FormRequest(
+            tuple(parts[i] for i in _axis_order(parts)), factored_forms.separated
+        )
         for parts in _axes(a)
     )
 
 
 @factorization(
-    shapes.congruence,
+    factored_forms.congruence,
     where=_aligned,
     forms=_axis_families,
     proof="Structax.Separable.separate_axes",
@@ -418,7 +433,7 @@ def _axis_families(a: Sum) -> Any:
 def separate_axes(a: Sum, axes: Any) -> Operator:
     """Σₜ wₜ ⊗ₐ Mₜₐ = (⊗ₐ Xₐ) (Σₜ wₜ ⊗ₐ Dₜₐ) (⊗ₐ Xₐ)ᴴ when the factors on each axis reduce
     jointly, Mₜₐ = Xₐ Dₜₐ Xₐᴴ. The middle is a diagonal matrix."""
-    separated = shapes.separated
+    separated = factored_forms.separated
     bases = []
     diagonals = [[] for _ in a.terms]
     for parts, forms in zip(_axes(a), axes, strict=True):
@@ -438,7 +453,7 @@ def separate_axes(a: Sum, axes: Any) -> Operator:
 
 
 @factorization(
-    shapes.blockwise,
+    factored_forms.blockwise,
     where=lambda a: _axes(a) is not None,
     forms=lambda a: tuple((req,) for req in _axis_families(a)),
     fallback_for=separate_axes,
@@ -490,19 +505,19 @@ def separate_one_axis(a: Sum, forms: Any, *, requests: Any) -> Operator:
 
 
 @factorization(
-    shapes.root,
-    forms=lambda a: (shapes.Request(inv(a), shapes.root),),
+    factored_forms.sqrt_factor,
+    forms=lambda a: (factored_forms.FormRequest(inv(a), factored_forms.sqrt_factor),),
     proof="Structax.Closure.root_inverse",
 )
-def root_inverse(a: Inverse, forms: Any) -> Operator:
+def sqrt_factor_inverse(a: Inverse, forms: Any) -> Operator:
     """A⁻¹ = S⁻ᴴ S⁻¹ when A = S Sᴴ with S square and invertible, so S⁻ᴴ is a root of A⁻¹:
     the root of A serves its inverse, with no factorization of A⁻¹."""
-    (root,) = shapes.root.parts(forms[0])
+    (root,) = factored_forms.sqrt_factor.parts(forms[0])
     return inv(root.H) @ inv(root)
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     where=_aligned,
     forms=_axis_families,
     proof="Structax.Separable.separate_axes",
@@ -511,7 +526,7 @@ def root_inverse(a: Inverse, forms: Any) -> Operator:
 def separate_eigen_axes(a: Sum, axes: Any) -> Operator:
     """Joint unitary bases give the eigenvalues of a sum of Kronecker products."""
     form = separate_axes.body(a, axes)
-    if shapes.eigen.parts(form) is None:
+    if factored_forms.eigen.parts(form) is None:
         raise Unsupported("an eigen form needs unitary bases on every axis")
     return form
 
@@ -526,17 +541,22 @@ def _diagonal_values(part):
 
 def _diagonal_forms(a):
     parts = a.terms if isinstance(a, Sum) else a.factors
-    yield tuple(shapes.Request(part, shapes.diagonal) for part in parts)
+    yield tuple(factored_forms.FormRequest(part, factored_forms.diagonal) for part in parts)
     if not isinstance(a, Product) or len(parts) < 3 or a.shape[0] != a.shape[1]:
         return
     for cut in range(1, len(parts)):
         if parts[cut].shape[0] == a.shape[0]:
             left = multi_dot(parts[:cut])
             right = multi_dot(parts[cut:])
-            yield shapes.Request(left, shapes.diagonal), shapes.Request(right, shapes.diagonal)
+            yield (
+                factored_forms.FormRequest(left, factored_forms.diagonal),
+                factored_forms.FormRequest(right, factored_forms.diagonal),
+            )
 
 
-@factorization(shapes.diagonal, forms=_diagonal_forms, proof="Structax.Closure.diagonal_algebra")
+@factorization(
+    factored_forms.diagonal, forms=_diagonal_forms, proof="Structax.Closure.diagonal_algebra"
+)
 def merge_diagonals(a: Sum | Product | Kronecker, forms: Any) -> Operator:
     """Sums, products and Kronecker products of diagonal matrices are diagonal.
     Identities count as diagonal."""
@@ -548,12 +568,12 @@ def merge_diagonals(a: Sum | Product | Kronecker, forms: Any) -> Operator:
 
 
 @factorization(
-    shapes.dense,
-    where=lambda a: bool(a.entrywise_operands),
+    factored_forms.dense,
+    where=lambda a: bool(a._entrywise_operands),
     forms=lambda a: (
         (
-            shapes.Request(a.entrywise_operands[0], shapes.dense),
-            shapes.Request(a.entrywise_operands[1], shapes.dense),
+            factored_forms.FormRequest(a._entrywise_operands[0], factored_forms.dense),
+            factored_forms.FormRequest(a._entrywise_operands[1], factored_forms.dense),
         ),
     ),
     proof="Structax.Dense.hadamard",
@@ -562,12 +582,12 @@ def multiply_entrywise(a: TensorNetwork, stored: Any) -> Operator:
     """The entrywise product of two stored matrices is the stored matrix of their
     entrywise products. It is what the diagonal of a factored form needs of each small
     factor."""
-    left, right = (shapes.dense.parts(form)[0] for form in stored)
+    left, right = (factored_forms.dense.parts(form)[0] for form in stored)
     return dense(left.oriented(left.matrix) * right.oriented(right.matrix))
 
 
-@factorization(shapes.dense, proof="Structax.Dense.form")
-def form_matrix(a: Operator) -> Operator:
+@factorization(factored_forms.dense, proof="Structax.Dense.form")
+def materialize_dense(a: Operator) -> Operator:
     """Any operator with an action equals the stored matrix of that action.
 
     This is the only rule that forms a matrix. It applies within `Limits.max_dense_entries`, so by
@@ -581,7 +601,7 @@ def form_matrix(a: Operator) -> Operator:
 
 
 @factorization(working_dense, proof="Structax.Dense.form")
-def form_working_matrix(a: Operator) -> Operator:
+def materialize_working_dense(a: Operator) -> Operator:
     """Form the matrix of the operator acting on vectors in its working precision."""
     return _form_matrix(a, working_precision(a))
 
@@ -612,18 +632,18 @@ def matrix_action(a, dtype):
 
 
 rules = (
-    root_stored_gram,
-    root_diagonal,
-    root_kron,
-    root_block_diagonal,
-    root_inverse,
+    sqrt_factor_stored_gram,
+    sqrt_factor_diagonal,
+    sqrt_factor_kron,
+    sqrt_factor_block_diagonal,
+    sqrt_factor_inverse,
     qr,
     lq,
     svd,
     cholesky,
     lu,
-    form_matrix,
-    form_working_matrix,
+    materialize_dense,
+    materialize_working_dense,
     eigh,
     separate_with_identity,
     separate_repeated,

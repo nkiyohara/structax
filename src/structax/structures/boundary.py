@@ -27,7 +27,7 @@ from ..operators import (
 )
 from ..queries import DiagonalEntries, apply
 from ..result import Status
-from ..rules import shapes
+from ..rules import forms
 from ..rules.core import factorization, reduction
 
 
@@ -40,7 +40,7 @@ class BoundaryConvolution(Leaf):
     2(n+1); it is not zero padding for stencils wider than three taps.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
     kernel: Array
     grid: tuple[int, ...] = static()
     boundary: str = static()
@@ -109,7 +109,7 @@ class BoundaryConvolution(Leaf):
 
 
 @factorization(
-    shapes.eigen,
+    forms.eigen,
     proof="Structax.Boundary.spectral_form",
     reference="G. Strang, The Discrete DCT Transform, SIAM Review 41 (1999), "
     "https://doi.org/10.1137/S0036144598336745",

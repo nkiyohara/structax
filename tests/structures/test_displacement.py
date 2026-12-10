@@ -121,7 +121,7 @@ def test_costed_schur_rule_crosses_over_from_levinson(n, chosen):
     (levinson_kernel,) = (i for i in levinson._program.body if i.op == "levinson")
     levels = (n - 1).bit_length() - 1
     assert schur_kernel.work.flops == (n - 1) * (6 * levels**2 + 23 * levels + 2) + 20 * n
-    assert schur_kernel.work.memory == 112 * n
+    assert schur_kernel.work.stored_entries == 112 * n
     assert levinson_kernel.work.flops == 2 * n**2
     assert (schur_kernel.work.flops < levinson_kernel.work.flops) == (chosen != "levinson")
 

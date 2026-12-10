@@ -280,7 +280,7 @@ def block_stack(n: int, rng: np.random.Generator) -> Built:
     blocks = _spd(rng, side, (n // side,))
 
     def queries(values, rhs):
-        operator = stx.direct_sum(_positive, values)
+        operator = stx.mapped_direct_sum(_positive, values)
         return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(values, rhs):
@@ -309,8 +309,8 @@ def estimators(n: int, rng: np.random.Generator) -> Built:
             _diagonal_rank_one, (n, n), np.float64, stx.positive_definite, inputs=(d, u)
         )
         return (
-            stx.trace(operator, method=stx.Hutchinson(probes=16), key=key),
-            stx.logdet(operator, method=stx.SLQ(probes=16, steps=min(n, 12)), key=key),
+            stx.trace(operator, method=stx.Hutchinson(num_probes=16), key=key),
+            stx.logdet(operator, method=stx.SLQ(num_probes=16, num_steps=min(n, 12)), key=key),
         )
 
     def dense(d, u, key):

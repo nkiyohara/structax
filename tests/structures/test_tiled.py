@@ -114,7 +114,7 @@ def test_paired_trace_fits_a_limit_that_cannot_store_the_diagonal():
 
     operator = tiled_kernel(single_pair, points, tile_size=8)
     query = stx.trace(operator)
-    limits = stx.Limits(max_dense_entries=0, max_memory_entries=200)
+    limits = stx.Limits(max_dense_entries=0, max_stored_entries=200)
     with pytest.raises(stx.PlanningError):
         stx.plan(query, rules=RULES.without("trace_tiled_kernel"), limits=limits)
     plan = stx.plan(query, limits=limits)
@@ -640,12 +640,12 @@ def test_tiled_and_convolution_input_validation():
 def test_cross_lane_default_rules_and_scipy_static_pattern():
     from scipy.sparse import csc_matrix
 
-    from structax.interop.scipy import from_scipy
+    from structax.interop.scipy import from_scipy_sparse
 
-    # 1. from_scipy(..., static_pattern=True) plans sparse direct Cholesky + SelInv at form=0
+    # 1. from_scipy_sparse(..., static_pattern=True) plans sparse direct Cholesky + SelInv at form=0
     n = 6
     tri = 4.0 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
-    op = from_scipy(csc_matrix(tri), stx.positive_definite, static_pattern=True)
+    op = from_scipy_sparse(csc_matrix(tri), stx.positive_definite, static_pattern=True)
     assert isinstance(op, StaticSparse)
     rhs = jnp.ones(n, dtype=jnp.float64)
     sol, ld, inv_diag = stx.results(
@@ -682,10 +682,10 @@ def test_cross_lane_default_rules_and_scipy_static_pattern():
     expected = np.linalg.solve(np.asarray(rbf(pts, pts)) + 0.2 * np.eye(10), np.asarray(b))
     np.testing.assert_allclose(ans.value, expected, rtol=1e-8)
 
-    # 3. Block-tridiagonal & semiseparable both compose through default rules + shapes.root
+    # 3. Block-tridiagonal & semiseparable both compose through default rules + forms.sqrt_factor
     d_blocks = jnp.broadcast_to(4.0 * jnp.eye(2, dtype=jnp.float64), (4, 2, 2))
     l_blocks = jnp.broadcast_to(-0.4 * jnp.eye(2, dtype=jnp.float64), (3, 2, 2))
-    bt = stx.structures.block_tridiagonal(d_blocks, l_blocks, stx.positive_definite, upper=None)
+    bt = stx.structures.block_tridiagonal(d_blocks, l_blocks, None, stx.positive_definite)
     ss = stx.state_space.semiseparable(
         jnp.full((8,), 3.0, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),

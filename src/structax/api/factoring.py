@@ -25,7 +25,7 @@ from ..planner.structure import (
 )
 from ..properties import positive_definite
 from ..queries import Query, lstsq, sample, solve
-from ..rules import Rules, infer, shapes
+from ..rules import Rules, forms, infer
 from .plans import _compile_plan
 from .recording import _inspection
 from .registry import default_rules
@@ -91,7 +91,7 @@ def factor(
             functions != (solve, sample)
             or for_queries is not None
             or isinstance(error, SearchBudgetExceeded)
-            or "exceeded" in error.task()
+            or "exceeded" in error.details()
         ):
             raise
         return factor(a, for_queries=solve, rules=rules, limits=limits)
@@ -108,8 +108,8 @@ def factor(
     if for_queries is None:
         for goal, form in planned._assembled.forms.items():
             if (
-                goal.shape == shapes.root
-                and shapes.solvable.parts(
+                goal.shape == forms.sqrt_factor
+                and forms.solvable.parts(
                     bind_inputs(form[0], tuple(planned._program.results[i].value for i in form[1]))
                 )
                 is not None
@@ -132,7 +132,7 @@ def factor(
             # its sampling root product can lose the diagonal and positive
             # definite structure needed by surrounding low-rank updates.
             # Requested root arrays remain available in the additional forms.
-            if shapes.diagonal.parts(node) is not None:
+            if forms.diagonal.parts(node) is not None:
                 return node
             subject = operand(node, backend.name)
             saved = chosen.get(subject)
@@ -226,15 +226,15 @@ class SupportsFactorQuery(Protocol):
 class QueryFactory:
     """Select an explicit argument space for a custom factor query factory.
 
-    ``argument`` is ``"operator"``, ``"domain"``, ``"codomain"`` or ``"key"``.
-    For example, ``QueryFactory(lambda a, b: lstsq(a, b), "codomain")``.
+    ``argument`` is ``"operator"``, ``"input_vector"``, ``"output_vector"`` or ``"key"``.
+    For example, ``QueryFactory(lambda a, b: lstsq(a, b), "output_vector")``.
     """
 
     function: Callable[..., Query]
-    argument: Literal["operator", "domain", "codomain", "key"] = "operator"
+    argument: Literal["operator", "input_vector", "output_vector", "key"] = "operator"
 
     def __post_init__(self):
-        if self.argument not in ("operator", "domain", "codomain", "key"):
+        if self.argument not in ("operator", "input_vector", "output_vector", "key"):
             raise ValueError("unknown query-factory argument space")
         if not callable(self.function):
             raise TypeError("query factory must be callable")
@@ -244,7 +244,7 @@ class QueryFactory:
             return self.function(operator)
         if self.argument == "key":
             return self.function(operator, key)
-        axis = 1 if self.argument == "domain" else 0
+        axis = 1 if self.argument == "input_vector" else 0
         return self.function(operator, Value((operator.shape[axis],), dtype))
 
 

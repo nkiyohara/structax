@@ -377,7 +377,7 @@ def test_batched_block_inverse_diagonal():
     lower = np.array([[[0.5j]]])
 
     def inverse_diagonal(d, off):
-        k = stx.structures.block_tridiagonal(d, off, stx.positive_definite)
+        k = stx.structures.block_tridiagonal(d, off, None, stx.positive_definite)
         return stx.diagonal(stx.inv(k))
 
     with stx.use_backend("numpy"):
@@ -613,11 +613,11 @@ def test_unified_lean_certificates_distinguish_exact_and_numerical_roots():
             "structured": stx.apply(diagonal, vector),
             "tensor": stx.einsum("ij,j->i", matrix, vector),
         }
-        exact = lean.proof(stx.plan(queries), root, derivative="forward")
+        exact = lean.prove(stx.plan(queries), root, derivative="forward")
         queries["estimated"] = stx.trace(
             stx.dense(matrix), method=stx.Hutchinson(2), key=np.int64(7)
         )
-        mixed = lean.proof(stx.plan(queries), root)
+        mixed = lean.prove(stx.plan(queries), root)
 
     assert exact.full_plan
     assert tuple(c.path for c in exact.certificates) == ("structured", "tensor")
@@ -629,7 +629,7 @@ def test_unified_lean_certificates_distinguish_exact_and_numerical_roots():
     assert not mixed.full_plan
     assert tuple(c.path for c in mixed.certificates) == ("structured", "tensor")
     (gap,) = mixed.gaps
-    (numerical,) = mixed.numerical
+    (numerical,) = mixed.numerical_specs
     assert gap.path == "estimated"
     assert numerical.methods == (stx.Hutchinson,)
     assert numerical.rule.name in gap.reason
@@ -678,7 +678,9 @@ def _unified_operator(family, scale):
         i = np.arange(d.size)
         return stx.toeplitz(d, stx.hermitian), d[np.abs(i[:, None] - i)]
     if family == "block_tridiagonal":
-        op = stx.structures.block_tridiagonal(np.stack((a + a.T, b + b.T)), b[None], stx.hermitian)
+        op = stx.structures.block_tridiagonal(
+            np.stack((a + a.T, b + b.T)), b[None], None, stx.hermitian
+        )
         return op, np.block([[a + a.T, b.T], [b, b + b.T]])
     if family == "semiseparable":
         lower = np.tril(u @ v.T, -1)
@@ -766,7 +768,7 @@ def test_compound_network_solve_requires_opt_in_when_formation_is_refused():
         limits = stx.Limits(max_dense_entries=0)
         with pytest.raises(stx.PlanningError) as failure:
             stx.plan(stx.solve(operator, rhs), limits=limits)
-        assert failure.value.task()["required_limits"]["max_dense_entries"] > 0
+        assert failure.value.details()["required_limits"]["max_dense_entries"] > 0
 
         query = stx.solve(operator, rhs, method=stx.Auto())
         auto = stx.plan(query, limits=limits)

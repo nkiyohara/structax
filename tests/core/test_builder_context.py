@@ -45,4 +45,4 @@ def test_einsum_work_keeps_symbolic_contraction_dimensions():
     ins = program.body[0]
     assert ins.outputs[0].shape == (m, n)
     assert ins.work.flops.terms == (m * n * r).terms
-    assert ins.work.memory.terms == (m * n).terms
+    assert ins.work.stored_entries.terms == (m * n).terms

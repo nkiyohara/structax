@@ -30,7 +30,7 @@ from ..operators import (
 )
 from ..properties import Property, unitary
 from ..queries import Apply, DiagonalEntries, apply
-from . import shapes
+from . import forms as factored_forms
 from .core import (
     fact,
     factorization,
@@ -58,7 +58,9 @@ def boundary_permutation_unitary(a: TensorNetwork):
 
 
 def _adjoints(left, right):
-    return shapes.adjoint_update_bases(_without_properties(left), _without_properties(right))
+    return factored_forms.adjoint_update_bases(
+        _without_properties(left), _without_properties(right)
+    )
 
 
 def _pair(a):
@@ -81,7 +83,7 @@ def apply_unitary_cancellation(a: Product, vector):
     return identity(a.shape[0], dtype=a.dtype).matvec(vector)
 
 
-@factorization(shapes.diagonal, when=_unitary_pair, where=_pair, proof=_CANCEL)
+@factorization(factored_forms.diagonal, when=_unitary_pair, where=_pair, proof=_CANCEL)
 def cancel_unitary(a: Product):
     """A unitary times its adjoint is the identity."""
     return identity(a.shape[0], dtype=a.dtype)
@@ -107,9 +109,9 @@ def apply_product_with_unitary_pair(a: Product, vector, *, choice):
         a.factors[choice + 2 :],
     )
     if after:
-        vector = ask(apply(reduce(matmul, after), vector), columns=True)
-    vector = ask(apply(Product(pair), vector), columns=True)
-    return ask(apply(reduce(matmul, before), vector), columns=True) if before else vector
+        vector = ask(apply(reduce(matmul, after), vector), per_column=True)
+    vector = ask(apply(Product(pair), vector), per_column=True)
+    return ask(apply(reduce(matmul, before), vector), per_column=True) if before else vector
 
 
 def _sandwich(a):
@@ -122,7 +124,7 @@ def _sandwich(a):
     i = 0
     while i < len(middle):
         part = middle[i]
-        if shapes.diagonal_expression(part):
+        if factored_forms.diagonal_expression(part):
             diagonal.append(part)
             i += 1
         elif i + 1 < len(middle) and _adjoints(basis, part) and same(basis, middle[i + 1]):
@@ -166,11 +168,11 @@ def shared_unitary_basis(a: Sum | Product):
 
 def _unitary_core(a):
     _, middle = _basis_parts(a)
-    return (shapes.Request(middle, shapes.diagonal),)
+    return (factored_forms.FormRequest(middle, factored_forms.diagonal),)
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     when=_unitary_basis,
     where=_has_shared_basis,
     forms=_unitary_core,
@@ -286,7 +288,7 @@ def transform_diagonal(a):
 
 
 @factorization(
-    shapes.eigen,
+    factored_forms.eigen,
     where=lambda a: transform_basis(a) is not None,
     proof="Structax.AlgebraExtra.unitary_shift",
 )

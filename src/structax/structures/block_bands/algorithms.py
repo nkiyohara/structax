@@ -38,9 +38,9 @@ from ...operators import (
     identity,
 )
 from ...operators.builders import permutation_from_bijection
-from ...properties import assume, hermitian, isometry, positive_definite, unitary
+from ...properties import assume, hermitian, isometric, positive_definite, unitary
 from ...queries import apply, solve, working_precision
-from ...rules import shapes
+from ...rules import forms
 from ...rules.core import properties_of
 from .operators import (
     BandedQ,
@@ -283,7 +283,7 @@ def solve_structured_block_bidiagonal(a: Inverse, vector: Array) -> Array:
 
 
 def _selected_diagonal(form):
-    if (root_parts := shapes.root.parts(form)) is not None:
+    if (root_parts := forms.sqrt_factor.parts(form)) is not None:
         (left,) = root_parts
         right, order = left.H, None
     else:
@@ -402,7 +402,7 @@ def _plane_rotation(pair):
 def _q_factor(rotations, source, shape, lower, dtype):
     rotations = _stack(rotations) if rotations else k.zeros((0, 2), dtype=dtype, like=source)
     q = BandedQ(rotations, shape, lower)
-    return assume(q, unitary if shape[0] == shape[1] else isometry)
+    return assume(q, unitary if shape[0] == shape[1] else isometric)
 
 
 def _qr_entries(a, dtype):

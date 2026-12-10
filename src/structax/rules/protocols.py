@@ -37,9 +37,9 @@ from ..operators import (
 from ..operators.helpers import checked_index_data, weight_value
 from ..properties import hermitian, positive_definite, positive_semidefinite
 from ..queries import (
-    Contract,
     Entries,
     Inertia,
+    TensorEntries,
     apply,
     dense_entries,
     eigvals,
@@ -58,7 +58,7 @@ Array = Any
 
 
 @reduction(
-    Contract,
+    TensorEntries,
     where=lambda a: not isinstance(a, TensorNetwork),
     proof="Structax.Algebra.matrix_cut_invariant",
 )
@@ -151,11 +151,11 @@ def entries_sum(a: Sum, rows: Array, cols: Array) -> Array:
     )
 
 
-@reduction(Entries, where=lambda a: bool(a.entrywise_operands), proof=PROOF + "entries_hadamard")
+@reduction(Entries, where=lambda a: bool(a._entrywise_operands), proof=PROOF + "entries_hadamard")
 def entries_hadamard(a: TensorNetwork, rows: Array, cols: Array) -> Array:
     """Entry extraction commutes with entrywise multiplication."""
-    return ask(entries(a.entrywise_operands[0], rows, cols)) * ask(
-        entries(a.entrywise_operands[1], rows, cols)
+    return ask(entries(a._entrywise_operands[0], rows, cols)) * ask(
+        entries(a._entrywise_operands[1], rows, cols)
     )
 
 

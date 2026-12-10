@@ -37,7 +37,7 @@ from ...queries import (
     logabsdet,
     slogdet,
 )
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
     derivative,
@@ -178,7 +178,7 @@ def _semiseparable_shift(a):
 def _shifted_semiseparable_request(a):
     subject = a.operand if isinstance(a, Inverse) else a
     if isinstance(subject, Sum) and _semiseparable_shift(subject):
-        return (shapes.Request(subject, shapes.leaf),)
+        return (factored_forms.FormRequest(subject, factored_forms.leaf),)
     return ()
 
 
@@ -232,7 +232,7 @@ def mirrored_semiseparable_is_hermitian(a: Semiseparable) -> tuple[Operator, ...
 
 
 @factorization(
-    shapes.root,
+    factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
     verifies=(positive_definite,),
     proof="Structax.Semiseparable.cholesky",
@@ -346,7 +346,7 @@ def empty_semiseparable(a: Semiseparable | SemiseparableTriangular):
 
 
 @factorization(
-    shapes.leaf, where=_semiseparable_shift, proof="Structax.Semiseparable.absorb_diagonal"
+    factored_forms.leaf, where=_semiseparable_shift, proof="Structax.Semiseparable.absorb_diagonal"
 )
 def sum_semiseparable_diagonal(a: Sum) -> Operator:
     """A diagonal shift changes only the diagonal of a semiseparable matrix."""
@@ -373,9 +373,11 @@ def sum_semiseparable_diagonal(a: Sum) -> Operator:
 
 
 @factorization(
-    (shapes.solvable, shapes.root, shapes.congruence),
+    (factored_forms.solvable, factored_forms.sqrt_factor, factored_forms.congruence),
     where=_semiseparable_shift,
-    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    forms=lambda a, *, shape: (
+        factored_forms.FormRequest(factored_forms.FormRequest(a, factored_forms.leaf), shape),
+    ),
     proof="Structax.Closure.factor_through_form",
 )
 def shifted_semiseparable_form(a: Sum, forms: Any) -> Operator:
@@ -416,18 +418,18 @@ rules = (
 )
 
 
-_qr_shape = shapes.Shape(
+_qr_shape = factored_forms.FactoredForm(
     "semiseparable orthogonal factors", lambda a: (a,) if isinstance(a, SemiseparableQR) else None
 )
 
 
 def _qr_request(a):
     subject = a.operand if isinstance(a, Inverse) else a
-    return (shapes.Request(subject, _qr_shape),) if int(subject.shape[0]) else ()
+    return (factored_forms.FormRequest(subject, _qr_shape),) if int(subject.shape[0]) else ()
 
 
 @factorization(
-    (shapes.solvable, _qr_shape),
+    (factored_forms.solvable, _qr_shape),
     where=lambda a: int(a.shape[0]) > 0,
     proof="Structax.SemiseparableMIMO.augmented_qr_solve",
     reference="G. H. Golub and C. F. Van Loan, Matrix Computations, 4th ed., section 5.1",
@@ -580,7 +582,9 @@ def _join_sides(parts, n, dtype):
     return k.concatenate(us, axis=1), k.concatenate(vs, axis=1), transitions
 
 
-@factorization(shapes.leaf, where=_generator_sum, proof="Structax.SemiseparableMIMO.generator_sum")
+@factorization(
+    factored_forms.leaf, where=_generator_sum, proof="Structax.SemiseparableMIMO.generator_sum"
+)
 def combine_semiseparable_generators(a: Sum) -> Operator:
     """Direct-sum weighted generator spaces, absorbing low-rank updates on both sides."""
     from ...queries import apply
@@ -603,11 +607,11 @@ def combine_semiseparable_generators(a: Sum) -> Operator:
             )
             main = main + weight * values
         else:
-            left, center, right = shapes.update_parts(term)
+            left, center, right = factored_forms.update_parts(term)
             u = _cast(left.oriented(left.matrix), dtype)
             v = _cast(right.oriented(right.matrix), dtype)
             if not isinstance(center, Identity):
-                v = ask(apply(center, v), columns=True)
+                v = ask(apply(center, v), per_column=True)
             u = weight * u
             v = k.transpose(v)
             main = main + k.sum(u * v, axis=1)
@@ -624,16 +628,18 @@ def combine_semiseparable_generators(a: Sum) -> Operator:
 def _combined_request(a):
     subject = a.operand if isinstance(a, Inverse) else a
     return (
-        (shapes.Request(subject, shapes.leaf),)
+        (factored_forms.FormRequest(subject, factored_forms.leaf),)
         if isinstance(subject, Sum) and _generator_sum(subject)
         else ()
     )
 
 
 @factorization(
-    (shapes.solvable, shapes.root, shapes.congruence),
+    (factored_forms.solvable, factored_forms.sqrt_factor, factored_forms.congruence),
     where=_generator_sum,
-    forms=lambda a, *, shape: (shapes.Request(shapes.Request(a, shapes.leaf), shape),),
+    forms=lambda a, *, shape: (
+        factored_forms.FormRequest(factored_forms.FormRequest(a, factored_forms.leaf), shape),
+    ),
     proof="Structax.Closure.factor_through_form",
 )
 def combined_semiseparable_form(a: Sum, forms: Any) -> Operator:
@@ -664,7 +670,7 @@ rules += (
 
 
 def _planned_action(op, x):
-    return ask(Apply(operator=op, vector=x), columns=True)
+    return ask(Apply(operator=op, vector=x), per_column=True)
 
 
 def _planned_matrix(op):
@@ -848,18 +854,18 @@ def _hadamard_sides(left, right, n, dtype):
 
 
 def _semiseparable_hadamard(a):
-    return isinstance(a.entrywise_operands[0], Semiseparable) and isinstance(
-        a.entrywise_operands[1], Semiseparable
+    return isinstance(a._entrywise_operands[0], Semiseparable) and isinstance(
+        a._entrywise_operands[1], Semiseparable
     )
 
 
 @rewrite(
-    where=lambda a: bool(a.entrywise_operands) and (_semiseparable_hadamard(a)),
+    where=lambda a: bool(a._entrywise_operands) and (_semiseparable_hadamard(a)),
     proof="Structax.SemiseparableMIMO.hadamard_generators",
 )
 def hadamard_semiseparable(a: TensorNetwork):
     """Kronecker generator spaces multiply corresponding matrix entries."""
-    left, right = a.entrywise_operands
+    left, right = a._entrywise_operands
     sides = [x._sides()[::-1] if _transposed(x) else x._sides() for x in (left, right)]
     lower, upper = (_hadamard_sides(x, y, a.shape[0], a.dtype) for x, y in zip(*sides, strict=True))
     yield Semiseparable(

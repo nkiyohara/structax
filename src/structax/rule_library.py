@@ -10,11 +10,11 @@ from .rules.tensor_network_ad import rules as tensor_network_ad
 from .rules.tensor_network_rewrites import rules as tensor_network_rewrites
 from .rules.tensor_rhs import rules as tensor_rhs_rules
 from .structures import boundary, tiled
+from .structures._semiseparable.rules import rules as semiseparable_rules
 from .structures.block_bands.rules import rules as block_banded_rules
 from .structures.displacement.rules import rules as displacement_rules
 from .structures.hierarchical.rules import rules as hierarchical_rules
 from .structures.lti_state_space.rules import rules as lti_ssm_rules
-from .structures.semiseparable.rules import rules as semiseparable_rules
 from .structures.sparse_direct import rules as sparse_direct_rules
 from .structures.tensor_ops import rules as tensor_ops_rules
 from .structures.tensor_trains import rules as tensor_train_rules

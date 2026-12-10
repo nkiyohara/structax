@@ -166,9 +166,9 @@ class _Generator:
             return self.leaf(n)
         choices = ["sum", "product", "adjoint", "transpose", "inverse"]
         if n >= 4 and n % 2 == 0:
-            choices.extend(["kron", "direct_sum", "block"])
+            choices.extend(["kron", "mapped_direct_sum", "block"])
         kind = self.rng.choice(choices)
-        size = n // 2 if kind in ("kron", "direct_sum", "block") else n
+        size = n // 2 if kind in ("kron", "mapped_direct_sum", "block") else n
         a = self.tree(size, depth - 1)
         if kind == "inverse" and a.invertible:
             return _Expression(

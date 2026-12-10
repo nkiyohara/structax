@@ -23,17 +23,19 @@ from structax.operators import (
 from structax.operators.expressions import ActionVariation, FixedExpression, FunctionVariation
 from structax.planner.goals import answer_call
 from structax.properties import Property
-from structax.queries import Contract, DenseEntries
+from structax.queries import DenseEntries, TensorEntries
 from structax.rules import (
     Rules,
+    equivalence,
     fact,
     factorization,
     facts,
     infer,
-    network_rewrite,
     reduction,
     rewrite,
-    shapes,
+)
+from structax.rules import (
+    forms as factored_forms,
 )
 from structax.rules.core import RewriteStep
 from structax.structures.lti_state_space import LTIStateSpace
@@ -152,11 +154,14 @@ def test_contract_output_spec_preserves_boundary_axes(outputs, inputs):
     entries = np.zeros(outputs + inputs, dtype=np.float32)
     network = TensorNetwork.from_array(entries, signature)
 
-    assert Contract(operator=network).output_spec(frozenset()) == (entries.shape, entries.dtype)
+    assert TensorEntries(operator=network).output_spec(frozenset()) == (
+        entries.shape,
+        entries.dtype,
+    )
 
 
 def test_plan_keeps_rewrite_path_and_exact_candidate_promises():
-    @network_rewrite(
+    @equivalence(
         statement="A weighted equality wire represents a diagonal matrix.",
         proof="Test rule.",
         when=stx.symmetric,
@@ -164,7 +169,7 @@ def test_plan_keeps_rewrite_path_and_exact_candidate_promises():
     def expose_diagonal(a: TensorNetwork):
         yield stx.diag(a.wires[0].weight, *a.properties)
 
-    @reduction(Contract, when=(stx.positive_definite, stx.hermitian))
+    @reduction(TensorEntries, when=(stx.positive_definite, stx.hermitian))
     def contract_diagonal(a: Diagonal):
         positive = verify_promise(stx.positive_definite, a, kernels.all(a.values > 0))
         return guard(kernels.diag(a.values), positive)
@@ -245,7 +250,7 @@ def test_complex_network_congruences_distinguish_transpose_and_adjoint():
     assert stx.symmetric not in infer(flank @ symmetric @ flank.H, stx.default_rules)
 
 
-@network_rewrite(
+@equivalence(
     statement="A weighted equality wire is represented by its stored diagonal.",
     proof="Test rule.",
 )
@@ -254,7 +259,7 @@ def diagonal_network_as_operator(a: TensorNetwork):
 
 
 def test_reduction_can_rely_on_a_property_of_a_different_equivalent():
-    @network_rewrite(
+    @equivalence(
         statement="A diagonal with strictly positive entries is invertible.",
         proof="Test rule.",
         when=stx.positive_diagonal,
@@ -262,7 +267,7 @@ def test_reduction_can_rely_on_a_property_of_a_different_equivalent():
     def invertible_diagonal(a: TensorNetwork):
         yield stx.diag(a.wires[0].weight, stx.invertible)
 
-    @reduction(Contract, when=stx.invertible, where=lambda a: not a.properties)
+    @reduction(TensorEntries, when=stx.invertible, where=lambda a: not a.properties)
     def contract_diagonal(a: Diagonal):
         return kernels.diag(a.values)
 
@@ -287,11 +292,13 @@ def test_reduction_can_rely_on_a_property_of_a_different_equivalent():
 
 
 def test_equivalent_operator_supplies_factorization_for_form_goal():
-    @factorization(shapes.dense)
+    @factorization(factored_forms.dense)
     def materialize_diagonal(a: Diagonal):
         return stx.dense(kernels.diag(a.values))
 
-    @reduction(Contract, forms=lambda a: (shapes.Request(a, shapes.dense),))
+    @reduction(
+        TensorEntries, forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),)
+    )
     def contract_from_dense(a: TensorNetwork, forms):
         (stored,) = forms
         return stored.matrix
@@ -395,7 +402,7 @@ def test_sum_cancellation_retains_the_child_equality_in_both_directions():
 def test_lookup_saturates_late_terms_without_repeating_prior_rule_attempts():
     visited = []
 
-    @network_rewrite(statement="A one-factor product is its factor.", proof="Test.")
+    @equivalence(statement="A one-factor product is its factor.", proof="Test.")
     def unwrap(a: Product):
         visited.append(a.shape)
         yield a.factors[0]
@@ -429,11 +436,11 @@ def test_expanding_rewrite_keeps_its_proof_and_remains_available_as_a_directed_s
 
 
 def test_plan_saturates_an_operand_created_by_a_delegated_query():
-    @network_rewrite(statement="A one-factor product is its factor.", proof="Test.")
+    @equivalence(statement="A one-factor product is its factor.", proof="Test.")
     def unwrap(a: Product):
         yield a.factors[0]
 
-    @reduction(Contract)
+    @reduction(TensorEntries)
     def delegated(a: Diagonal):
         return ask(DenseEntries(operator=Product((a,))))
 
@@ -443,8 +450,8 @@ def test_plan_saturates_an_operand_created_by_a_delegated_query():
 
     a = stx.diag(np.array([2.0, 3.0]))
     with stx.use_backend("numpy"):
-        plan = stx.plan(Contract(a), rules=Rules((unwrap, delegated, entries)))
-        np.testing.assert_array_equal(plan(Contract(a)), np.diag(a.values))
+        plan = stx.plan(TensorEntries(operator=a), rules=Rules((unwrap, delegated, entries)))
+        np.testing.assert_array_equal(plan(TensorEntries(operator=a)), np.diag(a.values))
     (step,) = plan.rewrite_steps
     assert step.rule is unwrap
 
@@ -468,7 +475,7 @@ def test_delegated_variation_has_a_reusable_goal(transform, variation):
 
 
 def test_rules_see_independent_child_choices_in_either_slot():
-    @network_rewrite(
+    @equivalence(
         statement="Mark the product of a stored dense and diagonal factor.",
         proof="Test.",
         where=lambda a: isinstance(a.factors[0], Dense) and isinstance(a.factors[1], Diagonal),
@@ -492,7 +499,7 @@ def test_parent_evidence_combines_promises_from_distinct_members():
     def infer_from_both(a: Inverse):
         return (a.operand,)
 
-    @network_rewrite(statement="Retain the first promise.", proof="Test.", when=p)
+    @equivalence(statement="Retain the first promise.", proof="Test.", when=p)
     def second_promise(a: Dense):
         yield stx.dense(a.matrix, q)
 
@@ -530,7 +537,7 @@ def test_lazy_constructor_lifting_reaches_structured_operator_fields():
 
 
 def test_mapped_lifting_rewrites_slices_and_retains_batched_storage():
-    @network_rewrite(statement="A one-factor product is its factor.", proof="Test.")
+    @equivalence(statement="A one-factor product is its factor.", proof="Test.")
     def unwrap(a: Product):
         assert a.shape == (2, 2)
         yield stx.assume(a.factors[0], stx.invertible)
@@ -652,13 +659,13 @@ def test_tensor_node_inference_uses_array_promises_and_operator_structure():
 
     assert stx.hermitian in infer(array, stx.default_rules, provenance=provenance)
     assert provenance[array_node, stx.hermitian] == (
-        facts.real_symmetric_tensor_generator,
+        facts.real_symmetric_tensor_node,
         ((array_node, stx.symmetric),),
     )
     assert (array_node, stx.symmetric) not in provenance
 
     assert stx.symmetric in infer(operator, stx.default_rules, provenance=provenance)
-    assert provenance[operator_node, stx.symmetric] == (facts.diagonal_tensor_generator, ())
+    assert provenance[operator_node, stx.symmetric] == (facts.diagonal_tensor_node, ())
     assert stx.hermitian not in infer(operator_node, stx.default_rules)
 
 
@@ -677,9 +684,9 @@ def test_unchanged_tensor_generator_forwards_custom_properties():
     provenance = {}
 
     assert custom in infer(tensor, stx.default_rules, provenance=provenance)
-    assert provenance[tensor, custom] == (facts.tensor_single_generator_facts, ((node, custom),))
+    assert provenance[tensor, custom] == (facts.tensor_single_node_facts, ((node, custom),))
     assert provenance[node, custom] == (
-        facts.tensor_stored_generator_facts,
+        facts.tensor_stored_node_facts,
         ((node.value, custom),),
     )
     assert custom not in infer(tensor.T, stx.default_rules)
@@ -738,18 +745,18 @@ def test_network_congruence_aligns_reordered_generators(late_parent):
 
 @pytest.mark.parametrize("dims", [(2, 3), (2, 0)])
 def test_explicit_contract_plan_restores_tensor_axes_from_matrix_equivalent(dims):
-    @network_rewrite(statement="Read the boundary-aligned matrix generator.", proof="Test rule.")
+    @equivalence(statement="Read the boundary-aligned matrix generator.", proof="Test rule.")
     def stored_matrix(a: TensorNetwork):
         yield a.nodes[0].value
 
-    @reduction(Contract)
+    @reduction(TensorEntries)
     def entries(a: Dense):
         return a.matrix
 
     rows, cols = TensorSpace(tuple(Axis(n) for n in dims)), TensorSpace((Axis(4),))
     matrix = np.arange(rows.size * cols.size, dtype=np.float64).reshape(rows.size, cols.size)
     network = TensorNetwork.from_array(stx.dense(matrix), Signature(outputs=rows, inputs=cols))
-    query = Contract(network)
+    query = TensorEntries(operator=network)
     with stx.use_backend("numpy"):
         plan = stx.plan(query, rules=Rules((stored_matrix, entries)))
         np.testing.assert_array_equal(plan(query), matrix.reshape(network.tensor_shape))

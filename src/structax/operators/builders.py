@@ -36,7 +36,7 @@ from .expressions import (
     NullSpace,
     Product,
     Pseudoinverse,
-    SingularValueMap,
+    SingularValueFunction,
     Sum,
     _factors,
     operators_in,
@@ -647,24 +647,24 @@ def dst(n: int) -> Operator:
     return DST(n)
 
 
-def direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
+def mapped_direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
     """The direct sum of `function(a₀[i], a₁[i], …)` for every i, where every array has
     the same leading axis. `function` is called once, to learn the structure of a block;
     the arrays are stored whole. `function` may only arrange the slices into an operator:
     every array of the block must be one of the slices it was given, unchanged."""
     if not arrays or any(not a.shape for a in arrays):
-        raise ValueError("direct_sum needs at least one array with a leading axis")
+        raise ValueError("mapped_direct_sum needs at least one array with a leading axis")
     count = arrays[0].shape[0]
     if not int(count) or any(a.shape[0] != count for a in arrays):
-        raise ValueError("direct_sum arrays must have the same nonempty leading axis")
+        raise ValueError("mapped_direct_sum arrays must have the same nonempty leading axis")
     slices = tuple(ShapeOnlyArray(tuple(a.shape[1:]), canonical_dtype(a)) for a in arrays)
     operand = function(*slices)
-    require_operator("direct_sum", operand)
+    require_operator("mapped_direct_sum", operand)
     by_slice = dict(zip(map(id, slices), arrays, strict=True))
 
     def batched(path, value):
         if id(value) not in by_slice:
-            raise ValueError(f"direct_sum block{path} must be an unchanged input slice")
+            raise ValueError(f"mapped_direct_sum block{path} must be an unchanged input slice")
         return by_slice[id(value)]
 
     return MappedDirectSum(map_leaves(operand, batched), count)
@@ -919,4 +919,4 @@ def polar(a: Operator, *, rtol: float | None = None, rank: int | None = None) ->
         U diag(f(s)) Vᴴ with other scalar maps.
     """
     require_operator("polar", a)
-    return SingularValueMap(a, rank=spectral_rank(a, rtol, rank), rtol=rtol)
+    return SingularValueFunction(a, rank=spectral_rank(a, rtol, rank), rtol=rtol)

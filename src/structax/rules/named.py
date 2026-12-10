@@ -98,7 +98,7 @@ def apply_preconditioner(method, *, columns=False):
     def action(v):
         if columns and int(v.shape[1]) == 1:
             return ask(solve(method.preconditioner, v[:, 0]))[:, None]
-        return ask(solve(method.preconditioner, v), columns=columns)
+        return ask(solve(method.preconditioner, v), per_column=columns)
 
     return action
 
@@ -280,7 +280,7 @@ def _iterative(a, vector, method, solver):
     initial = (
         kernels.zeros(shape=rhs.shape, dtype=rhs.dtype) if method.x0 is None else _rhs(a, method.x0)
     )
-    low, high = getattr(method, "bounds", (1.0, 1.0))
+    low, high = getattr(method, "interval", (1.0, 1.0))
     result = iterative_solve(
         lambda v: ask(apply(a, v)),
         rhs,
@@ -523,7 +523,7 @@ def _probe_key(key):
 
 
 def operator_product(a: Operator, method: Any) -> Callable[[Array], Array]:
-    """v ↦ A v for an estimator's probes. When `method.solve` is named, each part at the
+    """v ↦ A v for an estimator's probes. When `method.inner_method` is named, each part at the
     top of A (A itself, or a factor of a product or a term of a sum there) that is an
     inverse is one solve by that method: an explicit inverse with its own operand, and a
     pure inverse written apart, as inv(kron(K, L)) is, with its whole coefficient.
@@ -534,7 +534,7 @@ def operator_product(a: Operator, method: Any) -> Callable[[Array], Array]:
         raise Unsupported(
             "an estimator needs a floating-point operator; pass a floating-point array"
         )
-    inner = method.solve
+    inner = method.inner_method
     if inner is None:
         return lambda vector: ask(apply(a, vector))
     if isinstance(a, (Product, Sum)):
@@ -573,14 +573,16 @@ def sign_probes(a, key, count):
 @reduction(
     Trace,
     method=Hutchinson,
-    offer=lambda q: Hutchinson(q.method.probes, solve=q.method) if q.method.probes < 3 else None,
+    offer=lambda q: (
+        Hutchinson(q.method.num_probes, inner_method=q.method) if q.method.num_probes < 3 else None
+    ),
     reference="M. F. Hutchinson, Commun. Stat. Simul. Comput. 18 (1989)",
     proof="Structax.Estimators.trace_hutchinson",
 )
 def trace_hutchinson(a: Operator, method: Hutchinson, key: Array) -> Array:
     """tr A = E[zᴴ A z] for z of independent random signs, estimated by the mean over
     the probes."""
-    probes = sign_probes(a, key, method.probes)
+    probes = sign_probes(a, key, method.num_probes)
     return sample_mean(
         kernels.sum(kernels.conj(probes) * operator_product(a, method)(probes), axis=0)
     )
@@ -589,7 +591,7 @@ def trace_hutchinson(a: Operator, method: Hutchinson, key: Array) -> Array:
 @reduction(
     DiagonalEntries,
     method=Hutchinson,
-    offer=lambda q: Hutchinson(q.method.probes, solve=q.method),
+    offer=lambda q: Hutchinson(q.method.num_probes, inner_method=q.method),
     reference="C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007)",
     proof="Structax.Estimators.diagonal_hutchinson",
 )
@@ -606,7 +608,7 @@ def diagonal_hutchinson(a: Operator, method: Hutchinson, key: Array, offset: int
             values = kernels.zeros((length,), dtype=dtype)
             measure("standard_error", kernels.abs(values))
             return values
-    probes = sign_probes(a, key, method.probes)
+    probes = sign_probes(a, key, method.num_probes)
     images = operator_product(a, method)(probes)
     return sample_mean(diagonal_probe_samples(query, probes, images))
 
@@ -624,14 +626,16 @@ def diagonal_probe_samples(query, probes, images):
     Trace,
     method=HutchPP,
     proof="Structax.Estimators.control_variate",
-    offer=lambda q: HutchPP(q.method.probes, solve=q.method) if q.method.probes >= 3 else None,
+    offer=lambda q: (
+        HutchPP(q.method.num_probes, inner_method=q.method) if q.method.num_probes >= 3 else None
+    ),
     reference="R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff, SOSA (2021)",
 )
 def trace_hutchpp(a: Operator, method: HutchPP, key: Array) -> Array:
     """tr A = tr(Qᴴ A Q) + tr((I − Q Qᴴ) A (I − Q Qᴴ)) for Q an orthonormal basis of the
     range of A S, with S a third of the probes; the first term is exact and the second
     is Hutchinson's estimate from another third."""
-    count = method.probes // 3
+    count = method.num_probes // 3
     range_key, remainder_key = kernels.split_key(_probe_key(key), count=2)
     action = operator_product(a, method)
     basis, _ = kernels.qr(action(sign_probes(a, range_key, count)))
@@ -647,7 +651,7 @@ XTRACE_REFERENCE = "E. N. Epperly, J. A. Tropp and R. J. Webber, SIMAX 45(1), 1�
 
 
 def exchangeable_sketch(a, method, key):
-    probes = sign_probes(a, key, method.probes // 2)
+    probes = sign_probes(a, key, method.num_probes // 2)
     images = operator_product(a, method)(probes)
     basis, triangular = kernels.qr(images)
     hold("basis", basis)
@@ -724,7 +728,9 @@ def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array
     (LogDet, LogAbsDet, SLogDet),
     when=positive_definite,
     method=SLQ,
-    offer=lambda q: SLQ(q.method.probes, q.method.steps, solve=q.method, derivative="logdet"),
+    offer=lambda q: SLQ(
+        q.method.num_probes, q.method.num_steps, inner_method=q.method, derivative="logdet"
+    ),
     reference="S. Ubaru, J. Chen and Y. Saad, SIAM J. Matrix Anal. Appl. 38 (2017)",
     proof="Structax.Spectral.logdet_slq",
 )
@@ -733,11 +739,11 @@ def logdet_slq(query: Query) -> Array | tuple[Array, Array]:
     Gauss quadrature from `steps` Lanczos steps started at z. A node θᵢ that is not
     positive leaves the answer `UNRESOLVED`."""
     a, method = query.operator, query.method
-    probes = sign_probes(a, query.key, method.probes)
+    probes = sign_probes(a, query.key, method.num_probes)
     n = int(a.shape[0])
     if n:
         tridiagonal = kernels.lanczos_tridiagonal(
-            operator_product(a, method), probes, steps=min(n, method.steps)
+            operator_product(a, method), probes, steps=min(n, method.num_steps)
         )
         magnitude = _log_quadrature(tridiagonal, n)
     else:
@@ -773,7 +779,7 @@ def _unpreconditioned(a, matrix):
 
 
 def _compatible_slq(a, slq):
-    if slq.solve is None:
+    if slq.inner_method is None:
         return True
     # A named inner solve can change how the estimate applies an inverse term.
     parts = a.factors if isinstance(a, Product) else (a.terms if isinstance(a, Sum) else ())
@@ -852,15 +858,15 @@ def shared_krylov(a: Operator, queries, *, precondition):
         )
     else:
         settings = quadrature.method
-        starts = sign_probes(a, quadrature.key, settings.probes)
+        starts = sign_probes(a, quadrature.key, settings.num_probes)
         initial_status = current().result(_guard_preconditioner(rhs, method)).status
         result = kernels.cg_lanczos(
-            lambda v: ask(apply(a, v), columns=True),
+            lambda v: ask(apply(a, v), per_column=True),
             rhs,
             starts,
             initial_status,
             precondition=apply_preconditioner(method, columns=True),
-            steps=min(n, settings.steps),
+            steps=min(n, settings.num_steps),
             **options,
         )
     for q in solves:

@@ -10,10 +10,10 @@ import structax as stx
 from structax import kernels
 from structax.ir import Region
 from structax.ir.trace import variation
+from structax.structures._semiseparable import semiseparable, semiseparable_triangular
 from structax.structures.block_bands import BlockBidiagonal, block_banded
 from structax.structures.hierarchical import hodlr
 from structax.structures.lti_state_space import lti_state_space
-from structax.structures.semiseparable import semiseparable, semiseparable_triangular
 
 KINDS = (
     "diagonal",
@@ -105,7 +105,7 @@ def operations(body):
 
 
 def no_factor_derivatives(plan):
-    reverse = plan.reverse.scalar_program
+    reverse = plan._reverse.scalar_program
     assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
     def check_regions(body):
@@ -118,7 +118,7 @@ def no_factor_derivatives(plan):
                 if isinstance(argument, Region):
                     check_regions(argument.body)
 
-    check_regions(plan.forward.program.body)
+    check_regions(plan._forward.program.body)
 
 
 def compare(function, reference, point, direction):
@@ -180,7 +180,7 @@ def test_nested_action(left_kind, kind, side):
         jax.vmap(function)(points), jax.vmap(reference)(points), rtol=2e-9, atol=2e-10
     )
     no_factor_derivatives(plan)
-    for program in (plan.forward.program, plan.reverse.scalar_program):
+    for program in (plan._forward.program, plan._reverse.scalar_program):
         assert all(kernels.declaration(op).kind is None for op in operations(program.body))
 
 
@@ -384,7 +384,7 @@ def test_congruent_nested_inverse_plus_diagonal(quantity):
 def test_nested_congruence_samples(kind):
     key = jax.random.key(73)
 
-    # Sampling differentiates the selected root, the explicit Contract 5 exception.
+    # Sampling differentiates the selected root, the explicit TensorEntries 5 exception.
     def query(t):
         b, _ = operator(kind, t)
         a = stx.diag(jnp.linspace(1.0, 2.0, N))

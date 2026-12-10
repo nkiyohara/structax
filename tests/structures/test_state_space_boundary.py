@@ -214,8 +214,8 @@ def test_joint_response_has_one_scan_and_is_inspectable():
     assert sum(ins.op == "_semiseparable_scan" for ins in _instructions(plan._program.body)) == 1
     assert stx.explain(query, limits=LIMITS)
     assert stx.cost(query, limits=LIMITS)
-    assert plan.forward.program
-    assert plan.reverse.scalar_program
+    assert plan._forward.program
+    assert plan._reverse.scalar_program
 
 
 @pytest.mark.parametrize("kind", ["diagonal", "mimo_diagonal", "lti_diagonal"])
@@ -233,8 +233,8 @@ def test_empty_and_singleton(kind, columns):
         assert y.shape == u.shape
         if not n:
             assert_close(terminal, h, rtol=8e-15, atol=8e-15)
-        assert stx.plan(query, limits=LIMITS).forward.program
-        assert stx.plan(query, limits=LIMITS).reverse.scalar_program
+        assert stx.plan(query, limits=LIMITS)._forward.program
+        assert stx.plan(query, limits=LIMITS)._reverse.scalar_program
 
 
 def test_boundary_requires_complete_transitions():

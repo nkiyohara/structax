@@ -16,13 +16,13 @@ from structax.ir import Builder
 from structax.kernels.cost import Work
 from structax.limits import HardwareProfile, Limits
 from structax.operators import Dense, Kronecker, Product, Sum
-from structax.queries import Contract
-from structax.rules import Rules, network_rewrite, shapes
+from structax.queries import TensorEntries
+from structax.rules import Rules, equivalence, forms
 from structax.rules.identities import factor_out_product
 from structax.rules.lowrank import thin_parts
 from structax.rules.tensor_network_rewrites import (
     expose_batch_sum,
-    peel_boundary_isometry,
+    peel_boundary_isometric,
     separating_bond_product,
     tensor_matrix_chain,
 )
@@ -105,7 +105,7 @@ def test_sum_normal_form_and_saturation_caps():
     graph.saturate(stx.default_rules, Limits())
     assert graph.complete and graph.equivalents(value) == members
 
-    @network_rewrite(statement="Left multiplication by identity preserves a map.", proof="Test.")
+    @equivalence(statement="Left multiplication by identity preserves a map.", proof="Test.")
     def insert_identity(a: Dense | Product):
         yield Product((stx.identity(a.shape[0], dtype=a.dtype), a))
 
@@ -135,7 +135,7 @@ def test_shared_rectangular_basis_on_lifted_contractions():
     a = TensorNetwork.from_array(stx.dense(np.diag([1.0, 2.0, 3.0])))
     b = TensorNetwork.from_array(stx.dense(np.diag([4.0, 5.0, 6.0])))
     total = q @ a @ q.H + q @ b @ q.H
-    rules = Rules((*stx.default_rules.of_kind("fact"), peel_boundary_isometry, factor_out_product))
+    rules = Rules((*stx.default_rules.of_kind("fact"), peel_boundary_isometric, factor_out_product))
     graph = saturate_operators(total, rules, Limits(search_budget=200), backend="numpy")
     assert graph.complete
     left, rest = next(
@@ -147,7 +147,7 @@ def test_shared_rectangular_basis_on_lifted_contractions():
     inner = saturate_operators(rest, rules, Limits(search_budget=200), backend="numpy")
     middle, right = next(op.factors for op, _ in inner.equivalents(rest) if isinstance(op, Product))
     assert middle.shape == (3, 3) and right.shape == (3, 7)
-    assert shapes.solvable.parts(left @ middle @ right) is None
+    assert forms.solvable.parts(left @ middle @ right) is None
 
     vector = np.arange(7.0) + 1
     queries = stx.apply(total, vector), stx.apply(left @ middle @ right, vector)
@@ -410,7 +410,7 @@ def test_greedy_and_target_cost():
     target = HardwareProfile("bytes", flops_per_second=100, bytes_per_second=1, dtype="float32")
     tree = optimize_contraction(h, Limits(max_dense_entries=9, cost_model=target))
     assert tree.flops == 10 * 27 and len(tree.factors) == 11
-    query = Contract(h)
+    query = TensorEntries(operator=h)
     rules = Rules(
         tuple(rule for rule in stx.default_rules.rules if rule is not tensor_matrix_chain)
     )
@@ -478,12 +478,12 @@ def test_target_and_joint_memory_budget_keep_nondominated_trees():
     traffic = optimize_contraction(h, target=target)
     assert (arithmetic.flops, arithmetic.memory) == (60, 16)
     assert (traffic.flops, traffic.memory) == (63, 15)
-    queries = Contract(h), stx.trace(stx.dense(np.eye(2)))
+    queries = TensorEntries(operator=h), stx.trace(stx.dense(np.eye(2)))
     unrestricted = stx.plan(queries)
-    memory = int(unrestricted._program.work.memory) - 1
-    plan = stx.plan(queries, limits=Limits(max_memory_entries=memory))
+    memory = int(unrestricted._program.work.stored_entries) - 1
+    plan = stx.plan(queries, limits=Limits(max_stored_entries=memory))
     assert sum(i.work.flops for i in plan._program.body if i.op == "einsum") == 63
-    assert plan._program.work.memory <= memory
+    assert plan._program.work.stored_entries <= memory
     tensor, trace = plan.results(queries)
     assert_ok_value(tensor, np.full((2, 3), 15), rtol=0, atol=0)
     assert_ok_value(trace, 2, rtol=0, atol=0)
@@ -527,14 +527,14 @@ def test_exact_contraction_and_action_under_limits():
     h = a @ b @ c
     tree = optimize_contraction(h, Limits(max_dense_entries=90))
     assert tree.flops == 2 * 40 * 3 + 30 * 2 * 3
-    assert tree.peak == 90 and tree.work.memory == 6 + 90
+    assert tree.peak == 90 and tree.work.stored_entries == 6 + 90
     with pytest.raises(stx.PlanningError):
         optimize_contraction(h, Limits(max_dense_entries=0))
     action = optimize_contraction(h, Limits(max_dense_entries=0), action=True)
     assert action.formed == 0 and action.action
     assert action.flops == 3 * 40 + 40 * 2 + 2 * 30
     with pytest.raises(stx.PlanningError):
-        optimize_contraction(h, Limits(max_memory_entries=4), action=True)
+        optimize_contraction(h, Limits(max_stored_entries=4), action=True)
     assert not contraction_paths(h, Limits(max_flops=1))
 
 

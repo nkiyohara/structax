@@ -77,7 +77,7 @@ def test_wire_action_selects_a_memory_feasible_contraction():
     plan = stx.plan(
         query,
         rules=Rules((apply_wire_contraction,)),
-        limits=stx.Limits(max_dense_entries=100, max_memory_entries=97),
+        limits=stx.Limits(max_dense_entries=100, max_stored_entries=97),
         verify_residuals=False,
     )
     assert "contraction path 2" in plan.explain(brief=True)

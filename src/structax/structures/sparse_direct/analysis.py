@@ -108,7 +108,7 @@ def _norm_bound(a, unit=False):
 class StaticSparse(Leaf):
     """A COO matrix with static, sorted, unique coordinates and dynamic values."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     values: Array
     rows: tuple[int, ...] = static()
@@ -126,7 +126,7 @@ class StaticSparse(Leaf):
     def dtype(self):
         return canonical_dtype(self.values)
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         rows, cols = _pattern(self)
         values = k.astype(
             stored_values(self, dtype=working_dtype(self.dtype)), dtype=working_dtype(self.dtype)
@@ -205,7 +205,7 @@ def static_sparse(
 class SparseTriangular(Leaf):
     """A triangular COO factor with an optional implicit unit diagonal."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     values: Array
     rows: tuple[int, ...] = static()
@@ -557,10 +557,11 @@ def analyze_sparse_qr(a: StaticSparse, *, limits=None) -> SparseQRAnalysis:
     """
     rows, cols = _pattern(a)
     result = _analyze_qr(a.shape, rows, cols, a.ordering, a.max_nnz)
-    if limits is not None and limits.max_memory_entries is not None:
+    if limits is not None and limits.max_stored_entries is not None:
         required = result.workspace + result.index_entries + 1
-        if required > limits.max_memory_entries:
+        if required > limits.max_stored_entries:
             raise Unsupported(
-                f"sparse QR workspace needs {required} entries, memory={limits.max_memory_entries}"
+                f"sparse QR workspace needs {required} entries, "
+                f"Limits.max_stored_entries={limits.max_stored_entries}"
             )
     return result

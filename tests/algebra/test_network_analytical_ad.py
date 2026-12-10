@@ -11,7 +11,7 @@ from support.arrays import assert_close
 import structax as stx
 from structax.algebra import TensorNetwork
 from structax.planner.structure import separate_inputs
-from structax.queries import Contract
+from structax.queries import TensorEntries
 
 
 @pytest.fixture(scope="module")
@@ -20,7 +20,7 @@ def analytical_plan():
 
 
 def _contract(equation, *operands):
-    return Contract(stx.einsum(equation, *operands))
+    return TensorEntries(operator=stx.einsum(equation, *operands))
 
 
 def _reference_einsum(equation, xp, *operands):
@@ -361,7 +361,7 @@ def test_low_rank_generator_derivatives_keep_the_thin_bond(analytical_plan):
         query = _contract("ij,j->i", stx.low_rank(u, v), x)
         plan = analytical_plan(query)
         _assert_close(plan(query), u @ (v.T @ x))
-        for program in (plan.reverse.scalar_program, plan.forward.program):
+        for program in (plan._reverse.scalar_program, plan._forward.program):
             sizes = [np.prod(slot.shape) for ins in program.body for slot in ins.outputs]
             assert max(map(int, sizes)) <= 64
 
@@ -402,16 +402,16 @@ def test_exact_slots_in_mixed_plan(analytical_plan, autodiff_backend):
     plan = analytical_plan(queries)
     _, arrays = separate_inputs(queries)
     records, held = plan._primal(*arrays)
-    moving = plan.forward.floating
+    moving = plan._forward.floating
     assert len(moving) == 1
     (slot,) = moving
     directions = tuple(dx if i == slot else None for i in range(len(arrays)))
-    tangents, _ = plan.forward.tangent(arrays, directions, (records, held))
+    tangents, _ = plan._forward.tangent(arrays, directions, (records, held))
     draw = records[2][0]
     _assert_close(tuple(v for v, _, _ in tangents), (dx[:1], dx[indices], dx * draw / (2 * x)))
     assert all(status is None for _, status, _ in tangents)
 
     weights = tuple((v * 0 + 1, None, (None,) * len(info)) for v, _, info in records)
-    bars = plan.reverse.backward(arrays, (records, held), (weights, (None,) * len(held)))
+    bars = plan._reverse.backward(arrays, (records, held), (weights, (None,) * len(held)))
     _assert_close(bars[slot], 1 + indices + draw / (2 * x))
     assert all(bar is None for i, bar in enumerate(bars) if i != slot)

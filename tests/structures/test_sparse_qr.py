@@ -74,11 +74,11 @@ def test_symbolic_orderings_fill_limits_and_value_independence():
         with pytest.raises(stx.Unsupported):
             analyze_sparse_qr(design(matrix, ordering=ordering, max_nnz=2))
         with pytest.raises(stx.Unsupported):
-            analyze_sparse_qr(a, limits=stx.Limits(max_memory_entries=1))
+            analyze_sparse_qr(a, limits=stx.Limits(max_stored_entries=1))
         with pytest.raises(stx.PlanningError):
             stx.plan(
                 stx.lstsq(a, np.ones(5)),
-                limits=stx.Limits(max_dense_entries=0, max_memory_entries=1),
+                limits=stx.Limits(max_dense_entries=0, max_stored_entries=1),
             )
 
 

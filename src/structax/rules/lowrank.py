@@ -36,7 +36,7 @@ from ..operators.positive_scalars import checked_positive
 from ..properties import (
     full_column_rank,
     invertible,
-    isometry,
+    isometric,
     positive_definite,
     positive_semidefinite,
 )
@@ -55,7 +55,7 @@ from ..queries import (
     working_precision,
 )
 from ..result import Status
-from . import shapes
+from . import forms as factored_forms
 from .core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from .forwarding import as_original
 
@@ -80,7 +80,9 @@ def thin_parts(a: Operator) -> tuple[Operator, Operator] | None:
     return multi_dot(a.factors[:cut]), multi_dot(a.factors[cut:])
 
 
-lowrank = shapes.Shape("low-rank", thin_parts, part_names=("left factor", "right factor"))
+lowrank = factored_forms.FactoredForm(
+    "low-rank", thin_parts, part_names=("left factor", "right factor")
+)
 
 
 def rowwise_layout(a):
@@ -92,7 +94,7 @@ def rowwise_layout(a):
         transform = change.factors
     if not isinstance(a, TensorNetwork):
         return None
-    layout = a.star_incidence()
+    layout = a._star_incidence()
     if layout is None or layout.row_labels is not None or len(layout.column_labels) < 2:
         return None
     if transform and tuple(p.shape[0] for p in transform) != a.inputs.shape:
@@ -105,10 +107,10 @@ def rowwise_gram_entries(a, middle, dtype, *, diagonal_only=False):
     from ..egraph.contraction import wire_einsum
 
     layout = rowwise_layout(a)
-    if layout is None or not shapes.diagonal_expression(middle):
+    if layout is None or not factored_forms.diagonal_expression(middle):
         return None
     a, layout, transform = layout
-    _, modes, weight, _ = a.star_factors(layout, dtype)
+    _, modes, weight, _ = a._star_factors(layout, dtype)
     if transform:
         modes = tuple(
             as_original(ask(apply(part.T, mode)), dtype)
@@ -150,7 +152,9 @@ def capacitance_entries(a, dtype):
     if isinstance(basis, Dense):
         columns = as_original(basis.oriented(basis.matrix), dtype)
         projected = as_original(ask(apply(multi_dot(product.factors[:-1]), columns)), dtype)
-    elif len(product.factors) == 3 and shapes.adjoint_update_bases(product.factors[0], basis):
+    elif len(product.factors) == 3 and factored_forms.adjoint_update_bases(
+        product.factors[0], basis
+    ):
         projected = rowwise_gram_entries(basis, product.factors[1], dtype)
         if projected is None:
             return None
@@ -161,14 +165,16 @@ def capacitance_entries(a, dtype):
     return k.eye(n=unit.shape[0], dtype=dtype) + projected
 
 
-def thin_requests(a: Product) -> tuple[shapes.Request, shapes.Request]:
+def thin_requests(a: Product) -> tuple[factored_forms.FormRequest, factored_forms.FormRequest]:
     """Request stored thin factors, with the right factor represented adjointed."""
     left, right = thin_parts(a)
-    return shapes.Request(left, shapes.dense), shapes.Request(right.H, shapes.dense)
+    return factored_forms.FormRequest(left, factored_forms.dense), factored_forms.FormRequest(
+        right.H, factored_forms.dense
+    )
 
 
 @factorization(
-    shapes.isometric,
+    factored_forms.isometric,
     where=lambda a: thin_parts(a) is not None,
     forms=thin_requests,
     proof=PROOF + "thin_svd",
@@ -212,7 +218,7 @@ def concat_lowrank(a: Sum):
 
 
 def _psd_parts(a):
-    parts = shapes.congruent_product(a)
+    parts = factored_forms.congruent_product(a)
     if parts is None:
         return None
     basis, middle = parts
@@ -233,8 +239,11 @@ def _psd_sqrt(middle):
     return guard(k.where(real > 0, k.sqrt(k.where(real > 0, real, 1)), 0), valid)
 
 
-psd_factor = shapes.Shape(
-    "PSD factor", lambda a: (shapes.gram_factor(a),) if shapes.gram_factor(a) is not None else None
+psd_factor = factored_forms.FactoredForm(
+    "PSD factor",
+    lambda a: (
+        (factored_forms.gram_factor(a),) if factored_forms.gram_factor(a) is not None else None
+    ),
 )
 
 
@@ -254,7 +263,7 @@ def _ridge(a):
     return (
         len(a.rows) == 2
         and all(len(row) == 1 for row in a.rows)
-        and shapes.diagonal_expression(a.rows[1][0])
+        and factored_forms.diagonal_expression(a.rows[1][0])
     )
 
 
@@ -265,10 +274,10 @@ def lstsq_ridge(a: Block, vector: Any, rtol: float | None, rank: int | None) -> 
         raise Unsupported("a global spectral cutoff requires the singular values of the design")
     upper, lower = a.rows[0][0], a.rows[1][0]
     cut = upper.shape[0]
-    rhs = ask(apply(upper.H, vector[:cut]), columns=True) + ask(
-        apply(lower.H, vector[cut:]), columns=True
+    rhs = ask(apply(upper.H, vector[:cut]), per_column=True) + ask(
+        apply(lower.H, vector[cut:]), per_column=True
     )
-    return ask(solve(upper.H @ upper + lower.H @ lower, rhs), columns=True)
+    return ask(solve(upper.H @ upper + lower.H @ lower, rhs), per_column=True)
 
 
 @reduction(
@@ -285,8 +294,8 @@ def lstsq_right_diagonal(a: Product, vector: Any, rtol: float | None, rank: int 
     """For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b."""
     if rtol is not None or rank is not None:
         raise Unsupported("a diagonal scaling does not preserve a singular-value cutoff")
-    rhs = ask(lstsq(multi_dot(a.factors[:-1]), vector), columns=True)
-    return ask(solve(a.factors[-1], rhs), columns=True)
+    rhs = ask(lstsq(multi_dot(a.factors[:-1]), vector), per_column=True)
+    return ask(solve(a.factors[-1], rhs), per_column=True)
 
 
 def _root_weight(weight):
@@ -320,7 +329,7 @@ def _qr_parts(a):
             _root_weight(w) for w in a.weights
         ):
             continue
-        parts = shapes.congruent_product(update)
+        parts = factored_forms.congruent_product(update)
         if parts is not None:
             basis, core = parts
             if (
@@ -332,26 +341,26 @@ def _qr_parts(a):
     return None
 
 
-qr_root = shapes.Shape("QR root", shapes.root.parts, part_names=("square root",))
-
-
 def _qr_requests(a, **_):
     base, basis, core, _, _ = _qr_parts(a)
     # Asking for the diagonal as dense accounts for the n² square output/storage limit.
-    requests = (shapes.Request(base, shapes.dense), shapes.Request(basis, shapes.dense))
+    requests = (
+        factored_forms.FormRequest(base, factored_forms.dense),
+        factored_forms.FormRequest(basis, factored_forms.dense),
+    )
     if not isinstance(core, (Diagonal, Identity)):
-        requests += (shapes.Request(core, shapes.root),)
+        requests += (factored_forms.FormRequest(core, factored_forms.sqrt_factor),)
     return requests
 
 
 @factorization(
-    qr_root,
+    factored_forms.qr_sqrt_factor,
     where=lambda a: _qr_parts(a) is not None,
     forms=_qr_requests,
     proof=PROOF + "qr_root",
     reference=MATRIX_COMPUTATIONS + ", §5.2",
 )
-def qr_lowrank_root(a: Sum, forms: Any) -> Operator:
+def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
     """QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix."""
     base, _, core, wd, wu = _qr_parts(a)
     entries = as_original(ask(diagonal(base)), working_precision(a))
@@ -372,7 +381,7 @@ def qr_lowrank_root(a: Sum, forms: Any) -> Operator:
     if isinstance(core, Diagonal):
         upper = _psd_sqrt(core)[:, None] * upper
     elif not isinstance(core, Identity):
-        upper = ask(apply(shapes.root.parts(forms[2])[0].H, upper))
+        upper = ask(apply(factored_forms.sqrt_factor.parts(forms[2])[0].H, upper))
     _, r = k.qr(k.concatenate((upper, diagonal_root)))
     pivots = k.diagonal(r)
     magnitude = k.abs(pivots)
@@ -396,32 +405,32 @@ def _automatic_qr(a):
 
 
 def _root_requests(a):
-    form = qr_root if _automatic_qr(a) else shapes.root
-    return (shapes.Request(a, form),)
+    form = factored_forms.qr_sqrt_factor if _automatic_qr(a) else factored_forms.sqrt_factor
+    return (factored_forms.FormRequest(a, form),)
 
 
 @reduction(SqrtFactor, forms=_root_requests, proof=PROOF + "root_read")
-def root_from_form(a: Operator, forms: Any) -> Any:
+def sqrt_factor_from_form(a: Operator, forms: Any) -> Any:
     """Read the square factor of A = S Sᴴ."""
-    return ask(dense_entries(shapes.root.parts(forms[0])[0]))
+    return ask(dense_entries(factored_forms.sqrt_factor.parts(forms[0])[0]))
 
 
 @reduction(
     SqrtFactor,
     method=QRCholesky,
-    forms=lambda a: (shapes.Request(a, qr_root),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.qr_sqrt_factor),),
     proof=PROOF + "root_read",
     reference=MATRIX_COMPUTATIONS + ", §5.2",
 )
-def root_qr(a: Operator, forms: Any, method: QRCholesky) -> Any:
+def sqrt_factor_qr(a: Operator, forms: Any, method: QRCholesky) -> Any:
     """Explicit QRCholesky selects the stacked-root QR factorization."""
-    return ask(dense_entries(shapes.root.parts(forms[0])[0]))
+    return ask(dense_entries(factored_forms.sqrt_factor.parts(forms[0])[0]))
 
 
 @reduction(
     Sample,
     where=lambda a: _psd_parts(a) is not None,
-    forms=lambda a: (shapes.Request(a, psd_factor),),
+    forms=lambda a: (factored_forms.FormRequest(a, psd_factor),),
     proof=PROOF + "psd_diagonal",
 )
 def sample_psd_contraction(a: Product, forms: Any, key: Any, num_samples: int | None) -> Any:
@@ -450,21 +459,25 @@ def sample_psd_diagonal(a: Diagonal, key: Any, num_samples: int | None) -> Any:
 
 
 @derivative(SqrtFactor, holds_forms=False, proof=PROOF + "root_differential")
-def root_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
+def sqrt_factor_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
     """Differentiate the explicitly chosen covariance factor, keeping its gauge."""
     return Pullback({}, lambda a: k.real(k.sum(k.conj(cotangent) * value)))
 
 
 @tangent(SqrtFactor, holds_forms=False, proof=PROOF + "root_differential")
-def root_tangent(query: SqrtFactor, value: Any, d: Any) -> Any:
+def sqrt_factor_tangent(query: SqrtFactor, value: Any, d: Any) -> Any:
     """Differentiate the chosen square-root factorization in forward mode."""
     return d(lambda q: ask(q))
 
 
 @factorization(
-    shapes.isometric,
+    factored_forms.isometric,
     where=concat_lowrank.where,
-    forms=lambda a: (shapes.Request(shapes.Request(a, lowrank), shapes.isometric),),
+    forms=lambda a: (
+        factored_forms.FormRequest(
+            factored_forms.FormRequest(a, lowrank), factored_forms.isometric
+        ),
+    ),
     proof=PROOF + "thin_svd",
 )
 def svd_concatenated_lowrank(a: Sum, forms: Any) -> Operator:
@@ -488,11 +501,11 @@ def _qr_root_variation(factor, variation):
     where=lambda q: (
         isinstance(q.method, QRCholesky) or (q.method is None and _automatic_qr(q.operator))
     ),
-    specializes=root_pullback,
-    producers=(root_qr, root_from_form),
+    specializes=sqrt_factor_pullback,
+    producers=(sqrt_factor_qr, sqrt_factor_from_form),
     proof=PROOF + "root_differential",
 )
-def qr_root_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
+def qr_sqrt_factor_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
     """Differentiate S Sᴴ = A in its triangular gauge, using the original covariance."""
 
     def scalar(operator):
@@ -507,11 +520,11 @@ def qr_root_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
     where=lambda q: (
         isinstance(q.method, QRCholesky) or (q.method is None and _automatic_qr(q.operator))
     ),
-    specializes=root_tangent,
-    producers=(root_qr, root_from_form),
+    specializes=sqrt_factor_tangent,
+    producers=(sqrt_factor_qr, sqrt_factor_from_form),
     proof=PROOF + "root_differential",
 )
-def qr_root_tangent(query: SqrtFactor, value: Any, d: Any) -> Any:
+def qr_sqrt_factor_tangent(query: SqrtFactor, value: Any, d: Any) -> Any:
     """dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA."""
     variation = d(lambda q: ask(dense_entries(q.operator)))
     return _qr_root_variation(value, variation)
@@ -524,7 +537,7 @@ def push_through_choices(a):
             continue
         coefficient = inverse.operand
         for j, update in enumerate(coefficient.terms):
-            parts = shapes.congruent_product(update)
+            parts = factored_forms.congruent_product(update)
             if parts is None:
                 continue
             basis, middle = parts
@@ -553,14 +566,14 @@ def _shifted_thin_parts(a):
     for i in range(2):
         if not isinstance(a.terms[i], Identity) or not _root_weight(a.weights[i]):
             continue
-        parts = shapes.congruent_product(a.terms[1 - i])
+        parts = factored_forms.congruent_product(a.terms[1 - i])
         if parts is None:
             continue
         basis, middle = parts
         if (
             isinstance(middle, (Diagonal, Identity))
             and basis.shape[1] < basis.shape[0]
-            and isometry in properties_of(basis)
+            and isometric in properties_of(basis)
         ):
             return basis, middle, a.weights[i], a.weights[1 - i]
     return None
@@ -591,9 +604,9 @@ def _shifted_thin_data(a, *, require_positive=False):
 
 
 def _spectral_action(basis, baseline, correction, vector):
-    coordinates = ask(apply(basis.H, vector), columns=True)
+    coordinates = ask(apply(basis.H, vector), per_column=True)
     scaled = (correction if vector.ndim == 1 else correction[:, None]) * coordinates
-    return baseline * vector + ask(apply(basis, scaled), columns=True)
+    return baseline * vector + ask(apply(basis, scaled), per_column=True)
 
 
 @reduction(
@@ -670,14 +683,14 @@ rules = (
     contract_psd_diagonal,
     lstsq_ridge,
     lstsq_right_diagonal,
-    qr_lowrank_root,
-    root_from_form,
-    root_qr,
+    qr_lowrank_sqrt_factor,
+    sqrt_factor_from_form,
+    sqrt_factor_qr,
     sample_psd_contraction,
     sample_psd_diagonal,
-    root_pullback,
-    root_tangent,
+    sqrt_factor_pullback,
+    sqrt_factor_tangent,
     svd_concatenated_lowrank,
-    qr_root_pullback,
-    qr_root_tangent,
+    qr_sqrt_factor_pullback,
+    qr_sqrt_factor_tangent,
 )

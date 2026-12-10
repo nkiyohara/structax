@@ -8,7 +8,7 @@ from ...operators import Array, Dense
 from ...properties import hermitian, positive_definite
 from ...queries import diagonal, real_dtype, solve, working_precision
 from ...result import Status
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.closure import as_original
 from ...rules.core import fact, reduction
 from ...rules.named import apply_preconditioner, ritz_count, start_vector
@@ -40,7 +40,7 @@ def positive_pencil_metric(a: _Pencil):
 
 
 def _pencil_forms(a):
-    return (shapes.Request((a.b, a.a), shapes.separated),)
+    return (factored_forms.FormRequest((a.b, a.a), factored_forms.separated),)
 
 
 def _projection_scale(operator, vectors, images):
@@ -105,7 +105,7 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
 )
 def generalized_eigenpairs(a: _Pencil, forms, k: int | None, which: End):
     """Use a congruence pencil and back-transform to metric-orthonormal eigenvectors."""
-    basis, _, diagonal_form = shapes.separated.parts(forms[0])
+    basis, _, diagonal_form = factored_forms.separated.parts(forms[0])
     dtype = working_precision(a)
     values = as_original(ask(diagonal(diagonal_form)), real_dtype(a))
     vectors = ask(solve(basis.H, kernels.eye(n=a.shape[0], dtype=dtype)))

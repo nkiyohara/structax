@@ -149,7 +149,7 @@ def sample_embedding(
 ) -> Array:
     """Sample a verified positive circulant embedding and retain its leading coordinates."""
     column, row = toeplitz_coordinates(a)
-    m = a.n if method.m is None else method.m
+    m = a.n if method.order is None else method.order
     if m < a.n:
         raise ValueError("embedding half-size must be at least the Toeplitz order")
     herm = _hermitian_check(a, column, row)
@@ -394,7 +394,7 @@ def multiply_bccb(a: Product):
 
 
 def _hadamard_grid(a):
-    left, right = a.entrywise_operands
+    left, right = a._entrywise_operands
     return (
         type(left) is type(right)
         and isinstance(left, (BCCB, BTTB, BlockToeplitz))
@@ -404,8 +404,8 @@ def _hadamard_grid(a):
 
 
 def _hadamard_toeplitz(a):
-    return isinstance(a.entrywise_operands[0], Toeplitz) and isinstance(
-        a.entrywise_operands[1], Toeplitz
+    return isinstance(a._entrywise_operands[0], Toeplitz) and isinstance(
+        a._entrywise_operands[1], Toeplitz
     )
 
 
@@ -416,56 +416,56 @@ def _hadamard_closed(a):
 @fact(
     hermitian,
     when=hermitian,
-    where=lambda a: bool(a.entrywise_operands) and (_hadamard_closed(a)),
+    where=lambda a: bool(a._entrywise_operands) and (_hadamard_closed(a)),
     proof="Matrix.IsHermitian.hadamard",
 )
 def hermitian_hadamard_toeplitz(a: TensorNetwork):
     """Entrywise products of Hermitian lag matrices remain Hermitian."""
-    return a.entrywise_operands
+    return a._entrywise_operands
 
 
 @fact(
     symmetric,
     when=symmetric,
-    where=lambda a: bool(a.entrywise_operands) and (_hadamard_closed(a)),
+    where=lambda a: bool(a._entrywise_operands) and (_hadamard_closed(a)),
     proof="Structax.BlockToeplitz.hadamard_symmetric",
 )
 def symmetric_hadamard_toeplitz(a: TensorNetwork):
     """Entrywise products of symmetric lag matrices remain symmetric."""
-    return a.entrywise_operands
+    return a._entrywise_operands
 
 
 @fact(
     positive_definite,
     when=positive_definite,
-    where=lambda a: bool(a.entrywise_operands) and (_hadamard_closed(a)),
+    where=lambda a: bool(a._entrywise_operands) and (_hadamard_closed(a)),
     proof="Structax.BlockToeplitz.hadamard_posDef",
 )
 def positive_hadamard_toeplitz(a: TensorNetwork):
     """The Schur product of two positive definite matrices is positive definite."""
-    return a.entrywise_operands
+    return a._entrywise_operands
 
 
 @fact(
     positive_semidefinite,
     when=positive_semidefinite,
-    where=lambda a: bool(a.entrywise_operands) and (_hadamard_closed(a)),
+    where=lambda a: bool(a._entrywise_operands) and (_hadamard_closed(a)),
     proof="Structax.BlockToeplitz.hadamard_posSemidef",
 )
 def semidefinite_hadamard_toeplitz(a: TensorNetwork):
     """The Schur product of two positive semidefinite matrices is positive semidefinite."""
-    return a.entrywise_operands
+    return a._entrywise_operands
 
 
 @rewrite(
-    where=lambda a: bool(a.entrywise_operands) and (_hadamard_toeplitz(a)),
+    where=lambda a: bool(a._entrywise_operands) and (_hadamard_toeplitz(a)),
     proof="Structax.BlockToeplitz.hadamard_toeplitz",
 )
 def hadamard_toeplitz(a: TensorNetwork):
     """Multiply the oriented first columns and rows without forming either matrix."""
-    lc, lr = toeplitz_coordinates(a.entrywise_operands[0])
-    rc, rr = toeplitz_coordinates(a.entrywise_operands[1])
-    yield assume(Toeplitz(lc * rc, lr * rr, a.entrywise_operands[0].n), *properties_of(a))
+    lc, lr = toeplitz_coordinates(a._entrywise_operands[0])
+    rc, rr = toeplitz_coordinates(a._entrywise_operands[1])
+    yield assume(Toeplitz(lc * rc, lr * rr, a._entrywise_operands[0].n), *properties_of(a))
 
 
 def _oriented_coordinates(a):
@@ -486,13 +486,13 @@ def _oriented_coordinates(a):
 
 
 @rewrite(
-    where=lambda a: bool(a.entrywise_operands) and (_hadamard_grid(a)),
+    where=lambda a: bool(a._entrywise_operands) and (_hadamard_grid(a)),
     proof="Structax.BlockToeplitz.hadamard_lags",
 )
 def hadamard_grid(a: TensorNetwork):
     """Matching signed or periodic lag grids close under entrywise products."""
-    left = a.entrywise_operands[0]
-    values = _oriented_coordinates(left) * _oriented_coordinates(a.entrywise_operands[1])
+    left = a._entrywise_operands[0]
+    values = _oriented_coordinates(left) * _oriented_coordinates(a._entrywise_operands[1])
     if isinstance(left, BlockToeplitz):
         n = left.grid[0]
         column = values[n - 1 :]

@@ -85,7 +85,7 @@ def test_dense_values_and_plan(backend, complex_values, kind):
     assert not any(
         ins.op == "matmul" and tuple(ins.outputs[0].shape) == (4, 4) for ins in plan._program.body
     )
-    rule = "cancel_inverse_product" if kind.startswith("inverse") else "cancel_inverse_root_factor"
+    rule = "cancel_inverse_product" if kind.startswith("inverse") else "cancel_inverse_sqrt_factor"
     assert rule in plan.explain()
 
 
@@ -102,7 +102,7 @@ def test_triangular_root_uses_one_substitution(kind, canonical):
     assert answer.ok
     np.testing.assert_allclose(answer.value, reference(a, b, kind), atol=2e-13)
     assert sum(ins.op == "solve_triangular" for ins in plan._program.body) == 1
-    assert "cancel_inverse_root_factor" in plan.explain()
+    assert "cancel_inverse_sqrt_factor" in plan.explain()
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -198,7 +198,7 @@ def test_factored_equality_matches_without_array_comparisons():
     factored = Factored(original, root @ root.H, status)
     product = Product((Inverse(factored), root))
     with Builder((matrix, status), properties=lambda a: infer(a, RULES)):
-        rewritten = tuple(cancellation.cancel_inverse_root_factor.body(product))
+        rewritten = tuple(cancellation.cancel_inverse_sqrt_factor.body(product))
     assert len(rewritten) == 1
     assert same(rewritten[0].terms[0], stx.inv(root).H)
     assert status in rewritten[0].weights[0].guards
@@ -330,7 +330,7 @@ def test_matching_uses_shared_sources_and_requires_square_roots():
     with Builder(properties=lambda a: infer(a, RULES)) as builder:
         for expression in expressions:
             assert not tuple(cancellation.cancel_inverse_product.body(expression))
-            assert not tuple(cancellation.cancel_inverse_root_factor.body(expression))
+            assert not tuple(cancellation.cancel_inverse_sqrt_factor.body(expression))
     assert not builder.body
 
 

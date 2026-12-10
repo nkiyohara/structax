@@ -139,7 +139,7 @@ def hodlr_cholesky(a: HODLR) -> Operator:
     return root @ root.H
 
 
-def solve_hodlr_root(a: Inverse, vector: Array) -> Array:
+def solve_hodlr_sqrt_factor(a: Inverse, vector: Array) -> Array:
     """Invert each local triangular factor in reverse product order."""
 
     def action(factor, rhs, adjoint, dtype):
@@ -157,7 +157,7 @@ def _root_logabsdet(tree):
     return _root_logabsdet(left) + _root_logabsdet(right) + k.sum(k.log(k.real(k.diagonal(core))))
 
 
-def slogdet_hodlr_root(a: HODLRFactor) -> tuple[Array, Array]:
+def slogdet_hodlr_sqrt_factor(a: HODLRFactor) -> tuple[Array, Array]:
     """Only the triangular leaf and core factors contribute to the determinant."""
     magnitude = _root_logabsdet(a.tree)
     return k.ones((), dtype=a.dtype, like=magnitude), magnitude
@@ -600,7 +600,7 @@ def _matrix_scale(a):
     return k.max(k.abs(a)) if min(a.shape) else k.sum(k.abs(a))
 
 
-def solve_hss_root(a, vector):
+def solve_hss_sqrt_factor(a, vector):
     from .operators import _symmetric_root_action
 
     factor = a.operand
@@ -610,7 +610,7 @@ def solve_hss_root(a, vector):
     )
 
 
-def slogdet_hss_root(a):
+def slogdet_hss_sqrt_factor(a):
     def logdet(node):
         value = k.sum(k.log(k.real(k.diagonal(node.pivot))))
         return value + sum((logdet(child) for child in node.children), 0)

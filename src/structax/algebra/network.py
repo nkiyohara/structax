@@ -29,7 +29,7 @@ from .topology import boundary_order, connectivity
 class TensorSlice(Leaf):
     """A matrix obtained by fixing one coordinate of a stored rank-three tensor."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     tensor: Array
     axis: int = static()
@@ -205,7 +205,7 @@ class TensorNetwork(Operator):
     def known_inverse(self):
         return self.H if self.as_axis_permutation() is not None else None
 
-    def star_incidence(self):
+    def _star_incidence(self):
         if (
             self.coefficient != 1
             or self._coefficients
@@ -229,7 +229,7 @@ class TensorNetwork(Operator):
             return layout
         return None
 
-    def gram_factor(self):
+    def _gram_factor(self):
         """Recover a single-wire A when the network is AᴴA, up to summed-wire order."""
         if (
             self.coefficient != 1
@@ -261,7 +261,7 @@ class TensorNetwork(Operator):
                 tuple(remap[w] for w in shared),
                 tuple(remap[w] for w in self.input_ports),
             )
-            if not a.star_incidence():
+            if not a._star_incidence():
                 continue
             # Match mirrored wires by their boundary positions. Summed mode wires
             # match themselves, and at most one private center remains on each side.
@@ -285,7 +285,7 @@ class TensorNetwork(Operator):
                 return a
         return None
 
-    def star_factors(self, incidence, dtype):
+    def _star_factors(self, incidence, dtype):
         def entries(f):
             if isinstance(f.value, Dense):
                 value = f.value.oriented(kernels.astype(f.value.matrix, dtype=dtype))
@@ -303,7 +303,7 @@ class TensorNetwork(Operator):
         return rows, cols, weight, wire.axis.size
 
     def matvec(self, x):
-        if parts := self.entrywise_operands:
+        if parts := self._entrywise_operands:
             if not all(isinstance(part, Dense) for part in parts):
                 raise Unsupported(
                     "An entrywise product of structured operators needs a planned action"
@@ -315,15 +315,15 @@ class TensorNetwork(Operator):
             return permute_action(
                 kernels.astype(x, dtype=dtype), self.inputs.shape, self.as_axis_permutation()
             )
-        if layout := self.star_incidence():
+        if layout := self._star_incidence():
             dtype = promote_dtypes(self.dtype, canonical_dtype(x))
             return apply_star(
-                *self.star_factors(layout, dtype), self.shape, kernels.astype(x, dtype=dtype)
+                *self._star_factors(layout, dtype), self.shape, kernels.astype(x, dtype=dtype)
             )
 
-        if (a := self.gram_factor()) is not None:
+        if (a := self._gram_factor()) is not None:
             dtype = promote_dtypes(a.dtype, canonical_dtype(x))
-            return apply_gram(*a.star_factors(a.star_incidence(), dtype), a.shape)(
+            return apply_gram(*a._star_factors(a._star_incidence(), dtype), a.shape)(
                 kernels.astype(x, dtype=dtype)
             )
         columns = TensorSpace(tuple(Axis(n) for n in x.shape[1:]))
@@ -452,7 +452,7 @@ class TensorNetwork(Operator):
         size = prod(self.wires[ports[i]].axis.size for i in positions)
         return replace(self, output_ports=rows, input_ports=cols, properties=frozenset()), size
 
-    def accumulation_dtype(self):
+    def _accumulation_dtype(self):
         """Backend accumulator dtype for sums and prefix sums."""
         dtype = self.dtype
         if getattr(dtype, "kind", None) in ("i", "u", "b"):
@@ -463,7 +463,7 @@ class TensorNetwork(Operator):
         return dtype
 
     def sum(self, axis=None):
-        dtype = self.accumulation_dtype()
+        dtype = self._accumulation_dtype()
         operand = self if dtype == self.dtype else self.astype(dtype)
         return operand._reduction(axis)[0]
 
@@ -526,7 +526,7 @@ class TensorNetwork(Operator):
         return self.partial_trace(range(len(self.outputs)))
 
     @property
-    def entrywise_operands(self):
+    def _entrywise_operands(self):
         """The two matrix generators when both share the full matrix boundary."""
         boundary = self.output_ports + self.input_ports
         if (
@@ -555,7 +555,7 @@ class TensorNetwork(Operator):
         return tuple(parts)
 
     @property
-    def traced_generator(self):
+    def _traced_generator(self):
         """Identify paired summation axes on a single stored square operator."""
         if (
             self.coefficient != 1
@@ -581,7 +581,7 @@ class TensorNetwork(Operator):
         return None
 
     @property
-    def tucker_modes(self):
+    def _tucker_modes(self):
         """Locate a stored core whose modes connect independently to boundary bases."""
         if (
             self.coefficient != 1
@@ -619,7 +619,7 @@ class TensorNetwork(Operator):
             tuple(modes[w] for w in self.input_ports),
         )
 
-    def tucker_gram_factor(self):
+    def _tucker_gram_factor(self):
         """Recover the reduced Tucker map after its isometric row bases cancel."""
         if (
             self.outputs != self.inputs
@@ -654,7 +654,9 @@ class TensorNetwork(Operator):
                 tuple(remap[w] for w in shared),
                 tuple(remap[w] for w in self.input_ports),
             )
-            if basis.tucker_modes and same(basis.H.compose(basis), replace(self, _coefficients=())):
+            if basis._tucker_modes and same(
+                basis.H.compose(basis), replace(self, _coefficients=())
+            ):
                 return basis
         return None
 
@@ -692,11 +694,11 @@ class TensorNetwork(Operator):
         return connectivity(self)
 
     def norm_bound(self):
-        if parts := self.entrywise_operands:
+        if parts := self._entrywise_operands:
             bounds = tuple(part.norm_bound() for part in parts)
             return None if any(bound is None for bound in bounds) else prod(bounds)
-        if layout := self.star_incidence():
-            return star_norm_bound(*self.star_factors(layout, working_dtype(self.dtype)))
+        if layout := self._star_incidence():
+            return star_norm_bound(*self._star_factors(layout, working_dtype(self.dtype)))
         return network_norm_bound(self)
 
     @classmethod

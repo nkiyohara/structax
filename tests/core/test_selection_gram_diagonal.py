@@ -160,7 +160,7 @@ def test_determinant_chooses_the_same_small_update_in_either_term_order(kind):
         answer = plan.results(query)
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference[1] if kind is stx.logdet else reference)
-        graph = search(plan.structure, plan.rules, plan.limits, verify_residuals=True)
+        graph = search(plan._layout, plan.rules, plan.limits, verify_residuals=True)
         text = plan.explain()
         assert text == report.explain(assemble(graph, extract(graph)))
         assert f"[update K.terms[{update_index}]]" in text

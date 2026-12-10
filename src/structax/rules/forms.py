@@ -1,7 +1,7 @@
 """Factored forms that rules ask for, by name.
 
-A shape is a test on the structure of an operator, with names for its parts. A
-reduction asks for an operator in a shape; factorizations say which shape they give.
+A factored form is a test on the structure of an operator, with names for its parts. A
+reduction asks for an operator in a form; factorizations say which form they give.
 
     dense        a stored matrix
     solvable     a product, Kronecker product or direct sum of leaves that can be
@@ -10,16 +10,16 @@ reduction asks for an operator in a shape; factorizations say which shape they g
     schur        A = Q T Qᴴ           Q unitary, T triangular or real quasi-triangular
     hessenberg   A = Q H Qᴴ           Q unitary, H Hessenberg
     congruence   A = X D Xᴴ           D real diagonal, X solvable
-    root         A = S Sᴴ             S solvable; a sampling map
+    sqrt_factor  A = S Sᴴ             S solvable; a sampling map
     isometric    A = U C Vᴴ           U, V with orthonormal columns, C triangular or
                                       diagonal: QR, LQ and the SVD; any shape of A
     separated    Aₜ = X Mₜ Xᴴ  ∀ t    several operators reduced by the same X
-    each(s)      ⊕ᵢ Aᵢ, each Aᵢ in s  the blocks of a MappedDirectSum, each in the shape s
+    each(s)      ⊕ᵢ Aᵢ, each Aᵢ in s  the blocks of a MappedDirectSum, each in the form s
     blockwise    A = X B Xᴴ           X solvable, B a direct sum of blocks: one axis
                                       reduced, the rest left as a block per mode
     leaf         a single leaf        a sum of same-kind structured leaves, combined
 
-`congruence` and `eigen` are different shapes on purpose. A congruence shows inertia,
+`congruence` and `eigen` are different forms on purpose. A congruence shows inertia,
 by Sylvester's law, so it decides definiteness and gives determinants. Only an `eigen`
 form gives eigenvalues and matrix functions. A unitary X makes a form both.
 
@@ -82,9 +82,9 @@ from .core import properties_of
 
 
 @dataclass(frozen=True)
-class Shape:
+class FactoredForm:
     """A named form. `parts(a)` returns the named parts of an operator of this form, and
-    `None` for any other operator. Two shapes are the same when their names and
+    `None` for any other operator. Two forms are the same when their names and
     parameters agree. `parts` of a stronger form gives the parts of this one: a root S Sᴴ
     is the congruence (S, I). `part_names` say what each part is, aligned with `parts`,
     so that `explain` can call a part 'the basis of K' instead of giving its position.
@@ -92,12 +92,12 @@ class Shape:
 
     name: str
     parts: Callable[..., tuple[Operator, ...] | None] = field(compare=False)
-    element: "Shape | None" = None
+    element: "FactoredForm | None" = None
     part_names: tuple[str, ...] = field(default=(), compare=False, kw_only=True)
 
 
-def each(shape: Shape) -> Shape:
-    """A mapped direct sum whose blocks all have the requested shape.
+def each(shape: FactoredForm) -> FactoredForm:
+    """A mapped direct sum whose blocks all have the requested form.
 
     One map builds a shared form for all queries that need it."""
 
@@ -106,18 +106,18 @@ def each(shape: Shape) -> Shape:
             return (operator,)
         return None
 
-    return Shape(f"each({shape.name})", parts, element=shape, part_names=("blocks",))
+    return FactoredForm(f"each({shape.name})", parts, element=shape, part_names=("blocks",))
 
 
 @dataclass(frozen=True)
-class Request:
+class FormRequest:
     """A request for operators equal to `operators`, in `shape`. One operator, or
-    several to be reduced jointly, or another request: Request(Request(a, leaf), s) asks
+    several to be reduced jointly, or another request: FormRequest(FormRequest(a, leaf), s) asks
     for the s-form of the operator that a's leaf form gives, so a form can be reached
     through an equal operator computed first."""
 
-    operators: "Operator | tuple[Operator, ...] | Request"
-    shape: Shape
+    operators: "Operator | tuple[Operator, ...] | FormRequest"
+    shape: FactoredForm
 
 
 def structured_block_bidiagonal(a):
@@ -257,7 +257,7 @@ def _grouped_gram(updates):
                 isinstance(middle, Diagonal) and positive_semidefinite in properties_of(middle)
             ):
                 return None
-            left = left @ MatrixFunction("sqrt")(middle)
+            left = left @ MatrixFunction("sqrtm")(middle)
         factors.append(left if literal_one(weight) else left * sqrt(weight.real))
     return block((factors,))
 
@@ -294,7 +294,7 @@ def weighted_lowrank_parts(
             and positive_semidefinite in properties_of(middle)
             and adjoint_update_bases(left, right)
         ):
-            left = left @ MatrixFunction("sqrt")(middle)
+            left = left @ MatrixFunction("sqrtm")(middle)
             right = left.H
             middle = identity(left.shape[1], dtype=left.dtype)
         return base, left, middle, right, a.weights[choice]
@@ -372,7 +372,7 @@ def lowrank_core(base, left, right, weight, dtype):
 def lowrank_gram_root(base, basis):
     """The positive semidefinite square root of Uᴴ A⁻¹ U."""
     gram = basis.H @ lowrank_base_inverse(base) @ basis
-    return MatrixFunction("sqrt")(assume(gram, positive_semidefinite))
+    return MatrixFunction("sqrtm")(assume(gram, positive_semidefinite))
 
 
 def hermitian_update_core(base, basis, middle, weight, dtype, *, definite=True):
@@ -529,26 +529,29 @@ def _unitary_reduction(a, band):
     return None
 
 
-dense = Shape("dense", _dense, part_names=("matrix",))
-diagonal = Shape(
+dense = FactoredForm("dense", _dense, part_names=("matrix",))
+diagonal = FactoredForm(
     "diagonal",
     lambda a: (a,) if isinstance(a, (Diagonal, Identity)) else None,
     part_names=("diagonal",),
 )
-leaf = Shape("leaf", lambda a: (a,) if isinstance(a, Leaf) else None, part_names=("combination",))
-solvable = Shape("solvable", _solvable, part_names=("factorization",))
-eigen = Shape("eigen", _eigen, part_names=("eigenvectors", "eigenvalues"))
-schur = Shape(
+leaf = FactoredForm(
+    "leaf", lambda a: (a,) if isinstance(a, Leaf) else None, part_names=("combination",)
+)
+solvable = FactoredForm("solvable", _solvable, part_names=("factorization",))
+eigen = FactoredForm("eigen", _eigen, part_names=("eigenvectors", "eigenvalues"))
+schur = FactoredForm(
     "schur", lambda a: _unitary_reduction(a, schur_blocks), part_names=("basis", "Schur core")
 )
-hessenberg = Shape(
+hessenberg = FactoredForm(
     "hessenberg",
     lambda a: _unitary_reduction(a, hessenberg_band),
     part_names=("basis", "Hessenberg core"),
 )
-congruence = Shape("congruence", _congruence, part_names=("basis", "diagonal factor"))
-root = Shape("root", _root, part_names=("root",))
-blockwise = Shape("blockwise", _blockwise, part_names=("basis", "blocks"))
+congruence = FactoredForm("congruence", _congruence, part_names=("basis", "diagonal factor"))
+sqrt_factor = FactoredForm("sqrt_factor", _root, part_names=("square-root factor",))
+qr_sqrt_factor = FactoredForm("QR square-root factor", _root, part_names=("square-root factor",))
+blockwise = FactoredForm("blockwise", _blockwise, part_names=("basis", "blocks"))
 
 
 def homogeneous_leaf_sum(a):
@@ -606,17 +609,17 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
     return (left, core, right) if is_basis(left) and is_basis(right) else None
 
 
-isometric = Shape("isometric", _isometric, part_names=("left basis", "core", "right basis"))
+isometric = FactoredForm("isometric", _isometric, part_names=("left basis", "core", "right basis"))
 
 
-def implied_by(shape: Shape, a: Operator) -> tuple[Shape, ...]:
+def implied_by(shape: FactoredForm, a: Operator) -> tuple[FactoredForm, ...]:
     """The forms of `a` that are also of form `shape`: for `solvable`, a `congruence`
-    or an `eigen` form; for `congruence`, a `root`, and an `eigen` form when `a` is
+    or an `eigen` form; for `congruence`, a `sqrt_factor`, and an `eigen` form when `a` is
     Hermitian, whose eigenvector basis is unitary."""
     if shape == solvable:
         return congruence, eigen
     if shape == congruence:
-        return (root, eigen) if hermitian in properties_of(a) else (root, diagonal)
+        return (sqrt_factor, eigen) if hermitian in properties_of(a) else (sqrt_factor, diagonal)
     if shape == eigen:
         return (diagonal,)
     return ()
@@ -643,7 +646,7 @@ def _separated(operators: tuple[Operator, ...]) -> tuple[Operator, ...] | None:
 
 
 # The last part name repeats for every diagonal in this variable-length family.
-separated = Shape("separated", _separated, part_names=("common basis", "diagonal factor"))
+separated = FactoredForm("separated", _separated, part_names=("common basis", "diagonal factor"))
 
 
 def _square(a):

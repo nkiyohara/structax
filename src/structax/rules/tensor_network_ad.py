@@ -36,14 +36,14 @@ from ..operators import (
     selection,
 )
 from ..operators.positive_scalars import PositiveScalar
-from ..planner.internal_queries import RHSValues
+from ..planner.internal_queries import RightHandSideEntries
 from ..queries import (
     Apply,
-    Contract,
     DenseEntries,
     DiagonalEntries,
     Norm,
     QuadraticForm,
+    TensorEntries,
     Trace,
     action_shape,
     entry_dtype,
@@ -53,12 +53,12 @@ from .core import Pullback, Rule, derivative, tangent
 from .derivatives import (
     _pair,
     apply_pullback,
+    dense_entries_pullback,
     diagonal_pullback,
     has_nested_action,
-    matrix_pullback,
     nested_trace_pullback,
     operator_variation,
-    quad_pullback,
+    quadratic_form_pullback,
     trace_pullback,
 )
 from .norms import norm_pullback, norm_tangent
@@ -79,8 +79,8 @@ def inline_products(network, *, dense_only=False):
     return inline_generators(network, products)
 
 
-def _entries(network, query=Contract):
-    return ask(query(inline_products(network)))
+def _entries(network, query=TensorEntries):
+    return ask(query(operator=inline_products(network)))
 
 
 def _diagonal_environment(network):
@@ -254,7 +254,9 @@ def mask_rhs_columns(network, active, *, axis=-1, read_operators=False):
                 if masked is None:
                     if not read_operators:
                         continue
-                    masked = kernels.where(mask, ask(RHSValues(value)).reshape(shape), 0)
+                    masked = kernels.where(
+                        mask, ask(RightHandSideEntries(operator=value)).reshape(shape), 0
+                    )
             else:
                 masked = kernels.where(mask, value, 0)
         updates[id(node)] = replace(node, value=masked, properties=frozenset())
@@ -267,7 +269,7 @@ def network_entries_pairing(operator, cotangent, *, fixed=None):
     return _operator_scalar(operator, _entry_seed(operator, cotangent), fixed=fixed)
 
 
-@derivative(Contract, where=_wire_query, proof="Structax.Hypergraph.hole_vjp_trace_identity")
+@derivative(TensorEntries, where=_wire_query, proof="Structax.Hypergraph.hole_vjp_trace_identity")
 def contract_pullback(query, value, cotangent, *, original):
     """Pair each varied generator or wire weight with its fixed contraction environment."""
     return Pullback({}, network_entries_pairing(original.operator, cotangent, fixed=query.operator))
@@ -276,10 +278,10 @@ def contract_pullback(query, value, cotangent, *, original):
 @derivative(
     DenseEntries,
     where=_wire_query,
-    specializes=matrix_pullback,
+    specializes=dense_entries_pullback,
     proof="Structax.Hypergraph.hole_vjp_trace_identity",
 )
-def network_matrix_pullback(query, value, cotangent, *, original):
+def network_dense_entries_pullback(query, value, cotangent, *, original):
     """Read the flattened matrix cotangent in the tensor's original boundary coordinates."""
     return contract_pullback.body(query, value, cotangent, original=original)
 
@@ -383,11 +385,13 @@ def _rhs_columns(query):
 def network_apply_pullback(query, value, cotangent, *, original):
     """Join the output cotangent and conjugated right-hand side over the RHS columns."""
     operator, vector = original.operator, query.vector
-    adjoint = ask(Apply(operator=operator.H, vector=cotangent), columns=True).reshape(vector.shape)
+    adjoint = ask(Apply(operator=operator.H, vector=cotangent), per_column=True).reshape(
+        vector.shape
+    )
     if not has_nested_action(operator):
 
         def pairing(varied):
-            image = ask(Apply(operator=varied, vector=vector), columns=True)
+            image = ask(Apply(operator=varied, vector=vector), per_column=True)
             return _pair(cotangent, image.reshape(cotangent.shape))
 
         return Pullback({"vector": adjoint}, pairing)
@@ -402,10 +406,10 @@ def network_apply_pullback(query, value, cotangent, *, original):
 @derivative(
     QuadraticForm,
     where=_wire_query,
-    specializes=quad_pullback,
+    specializes=quadratic_form_pullback,
     proof="Structax.Derivatives.quad",
 )
-def network_quad_pullback(query, value, cotangent, *, original):
+def network_quadratic_form_pullback(query, value, cotangent, *, original):
     """Seed each column with a weighted outer product and pull back both RHS occurrences."""
     operator, vector = original.operator, query.vector
     columns = _rhs_columns(original)
@@ -416,9 +420,11 @@ def network_quad_pullback(query, value, cotangent, *, original):
         columns,
     )
     seed = weighted.compose(col.H)
-    image = ask(Apply(operator=operator, vector=vector), columns=True).reshape(vector.shape)
+    image = ask(Apply(operator=operator, vector=vector), per_column=True).reshape(vector.shape)
     row_vector = vector.reshape((operator.outputs.size, *columns.shape))
-    adjoint = ask(Apply(operator=operator.H, vector=row_vector), columns=True).reshape(vector.shape)
+    adjoint = ask(Apply(operator=operator.H, vector=row_vector), per_column=True).reshape(
+        vector.shape
+    )
     gradient = kernels.conj(cotangent) * image + cotangent * adjoint
     return Pullback({"vector": gradient}, _operator_scalar(operator, seed, fixed=query.operator))
 
@@ -536,7 +542,9 @@ def network_entries_tangent(operator, value, d, *, rhs=False):
     """Read the sum of the occurrence tangents in the requested entry coordinates."""
     return _sum_directions(
         (
-            kernels.reshape(_entries(term, RHSValues if rhs else Contract), shape=value.shape)
+            kernels.reshape(
+                _entries(term, RightHandSideEntries if rhs else TensorEntries), shape=value.shape
+            )
             for term in _network_directions(operator, d)
         ),
         value,
@@ -544,7 +552,7 @@ def network_entries_tangent(operator, value, d, *, rhs=False):
 
 
 @tangent(
-    Contract,
+    TensorEntries,
     where=_wire_query,
     proof="Structax.Hypergraph.hole_vjp_trace_identity",
     reference="ContinuousMultilinearMap.hasFDerivAt and ContinuousMultilinearMap.linearDeriv_apply",
@@ -557,7 +565,7 @@ def network_contract_tangent(query, value, d, *, original):
 @tangent(
     DenseEntries,
     where=_wire_query,
-    specializes=tangents.matrix_tangent,
+    specializes=tangents.dense_entries_tangent,
     proof="Structax.Hypergraph.hole_vjp_trace_identity",
 )
 def network_dense_entries_tangent(query, value, d, *, original):
@@ -645,7 +653,7 @@ def network_apply_tangent(query, value, d, *, original):
     """Compose the changed operator or right-hand side with the other primal operand."""
     a, b = original.operator, original.vector
     if not has_nested_action(a):
-        return d(lambda q: ask(q, columns=True).reshape(value.shape))
+        return d(lambda q: ask(q, per_column=True).reshape(value.shape))
 
     columns = _rhs_columns(original)
     rhs = _rhs(b, a.inputs, columns)
@@ -662,7 +670,7 @@ def network_apply_tangent(query, value, d, *, original):
 @tangent(
     QuadraticForm,
     where=_wire_query,
-    specializes=tangents.quad_tangent,
+    specializes=tangents.quadratic_form_tangent,
     proof="Structax.Derivatives.quad",
 )
 def network_quadratic_form_tangent(query, value, d, *, original):
@@ -716,12 +724,12 @@ def network_norm_tangent(query, value, d, *, original):
 
 rules: tuple[Rule, ...] = (
     contract_pullback,
-    network_matrix_pullback,
+    network_dense_entries_pullback,
     network_trace_pullback,
     network_nested_trace_pullback,
     network_diagonal_pullback,
     network_apply_pullback,
-    network_quad_pullback,
+    network_quadratic_form_pullback,
     network_frobenius_pullback,
     network_contract_tangent,
     network_dense_entries_tangent,

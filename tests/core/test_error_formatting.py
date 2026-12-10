@@ -150,7 +150,7 @@ def test_operator_and_query_repr_show_structure_and_settings_without_reading_val
     q = stx.lstsq(scaled, jax.ShapeDtypeStruct((2,), np.float64), rtol=0.002)
     assert "vector=(2,) float64" in repr(q) and "rtol=0.002" in repr(q)
     estimated = stx.trace(stx.identity(3), method=stx.Hutchinson(8), key=jax.random.key(12345))
-    assert "stx.Hutchinson(probes=8)" in str(estimated)
+    assert "stx.Hutchinson(num_probes=8)" in str(estimated)
     assert "key=() key" in str(estimated) and "12345" not in str(estimated)
     wide = stx.kron(*(stx.diag(np.ones(2)) for _ in range(20)))
     assert "…" in repr(wide) and len(repr(wide)) < 240
@@ -169,7 +169,7 @@ def test_preconditioner_factory_repr_does_not_show_its_captured_array():
     text = repr(query)
     assert len(text) < 160 and "preconditioner=<factory>" in text
     assert "array(" not in text
-    named = stx.Hutchinson(8, solve=stx.CG(preconditioner=factory))
+    named = stx.Hutchinson(8, inner_method=stx.CG(preconditioner=factory))
     assert f"preconditioner={factory.__qualname__}" in named.describe()
 
 

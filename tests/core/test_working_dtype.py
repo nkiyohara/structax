@@ -270,7 +270,7 @@ def test_real_derivatives_with_explicit_complex_working_dtype(name):
 def test_resource_caps_keep_public_bindings_and_derivative_limits():
     with stx.use_backend("numpy"):
         query = stx.solve(stx.dense(np.eye(3, dtype="float32")), np.ones(3, dtype="float32"))
-        limits = stx.Limits(working_dtype="float64", max_memory_entries=10000, max_flops=10000)
+        limits = stx.Limits(working_dtype="float64", max_stored_entries=10000, max_flops=10000)
         planned = stx.plan(query, limits=limits)
         assert planned._graph.inputs == planned._program.inputs
         assert planned._assembled.working.graph.limits == limits

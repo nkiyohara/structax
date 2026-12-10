@@ -25,13 +25,13 @@ from ..methods import Method
 from ..operators import Operator
 from ..operators.expressions import is_real, operators_in
 from ..planner import report
-from ..planner.assemble import Assembled, LimitExceeded
+from ..planner.assemble import Assembled, resource_limit_error
 from ..planner.autotune import (
     StageTelemetry,
     TuningResult,
 )
 from ..planner.diagnose import planning_error
-from ..planner.extract import NoPlan, assemble_feasible, extract
+from ..planner.extract import assemble_feasible, extract
 from ..planner.forward import Forward
 from ..planner.goals import Candidate, Goal, GoalGraph, RewriteStep, operand, require_query
 from ..planner.pullback import Reverse
@@ -70,10 +70,10 @@ def _compile_plan(structure, rules, limits, verify_residuals, default_dtype):
     except SearchBudgetExceeded:
         raise
     except PlanningError as error:
-        if isinstance(error, NoPlan):
+        if error.details().get("no_policy"):
             error = planning_error(graph)
-        elif isinstance(error, LimitExceeded) and error.work is not None:
-            error = planning_error(graph, work=error.work)
+        elif getattr(error, "_work", None) is not None:
+            error = planning_error(graph, work=error._work)
         explained = report.with_key_options(graph, error)
         explained._graph = graph
         raise explained from None
@@ -85,9 +85,9 @@ def _diagnose_limits(graph):
     """Translate measured resource failures at the public derivative boundary."""
     try:
         yield
-    except LimitExceeded as error:
-        if error.work is not None:
-            raise planning_error(graph, work=error.work) from None
+    except PlanningError as error:
+        if getattr(error, "_work", None) is not None:
+            raise planning_error(graph, work=error._work) from None
         raise
 
 
@@ -125,30 +125,34 @@ class Plan:
     closed over by compiled functions and holds no arrays.
     """
 
-    structure: InputLayout
+    _layout: InputLayout
     _assembled: Assembled
     rules: Rules
     limits: Limits
     tuning: TuningResult | None = None
-    backend: Backend = field(init=False)
-    reverse: Reverse = field(init=False)
-    forward: Forward = field(init=False)
-    call: Callable[..., Any] = field(init=False)
+    _backend: Backend = field(init=False)
+    _reverse: Reverse = field(init=False)
+    _forward: Forward = field(init=False)
+    _call: Callable[..., Any] = field(init=False)
     _rules_used: tuple[Rule, ...] = field(init=False)
     _methods: tuple[type[Method], ...] = field(init=False)
 
     def __post_init__(self):
-        backend = by_name(self.structure.backend)
+        backend = by_name(self._layout.backend)
         reverse, forward = Reverse(self._assembled, backend), Forward(self._assembled, backend)
-        object.__setattr__(self, "backend", backend)
-        object.__setattr__(self, "reverse", reverse)
-        object.__setattr__(self, "forward", forward)
+        object.__setattr__(self, "_backend", backend)
+        object.__setattr__(self, "_reverse", reverse)
+        object.__setattr__(self, "_forward", forward)
         object.__setattr__(self, "_rules_used", report.rules_used(self._assembled))
         object.__setattr__(self, "_methods", report.methods_used(self._assembled))
         object.__setattr__(
-            self, "call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
+            self, "_call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
         )
         self._prepare_binding()
+
+    @property
+    def backend(self) -> Backend:
+        return self._backend
 
     @cached_property
     def _cancellations(self):
@@ -158,7 +162,7 @@ class Plan:
         generator is no longer part of the structure, so its step names no operands.
         """
         records = []
-        for op in operators_in(self.structure.tree):
+        for op in operators_in(self._layout.tree):
             if isinstance(op, TensorNetwork):
                 for coeff in op._coefficients:
                     for prop, side in coeff.cancellations:
@@ -167,7 +171,11 @@ class Plan:
                             name=f"{prop.name}_cancel",
                             body=canonicalize,
                             statement=f"Contract orthonormal {side}.",
-                            proof=f"Structax.Hypergraph.{prop.name}_cancel",
+                            proof=(
+                                "Structax.Hypergraph.isometry_cancel"
+                                if prop.name == "isometric"
+                                else "Structax.Hypergraph.unitary_cancel"
+                            ),
                             when=prop,
                         )
                         path = f"cancelled generator[{len(records)}]"
@@ -193,10 +201,10 @@ class Plan:
         elif self.backend.name == "torch":
             from torch import compile as compile_call
         else:
-            return CompiledPlan(self, self.call, self._batch_records)
+            return CompiledPlan(self, self._call, self._batch_records)
         return CompiledPlan(
             self,
-            compile_call(self.call, **kwargs),
+            compile_call(self._call, **kwargs),
             partial(self._batch_records, flat_call=compile_call(self._batch_call, **kwargs)),
         )
 
@@ -225,15 +233,15 @@ class Plan:
         )
 
     def _check_batch_work(self, count, work=None):
-        if self.limits.max_flops is None and self.limits.max_memory_entries is None:
+        if self.limits.max_flops is None and self.limits.max_stored_entries is None:
             return
         if work is None:
             work = self._program.work
-        for name in ("flops", "memory"):
-            limit = self.limits.max_flops if name == "flops" else self.limits.max_memory_entries
+        for name in ("flops", "stored_entries"):
+            limit = self.limits.max_flops if name == "flops" else self.limits.max_stored_entries
             measured = count * getattr(work, name)
             if limit is not None and measured > limit:
-                raise LimitExceeded(self, work=_batch_work(work, count))
+                raise resource_limit_error(self, work=_batch_work(work, count))
 
     def _batch_records(self, queries, arrays, *, flat_call=None):
         count = prod(queries.shape)
@@ -300,7 +308,7 @@ class Plan:
     def results(self, queries: _QueryRoot[_Tree], /) -> ResultTree: ...
 
     def results(self, queries, /) -> ResultTree:
-        return self._answer_queries(queries, call=self.call, batch_call=self._batch_records)
+        return self._answer_queries(queries, call=self._call, batch_call=self._batch_records)
 
     def diagram(
         self,
@@ -313,7 +321,7 @@ class Plan:
     ) -> Diagram:
         from ..ir import render_diagram
 
-        tree = self.structure.tree
+        tree = self._layout.tree
         names = (
             _output_labels(tree)
             if isinstance(tree, Mapping)
@@ -336,24 +344,24 @@ class Plan:
         )
 
     def _prepare_binding(self):
-        if self.structure.backend == "torch":
+        if self._layout.backend == "torch":
             from ._torch import trace_flat_call
 
-            object.__setattr__(self, "_bind_tensors", torch_input_binding(self.structure))
-            object.__setattr__(self, "call", trace_flat_call(self.call))
+            object.__setattr__(self, "_bind_tensors", torch_input_binding(self._layout))
+            object.__setattr__(self, "_call", trace_flat_call(self._call))
 
     def _bind_queries(self, queries):
-        if self.structure.backend == "torch" and not isinstance(queries, Batch):
+        if self._layout.backend == "torch" and not isinstance(queries, Batch):
             from torch.compiler import is_compiling
 
             if is_compiling():
-                return self.structure, self._bind_tensors(queries)
+                return self._layout, self._bind_tensors(queries)
         return separate_inputs(queries)
 
     def _answer_queries(self, queries, *, call, batch_call):
         structure, arrays = self._bind_queries(queries)
-        if structure != self.structure:
-            paths = separated_slots(self.structure, structure)
+        if structure != self._layout:
+            paths = separated_slots(self._layout, structure)
             if paths:
                 message = (
                     f"This plan shares one array at queries{paths[0]} and queries{paths[1]}. "
@@ -371,7 +379,7 @@ class Plan:
             inspection._record(
                 self, arrays, batch_shape=queries.shape if isinstance(queries, Batch) else ()
             )
-        arrays = strong_arrays(arrays, self.backend, self.structure)
+        arrays = strong_arrays(arrays, self.backend, self._layout)
         if isinstance(queries, Batch):
             records = batch_call(queries, arrays)
         else:
@@ -383,7 +391,7 @@ class Plan:
             diagnostics = dict(zip((n for n, _ in template.diagnostics), measured, strict=True))
             answer = Result(value, status, Diagnostics(**diagnostics), _masked=True)
             answers.append(answer)
-        template = self.structure.tree if isinstance(queries, Batch) else queries
+        template = self._layout.tree if isinstance(queries, Batch) else queries
         return _pack(template, iter(answers))
 
     @cached_property
@@ -397,7 +405,7 @@ class Plan:
         stages = [
             StageTelemetry("factor", cost.factor),
             *(StageTelemetry(name, work) for name, work in cost.queries.items()),
-            StageTelemetry("check", cost.checks),
+            StageTelemetry("checks", cost.checks),
         ]
         if self.tuning is not None:
             stages.insert(0, StageTelemetry("plan", seconds=self.tuning.plan_seconds))
@@ -407,11 +415,11 @@ class Plan:
 
     def _backward(self, *args):
         with _diagnose_limits(self._assembled.graph):
-            return self.reverse.backward(*args)
+            return self._reverse.backward(*args)
 
     def _tangent(self, *args):
         with _diagnose_limits(self._assembled.graph):
-            return self.forward.tangent(*args)
+            return self._forward.tangent(*args)
 
     @property
     def _program(self) -> Program:
@@ -439,7 +447,7 @@ class Plan:
     @cached_property
     def _batch_call(self):
         def validate(mode, count):
-            if self.limits.max_flops is not None or self.limits.max_memory_entries is not None:
+            if self.limits.max_flops is not None or self.limits.max_stored_entries is not None:
                 self._check_batch_work(count, self._derivative_program(mode).work)
 
         return batch_implicit(
@@ -466,9 +474,9 @@ class Plan:
             raise ValueError('derivative must be "reverse", "forward", or None')
         with _diagnose_limits(self._assembled.graph):
             if derivative == "reverse":
-                return self.reverse.scalar_program
+                return self._reverse.scalar_program
             if derivative == "forward":
-                return self.forward.program
+                return self._forward.program
         return None
 
     def _explain(self, names=None, *, brief=False, derivative=None):
@@ -570,7 +578,7 @@ class Plan:
             paths,
             derivative=program,
             mode=derivative,
-            derivative_work=self.reverse.work if derivative == "reverse" else None,
+            derivative_work=self._reverse.work if derivative == "reverse" else None,
         )
 
     @property

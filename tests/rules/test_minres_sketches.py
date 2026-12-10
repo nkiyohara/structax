@@ -158,7 +158,7 @@ def test_sketch_jax_transpose_and_inverse(method, query, inverse, complex):
         rng.normal(size=a.shape) + (1j * rng.normal(size=a.shape) if complex else 0)
     )
     solver = stx.MINRES(rtol=1e-11, preconditioner=None) if inverse else None
-    setting = method(6, solve=solver)
+    setting = method(6, inner_method=solver)
     key = jax.random.key(32)
 
     def make(a):
@@ -180,9 +180,9 @@ def test_sketch_jax_transpose_and_inverse(method, query, inverse, complex):
         rtol=1e-8,
         atol=1e-8,
     )
-    program = plan.reverse.scalar_program
+    program = plan._reverse.scalar_program
     assert not variation(program.body, program.inputs[-len(plan._program.inputs) :])[1]
-    forward = plan.forward.program
+    forward = plan._forward.program
     for instruction in forward.body:
         if instruction.op == "directional":
             region = instruction.inputs[0]
@@ -210,7 +210,7 @@ def test_xdiag_inverse_cg_without_forming():
     result = stx.results(
         stx.diagonal(
             stx.inv(stx.diag(d, stx.positive_definite)),
-            method=stx.XDiag(20, solve=stx.CG(preconditioner=None)),
+            method=stx.XDiag(20, inner_method=stx.CG(preconditioner=None)),
             key=jax.random.key(7),
         ),
         limits=stx.Limits(max_dense_entries=0),
@@ -224,7 +224,7 @@ def test_exchangeable_validation(factory):
         with pytest.raises(ValueError, match="integer >= 4"):
             factory(count)
     with pytest.raises(ValueError):
-        factory(4, solve="CG")
+        factory(4, inner_method="CG")
     if factory is stx.XDiag:
         with pytest.raises(stx.PlanningError, match="main diagonal"):
             stx.compute(
@@ -277,7 +277,7 @@ def test_torch_minres_autograd_and_compile():
         torch.testing.assert_close(actual, exact)
         torch._dynamo.reset()
         _, arrays = separate_inputs(make(a.detach()))
-        compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
+        compiled = torch.compile(plan._call, backend="eager", fullgraph=True)
         outputs, _ = compiled(*arrays)
         torch.testing.assert_close(outputs[0][0], expected.detach())
     assert stx.compute(stx.trace(stx.dense(a.detach())), errors="raise").shape == ()
@@ -290,7 +290,9 @@ def test_torch_minres_autograd_and_compile():
 def test_torch_sketch_gradient(factory, query, inverse):
     torch = pytest.importorskip("torch")
     a = torch.tensor(matrix(5, complex=True), requires_grad=True)
-    method = factory(6, solve=stx.MINRES(rtol=1e-11, preconditioner=None) if inverse else None)
+    method = factory(
+        6, inner_method=stx.MINRES(rtol=1e-11, preconditioner=None) if inverse else None
+    )
 
     def f(a):
         op = stx.dense(a, stx.hermitian)
@@ -320,7 +322,7 @@ def test_sketch_inverse_exact_and_cg_derivatives(factory, query, solver):
         return stx.compute(
             query(
                 stx.inv(stx.dense(a, stx.positive_definite)),
-                method=factory(6, solve=solver),
+                method=factory(6, inner_method=solver),
                 key=key,
             )
         )

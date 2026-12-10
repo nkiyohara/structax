@@ -139,7 +139,7 @@ class Sum(Operator):
             ),
         )
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         return reduce(
             add,
             (
@@ -161,7 +161,7 @@ class Sum(Operator):
 class Product(Operator):
     """`factors[0] @ factors[1] @ …`."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     # A Gram product stores U once across the plain and adjoint views.
     _preserve_sharing: ClassVar[bool] = True
@@ -193,7 +193,7 @@ class Product(Operator):
                 bounds.extend((scalar_sqrt(picks), bound))
         return None if any(bound is None for bound in bounds) else _product_bound(bounds)
 
-    def apply_parts(self, x, action):
+    def _apply_parts(self, x, action):
         for group in reversed(tuple(self._action_groups())):
             if len(group) == 1:
                 x = action(group[0], x)
@@ -257,7 +257,7 @@ class Kronecker(Operator):
             entries.append(kernels.reshape(values, shape=tuple(shape)))
         return kernels.reshape(_scaled_product((grid, *entries)), shape=x.shape)
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         """The operator applied to `vector`, given `action(part, x)` for applying one part:
         the one place that says how the whole acts through its parts."""
         widths = tuple(part.shape[1] for part in self.factors)
@@ -370,7 +370,7 @@ class BlockDiagonal(Operator):
     def norm_bound(self):
         return _combine_bounds(self.blocks, lambda bounds: reduce(kernels.maximum, bounds))
 
-    def apply_parts(self, vector, action, *aligned):
+    def _apply_parts(self, vector, action, *aligned):
         """Apply each block to its input slice, optionally alongside matching blocks."""
         pieces = split_block_inputs(self.blocks, vector)
         blocks = zip(self.blocks, *(op.blocks for op in aligned), strict=True)
@@ -402,7 +402,7 @@ class Block(Operator):
     def norm_bound(self):
         return _combine_bounds((part for row in self.rows for part in row), _euclidean_bound)
 
-    def apply_parts(self, vector, action, *aligned):
+    def _apply_parts(self, vector, action, *aligned):
         """Sum the block actions in each row, optionally alongside matching blocks."""
         pieces = split_block_inputs(self.rows[0], vector)
         rows = zip(self.rows, *(op.rows for op in aligned), strict=True)
@@ -475,7 +475,7 @@ class MappedDirectSum(Operator):
             kernels.map(lambda *xs: self.bind_block(xs).norm_bound(), arrays, count=self.num_blocks)
         )
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         """The operator applied to `vector`, given `action(part, x)` for applying one part:
         the one place that says how the whole acts through its parts."""
         rows, columns = self.bind_block().shape
@@ -500,18 +500,19 @@ class MatrixFunction(LiteralFields):
     """A function of a matrix, one of a fixed named set, so that plans can be cached and
     every backend and derivative rule knows it.
 
-    `name` is "sqrt", "exp", "log" or "power"; `exponent` is the p of power. `domain` is
+    `name` is "sqrtm", "expm", "logm" or "fractional_matrix_power". For a power,
+    `exponent` is its exponent. `domain` is
     where the scalar function is defined on the eigenvalues; an eigenvalue outside it
     makes the answer `VIOLATED`.
     """
 
-    name: Literal["sqrt", "exp", "log", "power"]
+    name: Literal["sqrtm", "expm", "logm", "fractional_matrix_power"]
     exponent: float | None = None
 
     def __post_init__(self):
-        if self.name not in ("sqrt", "exp", "log", "power"):
+        if self.name not in ("sqrtm", "expm", "logm", "fractional_matrix_power"):
             raise ValueError(f"unknown matrix function {self.name!r}")
-        if self.name == "power":
+        if self.name == "fractional_matrix_power":
             if not isinstance(self.exponent, Real) or not np.isfinite(self.exponent):
                 raise ValueError("power needs a finite real exponent")
         elif self.exponent is not None:
@@ -522,11 +523,11 @@ class MatrixFunction(LiteralFields):
         """Where the scalar function is defined on the eigenvalues: all of ℂ for exp and for
         integer powers, except zero for a negative one; [0, ∞) for sqrt and for positive
         non-integer powers; (0, ∞) for log and for negative non-integer powers."""
-        if self.name == "sqrt":
+        if self.name == "sqrtm":
             return "nonnegative"
-        if self.name == "log":
+        if self.name == "logm":
             return "positive"
-        if self.name == "exp" or float(self.exponent).is_integer():
+        if self.name == "expm" or float(self.exponent).is_integer():
             return "complex"
         return "positive" if self.exponent < 0 else "nonnegative"
 
@@ -534,22 +535,22 @@ class MatrixFunction(LiteralFields):
         """`f(a)`."""
         if not _square(a):
             raise ValueError("a matrix function needs a square operator")
-        return Applied(a, self)
+        return AppliedFunction(a, self)
 
     def scalar(self, values):
         """The scalar function evaluated on the eigenvalues."""
-        if self.name == "power":
+        if self.name == "fractional_matrix_power":
             return kernels.power(values, exponent=self.exponent)
-        return {"sqrt": kernels.sqrt, "log": kernels.log, "exp": kernels.exp}[self.name](values)
+        return {"sqrtm": kernels.sqrt, "logm": kernels.log, "expm": kernels.exp}[self.name](values)
 
     def slope(self, values):
         """The derivative of the scalar function on the eigenvalues, for divided
         differences between equal ones."""
-        if self.name == "exp":
+        if self.name == "expm":
             return self.scalar(values)
-        if self.name == "sqrt":
+        if self.name == "sqrtm":
             return 0.5 / kernels.sqrt(values)
-        if self.name == "log":
+        if self.name == "logm":
             return 1 / values
         if self.exponent == 0:
             return kernels.zeros(values.shape, dtype=values.dtype)
@@ -557,7 +558,7 @@ class MatrixFunction(LiteralFields):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class Applied(Operator):
+class AppliedFunction(Operator):
     """`function(operand)` for a scalar matrix function. It has no direct action:
     applying it is a query, answered through an eigenbasis or Schur form."""
 
@@ -629,7 +630,7 @@ class FunctionVariation(Operator):
     """
 
     fixed: FixedExpression
-    varied: Applied
+    varied: AppliedFunction
 
     bounded = False
 
@@ -708,7 +709,7 @@ class NullSpace(Operator):
     rtol: float | None = static(default=None)
     rank: int | None = static(default=None)
 
-    bound_fields = ()
+    _bound_fields = ()
 
     @property
     def shape(self):
@@ -742,7 +743,7 @@ class Factored(Operator):
     even one that its stored values do not affect.
     """
 
-    bound_fields = ("operator",)
+    _bound_fields = ("operator",)
 
     operator: Operator
     factorization: Operator
@@ -775,7 +776,7 @@ class Factored(Operator):
     def norm_bound(self):
         return self.operator.norm_bound()
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         return action(self.operator, vector)
 
     def _transform(self, adjoint):
@@ -886,7 +887,7 @@ class _ComplexPart:
     def norm_bound(self):
         return self.operand.norm_bound()
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         part = kernels.imag if self.imaginary else kernels.real
         real = part(action(self.operand, kernels.real(vector)))
         if canonical_dtype(vector).kind != "c":
@@ -951,7 +952,7 @@ def _complex_part(a, imaginary):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
-class SingularValueMap(Operator):
+class SingularValueFunction(Operator):
     """A polar factor or a scalar map evaluated in paired singular bases."""
 
     operand: Operator

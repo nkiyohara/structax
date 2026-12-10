@@ -15,7 +15,7 @@ import structax as stx
 from structax import kernels
 from structax.errors import Unsupported
 from structax.ir import Region, ask
-from structax.operators import Dense, Diagonal, Product, direct_sum
+from structax.operators import Dense, Diagonal, Product, mapped_direct_sum
 from structax.planner.goals import Form
 from structax.planner.structure import bind_inputs, input_slots, separate_inputs
 from structax.queries import Apply, LeastSquares, LogDet, Trace, lstsq
@@ -27,7 +27,9 @@ from structax.rules import (
     factorizations,
     reduction,
     rewrite,
-    shapes,
+)
+from structax.rules import (
+    forms as factored_forms,
 )
 
 
@@ -171,7 +173,7 @@ def test_two_matching_pullbacks_are_reported_before_either_is_traced():
     query = stx.apply(stx.dense(np.eye(2)), np.ones(2))
     plan = stx.plan(query, rules=stx.default_rules.extend(extra))
     with pytest.raises(stx.Unsupported, match="ambiguous derivative rules.*extra"):
-        _ = plan.reverse.scalar_program
+        _ = plan._reverse.scalar_program
 
 
 @pytest.mark.parametrize("method", [stx.Lanczos(), stx.LOBPCG()])
@@ -235,8 +237,14 @@ def test_rule_receives_the_requests_of_its_chosen_alternative():
     def options(a):
         left, right = a.factors
         return (
-            (shapes.Request(left, shapes.root), shapes.Request(right, shapes.root)),
-            (shapes.Request(right, shapes.dense), shapes.Request(left, shapes.dense)),
+            (
+                factored_forms.FormRequest(left, factored_forms.sqrt_factor),
+                factored_forms.FormRequest(right, factored_forms.sqrt_factor),
+            ),
+            (
+                factored_forms.FormRequest(right, factored_forms.dense),
+                factored_forms.FormRequest(left, factored_forms.dense),
+            ),
         )
 
     @reduction(Apply, forms=options)
@@ -255,13 +263,13 @@ def test_rule_receives_the_requests_of_its_chosen_alternative():
 
 
 def test_joint_choice_reuses_a_product_that_neither_query_would_form_alone():
-    @factorization(shapes.dense)
+    @factorization(factored_forms.dense)
     def form_product(a: Product):
         left, right = a.factors
         return stx.dense(left.matrix @ right.matrix)
 
     def stored(a):
-        return (shapes.Request(a, shapes.dense),)
+        return (factored_forms.FormRequest(a, factored_forms.dense),)
 
     @reduction(Apply, forms=stored)
     def apply_stored(a: Product, forms, vector):
@@ -333,7 +341,9 @@ def test_assembly_repeats_the_same_instruction_order_and_guard_dependencies():
 
 
 def test_a_missing_property_of_a_joint_form_names_the_operand_to_change():
-    @reduction(Trace, forms=lambda a: (shapes.Request(a.factors, shapes.separated),))
+    @reduction(
+        Trace, forms=lambda a: (factored_forms.FormRequest(a.factors, factored_forms.separated),)
+    )
     def joint_trace(a: Product, forms):
         left, right = forms[0]
         identity = kernels.eye(n=a.shape[0], dtype=a.dtype)
@@ -637,19 +647,19 @@ def test_to_dense_checks_limits_before_allocating_and_counts_the_basis(via_linea
     assembly = stx.plan(
         stx.dense_entries(operator), limits=stx.Limits(max_dense_entries=36)
     )._program.work
-    memory = int(assembly.memory)
+    memory = int(assembly.stored_entries)
     with patch("jax.numpy.eye", wraps=jax.numpy.eye) as eye:
         for limits in (
-            stx.Limits(max_dense_entries=36, max_memory_entries=1),
+            stx.Limits(max_dense_entries=36, max_stored_entries=1),
             stx.Limits(max_dense_entries=36, max_flops=0),
-            stx.Limits(max_dense_entries=36, max_memory_entries=memory - 1),
+            stx.Limits(max_dense_entries=36, max_stored_entries=memory - 1),
         ):
             with pytest.raises(stx.PlanningError):
                 materialize(limits)
         eye.assert_not_called()
         matrix = materialize(
             stx.Limits(
-                max_dense_entries=36, max_memory_entries=memory, max_flops=int(assembly.flops)
+                max_dense_entries=36, max_stored_entries=memory, max_flops=int(assembly.flops)
             )
         )
         eye.assert_called_once()
@@ -663,7 +673,7 @@ def test_stack_slices_both_operator_inputs_and_rhs_and_checks_the_original_actio
     blocks = blocks @ blocks.swapaxes(-1, -2) + 3 * np.eye(3)
     scales = 1 + rng.random((4, 3))
     rhs = rng.normal(size=(4, 3, 2))
-    operator = direct_sum(
+    operator = mapped_direct_sum(
         lambda a, d: stx.dense(a, stx.positive_definite) @ stx.diag(d), blocks, scales
     )
     query = stx.solve(operator, rhs.reshape(-1, 2))
@@ -688,7 +698,7 @@ def test_stack_uses_per_block_shapes_for_validated_operators(kind):
 
         arrays = (diagonal,)
         with pytest.raises(ValueError, match="input and output vectors"):
-            stx.direct_sum(
+            stx.mapped_direct_sum(
                 lambda x, b: lti_state_space(stx.diag(x), b, b, length=2), diagonal, diagonal[:, :2]
             )
     else:
@@ -698,9 +708,9 @@ def test_stack_uses_per_block_shapes_for_validated_operators(kind):
 
         arrays = (diagonal, generators)
         with pytest.raises(ValueError, match="matching shape"):
-            stx.direct_sum(make, diagonal, generators[:, :2])
+            stx.mapped_direct_sum(make, diagonal, generators[:, :2])
 
-    stacked = stx.direct_sum(make, *arrays)
+    stacked = stx.mapped_direct_sum(make, *arrays)
     explicit = stx.block_diag(*(make(*parts) for parts in zip(*arrays, strict=True)))
     assert stacked.shape == explicit.shape
     rhs = jax.numpy.arange(1.0, stacked.shape[1] + 1)
@@ -723,7 +733,7 @@ def test_separate_with_identity_avoids_forming_identity():
         plan = stx.plan(stx.logdet(k), limits=stx.Limits(max_dense_entries=0))
         explanation = plan.explain()
         assert "separate_with_identity" in explanation
-        assert "form_matrix" not in explanation
+        assert "materialize_dense" not in explanation
         result = plan.results(stx.logdet(k))
         assert result.ok
         eig = np.linalg.eigvalsh(matrix)
@@ -913,7 +923,7 @@ def test_stored_matrix_and_its_derivatives_need_no_identity_basis(shape):
         return stx.compute(stx.dense_entries(stx.dense(x).T), limits=limits)
 
     p = stx.plan(stx.dense_entries(stx.dense(a).T), limits=limits)
-    for program in (p._program, p.forward.program, p.reverse.scalar_program):
+    for program in (p._program, p._forward.program, p._reverse.scalar_program):
         assert all(instruction.op != "eye" for instruction in program.body)
     np.testing.assert_array_equal(jax.jvp(jax.jit(form), (a,), (a,))[1], a.T)
     np.testing.assert_array_equal(jax.vjp(jax.jit(form), a)[1](a.T)[0], a)
@@ -945,13 +955,15 @@ def test_matrix_reuses_the_spectral_action_derivatives(name):
 
 
 def test_approx_uses_the_methods_offered_by_installed_reductions():
-    @reduction(Trace, method=stx.Hutchinson, offer=lambda q: stx.Hutchinson(probes=q.method.probes))
+    @reduction(
+        Trace, method=stx.Hutchinson, offer=lambda q: stx.Hutchinson(num_probes=q.method.num_probes)
+    )
     def diagonal_trace(a: Diagonal, method):
         return kernels.sum(a.values)
 
     a = stx.diag(np.array([1.0, 4.0]))
     rules = Rules((diagonal_trace,))
-    query = stx.trace(a, method=stx.Auto(probes=5))
+    query = stx.trace(a, method=stx.Auto(num_probes=5))
     plan = stx.plan(query, rules=rules)
     assert plan.methods == (stx.Hutchinson,)
     assert plan(query) == 5
@@ -960,7 +972,7 @@ def test_approx_uses_the_methods_offered_by_installed_reductions():
 
     def value_dependent(q):
         kernels.sum(q.operator.values)
-        return stx.Hutchinson(probes=1)
+        return stx.Hutchinson(num_probes=1)
 
     with pytest.raises(ValueError, match="offers must read structure only"):
         stx.plan(query, rules=Rules((replace(diagonal_trace, offer=value_dependent),)))
@@ -1065,7 +1077,7 @@ def test_factory_plan_rebinds_changed_capture_without_replanning():
     query = stx.solve(coefficient, jnp.ones(12), method=method)
     plan = stx.plan(query)
     captured = stx.diag(entries + 1, stx.positive_definite)
-    assert separate_inputs(query)[0] == plan.structure
+    assert separate_inputs(query)[0] == plan._layout
     np.testing.assert_allclose(plan(query), 1 / np.linspace(3.0, 4.0, 12), rtol=1e-12)
 
 
@@ -1077,9 +1089,9 @@ def test_factory_globals_are_inputs_and_rebound(monkeypatch):
         coefficient, jnp.ones(12), method=stx.CG(preconditioner=global_preconditioner, rtol=1e-12)
     )
     plan = stx.plan(query)
-    assert len(input_slots(plan.structure)) == 3
+    assert len(input_slots(plan._layout)) == 3
     monkeypatch.setitem(globals(), "_captured_diagonal", entries + 1)
-    assert separate_inputs(query)[0] == plan.structure
+    assert separate_inputs(query)[0] == plan._layout
     np.testing.assert_allclose(plan(query), 1 / np.asarray(entries + 1), rtol=1e-12)
 
 

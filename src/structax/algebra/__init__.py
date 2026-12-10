@@ -1,13 +1,17 @@
 """Multi-axis linear maps as canonical contractions of typed generators."""
 
 from ..backends import register_kinds
-from .autodiff import network_hvp, network_jvp, network_vjp, node_cotangent, wire_cotangent
+from .autodiff import network_hvp as network_hvp
+from .autodiff import network_jvp as network_jvp
+from .autodiff import network_vjp as network_vjp
+from .autodiff import node_cotangent as node_cotangent
+from .autodiff import wire_cotangent as wire_cotangent
 from .axis_ops import concatenate, cumsum, diff, flip, pad, roll, stack
 from .einsum_ops import as_operator, einsum, mean, sum
-from .evaluate import evaluate_dense
+from .evaluate import evaluate_dense as evaluate_dense
 from .network import TensorNetwork
 from .nodes import TensorNode, Wire
-from .norms import network_norm_bound
+from .norms import network_norm_bound as network_norm_bound
 from .numpy_ops import (
     broadcast_to,
     expand_dims,
@@ -26,15 +30,14 @@ from .numpy_ops import (
     zeros_like,
 )
 from .space import Axis, Signature, TensorSpace
-from .topology import Bond, ConnectedComponent, Connectivity
+from .topology import Bond as Bond
+from .topology import ConnectedComponent as ConnectedComponent
+from .topology import Connectivity as Connectivity
 
 register_kinds(TensorNode, Wire, TensorNetwork)
 
 __all__ = [
     "Axis",
-    "Bond",
-    "ConnectedComponent",
-    "Connectivity",
     "TensorNode",
     "TensorNetwork",
     "Signature",
@@ -64,13 +67,6 @@ __all__ = [
     "zeros_like",
     "as_operator",
     "einsum",
-    "evaluate_dense",
-    "network_hvp",
-    "network_jvp",
-    "network_norm_bound",
-    "node_cotangent",
     "mean",
     "sum",
-    "network_vjp",
-    "wire_cotangent",
 ]

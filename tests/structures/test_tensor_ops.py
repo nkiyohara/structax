@@ -78,7 +78,7 @@ def test_partial_trace_kronecker_and_train(backend, axes):
             assert reduced is original
         if isinstance(original, TensorTrain) and 0 < len(axes) < len(shape):
             assert isinstance(reduced, stx.TensorNetwork)
-            stored, _, traced = reduced.traced_generator
+            stored, _, traced = reduced._traced_generator
             assert isinstance(stored, TensorTrain) and traced == tuple(sorted(axes))
         assert all(v.shape != full.shape for v in array_leaves(reduced))
         expected = trace_reference(full, shape, axes)
@@ -93,13 +93,13 @@ def test_partial_trace_sum_blocks_and_properties(backend):
     blocks = tuple(b @ b.conj().T + np.eye(b.shape[0]) for b in blocks)
     full = np.zeros((12, 12), dtype=complex)
     full[:4, :4], full[4:, 4:] = blocks
-    direct_sum = stx.block_diag(
+    mapped_direct_sum = stx.block_diag(
         *(stx.dense(backend.array(b), stx.positive_definite) for b in blocks)
     )
 
-    retained = stx.partial_trace(direct_sum, shape=shape, axes=-1)
+    retained = stx.partial_trace(mapped_direct_sum, shape=shape, axes=-1)
     assert isinstance(retained, BlockDiagonal)
-    dropped = stx.partial_trace(direct_sum, shape=shape, axes=(0, 2))
+    dropped = stx.partial_trace(mapped_direct_sum, shape=shape, axes=(0, 2))
     assert isinstance(dropped, Sum)
     for reduced, axes in ((retained, (2,)), (dropped, (0, 2))):
         assert {
@@ -112,7 +112,7 @@ def test_partial_trace_sum_blocks_and_properties(backend):
         assert_close(action(reduced, backend.array(x)), expected @ x, rtol=2e-11, atol=2e-11)
 
     a = stx.dense(backend.array(2 * full))
-    combo = direct_sum * (2 + 3j) + a.T
+    combo = mapped_direct_sum * (2 + 3j) + a.T
     expected = trace_reference((2 + 3j) * full + 2 * full.T, shape, (1,))
     reduced = stx.partial_trace(combo, shape=shape, axes=1)
     x = random(rng, (6,))
@@ -219,7 +219,7 @@ def test_isometric_tucker_reductions_keep_the_promoted_dtype(backend):
     real = backend.array(np.eye(3, 2, dtype=np.float32))
     complex_basis = backend.array(np.eye(3, 2, dtype=np.complex128))
     factors = (
-        stx.dense(real, stx.isometry),
+        stx.dense(real, stx.isometric),
         stx.orthonormal(complex_basis),
         stx.orthonormal(complex_basis),
     )

@@ -10,7 +10,7 @@ import structax as stx
 from structax import kernels
 from structax.ir import Region
 from structax.operators import Dense, guard_operator
-from structax.queries import Contract
+from structax.queries import TensorEntries
 
 
 def _agree_in_both_modes(actual, expected, point):
@@ -46,8 +46,8 @@ def _factors(body):
 
 def _assert_reuses_primal_factors(plan):
     assert tuple(_factors(plan._program.body))
-    assert not tuple(_factors(plan.forward.program.body))
-    assert not tuple(_factors(plan.reverse.scalar_program.body))
+    assert not tuple(_factors(plan._forward.program.body))
+    assert not tuple(_factors(plan._reverse.scalar_program.body))
 
 
 def test_grouped_lowrank_derivatives_reuse_the_primal_core():
@@ -145,7 +145,7 @@ def test_guarded_tensor_contract_and_apply_preserve_the_boundary_and_status():
     for code in (stx.Status.OK, stx.Status.VIOLATED):
         checked = guard_operator(tensor, jnp.int32(code))
         assert checked.tensor_shape == entries.shape
-        contract, image = stx.results((Contract(checked), stx.apply(checked, rhs)))
+        contract, image = stx.results((TensorEntries(operator=checked), stx.apply(checked, rhs)))
         assert contract.value.shape == entries.shape
         assert image.value.shape == (2, 2)
         assert contract.status == code and image.status == code

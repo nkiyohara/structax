@@ -77,7 +77,7 @@ def test_hessian_solve_logdet_and_trace():
     step, logdet, trace = stx.results(
         (
             stx.solve(H, g, method=cg),
-            stx.logdet(H, method=stx.SLQ(probes=200, steps=n), key=key),
+            stx.logdet(H, method=stx.SLQ(num_probes=200, num_steps=n), key=key),
             stx.trace(H, method=stx.Hutchinson(400), key=key),
         ),
     )

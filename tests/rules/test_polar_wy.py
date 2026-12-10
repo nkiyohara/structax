@@ -29,10 +29,10 @@ def test_polar_apply_uses_thin_svd(side, shape, power):
     function = (lambda a: stx.fractional_matrix_power(a, -0.5)) if power else stx.inv_sqrtm
     query = stx.apply(_polar(x, side, function), rhs)
     planned = stx.plan(query, limits=stx.Limits(max_dense_entries=0), rules=RULES)
-    assert planned.forward.assembled.choice[planned.forward.graph.roots[0][0]].rule is (
+    assert planned._forward.assembled.choice[planned._forward.graph.roots[0][0]].rule is (
         polar_wy.apply_polar
     )
-    (svd,) = (ins for ins in planned.forward.assembled.program.body if ins.op == "svd")
+    (svd,) = (ins for ins in planned._forward.assembled.program.body if ins.op == "svd")
     assert svd.inputs[0].shape == (max(shape), min(shape))
     answer = planned.results(query)
     assert np.all(answer.ok)
@@ -128,7 +128,7 @@ def test_compact_wy_cost_limits_and_singular_steps(columns, form, compact):
     query = stx.apply(reduce(matmul, steps), rhs)
     planned = stx.plan(query, limits=stx.Limits(max_dense_entries=form), rules=RULES)
     assert (
-        planned.forward.assembled.choice[planned.forward.graph.roots[0][0]].rule
+        planned._forward.assembled.choice[planned._forward.graph.roots[0][0]].rule
         is (polar_wy.apply_compact_wy)
     ) == compact
     answer = planned.results(query)

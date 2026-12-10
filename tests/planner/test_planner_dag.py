@@ -6,13 +6,14 @@ import pytest
 
 import structax as stx
 from structax import default_rules, kernels
-from structax.planner.assemble import LimitExceeded, assemble
+from structax.planner.assemble import assemble
 from structax.planner.extract import extract
 from structax.planner.preconditioners import chan, strang
 from structax.planner.search import search
 from structax.planner.structure import separate_inputs
 from structax.queries import Trace
-from structax.rules import Rules, closure, factorizations, reduction, shapes
+from structax.rules import Rules, closure, factorizations, reduction
+from structax.rules import forms as factored_forms
 
 
 @pytest.fixture(autouse=True)
@@ -21,21 +22,21 @@ def numpy_backend():
         yield
 
 
-@pytest.mark.parametrize("resource", ["flops", "memory"])
+@pytest.mark.parametrize("resource", ["flops", "stored_entries"])
 def test_assembly_carries_measurements_and_api_explains_limits(resource):
-    field = {"flops": "max_flops", "memory": "max_memory_entries"}[resource]
+    field = {"flops": "max_flops", "stored_entries": "max_stored_entries"}[resource]
     query = stx.apply(stx.diag(np.arange(1.0, 5.0)), np.ones(4))
     graph = search(separate_inputs(query)[0], default_rules, stx.Limits(), verify_residuals=True)
     choice = extract(graph)
     work = assemble(graph, choice).program.work
     limited = replace(graph, limits=stx.Limits(**{field: 0}))
-    with pytest.raises(LimitExceeded) as signal:
+    with pytest.raises(stx.PlanningError) as signal:
         assemble(limited, choice)
-    assert signal.value.work == work
-    assert signal.value.column_loops is None
+    assert signal.value._work == work
+    assert signal.value.details()["column_loops"] is None
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(query, limits=limited.limits)
-    task = failed.value.task()
+    task = failed.value.details()
     assert task["required_limits"][field] == int(getattr(work, resource))
     assert task["exceeded"][resource]["limit"] == 0
     assert type(task["exceeded"][resource]["value"]) is int
@@ -53,10 +54,10 @@ def test_column_loop_limit_is_structured_and_keeps_its_remedy():
     query = stx.diagonal(a)
     plan = stx.plan(query)
     limited = replace(plan._graph, limits=stx.Limits(max_column_loops=0))
-    with pytest.raises(LimitExceeded) as signal:
+    with pytest.raises(stx.PlanningError) as signal:
         assemble(limited, plan._choice)
-    assert signal.value.column_loops == 1
-    assert signal.value.work is None
+    assert signal.value.details()["column_loops"] == 1
+    assert signal.value._work is None
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0") as failed:
         stx.plan(query, limits=limited.limits)
     assert failed.value.options == (
@@ -65,12 +66,12 @@ def test_column_loop_limit_is_structured_and_keeps_its_remedy():
 
 
 def test_diagnostics_only_suggest_alternatives_that_compile():
-    @reduction(Trace, forms=lambda a: (shapes.Request(a, shapes.dense),))
+    @reduction(Trace, forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),))
     def stored_trace(a: stx.Operator, forms):
         return kernels.sum(kernels.diagonal(forms[0].matrix))
 
     query = stx.trace(stx.diag(np.ones(4)))
-    rules = Rules((stored_trace, factorizations.form_matrix, closure.apply_leaf))
+    rules = Rules((stored_trace, factorizations.materialize_dense, closure.apply_leaf))
     with pytest.raises(stx.PlanningError) as viable:
         stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert viable.value.options == ("limits=stx.Limits(max_dense_entries=16)",)
@@ -175,7 +176,7 @@ def test_derivative_resource_failures_keep_public_diagnostics(mode):
         with pytest.raises(stx.PlanningError) as failed:
             operation(derivative=mode)
         assert failed.value.query == "logdet(K)"
-        assert failed.value.task()["required_limits"] == {"max_flops": int(needed)}
+        assert failed.value.details()["required_limits"] == {"max_flops": int(needed)}
         assert failed.value.options == (f"limits=stx.Limits(max_flops={int(needed)})",)
 
 

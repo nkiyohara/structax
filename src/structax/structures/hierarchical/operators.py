@@ -90,7 +90,7 @@ def _matrix_input(value):
 class HODLR(Leaf):
     """Diagonal leaves and low-rank sibling interactions."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     diagonal_blocks: tuple[Array, ...]
     off_diagonal: tuple[tuple[tuple, ...], ...]
@@ -164,7 +164,7 @@ def hodlr(diagonal_blocks, off_diagonal, *properties: Property) -> HODLR:
 class HSS(Leaf):
     """Diagonal leaves, nested column and row bases, and sibling generators."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     diagonals: tuple[Array, ...]
     u_bases: tuple[Array, ...]
@@ -427,7 +427,7 @@ def _hss_apply(a, rhs, adjoint, dtype, absolute=False):
 class HODLRFactor(Leaf):
     """A block-diagonal leaf Cholesky factor followed by low-rank updates."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     tree: tuple
 
@@ -526,7 +526,7 @@ class _ULVNode(Structured):
 class HSSULV(Leaf):
     """An HSS elimination factor, including optional nested inverse interfaces."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     original: HSS
     nodes: tuple
@@ -646,7 +646,7 @@ def _symmetric_root_action(a, rhs, adjoint, dtype, inverse=False):
 class HSSRoot(Leaf):
     """A symmetric HSS elimination root in postorder noise coordinates."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
     node: _SymmetricNode
     root: Array
     phase: Array

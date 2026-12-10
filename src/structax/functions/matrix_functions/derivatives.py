@@ -7,10 +7,10 @@ from ... import kernels
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
 from ...ir import guard, require
-from ...operators import Applied, Factored, FunctionVariation, Triangular, diag
+from ...operators import AppliedFunction, Factored, FunctionVariation, Triangular, diag
 from ...properties import unitary
 from ...queries import Apply, DiagonalEntries, QuadraticForm, Trace, diagonal
-from ...rules import derivatives, shapes, tangents
+from ...rules import derivatives, forms, tangents
 from ...rules.closure import as_original
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
 from ...rules.derivatives import function_chain
@@ -31,12 +31,12 @@ FRECHET = (
 
 
 def _apply_where(q):
-    return isinstance(q.operator, Applied)
+    return isinstance(q.operator, AppliedFunction)
 
 
 def _function_basis(a):
     base, functions = function_chain(a)
-    parts = shapes.eigen.parts(base)
+    parts = forms.eigen.parts(base)
     if parts is None or unitary not in properties_of(parts[0]):
         return None
     first, *rest = functions
@@ -83,11 +83,11 @@ def _frechet_data(a, held):
     if parts is not None:
         return "normal", parts
     form = a.operand.factorization if isinstance(a.operand, Factored) else a.operand
-    eigen = shapes.eigen.parts(form)
+    eigen = forms.eigen.parts(form)
     if eigen is not None and unitary in properties_of(eigen[0]):
         basis, values, mapped = _spectral_parts(a, form)
         return "normal", (a.operand, basis, [(a.function, values, mapped)])
-    parts = shapes.schur.parts(form)
+    parts = forms.schur.parts(form)
     if parts is None:
         raise Unsupported("a matrix-function derivative needs its saved eigen or Schur form")
     _, core = parts
@@ -290,7 +290,7 @@ def _query_differentials():
 _ordinary_differentials = (
     (Trace, tangents.trace_tangent, derivatives.trace_pullback),
     (DiagonalEntries, tangents.diagonal_tangent, derivatives.diagonal_pullback),
-    (QuadraticForm, tangents.quad_tangent, derivatives.quad_pullback),
+    (QuadraticForm, tangents.quadratic_form_tangent, derivatives.quadratic_form_pullback),
 )
 
 

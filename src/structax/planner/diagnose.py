@@ -13,7 +13,7 @@ from ..ir import Builder, Value
 from ..kernels import Poly
 from ..methods import CG, GMRES, MINRES, SLQ, Auto, Method
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Inverse,
     Operator,
     PositiveScalar,
@@ -26,7 +26,7 @@ from ..operators import (
     operators_in,
 )
 from ..properties import assume
-from ..queries import Apply, Contract, DenseEntries, LogDet, Query
+from ..queries import Apply, DenseEntries, LogDet, Query, TensorEntries
 from . import report
 from .goals import Answer, Form, Refusal, operand
 from .search import search
@@ -47,8 +47,8 @@ def derivative_error(graph, reason, *, mode, root=None, works=None):
     locations = report.locations(graph)
     for query, _, path, _ in questions:
         descendants = [(p, a) for p, a in locations.items() if p.startswith(path + ".")]
-        if not isinstance(query.operator, Applied) and any(
-            isinstance(a, Applied) for _, a in descendants
+        if not isinstance(query.operator, AppliedFunction) and any(
+            isinstance(a, AppliedFunction) for _, a in descendants
         ):
             reason += (
                 "; differentiating a matrix function inside a larger expression needs a saved "
@@ -126,7 +126,7 @@ def _dense_limit(graph):
         rows, columns = map(int, operator.shape)
         dimension = max(dimension, rows, columns)
         if (
-            goal.query is Contract
+            goal.query is TensorEntries
             or goal.query is DenseEntries
             and any(isinstance(part, TensorNetwork) for part in operators_in(operator))
         ):
@@ -223,10 +223,10 @@ def method_probes(rules, *query_kinds):
             for name, parameter in signature(kind).parameters.items()
             if parameter.default is parameter.empty
         )
-        if any(name not in ("probes", "k", "key") for name in required):
+        if any(name not in ("num_probes", "k", "key") for name in required):
             yield _RequiredMethod(kind, required)
         else:
-            values = {"probes": 4, "k": 1, "key": Value((), "key")}
+            values = {"num_probes": 4, "k": 1, "key": Value((), "key")}
             try:
                 yield kind(**{name: values[name] for name in required})
             except (TypeError, ValueError):
@@ -235,13 +235,13 @@ def method_probes(rules, *query_kinds):
 
 
 def _nested_solve(rules, estimator, works):
-    if estimator is None or not any(f.name == "solve" for f in fields(estimator)):
+    if estimator is None or not any(f.name == "inner_method" for f in fields(estimator)):
         return None
-    if estimator.solve is None:
+    if estimator.inner_method is None:
         priority = {CG: 0, MINRES: 1, GMRES: 2}
         candidates = (m for m in method_probes(rules, Apply) if isinstance(m, Method))
         for solve in sorted(candidates, key=lambda m: priority.get(type(m), 2)):
-            method = replace(estimator, solve=solve)
+            method = replace(estimator, inner_method=solve)
             if works(method):
                 return f"method={method.describe()}"
     return None
@@ -261,7 +261,7 @@ def _formations(graph):
     # A contraction can reject all paths before any form producer reports a size.
     limit = _dense_limit(graph)
     for goal, candidates in graph.candidates.items():
-        if not candidates and isinstance(goal, Answer) and goal.query is Contract:
+        if not candidates and isinstance(goal, Answer) and goal.query is TensorEntries:
             tensor = goal.operator.structure.tree
             if isinstance(tensor, TensorNetwork) and (entries := prod(tensor.tensor_shape)) > limit:
                 reason = f"the tensor has {entries} entries; the formation limit is {limit}"
@@ -553,7 +553,7 @@ def planning_error(graph, *, work=None):
         exceeded = {}
         changes = {}
         sizes = _size_aliases(graph, operators)
-        for name, field in (("flops", "max_flops"), ("memory", "max_memory_entries")):
+        for name, field in (("flops", "max_flops"), ("stored_entries", "max_stored_entries")):
             cost, limit = Poly.constant(getattr(work, name)), getattr(graph.limits, field)
             if limit is not None and cost.value > limit:
                 formula = str(cost.substitute(sizes))
@@ -581,7 +581,7 @@ def planning_error(graph, *, work=None):
             ", ".join(locations),
             reasons,
             options,
-            task=dict(
+            details=dict(
                 backend=backend,
                 queries=labels,
                 paths=locations,
@@ -694,7 +694,7 @@ def planning_error(graph, *, work=None):
         where,
         reasons,
         options,
-        task=task,
+        details=task,
     )
 
 

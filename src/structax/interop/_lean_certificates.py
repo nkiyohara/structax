@@ -138,7 +138,7 @@ class _CertificateContext:
                 break
 
     def derivative(self, index, goal, arguments, expected, mode, program):
-        working = self.plan.forward.assembled
+        working = self.plan._forward.assembled
         if working is not self.assembled:
             raise Unsupported("working precision needs an explicit exact derivative interpretation")
         count = len(working.graph.roots)
@@ -216,7 +216,7 @@ class _CertificateContext:
 def _certificates(plan, assembled, declared, numerical, mode):
     certificates, sources, gaps, derivative_rules = [], [], [], {}
     promises = _PlanPremises(plan)
-    paths = output_keys(plan.structure.tree)
+    paths = output_keys(plan._layout.tree)
     derivative_program, derivative_error = None, None
     if mode is not None:
         try:

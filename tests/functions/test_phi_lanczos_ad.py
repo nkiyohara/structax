@@ -12,7 +12,7 @@ from structax.ir import Region
 from structax.ir.trace import variation
 
 LIMITS = stx.Limits(max_dense_entries=0)
-TAYLOR = stx.TaylorExp(max_terms=36, scale=2, rtol=2e-15)
+TAYLOR = stx.TaylorExp(max_terms=36, num_substeps=2, rtol=2e-15)
 
 
 def _phi_matrices(a, order):
@@ -148,7 +148,7 @@ def _lanczos(function, a, b, steps=4):
     query = stx.apply(
         function(stx.dense(a, stx.positive_definite)),
         b,
-        method=stx.LanczosFunction(steps=steps, rtol=2e-14),
+        method=stx.LanczosFunction(num_steps=steps, rtol=2e-14),
     )
     return stx.compute(query, limits=LIMITS)
 
@@ -243,7 +243,7 @@ def test_sparse_graph_heat_action_derivative_and_no_varied_factorization():
 
     def query(t):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.hermitian)
-        return stx.apply(stx.expm(-t * op), b, method=stx.LanczosFunction(steps=n))
+        return stx.apply(stx.expm(-t * op), b, method=stx.LanczosFunction(num_steps=n))
 
     def f(t):
         return stx.compute(query(t), limits=LIMITS)
@@ -258,8 +258,8 @@ def test_sparse_graph_heat_action_derivative_and_no_varied_factorization():
         atol=8e-13,
     )
     plan = stx.plan(query(jnp.array(0.4)), limits=LIMITS)
-    forward, reverse = plan.forward.program, plan.reverse.scalar_program
-    assert not variation(forward.body, forward.inputs[-len(plan.forward.floating) :])[1]
+    forward, reverse = plan._forward.program, plan._reverse.scalar_program
+    assert not variation(forward.body, forward.inputs[-len(plan._forward.floating) :])[1]
     assert not variation(reverse.body, reverse.inputs[-len(plan._program.inputs) :])[1]
 
 
@@ -291,7 +291,7 @@ def test_phi_matrix_free_nested_operator_and_empty_inputs():
                 if isinstance(arg, Region):
                     check(arg.body)
 
-    for program in (plan._program, plan.forward.program, plan.reverse.scalar_program):
+    for program in (plan._program, plan._forward.program, plan._reverse.scalar_program):
         check(program.body)
     for n, count in ((0, 1), (3, 0)):
         a, rhs = jnp.eye(n), jnp.zeros((n, count))
@@ -318,7 +318,7 @@ def test_lanczos_truncated_held_projection_finite_difference(complex_):
         query = stx.apply(
             stx.expm(stx.dense(x, stx.hermitian)),
             rhs,
-            method=stx.LanczosFunction(steps=2, rtol=1.0),
+            method=stx.LanczosFunction(num_steps=2, rtol=1.0),
         )
         return stx.compute(query, limits=LIMITS)
 
@@ -375,7 +375,7 @@ def test_sparse_shifted_laplacian_root_derivatives(function, reference):
     def f(entries):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.positive_definite)
         return stx.compute(
-            stx.apply(function(op), b, method=stx.LanczosFunction(steps=n)), limits=LIMITS
+            stx.apply(function(op), b, method=stx.LanczosFunction(num_steps=n)), limits=LIMITS
         )
 
     block = reference(np.block([[a, e], [np.zeros_like(a), a]]))

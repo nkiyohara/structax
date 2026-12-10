@@ -22,7 +22,7 @@ from ...kernels.scans import (
 )
 from ...operators import Diagonal, Identity, Operator, Zero
 from ...operators.helpers import promote_dtypes
-from ...rules.shapes import identity_weight
+from ...rules.forms import identity_weight
 from .mimo import (
     diagonal_affine_prefix,
     matrix_affine_prefix,

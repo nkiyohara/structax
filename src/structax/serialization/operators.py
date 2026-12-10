@@ -69,7 +69,7 @@ def _record_types():
         if (
             not kind.__module__.startswith("structax.")
             or kind.shape is Operator.shape
-            or not kind.serializable
+            or not kind._serializable
         ):
             continue
         name = kind.__name__

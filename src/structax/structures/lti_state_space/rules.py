@@ -26,7 +26,7 @@ from ...queries import (
     logabsdet,
     slogdet,
 )
-from ...rules import shapes
+from ...rules import forms
 from ...rules.core import factorization, reduction
 from ...rules.forwarding import as_original
 from .algorithms import _constant_diagonal, _planned
@@ -102,10 +102,12 @@ def solve_lti_scan(a: Inverse, vector: Array) -> Array:
 def _plain_form(a):
     if isinstance(a, Inverse):
         a = a.operand
-    return (shapes.Request(replace(a, orientation="plain", properties=frozenset()), _toeplitz),)
+    return (forms.FormRequest(replace(a, orientation="plain", properties=frozenset()), _toeplitz),)
 
 
-_toeplitz = shapes.Shape("causal Toeplitz", lambda a: (a,) if isinstance(a, Toeplitz) else None)
+_toeplitz = forms.FactoredForm(
+    "causal Toeplitz", lambda a: (a,) if isinstance(a, Toeplitz) else None
+)
 
 
 def _inexact_lti(a):
@@ -166,7 +168,7 @@ def query_lti_toeplitz(query: Query, forms: tuple[Operator, ...]):
     if isinstance(query, (SLogDet, LogAbsDet)) and coefficient.length:
         form = diag(ask(diagonal(form)))
     operator = inv(form) if isinstance(a, Inverse) else form
-    value = ask(replace(query, operator=operator), columns=isinstance(query, Apply))
+    value = ask(replace(query, operator=operator), per_column=isinstance(query, Apply))
     description = query.output_spec(frozenset())
     if isinstance(value, tuple):
         return tuple(as_original(v, desc[1]) for v, desc in zip(value, description, strict=True))

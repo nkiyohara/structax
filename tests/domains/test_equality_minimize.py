@@ -123,7 +123,7 @@ def test_default_hessian_kkt_solvers(method):
             d,
             c,
             constraints=(a, b),
-            linear_method=method,
+            inner_method=method,
             limits=stx.Limits(max_dense_entries=16),
             atol=1e-12,
         )

@@ -66,12 +66,12 @@ def test_external_dense_batch_uses_one_multiply_and_preserves_derivatives():
     rows = [int(work.flops) for work in joint.cost().queries.values()]
     assert sorted(rows) == [0, 2 * matrix.size]
     # Packing both columns requires more storage than the independent actions.
-    memory_cap = int(serial._program.work.memory)
-    assert int(joint._program.work.memory) > memory_cap
+    memory_cap = int(serial._program.work.stored_entries)
+    assert int(joint._program.work.stored_entries) > memory_cap
     capped = stx.plan(
-        questions, rules=rules, limits=stx.Limits(cost_model=target, max_memory_entries=memory_cap)
+        questions, rules=rules, limits=stx.Limits(cost_model=target, max_stored_entries=memory_cap)
     )
-    assert count(capped) == 2 and int(capped._program.work.memory) <= memory_cap
+    assert count(capped) == 2 and int(capped._program.work.stored_entries) <= memory_cap
     for answer, vector in zip(joint.results(questions), (x, y), strict=True):
         assert answer.ok
         np.testing.assert_allclose(answer.value, matrix @ vector)
@@ -171,7 +171,7 @@ def test_slq_with_a_different_output_schema_keeps_its_own_reduction(determinant)
     matrix = stx.diag(jnp.array([2.0, 2.0]), stx.positive_definite)
     questions = (
         stx.solve(matrix, jnp.ones(2), method=stx.CG(preconditioner=None)),
-        determinant(matrix, method=stx.SLQ(probes=3, steps=2), key=jax.random.key(3)),
+        determinant(matrix, method=stx.SLQ(num_probes=3, num_steps=2), key=jax.random.key(3)),
     )
     plan = stx.plan(questions)
     assert "shared_krylov" not in {rule.name for rule in plan.rules_used}
@@ -219,10 +219,10 @@ def test_batched_quadratics_still_report_the_requested_iterative_method():
 
 
 def test_renaming_the_quadratic_reduction_preserves_cg_sharing_and_derivatives():
-    from structax.rules.closure import quad_from_apply
+    from structax.rules.closure import quadratic_form_from_apply
 
-    renamed = replace(quad_from_apply, name="quadratic_from_solve")
-    rules = stx.default_rules.without(quad_from_apply.name).extend(renamed)
+    renamed = replace(quadratic_form_from_apply, name="quadratic_from_solve")
+    rules = stx.default_rules.without(quadratic_form_from_apply.name).extend(renamed)
     diagonal = jnp.array([2.0, 3.0, 5.0])
     inverse = stx.inv(stx.diag(diagonal, stx.positive_definite))
     method = stx.CG(preconditioner=None)
@@ -248,7 +248,7 @@ def test_renaming_the_quadratic_reduction_preserves_cg_sharing_and_derivatives()
 
 def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
     from structax.queries import QuadraticForm, Query
-    from structax.rules.closure import quad_from_apply
+    from structax.rules.closure import quadratic_form_from_apply
 
     @dataclass(frozen=True, kw_only=True)
     class Energy(Query):
@@ -261,16 +261,16 @@ def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
     def half_quadratic(a, vector, method, key):
         stx.rules.measure("error_indicator", kernels.sum(kernels.abs(vector), axis=0))
         return 0.5 * stx.rules.ask(
-            stx.quadratic_form(a, vector, method=method, key=key), columns=True
+            stx.quadratic_form(a, vector, method=method, key=key), per_column=True
         )
 
     @stx.rules.reduction(QuadraticForm, method=stx.Method)
     def checked_quadratic(a, vector, method, key):
-        value = quad_from_apply.body(a, vector, method, key)
+        value = quadratic_form_from_apply.body(a, vector, method, key)
         stx.rules.measure("error_indicator", kernels.abs(vector[0]))
         return stx.rules.guard(value, stx.rules.require(vector[0] >= 0, per_column=True))
 
-    rules = stx.default_rules.without(quad_from_apply.name).extend(
+    rules = stx.default_rules.without(quadratic_form_from_apply.name).extend(
         checked_quadratic, half_quadratic
     )
     a = stx.diag(np.array([2.0, 3.0, 5.0]), stx.positive_definite)
@@ -321,16 +321,16 @@ def test_replacing_the_cg_implementation_keeps_its_own_guard():
 
 def test_one_trip_map_keeps_its_solve_in_its_own_scope():
     from structax.queries import QuadraticForm
-    from structax.rules.closure import quad_from_apply
+    from structax.rules.closure import quadratic_form_from_apply
 
     @stx.rules.reduction(QuadraticForm, method=stx.Method)
     def mapped_quadratic(a, vector, method, key):
         def quadratic(scale):
-            return scale * quad_from_apply.body(a, vector, method, key)
+            return scale * quadratic_form_from_apply.body(a, vector, method, key)
 
         return kernels.map(quadratic, kernels.ones((1,), dtype=vector.dtype), count=1)[0]
 
-    rules = stx.default_rules.without(quad_from_apply.name).extend(mapped_quadratic)
+    rules = stx.default_rules.without(quadratic_form_from_apply.name).extend(mapped_quadratic)
     a = stx.diag(np.array([2.0, 3.0]), stx.positive_definite)
     method = stx.CG(preconditioner=None)
     queries = (

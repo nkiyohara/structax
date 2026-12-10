@@ -12,7 +12,7 @@ from support.arrays import to_host_array
 import structax as stx
 from structax.fields import array_leaves
 from structax.operators import Banded
-from structax.structures.semiseparable import SemiseparableTriangular
+from structax.structures._semiseparable import SemiseparableTriangular
 
 
 # Each case builds a public query and an independent NumPy reference on a 2-by-3 array.
@@ -274,7 +274,7 @@ def test_boolean_identity_constants_and_difference(backend):
             stx.diff(x)
 
 
-def test_typed_identity_zero_and_isometry_cancellation():
+def test_typed_identity_zero_and_isometric_cancellation():
     from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 
     with stx.use_backend("numpy"):
@@ -284,7 +284,7 @@ def test_typed_identity_zero_and_isometry_cancellation():
         dtype = np.complex64
         signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
         q = TensorNetwork.from_array(
-            np.eye(3, 2, dtype=dtype), signature, properties=(stx.isometry,)
+            np.eye(3, 2, dtype=dtype), signature, properties=(stx.isometric,)
         )
         cancelled = q.H @ q
         zero = 0 * stx.einsum("i->i", np.empty(0, dtype=np.float32))

@@ -64,7 +64,7 @@ def test_repeated_factorizations_use_array_identity_and_form_structure(float32_a
         solve_site, _ = solve_at(operator, rhs)
         logdet_site, _ = logdet_at(stx.dense(matrix, stx.positive_definite))
     (duplicate,) = separate.duplicate_factorizations
-    assert duplicate.form == "root"
+    assert duplicate.form == "sqrt_factor"
     assert duplicate.locations == (solve_site, logdet_site)
     assert duplicate.remedy in str(separate)
     assert "stx.compute((q1, q2))" in duplicate.remedy

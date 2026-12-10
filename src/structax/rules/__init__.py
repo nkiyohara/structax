@@ -32,7 +32,7 @@
     protocols               operator capability reductions
 
 Query records live in `structax.queries`, concrete leaves in `structax.operators`,
-and graph probing in `structax.functions.probing`. The core, shapes and forwarding
+and graph probing in `structax.functions.probing`. The core, forms and forwarding
 modules supply declaration and matching helpers to the rule collections above.
 
 `default_rules` holds all of them. To add your own, write a rule with the decorators
@@ -73,18 +73,18 @@ from . import (
     unitary_algebra,
 )
 from . import factor_updates as factor_updates
+from . import forms as forms
 from . import selection as selection
-from . import shapes as shapes
 from . import symplectic as symplectic
 from .core import (
     Pullback,
     Rule,
     derivative,
+    equivalence,
     fact,
     factorization,
     fusion,
     infer,
-    network_rewrite,
     properties_of,
     reduction,
     rewrite,
@@ -133,7 +133,7 @@ __all__ = [
     "factorization",
     "reduction",
     "rewrite",
-    "network_rewrite",
+    "equivalence",
     "fusion",
     "derivative",
     "tangent",

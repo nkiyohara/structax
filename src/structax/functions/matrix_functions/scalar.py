@@ -29,7 +29,7 @@ class _ScalarFunction(MatrixFunction):
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name:
             raise ValueError("a scalar function needs a nonempty string name")
-        if self.name in ("sqrt", "exp", "log", "power"):
+        if self.name in ("sqrtm", "expm", "logm", "fractional_matrix_power"):
             raise ValueError(f"{self.name!r} is already a built-in matrix function")
         if not callable(self.fn):
             raise TypeError("fn must be callable")
@@ -127,7 +127,7 @@ def _tanh_coefficient(center, order):
 
 
 sinm = matrix_function(
-    "sin",
+    "sinm",
     _sin,
     derivative=kernels.cos,
     taylor=lambda x, k: (
@@ -137,7 +137,7 @@ sinm = matrix_function(
 
 
 cosm = matrix_function(
-    "cos",
+    "cosm",
     kernels.cos,
     derivative=lambda x: -_sin(x),
     taylor=lambda x, k: (
@@ -147,7 +147,7 @@ cosm = matrix_function(
 
 
 sinhm = matrix_function(
-    "sinh",
+    "sinhm",
     _sinh,
     derivative=_cosh,
     taylor=lambda x, k: (_cosh if k % 2 else _sinh)(x) * _factorial_inverse(k),
@@ -155,7 +155,7 @@ sinhm = matrix_function(
 
 
 coshm = matrix_function(
-    "cosh",
+    "coshm",
     _cosh,
     derivative=_sinh,
     taylor=lambda x, k: (_sinh if k % 2 else _cosh)(x) * _factorial_inverse(k),
@@ -163,7 +163,7 @@ coshm = matrix_function(
 
 
 tanhm = matrix_function(
-    "tanh",
+    "tanhm",
     _tanh,
     derivative=lambda x: 1 - _tanh(x) * _tanh(x),
     taylor=_tanh_coefficient,
@@ -197,7 +197,11 @@ BUILTIN_SCALAR_FUNCTIONS = MappingProxyType(
 
 
 def _domain(function):
-    if function.name == "power" and function.exponent < 0 and function.domain == "complex":
+    if (
+        function.name == "fractional_matrix_power"
+        and function.exponent < 0
+        and function.domain == "complex"
+    ):
         return "nonzero"
     return function.domain
 
@@ -217,7 +221,7 @@ def _map_nodes(a, nodes, *, schur=False):
         threshold = roundoff(a.shape[0], nodes.dtype) * kernels.abs(nodes) if schur else 0
         if (
             domain == "nonnegative"
-            and a.function.name in ("sqrt", "power")
+            and a.function.name in ("sqrtm", "fractional_matrix_power")
             and not schur
             and isinstance(a.operand, Dense)
             and nodes.dtype.kind != "c"
@@ -238,7 +242,7 @@ def _map_nodes(a, nodes, *, schur=False):
     else:
         allowed = finite
     safe = kernels.where(finite & allowed, nodes, 1)
-    if a.function.name == "sqrt":
+    if a.function.name == "sqrtm":
         # Sample differentiates this factor. Fixed zero modes contribute zero.
         nonzero = kernels.ne(safe, 0)
         mapped = kernels.where(nonzero, a.function.scalar(kernels.where(nonzero, safe, 1)), 0)
@@ -254,7 +258,7 @@ def sqrtm(a: Operator) -> Operator:
     admissible Schur route.
     """
     require_operator("sqrtm", a)
-    return MatrixFunction("sqrt")(a)
+    return MatrixFunction("sqrtm")(a)
 
 
 def expm(a: Operator) -> Operator:
@@ -264,7 +268,7 @@ def expm(a: Operator) -> Operator:
     admissible Schur route.
     """
     require_operator("expm", a)
-    return MatrixFunction("exp")(a)
+    return MatrixFunction("expm")(a)
 
 
 def logm(a: Operator) -> Operator:
@@ -274,7 +278,7 @@ def logm(a: Operator) -> Operator:
     admissible Schur route.
     """
     require_operator("logm", a)
-    return MatrixFunction("log")(a)
+    return MatrixFunction("logm")(a)
 
 
 def fractional_matrix_power(a: Operator, p: float) -> Operator:
@@ -288,4 +292,4 @@ def fractional_matrix_power(a: Operator, p: float) -> Operator:
     admissible Schur route.
     """
     require_operator("fractional_matrix_power", a)
-    return MatrixFunction("power", p)(a)
+    return MatrixFunction("fractional_matrix_power", p)(a)

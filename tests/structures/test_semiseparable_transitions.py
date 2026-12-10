@@ -9,7 +9,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import use_backend
-from structax.structures.semiseparable import (
+from structax.structures._semiseparable import (
     causal_state_space,
     compact_wy_transitions,
     diagonal_low_rank_transitions,

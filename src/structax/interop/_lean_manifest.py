@@ -38,7 +38,7 @@ class Composition:
 
 
 @dataclass(frozen=True)
-class Unvalidated:
+class UnvalidatedStep:
     """A selected rule or rewrite application without an instantiated goal."""
 
     rule: Rule

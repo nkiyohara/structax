@@ -34,12 +34,12 @@ from ..planner.internal_queries import ResidualAction
 from ..properties import positive_semidefinite
 from ..queries import (
     Apply,
-    Contract,
     DenseEntries,
     DiagonalEntries,
     Norm,
     QuadraticForm,
     Sample,
+    TensorEntries,
     Trace,
     action_dtype,
     action_shape,
@@ -52,7 +52,7 @@ from ..queries import (
     trace,
     working_precision,
 )
-from . import shapes
+from . import forms
 from ._network_facts import single_node
 from .axis_permutation import rules as permutation_rules
 from .core import Pullback, Rule, derivative, factorization, reduction, tangent
@@ -69,7 +69,7 @@ from .tensor_network_ad import (
 )
 
 
-@factorization(shapes.dense, proof="Structax.AxisPerm.select_entries")
+@factorization(forms.dense, proof="Structax.AxisPerm.select_entries")
 def stored_tensor_slice(a: TensorSlice) -> Operator:
     """Read the matrix at one fixed coordinate for a factorization of that slice."""
     return Dense(a.stored_matrix(), orientation=a.orientation, properties=a.properties)
@@ -82,16 +82,18 @@ def _contract_choices(a):
         yield (f"contraction path {i}", a), tree
 
 
-@reduction(Contract, choices=_contract_choices, proof="Structax.Hypergraph.monoidal_interchange")
+@reduction(
+    TensorEntries, choices=_contract_choices, proof="Structax.Hypergraph.monoidal_interchange"
+)
 def contract_network(a: TensorNetwork, choice) -> Array:
     """Eliminate internal indices pairwise and restore the ordered boundary ports."""
     return emit_contraction(inline_products(a, dense_only=True), choice)
 
 
 @reduction(DenseEntries, proof="Structax.Algebra.matrix_cut_invariant")
-def matrix_from_network(a: TensorNetwork) -> Array:
+def dense_entries_from_network(a: TensorNetwork) -> Array:
     """Read the contracted tensor in its flattened matrix coordinates."""
-    return ask(Contract(operator=a)).reshape(a.shape)
+    return ask(TensorEntries(operator=a)).reshape(a.shape)
 
 
 def _wire_operator(a):
@@ -135,7 +137,7 @@ def _wire_tucker_action(a, modes, x):
 
 
 def _wire_star_normal(basis, x):
-    factors = basis.star_factors(basis.star_incidence(), x.dtype)
+    factors = basis._star_factors(basis._star_incidence(), x.dtype)
     rows, cols, weights, rank = factors
     limit = current().dense_entry_limit
     if rows and limit is not None and rank**2 > limit:
@@ -169,14 +171,14 @@ def _rowwise_star_action(rows, cols, weights, rank, x):
 
 def _rowwise_gram(a):
     if isinstance(a, TensorNetwork):
-        basis = a.gram_factor()
+        basis = a._gram_factor()
         if basis is not None and rowwise_layout(basis) is not None:
             return basis, identity(basis.shape[0], dtype=basis.dtype)
         return None
-    parts = shapes.congruent_product(a)
+    parts = forms.congruent_product(a)
     if parts is not None:
         left, middle = parts
-        if rowwise_layout(left.H) is not None and shapes.diagonal_expression(middle):
+        if rowwise_layout(left.H) is not None and forms.diagonal_expression(middle):
             return left.H, middle
     return None
 
@@ -222,14 +224,14 @@ def rowwise_gram_diagonal_tangent(query, value, d):
 
 
 def _spider_map(a):
-    return a.as_axis_permutation() is not None or a.star_incidence() is not None
+    return a.as_axis_permutation() is not None or a._star_incidence() is not None
 
 
 def _spider_action(a, rhs):
     x = rhs if rhs.ndim == 2 else rhs[:, None]
     if (order := a.as_axis_permutation()) is not None:
         return permute_action(x, a.inputs.shape, order)
-    rows, cols, weights, rank = a.star_factors(a.star_incidence(), x.dtype)
+    rows, cols, weights, rank = a._star_factors(a._star_incidence(), x.dtype)
     if (rows is None and len(cols) > 1) or (cols is None and len(rows) > 1):
         return _rowwise_star_action(rows, cols, weights, rank, x)
     return apply_star(rows, cols, weights, rank, a.shape, x)
@@ -237,16 +239,16 @@ def _spider_action(a, rhs):
 
 def _factored_action(a, rhs):
     if (part := _wire_operator(a)) is not None:
-        return ask(apply(part, rhs), columns=True)
+        return ask(apply(part, rhs), per_column=True)
     x = rhs if rhs.ndim == 2 else rhs[:, None]
-    if (basis := a.gram_factor()) is not None:
+    if (basis := a._gram_factor()) is not None:
         return _wire_star_normal(basis, x)
-    if (tucker := a.tucker_modes) is not None:
+    if (tucker := a._tucker_modes) is not None:
         return _wire_tucker_action(a, tucker, x)
-    if (basis := a.tucker_gram_factor()) is not None:
-        image = _wire_tucker_action(basis, basis.tucker_modes, x)
+    if (basis := a._tucker_gram_factor()) is not None:
+        image = _wire_tucker_action(basis, basis._tucker_modes, x)
         adjoint = basis.H
-        return _wire_tucker_action(adjoint, adjoint.tucker_modes, image)
+        return _wire_tucker_action(adjoint, adjoint._tucker_modes, image)
     raise Unsupported("the network has no recognized factored action")
 
 
@@ -293,7 +295,7 @@ def _wire_action(a, vector, action):
     batchable=True,
     proof="Structax.TensorOps.spider_action",
 )
-def apply_spider_map(a: TensorNetwork, vector: Array) -> Array:
+def apply_wire_map(a: TensorNetwork, vector: Array) -> Array:
     """Apply a permutation or single-spider map directly to RHS columns."""
     return _wire_action(a, vector, _spider_action)
 
@@ -316,7 +318,7 @@ def apply_structured_wires(a: TensorNetwork, vector: Array) -> Array:
 def quadratic_wire_contraction(a: TensorNetwork, vector: Array) -> Array:
     """Contract each RHS with its image under the wire map, reusing the application."""
     _, columns = action_shape(a, vector)
-    product = ask(apply(a, vector), columns=True)
+    product = ask(apply(a, vector), per_column=True)
     hold("product", product)
     shape = (a.inputs.size, *columns) if columns else (a.inputs.size, 1)
     rhs = k.reshape(vector, shape=shape)
@@ -328,8 +330,8 @@ def quadratic_wire_contraction(a: TensorNetwork, vector: Array) -> Array:
 
 
 def _star_gram(a):
-    basis = a.gram_factor()
-    if basis is not None and (layout := basis.star_incidence()) is not None:
+    basis = a._gram_factor()
+    if basis is not None and (layout := basis._star_incidence()) is not None:
         return basis, layout
     return None
 
@@ -340,7 +342,7 @@ def trace_tensor_network(a: TensorNetwork) -> Any:
     if a.outputs != a.inputs:
         return as_original(k.sum(ask(diagonal(a))), entry_dtype(a))
     closed = a.trace()
-    if (source := closed.traced_generator) is not None:
+    if (source := closed._traced_generator) is not None:
         value = ask(trace(source[0]))
     else:
         value = lower_contraction(closed)
@@ -471,7 +473,7 @@ def _norm_coefficient(coefficient):
 def _star_squared_norm(a, layout):
     """Scaled squared norm and its exponent from the mode Gram matrices."""
     dtype = working_precision(a)
-    rows, cols, weights, rank = a.star_factors(layout, dtype)
+    rows, cols, weights, rank = a._star_factors(layout, dtype)
     factors = (rows or ()) + (cols or ())
     if not rank or 0 in a.shape:
         return k.zeros((), dtype=real_dtype(a), like=factors[0]), 0, ()
@@ -519,14 +521,14 @@ def _star_squared_norm(a, layout):
 
 @reduction(
     Norm,
-    where=lambda a: a.star_incidence() is not None,
+    where=lambda a: a._star_incidence() is not None,
     proof="Structax.Hypergraph.network_wire_gram",
 )
 def norm_star_wires(a: TensorNetwork, ord: str | int) -> Array:
     """Compute the Frobenius norm in rank coordinates without forming the tensor."""
     if ord != "fro":
         raise Unsupported("mode Gram matrices compute the Frobenius norm")
-    squared, exponent, statuses = _star_squared_norm(a, a.star_incidence())
+    squared, exponent, statuses = _star_squared_norm(a, a._star_incidence())
     value = as_original(k.ldexp(k.sqrt(k.maximum(squared, 0)), exponent), real_dtype(a))
     return guard(value, *statuses, require(k.eq(squared, 0) | (value > 0)))
 
@@ -625,7 +627,7 @@ def norm_tensor_network(a: TensorNetwork, ord: str | int) -> Any:
 def _tensor_gram_basis(a):
     if a._coefficients:
         return None
-    return a.gram_factor() or a.tucker_gram_factor()
+    return a._gram_factor() or a._tucker_gram_factor()
 
 
 def _tensor_sample_shape(a, num_samples):
@@ -635,7 +637,7 @@ def _tensor_sample_shape(a, num_samples):
 def _apply_tensor_sample(a, basis, draws, num_samples):
     if isinstance(basis, TensorNetwork) and len(basis.inputs) > 1:
         draws = k.reshape(draws, shape=(*basis.inputs.shape, *draws.shape[1:]))
-    value = ask(apply(basis, draws), columns=num_samples is not None)
+    value = ask(apply(basis, draws), per_column=num_samples is not None)
     return as_original(
         k.reshape(value, shape=_tensor_sample_shape(a, num_samples)), working_precision(a)
     )
@@ -686,10 +688,10 @@ def sample_tensor_diagonal(a: TensorNetwork, key: Any, num_samples: int | None) 
 rules: tuple[Rule, ...] = (
     stored_tensor_slice,
     contract_network,
-    matrix_from_network,
+    dense_entries_from_network,
     *permutation_rules,
     apply_wire_contraction,
-    apply_spider_map,
+    apply_wire_map,
     apply_structured_wires,
     quadratic_wire_contraction,
     trace_tensor_network,

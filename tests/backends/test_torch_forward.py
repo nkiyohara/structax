@@ -187,7 +187,7 @@ def _solve_case(case, dtype):
         data, prepare = torch.stack((general, 2 * general.mT)), None
 
         def operator(x):
-            return stx.direct_sum(stx.dense, x)
+            return stx.mapped_direct_sum(stx.dense, x)
 
         def dense(x):
             return torch.block_diag(*x.unbind())

@@ -170,10 +170,12 @@ def test_iteration_budget_status_agrees(cpu):
 
 
 def test_scipy_coo_converts_to_a_numpy_plan(numpy_cpu):
-    from structax.interop.scipy import from_scipy
+    from structax.interop.scipy import from_scipy_sparse
 
     coo = coo_array(([1.0, 2.0, 4.0], ([0, 0, 1], [0, 0, 1])), shape=(2, 2))
-    operator = from_scipy(coo, stx.positive_definite, asarray=np.asarray, static_pattern=True)
+    operator = from_scipy_sparse(
+        coo, stx.positive_definite, asarray=np.asarray, static_pattern=True
+    )
     result = stx.results(
         stx.solve(operator, np.array([6.0, 8.0])), limits=stx.Limits(max_dense_entries=0)
     )
@@ -441,7 +443,9 @@ def test_numpy_keyed_krylov_quadrature_and_lsmr(numpy_cpu, dtype):
     a = stx.diag(d.astype(dtype), stx.positive_definite)
     key = numpy_cpu.key(11)
     for solve in (None, stx.CG(preconditioner=None)):
-        answer = stx.results(stx.logdet(a, method=stx.SLQ(3, steps=len(d), solve=solve), key=key))
+        answer = stx.results(
+            stx.logdet(a, method=stx.SLQ(3, num_steps=len(d), inner_method=solve), key=key)
+        )
         assert answer.ok
         assert_within_roundoff(answer.value, np.log(d).sum(), dtype)
 
@@ -499,7 +503,7 @@ def test_jax_and_torch_transform_matrix(dtype, request):
     plan = stx.plan(query)
     _, inputs = separate_inputs(query)
     torch._dynamo.reset()
-    compiled = torch.compile(plan.call, backend="eager", fullgraph=True)
+    compiled = torch.compile(plan._call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*inputs)
     assert status == stx.Status.OK
     assert_within_roundoff(torch_cpu.host(value), np.divide(b, d), dtype)

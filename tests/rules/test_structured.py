@@ -15,7 +15,7 @@ from support.cases import representative_cases
 from support.matrices import random_spd
 
 import structax as stx
-from structax.operators import banded, circulant, dft, direct_sum, dst, toeplitz
+from structax.operators import banded, circulant, dft, dst, mapped_direct_sum, toeplitz
 
 rng = np.random.default_rng(1)
 
@@ -107,8 +107,8 @@ def operators():
             np.kron(a, sla.toeplitz(np.r_[4.0, -1.0, np.zeros(n - 2)]))
             + np.kron(c, sla.toeplitz(np.r_[1.0, 0.5, np.zeros(n - 2)])),
         ),
-        "direct_sum": lambda: (
-            direct_sum(lambda block: stx.dense(block, stx.positive_definite), blocks),
+        "mapped_direct_sum": lambda: (
+            mapped_direct_sum(lambda block: stx.dense(block, stx.positive_definite), blocks),
             sla.block_diag(*blocks),
         ),
     }
@@ -124,7 +124,7 @@ CASES = [
     "general banded",
     "Kronecker sum over circulants",
     "Kronecker sum over a sine axis",
-    "direct_sum",
+    "mapped_direct_sum",
 ]
 
 DEFINITE = [
@@ -133,7 +133,7 @@ DEFINITE = [
     "tridiagonal Toeplitz",
     "banded",
     "Kronecker sum over circulants",
-    "direct_sum",
+    "mapped_direct_sum",
 ]
 
 

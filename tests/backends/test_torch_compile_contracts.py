@@ -90,13 +90,13 @@ def test_compiled_plan_is_one_wrapper_on_every_backend(backend):
 def test_cancelled_orthonormal_generator_names_no_placeholder_operands():
     with stx.use_backend("numpy"):
         signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
-        operand = TensorNetwork.from_array(np.eye(3, 2), signature, properties=(stx.isometry,))
+        operand = TensorNetwork.from_array(np.eye(3, 2), signature, properties=(stx.isometric,))
         product = operand.H @ operand
         plan = stx.plan(product)
         np.testing.assert_allclose(plan(product), np.eye(2))
-        steps = [step for step in plan.rewrite_steps if step.rule.name == "isometry_cancel"]
+        steps = [step for step in plan.rewrite_steps if step.rule.name == "isometric_cancel"]
         assert steps and all(step.source is None and step.result is None for step in steps)
-        assert any(prop == stx.isometry for _, prop in plan.relied_on)
+        assert any(prop == stx.isometric for _, prop in plan.relied_on)
         assert "A @ A.H" not in plan.explain()
 
 

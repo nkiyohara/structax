@@ -107,7 +107,7 @@ def test_shifted_thin_queries_without_matrix_formation(backend, promised, comple
     if complex_:
         u = u + 1j * rng.normal(size=u.shape)
     u = np.linalg.qr(u)[0]
-    basis = stx.dense(array(u), stx.isometry) if promised else stx.orthonormal(array(u))
+    basis = stx.dense(array(u), stx.isometric) if promised else stx.orthonormal(array(u))
     d, sigma = np.array([-0.4, 0.0, 2.0]), 0.8
     coefficient = array(np.array(sigma)) * stx.identity(13) + basis @ stx.diag(array(d)) @ basis.H
     matrix = sigma * np.eye(13) + (u * d) @ u.conj().T

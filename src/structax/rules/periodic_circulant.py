@@ -12,13 +12,13 @@ from ..operators import (
     circulant,
     dense,
     dft,
-    direct_sum,
     identity,
+    mapped_direct_sum,
     same,
 )
 from ..operators.builders import permutation_from_bijection
 from ..queries import SLogDet, slogdet
-from . import shapes
+from . import forms as factored_forms
 from .core import (
     factorization,
     reduction,
@@ -94,7 +94,7 @@ def _periodic_gram(a):
 
 
 @factorization(
-    shapes.blockwise,
+    factored_forms.blockwise,
     where=lambda a: _periodic_gram(a) is not None,
     proof="Structax.AlgebraExtra.periodic_fourier_blocks",
     reference=_SUBSAMPLE,
@@ -116,9 +116,9 @@ def blockwise_periodic_gram(a: Sum):
 
     if hasattr(shift, "dtype") or hasattr(weight, "dtype"):
         ones = kernels.ones((m,), dtype=unit.dtype, like=spectrum)
-        blocks = direct_sum(block, grouped[:, :, None], shift * ones, weight * ones)
+        blocks = mapped_direct_sum(block, grouped[:, :, None], shift * ones, weight * ones)
     else:
-        blocks = direct_sum(block, grouped[:, :, None])
+        blocks = mapped_direct_sum(block, grouped[:, :, None])
     modes = kernels.reshape(kernels.arange(n=m * d), shape=(d, m)).T
     permutation = permutation_from_bijection(kernels.reshape(modes, shape=(m * d,)))
     basis = dft(m * d).H @ permutation.H
@@ -128,13 +128,13 @@ def blockwise_periodic_gram(a: Sum):
 @reduction(
     SLogDet,
     where=lambda a: _periodic_gram(a) is not None,
-    forms=lambda a: (shapes.Request(a, shapes.blockwise),),
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.blockwise),),
     proof="Structax.AlgebraExtra.periodic_fourier_blocks",
     reference=_SUBSAMPLE,
 )
 def slogdet_periodic_gram(a: Sum, forms):
     """The signed determinant is the product of the independent blocks' determinants."""
-    _, blocks = shapes.blockwise.parts(forms[0])
+    _, blocks = factored_forms.blockwise.parts(forms[0])
     phase, magnitude = ask(slogdet(blocks))
     (_, phase_type), (_, real_type) = slogdet(a).output_spec(frozenset())
     return as_original(phase, phase_type), as_original(magnitude, real_type)

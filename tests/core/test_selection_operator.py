@@ -167,7 +167,7 @@ def test_repeated_indices_give_a_semidefinite_gram_and_damped_cg_uses_its_action
     facts = stx.rules.infer(r, stx.default_rules)
     rank_properties = {
         stx.unitary,
-        stx.isometry,
+        stx.isometric,
         stx.invertible,
         stx.full_row_rank,
         stx.full_column_rank,
@@ -251,8 +251,8 @@ def test_selection_indices_have_no_tangent_or_cotangent(adjoint):
     matrix = dense.T if adjoint else dense
     values = jnp.arange(matrix.shape[1], dtype=float)
     plan = stx.plan(query(indices, values))
-    assert plan.forward.floating == (1,)
-    ((_, _, varied, _),) = plan.reverse._contributions
+    assert plan._forward.floating == (1,)
+    ((_, _, varied, _),) = plan._reverse._contributions
     assert varied == {1}
 
     def action(i, values):

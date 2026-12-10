@@ -39,7 +39,7 @@ from ..properties import (
     assume,
     hermitian,
     implied,
-    isometry,
+    isometric,
     positive_definite,
     positive_semidefinite,
 )
@@ -197,11 +197,11 @@ def _trace_by_projections(a, shape, axes, keep):
 
 
 @rewrite(
-    where=lambda a: a.traced_generator is not None, proof="Structax.TensorOps.partialTrace_eq_sum"
+    where=lambda a: a._traced_generator is not None, proof="Structax.TensorOps.partialTrace_eq_sum"
 )
 def contract_partial_trace(a: TensorNetwork):
     """Contract subsystem indices directly in the stored matrix or train cores."""
-    operand, shape, axes = a.traced_generator
+    operand, shape, axes = a._traced_generator
     if isinstance(operand, TensorTrain):
         result = _trace_train(operand, axes)
     elif isinstance(operand, Diagonal):
@@ -223,12 +223,12 @@ def contract_partial_trace(a: TensorNetwork):
 
 @reduction(
     Trace,
-    where=lambda a: a.traced_generator is not None,
+    where=lambda a: a._traced_generator is not None,
     proof="Structax.TensorOps.partialTrace_trace",
 )
 def trace_partial_trace(a: TensorNetwork) -> Array:
     """Tracing the retained coordinates completes the original trace."""
-    return ask(trace(a.traced_generator[0]))
+    return ask(trace(a._traced_generator[0]))
 
 
 def partial_trace(
@@ -380,13 +380,13 @@ def cp_unfold(
 
 
 def _tucker_factor(factor):
-    if isinstance(factor, Dense) and isometry in implied(factor.properties):
+    if isinstance(factor, Dense) and isometric in implied(factor.properties):
         # A stored orthonormal basis retains its column promise across T then H.
         if factor.orientation in ("plain", "conjugate"):
             basis = replace(orthonormal(factor.matrix), orientation=factor.orientation)
             return assume(basis, *factor.properties)
         # A transposed rectangular array can promise orthonormal rows in storage.
-        # Its stored orientation already carries the caller's isometry promise.
+        # Its stored orientation already carries the caller's isometric promise.
     return factor if isinstance(factor, Operator) else dense(factor)
 
 
@@ -406,7 +406,7 @@ def tucker_unfold(
         core: An array with one axis per mode.
         factors: One factor per mode, of shape ``(mode_size, core_size)``, as an
             array or an operator; pass ``stx.orthonormal(U)`` to promise an
-            isometry.
+            isometric.
         mode: The row mode, defaulting to the first mode.
         row_modes: An ordered group of row modes, overriding `mode`.
 
@@ -444,11 +444,11 @@ def _adjoint(x):
 def _isometric(a):
     if isinstance(a, Kronecker):
         return all(_isometric(part) for part in a.factors)
-    return isometry in properties_of(a)
+    return isometric in properties_of(a)
 
 
 def _tucker_parts(a):
-    core, rows, cols = a.tucker_modes
+    core, rows, cols = a._tucker_modes
 
     def basis(modes):
         parts = [op if op is not None else identity(core.value.shape[i]) for i, op in modes]
@@ -462,14 +462,14 @@ def _tucker_parts(a):
 
 
 def _isometric_tucker(a):
-    if a.tucker_modes is None:
+    if a._tucker_modes is None:
         return False
-    _, rows, cols = a.tucker_modes
+    _, rows, cols = a._tucker_modes
     return all(op is None or _isometric(op) for _, op in (*rows, *cols))
 
 
 @rewrite(
-    where=lambda a: a.dtype != bool and a.tucker_modes is not None,
+    where=lambda a: a.dtype != bool and a._tucker_modes is not None,
     proof="Structax.TensorOps.tucker_mode_product",
 )
 def unfold_tucker_modes(a: TensorNetwork):
@@ -569,16 +569,16 @@ def tucker_singular_values_tangent(query: SingularValues, value: Array, d, *, he
 
 @reduction(
     Apply,
-    where=lambda a: a.tucker_gram_factor() is not None,
+    where=lambda a: a._tucker_gram_factor() is not None,
     batchable=True,
     proof="Structax.TensorOps.tucker_isometric_gram",
 )
 def apply_tucker_normal(a: TensorNetwork, vector: Array) -> Array:
     """Apply the reduced core and its adjoint after cancellation of isometric bases."""
-    left, core, right = _tucker_parts(a.tucker_gram_factor())
+    left, core, right = _tucker_parts(a._tucker_gram_factor())
     factor = multi_dot((left, core, right.H))
     vector = _cast(vector, action_dtype(a, vector))
-    return ask(apply(factor.H, ask(apply(factor, vector), columns=True)), columns=True)
+    return ask(apply(factor.H, ask(apply(factor, vector), per_column=True)), per_column=True)
 
 
 rules = (

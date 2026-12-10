@@ -40,7 +40,7 @@ from ..queries import (
     solve,
     working_precision,
 )
-from . import shapes, spectral
+from . import forms, spectral
 from .closure import as_original
 from .named import sign_probes
 from .schur_values import magnitude_order
@@ -62,7 +62,7 @@ def pseudoinverse_rank_checks(a):
     if isinstance(a, (Kronecker, BlockDiagonal)):
         axes = a.factors if isinstance(a, Kronecker) else a.blocks
         return tuple(status for axis in axes for status in pseudoinverse_rank_checks(axis))
-    parts = shapes.isometric.parts(a)
+    parts = forms.isometric.parts(a)
     if parts is None:
         raise Unsupported("the pseudoinverse derivative needs saved isometric factors")
     _, core, _ = parts
@@ -80,7 +80,7 @@ def least_squares_rank_checks(query):
     if query.rank is not None or query.rtol is not None or not full_rank:
         return ()
     form = a.factorization if isinstance(a, Factored) else a
-    parts = shapes.isometric.parts(form)
+    parts = forms.isometric.parts(form)
     if parts is None:
         return (_least_squares_projection_check(query),)
     if min(map(int, parts[1].shape)) < full_rank:
@@ -121,7 +121,7 @@ def require_apply(a):
 
 def projection_fit(a, vector):
     """A⁺ A b as a least-squares problem, with the projector's rank or cutoff."""
-    rhs = ask(apply(a.operand, vector), columns=True)
+    rhs = ask(apply(a.operand, vector), per_column=True)
     return LeastSquares(operator=a.operand, vector=rhs, rtol=a.rtol, rank=a.rank)
 
 
@@ -132,7 +132,7 @@ def jacobi_variation(query, operator):
     fixed = query.operator
     if query.method is None and isinstance(operator, Dense):
         inverse = ask(
-            solve(fixed, kernels.eye(n=operator.shape[0], dtype=operator.dtype)), columns=True
+            solve(fixed, kernels.eye(n=operator.shape[0], dtype=operator.dtype)), per_column=True
         )
         return kernels.sum(kernels.transpose(inverse) * operator.oriented(operator.matrix))
     if query.method is None and _shared_transform(fixed, operator) is not None:
@@ -143,16 +143,16 @@ def jacobi_variation(query, operator):
         return column[0] * lags[0] + kernels.sum(
             column[1:] * kernels.conj(lags[1:]) + row[1:] * lags[1:]
         )
-    if isinstance(query.method, SLQ) and query.method.solve is not None:
+    if isinstance(query.method, SLQ) and query.method.inner_method is not None:
         method = query.method
-        probes = sign_probes(fixed, query.key, method.probes)
+        probes = sign_probes(fixed, query.key, method.num_probes)
         if isinstance(fixed, Inverse):
-            right = ask(solve(fixed.operand, probes, method=method.solve))
+            right = ask(solve(fixed.operand, probes, method=method.inner_method))
             left, image = probes, -ask(apply(operator.operand, right))
         else:
-            left = ask(solve(fixed.H, probes, method=method.solve))
+            left = ask(solve(fixed.H, probes, method=method.inner_method))
             image = ask(apply(operator, probes))
-        return kernels.sum(kernels.sum(kernels.conj(left) * image, axis=0) / method.probes)
+        return kernels.sum(kernels.sum(kernels.conj(left) * image, axis=0) / method.num_probes)
     if isinstance(fixed, Inverse):
         return -ask(Trace(operator=fixed @ operator.operand))
     return ask(Trace(operator=inv(fixed) @ operator))
@@ -214,10 +214,10 @@ def inverse_probe_solutions(query):
     method = query.method
     if not isinstance(query.operator, Inverse) or not isinstance(method, Hutchinson):
         return None
-    if method.solve is None:
+    if method.inner_method is None:
         return None
-    probes = sign_probes(query.operator, query.key, method.probes)
-    return probes, ask(apply(query.operator, probes, method=method.solve))
+    probes = sign_probes(query.operator, query.key, method.num_probes)
+    return probes, ask(apply(query.operator, probes, method=method.inner_method))
 
 
 def projected_column(left, operator, right, index):
@@ -232,7 +232,7 @@ def eigenvalue_variation(fixed, value, k, which, *, original):
     −λᵢ² (X⁻¹ dK X)ᵢᵢ for an inverse A = K⁻¹, in the order of the requested spectrum."""
     parts = _eigen_parts(fixed)
     if parts is None:
-        if shapes.gram_factor(original) is not None:
+        if forms.gram_factor(original) is not None:
             raise Unsupported(
                 "the derivative of a Gram spectrum needs its eigenvectors, "
                 "which this plan does not form"
@@ -272,7 +272,7 @@ def eigenvalue_variation(fixed, value, k, which, *, original):
 
 def _eigen_parts(a):
     if not isinstance(a, Kronecker):
-        return shapes.eigen.parts(a)
+        return forms.eigen.parts(a)
     # Exact Kronecker spectra can be read from the axes without saving a whole form.
     parts = tuple(_eigen_parts(axis) for axis in a.factors)
     if any(part is None for part in parts):
@@ -364,12 +364,12 @@ def truncated_coefficients(sigma, keep, reciprocal, s, active, h):
 def divided_differences(function, values, f, lam, f_lam):
     """Column j of the first divided differences of f on the eigenvalues:
     (f(λᵢ) − f(λⱼ)) / (λᵢ − λⱼ), and f′(λᵢ) where λᵢ = λⱼ."""
-    if function.name == "sqrt":
+    if function.name == "sqrtm":
         return 1 / (f + f_lam)
     delta = values - lam
     # The midpoint slope has quadratic relative error in a close pair. It also
     # gives the derivative on an entire repeated-eigenvalue subspace.
-    scale = 1 if function.name == "exp" else kernels.maximum(kernels.abs(values), kernels.abs(lam))
+    scale = 1 if function.name == "expm" else kernels.maximum(kernels.abs(values), kernels.abs(lam))
     near = kernels.le(kernels.abs(delta), tolerance(1, values.dtype, c=1.0) ** (1 / 3) * scale)
     quotient = (f - f_lam) / kernels.where(near, 1, delta)
     return kernels.where(near, function.slope(lam + 0.5 * delta), quotient)

@@ -346,17 +346,17 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
             yield from concrete_kinds(kind)
 
     for abstract in (Leaf, Entrywise):
-        assert abstract.__dict__["serializable"] is False
-    assert Linear.__dict__["serializable"] is False
-    assert TiledKernel.__dict__["serializable"] is False
+        assert abstract.__dict__["_serializable"] is False
+    assert Linear.__dict__["_serializable"] is False
+    assert TiledKernel.__dict__["_serializable"] is False
     concrete = set(concrete_kinds(stx.Operator))
-    assert {kind for kind in concrete if not kind.serializable} == {Linear, TiledKernel}
+    assert {kind for kind in concrete if not kind._serializable} == {Linear, TiledKernel}
     public_operators = {
         kind
         for kind in _record_types().values()
         if issubclass(kind, stx.Operator) and not kind.__name__.startswith("_")
     }
-    assert public_operators == {kind for kind in concrete if kind.serializable}
+    assert public_operators == {kind for kind in concrete if kind._serializable}
 
 
 def test_operator_subclass_roundtrips_without_registration(tmp_path, monkeypatch):

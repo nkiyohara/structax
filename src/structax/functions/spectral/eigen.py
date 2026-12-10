@@ -8,7 +8,7 @@ from ...operators import DFT, Array, Operator, Triangular
 from ...properties import hermitian, normal
 from ...queries import complex_dtype, diagonal, real_dtype, working_precision
 from ...result import Status
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.closure import as_original
 from ...rules.core import properties_of, reduction
 from ...rules.named import apply_preconditioner, ritz_count, start_vector
@@ -34,7 +34,7 @@ from .queries import Eigenpairs, End, _Pencil
 
 
 def _form(shape):
-    return lambda a: (shapes.Request(a, shape),)
+    return lambda a: (factored_forms.FormRequest(a, shape),)
 
 
 def _normalize(x):
@@ -154,13 +154,13 @@ def _scaled_schur(core, basis):
     Eigenpairs,
     where=_ordinary,
     when=hermitian,
-    forms=_form(shapes.eigen),
+    forms=_form(factored_forms.eigen),
     proof="Structax.Dense.eigh",
     reference=f"{_GOLUB}, §8",
 )
 def hermitian_eigenpairs(a: Operator, forms, k: int | None, which: End):
     """Read an orthonormal eigenbasis, and check Hermiticity and the eigenpair equations."""
-    basis, middle = shapes.eigen.parts(forms[0])
+    basis, middle = factored_forms.eigen.parts(forms[0])
     values = as_original(ask(diagonal(middle)), real_dtype(a))
     vectors = _hermitian_basis(a, basis)
     if not int(a.shape[0]):
@@ -184,7 +184,7 @@ def hermitian_eigenpairs(a: Operator, forms, k: int | None, which: End):
 @reduction(
     Eigenpairs,
     where=_ordinary,
-    forms=_form(shapes.schur),
+    forms=_form(factored_forms.schur),
     proof="Structax.Spectral.eigenpairs_schur",
     reference=f"{_GOLUB}, §§7.4–7.6",
 )
@@ -193,7 +193,7 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
     properties = properties_of(a)
     if hermitian in properties:
         raise Unsupported("Hermitian eigenpairs need an orthonormal eigen form")
-    basis, core = shapes.schur.parts(forms[0])
+    basis, core = factored_forms.schur.parts(forms[0])
     dtype = working_precision(a)
     vectors = matrix_array(basis, dtype)
     entries = matrix_array(core, dtype)
@@ -294,7 +294,7 @@ def arnoldi_eigenpairs(a: Operator, k: int, which: End, method: Arnoldi, key: Ar
         raise Unsupported(f"Arnoldi needs a partial count k smaller than {n}")
     if hermitian in properties_of(a):
         raise Unsupported("use Lanczos or LOBPCG for Hermitian eigenpairs")
-    width = min(n, max(20, 2 * k + 1) if method.subspace is None else int(method.subspace))
+    width = min(n, max(20, 2 * k + 1) if method.subspace_dim is None else int(method.subspace_dim))
     if width <= k:
         raise Unsupported("Arnoldi subspace must be larger than k")
 
@@ -306,7 +306,7 @@ def arnoldi_eigenpairs(a: Operator, k: int, which: End, method: Arnoldi, key: Ar
         width=width,
         count=k,
         retain=retain,
-        cycles=int(method.restarts),
+        cycles=int(method.num_restarts),
         largest=which == "largest",
         rtol=tolerance(method, start.dtype),
     )

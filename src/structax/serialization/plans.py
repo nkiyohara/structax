@@ -83,7 +83,7 @@ def plan_summary(plan) -> dict:
         return {
             **{
                 name: str(Poly.constant(getattr(value, name)))
-                for name in ("flops", "memory", "depth")
+                for name in ("flops", "stored_entries", "depth")
             },
             "kernel_flops": {name: str(amount) for name, amount in value.kernel_flops},
         }
@@ -101,7 +101,7 @@ def plan_summary(plan) -> dict:
     core = {
         "version": _VERSION,
         "library_version": _library_version(),
-        "queries": _encode(plan.structure.tree),
+        "queries": _encode(plan._layout.tree),
         "limits": limits,
         "verify_residuals": plan._assembled.graph.verify_residuals,
         "program": sha256(_json(_program_signature(plan._program)).encode("ascii")).hexdigest(),
@@ -246,7 +246,7 @@ def _plan_symbols(rules):
     import sys
 
     from ..egraph.operator_egraph import collect_literal_sum
-    from ..rules import shapes
+    from ..rules import forms
 
     symbols = {"rule:builtin:collect_literal_sum": collect_literal_sum}
     for name, module in tuple(sys.modules.items()):
@@ -255,7 +255,7 @@ def _plan_symbols(rules):
         for value in tuple(vars(module).values()):
             if isinstance(value, type) and (is_dataclass(value) or issubclass(value, Enum)):
                 symbols[_type_name(value)] = value
-            elif isinstance(value, shapes.Shape):
+            elif isinstance(value, forms.FactoredForm):
                 symbols[f"shape:{value.name}"] = value
     for i, rule in enumerate(rules):
         symbols[f"rule:{i}:{rule.name}"] = rule
@@ -277,7 +277,7 @@ class _PlanCodec:
     def encode(self, value):
         from fractions import Fraction
 
-        from ..rules.shapes import Shape
+        from ..rules.forms import FactoredForm
 
         if id(value) in self.names:
             return {"symbol": self.names[id(value)]}
@@ -297,7 +297,7 @@ class _PlanCodec:
             return {"ellipsis": True}
         if isinstance(value, Enum):
             return {"enum": [_type_name(type(value)), self.encode(value.value)]}
-        if isinstance(value, Shape):
+        if isinstance(value, FactoredForm):
             if value.element is None:
                 raise ValueError(f"Cannot persist unregistered shape {value.name!r}")
             return {"each": self.encode(value.element)}
@@ -340,7 +340,7 @@ class _PlanCodec:
     def decode(self, value):
         from fractions import Fraction
 
-        from ..rules.shapes import each
+        from ..rules.forms import each
 
         if value is None or type(value) in (bool, int, str):
             return value
@@ -423,7 +423,7 @@ def save_plan(plan, path):
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
     codec = _PlanCodec(plan.rules)
-    root = codec.encode((plan.structure, plan._assembled, plan.limits, plan.tuning))
+    root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning))
     payload = {"root": root, "objects": codec.objects}
     document = {
         "schema": "structax.plan",

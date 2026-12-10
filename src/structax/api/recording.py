@@ -15,7 +15,7 @@ from weakref import ReferenceType, ref
 from ..kernels.cost import Cost
 from ..planner import report
 from ..properties import Property
-from ..rules.shapes import dense as dense_form
+from ..rules.forms import dense as dense_form
 from ._batch_cost import _batch_cost
 
 if TYPE_CHECKING:
@@ -141,8 +141,10 @@ class PlanRecording:
 
     @property
     def formed_dense_matrix(self) -> bool:
-        """Whether any observed plan uses the `form_matrix` rule."""
-        return any(rule.name == "form_matrix" for plan in self.plans for rule in plan.rules_used)
+        """Whether any observed plan uses the `materialize_dense` rule."""
+        return any(
+            rule.name == "materialize_dense" for plan in self.plans for rule in plan.rules_used
+        )
 
     @property
     def warnings(self) -> tuple[str, ...]:

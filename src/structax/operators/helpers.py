@@ -24,7 +24,7 @@ from ..properties import (
     full_column_rank,
     full_row_rank,
     implied,
-    isometry,
+    isometric,
     positive_semidefinite,
 )
 from ..result import Status
@@ -226,7 +226,7 @@ def transposed_properties(properties):
     swapped = {
         full_column_rank: full_row_rank,
         full_row_rank: full_column_rank,
-        isometry: full_row_rank,
+        isometric: full_row_rank,
     }
     return frozenset(swapped.get(p, p) for p in properties if p != diagonally_dominant)
 

@@ -65,7 +65,7 @@ def test_hutchpp_beats_hutchinson_on_a_decaying_spectrum():
 def test_slq_log_determinant_within_its_standard_error():
     a = action(symmetric, stx.positive_definite)
     estimate = stx.results(
-        stx.logdet(a, method=stx.SLQ(probes=100, steps=n), key=jax.random.key(3)),
+        stx.logdet(a, method=stx.SLQ(num_probes=100, num_steps=n), key=jax.random.key(3)),
     )
     assert within(estimate, np.linalg.slogdet(symmetric)[1])
 

@@ -49,7 +49,7 @@ def _concrete(value):
     return np.array(value, copy=True)
 
 
-def from_scipy(
+def from_scipy_sparse(
     matrix: sp.spmatrix | sp.sparray,
     *properties: Property,
     asarray: Callable | None = None,
@@ -64,9 +64,9 @@ def from_scipy(
     `StaticSparse` operator for sparse direct plans.
     """
     if not sp.issparse(matrix):
-        raise TypeError("from_scipy expects a SciPy sparse matrix or array")
+        raise TypeError("from_scipy_sparse expects a SciPy sparse matrix or array")
     if matrix.ndim != 2:
-        raise ValueError("from_scipy expects a two-dimensional sparse matrix or array")
+        raise ValueError("from_scipy_sparse expects a two-dimensional sparse matrix or array")
     coo = matrix.tocoo()
     if asarray is None:
         from jax.numpy import asarray
@@ -231,7 +231,7 @@ def _save_inverse_factors(operator, limits, rules):
     return visit(operator)
 
 
-def to_scipy(a: Operator, *, format: str = "coo") -> sp.sparray:
+def to_scipy_sparse(a: Operator, *, format: str = "coo") -> sp.sparray:
     """Copy stored sparse structure to a SciPy array without forming a dense matrix.
 
     Supports Sparse, StaticSparse, Diagonal, Identity, Zero, Banded, Permutation,
@@ -242,14 +242,16 @@ def to_scipy(a: Operator, *, format: str = "coo") -> sp.sparray:
     if format not in ("coo", "csr", "csc"):
         raise ValueError('format must be "coo", "csr" or "csc"')
     if isinstance(a, BlockDiagonal):
-        result = sp.block_diag([to_scipy(block) for block in a.blocks])
+        result = sp.block_diag([to_scipy_sparse(block) for block in a.blocks])
     elif isinstance(a, Kronecker):
         parts = iter(a.factors)
-        result = to_scipy(next(parts))
+        result = to_scipy_sparse(next(parts))
         for part in parts:
-            result = sp.kron(result, to_scipy(part), format="coo")
+            result = sp.kron(result, to_scipy_sparse(part), format="coo")
     elif isinstance(a, Sum):
-        parts = [_concrete(w) * to_scipy(term) for w, term in zip(a.weights, a.terms, strict=True)]
+        parts = [
+            _concrete(w) * to_scipy_sparse(term) for w, term in zip(a.weights, a.terms, strict=True)
+        ]
         result = parts[0]
         for part in parts[1:]:
             result = result + part
@@ -309,9 +311,14 @@ def _sparse_leaf(a):
             shape=(a.blocks[0] * p, a.blocks[1] * q),
         )
     raise TypeError(
-        f"to_scipy cannot export {type(a).__name__} as stored sparse entries; "
+        f"to_scipy_sparse cannot export {type(a).__name__} as stored sparse entries; "
         "use stx.to_dense(a) for dense conversion or to_scipy_linear_operator(a) for its action"
     )
 
 
-__all__ = ["from_scipy", "to_scipy", "from_scipy_linear_operator", "to_scipy_linear_operator"]
+__all__ = [
+    "from_scipy_sparse",
+    "to_scipy_sparse",
+    "from_scipy_linear_operator",
+    "to_scipy_linear_operator",
+]

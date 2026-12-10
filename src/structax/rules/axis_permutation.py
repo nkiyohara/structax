@@ -9,7 +9,7 @@ from .. import kernels as k
 from ..algebra import TensorNetwork
 from ..algebra.topology import permutation_sign
 from ..ir import guard, verify_promise
-from ..operators import Applied, Array
+from ..operators import AppliedFunction, Array
 from ..properties import hermitian
 from ..queries import (
     Apply,
@@ -97,7 +97,7 @@ def eigvals_permutation_wires(query: Eigenvalues) -> Array:
 
 def _permutation_exponential(a):
     return (
-        a.function.name == "exp"
+        a.function.name == "expm"
         and isinstance(a.operand, TensorNetwork)
         and axis_permutation(a.operand)
     )
@@ -109,7 +109,7 @@ def _permutation_exponential(a):
     batchable=True,
     proof="Structax.Functions.of_eigen",
 )
-def exponential_permutation_wires(a: Applied, vector: Array) -> Array:
+def exponential_permutation_wires(a: AppliedFunction, vector: Array) -> Array:
     """Apply the exponential in the Fourier coordinates of each permutation cycle."""
     groups = _axis_cycles(a.operand)
     dtype = action_dtype(a, vector)

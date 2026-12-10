@@ -26,7 +26,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     matrices[:, 1, 0] = 1.5 * diagonal[:, 0]  # Require a pivot swap.
     matrices.requires_grad_()
     rhs = torch.arange(1, 7, dtype=diagonal.real.dtype).to(diagonal.dtype).view(3, 2)
-    query = stx.solve(stx.direct_sum(stx.dense, matrices), rhs.flatten())
+    query = stx.solve(stx.mapped_direct_sum(stx.dense, matrices), rhs.flatten())
     plan = stx.plan(query)
     assert any(ins.op == "map" for ins in plan._program.body)
     answer = plan.results(query)
@@ -35,7 +35,9 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     torch.testing.assert_close(answer.value.reshape_as(rhs), dense)
     with jax.enable_x64():
         reference = stx.compute(
-            stx.solve(stx.direct_sum(stx.dense, matrices.detach().numpy()), rhs.flatten().numpy())
+            stx.solve(
+                stx.mapped_direct_sum(stx.dense, matrices.detach().numpy()), rhs.flatten().numpy()
+            )
         )
     np.testing.assert_allclose(answer.value.detach(), reference, rtol=1e-5, atol=1e-6)
     (gradient,) = torch.autograd.grad(answer.value.abs().square().sum(), matrices)
@@ -121,11 +123,11 @@ def _compiled_answers(queries, *, explain=False, limits=stx.Limits()):
     plan = stx.plan(queries, limits=limits)
     _, arrays = separate_inputs(queries)
     # Construct queries and run the planner outside the tensor graph.
-    eager, _ = plan.call(*arrays)
-    compiled, _ = torch.compile(plan.call, backend="eager", fullgraph=True)(*arrays)
+    eager, _ = plan._call(*arrays)
+    compiled, _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
     torch.testing.assert_close(compiled, eager, equal_nan=True)
     if explain:
-        report = torch._dynamo.explain(plan.call)(*arrays)
+        report = torch._dynamo.explain(plan._call)(*arrays)
         assert report.graph_count == 1 and report.graph_break_count == 0
     return plan, compiled
 
@@ -156,7 +158,7 @@ def test_compiled_direct_solve(name):
     elif name == "stack":
         entries = torch.stack((a, 2 * a))
         b, exact = b.repeat(2), torch.block_diag(*entries)
-        queries = stx.solve(stx.direct_sum(stx.dense, entries), b)
+        queries = stx.solve(stx.mapped_direct_sum(stx.dense, entries), b)
     elif name == "woodbury":
         u = off.new_tensor([[1.0], [-0.5], [0.25]])
         operator = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
@@ -216,11 +218,11 @@ def test_compiled_sampling_uses_new_keys_without_recompiling():
         graphs.append(graph)
         return graph.forward
 
-    compiled = torch.compile(plan.call, backend=capture, fullgraph=True)
+    compiled = torch.compile(plan._call, backend=capture, fullgraph=True)
     first, _ = compiled(*arrays)
     rekeyed = tuple(seed + 1 if value is seed else value for value in arrays)
     second, _ = compiled(*rekeyed)
-    eager, _ = plan.call(*rekeyed)
+    eager, _ = plan._call(*rekeyed)
     torch.testing.assert_close(second, eager)
     assert not torch.equal(first[0][0], second[0][0])
     assert len(graphs) == 1
@@ -301,7 +303,7 @@ def test_aot_compiled_rule_gradient_matches_dense(name):
     plan = stx.plan(query)
     _, arrays = separate_inputs(query)
 
-    compiled = torch.compile(plan.call, backend="aot_eager", fullgraph=True)
+    compiled = torch.compile(plan._call, backend="aot_eager", fullgraph=True)
     (((value, status, _),), _) = compiled(*arrays)
     eager = plan.results(query)
     matrix = entries.diag() if name == "diagonal" else entries

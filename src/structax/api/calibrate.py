@@ -37,7 +37,7 @@ def calibrate_hardware(
     if dtype.kind not in "fc":
         raise TypeError("calibrate_hardware needs a floating or complex dtype")
     if name is not None and (not isinstance(name, str) or not name.strip()):
-        raise ValueError("Give the target profile a name")
+        raise ValueError("Give the hardware profile a name")
     host = np.arange(size * size, dtype=np.float64).reshape(size, size)
     host = ((host % 17 - 8) / (32 * size) + np.eye(size)).astype(dtype)
     if selected.name == "torch":

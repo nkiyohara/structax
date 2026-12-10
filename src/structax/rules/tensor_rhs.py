@@ -8,9 +8,9 @@ from ..egraph.contraction import emit_contraction, wire_contraction_paths
 from ..errors import Unsupported
 from ..ir import ask
 from ..operators import Kronecker
-from ..planner.internal_queries import RHSValues
+from ..planner.internal_queries import RightHandSideEntries
 from ..queries import Apply, action_dtype, action_shape, apply
-from . import shapes
+from . import forms as factored_forms
 from .core import Pullback, derivative, reduction
 from .derivatives import _pair
 from .forwarding import as_original
@@ -25,14 +25,16 @@ def _rhs_contraction_choices(a):
 
 
 @reduction(
-    RHSValues, choices=_rhs_contraction_choices, proof="Structax.Hypergraph.monoidal_interchange"
+    RightHandSideEntries,
+    choices=_rhs_contraction_choices,
+    proof="Structax.Hypergraph.monoidal_interchange",
 )
 def tensor_rhs_values(a: TensorNetwork, choice):
-    """Contract RHS entries while bounding the intermediates by the formation limit."""
+    """TensorEntries RHS entries while bounding the intermediates by the formation limit."""
     return emit_contraction(inline_products(a, dense_only=True), choice, allow_output=True)
 
 
-_kronecker_modes = shapes.Shape(
+_kronecker_modes = factored_forms.FactoredForm(
     "independent Kronecker modes",
     lambda a: a.factors if isinstance(a, Kronecker) else None,
     part_names=("mode",),
@@ -76,7 +78,7 @@ def _rhs_modes(rhs, sizes):
 @reduction(
     Apply,
     where=lambda query: isinstance(query.vector, TensorNetwork),
-    forms=lambda a: (shapes.Request(a, _kronecker_modes),),
+    forms=lambda a: (factored_forms.FormRequest(a, _kronecker_modes),),
     structured_rhs=True,
     proof="Structax.Hypergraph.network_tucker",
 )
@@ -97,7 +99,7 @@ def apply_tucker_rhs(query: Apply, forms):
         )
         nodes.append(TensorNode(image, signature, (outer, inner)))
     transformed = replace(rhs, nodes=tuple(nodes), wires=tuple(wires), properties=frozenset())
-    result = ask(RHSValues(transformed))
+    result = ask(RightHandSideEntries(operator=transformed))
     rows, columns = action_shape(a, rhs)
     return as_original(result.reshape(rows + columns), action_dtype(a, rhs))
 
@@ -120,7 +122,7 @@ def tucker_rhs_pullback(query, value, cotangent, *, original):
 
     def pair(operator, vector):
         vector = mask_rhs_columns(vector, active, read_operators=True)
-        action = ask(replace(original, operator=operator, vector=vector), columns=True)
+        action = ask(replace(original, operator=operator, vector=vector), per_column=True)
         return _pair(cotangent, action)
 
     return Pullback(

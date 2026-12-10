@@ -3,7 +3,7 @@
 from .. import checks, kernels
 from ..ir import ask, guard, verify_promise
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Dense,
     Identity,
     Inverse,
@@ -97,7 +97,7 @@ def transpose_symplectic_form(a: SymplecticForm):
 
 
 def _hamiltonian_factor(a):
-    if a.function.name != "exp" or not _real_even_square(a):
+    if a.function.name != "expm" or not _real_even_square(a):
         return None
     if isinstance(a.operand, SymplecticForm):
         return identity(a.shape[0], dtype=a.dtype)
@@ -116,7 +116,7 @@ def _hamiltonian_factor(a):
     where=lambda a: _hamiltonian_factor(a) is not None,
     proof=_PROOF + "symplectic_exp_hamiltonian",
 )
-def symplectic_exponential(a: Applied):
+def symplectic_exponential(a: AppliedFunction):
     """The exponential of JH or HJ is symplectic when H is real symmetric."""
     return (_hamiltonian_factor(a),)
 
@@ -152,7 +152,7 @@ def _certificates(a):
         if isinstance(part, Dense) and symplectic in part.properties:
             yield _verify_dense(part)
         if (
-            isinstance(part, Applied)
+            isinstance(part, AppliedFunction)
             and isinstance(h := _hamiltonian_factor(part), Dense)
             and hermitian in properties_of(h)
         ):
@@ -190,7 +190,7 @@ def solve_symplectic(a: Inverse, vector):
     else:
         image = ask(
             apply(a.operand.T, SymplecticForm.action(kernels.astype(vector, dtype=dtype), m)),
-            columns=True,
+            per_column=True,
         )
         result = SymplecticForm.action(image, m, transpose=True)
     return guard(result, *_certificates(a.operand))

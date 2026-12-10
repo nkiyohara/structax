@@ -20,7 +20,7 @@ def test_plan_diagram_preserves_labels_checks_and_edges():
     with stx.use_backend("numpy"):
         args = np.arange(3.0) + 1, np.ones(3)
         plan = terms.plan(*args)
-        graph = terms.diagram(*args, input_names=["d", "y"])
+        graph = terms.diagram(*args)
         assert isinstance(graph, ir.Diagram)
         node_count = sum('["' in line for line in graph.to_mermaid().splitlines())
         assert repr(graph) == f"Diagram(format='mermaid', nodes={node_count})"

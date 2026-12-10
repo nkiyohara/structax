@@ -13,8 +13,8 @@ from structax.ir import Builder, Value
 from structax.planner.search import _Search
 from structax.queries import LogDet
 from structax.rules.closure import logdet_lowrank_update
+from structax.rules.forms import lowrank_choices, weighted_lowrank_parts
 from structax.rules.identities import woodbury
-from structax.rules.shapes import lowrank_choices, weighted_lowrank_parts
 
 
 def factorizations(plan):

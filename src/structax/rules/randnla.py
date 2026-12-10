@@ -6,7 +6,7 @@ from .. import kernels as k
 from ..errors import Unsupported
 from ..ir import ask, guard, measure, require
 from ..methods import SLQ, Hutchinson, XDiag, XTrace
-from ..operators import Applied, Array, Operator
+from ..operators import AppliedFunction, Array, Operator
 from ..properties import positive_definite
 from ..queries import DiagonalEntries, LogAbsDet, LogDet, SLogDet, Trace, working_precision
 from .core import Pullback, derivative, fusion, properties_of, reduction, tangent
@@ -49,9 +49,9 @@ def _groups(queries, identify):
             tag = (
                 identify(q.operator),
                 identify(q.key),
-                identify(q.method.solve),
+                identify(q.method.inner_method),
                 family,
-                q.method.probes,
+                q.method.num_probes,
             )
             groups.setdefault(tag, (q.operator, []))[1].append(q)
     for a, group in groups.values():
@@ -73,11 +73,11 @@ def shared_probes(a: Operator, queries):
     fixed-key draws.
     """
     if isinstance(queries[0].method, Hutchinson):
-        count = max(q.method.probes for q in queries)
+        count = max(q.method.num_probes for q in queries)
         probes = sign_probes(a, queries[0].key, count)
         images = operator_product(a, queries[0].method)(probes)
         for q in queries:
-            z, y = probes[:, : q.method.probes], images[:, : q.method.probes]
+            z, y = probes[:, : q.method.num_probes], images[:, : q.method.num_probes]
             samples = (
                 k.sum(k.conj(z) * y, axis=0)
                 if isinstance(q, Trace)
@@ -85,7 +85,7 @@ def shared_probes(a: Operator, queries):
             )
             yield _mean(samples)
     else:
-        if len({q.method.probes for q in queries}) != 1:
+        if len({q.method.num_probes for q in queries}) != 1:
             raise Unsupported("shared exchangeable estimators need matching probe counts")
         if any(isinstance(q, DiagonalEntries) and q.offset for q in queries):
             raise Unsupported("XDiag needs the main diagonal")
@@ -114,8 +114,8 @@ def _trace_log(query):
     return (
         isinstance(query, Trace)
         and isinstance(query.method, SLQ)
-        and isinstance(query.operator, Applied)
-        and query.operator.function.name == "log"
+        and isinstance(query.operator, AppliedFunction)
+        and query.operator.function.name == "logm"
     )
 
 
@@ -129,11 +129,11 @@ def _logdet_query(query):
     proof="Structax.Spectral.logdet_slq",
     reference="Ubaru, Chen and Saad (2017), stochastic Lanczos quadrature",
 )
-def trace_log_slq(a: Applied, method: SLQ, key: Array) -> Array:
+def trace_log_slq(a: AppliedFunction, method: SLQ, key: Array) -> Array:
     """Estimate tr(log A) with the same quadrature as logdet(A)."""
-    if a.function.name != "log":
+    if a.function.name != "logm":
         raise Unsupported("this SLQ trace rule requires log(A)")
-    if method.solve is None and method.derivative == "quadrature":
+    if method.inner_method is None and method.derivative == "quadrature":
         raise Unsupported("default SLQ trace(log(A)) uses trace_function_slq")
     return ask(LogDet(operator=a.operand, method=method, key=key))
 
@@ -192,11 +192,11 @@ def shared_lanczos(a: Operator, queries):
     if positive_definite not in properties_of(a):
         raise Unsupported("SLQ log determinant needs a positive definite operator")
     q = queries[0]
-    probes = sign_probes(a, q.key, q.method.probes)
+    probes = sign_probes(a, q.key, q.method.num_probes)
     n = int(a.shape[0])
     if n:
         projection = k.lanczos_tridiagonal(
-            operator_product(a, q.method), probes, steps=min(n, q.method.steps)
+            operator_product(a, q.method), probes, steps=min(n, q.method.num_steps)
         )
         nodes, weights = k.gauss_quadrature(projection.diagonal, projection.off_diagonal)
         valid = k.all(k.isfinite(nodes) & (nodes > 0))

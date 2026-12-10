@@ -8,6 +8,7 @@ from ..result import worst_status
 from ..structure_suggestion import StructureSuggestion
 from ._types import QueryTree, ResultTree
 from .calibrate import calibrate_hardware as calibrate_hardware
+from .domain_functions import DomainFunction
 from .entry import (
     ComputeFunction,
 )
@@ -21,7 +22,7 @@ from .entry import results as results
 from .entry import to_dense as to_dense
 from .factoring import QueryFactory, SupportsFactorQuery
 from .factoring import factor as factor
-from .plans import Plan, clear_plan_caches
+from .plans import CompiledPlan, Plan, clear_plan_caches
 from .recording import (
     DuplicateFactorization,
     PlanRecording,
@@ -33,6 +34,8 @@ __all__ = [
     "Plan",
     "Diagram",
     "ComputeFunction",
+    "DomainFunction",
+    "CompiledPlan",
     "Batch",
     "clear_plan_caches",
     "QueryFactory",

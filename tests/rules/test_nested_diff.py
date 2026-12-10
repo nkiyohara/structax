@@ -67,8 +67,8 @@ def test_nested_inverse(kind, complex_input):
     function = jax.jit(lambda a, b, x: planned(query(a, b, x)))
     directions = (a.T / 7 + 0.2, -b.T / 9 + 0.1, x.T / 5)
     _check_differential(function, reference, (a, b, x), directions)
-    assert list(_instructions(planned.forward.assembled.program.body)).count("lu") == 1
-    for program in (planned.forward.program, planned.reverse.scalar_program):
+    assert list(_instructions(planned._forward.assembled.program.body)).count("lu") == 1
+    for program in (planned._forward.program, planned._reverse.scalar_program):
         assert all(kernels.declaration(op).kind is None for op in _instructions(program.body))
 
 
@@ -131,7 +131,7 @@ def test_nested_normal_function_chain(kind):
 
     da = jnp.array([[1.0, -0.2], [0.7, -0.4]])
     _check_differential(function, reference, (a, b, x), (da, b.T / 5, x / 3))
-    for program in (planned.forward.program, planned.reverse.scalar_program):
+    for program in (planned._forward.program, planned._reverse.scalar_program):
         assert all(kernels.declaration(op).kind is None for op in _instructions(program.body))
 
 

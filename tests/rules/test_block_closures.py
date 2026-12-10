@@ -11,15 +11,15 @@ import structax as stx
 from structax import kernels as k
 from structax.backends import backend_of, use_backend
 from structax.ir import Builder
+from structax.structures._semiseparable.rules import sum_semiseparable_diagonal
 from structax.structures.block_bands.rules import (
     combine_block_banded_terms,
     combine_block_diagonal_terms,
-    combine_stack_diagonal,
+    combine_mapped_direct_sum_diagonal,
     multiply_aligned_block_diagonal,
     multiply_block_banded,
 )
 from structax.structures.hierarchical.rules import sum_hodlr_diagonal, sum_hss_diagonal
-from structax.structures.semiseparable.rules import sum_semiseparable_diagonal
 from structax.structures.tensor_trains import (
     combine_tensor_train_terms,
     multiply_tensor_train_terms,
@@ -105,12 +105,12 @@ def test_direct_sum_closures(backend, stack):
     convert = backend.array
     blocks = convert(np.stack((np.eye(2) * 3, np.eye(2) * 4)))
     a = (
-        stx.direct_sum(stx.dense, blocks)
+        stx.mapped_direct_sum(stx.dense, blocks)
         if stack
         else stx.block_diag(*(stx.dense(blocks[i]) for i in range(2)))
     )
     shifted = stx.assume(2 * a + stx.diag(convert(np.arange(4.0) + 1)), stx.positive_definite)
-    rule = combine_stack_diagonal if stack else combine_block_diagonal_terms
+    rule = combine_mapped_direct_sum_diagonal if stack else combine_block_diagonal_terms
     np.testing.assert_allclose(
         matrix(fused(rule, shifted), convert), 2 * matrix(a, convert) + np.diag(np.arange(4.0) + 1)
     )
@@ -354,7 +354,7 @@ def test_sparse_nested_direct_sum(backend):
 def test_shifted_false_positive_definite_promise(backend, kind):
     convert = backend.array
     if kind == "stack":
-        base = stx.direct_sum(stx.dense, convert(np.tile(np.eye(2), (2, 1, 1))))
+        base = stx.mapped_direct_sum(stx.dense, convert(np.tile(np.eye(2), (2, 1, 1))))
     elif kind == "block":
         base = stx.structures.block_bidiagonal(
             convert(np.tile(np.eye(2), (2, 1, 1))), convert(np.zeros((1, 2, 2)))

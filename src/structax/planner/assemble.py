@@ -18,11 +18,11 @@ from ..queries import (
     promoted_working_dtype,
 )
 from ..result import Status
-from ..rules import infer, shapes
+from ..rules import forms, infer
 from ..rules.core import Rule
 from ..rules.spectral import kept_singular_values, singular_parts
 from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
-from .internal_queries import JointQuery, RHSValues
+from .internal_queries import JointQuery, RightHandSideEntries
 from .structure import InputLayout, bind_inputs, input_slots, separate_inputs
 
 
@@ -260,50 +260,41 @@ def working_results(assembled, output):
 
 def exceeds_work_limits(limits, work):
     return (limits.max_flops is not None and work.flops > limits.max_flops) or (
-        limits.max_memory_entries is not None and work.memory > limits.max_memory_entries
+        limits.max_stored_entries is not None and work.stored_entries > limits.max_stored_entries
     )
 
 
-class LimitExceeded(PlanningError):
-    """An assembled program exceeds a resource cap.
-
-    Keep the measured work and column count for the diagnostic layer. This is a
-    PlanningError also for internal consumers that compile derivative programs.
-    """
-
-    def __init__(self, graph, *, work=None, column_loops=None):
-        self.work = work
-        self.column_loops = column_loops
-        if column_loops is not None:
-            where = "column maps"
-            reasons = (
-                f"column_loops requires {column_loops}, limit {graph.limits.max_column_loops}",
+def resource_limit_error(graph, *, work=None, column_loops=None):
+    """Report the resource cap and retain symbolic work for the diagnostic pass."""
+    if column_loops is not None:
+        where = "column maps"
+        reasons = (f"column_loops requires {column_loops}, limit {graph.limits.max_column_loops}",)
+        options = (
+            f"increase Limits.max_column_loops to {column_loops} or supply a structured reduction",
+        )
+    else:
+        where = "program"
+        reasons = tuple(
+            f"{name} requires {getattr(work, name)}, limit {limit}"
+            for name, limit in (
+                ("flops", graph.limits.max_flops),
+                ("stored_entries", graph.limits.max_stored_entries),
             )
-            options = (
-                f"increase Limits.max_column_loops to {column_loops} "
-                "or supply a structured reduction",
-            )
-        else:
-            where = "program"
-            reasons = tuple(
-                f"{name} requires {getattr(work, name)}, limit {limit}"
-                for name, limit in (
-                    ("flops", graph.limits.max_flops),
-                    ("memory", graph.limits.max_memory_entries),
-                )
-                if limit is not None and getattr(work, name) > limit
-            )
-            options = ("increase the exceeded Limits",)
-        super().__init__("plan", where, reasons, options)
+            if limit is not None and getattr(work, name) > limit
+        )
+        options = ("increase the exceeded Limits",)
+    error = PlanningError("plan", where, reasons, options, details={"column_loops": column_loops})
+    error._work = work
+    return error
 
 
 def check_limits(graph, program):
     """Enforce resource caps without invoking search or diagnostic trials."""
     count = column_loops(program)
     if graph.limits.max_column_loops is not None and count > graph.limits.max_column_loops:
-        raise LimitExceeded(graph, column_loops=count)
+        raise resource_limit_error(graph, column_loops=count)
     if exceeds_work_limits(graph.limits, program.work):
-        raise LimitExceeded(graph, work=program.work)
+        raise resource_limit_error(graph, work=program.work)
 
 
 def components(value):
@@ -490,7 +481,7 @@ class Fragments:
         backend = self.graph.structure.backend
         if isinstance(b, Operator):
             goal = self.graph.residuals[index, "rhs"]
-            _, args = answer_call(RHSValues(b), backend)
+            _, args = answer_call(RightHandSideEntries(operator=b), backend)
             b = self.instantiate(self.choice[goal], args).value
         solution = result.value
         if isinstance(query, Apply):
@@ -501,7 +492,7 @@ class Fragments:
             solution = solution.reshape((a.shape[1], *columns))
         ax = action(a, solution)
         if least_squares and query.rtol is not None:
-            form = Form(operand(a, self.graph.structure.backend), shapes.isometric)
+            form = Form(operand(a, self.graph.structure.backend), forms.isometric)
             left, magnitudes, _ = singular_parts(self.forms.get(form, a))
             keep = kept_singular_values(magnitudes, query.rtol)
             projected = left.H.matvec(b - ax)

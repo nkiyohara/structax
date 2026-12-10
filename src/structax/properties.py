@@ -39,8 +39,8 @@ symplectic = Property("symplectic")  # Real matrices preserving the standard sym
 diagonally_dominant = Property("diagonally_dominant", (invertible,))  # Strict row dominance.
 full_column_rank = Property("full_column_rank")
 full_row_rank = Property("full_row_rank")
-isometry = Property("isometry", (full_column_rank,))
-unitary = Property("unitary", (isometry, invertible, normal))
+isometric = Property("isometric", (full_column_rank,))
+unitary = Property("unitary", (isometric, invertible, normal))
 positive_semidefinite = Property("positive_semidefinite", (hermitian, normal))
 positive_definite = Property("positive_definite", (positive_semidefinite, invertible))
 

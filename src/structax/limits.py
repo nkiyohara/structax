@@ -48,7 +48,7 @@ class HardwareProfile:
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip():
-            raise ValueError("Give the target profile a name")
+            raise ValueError("Give the hardware profile a name")
         for field in (
             "flops_per_second",
             "bytes_per_second",
@@ -124,7 +124,7 @@ class Limits:
     tensor contraction or dense readout of a tensor expression also allows space for
     its output. An explicit limit takes precedence.
 
-    `max_memory_entries` and `max_flops` cap the plan's cost formula evaluated at the input sizes.
+    `max_stored_entries` and `max_flops` cap the plan's cost formula evaluated at the input sizes.
     `max_column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
     `working_dtype` elevates intermediate precision without truncating wider inputs.
     Query values and input derivatives retain their original dtypes. Supported targets
@@ -137,7 +137,7 @@ class Limits:
     """
 
     max_dense_entries: int | None = None
-    max_memory_entries: int | None = None
+    max_stored_entries: int | None = None
     max_flops: int | None = None
     max_column_loops: int | None = None
     search_budget: int = 10_000
@@ -170,7 +170,7 @@ class Limits:
             object.__setattr__(self, "working_dtype", dtype.name)
         for name in (
             "max_dense_entries",
-            "max_memory_entries",
+            "max_stored_entries",
             "max_flops",
             "max_column_loops",
             "search_budget",

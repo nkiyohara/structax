@@ -14,7 +14,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax.backends import jax_parallel, use_backend
 
-ss = importlib.import_module("structax.structures.semiseparable")
+ss = importlib.import_module("structax.structures._semiseparable")
 
 scans_backend = importlib.import_module("structax.backends.scans")
 

@@ -5,7 +5,7 @@ from functools import partial
 import numpy as np
 
 from .. import kernels
-from ..operators import MatrixFunction, Operator, SingularValueMap
+from ..operators import MatrixFunction, Operator, SingularValueFunction
 from .matrix_functions import (
     coshm,
     cosm,
@@ -44,18 +44,20 @@ def singular_value_function(a: Operator, fn) -> Operator:
         TypeError: If `fn` is not callable, or is `stx.fractional_matrix_power` without an exponent.
     """
     if fn in (sqrtm, expm, logm, kernels.sqrt, kernels.exp, kernels.log, np.sqrt, np.exp, np.log):
-        fn = MatrixFunction(fn.__name__.removesuffix("m"))
+        fn = MatrixFunction(fn.__name__.removesuffix("m") + "m")
     elif isinstance(fn, np.ufunc) and fn in (np.cos, np.cosh, np.sin, np.sinh, np.tanh):
         fn = {np.cos: cosm, np.cosh: coshm, np.sin: sinm, np.sinh: sinhm, np.tanh: tanhm}[fn]
     elif isinstance(fn, partial) and fn.func is fractional_matrix_power and not fn.args:
-        fn = MatrixFunction("power", fn.keywords.get("p"))
+        fn = MatrixFunction("fractional_matrix_power", fn.keywords.get("p"))
     elif fn is fractional_matrix_power:
-        raise TypeError("bind the power exponent with functools.partial(power, p=...)")
+        raise TypeError(
+            "bind the power exponent with functools.partial(fractional_matrix_power, p=...)"
+        )
     elif not isinstance(fn, MatrixFunction):
         if not callable(fn):
             raise TypeError("expected a scalar function")
         fn = matrix_function(getattr(fn, "__name__", "scalar"), fn)
-    return SingularValueMap(a, function=fn)
+    return SingularValueFunction(a, function=fn)
 
 
 def singular_nodes(a, nodes):

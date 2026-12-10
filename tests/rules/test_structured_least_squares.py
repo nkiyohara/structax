@@ -20,12 +20,12 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
     if complex_values:
         blocks = blocks + 1j * rng.normal(size=blocks.shape)
         rhs = rhs + 1j * rng.normal(size=rhs.shape)
-    a = stx.direct_sum(lambda b: stx.dense(b, stx.full_column_rank), jnp.asarray(blocks))
+    a = stx.mapped_direct_sum(lambda b: stx.dense(b, stx.full_column_rank), jnp.asarray(blocks))
     matrix = block_diag(*blocks)
     rhs = jnp.asarray(rhs)
     query = stx.lstsq(a, rhs)
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=6))
-    assert "lstsq_stack" in plan.explain(brief=True)
+    assert "lstsq_mapped_direct_sum" in plan.explain(brief=True)
     assert "qr" in plan.explain(brief=True)
     fit = jax.jit(lambda b: plan.results(stx.lstsq(a, b)))(rhs)
     assert fit.status.shape == (3,)
@@ -45,7 +45,7 @@ def test_stack_lstsq_matches_dense_with_a_local_formation_limit(complex_values):
 @pytest.mark.parametrize("options", [{"rtol": 1e-3}, {"rank": 1}])
 def test_stack_cutoff_and_rank_are_global(options):
     blocks = np.array([[[1.0], [0.0]], [[1e-6], [0.0]]])
-    a = stx.direct_sum(lambda b: stx.dense(b, stx.full_column_rank), blocks)
+    a = stx.mapped_direct_sum(lambda b: stx.dense(b, stx.full_column_rank), blocks)
     query = stx.lstsq(a, np.ones(4), **options)
     if "rank" in options:
         # Full rank contradicts this promise at a precision that resolves both singular values.
@@ -80,7 +80,7 @@ def _coupled_design(complex_values, stacked, deficient=None):
     if deficient == "shared":
         shared[:, 1] = shared[:, 0]
     parts = (
-        stx.direct_sum(stx.dense, jnp.asarray(local))
+        stx.mapped_direct_sum(stx.dense, jnp.asarray(local))
         if stacked
         else stx.block_diag(*(stx.dense(jnp.asarray(part)) for part in local))
     )
@@ -98,12 +98,12 @@ def test_coupled_qr_eliminates_local_columns(complex_values, stacked):
     query = stx.lstsq(a, rhs)
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=60))
     assert "lstsq_coupled_qr" in plan.explain(brief=True)
-    assert "form_matrix" not in plan.explain(brief=True)
+    assert "materialize_dense" not in plan.explain(brief=True)
     direct_query = stx.lstsq(stx.dense(jnp.asarray(matrix), stx.full_column_rank), rhs)
     direct_plan = stx.plan(direct_query)
     assert "qr" in direct_plan.explain(brief=True)
     assert plan._program.work.flops < direct_plan._program.work.flops
-    assert plan._program.work.memory < direct_plan._program.work.memory
+    assert plan._program.work.stored_entries < direct_plan._program.work.stored_entries
     fit = plan.results(query)
     direct = direct_plan.results(direct_query)
     np.testing.assert_allclose(fit.unwrap(), direct.unwrap(), rtol=6e-8, atol=1e-6)
@@ -125,13 +125,13 @@ def test_coupled_qr_refuses_unresolved_rank(deficient):
 def test_block_least_squares_matches_dense_reference():
     blocks = np.array([[[1.0], [2.0]], [[3.0], [-1.0]]])
     matrix = np.array([[1.0, 0.0], [2.0, 0.0], [0.0, 3.0], [0.0, -1.0]])
-    operator = stx.direct_sum(
+    operator = stx.mapped_direct_sum(
         lambda block: stx.dense(block, stx.full_column_rank), jnp.asarray(blocks)
     )
     rhs = jnp.arange(1.0, 5.0)
     query = stx.lstsq(operator, rhs)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=2))
-    assert "lstsq_stack" in plan.explain()
+    assert "lstsq_mapped_direct_sum" in plan.explain()
     np.testing.assert_allclose(
         plan(query, errors="raise"),
         np.linalg.lstsq(matrix, rhs, rcond=None)[0],

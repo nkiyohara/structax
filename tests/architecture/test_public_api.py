@@ -60,7 +60,49 @@ def test_public_methods_describe_their_exported_constructors():
 def test_spectral_queries_share_the_same_default_end():
     for query in (stx.eigvals, stx.eigenpairs):
         assert inspect.signature(query).parameters["which"].default == "largest"
-    assert set(inspect.signature(stx.Arnoldi).parameters) == {"subspace", "restarts", "rtol"}
+    assert set(inspect.signature(stx.Arnoldi).parameters) == {
+        "subspace_dim",
+        "num_restarts",
+        "rtol",
+    }
+
+
+def test_rule_author_names_and_tensor_query_signature():
+    forms = stx.rules.forms
+    assert isinstance(forms.sqrt_factor, forms.FactoredForm)
+    assert (
+        forms.sqrt_factor.part_names == forms.qr_sqrt_factor.part_names == ("square-root factor",)
+    )
+    assert stx.default_rules.equivalences == stx.default_rules.of_kind("equivalence")
+    assert inspect.signature(stx.queries.TensorEntries).parameters["operator"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+    assert not hasattr(stx.rules, "network_rewrite")
+    assert not hasattr(stx.rules, "shapes")
+    assert not hasattr(stx.queries, "Contract")
+
+
+@pytest.mark.parametrize(
+    "name, extra",
+    [("expm", ()), ("sqrtm", ()), ("logm", ()), ("fractional_matrix_power", (0.3,)), ("sinm", ())],
+)
+def test_matrix_function_descriptors_match_builder_names(name, extra):
+    op = stx.identity(3)
+    expr = getattr(stx.functions, name)(op, *extra)
+    assert isinstance(expr, stx.operators.AppliedFunction)
+    assert expr.function.name == name
+    assert repr(expr).startswith(f"{name}(Identity(")
+    if extra:
+        assert ", 0.3)" in repr(expr)
+
+
+def test_singular_value_function_displays_the_scalar_action():
+    op = stx.identity(3)
+    mapped = stx.singular_value_function(op, np.sqrt)
+    assert isinstance(mapped, stx.operators.SingularValueFunction)
+    assert repr(mapped).startswith("singular_value_function(Identity(")
+    assert ", sqrt)" in repr(mapped)
+    assert repr(stx.polar(op)).startswith("polar(Identity(")
 
 
 def test_every_rule_states_its_mathematics():
@@ -111,9 +153,9 @@ def test_lean_interop_declares_all():
         "Obligation",
         "Premise",
         "Proof",
-        "Unvalidated",
+        "UnvalidatedStep",
         "Validation",
-        "proof",
+        "prove",
         "theorems",
     }
     assert all(hasattr(lean, name) for name in lean.__all__)
@@ -191,7 +233,7 @@ def test_operator_arguments_report_the_constructor_name(name, args, operand):
         ("block_diag", lambda a: (a,)),
         ("block_diag", lambda a: (stx.identity(2), a)),
         ("multi_dot", lambda a: ((stx.identity(2), a),)),
-        ("direct_sum", lambda a: (lambda _: a, np.ones((1, 2)))),
+        ("mapped_direct_sum", lambda a: (lambda _: a, np.ones((1, 2)))),
     ],
 )
 @pytest.mark.parametrize("operand", [np.eye(2), [[1, 0], [0, 1]], "matrix"])
@@ -350,7 +392,7 @@ TOP_LEVEL = [
     "multi_dot",
     "block",
     "block_diag",
-    "direct_sum",
+    "mapped_direct_sum",
     "linear",
     "jacobian",
     "hessian",
@@ -385,7 +427,7 @@ TOP_LEVEL = [
     "full_column_rank",
     "full_row_rank",
     "unitary",
-    "isometry",
+    "isometric",
     "normal",
     "skew_hermitian",
     "symplectic",
@@ -416,7 +458,7 @@ TOP_LEVEL = [
     "eigenpairs",
     "singular_triplets",
     "generalized_schur",
-    "pencil_eigenpairs",
+    "generalized_eigenpairs",
     "principal_angles",
     "krylov_projection",
     "phi_action",
@@ -500,6 +542,8 @@ CURATED = {
         "Plan",
         "Diagram",
         "ComputeFunction",
+        "DomainFunction",
+        "CompiledPlan",
         "Batch",
         "clear_plan_caches",
         "QueryFactory",
@@ -523,7 +567,7 @@ CURATED = {
         "factorization",
         "reduction",
         "rewrite",
-        "network_rewrite",
+        "equivalence",
         "fusion",
         "derivative",
         "tangent",
@@ -537,6 +581,13 @@ CURATED = {
         "norm_witness",
     ],
     "structures": [
+        "semiseparable",
+        "semiseparable_triangular",
+        "causal_state_space",
+        "block_causal_state_space",
+        "diagonal_low_rank_transitions",
+        "compact_wy_transitions",
+        "householder_transitions",
         "block_toeplitz",
         "block_circulant",
         "bttb",
@@ -568,7 +619,7 @@ CURATED = {
         "analyze_sparse_qr",
         "selected_inverse_entries",
         "sparse_inverse_block",
-        "sparse_cholesky_update",
+        "update_sparse_cholesky",
         "GraphProbing",
         "color_graph",
         "probe_sparse",
@@ -652,8 +703,8 @@ CURATED = {
     "interop.torch": ["ModuleCoordinates", "module_coordinates", "linear", "from_torch_sparse"],
     "interop.lineax": ["from_lineax", "to_lineax"],
     "interop.scipy": [
-        "from_scipy",
-        "to_scipy",
+        "from_scipy_sparse",
+        "to_scipy_sparse",
         "from_scipy_linear_operator",
         "to_scipy_linear_operator",
     ],
@@ -667,14 +718,17 @@ CURATED = {
         "Obligation",
         "Premise",
         "Proof",
-        "Unvalidated",
+        "UnvalidatedStep",
         "Validation",
-        "proof",
+        "prove",
         "theorems",
     ],
 }
 
 RETIRED = [
+    "isometry",
+    "direct_sum",
+    "pencil_eigenpairs",
     "Approx",
     "Batch",
     "CyclicReduction",
@@ -799,9 +853,8 @@ def test_top_level_all_is_the_curated_list():
 
 
 def namespace(name):
-    if name.startswith("interop."):
-        if name != "interop.lean":
-            pytest.importorskip(name.split(".")[-1])
+    if name in {f"interop.{adapter}" for adapter in stx.interop.__all__ if adapter != "lean"}:
+        pytest.importorskip(name.split(".")[-1])
     return importlib.import_module(f"structax.{name}")
 
 
@@ -815,7 +868,22 @@ def test_public_namespaces_do_not_share_names():
     for name in CURATED:
         if not name.startswith("interop."):
             public = namespace(name).__all__
-            assert names.isdisjoint(public)
+            shared = names.intersection(public)
+            if name == "state_space":
+                assert shared == {
+                    "semiseparable",
+                    "semiseparable_triangular",
+                    "causal_state_space",
+                    "block_causal_state_space",
+                    "diagonal_low_rank_transitions",
+                    "compact_wy_transitions",
+                    "householder_transitions",
+                }
+                assert all(
+                    getattr(stx.structures, n) is getattr(stx.state_space, n) for n in shared
+                )
+            else:
+                assert not shared
             names.update(public)
 
 
@@ -836,6 +904,20 @@ def test_extension_modules_do_not_list_documented_names():
         *("structures." + family for family in families),
     ):
         exported = set(getattr(namespace(name), "__all__", ()))
+        if name == "functions":
+            public_builders = {
+                "expm",
+                "logm",
+                "sqrtm",
+                "inv_sqrtm",
+                "fractional_matrix_power",
+                "matrix_function",
+                "singular_value_function",
+                "polar",
+            }
+            assert {n for n in exported if n in names} == public_builders
+            assert all(getattr(stx.functions, n) is getattr(stx, n) for n in public_builders)
+            exported -= public_builders
         if name == "ir":
             assert stx.api.Diagram is stx.ir.Diagram
             exported.discard("Diagram")
@@ -845,6 +927,7 @@ def test_extension_modules_do_not_list_documented_names():
 def test_dir_lists_exactly_the_public_names():
     assert dir(stx) == sorted([*TOP_LEVEL, "__version__"])
     assert dir(stx.structures) == sorted(CURATED["structures"])
+    assert dir(stx.preconditioning) == sorted(CURATED["preconditioning"])
 
 
 def test_import_structax_does_not_load_lazy_namespaces():

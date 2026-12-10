@@ -15,11 +15,11 @@ import pytest
 import structax as stx
 from structax import kernels
 from structax.backends import use_backend
+from structax.structures._semiseparable import semiseparable, semiseparable_triangular
 from structax.structures.block_bands import block_tridiagonal
 from structax.structures.displacement import cauchy_like
 from structax.structures.hierarchical import hodlr, hss
 from structax.structures.lti_state_space import lti_state_space
-from structax.structures.semiseparable import semiseparable, semiseparable_triangular
 from structax.structures.sparse_direct import static_sparse
 from structax.structures.tiled import tiled_kernel
 
@@ -86,7 +86,7 @@ def _operator(family, array):
     if family == "block_diag":
         return stx.block_diag(small, small)
     if family == "stack":
-        return stx.direct_sum(
+        return stx.mapped_direct_sum(
             lambda matrix: stx.dense(matrix, stx.positive_definite),
             array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
         )
@@ -96,8 +96,8 @@ def _operator(family, array):
         return block_tridiagonal(
             array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
             array(np.ones((1, 2, 2)) / 20),
+            None,
             stx.positive_definite,
-            upper=None,
         )
     if family.startswith("semiseparable"):
         args = (
@@ -341,7 +341,7 @@ SPECIALIZATIONS = (
     "apply_product_column",
     "apply_selected_kronecker",
     "apply_structured_block_bidiagonal",
-    "apply_component",
+    "apply_complex_part",
 )
 
 
@@ -433,7 +433,7 @@ def _specialization(name, array):
 
         block = stx.diag(array([3.0, 4.0]))
         op = block_bidiagonal((block, block), (block,))
-    elif name == "apply_component":
+    elif name == "apply_complex_part":
         from structax.operators.expressions import RealPart
 
         op = RealPart(stx.expm(dense))

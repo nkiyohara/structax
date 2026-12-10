@@ -46,7 +46,7 @@ from ...operators.helpers import (
 from ...queries import (
     working_precision,
 )
-from ...rules import shapes
+from ...rules import forms
 from ..displacement import CauchyLike
 
 _TRANSPOSED = ("transpose", "adjoint")
@@ -64,7 +64,7 @@ class LTIStateSpace(Operator):
     d: Array | None = None
     truncated: bool = static(default=False)
     orientation: Orientation = static(default="plain")
-    bound_fields = ()
+    _bound_fields = ()
 
     def __post_init__(self):
         if not isinstance(self.transition, Operator):
@@ -221,7 +221,7 @@ def _affine_action(transition, b, c, d, rhs, dtype):
     inputs = rhs[:, None] if vector else rhs
     sources = b[None, :, None] * inputs[:, None, :]
     dense = isinstance(transition, Dense)
-    weight = shapes.identity_weight(transition)
+    weight = forms.identity_weight(transition)
     transfer = (
         k.astype(transition.oriented(transition.matrix), dtype=dtype)
         if dense
@@ -255,7 +255,7 @@ def _scan_action(a, rhs, action, *, inverse=False, parallel_inverse=False):
     rhs = k.astype(k.flip(rhs) if reverse else rhs, dtype=dtype)
     # Dense composition costs O(state³); keep larger or implicit transitions sequential.
     parallel = (
-        shapes.identity_weight(transition) is not None
+        forms.identity_weight(transition) is not None
         or isinstance(transition, Diagonal)
         or (isinstance(transition, Dense) and transition.shape[0] <= 32)
     )
@@ -263,7 +263,7 @@ def _scan_action(a, rhs, action, *, inverse=False, parallel_inverse=False):
         values = _affine_action(transition, b, c, d, rhs, dtype)
         return k.flip(values) if reverse else values
     if inverse and parallel_inverse:
-        from ..semiseparable.mimo import matrix_affine_prefix
+        from .._semiseparable.mimo import matrix_affine_prefix
 
         pivot = k.sum(c * b) + d
         valid = k.isfinite(pivot) & k.ne(pivot, 0)
@@ -343,7 +343,7 @@ def _dplr_arrays(a, base, like, dtype, action):
             lam = _diagonal_values(term, like, dtype)
             diagonals.append(lam if literal_one(weight) else weight * lam)
             continue
-        left, middle, right = shapes.update_parts(term)
+        left, middle, right = forms.update_parts(term)
         u = k.astype(left.oriented(left.matrix), dtype=dtype)
         w = k.astype(right.oriented(right.matrix), dtype=dtype)
         if not isinstance(middle, Identity):
@@ -553,7 +553,7 @@ register_kinds()
 
 
 def _mimo_lti(transition, b, c, *, length, d):
-    from ..semiseparable import block_causal_state_space
+    from .._semiseparable import block_causal_state_space
 
     length = static_size(length, "length")
     if not isinstance(transition, Operator):

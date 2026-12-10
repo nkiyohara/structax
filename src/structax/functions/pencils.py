@@ -9,7 +9,7 @@ from ..kernels.declare import kernel
 from ..operators import Dense, Diagonal, Identity, Operator, inv
 from ..properties import Property, hermitian
 from ..queries import Query, apply, complex_dtype, diagonal, is_square, solve, working_precision
-from ..rules import shapes
+from ..rules import forms as factored_forms
 from ..rules.core import properties_of, reduction
 from .spectral._common import _finite, _phase, _positive_metric, matrix_array
 from .spectral.queries import Eigenpairs, _Pencil, eigenpairs
@@ -22,7 +22,9 @@ _PROOF = "Structax.CompatibleQZ.pencil"
     Eigenpairs,
     when=_positive_metric,
     where=lambda a: hermitian not in properties_of(a.a),
-    forms=lambda a: (shapes.Request(a.b, shapes.root),) if int(a.shape[0]) else (),
+    forms=lambda a: (
+        (factored_forms.FormRequest(a.b, factored_forms.sqrt_factor),) if int(a.shape[0]) else ()
+    ),
     proof="Structax.CompatibleQZ.metric",
 )
 def metric_eigenpairs(a: _Pencil, forms, k, which):
@@ -30,7 +32,7 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
     dtype = complex_dtype(a)
     if not int(a.shape[0]):
         return kernels.zeros((0,), dtype=dtype), kernels.zeros((0, 0), dtype=dtype)
-    (root,) = shapes.root.parts(forms[0])
+    (root,) = factored_forms.sqrt_factor.parts(forms[0])
     if isinstance(a.a, Dense):
         left = ask(solve(root, matrix_array(a.a, working_precision(a))))
         whitened = Dense(ask(solve(root, left.conj().T)).conj().T)
@@ -104,7 +106,7 @@ def generalized_schur(a: Operator, b: Operator) -> GeneralizedSchur:
     return GeneralizedSchur(operator=_pencil(a, b))
 
 
-def pencil_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
+def generalized_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
     """The homogeneous eigenvalues and right eigenvectors of the pencil (A, B).
 
     Each eigenvalue is a pair (α, β) with β A v = α B v, so that λ = α / β. A pair
@@ -162,7 +164,7 @@ def diagonal_qz(a: _Pencil):
 
 @reduction(
     GeneralizedSchur,
-    forms=lambda a: tuple(shapes.Request(x, shapes.dense) for x in (a.a, a.b)),
+    forms=lambda a: tuple(factored_forms.FormRequest(x, factored_forms.dense) for x in (a.a, a.b)),
     proof="Structax.CompatibleQZ.qz_reconstruction",
     reference=_QZ,
 )

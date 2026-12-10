@@ -32,7 +32,7 @@ def test_polar_and_procrustes(backend, shape):
     p = np.asarray(stx.compute(stx.dense_entries(op), errors="raise"))
     prop = stx.rules.infer(op, stx.default_rules)
     assert (stx.unitary in prop) == (shape[0] == shape[1])
-    assert (stx.isometry in prop) == (shape[0] >= shape[1])
+    assert (stx.isometric in prop) == (shape[0] >= shape[1])
     np.testing.assert_allclose(p, _reference(a, np.ones_like), atol=1e-12)
     # Polar attains the Procrustes trace bound and the corresponding distance.
     s = np.linalg.svd(a, compute_uv=False)
@@ -294,7 +294,7 @@ def test_metric_equations(backend, side):
 
 @pytest.mark.parametrize(
     "kind,rule",
-    [("banded", "banded_cholesky"), ("sparse", "sparse_cholesky"), ("kron", "root_kron")],
+    [("banded", "banded_cholesky"), ("sparse", "sparse_cholesky"), ("kron", "sqrt_factor_kron")],
 )
 def test_structured_metric_factors(kind, rule):
     m = np.diag(np.full(6, 3.0)) + np.diag(np.ones(5), 1) + np.diag(np.ones(5), -1)

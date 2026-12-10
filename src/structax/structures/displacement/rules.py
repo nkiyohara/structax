@@ -14,7 +14,7 @@ from ...operators import (
 )
 from ...properties import assume, hermitian, positive_definite
 from ...queries import Apply, DiagonalEntries, SLogDet, Trace, diagonal, slogdet, working_precision
-from ...rules import shapes
+from ...rules import forms
 from ...rules.core import factorization, reduction, rewrite
 from .algorithms import (
     _general_toeplitz,
@@ -76,7 +76,7 @@ def slogdet_fourier(a: DFT) -> tuple[Array, Array]:
 
 
 @factorization(
-    shapes.solvable,
+    forms.solvable,
     when=(hermitian, positive_definite),
     verifies=(hermitian, positive_definite),
     proof="Structax.Displacement.generalized_schur",
@@ -102,7 +102,7 @@ def superfast_toeplitz(a: Toeplitz) -> Operator:
 
 
 @factorization(
-    shapes.solvable,
+    forms.solvable,
     where=_square_displacement,
     proof="Structax.Displacement.gko_lu",
     reference=_GKO,

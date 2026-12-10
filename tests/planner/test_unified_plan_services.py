@@ -16,21 +16,23 @@ from structax.operators import Diagonal, Guarded, guard_operator
 from structax.planner import report
 from structax.planner.diagnose import planning_error
 from structax.planner.goals import GoalGraph, operand
-from structax.queries import Contract
+from structax.queries import TensorEntries
 from structax.rules import (
     Pullback,
     Rules,
     derivative,
+    equivalence,
     factorization,
-    network_rewrite,
     reduction,
-    shapes,
     tangent,
+)
+from structax.rules import (
+    forms as factored_forms,
 )
 from structax.serialization import load_plan, save_plan
 
 
-@network_rewrite(
+@equivalence(
     statement="A weighted equality wire represents a diagonal matrix.",
     proof="Test.WeightedWire.diagonalEntries",
     when=stx.symmetric,
@@ -46,20 +48,20 @@ expose_diagonal_wire = replace(
 )
 
 
-@reduction(Contract, when=stx.positive_definite)
+@reduction(TensorEntries, when=stx.positive_definite)
 def contract_diagonal_wire(a: Diagonal):
     positive = verify_promise(stx.positive_definite, a, kernels.all(a.values > 0))
     return guard(kernels.diag(a.values), positive)
 
 
-@derivative(Contract, producers=(contract_diagonal_wire,))
+@derivative(TensorEntries, producers=(contract_diagonal_wire,))
 def pull_back_diagonal_wire(query, value, cotangent):
     return Pullback(
         {}, lambda a: kernels.real(kernels.sum(kernels.conj(cotangent) * wire_entries(a)))
     )
 
 
-@tangent(Contract, producers=(contract_diagonal_wire,))
+@tangent(TensorEntries, producers=(contract_diagonal_wire,))
 def tangent_diagonal_wire(query, value, d):
     return d(lambda q: wire_entries(q.operator))
 
@@ -71,9 +73,13 @@ def wire_entries(network):
 def wire_rules():
     rules = stx.default_rules
     contract_rules = (
-        *(rule for rule in rules.reductions_for(Contract) if Contract in rule.query_types),
-        *rules.differentials_for("derivative", Contract),
-        *rules.differentials_for("tangent", Contract),
+        *(
+            rule
+            for rule in rules.reductions_for(TensorEntries)
+            if TensorEntries in rule.query_types
+        ),
+        *rules.differentials_for("derivative", TensorEntries),
+        *rules.differentials_for("tangent", TensorEntries),
     )
     return Rules(
         (
@@ -94,7 +100,7 @@ def queries(kind, *, diagonal=None):
     if kind != "contract":
         result["solution"] = stx.solve(matrix, np.array([1.0, 2.0]))
     if kind != "structured":
-        result["entries"] = {4: Contract(network)}
+        result["entries"] = {4: TensorEntries(operator=network)}
     return result
 
 
@@ -120,7 +126,7 @@ def test_unified_plan_reporting_and_derivative_diagrams(kind):
             entries = plan.results(question)["entries"]
             assert list(entries) == [4] and entries[4].status_name == "OK"
             np.testing.assert_array_equal(entries[4].value, np.diag([2.0, 3.0]))
-            assert "entries.4 = contract(" in brief
+            assert "entries.4 = tensor_entries(" in brief
             assert {expose_diagonal_wire, contract_diagonal_wire} <= set(plan.rules_used)
             assert all(
                 source in primal
@@ -132,7 +138,7 @@ def test_unified_plan_reporting_and_derivative_diagrams(kind):
             )
             network = question["entries"][4].operator
             named = stx.explain(question, names={network: "W"}, rules=wire_rules(), brief=True)
-            assert "entries.4 = contract(W)" in named
+            assert "entries.4 = tensor_entries(W)" in named
 
         assert any(p == stx.positive_definite for _, p in plan.verified)
         assert any(p in (stx.hermitian, stx.symmetric) for _, p in plan.relied_on)
@@ -174,7 +180,7 @@ def test_unified_goal_graph_records_guarded_network_provenance():
         assert isinstance(graph, GoalGraph)
         assert isinstance(graph.operator_egraph, OperatorEGraph)
         contract, apply = (goal for goal, _ in graph.roots)
-        assert contract.query is Contract
+        assert contract.query is TensorEntries
         network = contract.operator.read()
         assert isinstance(network, TensorNetwork)
         guarded = apply.operator.read()
@@ -214,7 +220,7 @@ def guarded_query():
 
 @pytest.mark.parametrize("kind", ["structured", "contract", "mixed"])
 @pytest.mark.parametrize(
-    ("field", "metric"), [("max_flops", "flops"), ("max_memory_entries", "memory")]
+    ("field", "metric"), [("max_flops", "flops"), ("max_stored_entries", "stored_entries")]
 )
 def test_unified_plan_limits_are_diagnostic(kind, field, metric):
     with stx.use_backend("numpy"):
@@ -222,7 +228,7 @@ def test_unified_plan_limits_are_diagnostic(kind, field, metric):
         rules = wire_rules()
         with pytest.raises(stx.PlanningError) as failure:
             stx.plan(question, rules=rules, limits=stx.Limits(**{field: 1}))
-        task = failure.value.task()
+        task = failure.value.details()
         assert task["exceeded"][metric]["limit"] == 1
         assert task["required_limits"][field] > 1
         assert any(field in option for option in failure.value.options)
@@ -287,25 +293,27 @@ def test_unified_plan_save_load_and_cache(kind, tmp_path, monkeypatch):
 
 
 def test_contract_formation_limit_identifies_tensor_generator_and_guarded_source():
-    @factorization(shapes.dense)
+    @factorization(factored_forms.dense)
     def form_stored_diagonal(a: TensorNetwork):
         operator = a.nodes[0].value
         diagonal = operator.operator if isinstance(operator, Guarded) else operator
         return stx.dense(kernels.diag(diagonal.values))
 
-    @reduction(Contract, forms=lambda a: (shapes.Request(a, shapes.dense),))
+    @reduction(
+        TensorEntries, forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),)
+    )
     def read_formed_entries(a: TensorNetwork, forms):
         return forms[0].matrix
 
     with stx.use_backend("numpy"):
         diagonal = stx.diag(np.array([2.0, 3.0]))
         guarded = guard_operator(diagonal, np.array(stx.Status.VIOLATED), origin="tensor factor")
-        question = {"matrix": Contract(TensorNetwork.from_array(guarded))}
+        question = {"matrix": TensorEntries(operator=TensorNetwork.from_array(guarded))}
         rules = Rules((form_stored_diagonal, read_formed_entries))
 
         with pytest.raises(stx.PlanningError) as failure:
             stx.plan(question, rules=rules, limits=stx.Limits(max_dense_entries=1))
-        task = failure.value.task()
+        task = failure.value.details()
         assert task["output"] == "matrix"
         assert task["required_limits"] == {"max_dense_entries": 4}
         assert task["exceeded"]["dense_entries"] == {"formula": "4", "value": 4, "limit": 1}
@@ -327,7 +335,7 @@ def test_contract_formation_limit_identifies_tensor_generator_and_guarded_source
         }
         diagnosed = planning_error(replace(graph, refusals=unmeasured))
         assert diagnosed.options == failure.value.options
-        assert diagnosed.task()["required_limits"] == {"max_dense_entries": 4}
+        assert diagnosed.details()["required_limits"] == {"max_dense_entries": 4}
 
         plan = stx.plan(question, rules=rules, limits=stx.Limits(max_dense_entries=4))
         assert isinstance(report.locations(plan._graph)["K.nodes[0]"], TensorNode)

@@ -5,7 +5,7 @@ from ...backends import working_dtype
 from ...checks import tolerance as roundoff
 from ...ir import ask, guard, hold, measure, require
 from ...methods import ArnoldiFunction, tolerance
-from ...operators import Applied
+from ...operators import AppliedFunction
 from ...queries import Apply, apply, working_precision
 from ...result import Status
 from ...rules.core import Pullback, derivative, reduction, tangent
@@ -100,14 +100,14 @@ def _function(a, h, size):
 
 
 @reduction(Apply, batchable=False, method=ArnoldiFunction, proof=_PROOF, reference=_REFERENCE)
-def apply_function_arnoldi(a: Applied, vector: Array, method: ArnoldiFunction):
+def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFunction):
     """Evaluate f on the small Hessenberg projection for each RHS."""
     dtype = working_precision(a, vector)
     columns = _columns(as_original(vector, dtype))
     n, count = map(int, columns.shape)
     if not n or not count:
         return kernels.zeros(vector.shape, dtype=dtype, like=vector)
-    steps = min(n, method.steps)
+    steps = min(n, method.num_steps)
     values, passes, checks, errors, residuals, iterations = [], [], [], [], [], []
     # CPU Schur is not batch-transformable on every backend. Each RHS has
     # independent Ritz data and status, including the zero column.

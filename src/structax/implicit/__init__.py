@@ -13,7 +13,7 @@ from math import isfinite
 from operator import index
 from typing import Any, Literal
 
-from .._domain import domain_function
+from ..api.domain_functions import domain_function
 from ..limits import Limits as Limits
 from ..methods import Method as Method
 from ..operators import Operator as Operator
@@ -37,7 +37,7 @@ def find_root(
     x0: Any,
     *args: Any,
     jacobian: Callable[..., Operator] | None = None,
-    linear_method: Method | None = None,
+    inner_method: Method | None = None,
     limits: Limits | None = None,
     atol: float = 1e-10,
     max_iterations: int = 50,
@@ -57,7 +57,7 @@ def find_root(
     states use PyTorch's own PyTree registry, which keeps insertion order.
     The default uses AD. Up to 256 default coordinates receive
     a dense formation budget; larger systems need structure, an iterative
-    ``linear_method`` or explicit ``limits``.
+    ``inner_method`` or explicit ``limits``.
 
     Complex states are holomorphic by default. ``holomorphic=False`` represents
     each complex leaf by its real entries followed by its imaginary entries;
@@ -81,7 +81,7 @@ def find_root(
     values or ``functools.partial`` raises ``ValueError`` instead of silently
     receiving a zero derivative.
 
-    ``linear_method`` controls Newton's linear solves. ``derivative_method`` defaults to
+    ``inner_method`` controls Newton's linear solves. ``derivative_method`` defaults to
     that method; ``derivative_method="direct"`` explicitly selects direct solves.
     ``derivative_rtol`` overrides the iterative relative tolerance
     for both JVP and VJP. Direct derivatives retain one factor at the final
@@ -89,11 +89,11 @@ def find_root(
     Iterative derivatives retain the operator. Diagnostics are nondifferentiable.
     Only first derivatives are supported.
     """
-    if linear_method is not None and not isinstance(linear_method, Method):
-        raise TypeError("linear_method must be a Method or None")
+    if inner_method is not None and not isinstance(inner_method, Method):
+        raise TypeError("inner_method must be a Method or None")
     require_explicit_parameters(residual)
     options = dict(
-        method=linear_method,
+        method=inner_method,
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
@@ -126,9 +126,9 @@ def minimize(
     *args: Any,
     hessian: Callable[..., Operator] | None = None,
     method: BFGS | LBFGS | None = None,
-    linear_method: Method | None = None,
+    inner_method: Method | None = None,
     constraints: tuple[Operator, Any] | None = None,
-    check_minimum: bool = True,
+    verify_minimum: bool = True,
     limits: Limits | None = None,
     atol: float = 1e-10,
     max_iterations: int = 50,
@@ -150,27 +150,27 @@ def minimize(
     ``ValueError``; pass it as an argument.
 
     ``BFGS()`` and ``LBFGS(history_size=10)`` select Armijo quasi-Newton iterations;
-    `method=None` selects Newton, with `linear_method` choosing its linear solver.
+    `method=None` selects Newton, with `inner_method` choosing its linear solver.
     Constraints cannot be combined
     with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
     equation, using the same derivative controls as `find_root`.
 
     By default, Hessian/KKT inertia certifies strict local minimality, including
     stationary initial states. Singular solutions are UNRESOLVED and negative
-    feasible curvature is VIOLATED. Set ``check_minimum=False`` to request only
+    feasible curvature is VIOLATED. Set ``verify_minimum=False`` to request only
     stationarity, useful for matrix-free solves without a certificate budget.
     Certificates obey ``limits`` and do not establish global convexity.
     Every method also evaluates the objective at the returned state: a nonfinite
     value is UNRESOLVED, even when its gradient and Hessian are finite.
     """
-    if linear_method is not None and not isinstance(linear_method, Method):
-        raise TypeError("linear_method must be a Method or None")
+    if inner_method is not None and not isinstance(inner_method, Method):
+        raise TypeError("inner_method must be a Method or None")
     require_explicit_parameters(objective)
     options = dict(
         method=method,
-        linear_method=linear_method,
+        inner_method=inner_method,
         constraints=constraints,
-        check_minimum=check_minimum,
+        verify_minimum=verify_minimum,
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,

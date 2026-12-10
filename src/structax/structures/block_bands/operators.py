@@ -85,7 +85,7 @@ def _band_action(items, rows, columns, row_width, column_width, vector, dtype):
 class BlockBanded(Leaf):
     """Block diagonals, with positive offsets above the main block diagonal."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
@@ -174,7 +174,7 @@ def block_banded(
     return assume(BlockBanded(bands, offsets, blocks), *properties)
 
 
-def block_tridiagonal(diagonal, lower, *properties: Property, upper=None) -> BlockBanded:
+def block_tridiagonal(diagonal, lower, upper=None, *properties: Property) -> BlockBanded:
     """Build a block tridiagonal map. Omit upper to use the adjoints of lower.
 
     With upper omitted, the diagonal blocks must be Hermitian. Empty maps use
@@ -214,7 +214,7 @@ class BlockBidiagonal(Leaf):
     is used.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     diagonal: Array | tuple[Operator, ...] | MappedDirectSum
     off_diagonal: Array | tuple[Operator, ...] | MappedDirectSum
@@ -323,7 +323,7 @@ class BlockBidiagonal(Leaf):
         diagonal, off, _ = self._entries()
         return _band_norm(diagonal) + _band_norm(off)
 
-    def apply_parts(self, vector, action, *aligned):
+    def _apply_parts(self, vector, action, *aligned):
         if not self.structured:
             return self.matvec(vector)
         diagonal, off, lower = self._operators()
@@ -340,7 +340,7 @@ class BlockBidiagonal(Leaf):
 
     def matvec(self, x):
         if self.structured:
-            return self.apply_parts(x, lambda part, value: part.matvec(value))
+            return self._apply_parts(x, lambda part, value: part.matvec(value))
         diagonal, off, lower = self._entries()
         count, width, _ = diagonal.shape
         items = ((0, diagonal), (-1 if lower else 1, off))
@@ -358,17 +358,19 @@ def _block_bidiagonal_solve(op: BlockBidiagonal) -> bool:
     return True
 
 
-def block_bidiagonal(diagonal, off_diagonal, *properties: Property, lower: bool = True) -> Operator:
+def block_bidiagonal(
+    diagonal, off_diagonal, *properties: Property, upper: bool = False
+) -> Operator:
     """Build from operator sequences, direct sums, stacks, or 3-D arrays.
 
-    Array diagonal blocks read only the triangle selected by `lower`, as in `triangular`.
+    Array diagonal blocks read only the triangle selected by `upper`, as in `triangular`.
     """
     structured = isinstance(diagonal, (BlockDiagonal, MappedDirectSum)) or (
         isinstance(diagonal, Sequence) and all(isinstance(part, Operator) for part in diagonal)
     )
     if not structured:
         diagonal, off_diagonal = array_input(diagonal, 3), array_input(off_diagonal, 3)
-    return assume(BlockBidiagonal(diagonal, off_diagonal, lower=lower), *properties)
+    return assume(BlockBidiagonal(diagonal, off_diagonal, lower=not upper), *properties)
 
 
 def _stack(values):
@@ -396,7 +398,7 @@ def _rotation_rows(rows, columns, lower):
 class BandedQ(Leaf):
     """Thin orthonormal factor stored as adjacent two-row rotations."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     rotations: Array
     size: tuple[int, int] = static()
@@ -431,8 +433,8 @@ class BandedQ(Leaf):
 
 
 def periodic_block_tridiagonal(
+    diagonal,
     lower,
-    diag,
     upper,
     corner_lower,
     corner_upper,
@@ -444,7 +446,7 @@ def periodic_block_tridiagonal(
     See L. G. Molinari, Linear Algebra Appl. 429 (2008), for block tridiagonal
     matrices with corners. The `core_properties` apply before adding the corners.
     """
-    core = block_tridiagonal(diag, lower, *core_properties, upper=upper)
+    core = block_tridiagonal(diagonal, lower, upper, *core_properties)
     count, width = core.blocks[0], core.bands[0].shape[1]
     corner_lower, corner_upper = array_input(corner_lower, 2), array_input(corner_upper, 2)
     if corner_lower.shape != (width, width) or corner_upper.shape != (width, width):
@@ -467,7 +469,7 @@ def periodic_block_tridiagonal(
     if count == 2:
         lower, diagonal, upper = core.bands
         return block_tridiagonal(
-            diagonal, k.add(lower, corner_lower), *properties, upper=k.add(upper, corner_upper)
+            diagonal, k.add(lower, corner_lower), k.add(upper, corner_upper), *properties
         )
     first = k.arange(core.bands[0], n=width)
     endpoints = selection(k.concatenate((first, first + (count - 1) * width)), core.shape[0]).H
@@ -510,6 +512,8 @@ class InverseBlocks(Query):
 
     def output_spec(self, properties):
         a = self.operator
+        if not isinstance(a, BlockBanded):
+            raise Unsupported("selected inverse blocks require the original block grid")
         width = a.bands[0].shape[1]
         return (a.blocks[0] - abs(self.offset), width, width), working_precision(a)
 

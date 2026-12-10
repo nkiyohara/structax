@@ -67,6 +67,10 @@ __all__ = [
 ]
 
 
+def __dir__() -> list[str]:
+    return sorted(__all__)
+
+
 def _builder():
     try:
         return current()
@@ -398,7 +402,9 @@ def _adi_regions(step, solution, left, right):
 @kernels.kernel(
     result=lambda step, x, p, q: ((x.shape, x.dtype), ((), "index")),
     flops=lambda step, x, p, q: p.shape[0] * (1 + sum(i.work.flops for i in step.body)),
-    memory=lambda step, x, p, q: 2 * prod(x.shape) + sum(i.work.memory for i in step.body) + 1,
+    memory=lambda step, x, p, q: (
+        2 * prod(x.shape) + sum(i.work.stored_entries for i in step.body) + 1
+    ),
     regions=_adi_regions,
     kind="iteration",
 )
@@ -514,7 +520,7 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
 
     if dtype.kind != "c" and arithmetic.kind == "c":
         solution = kernels.real(solution)
-    ax = ask(apply(a.operand, solution), columns=True)
+    ax = ask(apply(a.operand, solution), per_column=True)
     converged = within_tolerance(ax, vector, rtol, method.atol)
     measure("iterations", kernels.ones(width, dtype="index", like=rhs) * count)
     return guard(solution, require(converged, Status.NOT_CONVERGED, per_column=True))

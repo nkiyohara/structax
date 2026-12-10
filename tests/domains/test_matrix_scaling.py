@@ -61,7 +61,7 @@ def test_known_plan_and_transport_cost(backend, kind):
             np.testing.assert_allclose(sol.u, np.exp(f), rtol=1e-11)
             np.testing.assert_allclose(sol.v, np.exp(g), rtol=1e-11)
         x = np.arange(6.0).reshape(3, 2) - 1
-        np.testing.assert_allclose(sol.apply(array(x)), P @ x, atol=2e-12)
+        np.testing.assert_allclose(sol.matvec(array(x)), P @ x, atol=2e-12)
         np.testing.assert_allclose(sol.rmatvec(array([1.0, -2.0])), P.T @ [1.0, -2.0], atol=2e-12)
         np.testing.assert_allclose(sol.inner(array(x.T)), np.sum(P * x.T), atol=2e-12)
         cost = -0.4 * log_kernel
@@ -84,7 +84,7 @@ def test_matrix_free_actions_and_iteration_budget():
         ans = matrix_scaling.results(R, C, kernel=kernel, max_iterations=0)
         assert ans.ok and ans.value.iterations == 0
         assert isinstance(ans.value.operator, stx.operators.Product)
-        np.testing.assert_allclose(ans.value.apply(np.ones(3)), R)
+        np.testing.assert_allclose(ans.value.matvec(np.ones(3)), R)
         ans = matrix_scaling.results(R[::-1], C, kernel=kernel, max_iterations=1, rtol=1e-14)
         assert ans.status == stx.Status.NOT_CONVERGED
         assert ans.value.iterations == 1 and ans.value.row_residual > 1e-14
@@ -176,7 +176,7 @@ def test_implicit_potential_and_plan_derivatives(backend, kind):
             return (
                 array(weight) @ sol.log_u
                 + array(probe) @ sol.log_v
-                + array(weight) @ sol.apply(array(probe))
+                + array(weight) @ sol.matvec(array(probe))
             )
 
         inputs = tuple(map(array, (theta, rows, cols)))
@@ -316,7 +316,7 @@ def test_cold_kernel_crossing_and_gmres_derivative():
         assert result.ok
         assert result.value.iterations > 1000
         np.testing.assert_allclose(
-            result.value.apply(jnp.eye(2)), [[0.4, 0.22], [0.0, 0.38]], atol=3e-13
+            result.value.matvec(jnp.eye(2)), [[0.4, 0.22], [0.0, 0.38]], atol=3e-13
         )
 
         def free_potential(scale):
@@ -350,7 +350,9 @@ def test_positive_structured_actions(kind):
         )
         np.testing.assert_allclose(sol.u, u, atol=1e-10)
         np.testing.assert_allclose(sol.v, v, atol=1e-10)
-        np.testing.assert_allclose(sol.apply(np.arange(3.0)), expected @ np.arange(3.0), atol=1e-10)
+        np.testing.assert_allclose(
+            sol.matvec(np.arange(3.0)), expected @ np.arange(3.0), atol=1e-10
+        )
 
 
 @pytest.mark.parametrize("logarithmic", [True, False])
@@ -399,7 +401,7 @@ def test_operator_rescales_before_applying_near_overflow():
                 rtol=1e-12,
                 errors="raise",
             )
-            np.testing.assert_allclose(sol.apply(np.ones(3)), expected.sum(axis=1), atol=2e-12)
+            np.testing.assert_allclose(sol.matvec(np.ones(3)), expected.sum(axis=1), atol=2e-12)
 
 
 def test_signed_structured_kernel_with_positive_marginals():
@@ -417,7 +419,7 @@ def test_float32_default_and_direct_marginal_sensitivities():
         dr = np.array([0.3, -0.3], dtype=np.float32)
         dc = np.zeros_like(cols)
         df, dg = sol.potential_jvp(dr, dc)
-        plan = sol.apply(np.eye(3, dtype=np.float32))
+        plan = sol.matvec(np.eye(3, dtype=np.float32))
         weighted = (df[:, None] + dg) * plan
         np.testing.assert_allclose(weighted.sum(axis=1), dr, atol=3e-6)
         np.testing.assert_allclose(weighted.sum(axis=0), dc, atol=3e-6)

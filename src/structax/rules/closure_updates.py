@@ -28,11 +28,11 @@ from ..queries import (
     working_precision,
 )
 from ..result import Status
-from . import core, shapes
+from . import core
+from . import forms as factored_forms
 from .closure_parts import Array, _selected_principal, determinant_of_part, weighted_dense_parts
 from .core import reduction
-from .forwarding import as_original
-from .shapes import (
+from .forms import (
     LowRankChoice,
     adjoint_update_bases,
     hermitian_update_core,
@@ -43,6 +43,7 @@ from .shapes import (
     positive_capacitance,
     weighted_lowrank_parts,
 )
+from .forwarding import as_original
 
 
 @reduction(
@@ -132,7 +133,7 @@ def _diagonal_selection_gram(base, basis):
     return (
         isinstance(basis, Selection)
         and basis.orientation in ("plain", "conjugate")
-        and shapes.diagonal_expression(base)
+        and factored_forms.diagonal_expression(base)
     )
 
 
@@ -165,7 +166,7 @@ def _inverse_diagonal_root(root):
 def _selection_update_choices(a):
     if not isinstance(a, Sum):
         return
-    updates = [i for i, term in enumerate(a.terms) if not shapes.diagonal_expression(term)]
+    updates = [i for i, term in enumerate(a.terms) if not factored_forms.diagonal_expression(term)]
     if len(updates) != 1:
         return
     (update,) = updates
@@ -198,10 +199,10 @@ def solve_whitened_update(a: Inverse, vector: Array, *, choice: int) -> Array:
     base, basis, middle, weight, small = _selection_update(coefficient, choice)
     root = lowrank_gram_root(base, basis)
     reciprocal = _inverse_diagonal_root(root)
-    solution = ask(solve(base, vector), columns=True)
-    coordinates = ask(apply(reciprocal @ basis.H, solution), columns=True)
-    solved = ask(solve(small, coordinates), columns=True)
-    correction = ask(apply(inv(base) @ basis @ middle @ root, solved), columns=True)
+    solution = ask(solve(base, vector), per_column=True)
+    coordinates = ask(apply(reciprocal @ basis.H, solution), per_column=True)
+    solved = ask(solve(small, coordinates), per_column=True)
+    correction = ask(apply(inv(base) @ basis @ middle @ root, solved), per_column=True)
     return guard(
         solution - (correction if literal_one(weight) else weight * correction),
         verify_promise(positive_definite, coefficient, kernels.isfinite(ask(logdet(small)))),
@@ -214,7 +215,10 @@ def _selection_sample_forms(a):
     for _, choice in _selection_update_choices(a):
         base, basis, middle, _, weight = weighted_lowrank_parts(a, choice)
         small = hermitian_update_core(base, basis, middle, weight, a.dtype)
-        yield shapes.Request(base, shapes.root), shapes.Request(small, shapes.root)
+        yield (
+            factored_forms.FormRequest(base, factored_forms.sqrt_factor),
+            factored_forms.FormRequest(small, factored_forms.sqrt_factor),
+        )
 
 
 def _sample_selection_update(a, forms, key, count, choice, *, inverse):
@@ -222,16 +226,16 @@ def _sample_selection_update(a, forms, key, count, choice, *, inverse):
         raise Unsupported("a sample needs a random key")
     base, basis, middle, weight, small = _selection_update(a, choice)
     reciprocal = _inverse_diagonal_root(lowrank_gram_root(base, basis))
-    (base_root,), (core_root,) = (shapes.root.parts(form) for form in forms)
+    (base_root,), (core_root,) = (factored_forms.sqrt_factor.parts(form) for form in forms)
     dtype = working_precision(a)
     base_key, core_key = kernels.split_key(key, count=2)
     initial = _standard_draw(base_key, base.shape[0], count, dtype)
     noise = _standard_draw(core_key, small.shape[0], count, dtype)
     whitened = inv(base_root) @ basis @ reciprocal
-    coordinates = ask(apply(whitened.H, initial), columns=True)
-    draw = ask(apply(inv(core_root.H) if inverse else core_root, noise), columns=True)
-    updated = initial + ask(apply(whitened, draw - coordinates), columns=True)
-    value = ask(apply(inv(base_root.H) if inverse else base_root, updated), columns=True)
+    coordinates = ask(apply(whitened.H, initial), per_column=True)
+    draw = ask(apply(inv(core_root.H) if inverse else core_root, noise), per_column=True)
+    updated = initial + ask(apply(whitened, draw - coordinates), per_column=True)
+    value = ask(apply(inv(base_root.H) if inverse else base_root, updated), per_column=True)
     return guard(
         value,
         verify_promise(positive_definite, a, kernels.isfinite(ask(logdet(small)))),

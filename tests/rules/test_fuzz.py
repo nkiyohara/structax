@@ -33,7 +33,7 @@ from structax.planner.assemble import assemble
 from structax.planner.extract import extract
 from structax.planner.search import search
 from structax.planner.structure import bind_inputs, separate_inputs
-from structax.rules.shapes import congruent_product, positive_literal_weights
+from structax.rules.forms import congruent_product, positive_literal_weights
 
 SEEDS = range(int(os.environ.get("STRUCTAX_FUZZ", 40)))
 
@@ -277,11 +277,11 @@ def _plan_counts(stratum, cases):
                 refusals[reasons[0]] += 1
             else:
                 formed += any(
-                    c.rule and c.rule.name == "form_matrix" for c in plan._choice.values()
+                    c.rule and c.rule.name == "materialize_dense" for c in plan._choice.values()
                 )
     passed = total - sum(refusals.values())
     print(
-        f"{stratum}: {passed}/{total} queries planned, {formed} used form_matrix.",
+        f"{stratum}: {passed}/{total} queries planned, {formed} used materialize_dense.",
         refusals.most_common(),
     )
     return passed, total

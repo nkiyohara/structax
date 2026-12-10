@@ -24,7 +24,7 @@ from ..fields import Structured, array_leaves, dataclass_fields, map_container, 
 from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Factored,
     Guarded,
     Inverse,
@@ -42,12 +42,12 @@ from ..queries import (
     dense_entries,
     entry_dtype,
 )
-from ..rules import shapes
+from ..rules import forms
 from ..rules.derivatives import has_nested_action, operator_variation
 from .assemble import Fragments, components
 from .extract import select
 from .goals import Form, Operand, make_query, operand
-from .internal_queries import RHSValues
+from .internal_queries import RightHandSideEntries
 from .search import search, split_guards
 from .structure import bind_inputs, separate_inputs
 
@@ -89,7 +89,7 @@ def without_promises(expression):
 def rhs_entries(vector):
     """Read a structured right-hand side in the coordinates of an array argument."""
     if isinstance(vector, Operator):
-        return ask(RHSValues(vector))
+        return ask(RightHandSideEntries(operator=vector))
     return vector
 
 
@@ -231,24 +231,24 @@ class Held:
             return tuple(self._fixed(v, held) for v in operator)
         if not isinstance(operator, Operator):
             return self._fixed_parts(operator, held)
-        if isinstance(operator, Applied) and shape is None:
+        if isinstance(operator, AppliedFunction) and shape is None:
             base = operator.operand
-            fixed = self._fixed(base, held, shapes.eigen, preserve=True)
+            fixed = self._fixed(base, held, forms.eigen, preserve=True)
             source = fixed.factorization if isinstance(fixed, Factored) else fixed
-            if shapes.eigen.parts(source) is None:
-                fixed = self._fixed(base, held, shapes.schur, preserve=True)
+            if forms.eigen.parts(source) is None:
+                fixed = self._fixed(base, held, forms.schur, preserve=True)
             return replace(operator, operand=fixed)
         if isinstance(operator, (Pseudoinverse, NullSpace)) and shape is None:
             return replace(
                 operator,
-                operand=self._fixed(operator.operand, held, shapes.isometric, preserve=True),
+                operand=self._fixed(operator.operand, held, forms.isometric, preserve=True),
             )
         if shape is None and has_nested_action(operator):
             return self._fixed_parts(operator, held)
         # Prefer the final form over matrices formed only to build it.
         saved = self._saved(operator, shape)
         orientation = None
-        if saved is None and shape in (shapes.eigen, shapes.schur, shapes.isometric):
+        if saved is None and shape in (forms.eigen, forms.schur, forms.isometric):
             # A cyclic contraction may have retained the factors of Aᴴ instead
             # of A. These describe the same fixed coefficient after orientation.
             for orient in (lambda a: a.H, lambda a: a.T, lambda a: a.T.H):
@@ -294,17 +294,17 @@ class Held:
                 replace(query, operator=Inverse(coefficient)) if coefficient is not None else query
             )
         if isinstance(query, Eigenvalues):
-            a = self._fixed(a, held, shapes.eigen)
+            a = self._fixed(a, held, forms.eigen)
         elif coefficient is not None:
             # The differential uses the whole inverse identity with the held coefficient.
             if not isinstance(coefficient, TensorNetwork) or has_nested_action(coefficient):
                 coefficient = self._fixed(coefficient, held)
             a = Inverse(coefficient)
         elif isinstance(query, (LeastSquares, SingularValues)):
-            a = self._fixed(a, held, shapes.isometric, preserve=isinstance(query, LeastSquares))
+            a = self._fixed(a, held, forms.isometric, preserve=isinstance(query, LeastSquares))
         elif isinstance(a, TensorNetwork):
             a = self._fixed_parts(a, held)
-        elif uses_whole or isinstance(a, Applied):
+        elif uses_whole or isinstance(a, AppliedFunction):
             a = self._fixed(a, held)
         else:
             a = self._fixed_parts(a, held)

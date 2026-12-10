@@ -248,12 +248,12 @@ def _nonfinite_objective(xp, x):
     return xp.sum((x - 1.0) ** 2) + float("nan")
 
 
-@pytest.mark.parametrize("check_minimum", [True, False])
+@pytest.mark.parametrize("verify_minimum", [True, False])
 @pytest.mark.parametrize("constrained", [False, True])
-def test_newton_minimize_rejects_a_nonfinite_objective(mixed, check_minimum, constrained):
+def test_newton_minimize_rejects_a_nonfinite_objective(mixed, verify_minimum, constrained):
     x0 = mixed([0.0, 0.0], "float64")
     xp = jnp if isinstance(x0, jax.Array) else pytest.importorskip("torch")
-    options = {"check_minimum": check_minimum}
+    options = {"verify_minimum": verify_minimum}
     if constrained:
         options["constraints"] = (mixed([[1.0, 1.0]], "float64"), mixed([1.0], "float64"))
 

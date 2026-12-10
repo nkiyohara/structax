@@ -168,7 +168,7 @@ def test_sparse_root_uses_named_iteration_under_form_limit(method):
             jnp.zeros_like(rhs),
             rhs,
             jacobian=jacobian,
-            linear_method=method,
+            inner_method=method,
             limits=stx.Limits(max_dense_entries=0),
             atol=1e-12,
         )
@@ -410,7 +410,7 @@ def test_torch_sparse_root_uses_named_iteration_under_form_limit(torch, method):
             torch.zeros_like(rhs),
             rhs,
             jacobian=jacobian,
-            linear_method=method,
+            inner_method=method,
             limits=stx.Limits(max_dense_entries=0),
             atol=1e-12,
         )
@@ -551,8 +551,8 @@ def test_equinox_space_minimize_and_data_gradients():
             labels,
             strength,
             hessian=hessian,
-            linear_method=stx.CG(preconditioner=None, rtol=1e-13),
-            check_minimum=False,
+            inner_method=stx.CG(preconditioner=None, rtol=1e-13),
+            verify_minimum=False,
             limits=stx.Limits(max_dense_entries=0),
         )
 
@@ -591,8 +591,8 @@ def test_torch_space_minimize_and_data_gradients(torch):
         labels,
         strength,
         hessian=hessian,
-        linear_method=stx.CG(preconditioner=None, rtol=1e-13),
-        check_minimum=False,
+        inner_method=stx.CG(preconditioner=None, rtol=1e-13),
+        verify_minimum=False,
         limits=stx.Limits(max_dense_entries=0),
     )
     assert answer.ok
@@ -762,11 +762,11 @@ def test_implicit_default_budget_respects_explicit_controls(backend, kind):
     with pytest.raises(stx.PlanningError):
         solve(function, x, **{derivative_name: lambda point: derivative(function, point)})
     # A matrix-free stationarity solve does not request a minimum certificate.
-    options = {"check_minimum": False} if kind == "minimize" else {}
+    options = {"verify_minimum": False} if kind == "minimize" else {}
     assert solve.results(
         function,
         x,
-        linear_method=stx.GMRES(preconditioner=None),
+        inner_method=stx.GMRES(preconditioner=None),
         limits=stx.Limits(max_dense_entries=0),
         **options,
     ).ok

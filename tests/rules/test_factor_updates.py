@@ -214,7 +214,7 @@ def test_unified_api_and_cost_limits(registered_backend):
     np.testing.assert_allclose(
         root_values(result) @ root_values(result).T, a - 0.5 * u @ u.T, atol=2e-13
     )
-    for limits in (stx.Limits(max_flops=1), stx.Limits(max_memory_entries=1)):
+    for limits in (stx.Limits(max_flops=1), stx.Limits(max_stored_entries=1)):
         with pytest.raises(stx.Unsupported):
             updates.update_cholesky(old, convert(u), limits=limits)
     with pytest.raises(TypeError, match="real"):

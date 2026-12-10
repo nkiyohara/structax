@@ -7,7 +7,7 @@ from .. import kernels
 from ..fields import map_leaves
 from ..ir import ask, guard, verify_promise
 from ..operators import (
-    Applied,
+    AppliedFunction,
     Diagonal,
     Identity,
     ImagPart,
@@ -35,7 +35,7 @@ from ..properties import (
     unitary,
 )
 from ..queries import Apply, DiagonalEntries, Trace, apply, dense_entries, quadratic_form
-from . import shapes
+from . import forms as factored_forms
 from .core import fact, factorization, reduction
 from .facts import real_weights
 from .forwarding import as_original
@@ -44,9 +44,9 @@ _PROOF = "Structax.SoundnessExtra."
 
 
 @reduction(Apply, batchable=True, proof=_PROOF + "component_apply")
-def apply_component(a: RealPart | ImagPart, vector):
+def apply_complex_part(a: RealPart | ImagPart, vector):
     """Apply real and imaginary components using real right-hand sides."""
-    return a.apply_parts(vector, lambda part, x: ask(apply(part, x), columns=True))
+    return a._apply_parts(vector, lambda part, x: ask(apply(part, x), per_column=True))
 
 
 @reduction(
@@ -54,7 +54,7 @@ def apply_component(a: RealPart | ImagPart, vector):
     where=lambda q: isinstance(q.operator, (RealPart, ImagPart)),
     proof=_PROOF + "component_entries",
 )
-def component_entries(query: DiagonalEntries | Trace):
+def complex_part_entries(query: DiagonalEntries | Trace):
     """Diagonal extraction and trace commute with entrywise real or imaginary parts."""
     a = query.operator
     values = ask(replace(query, operator=a.operand))
@@ -62,11 +62,11 @@ def component_entries(query: DiagonalEntries | Trace):
 
 
 @factorization(
-    shapes.diagonal,
+    factored_forms.diagonal,
     where=lambda a: isinstance(a.operand, Diagonal),
     proof=_PROOF + "component_diagonal",
 )
-def component_diagonal(a: RealPart | ImagPart):
+def complex_part_diagonal(a: RealPart | ImagPart):
     """An entrywise component of a diagonal map remains diagonal."""
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
@@ -74,11 +74,11 @@ def component_diagonal(a: RealPart | ImagPart):
 
 
 @factorization(
-    shapes.dense,
-    forms=lambda a: (shapes.Request(a.operand, shapes.dense),),
+    factored_forms.dense,
+    forms=lambda a: (factored_forms.FormRequest(a.operand, factored_forms.dense),),
     proof=_PROOF + "component_matrix",
 )
-def component_matrix(a: RealPart | ImagPart, forms):
+def complex_part_dense_entries(a: RealPart | ImagPart, forms):
     """Read a component of the stored entries in their actual orientation."""
     (stored,) = forms
     return dense((kernels.imag if a.imaginary else kernels.real)(stored.oriented(stored.matrix)))
@@ -86,12 +86,12 @@ def component_matrix(a: RealPart | ImagPart, forms):
 
 @reduction(
     DiagonalEntries,
-    where=lambda q: q.offset == 0 and shapes.congruent_product(q.operator) is not None,
+    where=lambda q: q.offset == 0 and factored_forms.congruent_product(q.operator) is not None,
     proof=_PROOF + "diagonal_congruence",
 )
 def diagonal_congruence(query: DiagonalEntries):
     """diag(Bᴴ M B) consists of the column quadratic forms of M on B."""
-    basis, middle = shapes.congruent_product(query.operator)
+    basis, middle = factored_forms.congruent_product(query.operator)
     # A typeless transform may form at the backend default precision. Preserve
     # the enclosing operator's declared precision when forwarding its diagonal.
     return as_original(
@@ -109,7 +109,7 @@ def _inverse_congruence_parts(a):
         return None
     factors = a.factors
     for count in range(1, (len(factors) + 1) // 2):
-        if not shapes.adjoint_pair(factors[count - 1], factors[-count]):
+        if not factored_forms.adjoint_pair(factors[count - 1], factors[-count]):
             break
         middle = multi_dot(factors[count:-count])
         coefficient = middle.operand if isinstance(middle, Inverse) else inverse_operand(middle)
@@ -120,18 +120,21 @@ def _inverse_congruence_parts(a):
 
 def _congruence_forms(a):
     basis, coefficient = _inverse_congruence_parts(a)
-    return (shapes.Request(coefficient, shapes.root), shapes.Request(basis.H, shapes.dense))
+    return (
+        factored_forms.FormRequest(coefficient, factored_forms.sqrt_factor),
+        factored_forms.FormRequest(basis.H, factored_forms.dense),
+    )
 
 
 @factorization(
-    shapes.dense,
+    factored_forms.dense,
     where=_inverse_congruence,
     forms=_congruence_forms,
     proof=_PROOF + "congruence_through_root",
 )
-def congruence_through_root(a: Product, forms):
+def congruence_through_sqrt_factor(a: Product, forms):
     """Bᴴ K⁻¹ B = (L⁻¹ B)ᴴ (L⁻¹ B) for K = L Lᴴ; solve only thin columns."""
-    (root,) = shapes.root.parts(forms[0])
+    (root,) = factored_forms.sqrt_factor.parts(forms[0])
     stored = forms[1]
     whitened = ask(apply(inv(root), stored.oriented(stored.matrix)))
     return dense(kernels.transpose(kernels.conj(whitened)) @ whitened)
@@ -146,12 +149,12 @@ def skew_hermitian_sum(a: Sum):
 @fact(
     skew_hermitian,
     when=skew_hermitian,
-    where=lambda a: shapes.congruent_product(a) is not None,
+    where=lambda a: factored_forms.congruent_product(a) is not None,
     proof=_PROOF + "skew_congruence",
 )
 def skew_hermitian_congruence(a: Product):
     """X S Xᴴ is skew-Hermitian when S is."""
-    return (shapes.congruent_product(a)[1],)
+    return (factored_forms.congruent_product(a)[1],)
 
 
 @fact(
@@ -168,10 +171,10 @@ def imaginary_skew_hermitian(a: Sum):
 @fact(
     unitary,
     when=skew_hermitian,
-    where=lambda a: a.function.name == "exp",
+    where=lambda a: a.function.name == "expm",
     proof=_PROOF + "exp_skew_unitary",
 )
-def exp_skew_hermitian(a: Applied):
+def exp_skew_hermitian(a: AppliedFunction):
     """The exponential of a skew-Hermitian map is unitary."""
     return (a.operand,)
 
@@ -246,13 +249,14 @@ def dominant_positive_scale(a: Sum):
     diagonally_dominant,
     when=diagonally_dominant,
     where=lambda a: (
-        (parts := shapes.congruent_product(a)) is not None and isinstance(parts[0], Permutation)
+        (parts := factored_forms.congruent_product(a)) is not None
+        and isinstance(parts[0], Permutation)
     ),
     proof=_PROOF + "dominant_permutation",
 )
 def dominant_permutation(a: Product):
     """A simultaneous permutation of rows and columns preserves strict dominance."""
-    return (shapes.congruent_product(a)[1],)
+    return (factored_forms.congruent_product(a)[1],)
 
 
 def verify_promises(a, result):
@@ -260,7 +264,7 @@ def verify_promises(a, result):
     statuses = []
     for part in operators_in(a):
         promised = part.properties.intersection((diagonally_dominant, positive_diagonal))
-        if not promised or (margins := part.diagonal_margins()) is None:
+        if not promised or (margins := part._diagonal_margins()) is None:
             continue
         diagonal, off = margins
         if diagonally_dominant in promised:
@@ -281,12 +285,12 @@ def verify_promises(a, result):
 
 
 rules = (
-    apply_component,
-    component_entries,
-    component_diagonal,
-    component_matrix,
+    apply_complex_part,
+    complex_part_entries,
+    complex_part_diagonal,
+    complex_part_dense_entries,
     diagonal_congruence,
-    congruence_through_root,
+    congruence_through_sqrt_factor,
     skew_hermitian_sum,
     skew_hermitian_congruence,
     imaginary_skew_hermitian,

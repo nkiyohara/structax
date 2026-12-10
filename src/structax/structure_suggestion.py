@@ -19,10 +19,10 @@ class StructureSuggestion:
     unitary: bool
     lower_bandwidth: int
     upper_bandwidth: int
-    is_diagonal: bool
-    is_triangular: Literal["lower", "upper"] | None
-    is_toeplitz: bool
-    is_circulant: bool
+    diagonal: bool
+    triangular: Literal["lower", "upper"] | None
+    toeplitz: bool
+    circulant: bool
     density: float
     suggestions: tuple[str, ...]
 

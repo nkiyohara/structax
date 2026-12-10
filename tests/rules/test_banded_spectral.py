@@ -135,7 +135,7 @@ def test_scalar_reblocking_and_spectrum(backend, width):
 def test_parallel_depth_and_planner_choice():
     with use_backend("numpy"):
         bands = triangle(64, 2, complex=False)
-        op = block_tridiagonal(bands[1], bands[0], stx.positive_definite, upper=bands[2])
+        op = block_tridiagonal(bands[1], bands[0], bands[2], stx.positive_definite)
         query = stx.solve(op, np.ones(128))
         _, parallel = result(query, target=PARALLEL)
         assert "solve_block_cyclic_auto" in {r.name for r in parallel.rules_used}
@@ -239,7 +239,7 @@ def test_cyclic_equation_derivatives_jax():
         rhs = jnp.arange(10.0)
 
         def objective(t):
-            a = block_tridiagonal(d + t * jnp.eye(2), lower, stx.positive_definite, upper=upper)
+            a = block_tridiagonal(d + t * jnp.eye(2), lower, upper, stx.positive_definite)
             return jnp.sum(
                 stx.compute(
                     stx.solve(a, rhs),
@@ -259,7 +259,7 @@ def test_selected_entries_and_inverse_block_derivatives():
     with use_backend("jax"):
         bands = tuple(map(jnp.asarray, triangle(3, 2, complex=False)))
         dense = dense_blocks(tuple(map(np.asarray, bands)), (-1, 0, 1), (3, 3))
-        op = block_tridiagonal(bands[1], bands[0], stx.positive_definite, upper=bands[2])
+        op = block_tridiagonal(bands[1], bands[0], bands[2], stx.positive_definite)
         entries, _ = result(stx.dense_entries(stx.inv(op)[0:2, 2:4]), target=PARALLEL, form=4)
         np.testing.assert_allclose(
             to_host_array(entries), np.linalg.inv(dense)[:2, 2:4], atol=1e-13
@@ -267,7 +267,7 @@ def test_selected_entries_and_inverse_block_derivatives():
 
         def objective(t):
             a = block_tridiagonal(
-                bands[1] + t * jnp.eye(2), bands[0], stx.positive_definite, upper=bands[2]
+                bands[1] + t * jnp.eye(2), bands[0], bands[2], stx.positive_definite
             )
             return jnp.sum(
                 stx.compute(
@@ -342,7 +342,7 @@ def test_values_only_limits_and_complex_gradient():
         a = stx.banded((d, edge, edge.conj()), (0, -1, 1), stx.hermitian)
         query = stx.eigvals(a)
         plan = stx.plan(
-            query, rules=RULES, limits=stx.Limits(max_dense_entries=0, max_memory_entries=100 * n)
+            query, rules=RULES, limits=stx.Limits(max_dense_entries=0, max_stored_entries=100 * n)
         )
         assert "eigvals_hermitian_banded" in {rule.name for rule in plan.rules_used}
         assert bool(plan.results(query).ok)

@@ -31,14 +31,14 @@ def solvable_shapes(monkeypatch):
     # Standalone extension tests use the same whitelist entries as the Wave Gate.
     if all(rule in stx.default_rules.rules for rule in hierarchical_rules):
         return
-    shapes = stx.rules.shapes
-    original = shapes._solvable
+    forms = stx.rules.forms
+    original = forms._solvable
 
     def solvable(a):
         return (a,) if isinstance(a, (HODLRFactor, HSSULV)) else original(a)
 
-    monkeypatch.setattr(shapes, "_solvable", solvable)
-    monkeypatch.setattr(shapes, "solvable", replace(shapes.solvable, parts=solvable))
+    monkeypatch.setattr(forms, "_solvable", solvable)
+    monkeypatch.setattr(forms, "solvable", replace(forms.solvable, parts=solvable))
 
 
 def plan(q):
@@ -112,7 +112,7 @@ def test_cholesky_solve_det_and_samples(nonuniform):
     factored = stx.factor(
         a, for_queries=(stx.solve, stx.logdet, stx.sample), limits=LIMITS, rules=RULES
     )
-    (root,) = stx.rules.shapes.root.parts(factored.factorization)
+    (root,) = stx.rules.forms.sqrt_factor.parts(factored.factorization)
     assert isinstance(root, HODLRFactor)
     root_matrix = root.matvec(np.eye(len(matrix), dtype=matrix.dtype))
     assert_close(root_matrix @ root_matrix.conj().T, matrix, rtol=2e-11, atol=2e-11)
@@ -287,7 +287,7 @@ def test_structured_cost(constructor, data):
     cost = planned.cost()
     work = (cost.factor, *cost.queries.values(), cost.checks)
     assert sum(w.flops for w in work) < n**3 / 3
-    assert sum(w.memory for w in work) < n**2
+    assert sum(w.stored_entries for w in work) < n**2
     kernels_in_plan = [ins for ins in planned._program.body if ins.op == "matmul"]
     assert all(max(prod(x.shape) for x in ins.outputs) < n**2 for ins in kernels_in_plan)
 
@@ -364,7 +364,7 @@ def test_hss_root_samples():
     factor = stx.factor(
         op, for_queries=(stx.solve, stx.logdet, stx.sample), limits=stx.Limits(max_dense_entries=0)
     )
-    (root,) = stx.rules.shapes.root.parts(factor.factorization)
+    (root,) = stx.rules.forms.sqrt_factor.parts(factor.factorization)
     matrix = np.asarray(root.matvec(np.eye(len(dense), dtype=dense.dtype)))
     np.testing.assert_allclose(matrix @ matrix.conj().T, dense, atol=1e-11)
     determinant = _hierarchical_compute(stx.slogdet(root))

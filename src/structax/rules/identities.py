@@ -29,7 +29,7 @@ from ..operators import (
 )
 from ..properties import hermitian, invertible, positive_definite
 from .core import properties_of, rewrite
-from .shapes import (
+from .forms import (
     LowRankChoice,
     adjoint_update_bases,
     hermitian_update_core,
@@ -189,7 +189,7 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
         core_inverse = (
             inv(kernel)
             if positive_definite in properties_of(kernel)
-            else MatrixFunction("power", -1)(kernel)
+            else MatrixFunction("fractional_matrix_power", -1)(kernel)
         )
         root = lowrank_gram_root(base, left)
         effective = middle - (middle @ root @ core_inverse @ root @ middle) * weight

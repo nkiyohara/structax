@@ -9,10 +9,10 @@ from ..backends import working_dtype
 from ..fields import array_leaves
 from ..ir import guard, hold, require, verify_promise
 from ..operators import Array, Dense, Operator, Orthonormal, dense
-from ..properties import isometry, unitary
+from ..properties import isometric, unitary
 from ..queries import Query, real_dtype, working_precision
 from ..result import Status
-from ..rules import shapes
+from ..rules import forms as factored_forms
 from ..rules.core import Pullback, derivative, properties_of, reduction, tangent
 from .spectral import matrix_array
 
@@ -25,7 +25,7 @@ _BJORCK_GOLUB = (
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _Frames(Operator):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
     bounded = False
 
     wide: Operator
@@ -88,7 +88,7 @@ def _frame_check(frame, entries):
     )
     valid = kernels.where(finite, valid, True)
     if isinstance(frame, Orthonormal) and frame.orientation in ("plain", "conjugate"):
-        return require(finite), verify_promise(isometry, frame, valid)
+        return require(finite), verify_promise(isometric, frame, valid)
     return require(finite), require(valid, Status.VIOLATED)
 
 
@@ -106,14 +106,16 @@ def _frame_forms(a):
     if int(a.wide.shape[1]) > int(a.wide.shape[0]):
         return ()
     return tuple(
-        shapes.Request(frame, shapes.dense) for frame in (a.wide, a.narrow) if not _stored(frame)
+        factored_forms.FormRequest(frame, factored_forms.dense)
+        for frame in (a.wide, a.narrow)
+        if not _stored(frame)
     )
 
 
 def _full_frame(a):
     for frame, other in ((a.wide, a.narrow), (a.narrow, a.wide)):
         if frame.shape[0] == frame.shape[1] and unitary in properties_of(frame):
-            if _stored(other) or isometry in properties_of(other):
+            if _stored(other) or isometric in properties_of(other):
                 return True
     return False
 
@@ -126,7 +128,7 @@ def _needs_verification(frame):
     PrincipalAngles,
     where=_full_frame,
     forms=lambda a: tuple(
-        shapes.Request(frame, shapes.dense)
+        factored_forms.FormRequest(frame, factored_forms.dense)
         for frame in (a.wide, a.narrow)
         if _needs_verification(frame) and not _stored(frame)
     ),

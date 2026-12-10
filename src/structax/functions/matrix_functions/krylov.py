@@ -6,7 +6,7 @@ from ...errors import Unsupported
 from ...ir import ask, guard, hold, measure, require
 from ...ir.statistics import sample_mean
 from ...methods import SLQ, LanczosFunction, tolerance
-from ...operators import Applied
+from ...operators import AppliedFunction
 from ...properties import Property, hermitian, invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, Trace, apply, working_precision
 from ...result import Status
@@ -32,7 +32,7 @@ _lanczos_domain = Property("Hermitian operand on the scalar function's spectral 
     where=lambda a: _domain(a.function) not in ("positive", "nonnegative", "nonzero"),
     proof="Structax.Functions.lanczos_hermitian_domain",
 )
-def lanczos_hermitian_domain(a: Applied):
+def lanczos_hermitian_domain(a: AppliedFunction):
     """Lanczos builds a Hermitian compression of its operand."""
     return (a.operand,)
 
@@ -43,7 +43,7 @@ def lanczos_hermitian_domain(a: Applied):
     where=lambda a: _domain(a.function) == "positive",
     proof="Structax.Functions.lanczos_positive_domain",
 )
-def lanczos_positive_domain(a: Applied):
+def lanczos_positive_domain(a: AppliedFunction):
     """A compression of a positive definite operand has positive eigenvalues."""
     return (a.operand,)
 
@@ -54,7 +54,7 @@ def lanczos_positive_domain(a: Applied):
     where=lambda a: _domain(a.function) == "nonnegative",
     proof="Structax.Functions.lanczos_nonnegative_domain",
 )
-def lanczos_nonnegative_domain(a: Applied):
+def lanczos_nonnegative_domain(a: AppliedFunction):
     """A compression of a positive semidefinite operand has nonnegative eigenvalues."""
     return (a.operand,)
 
@@ -65,7 +65,7 @@ def lanczos_nonnegative_domain(a: Applied):
     where=lambda a: _domain(a.function) == "nonzero",
     proof="Structax.Functions.lanczos_nonzero_domain",
 )
-def lanczos_nonzero_domain(a: Applied):
+def lanczos_nonzero_domain(a: AppliedFunction):
     """The spectrum of a Hermitian invertible operand is real and nonzero."""
     return (a.operand,)
 
@@ -77,19 +77,19 @@ def lanczos_nonzero_domain(a: Applied):
     proof="Structax.Functions.slq_trace",
     reference=QUADRATURE,
 )
-def trace_function_slq(a: Applied, method: SLQ, key: Array) -> Array:
+def trace_function_slq(a: AppliedFunction, method: SLQ, key: Array) -> Array:
     """Estimate tr f(A) by Gauss quadrature of independent sign probes."""
-    if method.solve is not None or method.derivative != "quadrature":
+    if method.inner_method is not None or method.derivative != "quadrature":
         raise Unsupported(
             'SLQ for a matrix-function trace needs solve=None and derivative="quadrature"'
         )
-    probes = sign_probes(a.operand, key, method.probes)
+    probes = sign_probes(a.operand, key, method.num_probes)
     n = int(a.shape[0])
     if n == 0:
         samples = kernels.sum(probes, axis=0)
     else:
         tri = kernels.lanczos_tridiagonal(
-            lambda z: ask(apply(a.operand, z)), probes, steps=min(n, method.steps)
+            lambda z: ask(apply(a.operand, z)), probes, steps=min(n, method.num_steps)
         )
         nodes, weights = kernels.gauss_quadrature(tri.diagonal, tri.off_diagonal)
         _, mapped = spectrum(a, nodes, ritz=True)
@@ -124,7 +124,7 @@ def _lanczos_column(a, vector, steps, rtol):
     for _ in range(steps):
         basis.append(direction[:, None])
         q = kernels.concatenate(tuple(basis), axis=1)
-        image = ask(apply(a.operand, direction), columns=True)
+        image = ask(apply(a.operand, direction), per_column=True)
         diagonal = kernels.real(kernels.sum(kernels.conj(direction) * image))
         alpha.append(kernels.where(active, diagonal, alpha[0] if alpha else 1))
         residual = image - q @ (q.conj().T @ image)
@@ -163,7 +163,7 @@ def _lanczos_column(a, vector, steps, rtol):
     proof="Structax.Functions.lanczos_action",
     reference=KRYLOV,
 )
-def apply_function_lanczos(a: Applied, vector: Array, method: LanczosFunction) -> Array:
+def apply_function_lanczos(a: AppliedFunction, vector: Array, method: LanczosFunction) -> Array:
     """Use a Lanczos projection of f(A) with an indicator from successive projections.
 
     AD holds each RHS's Krylov basis Q fixed and differentiates
@@ -179,7 +179,7 @@ def apply_function_lanczos(a: Applied, vector: Array, method: LanczosFunction) -
     count = int(columns.shape[1])
     if not n or not count:
         return kernels.zeros(vector.shape, dtype=dtype, like=vector)
-    steps = min(n, method.steps)
+    steps = min(n, method.num_steps)
     rtol = tolerance(method, columns.dtype)
     values, iterations, passed, valid, error, basis, nodes, mapped = kernels.map(
         lambda b: _lanczos_column(a, b, steps, rtol), columns.T, count=count

@@ -33,7 +33,7 @@ def _dtype(*arrays):
 class CauchyLike(Leaf):
     """The entries (U Vᴴ)ᵢⱼ / (ωᵢ − λⱼ) for disjoint row and column nodes."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     omega: Array
     lam: Array
@@ -132,7 +132,7 @@ def _guard_separation(values, separated):
 class GKOFactor(Leaf):
     """Pivoted LU stored as the source and the generator rows at each pivot."""
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     source: CauchyLike
     permutation: Array

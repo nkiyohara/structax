@@ -198,7 +198,9 @@ class Reverse:
         """
         prelude, _, _ = self._partition((True,) * self.count)
         amount = sum((part.work for part, *_ in self._contributions), kernels.Work())
-        return prelude.work + kernels.Work(3 * amount.flops, 2 * amount.memory, 2 * amount.depth)
+        return prelude.work + kernels.Work(
+            3 * amount.flops, 2 * amount.stored_entries, 2 * amount.depth
+        )
 
     @property
     def _contributions(self):

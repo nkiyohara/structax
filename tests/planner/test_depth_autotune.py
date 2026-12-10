@@ -152,7 +152,7 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
             backend=backend, device="cpu", dtype=np.float32, size=16, repeats=2
         )
         limits = stx.Limits(
-            max_dense_entries=64, max_memory_entries=10000, max_flops=10000, cost_model=target
+            max_dense_entries=64, max_stored_entries=10000, max_flops=10000, cost_model=target
         )
         static = stx.plan(query, limits=limits)
         tuned = stx.plan(query, limits=limits, tune=True, tune_candidates=3, tune_repeats=3)
@@ -167,13 +167,13 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
         assert best.index == tuned.tuning.selected
         assert tuple(r.name for r in tuned.rules_used) == best.rules
         assert all(
-            t.work.flops <= limits.max_flops and t.work.memory <= limits.max_memory_entries
+            t.work.flops <= limits.max_flops and t.work.stored_entries <= limits.max_stored_entries
             for t in measurements
         )
         expected = np.linalg.solve(np.diag(np.arange(1, 9)) + np.ones((8, 8)) / 32, np.ones(8))
         np.testing.assert_allclose(tuned(query, errors="raise"), expected, rtol=1e-5)
         stages = tuned.telemetry
-        assert {"plan", "factor", "check", "execute"} <= {stage.stage for stage in stages}
+        assert {"plan", "factor", "checks", "execute"} <= {stage.stage for stage in stages}
         assert any(stage.stage.startswith("solve") for stage in stages)
         assert stages[-1].seconds == best.seconds
         assert sum((t.work for t in static.telemetry), k.Work()) == static._program.work
@@ -187,8 +187,8 @@ def test_automatic_calibration_and_tracing_rejection():
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
         tuned = stx.plan(query, tune=True, tune_repeats=1, tune_candidates=1)
-        assert isinstance(tuned.tuning.target, stx.api.HardwareProfile)
-        assert tuned.tuning.target.device == "cpu"
+        assert isinstance(tuned.tuning.cost_model, stx.api.HardwareProfile)
+        assert tuned.tuning.cost_model.device == "cpu"
     with pytest.raises(ValueError, match="concrete"):
         jax.jit(
             lambda b: stx.plan(stx.solve(stx.diag(b), b), tune=True)(stx.solve(stx.diag(b), b))
@@ -206,7 +206,7 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
         stx.plan(
             stx.solve(stx.diag(np.ones(8)), np.ones(8)),
             tune=True,
-            limits=stx.Limits(max_flops=0, max_memory_entries=0),
+            limits=stx.Limits(max_flops=0, max_stored_entries=0),
         )
 
 

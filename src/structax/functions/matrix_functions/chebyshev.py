@@ -90,11 +90,11 @@ def _cheb_scaled_action(a, interval):
         halfwidth, center = right - left, left
 
         def scaled(v):
-            return 2 * ((ask(apply(a, v), columns=True) - center * v) / halfwidth) - v
+            return 2 * ((ask(apply(a, v), per_column=True) - center * v) / halfwidth) - v
     else:
 
         def scaled(v):
-            return (ask(apply(a, v), columns=True) - center * v) / halfwidth
+            return (ask(apply(a, v), per_column=True) - center * v) / halfwidth
 
     return scaled
 

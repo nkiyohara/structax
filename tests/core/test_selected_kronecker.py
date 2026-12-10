@@ -337,7 +337,7 @@ def test_grid_indices_keep_unsigned_precision_without_allocating_the_grid(backen
         r, s = (stx.selection(array(picks), 2 * width) for picks in (rows, cols))
         grid = stx.kron(stx.identity(width), stx.dense(array(axis)))
         queries = r @ grid @ s.H @ array(x), stx.diagonal(r @ grid @ r.H)
-        plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0, max_memory_entries=1000))
+        plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0, max_stored_entries=1000))
         action, diagonal = plan.results(queries)
     matching = rows[:, None] // 2 == cols // 2
     sample = np.where(matching, axis[rows[:, None] % 2, cols % 2], 0)

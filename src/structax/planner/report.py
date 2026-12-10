@@ -34,7 +34,6 @@ from ..properties import Property, implied
 from ..queries import (
     Apply,
     ConditionNumber,
-    Contract,
     DenseEntries,
     DetPolynomial,
     DiagonalEntries,
@@ -43,6 +42,7 @@ from ..queries import (
     QuadraticForm,
     SingularValues,
     SqrtFactor,
+    TensorEntries,
 )
 from ..rules import infer
 from ..structures.sparse_direct import SelectedInverseEntries
@@ -52,7 +52,7 @@ from .internal_queries import JointQuery
 from .structure import InputSlot
 
 _QUERY_NAMES = {
-    Contract: "contract",
+    TensorEntries: "tensor_entries",
     QuadraticForm: "quadratic_form",
     DenseEntries: "dense_entries",
     SqrtFactor: "sqrt_factor",
@@ -442,38 +442,13 @@ def methods_used(assembled):
     )
 
 
-_KRYLOV_OPTION = re.compile(
-    r"method=stx\.(CG|GMRES|MINRES|BiCGSTAB|FlexibleCG|FlexibleGMRES|BlockCG|BlockGMRES|Chebyshev)\(\)"
-)
-
-
-class _ReportedPlanningError(PlanningError):
-    """Group interchangeable method suggestions for display, keeping every option as data."""
-
-    def __str__(self):
-        groups = defaultdict(list)
-        for option in self.options:
-            match = _KRYLOV_OPTION.search(option)
-            if match:
-                groups[_KRYLOV_OPTION.sub("method={}", option)].append((option, match[1]))
-        display = dict.fromkeys(self.options)
-        for alternatives in groups.values():
-            if len(alternatives) < 3:
-                continue
-            example = next((a for a in alternatives if a[1] in {"CG", "GMRES"}), alternatives[0])
-            others = ", ".join(method for _, method in alternatives if method != example[1])
-            display[alternatives[0][0]] = f"{example[0]} (also {others})"
-            for option, _ in alternatives[1:]:
-                del display[option]
-        options = [summary or option for option, summary in display.items()]
-        return str(PlanningError(self.query, self.where, self.missing, options))
-
-
 def with_key_options(graph, error):
     """Keep missing keys actionable when the diagnosis follows a failed exact route."""
-    resources = error.task().get("exceeded", {})
+    resources = error.details().get("exceeded", {})
     limited_roots = (
-        {goal for goal, _ in graph.roots} if {"memory", "flops"} & resources.keys() else set()
+        {goal for goal, _ in graph.roots}
+        if {"stored_entries", "flops"} & resources.keys()
+        else set()
     )
     keys = tuple(
         dict.fromkeys(
@@ -495,8 +470,12 @@ def with_key_options(graph, error):
             )
         )
     )
-    return _ReportedPlanningError(
-        error.query, error.where, reasons, options, task=error.task() | {"options": list(options)}
+    return PlanningError(
+        error.query,
+        error.where,
+        reasons,
+        options,
+        details=error.details() | {"options": list(options)},
     )
 
 
@@ -538,7 +517,7 @@ def named_error(graph, error, names):
         rename(error.where),
         [rename(reason) for reason in error.missing],
         [rename(option) for option in error.options],
-        task=rename(error.task()),
+        details=rename(error.details()),
     )
 
 

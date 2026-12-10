@@ -37,7 +37,7 @@ from ..properties import Property, assume, hermitian, positive_definite, positiv
 from ..queries import DiagonalEntries, LogDet, Trace, apply, diagonal
 from ..rules import fact
 from ..rules.core import reduction, rewrite
-from ..rules.shapes import congruent_product
+from ..rules.forms import congruent_product
 from .boundary import BoundaryConvolution
 
 _TRANSPOSED = ("transpose", "adjoint")
@@ -82,7 +82,7 @@ def _sum_range(term, count, like, *, tile_size=1):
 
 
 class _PointKernel(Entrywise):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     def _on_support(self, support):
         if isinstance(support, Sparse):
@@ -107,7 +107,7 @@ class _PointKernel(Entrywise):
 class TiledKernel(_PointKernel):
     """A point kernel evaluated in blocks or at individual pairs of points."""
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     left: Array
     right: Array
@@ -423,7 +423,7 @@ def _sparse_on_points(kernel, supports, mask_index, dtype):
 
 
 class _RestrictedKernel(_PointKernel):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     def _domain(self):
         kernel, supports = self.source._domain()
@@ -439,7 +439,7 @@ class _RestrictedKernel(_PointKernel):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _SelectedKernel(_RestrictedKernel):
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
     source: _PointKernel
     support: Selection
 
@@ -487,8 +487,8 @@ class _SelectedKernel(_RestrictedKernel):
 
 @dataclass(frozen=True, repr=False, eq=False)
 class _MaskedKernel(_RestrictedKernel):
-    serializable: ClassVar[bool] = False
-    bound_fields = ()
+    _serializable: ClassVar[bool] = False
+    _bound_fields = ()
 
     source: _PointKernel
     support: Sparse
@@ -603,7 +603,7 @@ def _periodic_spectrum(column, spectrum, grid):
 class _PeriodicSpectrum(Diagonal):
     """The DFT eigenvalues of a periodic convolution."""
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
 
 def convolution(

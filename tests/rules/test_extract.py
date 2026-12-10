@@ -12,7 +12,7 @@ import structax as stx
 from structax import kernels
 from structax.ir import Value
 from structax.ir.program import deepest_repeats
-from structax.operators import Diagonal, Product, Sum, direct_sum
+from structax.operators import Diagonal, Product, Sum, mapped_direct_sum
 from structax.planner.assemble import assemble
 from structax.planner.extract import choice_score, extract, select, total
 from structax.planner.fusion import ColumnAgreement
@@ -29,8 +29,10 @@ from structax.rules import (
     guard,
     reduction,
     require,
-    shapes,
     structured,
+)
+from structax.rules import (
+    forms as factored_forms,
 )
 
 
@@ -59,7 +61,7 @@ def _numeric_flops(graph, choice):
 
 def test_part_names_preserve_joint_form_order_and_sharing():
     axes = tuple(stx.diag(Value((2,), np.float64)) for _ in range(3))
-    shape = shapes.separated
+    shape = factored_forms.separated
     common, *diagonals = zip(
         (shape.part_names[0],) + (shape.part_names[1],) * len(axes), shape.parts(axes), strict=True
     )
@@ -67,7 +69,7 @@ def test_part_names_preserve_joint_form_order_and_sharing():
     for (role, part), axis in zip(diagonals, axes, strict=True):
         assert role == "diagonal factor" and part is axis
 
-    without_labels = shapes.Shape(shape.name, shape.parts)
+    without_labels = factored_forms.FactoredForm(shape.name, shape.parts)
     source = operand(axes, "jax")
     assert without_labels.part_names == ()
     assert len({Form(source, shape), Form(source, without_labels)}) == 1
@@ -131,14 +133,14 @@ def trace_stored_product(a: Product):
     return kernels.sum(kernels.diagonal(left.matrix @ right.matrix))
 
 
-@factorization(shapes.dense)
+@factorization(factored_forms.dense)
 def form_product(a: Product):
     left, right = a.factors
     return stx.dense(left.matrix @ right.matrix)
 
 
 def stored(a):
-    return (shapes.Request(a, shapes.dense),)
+    return (factored_forms.FormRequest(a, factored_forms.dense),)
 
 
 @reduction(Apply, forms=stored)
@@ -179,10 +181,10 @@ def test_selection_counts_intersections_only_when_the_rules_request_a_form():
 def test_a_memory_limit_checks_the_winner():
     apply, _ = _quantities(8)
     rules = (apply_in_sequence, apply_stored_product)
-    graph = _graph(apply, rules, max_memory_entries=7)
+    graph = _graph(apply, rules, max_stored_entries=7)
     choice = extract(graph)
     assert choice[graph.roots[0][0]].rule is apply_in_sequence
-    with pytest.raises(stx.PlanningError, match="memory"):
+    with pytest.raises(stx.PlanningError, match="stored_entries"):
         total(graph, choice)
 
 
@@ -212,7 +214,7 @@ def test_checks_are_executed_but_do_not_choose_the_value_algorithm():
 
 
 def test_each_dense_request_can_use_the_cheapest_producer():
-    @factorization(shapes.dense)
+    @factorization(factored_forms.dense)
     def form_negated_product(a: Product):
         left, right = a.factors
         return stx.dense(-((-left.matrix) @ right.matrix))
@@ -269,7 +271,7 @@ def test_a_form_of_each_slice_is_paid_per_block():
     left = rng.integers(-3, 4, size=(count, rows, inner)).astype(np.float32)
     right = rng.integers(-3, 4, size=(count, inner, rows)).astype(np.float32)
     rhs = rng.integers(-3, 4, size=(count, rows)).astype(np.float32)
-    operator = direct_sum(lambda a, b: stx.dense(a) @ stx.dense(b), left, right)
+    operator = mapped_direct_sum(lambda a, b: stx.dense(a) @ stx.dense(b), left, right)
     query = stx.apply(operator, rhs.reshape(-1))
     base = Rules((structured.blockwise, form_product))
     direct, formed, both = (
@@ -304,7 +306,9 @@ def _random_graph(seed, with_joint):
         values = Value((index + 1,), np.dtype("float64"), repeats=repeats)
         subject = operand(stx.diag(values), "jax")
         goal = (
-            Form(subject, shapes.dense) if index in (0, 2, 4) else Answer(Trace, subject, None, ())
+            Form(subject, factored_forms.dense)
+            if index in (0, 2, 4)
+            else Answer(Trace, subject, None, ())
         )
         if with_joint and index == 3:
             goal = Answer(JointQuery, subject, None, (), variant=0)
@@ -361,7 +365,7 @@ def _policy_cost(graph, policy):
                 else 1
             )
         first = choice.cost.action_calls if graph.limits.cost_model is None else choice.cost.seconds
-        cost = first, choice.cost.work.flops, choice.cost.work.memory, choice.cost.size
+        cost = first, choice.cost.work.flops, choice.cost.work.stored_entries, choice.cost.size
         work.append(tuple(calls * component for component in cost))
         if any(pin is not None and pin is not policy[form] for form, pin in choice.forms):
             return False
@@ -560,7 +564,7 @@ def test_one_independent_goal_cannot_use_different_producers_in_two_callbacks():
     assert agreement.compatible(selected.get, budget=10)
 
 
-@pytest.mark.parametrize("resource", ["flops", "memory"])
+@pytest.mark.parametrize("resource", ["flops", "stored_entries"])
 def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resource):
     n = 5
     diagonal = np.arange(1.0, n + 1)
@@ -575,7 +579,7 @@ def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resourc
     limited = stx.plan(
         questions,
         limits=stx.Limits(
-            **{{"flops": "max_flops", "memory": "max_memory_entries"}[resource]: cap}
+            **{{"flops": "max_flops", "stored_entries": "max_stored_entries"}[resource]: cap}
         ),
     )
     assert getattr(limited._program.work, resource) <= cap
@@ -608,11 +612,11 @@ def test_column_agreement_keeps_shared_subtrees_as_a_dag():
 
 
 def test_column_agreement_budget_bounds_backtracking_over_pinned_forms():
-    from structax.rules import shapes
+    from structax.rules import forms as factored_forms
 
     operator = operand(stx.diag(Value((3,), np.dtype("float64"))), "jax")
     packed, independent = (Answer(Trace, operator, None, (), variant=i) for i in (0, 1))
-    form = Form(operator, shapes.diagonal)
+    form = Form(operator, factored_forms.diagonal)
     first, second = (
         Candidate(form, None, operator, (), (), (), (), (), None, choice_index=i) for i in (0, 1)
     )

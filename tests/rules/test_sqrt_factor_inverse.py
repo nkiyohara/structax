@@ -32,10 +32,10 @@ def test_one_cholesky_serves_the_solve_and_the_sample():
     program = stx.plan(queries(p))._program
     assert sum(ins.op == "cholesky" for ins in program.body) == 1
     sample_steps = text.split("\nsample(inv(K))\n")[1]
-    assert "sample_from_root  (inv(K))" in sample_steps
-    assert "root_inverse  (inv(K))" in sample_steps
-    assert "solve_triangular  (the root of K, adjoint)" in sample_steps
-    assert "form_matrix" not in text, "P⁻¹ must never be formed"
+    assert "sample_from_sqrt_factor  (inv(K))" in sample_steps
+    assert "sqrt_factor_inverse  (inv(K))" in sample_steps
+    assert "solve_triangular  (the square-root factor of K, adjoint)" in sample_steps
+    assert "materialize_dense" not in text, "P⁻¹ must never be formed"
 
 
 def test_the_sample_is_the_adjoint_solve_with_the_cholesky_factor():
@@ -54,8 +54,8 @@ def test_explain_distinguishes_the_inverse_root_from_its_triangular_coefficient(
     roots = (solve, sample, stx.logdet(sample.operator))
     rules = stx.default_rules.without("logdet_inverse")
     tree = stx.explain(roots, rules=rules).split("\n\nRules")[0]
-    assert "logabsdet_inverse  (the root of inv(K))" in tree
-    assert "logabsdet_leaf  (the root of K, adjoint)" in tree
+    assert "logabsdet_inverse  (the square-root factor of inv(K))" in tree
+    assert "logabsdet_leaf  (the square-root factor of K, adjoint)" in tree
 
 
 def test_the_same_key_gives_the_same_draw_and_the_covariance_is_the_inverse():
@@ -92,10 +92,10 @@ def test_derivatives_in_both_modes():
 def test_sample_derivatives_recompute_the_cholesky_of_the_varied_precision_matrix():
     _, sample = queries(p)
     plan = stx.plan(sample, limits=stx.Limits(max_dense_entries=0))
-    (forward,) = (step.inputs[0] for step in plan.forward.program.body if step.op == "directional")
-    reverse = plan.reverse.scalar_program
+    (forward,) = (step.inputs[0] for step in plan._forward.program.body if step.op == "directional")
+    reverse = plan._reverse.scalar_program
     # The key is fixed. The precision matrix is the sole varied reverse input.
-    assert plan.reverse.floating == (0,)
+    assert plan._reverse.floating == (0,)
     for body, matrix in ((forward.body, forward.params[0]), (reverse.body, reverse.inputs[-1])):
         (factor,) = (step for step in body if step.op == "cholesky")
         assert factor.inputs == (matrix,)

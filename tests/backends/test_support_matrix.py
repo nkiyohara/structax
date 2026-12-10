@@ -231,7 +231,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     _, arrays = separate_inputs(query)
     eager = plan.results(query)
     eager_value = _value(eager, torch_cpu, dtype)
-    compiled = torch_compile(plan.call, backend="eager", fullgraph=True)
+    compiled = torch_compile(plan._call, backend="eager", fullgraph=True)
     ((value, status, _),), _ = compiled(*arrays)
     assert status == stx.Status.OK
     assert value.dtype == eager.value.dtype and value.device == eager.value.device

@@ -106,7 +106,7 @@ def test_rectangular_hutchinson_diagonal_uses_the_same_probes_in_the_pullback(sh
     a = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
     weights = rng.normal(size=min(shape)) + 1j * rng.normal(size=min(shape))
     key, method = jax.random.key(17), stx.Hutchinson(9)
-    z = kernels.rademacher(key, shape=(shape[1], method.probes), dtype=a.dtype)
+    z = kernels.rademacher(key, shape=(shape[1], method.num_probes), dtype=a.dtype)
     n = min(shape)
 
     def samples(matrix):
@@ -120,7 +120,7 @@ def test_rectangular_hutchinson_diagonal_uses_the_same_probes_in_the_pullback(sh
     assert answer.ok
     np.testing.assert_allclose(answer.value, expected.mean(axis=1))
     np.testing.assert_allclose(
-        answer.diagnostics.standard_error, expected.std(axis=1, ddof=1) / np.sqrt(method.probes)
+        answer.diagnostics.standard_error, expected.std(axis=1, ddof=1) / np.sqrt(method.num_probes)
     )
     computed = jax.grad(lambda matrix: jnp.vdot(weights, estimate(matrix).value).real)(a)
     direct = jax.grad(lambda matrix: jnp.vdot(weights, samples(matrix).mean(axis=1)).real)(a)
@@ -134,7 +134,7 @@ def test_inverse_estimate_differentiates_the_same_draws_in_their_original_order(
     a = jnp.asarray(4 * np.eye(4) + rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)))
     weights = 0.6 - 1.2j if query is stx.trace else jnp.asarray([0.5, -0.7j, 1.4, 0.2 + 0.3j])
     key, method = jax.random.key(11), stx.Hutchinson(5)
-    z = kernels.rademacher(key, shape=(4, method.probes), dtype=a.dtype)
+    z = kernels.rademacher(key, shape=(4, method.num_probes), dtype=a.dtype)
     rules = stx.default_rules.without("apply_sum")
 
     def estimate(matrix):
@@ -269,7 +269,7 @@ def test_lanczos_starts_in_the_working_precision_of_an_integer_matrix(integer_sy
 
 def test_slq_uses_floating_probes_for_an_integer_log_determinant(integer_system):
     a, _, key, dtype = integer_system
-    answer = stx.results(stx.logdet(a, method=stx.SLQ(probes=4, steps=2), key=key))
+    answer = stx.results(stx.logdet(a, method=stx.SLQ(num_probes=4, num_steps=2), key=key))
     assert answer.ok
     assert np.asarray(answer.value).dtype == dtype
     np.testing.assert_allclose(answer.value, np.log(8.0), rtol=1e-5)
@@ -287,7 +287,7 @@ def test_named_queries_keep_the_stored_precision_of_an_integer_inverse():
                 stx.lstsq(a, torch.ones(2, dtype=torch.int16), method=stx.LSMR()),
                 stx.eigvals(a, k=1, method=stx.Lanczos(), key=key),
                 stx.trace(a, method=stx.Hutchinson(4), key=key),
-                stx.logdet(a, method=stx.SLQ(4, steps=2), key=key),
+                stx.logdet(a, method=stx.SLQ(4, num_steps=2), key=key),
             ),
         )
     finally:
@@ -308,7 +308,7 @@ def test_hutchpp_splits_the_draws_and_reports_the_residual_standard_error(backen
         torch = pytest.importorskip("torch")
         a, key = torch.tensor(matrix), torch.tensor(34)
     method = stx.HutchPP(11)
-    count = method.probes // 3
+    count = method.num_probes // 3
     first, second = kernels.split_key(key, count=2)
     sketch = np.asarray(kernels.rademacher(first, shape=(7, count), dtype=matrix.dtype))
     probes = np.asarray(kernels.rademacher(second, shape=(7, count), dtype=matrix.dtype))
@@ -346,7 +346,7 @@ def test_slq_rejects_a_nonfinite_start(monkeypatch):
 
     monkeypatch.setattr(kernels, "rademacher", nonfinite)
     a = stx.linear(lambda x: x, (3, 3), np.float64, stx.positive_definite)
-    answer = stx.results(stx.logdet(a, method=stx.SLQ(2, steps=3), key=jax.random.key(17)))
+    answer = stx.results(stx.logdet(a, method=stx.SLQ(2, num_steps=3), key=jax.random.key(17)))
     assert answer.status == stx.Status.UNRESOLVED
     assert np.isnan(answer.value)
 
@@ -354,7 +354,7 @@ def test_slq_rejects_a_nonfinite_start(monkeypatch):
 def test_slq_rejects_a_nonpositive_quadrature_node():
     # Keep the failure in the quadrature: stored diagonals verify their PSD promise earlier.
     a = stx.linear(lambda x: jnp.array([-3.0, 2.0]) * x, (2, 2), np.float64, stx.positive_definite)
-    answer = stx.results(stx.logdet(a, method=stx.SLQ(4, steps=2), key=jax.random.key(31)))
+    answer = stx.results(stx.logdet(a, method=stx.SLQ(4, num_steps=2), key=jax.random.key(31)))
     assert answer.status == stx.Status.UNRESOLVED
     assert np.isnan(answer.value)
 
@@ -365,7 +365,7 @@ def test_slq_inherits_the_status_of_its_action():
         return guard(a.matvec(vector), require(kernels.abs(vector[0]) > 2, stx.Status.VIOLATED))
 
     a = stx.diag(jnp.array([1.0, 2.0]), stx.positive_definite)
-    query = stx.logdet(a, method=stx.SLQ(4, steps=2), key=jax.random.key(25))
+    query = stx.logdet(a, method=stx.SLQ(4, num_steps=2), key=jax.random.key(25))
     answer = stx.results(query, rules=Rules((logdet_slq, guarded_action)))
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value)
@@ -379,8 +379,8 @@ def test_slq_matches_each_probe_of_the_exact_matrix_log_at_full_order(backend):
     else:
         torch = pytest.importorskip("torch")
         a, key = torch.tensor(matrix), torch.tensor(5)
-    method = stx.SLQ(13, steps=3)
-    z = np.asarray(kernels.rademacher(key, shape=(3, method.probes), dtype=matrix.dtype))
+    method = stx.SLQ(13, num_steps=3)
+    z = np.asarray(kernels.rademacher(key, shape=(3, method.num_probes), dtype=matrix.dtype))
     values, basis = np.linalg.eigh(matrix)
     samples = np.log(values) @ np.abs(basis.conj().T @ z) ** 2
     answer = stx.results(stx.logdet(stx.dense(a, stx.positive_definite), method=method, key=key))
@@ -405,7 +405,7 @@ def test_slq_derivative_names_the_identity_for_its_derivative_mode(quantity):
             else "Structax.Derivatives.slogdet"
         )
         for solve in (None, stx.CG()):
-            query = quantity(a, method=stx.SLQ(2, solve=solve, derivative="logdet"), key=key)
+            query = quantity(a, method=stx.SLQ(2, inner_method=solve, derivative="logdet"), key=key)
             assert stx.default_rules.differential(kind, query) is jacobi
 
 
@@ -415,7 +415,7 @@ def test_slq_distinguishes_the_fixed_key_and_jacobi_derivatives():
     def estimate(t, derivative="quadrature"):
         a = stx.dense(jnp.array([[2.0, t], [t, 2.0]]), stx.positive_definite)
         return stx.compute(
-            stx.logdet(a, method=stx.SLQ(1, steps=2, derivative=derivative), key=key)
+            stx.logdet(a, method=stx.SLQ(1, num_steps=2, derivative=derivative), key=key)
         )
 
     t, h = 0.1, 1e-5
@@ -450,7 +450,7 @@ def test_truncated_complex_slq_differentiates_the_same_draw_on_a_matrix_free_ope
     def estimate(entries):
         a = stx.linear(product, (3, 3), entries.dtype, stx.positive_definite, inputs=(entries,))
         solver = stx.CG(rtol=1e-13, preconditioner=None) if inverse else None
-        method = stx.SLQ(3, steps=2, solve=solver)
+        method = stx.SLQ(3, num_steps=2, inner_method=solver)
         return stx.compute(
             stx.logdet(stx.inv(a) if inverse else a, method=method, key=key),
             limits=stx.Limits(max_dense_entries=0),
@@ -480,7 +480,7 @@ def test_fixed_key_slq_differentiates_an_inverse_in_the_coefficient(quantity):
 
     def value(entries):
         coefficient = stx.inv(stx.diag(entries, stx.positive_definite)) + base
-        query = quantity(coefficient, method=stx.SLQ(4, steps=2), key=key)
+        query = quantity(coefficient, method=stx.SLQ(4, num_steps=2), key=key)
         result = stx.compute(query, limits=stx.Limits(max_dense_entries=0))
         return result[0] + result[1] if quantity is stx.slogdet else result
 
@@ -501,7 +501,7 @@ def test_fixed_key_slq_differentiates_inverses_inside_direct_sums_and_kronecker_
     def estimate(d):
         first = stx.inv(stx.diag(d, stx.positive_definite))
         second = stx.diag(d + 1, stx.positive_definite)
-        query = stx.logdet(compose(first, second), method=stx.SLQ(3, steps=2), key=key)
+        query = stx.logdet(compose(first, second), method=stx.SLQ(3, num_steps=2), key=key)
         return stx.compute(query, limits=stx.Limits(max_dense_entries=0))
 
     d, v = jnp.array([2.0, 3.0]), jnp.array([0.3, -0.1])
@@ -515,7 +515,7 @@ def test_fixed_key_slq_differentiates_inverses_inside_direct_sums_and_kronecker_
 def test_an_unused_slq_estimate_does_not_require_a_surrogate_gradient(backend):
     def objective(entries, rhs, key):
         a = stx.diag(entries, stx.positive_definite)
-        queries = stx.solve(a, rhs), stx.logdet(a, method=stx.SLQ(1, steps=2), key=key)
+        queries = stx.solve(a, rhs), stx.logdet(a, method=stx.SLQ(1, num_steps=2), key=key)
         return stx.compute(queries)[0].sum()
 
     if backend == "torch":
@@ -540,7 +540,9 @@ def test_slq_uses_the_exact_jacobi_gradient():
     def logdet(matrix):
         op = stx.dense(matrix, stx.positive_definite)
         return stx.compute(
-            stx.logdet(op, method=stx.SLQ(1, steps=1, derivative="logdet"), key=jax.random.key(9))
+            stx.logdet(
+                op, method=stx.SLQ(1, num_steps=1, derivative="logdet"), key=jax.random.key(9)
+            )
         )
 
     np.testing.assert_allclose(jax.grad(logdet)(a), jnp.linalg.inv(a).T, atol=1e-12)
@@ -552,7 +554,7 @@ def test_slq_refuses_a_jacobi_gradient_that_would_exceed_the_forming_limit():
             lambda v, m: m @ v, matrix.shape, matrix.dtype, stx.positive_definite, inputs=(matrix,)
         )
         query = stx.logdet(
-            a, method=stx.SLQ(3, steps=2, derivative="logdet"), key=jax.random.key(4)
+            a, method=stx.SLQ(3, num_steps=2, derivative="logdet"), key=jax.random.key(4)
         )
         return stx.compute(query, limits=stx.Limits(max_dense_entries=1))
 
@@ -580,7 +582,7 @@ def test_estimator_routes_a_named_solve_only_to_the_inverse(expression):
         operator, inner = inverse, None
         images = jnp.linalg.solve(matrix, z)
 
-    query = stx.trace(operator, method=stx.Hutchinson(count, solve=inner), key=key)
+    query = stx.trace(operator, method=stx.Hutchinson(count, inner_method=inner), key=key)
     plan = stx.plan(query)
     answer = plan.results(query)
     assert answer.ok
@@ -603,7 +605,7 @@ def test_estimate_inherits_nonconvergence_of_its_inner_solve(quantity, method):
     matrix = jnp.diag(jnp.array([1.0, 2.0, 4.0, 8.0]))
     inverse = stx.inv(stx.dense(matrix, stx.positive_definite))
     cg = stx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
-    query = quantity(inverse, method=method(6, solve=cg), key=jax.random.key(25))
+    query = quantity(inverse, method=method(6, inner_method=cg), key=jax.random.key(25))
     answer = stx.results(query)
     assert answer.status == stx.Status.NOT_CONVERGED
     assert np.isnan(answer.value).all()
@@ -630,11 +632,13 @@ def test_nested_estimator_jvp_and_vjp_pair_the_same_complex_probes(quantity):
             op = stx.inv(op)
         if quantity.endswith("logdet"):
             query = stx.logdet(
-                op, method=stx.SLQ(count, steps=2, solve=cg, derivative="logdet"), key=key
+                op,
+                method=stx.SLQ(count, num_steps=2, inner_method=cg, derivative="logdet"),
+                key=key,
             )
         else:
             estimator = stx.trace if quantity == "inverse trace" else stx.diagonal
-            query = estimator(op, method=stx.Hutchinson(count, solve=cg), key=key)
+            query = estimator(op, method=stx.Hutchinson(count, inner_method=cg), key=key)
         return stx.compute(query)
 
     if quantity == "logdet":
@@ -670,7 +674,7 @@ def test_named_solve_on_a_distributed_inverse_reaches_the_estimator(position):
     else:
         operator = inverse
     cg = stx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
-    query = stx.trace(operator, method=stx.Hutchinson(4, solve=cg), key=jax.random.key(3))
+    query = stx.trace(operator, method=stx.Hutchinson(4, inner_method=cg), key=jax.random.key(3))
     plan = stx.plan(query)
     answer = plan.results(query)
     assert answer.status == stx.Status.NOT_CONVERGED
@@ -695,7 +699,7 @@ def test_permutation_after_an_inverse_preserves_the_coefficient_of_cg(kronecker)
         matrix = jnp.kron(matrix, b)
     indices = jnp.arange(matrix.shape[0] - 1, -1, -1, dtype=jnp.int32)
     key, count = jax.random.key(4), 5
-    method = stx.Hutchinson(count, solve=stx.CG(rtol=1e-13, preconditioner=None))
+    method = stx.Hutchinson(count, inner_method=stx.CG(rtol=1e-13, preconditioner=None))
     z = jax.random.rademacher(key, (matrix.shape[0], count), jnp.float64)
     expected = jnp.sum(z * jnp.linalg.solve(matrix, z[indices]), axis=0).mean()
     for permutation in (stx.permutation(indices), stx.dense(jnp.eye(matrix.shape[0])[indices])):
@@ -714,7 +718,9 @@ def test_explicit_inverse_solves_its_coefficient_when_a_term_is_an_inverse(itera
         stx.positive_definite,
     )
     key, count = jax.random.key(3), 5
-    method = stx.Hutchinson(count, solve=stx.CG(max_iterations=iterations, preconditioner=None))
+    method = stx.Hutchinson(
+        count, inner_method=stx.CG(max_iterations=iterations, preconditioner=None)
+    )
     query = stx.trace(stx.inv(coefficient), method=method, key=key)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
     answer = plan.results(query)
@@ -735,7 +741,7 @@ def test_slq_derivatives_preserve_the_whole_solve_and_its_status(joint):
     a = jnp.array([[3.0, 0.4], [0.4, 2.0]])
     b = jnp.array([[2.5, 0.7], [0.7, 1.8]])
     cg = stx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
-    estimator = stx.SLQ(4, steps=3, solve=cg, derivative="logdet")
+    estimator = stx.SLQ(4, num_steps=3, inner_method=cg, derivative="logdet")
     key = jax.random.key(3)
 
     def queries(x):
@@ -760,13 +766,13 @@ def test_slq_derivatives_preserve_the_whole_solve_and_its_status(joint):
     roots = records[: len(workload)]
     held = tuple(r.value for r in records[len(workload) :])
     fixed = (*arrays, *held, *(r.value for r in roots))
-    directions = tuple(jnp.ones_like(arrays[i]) for i in plan.forward.floating)
+    directions = tuple(jnp.ones_like(arrays[i]) for i in plan._forward.floating)
     seeds = tuple(jnp.ones_like(r.value) for r in roots)
     masks = tuple(r.status == stx.Status.OK for r in roots)
-    varied = tuple(arrays[i] for i in plan.reverse.floating)
+    varied = tuple(arrays[i] for i in plan._reverse.floating)
     for program, inputs in (
-        (plan.forward.program, (*fixed, *directions)),
-        (plan.reverse.scalar_program, (*fixed, *seeds, *masks, *varied)),
+        (plan._forward.program, (*fixed, *directions)),
+        (plan._reverse.scalar_program, (*fixed, *seeds, *masks, *varied)),
     ):
         assert run(program, inputs, plan.backend)[-1].status == stx.Status.NOT_CONVERGED
 
@@ -803,10 +809,10 @@ def test_extended_iterations_check_absolute_tolerance(method):
     "method,name",
     [
         (stx.TaylorExp, "max_terms"),
-        (stx.TaylorExp, "scale"),
-        (stx.LanczosFunction, "steps"),
-        (stx.Arnoldi, "subspace"),
-        (stx.Arnoldi, "restarts"),
+        (stx.TaylorExp, "num_substeps"),
+        (stx.LanczosFunction, "num_steps"),
+        (stx.Arnoldi, "subspace_dim"),
+        (stx.Arnoldi, "num_restarts"),
         (stx.ADI, "max_iterations"),
     ],
 )
@@ -849,8 +855,8 @@ def test_low_rank_preconditioners_normalize_rank_and_shift(method):
 
 @pytest.mark.parametrize("method", [stx.Hutchinson, stx.HutchPP, stx.SLQ])
 def test_estimators_reject_unknown_solve_specifications_on_construction(method):
-    with pytest.raises(ValueError, match="solve must be"):
-        method(4, solve="typo")
+    with pytest.raises(ValueError, match="inner_method must be"):
+        method(4, inner_method="typo")
 
 
 @pytest.mark.parametrize(
@@ -875,7 +881,7 @@ def test_slq_solver_and_derivative_modes_are_independent(inverse, solver, deriva
     matrix = jnp.array([[2.0, 0.3, -0.2], [0.3, 3.0, 0.1], [-0.2, 0.1, 5.0]])
     direction = jnp.array([[0.1, 0.2, 0.0], [0.2, -0.3, 0.4], [0.0, 0.4, 0.2]])
     key, count = jax.random.key(6), 2
-    method = stx.SLQ(count, steps=2, solve=solver, derivative=derivative)
+    method = stx.SLQ(count, num_steps=2, inner_method=solver, derivative=derivative)
 
     def query(entries, method=method):
         a = stx.dense(entries, stx.positive_definite)
@@ -885,7 +891,9 @@ def test_slq_solver_and_derivative_modes_are_independent(inverse, solver, deriva
         return stx.compute(query(entries), errors="raise")
 
     # Selecting a derivative never changes the primal estimate.
-    default = stx.compute(query(matrix, stx.SLQ(count, steps=2, solve=solver)), errors="raise")
+    default = stx.compute(
+        query(matrix, stx.SLQ(count, num_steps=2, inner_method=solver)), errors="raise"
+    )
     np.testing.assert_allclose(estimate(matrix), default, atol=1e-12)
     if derivative == "quadrature":
         h = 1e-5
@@ -910,8 +918,8 @@ def test_slq_rejects_unknown_derivative_modes(derivative):
 
 
 def test_slq_solve_accepts_only_methods_or_none():
-    with pytest.raises(ValueError, match="solve must be a method or None"):
-        stx.SLQ(2, solve="exact")
+    with pytest.raises(ValueError, match="inner_method must be a method or None"):
+        stx.SLQ(2, inner_method="exact")
 
 
 @pytest.mark.parametrize(

@@ -21,17 +21,11 @@ from array_api_compat import array_namespace
 
 from . import kernels as k
 from ._domain import adjoint as _adjoint
-from ._domain import (
-    domain_function,
-    equation_operator,
-    eye_like,
-    pd_status,
-    stability_status,
-    validate_errors,
-)
+from ._domain import equation_operator, eye_like, pd_status, stability_status
 from ._domain import stop_gradient as _stop
 from .api import batch
 from .api import results as execute_results
+from .api.domain_functions import domain_function, validate_errors
 from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, native_backend_of, register_kinds
 from .fields import Structured, array_leaves, map_leaves, static
@@ -40,6 +34,16 @@ from .operators import Operator, block_diag, dense, inv
 from .properties import positive_definite
 from .queries import dense_entries, logdet, sample, solve
 from .result import Diagnostics, Result, Status
+from .structures._semiseparable.operators import (
+    block_causal_state_space,
+    causal_state_space,
+    compact_wy_transitions,
+    diagonal_low_rank_transitions,
+    householder_transitions,
+    semiseparable,
+    semiseparable_triangular,
+    state_response,
+)
 from .structures.block_bands import block_tridiagonal, inverse_blocks
 from .structures.lti_state_space.algorithms import (
     bilinear_step,
@@ -50,16 +54,6 @@ from .structures.lti_state_space.algorithms import (
     van_loan_step as checked_van_loan_step,
 )
 from .structures.lti_state_space.operators import lti_state_space
-from .structures.semiseparable.operators import (
-    block_causal_state_space,
-    causal_state_space,
-    compact_wy_transitions,
-    diagonal_low_rank_transitions,
-    householder_transitions,
-    semiseparable,
-    semiseparable_triangular,
-    state_response,
-)
 
 van_loan_step = domain_function(checked_van_loan_step)
 
@@ -288,7 +282,7 @@ def _posterior(diagonal, lower, linear, limits, rules, verify_residuals):
     xp = array_namespace(diagonal)
 
     def value(diagonal, lower, linear):
-        precision = block_tridiagonal(diagonal, lower, positive_definite)
+        precision = block_tridiagonal(diagonal, lower, None, positive_definite)
         queries = (
             solve(precision, linear.reshape(-1)),
             inverse_blocks(precision),
@@ -984,7 +978,7 @@ class LinearGaussianStateSpace(Structured):
             key = _sample_key(key, f)
             columns = index(num_samples)
             if first < stop and columns:
-                precision = block_tridiagonal(diagonal, lower_free, positive_definite)
+                precision = block_tridiagonal(diagonal, lower_free, None, positive_definite)
                 result = execute_results(
                     sample(inv(precision), key, num_samples=columns),
                     limits=self.limits,

@@ -20,11 +20,12 @@ from array_api_compat import array_namespace
 
 from . import kernels
 from ._domain import adjoint as _adjoint
-from ._domain import default_rtol, domain_function, entry_scale, eye_like, pd_status
+from ._domain import default_rtol, entry_scale, eye_like, pd_status
 from ._domain import equation_operator as _equation_operator
 from ._domain import stability_status as _stability_status
 from ._domain import stop_gradient as _stop
 from .api import results as execute_results
+from .api.domain_functions import domain_function
 from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .errors import Unsupported
@@ -374,7 +375,7 @@ def _direct_factor(a, b, continuous):
     xp = array_namespace(a)
     backend = backend_of(a)
 
-    def root_tangent(args, directions, result):
+    def sqrt_factor_tangent(args, directions, result):
         a, b = args
         factor, t, basis, _, _ = result
         da, db = (
@@ -399,7 +400,7 @@ def _direct_factor(a, b, continuous):
 
     def tangent(args, directions, result):
         return (
-            root_tangent(args, directions, result),
+            sqrt_factor_tangent(args, directions, result),
             xp.zeros_like(result[1]),
             xp.zeros_like(result[2]),
             None,
@@ -409,7 +410,7 @@ def _direct_factor(a, b, continuous):
     def pullback(args, result, seeds):
         zeros = tuple(xp.zeros_like(x) for x in args)
         seed = xp.zeros_like(result[0]) if seeds[0] is None else seeds[0]
-        return backend.vjp(lambda ds: root_tangent(args, ds, result), zeros, seed)
+        return backend.vjp(lambda ds: sqrt_factor_tangent(args, ds, result), zeros, seed)
 
     factor, _, _, status, gap = backend.implicit(
         lambda a, b: _schur_root(a, b, continuous), jvp=tangent, vjp=pullback
@@ -437,7 +438,7 @@ def _factor_residual(a, b, z, continuous, limits, rules):
 def _iteration_stability(a, b, continuous):
     """Certify stability of unforced modes from structural bounds."""
     xp = array_namespace(b)
-    margins = a.diagonal_margins()
+    margins = a._diagonal_margins()
     if margins is not None:
         center, radius = margins
         gap = (
@@ -717,8 +718,8 @@ def finite_horizon_lqr(
     q,
     r,
     *,
-    q_terminal=None,
-    s=None,
+    terminal_q=None,
+    cross_cost=None,
     linear_state=None,
     linear_control=None,
     terminal_linear=None,
@@ -742,8 +743,8 @@ def finite_horizon_lqr(
         b: The input matrix, ``(n, m)`` or ``(T, n, m)``.
         q: The state weight, ``(n, n)`` or ``(T, n, n)``.
         r: The control weight, ``(m, m)`` or ``(T, m, m)``.
-        q_terminal: The terminal state weight, ``(n, n)``.
-        s: The cross weight, ``(n, m)`` or ``(T, n, m)``.
+        terminal_q: The terminal state weight, ``(n, n)``.
+        cross_cost: The cross weight, ``(n, m)`` or ``(T, n, m)``.
         linear_state: The linear state cost, ``(n,)`` or ``(T, n)``.
         linear_control: The linear control cost, ``(m,)`` or ``(T, m)``.
         terminal_linear: The linear terminal cost, ``(n,)``.
@@ -756,12 +757,36 @@ def finite_horizon_lqr(
     Returns:
         A `FiniteHorizonLQR`, or its checked `Result` with `.results(...)`.
     """
-    values = (a, b, q, r, q_terminal, s, linear_state, linear_control, terminal_linear, offset, x0)
+    values = (
+        a,
+        b,
+        q,
+        r,
+        terminal_q,
+        cross_cost,
+        linear_state,
+        linear_control,
+        terminal_linear,
+        offset,
+        x0,
+    )
     if backend_of(*values).name == "jax":
         import jax.numpy as jnp
 
         values = tuple(None if v is None else jnp.asarray(v) for v in values)
-    a, b, q, r, q_terminal, s, linear_state, linear_control, terminal_linear, offset, x0 = values
+    (
+        a,
+        b,
+        q,
+        r,
+        terminal_q,
+        cross_cost,
+        linear_state,
+        linear_control,
+        terminal_linear,
+        offset,
+        x0,
+    ) = values
     xp = array_namespace(*(v for v in values if v is not None))
     if b.ndim not in (2, 3):
         raise ValueError("b must be a matrix or a sequence of matrices")
@@ -774,7 +799,7 @@ def finite_horizon_lqr(
         (b, (n, m)),
         (q, (n, n)),
         (r, (m, m)),
-        (s, (n, m)),
+        (cross_cost, (n, m)),
         (linear_state, (n,)),
         (linear_control, (m,)),
         (offset, (n,)),
@@ -792,19 +817,19 @@ def finite_horizon_lqr(
             raise ValueError(f"expected {shape} or {(T, *shape)}, got {v.shape}")
         return xp.broadcast_to(v, (T, *shape))
 
-    a, b, weights, controls, s, linear_state, linear_control, c = (
+    a, b, weights, controls, cross_cost, linear_state, linear_control, c = (
         stages(v, shape) for v, shape in specs
     )
     terminal_p = (
         xp.zeros_like(c[0]) if terminal_linear is None else xp.astype(terminal_linear, dtype)
     )
-    terminal = weights[-1] if q_terminal is None else xp.astype(q_terminal, dtype)
+    terminal = weights[-1] if terminal_q is None else xp.astype(terminal_q, dtype)
     if (
         terminal.shape != (n, n)
         or terminal_p.shape != (n,)
         or (x0 is not None and x0.shape != (n,))
     ):
-        raise ValueError("expected q_terminal (n,n), terminal_linear (n,) and x0 (n,)")
+        raise ValueError("expected terminal_q (n,n), terminal_linear (n,) and x0 (n,)")
     eps = default_rtol(dtype, max(n, m))
     limits = Limits() if limits is None else limits
     rules = default_rules if rules is None else rules
@@ -849,7 +874,7 @@ def finite_horizon_lqr(
     _, (P, p, K, k, codes, errors) = time_scan(
         backward,
         (terminal, terminal_p),
-        (a, b, weights, controls, s, linear_state, linear_control, c),
+        (a, b, weights, controls, cross_cost, linear_state, linear_control, c),
         reverse=True,
     )
     P = xp.concat((P, terminal[None]))
@@ -878,7 +903,12 @@ def finite_horizon_lqr(
         cost = (
             quadratic(x[:-1], weights, x[:-1])
             + quadratic(u, controls, u)
-            + 2 * (quadratic(x[:-1], s, u) + inner(linear_state, x[:-1]) + inner(linear_control, u))
+            + 2
+            * (
+                quadratic(x[:-1], cross_cost, u)
+                + inner(linear_state, x[:-1])
+                + inner(linear_control, u)
+            )
             + quadratic(x[-1], terminal, x[-1])
             + 2 * inner(terminal_p, x[-1])
         )

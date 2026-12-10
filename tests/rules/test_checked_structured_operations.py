@@ -25,7 +25,7 @@ def chain(array, n):
 def work(plan):
     cost = plan.cost()
     stages = (cost.factor, cost.checks, *cost.queries.values())
-    return sum(float(s.flops) for s in stages), sum(float(s.memory) for s in stages)
+    return sum(float(s.flops) for s in stages), sum(float(s.stored_entries) for s in stages)
 
 
 def test_array_damping_cg_keeps_status_dtype(backend):
@@ -299,9 +299,9 @@ def test_shared_gmres_cost_tracks_subspace_width():
         return next(ins.work for ins in program.body if ins.op == "shifted_gmres")
 
     narrow, wide, larger = cost(120, 8), cost(120, 16), cost(240, 8)
-    assert float(narrow.memory) < float(wide.memory)
+    assert float(narrow.stored_entries) < float(wide.stored_entries)
     assert float(narrow.flops) < float(wide.flops)
-    assert float(larger.memory) < 2.1 * float(narrow.memory)
+    assert float(larger.stored_entries) < 2.1 * float(narrow.stored_entries)
     assert float(larger.flops) < 2.1 * float(narrow.flops)
 
 

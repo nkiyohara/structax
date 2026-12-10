@@ -20,7 +20,7 @@ from structax.planner.structure import InputLayout
 from structax.queries import Apply, LogDet, Query
 from structax.rules import Rules
 from structax.rules.core import Rule, _subject, fact, infer
-from structax.rules.shapes import dense, separated, solvable
+from structax.rules.forms import dense, separated, solvable
 from structax.structures.hierarchical import hss
 
 
@@ -155,7 +155,7 @@ def assert_poly_equal(actual, expected):
 
 
 def assert_work_equal(actual, expected):
-    for name in ("flops", "memory", "depth"):
+    for name in ("flops", "stored_entries", "depth"):
         assert_poly_equal(getattr(actual, name), getattr(expected, name))
     assert tuple(name for name, _ in actual.kernel_flops) == tuple(
         name for name, _ in expected.kernel_flops
@@ -167,7 +167,10 @@ def assert_work_equal(actual, expected):
 def reference_add(a, b):
     # Exercise normalization, even when the optimized addition can reuse partitions.
     return Work(
-        a.flops + b.flops, a.memory + b.memory, a.depth + b.depth, a.kernel_flops + b.kernel_flops
+        a.flops + b.flops,
+        a.stored_entries + b.stored_entries,
+        a.depth + b.depth,
+        a.kernel_flops + b.kernel_flops,
     )
 
 
@@ -271,5 +274,5 @@ def test_large_structured_cost_is_linear_and_accurate():
     assert elapsed < 30, f"structured planning and cost took {elapsed:.2f}s"
     works = (cost.factor, *cost.queries.values(), cost.checks)
     assert sum(w.flops for w in works) < n**3 / 3
-    assert sum(w.memory for w in works) < n**2
+    assert sum(w.stored_entries for w in works) < n**2
     assert float(Work.sum(works).flops) == pytest.approx(float(plan._program.work.flops))

@@ -17,7 +17,7 @@ from ._lean_manifest import (
     CertificateStep,
     Composition,
     Premise,
-    Unvalidated,
+    UnvalidatedStep,
     Validation,
 )
 from ._lean_provenance import _NUMERICAL_RULES, _numerical
@@ -30,7 +30,7 @@ for _record in (
     CertificateStep,
     Composition,
     Premise,
-    Unvalidated,
+    UnvalidatedStep,
     Validation,
 ):
     _record.__module__ = __name__
@@ -126,7 +126,7 @@ class Proof:
     `coverage` groups root certificates and rule evidence, and `missing` names exact
     rules with unresolved references. A Lean `#check` exposes the general theorem type.
     `validations` gives the separately instantiated goals and their premises.
-    `numerical` records algorithms whose accuracy depends on a numerical specification.
+    `numerical_specs` records algorithms whose accuracy depends on a numerical specification.
     `compositions` gives equalities from consecutive steps, including lifts through
     inverse and any inverse normalization needed to reach the next expression.
     `unvalidated` lists applications without emitted goals, and `trusted` records
@@ -139,7 +139,7 @@ class Proof:
     missing: tuple[str, ...]
     source: str
     validations: tuple[Validation, ...] = ()
-    unvalidated: tuple[Unvalidated, ...] = ()
+    unvalidated: tuple[UnvalidatedStep, ...] = ()
     trusted: tuple[str, ...] = (
         "Python translation of operator trees and sharing of symbolic array references",
         "Exact matrix meanings of leaves, orientations, weighted sums, products and inverses",
@@ -150,7 +150,7 @@ class Proof:
     )
     compositions: tuple[Composition, ...] = ()
     obligations: tuple[Obligation, ...] = ()
-    numerical: tuple[NumericalSpec, ...] = ()
+    numerical_specs: tuple[NumericalSpec, ...] = ()
     certificates: tuple[Certificate, ...] = ()
     gaps: tuple[CertificateGap, ...] = ()
 
@@ -166,7 +166,7 @@ class Proof:
             tuple(c for c in self.certificates if not self.missing and c.root not in open_roots),
             tuple(o for o in self.obligations if o.theorem and o.theorem not in _DEFINITIONAL),
             tuple(o for o in self.obligations if o.theorem in _DEFINITIONAL),
-            self.numerical,
+            self.numerical_specs,
         )
 
     @property
@@ -278,8 +278,8 @@ def _coverage(plan, declared, candidates, assembled, rewrites):
     return tuple(obligations), tuple(numerical)
 
 
-def proof(
-    plan: Plan, root: Path, *, derivative: Literal["forward", "reverse"] | None = None
+def prove(
+    plan: Plan, lean_root: Path, *, derivative: Literal["forward", "reverse"] | None = None
 ) -> Proof:
     """Export exact equalities and numerical specifications for the selected plan.
 
@@ -288,7 +288,7 @@ def proof(
     """
     if derivative not in (None, "forward", "reverse"):
         raise ValueError('derivative must be "reverse", "forward", or None')
-    declared = theorems(root) | _MATHLIB_THEOREMS
+    declared = theorems(lean_root) | _MATHLIB_THEOREMS
     assembled = plan._assembled
     candidates = tuple(selected_steps(assembled))
     rewrites = plan.rewrite_steps
@@ -317,7 +317,7 @@ def proof(
     )
     rewrite_rules = {step.rule for step in rewrites}
     unvalidated.extend(
-        Unvalidated(o.rule, "no instantiated goal")
+        UnvalidatedStep(o.rule, "no instantiated goal")
         for o in obligations
         if o.rule not in rewrite_rules
     )
@@ -352,7 +352,7 @@ def proof(
         tuple(unvalidated),
         compositions=tuple(compositions),
         obligations=obligations,
-        numerical=numerical,
+        numerical_specs=numerical,
         certificates=certificates,
         gaps=gaps,
     )
@@ -368,8 +368,8 @@ __all__ = [
     "Obligation",
     "Premise",
     "Proof",
-    "Unvalidated",
+    "UnvalidatedStep",
     "Validation",
-    "proof",
+    "prove",
     "theorems",
 ]

@@ -68,7 +68,7 @@ class Operator(Structured):
     has one when all its parts do.
     """
 
-    serializable: ClassVar[bool] = True
+    _serializable: ClassVar[bool] = True
 
     @property
     def _stored_statuses(self):
@@ -79,7 +79,7 @@ class Operator(Structured):
         return None
 
     bounded: ClassVar[bool] = True
-    bound_fields: ClassVar[tuple[str, ...] | None] = None
+    _bound_fields: ClassVar[tuple[str, ...] | None] = None
 
     properties: frozenset[Property] = static(default=frozenset())
 
@@ -118,13 +118,13 @@ class Operator(Structured):
         `stx.apply` for a planned product. Kinds without a direct action, such as
         `Inverse`, raise `Unsupported`.
         """
-        return self.apply_parts(x, lambda part, value: part.matvec(value))
+        return self._apply_parts(x, lambda part, value: part.matvec(value))
 
-    def apply_parts(self, vector, action):
+    def _apply_parts(self, vector, action):
         """Apply a composite operator using `action(part, vector)` for its children."""
         raise Unsupported(f"{type(self).__name__} has no direct action")
 
-    def diagonal_margins(self):
+    def _diagonal_margins(self):
         """Stored diagonal entries and absolute off-diagonal row sums, or None.
 
         Implementations must use O(stored entries) work without forming the map.
@@ -341,7 +341,7 @@ class Leaf(Operator):
     with transposed.
     """
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     orientation: Orientation = static(default="plain")
 
@@ -369,7 +369,7 @@ class Leaf(Operator):
 class Entrywise(Leaf):
     """Entries defined on a domain that can be restricted before evaluation."""
 
-    serializable: ClassVar[bool] = False
+    _serializable: ClassVar[bool] = False
 
     def _on_support(self, support):
         raise NotImplementedError
@@ -378,7 +378,7 @@ class Entrywise(Leaf):
 def bounded(a: Operator) -> bool:
     def visit(part):
         if isinstance(part, Operator):
-            names = part.bound_fields
+            names = part._bound_fields
             if names is None:
                 names = (item.name for item in fields(part) if not item.metadata.get("static"))
             return part.bounded and all(visit(getattr(part, name)) for name in names)

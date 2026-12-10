@@ -7,7 +7,7 @@ from ..ir import Value
 from ..ir.layout import separate_storage
 from ..operators import Factored, Guarded
 from ..planner.goals import make_query
-from ..queries import Apply, Contract, DenseEntries, DiagonalEntries, LogAbsDet, LogDet, Trace
+from ..queries import Apply, DenseEntries, DiagonalEntries, LogAbsDet, LogDet, TensorEntries, Trace
 from ._lean_matrix import _Matrices, _matrix
 from ._lean_ssa import _successful_value
 from ._lean_tensor import _is_complex, _number, _shape
@@ -83,7 +83,7 @@ class _SymbolicMatrices(_Matrices):
                 op = "*ᵥ" if len(query.vector.shape) == 1 else "*"
                 if (int(query.operator.shape[0]), *_shape(query.vector)[1:]) == shape:
                     return f"({a} {op} {vector})"
-        if isinstance(query, (Contract, DenseEntries)) and shape == _shape(query.operator):
+        if isinstance(query, (TensorEntries, DenseEntries)) and shape == _shape(query.operator):
             return a
         if isinstance(query, Trace):
             return f"(Matrix.trace {a})"

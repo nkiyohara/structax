@@ -8,7 +8,7 @@ from ...operators import DFT, Array, Dense, Diagonal, Identity, Operator, inv
 from ...properties import hermitian, positive_definite
 from ...queries import complex_dtype, dense_entries, diagonal, real_dtype, solve, working_precision
 from ...result import Status
-from ...rules import shapes
+from ...rules import forms as factored_forms
 from ...rules.core import fact, reduction
 from ...rules.named import start_vector
 from ...rules.spectral import singular_parts
@@ -43,7 +43,10 @@ def positive_singular_metrics(a: _MetricMap):
 
 
 def _metric_forms(a):
-    return tuple(shapes.Request(metric, shapes.root) for metric in (a.left, a.right))
+    return tuple(
+        factored_forms.FormRequest(metric, factored_forms.sqrt_factor)
+        for metric in (a.left, a.right)
+    )
 
 
 def _metric_result(a, left, values, right, k, *, approximate=False):
@@ -135,7 +138,7 @@ def diagonal_metric_triplets(a: _MetricMap, k):
 )
 def metric_singular_triplets(a: _MetricMap, forms, k):
     """Reduce C A D⁻¹ to an ordinary SVD using factor actions and triangular solves."""
-    c, d = (shapes.root.parts(form)[0].H for form in forms)
+    c, d = (factored_forms.sqrt_factor.parts(form)[0].H for form in forms)
     # Request the coefficient through its dense form, charging its materialization.
     ca = _action(c, ask(dense_entries(a.coefficient)))
     transformed = _adjoint(ask(solve(d.H, _adjoint(ca))))
@@ -153,15 +156,15 @@ def metric_singular_triplets(a: _MetricMap, forms, k):
 )
 def randomized_metric_triplets(a: _MetricMap, forms, k, method, key):
     """Sketch the transformed operator and verify the triplets in the original metrics."""
-    c, d = (shapes.root.parts(form)[0].H for form in forms)
+    c, d = (factored_forms.sqrt_factor.parts(form)[0].H for form in forms)
     transformed = c @ a.coefficient @ inv(d)
     u, values, v = ask(singular_triplets(transformed, k=k, method=method, key=key))
     return _metric_result(a, ask(solve(c, u)), values, ask(solve(d, v)), k, approximate=True)
 
 
 def _svd_forms(a):
-    yield (shapes.Request(a, shapes.isometric),)
-    yield (shapes.Request(a, shapes.dense),)
+    yield (factored_forms.FormRequest(a, factored_forms.isometric),)
+    yield (factored_forms.FormRequest(a, factored_forms.dense),)
 
 
 @reduction(
@@ -174,7 +177,7 @@ def _svd_forms(a):
 def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
     """Read the thin SVD and verify both singular-vector equations on the operator."""
     (form,) = forms
-    if requests[0].shape == shapes.isometric:
+    if requests[0].shape == factored_forms.isometric:
         left, values, right = singular_parts(form)
         requested = min(map(int, a.shape)) if k is None else k
         if int(values.shape[0]) < requested:

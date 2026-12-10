@@ -299,7 +299,7 @@ def test_shared_probes_preserve_estimates_and_save_actions(backend, exchangeable
 def test_slq_variants_share_krylov(backend):
     array, key = backend.array, backend.key
     a = matrix_free(array(np.diag(np.arange(1.0, 10.0))), positive=True)
-    method = stx.SLQ(4, steps=5)
+    method = stx.SLQ(4, num_steps=5)
     seed = key(10)
     queries = (stx.logdet(a, method=method, key=seed), stx.slogdet(a, method=method, key=seed))
     plan = stx.plan(queries, rules=stx.default_rules, limits=stx.Limits(max_dense_entries=0))
@@ -322,7 +322,7 @@ def test_slq_logdet_jax_derivative_matches_fixed_key_difference(mode):
         def loss(t):
             a = stx.dense(fixed + t * direction, stx.positive_definite)
             return stx.compute(
-                stx.logdet(a, method=stx.SLQ(5, steps=4), key=seed),
+                stx.logdet(a, method=stx.SLQ(5, num_steps=4), key=seed),
                 limits=stx.Limits(max_dense_entries=0),
             )
 
@@ -340,7 +340,7 @@ def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
     def loss(t):
         a = stx.dense(fixed + t * direction, stx.positive_definite)
         return stx.compute(
-            stx.logdet(a, method=stx.SLQ(5, steps=4), key=torch.tensor(3)),
+            stx.logdet(a, method=stx.SLQ(5, num_steps=4), key=torch.tensor(3)),
             limits=stx.Limits(max_dense_entries=0),
         )
 
@@ -356,7 +356,7 @@ def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
 def test_trace_log_and_logdet_share_projection(backend):
     array, key = backend.array, backend.key
     a = matrix_free(array(np.diag(np.linspace(1.0, 4.0, 11))), positive=True)
-    settings, seed = stx.SLQ(5, steps=4), key(17)
+    settings, seed = stx.SLQ(5, num_steps=4), key(17)
     queries = (
         stx.trace(stx.logm(a), method=settings, key=seed),
         stx.logdet(a, method=settings, key=seed),
@@ -418,7 +418,7 @@ def test_trace_log_slq_jax_derivative():
         def loss(t):
             a = stx.dense(jnp.diag(jnp.arange(1.0, 7.0)) + t * jnp.eye(6), stx.positive_definite)
             return stx.compute(
-                stx.trace(stx.logm(a), method=stx.SLQ(4, steps=3), key=jax.random.key(4)),
+                stx.trace(stx.logm(a), method=stx.SLQ(4, num_steps=3), key=jax.random.key(4)),
                 rules=rules,
             )
 
@@ -498,7 +498,7 @@ def test_joint_slq_logdet_derivatives_match_separate():
 
         def loss(t, joint):
             a = stx.dense(jnp.diag(jnp.arange(1.0, 8.0)) + t * jnp.eye(7), stx.positive_definite)
-            seed, method = jax.random.key(4), stx.SLQ(4, steps=4)
+            seed, method = jax.random.key(4), stx.SLQ(4, num_steps=4)
             queries = (
                 stx.logdet(a, method=method, key=seed),
                 stx.slogdet(a, method=method, key=seed),
@@ -607,7 +607,7 @@ def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
     assert plan.results(query).ok
     with pytest.raises(stx.PlanningError):
         stx.plan(
-            query, limits=stx.Limits(max_dense_entries=0, max_memory_entries=0, cost_model=target)
+            query, limits=stx.Limits(max_dense_entries=0, max_stored_entries=0, cost_model=target)
         )
 
 

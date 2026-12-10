@@ -4,16 +4,12 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from math import prod
 
-import numpy as np
-
 from ... import kernels as k
-from ...backends import canonical_dtype
 from ...errors import Unsupported
 from ...fields import static
 from ...ir import guard, require
 from ...kernels.declare import inexact
 from ...operators import Array, Factored, Identity, Operator
-from ...operators.helpers import array_input
 from ...queries import Query
 from ...result import Status
 from ...rules.core import reduction
@@ -134,39 +130,6 @@ def _array_for_update(vector, n):
     from ...operators import dense
 
     return dense(k.reshape(vector, shape=(n, 1)) if len(vector.shape) == 1 else vector)
-
-
-def sparse_cholesky_update(factor: Operator, u, alpha=1.0) -> SparseCholeskyUpdate:
-    """Ask to factor P + α U Uᴴ from an existing sparse Cholesky factor.
-
-    A vector with a bare lower factor uses its fixed pattern. A matrix or a
-    static sparse update can add fill. A supplied factored operator uses the
-    original coordinate order for U.
-    """
-    if _cholesky_storage(factor) is None:
-        raise TypeError("sparse_cholesky_update needs a non-unit lower sparse Cholesky factor")
-    if not isinstance(u, StaticSparse):
-        u = np.asarray(u) if not hasattr(u, "shape") else u
-        if len(u.shape) not in (1, 2):
-            raise ValueError("the update must be a vector or a matrix")
-        u = array_input(u, len(u.shape))
-    if u.shape[0] != factor.shape[0]:
-        raise ValueError("the update must have one entry per factor row")
-    if type(alpha) not in (int, float):
-        alpha = array_input(alpha, 0)
-        if canonical_dtype(alpha).kind == "c":
-            raise TypeError("the update weight must be real")
-    pattern = shape = None
-    if isinstance(u, StaticSparse):
-        pattern = u.rows, u.cols, u.size, u.coalesce, u.orientation
-        u = u.values
-    elif len(u.shape) == 2:
-        shape = tuple(u.shape)
-        # A query vector's trailing axis would be interpreted as a batched result.
-        u = k.reshape(u, shape=(prod(shape),))
-    return SparseCholeskyUpdate(
-        operator=factor, vector=u, alpha=alpha, pattern=pattern, update_shape=shape
-    )
 
 
 def _update_vector(values, pattern, shape):

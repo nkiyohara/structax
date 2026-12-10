@@ -92,7 +92,7 @@ def test_a_function_of_a_kronecker_product_stays_factored():
     y = rng.standard_normal(12)
     value = stx.compute(stx.apply(sqrtm(A), y))
     assert np.allclose(value, np.real(sla.sqrtm(np.kron(p, q))) @ y)
-    assert "form_matrix" not in stx.explain(stx.apply(sqrtm(A), y))
+    assert "materialize_dense" not in stx.explain(stx.apply(sqrtm(A), y))
 
 
 def test_an_eigenvalue_outside_the_domain_is_violated():

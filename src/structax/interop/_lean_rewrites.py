@@ -22,7 +22,7 @@ from ..operators import (
 from ..planner.goals import Answer
 from ..properties import unitary
 from ._lean_certificates import _tensor_rewrite_validation
-from ._lean_manifest import Composition, Premise, Unvalidated, Validation
+from ._lean_manifest import Composition, Premise, UnvalidatedStep, Validation
 from ._lean_matrix import _identity, _Matrices, _matrix, _product, _theorem, _zero
 
 
@@ -375,7 +375,7 @@ def _rewrite_validations(plan, candidates, rewrites, declared):
                     matrices = _Matrices(names)
                     equality = generate(step, index, matrices)
             except Unsupported as exc:
-                unvalidated.append(Unvalidated(rule, str(exc), step))
+                unvalidated.append(UnvalidatedStep(rule, str(exc), step))
 
             if under_inverse:
                 current = None
@@ -394,7 +394,7 @@ def _rewrite_validations(plan, candidates, rewrites, declared):
                             )
                 except Unsupported as exc:
                     if equality is not None:
-                        unvalidated.append(Unvalidated(rule, str(exc), step))
+                        unvalidated.append(UnvalidatedStep(rule, str(exc), step))
                     equality = None
 
             if chain and (
@@ -418,5 +418,5 @@ def _rewrite_validations(plan, candidates, rewrites, declared):
     # Normalization can sit outside assembled candidates.
     for step in rewrites:
         if id(step) not in considered_steps:
-            unvalidated.append(Unvalidated(step.rule, "no instantiated equality", step))
+            unvalidated.append(UnvalidatedStep(step.rule, "no instantiated equality", step))
     return validations, goals, unvalidated, compositions

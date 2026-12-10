@@ -20,7 +20,7 @@ from typing import Any
 from .. import kernels
 from ..ir import ask, guard
 from ..methods import CirculantEmbedding
-from ..operators import Applied, Dense, Inverse, NullSpace, Product, Pseudoinverse, Sum
+from ..operators import AppliedFunction, Dense, Inverse, NullSpace, Product, Pseudoinverse, Sum
 from ..properties import hermitian
 from ..queries import (
     Apply,
@@ -75,7 +75,7 @@ Differential = Any  # d(f): the derivative of f along the input tangents
 
 @tangent(
     Apply,
-    where=lambda query: not isinstance(query.operator, (Applied, NullSpace, Pseudoinverse)),
+    where=lambda query: not isinstance(query.operator, (AppliedFunction, NullSpace, Pseudoinverse)),
     proof="Structax.Derivatives.apply_variation",
 )
 def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
@@ -94,12 +94,12 @@ def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
                 operator=Inverse(fixed_solve_operator(query.operator.operand)),
                 vector=residual,
             ),
-            columns=True,
+            per_column=True,
         )
 
     def action(q):
         if not has_nested_action(q.operator):
-            return ask(q, columns=True)
+            return ask(q, per_column=True)
         return _product(query.operator, q.vector) + operator_variation(
             query.operator, q.operator, query.vector
         )
@@ -108,16 +108,16 @@ def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
 
 
 @tangent(QuadraticForm, proof="Structax.Derivatives.quad")
-def quad_tangent(query: QuadraticForm, value: Array, d: Differential, *, held) -> Array:
+def quadratic_form_tangent(query: QuadraticForm, value: Array, d: Differential, *, held) -> Array:
     """d(bᴴ A b) = dbᴴ A b + bᴴ dA b + bᴴ A db. For A = K⁻¹, with x = K₀⁻¹ b and
     z = K₀⁻ᴴ b, dq = dbᴴ x − zᴴ dK x + zᴴ db."""
     a = query.operator
     differentials.require_apply(a)
     if not isinstance(a, Inverse) and not has_nested_action(a):
-        return d(lambda q: ask(q, columns=True))
+        return d(lambda q: ask(q, per_column=True))
     product = Apply(operator=a, vector=query.vector, method=query.method, key=query.key)
-    x = held["product"] if "product" in held else ask(product, columns=True)
-    z = x if hermitian in properties_of(a) else ask(replace(product, operator=a.H), columns=True)
+    x = held["product"] if "product" in held else ask(product, per_column=True)
+    z = x if hermitian in properties_of(a) else ask(replace(product, operator=a.H), per_column=True)
 
     def form(q):
         if isinstance(a, Inverse):
@@ -135,7 +135,7 @@ def quad_tangent(query: QuadraticForm, value: Array, d: Differential, *, held) -
 
 
 @tangent(DenseEntries, via=matrix_subquery, proof="Structax.Derivatives.dense_entries")
-def matrix_tangent(query: DenseEntries, value: Array, d: Differential, *, delegate) -> Array:
+def dense_entries_tangent(query: DenseEntries, value: Array, d: Differential, *, delegate) -> Array:
     """Take the directional derivative of every entry of the matrix."""
     a = query.operator
     if isinstance(a, Dense):
@@ -182,13 +182,13 @@ def _trace_or_diagonal_tangent(query, d):
         return d(lambda q: differentials.trace_or_diagonal_variation(query, q.operator))
     probes, right = fixed
     change = d(lambda q: _product(q.operator.operand, right))
-    image = ask(Apply(operator=query.operator, vector=change, method=query.method.solve))
+    image = ask(Apply(operator=query.operator, vector=change, method=query.method.inner_method))
     samples = (
         diagonal_probe_samples(query, probes, image)
         if isinstance(query, DiagonalEntries) and query.offset
         else kernels.conj(probes) * image
     )
-    diagonal = -kernels.sum(samples / query.method.probes, axis=1)
+    diagonal = -kernels.sum(samples / query.method.num_probes, axis=1)
     return kernels.sum(diagonal) if isinstance(query, Trace) else diagonal
 
 
@@ -273,13 +273,13 @@ def sketch_diagonal_tangent(
     """Estimate diag dA with fixed leave-one-out projectors and inverse actions."""
     a, method = query.operator, query.method
     basis = held["basis"]
-    probes = sign_probes(a, query.key, method.probes // 2)
+    probes = sign_probes(a, query.key, method.num_probes // 2)
     images = sketch_action_tangent(a, lambda q: q.operator, d, probes, method)
     adjoint = sketch_action_tangent(a.H, lambda q: q.operator.H, d, basis, method)
     samples = exchangeable_samples(
         probes, images, basis, held["leave_one_out"], adjoint, diagonal=True
     )
-    return kernels.sum(samples / (method.probes // 2), axis=-1)
+    return kernels.sum(samples / (method.num_probes // 2), axis=-1)
 
 
 @tangent(
@@ -343,7 +343,7 @@ def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
     checks = differentials.least_squares_rank_checks(query)
 
     def fit(operator, rhs):
-        return ask(replace(query, operator=operator, vector=rhs), columns=True)
+        return ask(replace(query, operator=operator, vector=rhs), per_column=True)
 
     residual = query.vector - _product(a, value)
     direct = fit(a, d(lambda q: q.vector - operator_variation(a, q.operator, value)))
@@ -396,7 +396,7 @@ def null_space_tangent(query: Apply, value: Array, d: Differential) -> Array:
 
 
 def _product(operator, rhs):
-    return ask(Apply(operator=operator, vector=rhs), columns=True)
+    return ask(Apply(operator=operator, vector=rhs), per_column=True)
 
 
 def _columns(array):
@@ -496,9 +496,9 @@ def _ritz_tangent(query, held, d):
 
 rules = (
     apply_tangent,
-    quad_tangent,
+    quadratic_form_tangent,
     diagonal_tangent,
-    matrix_tangent,
+    dense_entries_tangent,
     trace_tangent,
     sketch_trace_tangent,
     sketch_diagonal_tangent,

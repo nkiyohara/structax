@@ -37,22 +37,22 @@ from ..operators import Dense, Factored, Guarded, Inverse, Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
-    Contract,
     DenseEntries,
     LeastSquares,
     Norm,
     QuadraticForm,
     Query,
+    TensorEntries,
     action_shape,
     action_signature,
     diagonal,
     promoted_working_dtype,
     working_precision,
 )
-from ..rules import Rules, shapes
+from ..rules import Rules, forms
 from ..rules.closure import as_original, original_action
 from ..rules.factorizations import working_dense
-from ..rules.shapes import Request
+from ..rules.forms import FormRequest
 from ..rules.soundness import verify_promises
 from .extract import assemble_feasible, extract
 from .fusion import ColumnAgreement, bind_projections, delegated_calls
@@ -70,7 +70,7 @@ from .goals import (
     query_leaves,
     uses_auto_method,
 )
-from .internal_queries import JointQuery, ResidualAction, RHSValues
+from .internal_queries import JointQuery, ResidualAction, RightHandSideEntries
 from .preconditioners import (
     PreconditionerChoice,
     nystrom,
@@ -168,7 +168,9 @@ def search(
             unguarded, statuses = split_guards(query)
             if statuses:
                 engine.egraph.add(unguarded.operator)
-            if limits.max_dense_entries is None and isinstance(query, (DenseEntries, Contract)):
+            if limits.max_dense_entries is None and isinstance(
+                query, (DenseEntries, TensorEntries)
+            ):
                 allowance = min(prod(map(int, query.operator.shape)), 1_000_000)
                 for op in (query.operator, unguarded.operator):
                     engine.readout_limits[operand(op, structure.backend)] = allowance
@@ -613,7 +615,7 @@ class _Search:
             self.active.remove(goal)
         if (
             isinstance(goal, Form)
-            and goal.shape in (shapes.root, shapes.eigen)
+            and goal.shape in (forms.sqrt_factor, forms.eigen)
             and goal not in self.placeholders
             and len(found) > 1
             and any(c.rule is not None for c in found)
@@ -977,7 +979,7 @@ class _Search:
             def available(preferred):
                 if preferred is None or preferred not in self.rules:
                     return False
-                if self.limits.max_flops is not None or self.limits.max_memory_entries is not None:
+                if self.limits.max_flops is not None or self.limits.max_stored_entries is not None:
                     return False
                 for shape in _gives(preferred):
                     if shape == form:
@@ -993,8 +995,8 @@ class _Search:
                     if (
                         self._matches(rule, operator)
                         and not (
-                            rule.forms_matrix
-                            and self._oversized(goal, rule, operator, shapes.dense)
+                            rule.materializes_dense
+                            and self._oversized(goal, rule, operator, forms.dense)
                         )
                         and self._promises(goal, rule, operator)
                         and not available(rule.fallback_for)
@@ -1010,7 +1012,7 @@ class _Search:
                 for candidate in candidates(rule)
             )
             yield from self._after_rewrites(goal, rewrites, routes)
-        for stronger in shapes.implied_by(form, original):
+        for stronger in forms.implied_by(form, original):
             dependency = Form(goal.operators, stronger)
             producers = self.expand(dependency)
             if not producers:
@@ -1075,7 +1077,7 @@ class _Search:
                 (),
                 result,
                 cost=CandidateCost(
-                    work=Work(memory=sum(prod(v.shape) for v in outputs)),
+                    work=Work(stored_entries=sum(prod(v.shape) for v in outputs)),
                     size=1,
                     seconds=(
                         estimated_seconds(
@@ -1113,7 +1115,7 @@ class _Search:
                     cap is not None
                     for cap in (
                         limits.max_flops,
-                        limits.max_memory_entries,
+                        limits.max_stored_entries,
                         limits.max_column_loops,
                     )
                 ):
@@ -1136,7 +1138,7 @@ class _Search:
             if a is None:
                 continue
             if isinstance(query.vector, Operator):
-                goal, _ = answer_call(RHSValues(query.vector), self.backend)
+                goal, _ = answer_call(RightHandSideEntries(operator=query.vector), self.backend)
                 if not self.expand(goal):
                     if not self.complete:
                         raise SearchBudgetExceeded(
@@ -1155,7 +1157,7 @@ class _Search:
             if not any(
                 (
                     type(part).matvec is Operator.matvec
-                    and type(part).apply_parts is Operator.apply_parts
+                    and type(part)._apply_parts is Operator._apply_parts
                 )
                 or isinstance(part, TensorNetwork)
                 for part in operators.operators_in(a)
@@ -1249,7 +1251,7 @@ class _Search:
                     statuses += tuple(
                         code for op in operators.operators_in(rhs) for code in op._stored_statuses
                     )
-                    rhs = ask(Contract(rhs))
+                    rhs = ask(TensorEntries(operator=rhs))
                 if (
                     signature is not None
                     and len(signature.inputs) > 1
@@ -1472,7 +1474,7 @@ class _Search:
         entries alone, so any producer of the goal can be bound to it, and extraction
         chooses one for all consumers. A consumer that uses the specific factors of a
         form, such as a Cholesky root for a sample, pins its producer instead."""
-        if goal.shape not in (shapes.dense, working_dense, shapes.diagonal):
+        if goal.shape not in (forms.dense, working_dense, forms.diagonal):
             return None
         repeats = deepest_repeats(goal.operators.values)
         if goal.shape.parts(a) is not None:
@@ -1481,7 +1483,7 @@ class _Search:
             arrays = tuple(Value(v.shape, v.dtype, repeats=repeats) for v in goal.operators.values)
             return bind_inputs(goal.operators.structure, arrays)
         size, dtype = diagonal(a).output_spec(frozenset())
-        leaf = operators.Diagonal if goal.shape == shapes.diagonal else Dense
+        leaf = operators.Diagonal if goal.shape == forms.diagonal else Dense
         if goal.shape == working_dense:
             dtype = working_precision(a)
         entries = Value(
@@ -1499,7 +1501,7 @@ class _Search:
                 yield goal, producer
 
     def _oversized(self, owner, rule, a, shape):
-        if shape not in (shapes.dense, working_dense) or isinstance(a, Dense):
+        if shape not in (forms.dense, working_dense) or isinstance(a, Dense):
             return False
         n = prod(map(int, a.shape))
         if n <= self.dense_entry_limit:
@@ -1509,9 +1511,9 @@ class _Search:
         return True
 
     def _request(self, owner, rule, request):
-        if isinstance(request.operators, Request):
+        if isinstance(request.operators, FormRequest):
             for chain in self._request(owner, rule, request.operators):
-                outer = Request(self._form_template(chain[-1]), request.shape)
+                outer = FormRequest(self._form_template(chain[-1]), request.shape)
                 for result in self._request(owner, rule, outer):
                     yield (*chain, *result)
             return
@@ -1534,7 +1536,7 @@ class _Search:
             return
         kwargs = {"shape": owner.shape} if isinstance(rule.gives, tuple) else {}
         groups = tuple(rule.forms(operator, **kwargs))
-        options = (groups,) if not groups or isinstance(groups[0], Request) else groups
+        options = (groups,) if not groups or isinstance(groups[0], FormRequest) else groups
         for option in options:
             chains = []
             for request in option:
@@ -1625,7 +1627,7 @@ class _Search:
                             )
                             result = parts if isinstance(result, tuple) else parts[0]
                         source_shape = flat_shape
-                        if rewrites and isinstance(query, Contract):
+                        if rewrites and isinstance(query, TensorEntries):
                             source_shape = operator.tensor_shape
                         elif rewrites and isinstance(query, (Apply, QuadraticForm)):
                             source_shape = builder.descriptions(query)[0][0]
