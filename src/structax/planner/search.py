@@ -11,7 +11,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import fields, replace
 from functools import lru_cache
-from inspect import signature
+from inspect import Parameter, signature
 from itertools import chain, product
 from math import prod
 from typing import get_args, get_origin, get_type_hints
@@ -82,10 +82,10 @@ from .trials import automatic_preconditioner
 
 def split_guards(query):
     """Keep status checks at the answer boundary so primal and AD share operand identities."""
+    rhs = getattr(query, "vector", None)
+    parts = (query.operator, rhs) if isinstance(rhs, Operator) else query.operator
     statuses = tuple(
-        dict.fromkeys(
-            op.status for op in operators.operators_in(query.operator) if isinstance(op, Guarded)
-        )
+        dict.fromkeys(op.status for op in operators.operators_in(parts) if isinstance(op, Guarded))
     )
     if not statuses:
         return query, ()
@@ -95,7 +95,10 @@ def split_guards(query):
             node = node.operator
         return node
 
-    return replace(query, operator=map_nodes(query.operator, unwrap)), statuses
+    updates = {"operator": map_nodes(query.operator, unwrap)}
+    if isinstance(rhs, Operator):
+        updates["vector"] = map_nodes(rhs, unwrap)
+    return replace(query, **updates), statuses
 
 
 def search(
@@ -106,6 +109,8 @@ def search(
     verify_residuals: bool,
     varied=None,
     default_dtype=None,
+    held_forms=False,
+    _defer_alternatives=True,
 ) -> GoalGraph:
     """Expand candidate rules on structure. In a derivative, `varied` gives the input
     slots being differentiated, and each asked query keeps its independent inputs.
@@ -138,15 +143,10 @@ def search(
                 )
     # An explicitly requested tensor supplies space for its own entries, including
     # a contraction requested as a root of a separately planned derivative.
-    output_allowance = 0
-    for q in query_leaves(structure.tree):
-        rows, cols = map(int, q.operator.shape)
-        output_allowance = max(output_allowance, rows, cols)
-        if isinstance(q, Contract) or (
-            isinstance(q, DenseEntries)
-            and any(isinstance(part, TensorNetwork) for part in operators.operators_in(q.operator))
-        ):
-            output_allowance = max(output_allowance, rows * cols)
+    bound = bind_inputs(structure, inputs)
+    questions, held = bound if held_forms else (bound, ())
+    queries = tuple(query_leaves(questions))
+    dimension = max((max(map(int, q.operator.shape)) for q in queries), default=0)
     engine = _Search(
         rules,
         limits,
@@ -155,9 +155,10 @@ def search(
         {inputs[i] for i in varied or ()},
         default_dtype,
         verify_residuals=verify_residuals,
-        dense_entry_limit=limits.dense_entry_limit(inputs, dimension=output_allowance),
+        dense_entry_limit=limits.dense_entry_limit(inputs, dimension=dimension),
     )
-    queries = tuple(query_leaves(bind_inputs(structure, inputs)))
+    engine.prune_column_loops = _defer_alternatives and limits.max_column_loops == 0
+    engine.defer_choices = _defer_alternatives
     roots = tuple(answer_call(q, structure.backend) for q in queries)
     with engine.context:
         for op in operators.operators_in(queries, nested=False):
@@ -167,17 +168,42 @@ def search(
             unguarded, statuses = split_guards(query)
             if statuses:
                 engine.egraph.add(unguarded.operator)
+            if limits.max_dense_entries is None and isinstance(query, (DenseEntries, Contract)):
+                allowance = min(prod(map(int, query.operator.shape)), 1_000_000)
+                for op in (query.operator, unguarded.operator):
+                    engine.readout_limits[operand(op, structure.backend)] = allowance
         engine.egraph.saturate(rules, limits)
+        for source, form in held:
+            engine.retain_form(source, form)
         engine.complete = engine.egraph.complete
         for goal, _ in roots:
             engine.expand(goal)
         residuals = engine.residuals(roots) if verify_residuals else {}
+    if (
+        (engine.skipped_column_loops or engine.egraph.deferred_choices)
+        and engine.complete
+        and engine.egraph.complete
+        and any(not engine.candidates.get(goal) for goal, _ in roots)
+    ):
+        # A parent can require a particular named child strategy. Allow all
+        # lifts when ordinary subgoals could not supply a root. Column-loop
+        # alternatives also preserve the eventual resource-limit diagnostic.
+        return search(
+            structure,
+            rules,
+            limits,
+            verify_residuals=verify_residuals,
+            varied=varied,
+            default_dtype=default_dtype,
+            held_forms=held_forms,
+            _defer_alternatives=False,
+        )
     graph = GoalGraph(
         inputs,
         roots,
         engine.candidates,
         engine.refusals,
-        engine.complete,
+        engine.complete and engine.egraph.complete,
         structure,
         rules,
         limits,
@@ -200,6 +226,12 @@ def search(
 def _signature(rule):
     params = tuple(signature(rule.body).parameters)
     return params, get_type_hints(rule.body).get(params[0], Operator)
+
+
+@lru_cache(maxsize=256)
+def _choices_use_query(rule):
+    parameter = signature(rule.choices).parameters.get("query")
+    return parameter is not None and parameter.kind == Parameter.KEYWORD_ONLY
 
 
 def premises(rule, operator):
@@ -239,6 +271,32 @@ def _instructions(body):
         for argument in instruction.inputs:
             if isinstance(argument, Region):
                 yield from _instructions(argument.body)
+
+
+def _numeric_holes(body, values, holes):
+    """Exclude diagnostic-only calls from the numerical work used to rank a candidate."""
+    inputs = {}
+    for instruction in body:
+        if any(isinstance(v, Region) for v in instruction.inputs):
+            return holes
+        args = instruction.inputs[:1] if instruction.op == "guard" else instruction.inputs
+        inputs.update(dict.fromkeys(instruction.outputs, args))
+    for _, args, outputs, _, _ in holes:
+        outputs = outputs if isinstance(outputs, tuple) else (outputs,)
+        inputs.update(dict.fromkeys(outputs, args))
+
+    needed = set()
+    pending = list(values)
+    while pending:
+        value = pending.pop()
+        if value not in needed:
+            needed.add(value)
+            pending.extend(inputs.get(value, ()))
+    scored = []
+    for goal, args, outputs, columns, times in holes:
+        parts = outputs if isinstance(outputs, tuple) else (outputs,)
+        scored.append((goal, args, outputs, columns, 0 if needed.isdisjoint(parts) else times))
+    return tuple(scored)
 
 
 def _kernel_requirement(body, backend):
@@ -305,6 +363,12 @@ class _Search:
         self.mapped_values = {}
         self.schemas = {}
         self.dense_entry_limit = dense_entry_limit
+        self.default_dense_entry_limit = dense_entry_limit
+        self.readout_limits = {}
+        self.rewrite_budget = limits.search_budget
+        self.prune_column_loops = False
+        self.defer_choices = True
+        self.skipped_column_loops = False
         self.candidates = {}
         self.refusals = {}
         self.active = set()
@@ -525,11 +589,10 @@ class _Search:
         return joint, projections
 
     def expand(self, goal):
-        if not self.egraph.complete:
-            self.candidates[goal] = ()
-            self.refusals[goal] = ()
-            return ()
         if goal in self.active:
+            return ()
+        if not self.egraph.complete:
+            self.complete = False
             return ()
         if goal in self.candidates:
             return self.candidates[goal]
@@ -538,9 +601,15 @@ class _Search:
             return ()
         self.active.add(goal)
         self.refusals[goal] = []
+        previous_limit = self.dense_entry_limit
+        subject = goal.operators if isinstance(goal, Form) else goal.operator
+        self.dense_entry_limit = max(
+            self.default_dense_entry_limit, self.readout_limits.get(subject, 0)
+        )
         try:
             found = tuple(self._form(goal) if isinstance(goal, Form) else self._answer(goal))
         finally:
+            self.dense_entry_limit = previous_limit
             self.active.remove(goal)
         if (
             isinstance(goal, Form)
@@ -579,40 +648,70 @@ class _Search:
         if trace.body or trace.holes:
             raise ValueError(message)
 
-    def _choices(self, rule, subject):
+    def _charge_rewrite(self, rule):
+        if not self.rewrite_budget:
+            raise SearchBudgetExceeded(
+                "plan",
+                rule.name,
+                ("directed rewrite budget exhausted",),
+                ("increase Limits.search_budget",),
+            )
+        self.rewrite_budget -= 1
+
+    def _choices(self, rule, subject, *, query=None):
         if rule.choices is None:
             return ((None, None),)
-        with self._structural(f"{rule.name}: choices"):
-            options = tuple(rule.choices(subject))
         choices = []
-        for label, value in options:
-            if not (
-                isinstance(label, tuple)
-                and len(label) == 2
-                and isinstance(label[0], str)
-                and isinstance(label[1], Operator)
-            ):
-                raise TypeError(f"{rule.name}: a choice label must be a (role, operator) pair")
-            role, part = label
-            choices.append(((role, operand(part, self.backend)), value))
+        with self._structural(f"{rule.name}: choices"):
+            args = {"query": query} if _choices_use_query(rule) else {}
+            for label, value in rule.choices(subject, **args):
+                if rule.kind == "rewrite":
+                    self._charge_rewrite(rule)
+                if not (
+                    isinstance(label, tuple)
+                    and len(label) == 2
+                    and isinstance(label[0], str)
+                    and isinstance(label[1], Operator)
+                ):
+                    raise TypeError(f"{rule.name}: a choice label must be a (role, operator) pair")
+                role, part = label
+                choices.append(((role, operand(part, self.backend)), value))
         return choices
 
     def _equivalents(self, operator):
         """Representations of a single operand or of the operands of a joint form."""
         if isinstance(operator, tuple):
-            for parts in product(*(self._equivalents(op) for op in operator)):
+            alternatives = product(*(self._equivalents(op) for op in operator))
+            for index, parts in enumerate(alternatives):
+                if index >= self.limits.search_budget:
+                    raise SearchBudgetExceeded(
+                        "plan",
+                        "joint form",
+                        ("equivalent operand combinations exceed the budget",),
+                        ("increase Limits.search_budget",),
+                    )
                 yield (
                     tuple(op for op, _ in parts),
                     tuple(step for _, path in parts for step in path),
                 )
         else:
-            yield from self.egraph.equivalents(operator)
+            yield from self.egraph.equivalents(operator, defer_choices=self.defer_choices)
 
     def _expressions(self, goal, operator, *, original=False):
-        seen = set()
         with self.builder() as initial:
             start = self._saved_form(operator, original=original)
         queue = deque([(start, (), tuple(initial.body), start is not operator)])
+        seen = None
+
+        def enqueue(expression, rewrites, prefix, saved):
+            nonlocal seen
+            if seen is None:
+                seen = {operand(start, self.backend)}
+            key = operand(expression, self.backend)
+            if key not in seen:
+                seen.add(key)
+                queue.append((expression, rewrites, prefix, saved))
+
         if self.saved_forms:
             inverse = isinstance(start, Inverse)
             source = start.operand if inverse else start
@@ -622,36 +721,32 @@ class _Search:
                     other = self._guarded_form(form, status)
                     if inverse:
                         other = inv(other)
-                queue.append((other, (), tuple(stored.body), True))
+                enqueue(other, (), tuple(stored.body), True)
         while queue:
             current, rewrites, prefix, from_saved_form = queue.popleft()
-            key = operand(current, self.backend)
-            if key in seen:
-                continue
-            seen.add(key)
+            equivalents = sorted(self._equivalents(current), key=lambda pair: len(pair[1]))
             yield current, rewrites, prefix, from_saved_form
-            for other, path in self._equivalents(current):
-                if path:
-                    queue.append((other, rewrites + path, prefix, from_saved_form))
+            for other, path in equivalents:
+                if other is not current:
+                    enqueue(other, rewrites + path, prefix, from_saved_form)
             targets = [(current, False)]
             if isinstance(current, Inverse):
                 targets.append((current.operand, True))
             for rule in self.rules.rewrites_for(*(type(subject) for subject, _ in targets)):
                 for subject, put_back in targets:
-                    if (
-                        not put_back
-                        and isinstance(subject, Operator)
-                        and self.egraph.handles(subject, rule)
-                    ):
+                    if isinstance(subject, Operator) and self.egraph.handles(subject, rule):
                         continue
                     if not self._matches(rule, subject) or not self._promises(goal, rule, subject):
                         continue
+                    self._charge_rewrite(rule)
                     for index, (label, value) in enumerate(self._choices(rule, subject)):
                         args = {"choice": value} if label is not None else {}
-                        queued = len(queue)
+                        produced = False
                         with self.builder() as branch:
                             try:
                                 for other in rule.body(subject, **args):
+                                    produced = True
+                                    self._charge_rewrite(rule)
                                     rewritten = inv(other) if put_back else other
                                     arrays = operand(rewritten, self.backend).values
                                     body, _ = live((*prefix, *branch.body), arrays)
@@ -664,9 +759,7 @@ class _Search:
                                         index,
                                         certificates=tuple(branch.certificates),
                                     )
-                                    queue.append(
-                                        (rewritten, (*rewrites, step), body, from_saved_form)
-                                    )
+                                    enqueue(rewritten, (*rewrites, step), body, from_saved_form)
                             except Unsupported as exc:
                                 if label is None:
                                     raise
@@ -674,7 +767,7 @@ class _Search:
                                     Refusal(goal, rule, str(exc), choice_label=label)
                                 )
                             else:
-                                if label is not None and len(queue) == queued:
+                                if label is not None and not produced:
                                     reason = "the choice supplied no rewritten expression"
                                     self.refusals[goal].append(
                                         Refusal(goal, rule, reason, choice_label=label)
@@ -702,24 +795,40 @@ class _Search:
                 refusals.append(Refusal(goal, rule, reason, choice_label=label))
 
     def _stored_forms(self, source):
-        """A retained equality also holds after transpose, adjoint or conjugation."""
-        subject = operand(source, self.backend)
-        for form, status in self.saved_forms.get(subject, {}).values():
-            yield form, status, lambda a: a
-        if not isinstance(source, Operator):
-            return
-        seen = {subject}
-        for orient in (lambda a: a.T, lambda a: a.H, lambda a: a.T.H):
-            with self.builder():
-                view = operand(orient(source), self.backend)
-            if view in seen:
+        """Read retained forms after the latest class merges, including joint forms."""
+        joint = isinstance(source, tuple)
+        parts = source if joint else (source,)
+        for op in parts:
+            self.egraph.equivalents(op)
+        roots = tuple(map(self.egraph.add, parts))
+        for (grouped, ids), options in self.saved_forms.items():
+            if grouped == joint and tuple(map(self.egraph.find, ids)) == roots:
+                yield from options.values()
+
+    def retain_form(self, source, form, status=None):
+        """Index the form and its structural orientations once, on their source classes."""
+        stored = operand(form, self.backend)
+        oriented = [lambda a: a]
+        if isinstance(source, Operator) and isinstance(form, Operator):
+            oriented += [lambda a: a.T, lambda a: a.H, lambda a: a.T.H]
+        seen = set()
+        for orient in oriented:
+            with self.builder() as builder:
+                view = orient(source)
+            if builder.body or builder.holes:
                 continue
-            seen.add(view)
-            for form, status in self.saved_forms.get(view, {}).values():
-                if isinstance(form, Operator):
-                    yield form, status, orient
+            joint = isinstance(view, tuple)
+            ids = tuple(map(self.egraph.add, view if joint else (view,)))
+            if ids not in seen:
+                seen.add(ids)
+                self.saved_forms.setdefault((joint, ids), {})[stored, status] = form, status, orient
+        self.saved_inputs.update(stored.values)
+        if status is not None:
+            self.saved_inputs.add(status)
 
     def _guarded_form(self, form, status):
+        if status is None:
+            return form
         structure, values = separate_inputs(form, backend=self.backend)
         return bind_inputs(structure, tuple(guard(v, status) for v in values))
 
@@ -743,12 +852,7 @@ class _Search:
                     representation = primary
                 else:
                     representation = self._guarded_form(source, operator.status)
-                key = operand(representation, self.backend)
-                stored = operand(form, self.backend)
-                options = self.saved_forms.setdefault(key, {})
-                options[stored, operator.status] = form, operator.status
-                self.saved_inputs.update(stored.values)
-                self.saved_inputs.add(operator.status)
+                self.retain_form(representation, form, operator.status)
             return primary
         if isinstance(operator, tuple):
             return tuple(self._saved_form(v, original=original) for v in operator)
@@ -789,7 +893,7 @@ class _Search:
             return True
         missing = []
         for a, props in groups.items():
-            inherited = implied(q for p in props for q in p.implies)
+            inherited = {q for p in props for q in implied((p,)) if q != p}
             required = tuple(sorted(props - inherited, key=lambda p: p.name))
             missing.append((operand(a, self.backend), required))
         names = sorted({p.name for _, props in missing for p in props})
@@ -805,14 +909,18 @@ class _Search:
         if template is not None:
             self.placeholders[goal] = template
         if form.parts(original) is not None and not any(
-            path for _, path in self._equivalents(original)
+            other is not original and operand(other, self.backend) != goal.operators
+            for other, _ in self._equivalents(original)
         ):
             yield Candidate(goal, None, goal.operators, (), (), params, (), (), original)
             return
         if form.element is not None:
             yield from self._mapped_form(goal, original)
             for other, path in self._equivalents(original):
-                if path and isinstance(other, operators.MappedDirectSum):
+                if (
+                    isinstance(other, operators.MappedDirectSum)
+                    and operand(other, self.backend) != goal.operators
+                ):
                     subject = operand(other, self.backend)
                     need = Form(subject, form)
                     for pair in self._form_options(need, self.expand(need)):
@@ -907,6 +1015,9 @@ class _Search:
                 reason = f"no producer for the stronger {stronger.name} form"
                 self.refusals[goal].append(Refusal(goal, None, reason, need=dependency))
             for pair in self._form_options(dependency, producers):
+                result = self._form_template(pair)
+                if form.parts(result) is None:
+                    continue
                 yield Candidate(
                     goal,
                     None,
@@ -916,7 +1027,7 @@ class _Search:
                     params,
                     (),
                     (),
-                    self._form_template(pair),
+                    result,
                 )
 
     def _mapped_form(self, goal, stack):
@@ -1216,7 +1327,9 @@ class _Search:
                     )
                 return
             refusals = self.refusals[goal]
-            for index, (label, value) in enumerate(self._choices(rule, current.operator)):
+            for index, (label, value) in enumerate(
+                self._choices(rule, current.operator, query=current)
+            ):
                 start = len(refusals)
                 if self._promises(goal, rule, current.operator):
                     yield from self._trials(
@@ -1251,7 +1364,9 @@ class _Search:
             elif rule.method is Method and query.method is not None:
                 for op, path in self._equivalents(query.operator):
                     current, codes = (
-                        split_guards(replace(query, operator=op)) if path else (query, ())
+                        split_guards(replace(query, operator=op))
+                        if op is not query.operator
+                        else (query, ())
                     )
                     yield from trials(rule, current, path, rewrite_statuses=codes)
             elif rule.method in (Method, method_kind):
@@ -1536,46 +1651,56 @@ class _Search:
                 )
                 self.refusals[goal].append(Refusal(goal, rule, option or reason, option=option))
                 continue
-            holes = []
-            for smaller, output, columns, times in (*prefix_holes, *builder.holes):
-                need, values = answer_call(smaller, self.backend)
+            if query is None:
+                values = operand(result, self.backend).values
+                checks = ()
+            else:
+                values = result.value if isinstance(result.value, tuple) else (result.value,)
+                checks = (
+                    result.status,
+                    *(v for _, v in result.diagnostics),
+                    *builder.held.values(),
+                )
+                if builder.norm_direction is not None:
+                    direction = builder.norm_direction
+                    if not isinstance(query, LeastSquares) or (
+                        direction.shape,
+                        direction.dtype,
+                    ) != (values[0].shape, values[0].dtype):
+                        raise ValueError(
+                            f"{rule.name}: a norm witness must match the least-squares "
+                            "solution shape and dtype"
+                        )
+                    checks += (direction,)
+            holes = tuple(
+                (*answer_call(smaller, self.backend), output, columns, times)
+                for smaller, output, columns, times in (*prefix_holes, *builder.holes)
+            )
+            args = tuple(v for _, actuals, *_ in holes for v in actuals)
+            args += tuple(v for form, _ in forms for v in form.operators.values)
+            traced = (*prefix, *builder.body)
+            if self.prune_column_loops and any(
+                ins.op == "map" and dict(ins.static).get("column_loop", False)
+                for ins in _instructions(traced)
+            ):
+                body, *_ = fragment(
+                    traced, values, args, checks, self.default_dtype, self.limits.cost_model
+                )
+                if any(
+                    ins.op == "map" and dict(ins.static).get("column_loop", False)
+                    for ins in _instructions(body)
+                ):
+                    self.skipped_column_loops = True
+                    continue
+            for need, *_ in holes:
                 if not self.expand(need):
                     self.refusals[goal].append(
                         Refusal(goal, rule, f"unmet {need.query.__name__}", need=need)
                     )
                     break
-                holes.append((need, values, output, columns, times))
             else:
-                if query is None:
-                    values = operand(result, self.backend).values
-                    checks = ()
-                else:
-                    values = result.value if isinstance(result.value, tuple) else (result.value,)
-                    checks = (
-                        result.status,
-                        *(v for _, v in result.diagnostics),
-                        *builder.held.values(),
-                    )
-                    if builder.norm_direction is not None:
-                        direction = builder.norm_direction
-                        if not isinstance(query, LeastSquares) or (
-                            direction.shape,
-                            direction.dtype,
-                        ) != (values[0].shape, values[0].dtype):
-                            raise ValueError(
-                                f"{rule.name}: a norm witness must match the least-squares "
-                                "solution shape and dtype"
-                            )
-                        checks += (direction,)
-                args = tuple(v for _, actuals, *_ in holes for v in actuals)
-                args += tuple(v for form, _ in forms for v in form.operators.values)
                 body, work, size, seconds = fragment(
-                    (*prefix, *builder.body),
-                    values,
-                    args,
-                    checks,
-                    self.default_dtype,
-                    self.limits.cost_model,
+                    traced, values, args, checks, self.default_dtype, self.limits.cost_model
                 )
                 unavailable = next(
                     (ins.op for ins in _instructions(body) if ins.op not in self.available), None
@@ -1610,6 +1735,16 @@ class _Search:
                 assumed = self._assumptions(rewrites, assumptions)
                 if source is None:
                     source = operand(operator, self.backend)
+                # A direct answer's diagnostics measure the requested operator.
+                # Rewritten routes can depend on checks of alternative pivots.
+                scored_holes = (
+                    _numeric_holes(body, values, holes)
+                    if query is not None
+                    and self.verify_residuals
+                    and result.diagnostics
+                    and source == goal.operator
+                    else holes
+                )
                 yield Candidate(
                     goal,
                     rule,
@@ -1617,7 +1752,7 @@ class _Search:
                     rewrites,
                     forms,
                     params,
-                    tuple(holes),
+                    scored_holes,
                     body,
                     result,
                     verified=verified,
@@ -1647,13 +1782,12 @@ class _Search:
             if (op, prop) in seen:
                 continue
             seen.add((op, prop))
-            source = self.egraph.property_source(op, prop)
-            if source is not op:
-                path = dict(self.egraph.equivalents(op))[source]
-                required.extend(
-                    pair for step in path for pair in premises(step.rule, step.premise_subject)
-                )
-            records[operand(source, self.backend), prop] = None
+            path, intrinsic = self.egraph.property_evidence(op, prop)
+            required.extend(
+                pair for step in path for pair in premises(step.rule, step.premise_subject)
+            )
+            for source, needed in intrinsic:
+                records[operand(source, self.backend), needed] = None
         return tuple(records)
 
     def _verified(self, rewrites, certificates, body):

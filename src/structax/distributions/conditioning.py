@@ -8,23 +8,22 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .. import kernels
+from ..algebra import einsum
 from ..backends import backend_of, canonical_dtype, working_dtype
 from ..checks import column_norm, tolerance
-from ..functions.matrix_functions import sqrtm
 from ..operators import (
     Dense,
     Diagonal,
     Factored,
     Operator,
     Zero,
-    block,
     dense,
-    identity,
+    guard_operator,
     inv,
     null_space,
     pinv,
 )
-from ..queries import apply, dense_entries, working_precision
+from ..queries import apply, dense_entries, solve, working_precision
 from ..result import Result, Status
 from ..rules import shapes
 from ._common import (
@@ -44,16 +43,6 @@ from .geometry import _geometry_root
 
 if TYPE_CHECKING:
     from .gaussian import Gaussian
-
-
-def _noise_whitener(weight):
-    """The factor W½ for a Gram, diagonal or dense precision, when available."""
-    gram = shapes.gram_factor(weight.factorization if isinstance(weight, Factored) else weight)
-    if gram is not None:
-        return gram.H
-    if isinstance(weight, (Diagonal, Dense)):
-        return sqrtm(weight)
-    return None
 
 
 def condition(
@@ -82,16 +71,18 @@ def condition(
         if model._support is not None:
             raise ValueError("noisy conditioning requires a positive definite prior")
         prior, status = model._checked_prior()
-        posterior = _condition_noisy(prior, observation, y, noise, noise_precision)
+        return _condition_noisy(prior, observation, y, noise, noise_precision, status)
     if status is None:
         return posterior
     parameter = posterior._parameter_result()
     return _replace(posterior, _parameter=_result(parameter.value, parameter, status=status))
 
 
-def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision):
-    rows, cols = observation.shape
+def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, prior_status):
+    rows = observation.shape[0]
     weight, status = model._noise(rows, y, noise, noise_precision)
+    if prior_status is not None:
+        status = prior_status if status is None else kernels.maximum(status, prior_status)
     backproject = observation.H @ weight
     precision = model._precision
     posterior = precision + backproject @ observation
@@ -99,39 +90,25 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision):
     source = model.operator.factorization if saved else model.operator
     root_parts = shapes.root.parts(source) if model._form == "covariance" else None
     if root_parts:
-        L = root_parts[0]
         mean = model.mean.results()
         projected = model._compute(apply(observation, mean.value))
         observed, predicted = _align_outputs(y, projected.value)
         residual = observed - predicted
-        design = observation @ L
-        whitener = _noise_whitener(weight)
-        if whitener is not None:
-            # Group the whitened design so the planner recognizes its Gram factor.
-            weighted = block(((whitener @ design,),))
-            gram, update = weighted.H @ weighted, weighted.H @ whitener
-        else:
-            design = block(((design,),))
-            update = design.H @ weight
-            gram = update @ design
-        inner = _positive_operator(identity(cols, dtype=L.dtype) + gram)
-        # Retain W in the defining expression for derivatives at masked zeros.
-        # The Gram form can use the precision of L before the planner returns
-        # the public dtype.
-        public_cov = _positive_operator(inv(posterior))
-        form_status = kernels.zeros((), dtype=np.int32, like=y) if status is None else status
+        # Keep the noise precision in the defining expression, including at masked zeros.
+        covariance = _positive_operator(inv(posterior))
         if saved:
-            form_status = kernels.maximum(form_status, model.operator.status)
-        covariance = Factored(
-            public_cov,
-            _positive_operator(L @ inv(inner) @ L.H),
-            form_status,
-            properties=public_cov.properties,
-        )
-        gain = Factored(public_cov @ backproject, L @ inv(inner) @ update, form_status)
-        correction = model._compute(apply(gain, residual))
+            status = (
+                model.operator.status
+                if status is None
+                else kernels.maximum(status, model.operator.status)
+            )
+        if status is not None:
+            covariance = guard_operator(covariance, status, origin="Gaussian conditioning")
+        equation = "ij,j->i" if residual.ndim == 1 else "ij,jk->i|k"
+        rhs = einsum(equation, backproject, residual)
+        correction = model._compute(solve(posterior, rhs))
         prior_mean, delta_mean = _align_outputs(mean.value, correction.value)
-        location = _result(prior_mean + delta_mean, mean, projected, correction)
+        location = _result(prior_mean + delta_mean, mean, projected, correction, status=status)
         return _replace(model, operator=covariance, _parameter=location, _form="covariance")
     parameter = model._parameter_result()
     update = apply(backproject, y)
@@ -142,9 +119,10 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision):
         prior, correction = model._compute((apply(precision, parameter.value), update))
     prior_value, correction_value = _align_outputs(prior.value, correction.value)
     linear = _result(prior_value + correction_value, parameter, prior, correction, status=status)
-    return _replace(
-        model, operator=_positive_operator(posterior), _parameter=linear, _form="canonical"
-    )
+    operator = _positive_operator(posterior)
+    if status is not None:
+        operator = guard_operator(operator, status, origin="Gaussian conditioning")
+    return _replace(model, operator=operator, _parameter=linear, _form="canonical")
 
 
 def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank):

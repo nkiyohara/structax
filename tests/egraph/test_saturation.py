@@ -21,6 +21,7 @@ from structax.rules import Rules, network_rewrite, shapes
 from structax.rules.identities import factor_out_product
 from structax.rules.lowrank import thin_parts
 from structax.rules.tensor_network_rewrites import (
+    expose_batch_sum,
     peel_boundary_isometry,
     separating_bond_product,
     tensor_matrix_chain,
@@ -281,7 +282,7 @@ def test_compound_bond_woodbury_and_determinant_share_capacitance():
     cuts = [
         thin_parts(op)
         for op, path in graph.equivalents(update)
-        if path and path[0].rule is separating_bond_product
+        if path and path[0].rule in (expose_batch_sum, separating_bond_product)
     ]
     assert any(parts and parts[0].shape == (n, rank) for parts in cuts)
 

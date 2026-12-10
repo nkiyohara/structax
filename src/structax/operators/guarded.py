@@ -2,8 +2,10 @@
 
 from dataclasses import dataclass, field, replace
 
+import numpy as np
+
 from .. import kernels
-from ..backends import canonical_dtype, register_kinds
+from ..backends import canonical_dtype, native_backend_of, register_kinds
 from ..fields import array_leaves, static
 from ..result import Status
 from .base import Operator, as_tensor_network
@@ -33,6 +35,16 @@ class Guarded(Operator):
         dtype = canonical_dtype(status) if hasattr(status, "dtype") else None
         if getattr(dtype, "kind", None) not in ("i", "u"):
             raise TypeError("a guarded operator needs integer status codes")
+        # A layout slot or an SSA placeholder has shape and dtype only.
+        if hasattr(status, "tolist"):
+            if native_backend_of(status).is_concrete(status):
+                codes = np.asarray(status.tolist())
+                if np.any((codes < 0) | (codes >= len(Status))):
+                    raise ValueError("a guarded operator needs valid Status codes")
+            else:
+                valid = (status >= 0) & (status < len(Status))
+                failure = kernels.constant(status, value=int(Status.VIOLATED), dtype=dtype)
+                object.__setattr__(self, "status", kernels.where(valid, status, failure))
         properties = self.properties | self.operator.properties
         if properties != self.operator.properties:
             object.__setattr__(self, "operator", replace(self.operator, properties=properties))
@@ -52,13 +64,21 @@ class Guarded(Operator):
         return self.operator.shape
 
     @property
+    def tensor_shape(self) -> tuple[int, ...]:
+        return self.operator.tensor_shape
+
+    @property
     def dtype(self) -> DType:
         return self.operator.dtype
 
     @property
     def signature(self):
         """The wrapped operator's tensor axes, when it has a typed matrix cut."""
-        return self.operator.signature
+        operator = self.operator
+        if isinstance(operator, Inverse):
+            signature = getattr(operator.operand, "signature", None)
+            return signature.T if signature is not None else None
+        return getattr(operator, "signature", None)
 
     def matvec(self, x):
         return self.operator.matvec(x)

@@ -83,10 +83,12 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
     active = set()
     cyclic = False
 
-    def visit(operator):
+    def visit(operator, parent=None):
         nonlocal cyclic
         if operator in known:
-            cyclic |= operator in active
+            # A direct self-premise is settled by this operator's fixed point.
+            # Recursion through a different operator can expose partial facts.
+            cyclic |= operator is not parent and operator in active
             return known[operator]
         if operator in saved:
             return saved[operator]
@@ -94,7 +96,7 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
         result = implied(operator.properties)
         if isinstance(operator, Guarded):
             known[operator] = result
-            inherited = visit(operator.operator)
+            inherited = visit(operator.operator, operator)
             if provenance is not None:
                 for p in inherited - result:
                     if proof := provenance.get((operator.operator, p)):
@@ -110,7 +112,7 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
                 parts = fact.body(operator)
                 if fact.preserves:
                     (part,) = parts
-                    preserved = visit(part)
+                    preserved = visit(part, operator)
                     if provenance is not None:
                         for p in preserved - result:
                             provenance[operator, p] = fact, ((part, p),)
@@ -118,7 +120,7 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
                     continue
                 if provenance is not None:
                     parts = tuple(parts)
-                children = tuple(visit(part) for part in parts)
+                children = tuple(visit(part, operator) for part in parts)
                 if all(required_set <= child for child in children) and (
                     not children or not some or any(some_set <= child for child in children)
                 ):

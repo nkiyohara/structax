@@ -7,6 +7,7 @@ from string import ascii_letters
 
 from ..operators import (
     Applied,
+    Dense,
     Diagonal,
     ImagPart,
     Inverse,
@@ -14,11 +15,13 @@ from ..operators import (
     Operator,
     Orthonormal,
     Product,
+    Pseudoinverse,
     RealPart,
     Sum,
 )
 from ..operators.base import as_tensor_network
 from ..properties import hermitian
+from .canonical import merge_axis, sum_space
 from .network import TensorNetwork
 from .space import Axis, Signature, TensorSpace, normalize_axis_positions
 from .topology import Partition
@@ -28,13 +31,20 @@ def tensor_signature(op):
     """Preserve tensor coordinates across ordinary operator arithmetic."""
     if isinstance(op, TensorNetwork):
         return op.signature
-    if isinstance(op, (Applied, RealPart, ImagPart, Inverse)):
+    if isinstance(op, (Applied, RealPart, ImagPart, Inverse, Pseudoinverse)):
         sig = tensor_signature(op.operand)
-        return sig.T if isinstance(op, Inverse) else sig
+        return sig.T if isinstance(op, (Inverse, Pseudoinverse)) else sig
     if isinstance(op, Sum):
         signatures = [tensor_signature(term) for term in op.terms]
-        return next(
-            (s for s in signatures if len(s.outputs) != 1 or len(s.inputs) != 1), signatures[0]
+        return Signature(
+            inputs=sum_space([s.inputs for s in signatures]),
+            outputs=sum_space([s.outputs for s in signatures]),
+        )
+    if isinstance(op, Kronecker):
+        signatures = [tensor_signature(part) for part in op.factors]
+        return Signature(
+            inputs=TensorSpace(tuple(a for s in signatures for a in s.inputs.axes)),
+            outputs=TensorSpace(tuple(a for s in signatures for a in s.outputs.axes)),
         )
     if isinstance(op, Product):
         return Signature(
@@ -56,6 +66,13 @@ def _array_as_network(x):
 def _operator_as_network(x):
     if isinstance(x, TensorNetwork):
         return x
+    if isinstance(x, Dense) and not x.properties:
+        g = TensorNetwork.from_array(x.matrix)._recut((0,), (1,))
+        if x.orientation == "adjoint":
+            return g.H
+        if x.orientation == "transpose":
+            return g.T
+        return g.conj() if x.orientation == "conjugate" else g
     if isinstance(x, Diagonal):
         if x.properties:
             return TensorNetwork.from_array(x)
@@ -68,7 +85,11 @@ def _operator_as_network(x):
         if x.orientation == "transpose":
             return TensorNetwork.from_array(x.T).T
         return TensorNetwork.from_array(replace(x, orientation="plain")).H.T
-    return TensorNetwork.from_array(x, tensor_signature(x) if isinstance(x, Operator) else None)
+    sig = tensor_signature(x)
+    if hermitian in x.properties and sig.inputs != sig.outputs:
+        # A flat Hermitian operator can have tensorized sides with different cuts.
+        return TensorNetwork.from_array(x)
+    return TensorNetwork.from_array(x, sig)
 
 
 def as_operator(x, *, out_axes, in_axes) -> TensorNetwork:
@@ -104,17 +125,22 @@ def _labels(term, *, rank=None, batch=()):
 
 
 def _cut(output, batch, out_axes, in_axes):
+    def position(label):
+        if output.count(label) != 1:
+            raise ValueError(f"output label {label!r} must occur once to select it by name")
+        return output.index(label)
+
     def positions(axes):
         if axes is None:
             return None
         if isinstance(axes, str):
-            return tuple(output.index(label) for label in _labels(axes, batch=batch))
+            return tuple(position(label) for label in _labels(axes, batch=batch))
         try:
             items = tuple(axes)
         except TypeError:
             items = (axes,)
         return normalize_axis_positions(
-            (output.index(a) if isinstance(a, str) else a for a in items), len(output)
+            (position(a) if isinstance(a, str) else a for a in items), len(output)
         )
 
     try:
@@ -137,13 +163,11 @@ def _output(rhs, occurrences, out_axes, in_axes):
         singles = sorted(k for k, ws in occurrences.items() if isinstance(k, str) and len(ws) == 1)
         output = (*batch, *singles)
     else:
-        if rhs.count("|") > 1 or rhs.count("...") > 1:
+        if rhs.count("|") > 1:
             raise ValueError(f"invalid output subscript {rhs!r}")
         left, cut, right = rhs.partition("|")
         rows, cols = _labels(left, batch=batch), _labels(right, batch=batch)
         output = rows + cols
-        if len(set(output)) != len(output):
-            raise ValueError("duplicate index in einsum output")
         if unknown := set(output).difference(occurrences):
             raise ValueError(f"output indices absent from inputs: {unknown}")
         if cut:
@@ -170,16 +194,7 @@ def _unify_types(factors, wires, joins):
     for i, w in enumerate(wires):
         root = types.root(i)
         axis = w.axis
-        old = axes.get(root, axis)
-        if (old.name is not None and axis.name is not None and old.name != axis.name) or (
-            old.blocks is not None and axis.blocks is not None and old.blocks != axis.blocks
-        ):
-            raise ValueError(f"incompatible typed axes {old} and {axis}")
-        axes[root] = Axis(
-            axis.size,
-            old.name if old.name is not None else axis.name,
-            old.blocks if old.blocks is not None else axis.blocks,
-        )
+        axes[root] = merge_axis(axes.get(root, axis), axis)
     wires = [replace(w, axis=axes[types.root(i)]) for i, w in enumerate(wires)]
     typed = []
     for f in factors:
@@ -196,7 +211,9 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
     Alternatively, out_axes and in_axes select labels or positions of the output.
     An omitted side is the complement in output order. By default two free indices
     form a matrix, and every other rank forms a tensor state. Ellipses broadcast
-    from the right and lead the alphabetically ordered implicit output.
+    from the right and lead the alphabetically ordered implicit output. Repeating
+    a label in the output copies its coordinate and fills off-diagonal entries
+    with zero. Use positions or `|` to place repeated labels at a matrix cut.
     """
     if not isinstance(subscripts, str):
         raise ValueError("einsum subscripts must be a string")
@@ -208,8 +225,14 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
     factors, wires, occurrences = [], [], defaultdict(list)
     scalar = 1
     for term, operand in zip(terms, operands, strict=True):
-        if isinstance(operand, Kronecker) and len(term.replace("...", "")) > 2:
-            g = reduce(TensorNetwork.tensor_product, map(as_tensor_network, operand.factors))
+        width = len(term.replace("...", ""))
+        if isinstance(operand, Kronecker):
+            if width <= 2:
+                g = TensorNetwork.from_array(operand)
+            elif operand.properties:
+                g = as_tensor_network(operand)
+            else:
+                g = reduce(TensorNetwork.tensor_product, map(as_tensor_network, operand.factors))
         else:
             g = as_tensor_network(operand)
         ports = g.output_ports + g.input_ports

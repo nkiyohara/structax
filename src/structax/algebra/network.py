@@ -10,19 +10,57 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
-from ..backends import backend_of, canonical_dtype, working_dtype
+from ..backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves, static
-from ..operators import Dense, ImagPart, Operator, same
+from ..operators import Dense, ImagPart, Leaf, Operator, same
 from ..operators.base import as_tensor_network
-from ..operators.helpers import promote_dtypes, transposed_properties, weight_dtype
-from .canonical import canonicalize
+from ..operators.helpers import Array, promote_dtypes, transposed_properties, weight_dtype
+from .canonical import canonicalize, sum_space
 from .evaluate import evaluate_dense, permute_action
 from .nodes import TensorNode, Wire, _Coefficient, operator_entries
 from .norms import network_norm_bound
 from .space import Axis, Signature, TensorSpace, normalize_axis_positions, reshape_axes
 from .star import StarIncidence, apply_gram, apply_star, star_norm_bound
 from .topology import boundary_order, connectivity
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class TensorSlice(Leaf):
+    """A matrix obtained by fixing one coordinate of a stored rank-three tensor."""
+
+    serializable: ClassVar[bool] = True
+
+    tensor: Array
+    axis: int = static()
+    index: int = static()
+
+    def __post_init__(self):
+        if len(self.tensor.shape) != 3 or not 0 <= self.axis < 3:
+            raise ValueError("a tensor slice needs a rank-three tensor and a valid axis")
+        if not 0 <= self.index < self.tensor.shape[self.axis]:
+            raise ValueError("tensor slice index is outside its axis")
+
+    @property
+    def shape(self):
+        return self._size(tuple(n for i, n in enumerate(self.tensor.shape) if i != self.axis))
+
+    @property
+    def dtype(self):
+        return canonical_dtype(self.tensor)
+
+    def stored_matrix(self):
+        index = tuple(self.index if i == self.axis else slice(None) for i in range(3))
+        return self.tensor[index]
+
+    def matvec(self, x):
+        return kernels.matmul(self.oriented(self.stored_matrix()), x)
+
+    def norm_bound(self):
+        return Dense(self.stored_matrix()).norm_bound()
+
+
+register_kinds(TensorSlice)
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -120,6 +158,12 @@ class TensorNetwork(Operator):
             return self.compose(other)
         return super().__matmul__(other)
 
+    def __add__(self, other):
+        if isinstance(other, TensorNetwork):
+            sum_space((self.outputs, other.outputs))
+            sum_space((self.inputs, other.inputs))
+        return super().__add__(other)
+
     @property
     def shape(self):
         """Matrix dimensions with each side of the cut flattened in C order."""
@@ -162,7 +206,19 @@ class TensorNetwork(Operator):
         return self.H if self.as_axis_permutation() is not None else None
 
     def star_incidence(self):
-        if self.coefficient != 1 or any(isinstance(f.value, Operator) for f in self.nodes):
+        if (
+            self.coefficient != 1
+            or self._coefficients
+            or any(
+                isinstance(f.value, Operator)
+                and (
+                    not isinstance(f.value, Dense)
+                    or len(f.output_ports) != 1
+                    or len(f.input_ports) != 1
+                )
+                for f in self.nodes
+            )
+        ):
             return None
         layout = StarIncidence.match(
             tuple(f.ports for f in self.nodes), self.output_ports, self.input_ports
@@ -177,6 +233,7 @@ class TensorNetwork(Operator):
         """Recover a single-wire A when the network is AᴴA, up to summed-wire order."""
         if (
             self.coefficient != 1
+            or self._coefficients
             or not self.nodes
             or len(self.nodes) % 2
             or self.inputs != self.outputs
@@ -221,6 +278,7 @@ class TensorNetwork(Operator):
             if all(
                 (mate := mates.get(tuple(mirror[w] for w in f.ports))) is not None
                 and f.signature == mate.signature
+                and f.properties == mate.properties
                 and same(f.value, mate.value)
                 for f in right
             ):
@@ -228,13 +286,14 @@ class TensorNetwork(Operator):
         return None
 
     def star_factors(self, incidence, dtype):
-        entries = [kernels.astype(f.value, dtype=dtype) for f in self.nodes]
-        rows, cols = incidence.side_matrices(
-            [
-                kernels.conj(v) if f.conjugated else v
-                for f, v in zip(self.nodes, entries, strict=True)
-            ]
-        )
+        def entries(f):
+            if isinstance(f.value, Dense):
+                value = f.value.oriented(kernels.astype(f.value.matrix, dtype=dtype))
+            else:
+                value = kernels.astype(f.value, dtype=dtype)
+            return kernels.conj(value) if f.conjugated else value
+
+        rows, cols = incidence.side_matrices(tuple(map(entries, self.nodes)))
         wire = self.wires[incidence.rank_wire]
         weight = wire.weight
         if weight is not None:
@@ -468,23 +527,29 @@ class TensorNetwork(Operator):
 
     @property
     def entrywise_operands(self):
-        """The two operator generators when both share the full matrix boundary."""
+        """The two matrix generators when both share the full matrix boundary."""
+        boundary = self.output_ports + self.input_ports
         if (
             self.coefficient != 1
             or len(self.nodes) != 2
+            or len(set(boundary)) != len(boundary)
             or self._coefficients
             or any(w.weight is not None for w in self.wires)
         ):
             return ()
         parts = []
         for node in self.nodes:
-            if not isinstance(node.value, Operator):
-                return ()
-            if node.output_ports == self.output_ports and node.input_ports == self.input_ports:
+            if isinstance(node.value, Operator):
                 value = node.value
-            elif node.output_ports == self.input_ports and node.input_ports == self.output_ports:
-                value = node.value.T
+                rows, cols = node.output_ports, node.input_ports
+            elif len(node.ports) == 2:
+                value = Dense(node.value)
+                rows, cols = node.ports[:1], node.ports[1:]
             else:
+                return ()
+            if (rows, cols) == (self.input_ports, self.output_ports):
+                value = value.T
+            elif (rows, cols) != (self.output_ports, self.input_ports):
                 return ()
             parts.append(value.conj() if node.conjugated else value)
         return tuple(parts)
@@ -647,3 +712,8 @@ class TensorNetwork(Operator):
 
 
 operator_entries.register(TensorNetwork, evaluate_dense)
+
+
+@operator_entries.register(Dense)
+def _dense_entries(value):
+    return value.oriented(value.matrix)

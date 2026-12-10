@@ -116,6 +116,87 @@ def test_cuts_and_views_share_storage():
         np.testing.assert_array_equal(evaluate_dense(tensor_sum(copied, 0)), x[0, 0])
 
 
+def test_repeated_output_labels_copy_coordinates_across_the_cut():
+    data = np.arange(6.0).reshape(2, 3)
+    expected = np.zeros((2, 3, 2))
+    expected[0, :, 0], expected[1, :, 1] = data
+    for graph in (
+        einsum("ij->ij|i", data),
+        einsum("ij->iji", data, out_axes=(0, 1)),
+        einsum("...j->...j|...", data),
+    ):
+        assert graph.output_ports[0] == graph.input_ports[0]
+        assert graph.nodes[0].value is data
+        np.testing.assert_array_equal(evaluate_dense(graph), expected)
+        with stx.use_backend("numpy"):
+            np.testing.assert_array_equal(stx.compute(graph), expected)
+
+
+def test_dense_orientations_keep_raw_storage_and_star_incidence():
+    data = np.arange(6.0).reshape(2, 3) + 1j
+    modes = np.arange(12.0).reshape(4, 3) - 2j
+    with stx.use_backend("numpy"):
+        dense = stx.dense(data)
+        for operator, expected in (
+            (dense, data),
+            (dense.T, data.T),
+            (dense.H, data.conj().T),
+            (dense.conj(), data.conj()),
+        ):
+            graph = einsum("ij->ij", operator)
+            assert graph.nodes[0].value is dense.matrix
+            np.testing.assert_array_equal(evaluate_dense(graph), expected)
+        rhs = np.arange(4.0)
+        for operand in (dense.H, TensorNetwork.from_array(dense.H)):
+            graph = einsum("ri,jr->i|j", operand, modes)
+            assert graph.star_incidence() is not None
+            np.testing.assert_allclose(graph.matvec(rhs), data.conj() @ modes.T @ rhs)
+            np.testing.assert_allclose(stx.compute(stx.apply(graph, rhs)), graph.matvec(rhs))
+
+
+def test_typed_signatures_for_sums_kronecker_products_and_inverses():
+    left = TensorSpace((Axis(2, "left"),))
+    right = TensorSpace((Axis(2, "right", (1, 1)),))
+    mode = Signature(outputs=left, inputs=right)
+    with stx.use_backend("numpy"):
+        typed = TensorNetwork.from_array(np.diag([2.0, 3.0]), mode)
+        plain = stx.dense(np.eye(2))
+        summed = plain + typed
+        assert as_operator(summed, out_axes=(0,), in_axes=(1,)).signature == mode
+        assert einsum("ji->j|i", stx.inv(summed)).signature == mode.T
+        product = stx.kron(typed, summed)
+        assert as_operator(product, out_axes=(0, 1), in_axes=(2, 3)).signature == Signature(
+            outputs=left * left, inputs=right * right
+        )
+        np.testing.assert_array_equal(
+            evaluate_dense(einsum("ij->ij", product)),
+            np.kron(np.diag([2.0, 3.0]), np.diag([3.0, 4.0])),
+        )
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+def test_sum_rejects_distinct_tensor_shapes_with_equal_flat_size(transpose):
+    a = einsum("ijr->ij|r", np.ones((2, 6, 5)))
+    b = einsum("ijr->ij|r", np.ones((3, 4, 5)))
+    assert a.shape == b.shape == (12, 5)
+    with pytest.raises(ValueError, match=r"incompatible tensor shapes \(2, 6\) and \(3, 4\)"):
+        _ = a.T + b.T if transpose else a + b
+
+
+def test_addition_checks_tensor_axis_names_and_partitions():
+    def state(row):
+        return TensorNetwork.from_array(np.ones(4), Signature(outputs=TensorSpace((row,))))
+
+    named = state(Axis(4, "row"))
+    partitioned = state(Axis(4, blocks=(1, 3)))
+    merged = as_operator(named + partitioned, out_axes=(0,), in_axes=())
+    assert merged.outputs == TensorSpace((Axis(4, "row", (1, 3)),))
+    with pytest.raises(ValueError, match="incompatible typed axes"):
+        _ = named + state(Axis(4, "column"))
+    with pytest.raises(ValueError, match="incompatible typed axes"):
+        _ = state(Axis(4, blocks=(2, 2))) + partitioned
+
+
 def test_batch_sum_has_the_same_compound_bond():
     b, i, j, r = (Axis(n, s) for n, s in ((2, "b"), (3, "i"), (4, "j"), (5, "r")))
     rng = np.random.default_rng(27)
@@ -224,8 +305,7 @@ def test_scaled_bound():
         ("i,i", [(2,), (3,)], {}, "incompatible axis sizes"),
         ("...i,...i", [(2, 4), (3, 4)], {}, "incompatible axis sizes"),
         ("ii", [(1, 2)], {}, "repeated index"),
-        ("i->ii", [(2,)], {}, "duplicate"),
-        ("i->i|i", [(2,)], {}, "duplicate"),
+        ("i->ii", [(2,)], {"out_axes": "i"}, "output cut"),
         ("i->j", [(2,)], {}, "absent"),
         ("i!->i", [(2, 3)], {}, "invalid subscript"),
         ("i..->i", [(2,)], {}, "invalid subscript"),

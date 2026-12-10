@@ -296,9 +296,15 @@ def test_norm_large_and_tiny_entries(float64_backend):
 def test_norm_limits_and_empty(float64_backend):
     xp = float64_backend.array
     a = stx.dense(xp(np.ones((4, 4)))) + stx.diag(xp(np.ones(4)))
-    with pytest.raises(stx.PlanningError):
-        stx.plan(stx.norm(a), limits=stx.Limits(max_dense_entries=0))
-    answer(stx.norm(a), np.linalg.norm(np.ones((4, 4)) + np.eye(4)), form=16)
+    expected = np.linalg.norm(np.ones((4, 4)) + np.eye(4))
+    for operator in (a, stx.einsum("ij->i|j", a)):
+        query = stx.norm(operator)
+        plan = answer(query, expected)
+        assert "norm_by_actions" in plan.explain(brief=True)
+        with pytest.raises(stx.PlanningError, match="limit"):
+            stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
+        formed = stx.plan(query, limits=stx.Limits(max_dense_entries=16, max_column_loops=0))
+        np.testing.assert_allclose(to_host_array(formed(query)), expected)
     answer(stx.norm(stx.dense(xp(np.empty((0, 3))))), 0.0)
     answer(stx.norm(stx.selection(xp(np.array([], dtype=int)), 0, distinct=True)), 0.0)
 
@@ -423,9 +429,20 @@ def test_thin_core_respects_formation_limit(float64_backend):
 def test_kronecker_norm_rescales_intermediate_products(float64_backend):
     xp = float64_backend.array
     factors = [stx.diag(xp([scale])) for scale in (1e200, 1e200, 1e-200)]
-    result = stx.results(stx.norm(stx.kron(*factors)), limits=stx.Limits(max_dense_entries=0))
-    assert result.ok
-    np.testing.assert_allclose(to_host_array(result.value) / 1e200, 1.0, atol=2e-14)
+    product = stx.kron(*factors)
+    cases = (
+        (product, "norm_kronecker"),
+        (stx.einsum("ij->i|j", product), "norm_kronecker"),
+        (stx.einsum("ia,jb,kc->ijk|abc", *factors), "norm_tensor_network"),
+    )
+    for operator, rule in cases:
+        query = stx.norm(operator)
+        for limit in (0, 1):
+            plan = stx.plan(query, limits=stx.Limits(max_dense_entries=limit))
+            assert rule in plan.explain(brief=True)
+            result = plan.results(query)
+            assert result.ok
+            np.testing.assert_allclose(to_host_array(result.value) / 1e200, 1.0, atol=2e-14)
 
 
 def test_retained_qr_factor_serves_solves(float64_backend):

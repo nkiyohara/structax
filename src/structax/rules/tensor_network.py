@@ -11,6 +11,7 @@ from .. import checks
 from .. import kernels as k
 from ..algebra import Axis, Signature, TensorNetwork, TensorSpace
 from ..algebra.evaluate import permute_action
+from ..algebra.network import TensorSlice
 from ..algebra.star import apply_gram, apply_star, gram_matrix
 from ..egraph.contraction import (
     emit_contraction,
@@ -19,10 +20,11 @@ from ..egraph.contraction import (
     wire_einsum,
 )
 from ..errors import Unsupported
-from ..ir import ask, guard, hold, require, verify_promise
+from ..ir import Value, ask, guard, hold, require, verify_promise
 from ..ir.trace import current
 from ..operators import (
     Array,
+    Dense,
     Operator,
     Product,
     identity,
@@ -53,12 +55,13 @@ from ..queries import (
 from . import shapes
 from ._network_facts import single_node
 from .axis_permutation import rules as permutation_rules
-from .core import Pullback, Rule, derivative, reduction, tangent
+from .core import Pullback, Rule, derivative, factorization, reduction, tangent
 from .derivatives import _pair
 from .forwarding import as_original
 from .lowrank import rowwise_gram_entries, rowwise_layout
 from .protocols import _divmod
 from .tensor_network_ad import (
+    inline_products,
     network_diagonal_pullback,
     network_diagonal_tangent,
     network_frobenius_pullback,
@@ -66,8 +69,15 @@ from .tensor_network_ad import (
 )
 
 
+@factorization(shapes.dense, proof="Structax.AxisPerm.select_entries")
+def stored_tensor_slice(a: TensorSlice) -> Operator:
+    """Read the matrix at one fixed coordinate for a factorization of that slice."""
+    return Dense(a.stored_matrix(), orientation=a.orientation, properties=a.properties)
+
+
 def _contract_choices(a):
-    paths = wire_contraction_paths(a)
+    network = inline_products(a, dense_only=True)
+    paths = wire_contraction_paths(network)
     for i, tree in enumerate(paths or (None,), 1):
         yield (f"contraction path {i}", a), tree
 
@@ -75,7 +85,7 @@ def _contract_choices(a):
 @reduction(Contract, choices=_contract_choices, proof="Structax.Hypergraph.monoidal_interchange")
 def contract_network(a: TensorNetwork, choice) -> Array:
     """Eliminate internal indices pairwise and restore the ordered boundary ports."""
-    return emit_contraction(a, choice)
+    return emit_contraction(inline_products(a, dense_only=True), choice)
 
 
 @reduction(DenseEntries, proof="Structax.Algebra.matrix_cut_invariant")
@@ -240,12 +250,23 @@ def _factored_action(a, rhs):
     raise Unsupported("the network has no recognized factored action")
 
 
-@reduction((Apply, ResidualAction), proof="Structax.Hypergraph.monoidal_interchange")
-def apply_wire_contraction(a: TensorNetwork, vector: Array) -> Array:
+def _action_choices(a, *, query):
+    _, columns = action_shape(a, query.vector)
+    rhs = Value((a.inputs.size, *columns), query.vector.dtype)
+    for i, tree in enumerate(wire_contraction_paths(a, rhs) or (None,), 1):
+        yield (f"contraction path {i}", a), tree
+
+
+@reduction(
+    (Apply, ResidualAction),
+    choices=_action_choices,
+    proof="Structax.Hypergraph.monoidal_interchange",
+)
+def apply_wire_contraction(a: TensorNetwork, vector: Array, choice) -> Array:
     """Apply the ordered wire contraction with the RHS attached to its input ports."""
     rows, columns = action_shape(a, vector)
     rhs = vector.reshape((a.inputs.size, *columns))
-    return lower_contraction(a, rhs).reshape(rows + columns)
+    return emit_contraction(a, choice, vector=rhs).reshape(rows + columns)
 
 
 def _wire_action(a, vector, action):
@@ -434,7 +455,7 @@ def _scale_norm_tensor(value, dtype):
     magnitude = k.component_abs(tensor)
     largest = k.max(magnitude) if prod(tensor.shape) else k.sum(magnitude)
     _, exponent = k.frexp(largest)
-    return k.ldexp(tensor, -exponent), exponent
+    return k.ldexp(tensor, -exponent), exponent, k.eq(largest, 0)
 
 
 def _norm_coefficient(coefficient):
@@ -454,31 +475,46 @@ def _star_squared_norm(a, layout):
     factors = (rows or ()) + (cols or ())
     if not rank or 0 in a.shape:
         return k.zeros((), dtype=real_dtype(a), like=factors[0]), 0, ()
-    factors, shifts = zip(*(_scale_norm_tensor(f, dtype) for f in factors), strict=True)
-    exponent = sum(shifts)
-    if weights is not None:
-        weights, shift = _scale_norm_tensor(weights, dtype)
-        exponent = exponent + shift
+    # Each summand can distribute its scale differently over the factors.
+    # Accumulate its binary exponent before aligning the signed rank sum.
+    units = []
+    powers = 0
+    active = True
+    for f in factors:
+        largest = k.max(k.component_abs(f), axis=0)
+        _, shift = k.frexp(largest)
+        units.append(k.ldexp(f, -shift))
+        powers = powers + shift
+        active = (largest > 0) & active
+    factors = tuple(units)
+    if weights is None:
+        weights = k.ones((rank,), dtype=dtype)
+    else:
+        largest = k.component_abs(weights)
+        _, shift = k.frexp(largest)
+        weights = k.ldexp(weights, -shift)
+        powers = powers + shift
+        active = (largest > 0) & active
+    exponent = k.max(k.where(active, powers, -k.max(-powers)))
+    weights = k.ldexp(k.where(active, weights, 0), k.where(active, powers - exponent, 0))
     if rows is None or cols is None:
         squared = reduce(mul, (k.sum(k.real(f.conj() * f), axis=0) for f in factors))
-        if weights is not None:
-            squared = squared * k.real(weights.conj() * weights)
-        return k.sum(squared), exponent, ()
+        squared = k.sum(squared * k.real(weights.conj() * weights))
+        return squared, exponent, (require((squared > 0) | k.all(~active)),)
     if len(factors) == 1:
-        columns = factors[0] if weights is None else factors[0] * weights
+        columns = factors[0] * weights
         entries = k.sum(columns, axis=1)
         squared = k.sum(k.real(entries.conj() * entries))
         magnitude = k.max(k.sum(k.abs(columns), axis=1))
         resolved = k.max(k.abs(entries)) > checks.tolerance(rank, entries.dtype) * magnitude
     else:
         gram = gram_matrix(factors)
-        if weights is not None:
-            gram = weights.conj()[:, None] * gram * weights
+        gram = weights.conj()[:, None] * gram * weights
         squared = k.real(k.sum(gram))
         magnitude = k.sum(k.abs(gram))
         terms = rank**2 + sum(f.shape[0] for f in factors)
         resolved = squared > checks.tolerance(terms, gram.dtype) * magnitude
-    return squared, exponent, (require(k.isfinite(magnitude) & (k.eq(magnitude, 0) | resolved)),)
+    return squared, exponent, (require(k.isfinite(magnitude) & (k.all(~active) | resolved)),)
 
 
 @reduction(
@@ -491,8 +527,8 @@ def norm_star_wires(a: TensorNetwork, ord: str | int) -> Array:
     if ord != "fro":
         raise Unsupported("mode Gram matrices compute the Frobenius norm")
     squared, exponent, statuses = _star_squared_norm(a, a.star_incidence())
-    value = k.ldexp(k.sqrt(k.maximum(squared, 0)), exponent)
-    return guard(as_original(value, real_dtype(a)), *statuses)
+    value = as_original(k.ldexp(k.sqrt(k.maximum(squared, 0)), exponent), real_dtype(a))
+    return guard(value, *statuses, require(k.eq(squared, 0) | (value > 0)))
 
 
 @reduction(
@@ -554,51 +590,36 @@ def norm_tensor_network(a: TensorNetwork, ord: str | int) -> Any:
     if (leaf := _whole_tensor_norm_leaf(a)) is not None:
         length = ask(norm(leaf))
         fraction, shift = k.frexp(length)
-        return as_original(k.ldexp(fraction * magnitude, exponent + shift), real_dtype(a))
+        value = as_original(k.ldexp(fraction * magnitude, exponent + shift), real_dtype(a))
+        return guard(value, require(k.eq(length, 0) | (value > 0)))
     nodes = []
+    zero_factors = []
     for node in a.nodes:
         value = node.value
         if isinstance(value, Operator):
             value = k.reshape(
                 ask(dense_entries(value)), shape=tuple(ax.size for ax in node.signature.axes)
             )
-        tensor, shift = _scale_norm_tensor(value, dtype)
+        tensor, shift, zero = _scale_norm_tensor(value, dtype)
+        zero_factors.append(zero)
         nodes.append(replace(node, value=tensor, properties=frozenset()))
         exponent = exponent + shift
     wires = list(a.wires)
     for i, wire in enumerate(wires):
         if wire.weight is not None:
-            tensor, shift = _scale_norm_tensor(wire.weight, dtype)
+            tensor, shift, zero = _scale_norm_tensor(wire.weight, dtype)
+            zero_factors.append(zero)
             wires[i] = replace(wire, weight=tensor)
             exponent = exponent + shift
     unit = replace(a, nodes=tuple(nodes), wires=tuple(wires), coefficient=1, properties=frozenset())
     paired = unit.multiply(unit.conj())
     squared = k.real(lower_contraction(replace(paired, output_ports=(), input_ports=())))
     root = k.sqrt(k.maximum(squared, 0))
-    result = k.ldexp(root * magnitude, exponent)
-    return guard(as_original(result, real_dtype(a)), require(squared >= 0))
-
-
-@reduction(
-    Norm,
-    where=lambda a: any(isinstance(f.value, Operator) for f in a.nodes),
-    proof="Structax.Hypergraph.hole_vjp_trace_identity",
-)
-def norm_network_by_actions(a: TensorNetwork, ord: str | int) -> Array:
-    """Sum column energies of the Gram contraction when its generators only expose actions."""
-    if ord != "fro":
-        raise Unsupported("column energies give the Frobenius norm")
-    if 0 in a.shape:
-        return k.zeros((), dtype=real_dtype(a))
-    source = a if a.inputs.size <= a.outputs.size else a.H
-    n = source.inputs.size
-
-    def length(j):
-        basis = k.one_hot(j, n=n, dtype=working_precision(a))
-        return checks.column_norm(ask(apply(source, basis)))
-
-    lengths = k.map(length, k.arange(n=n), count=n, column_loop=True)
-    return checks.column_norm(lengths)
+    result = as_original(k.ldexp(root * magnitude, exponent), real_dtype(a))
+    resolved = result > 0
+    for zero in zero_factors:
+        resolved = resolved | zero
+    return guard(result, require((squared >= 0) & resolved))
 
 
 def _tensor_gram_basis(a):
@@ -663,6 +684,7 @@ def sample_tensor_diagonal(a: TensorNetwork, key: Any, num_samples: int | None) 
 
 
 rules: tuple[Rule, ...] = (
+    stored_tensor_slice,
     contract_network,
     matrix_from_network,
     *permutation_rules,
@@ -680,7 +702,6 @@ rules: tuple[Rule, ...] = (
     norm_star_pullback,
     norm_star_tangent,
     norm_tensor_network,
-    norm_network_by_actions,
     sample_tensor_gram,
     sample_tensor_diagonal,
 )

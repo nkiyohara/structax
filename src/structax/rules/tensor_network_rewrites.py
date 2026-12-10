@@ -7,9 +7,9 @@ from math import prod
 
 from ..algebra import TensorNetwork, Wire
 from ..algebra.builders import axis_permutation
+from ..algebra.network import TensorSlice
 from ..algebra.topology import boundary_order, components
 from ..operators import (
-    Applied,
     Dense,
     Diagonal,
     Inverse,
@@ -17,7 +17,6 @@ from ..operators import (
     Leaf,
     Operator,
     Product,
-    Pseudoinverse,
     Sum,
     diag,
     identity,
@@ -33,38 +32,32 @@ from .core import Rule, network_rewrite
 from .shapes import adjoint_pair
 
 
-def _tensor_rewrite(*, proof):
-    """Register a matrix-cut equality, including its occurrences inside expressions."""
+def _tensor_rewrite(*, proof, reference=None):
+    """Register a matrix-cut equality on a tensor network."""
 
     def declare(match):
-        def body(a: TensorNetwork | Sum | Product | Kronecker | Inverse | Pseudoinverse | Applied):
-            # Intern witnesses so reductions can see equalities inside their operands.
-            if isinstance(a, TensorNetwork):
-                # Tensor storage can be Boolean, while matrix operators use arithmetic dtypes.
-                if a.dtype != bool:
-                    yield from match(a)
-            elif isinstance(a, (Sum, Product, Kronecker)):
-                field = "terms" if isinstance(a, Sum) else "factors"
-                parts = getattr(a, field)
-                for i, part in enumerate(parts):
-                    changed = False
-                    for other in body(part):
-                        yield replace(a, **{field: (*parts[:i], other, *parts[i + 1 :])})
-                        changed = True
-                    if changed:
-                        # Independent substitutions commute. Use a fixed order.
-                        return
-            elif isinstance(a, (Inverse, Pseudoinverse, Applied)):
-                for other in body(a.operand):
-                    if isinstance(a, Inverse) and isinstance(other, (Kronecker, Product)):
-                        yield assume(inv(other), *a.properties)
-                    else:
-                        yield replace(a, operand=other)
+        def body(a: TensorNetwork):
+            # Matrix representations use arithmetic dtypes.
+            if a.dtype != bool:
+                yield from match(a)
 
         rule = network_rewrite(statement=match.__doc__, proof=proof)(match)
-        return replace(rule, body=body)
+        return replace(rule, body=body, reference=reference)
 
     return declare
+
+
+@network_rewrite(
+    statement=(
+        "The inverse of a Kronecker product of square maps is the Kronecker product "
+        "of their inverses."
+    ),
+    proof="Structax.Hypergraph.network_kronecker",
+)
+def inverse_kronecker(a: Inverse):
+    source = a.operand
+    if isinstance(source, Kronecker) and all(m == n for m, n in (p.shape for p in source.factors)):
+        yield assume(inv(source), *a.properties)
 
 
 def _matrix_at_cut(node, rows, cols):
@@ -258,6 +251,97 @@ def _cut_adjoints(left, right):
     )
 
 
+@_tensor_rewrite(
+    proof="Structax.Protocols.entries_product",
+    reference="Structax.Hypergraph.batch_sum_low_rank_eq_compound_bond",
+)
+def expose_batch_sum(a: TensorNetwork):
+    """A sum of batched matrix products contracts one compound batch and rank coordinate."""
+    if (
+        a._coefficients
+        or len(a.nodes) != 2
+        or len(a.output_ports) != 1
+        or len(a.input_ports) != 1
+        or len(a.wires) != 4
+        or any(w.weight is not None for w in a.wires)
+    ):
+        return
+    row, col = (*a.output_ports, *a.input_ports)
+    for left, right in (a.nodes, a.nodes[::-1]):
+        bond = tuple(w for w in left.ports if w != row)
+        if (
+            len(left.ports) == len(right.ports) == 3
+            and len(set(bond)) == 2
+            and col not in bond
+            and row in left.ports
+            and set(right.ports) == {col, *bond}
+            and prod(a.wires[w].axis.size for w in bond) <= min(a.shape)
+        ):
+            u = _factor_at_cut(a, (left,), a.output_ports, bond)
+            v = _factor_at_cut(a, (right,), bond, a.input_ports)
+            yield _scale_at_cut(a, Product((u, u.H if _cut_adjoints(u, v) else v)))
+            return
+
+
+@_tensor_rewrite(proof="Structax.Protocols.entries_kronecker")
+def expose_kronecker_sum(a: TensorNetwork):
+    """Sum the Kronecker products of two matrix slices over a small shared wire."""
+    if (
+        a._coefficients
+        or len(a.nodes) != 2
+        or len(a.output_ports) != 2
+        or len(a.input_ports) != 2
+        or any(w.weight is not None for w in a.wires)
+    ):
+        return
+    boundary = set(a.output_ports + a.input_ports)
+    if len(boundary) != 4:
+        return
+    nodes = a.nodes if a.output_ports[0] in a.nodes[0].ports else a.nodes[::-1]
+    bonds, slices = [], []
+    for node, row, col in zip(nodes, a.output_ports, a.input_ports, strict=True):
+        internal = set(node.ports) - boundary
+        if (
+            isinstance(node.value, Operator)
+            or node.properties
+            or len(node.ports) != 3
+            or len(internal) != 1
+            or row not in node.ports
+            or col not in node.ports
+        ):
+            return
+        (bond,) = internal
+        part = TensorSlice(node.value, node.ports.index(bond), 0)
+        if node.ports.index(row) > node.ports.index(col):
+            part = part._transform(node.conjugated)
+        elif node.conjugated:
+            part = part.conj()
+        bonds.append(bond)
+        slices.append(part)
+
+    sizes = tuple(a.wires[bond].axis.size for bond in bonds)
+    # Broadcasting leaves the singleton leg private to its own generator.
+    if bonds[0] != bonds[1] and 1 not in sizes:
+        return
+    extent = sizes[0] if sizes[1] == 1 else sizes[1]
+    if not 1 <= extent <= 4:
+        return
+    terms = tuple(
+        kron(
+            *(
+                replace(part, index=i) if size != 1 else part
+                for part, size in zip(slices, sizes, strict=True)
+            )
+        )
+        for i in range(extent)
+    )
+    coefficient = a.coefficient.item() if hasattr(a.coefficient, "item") else a.coefficient
+    result = Sum((coefficient,) * extent, terms)
+    if result.dtype != a.dtype:
+        result = Product((identity(a.shape[0], dtype=a.dtype), result))
+    yield result
+
+
 def _cut_wire_center(a, wires, weighted):
     if not weighted:
         return identity(prod(a.wires[w].axis.size for w in wires), dtype=a.dtype)
@@ -320,6 +404,27 @@ def _wire_diagonal(a, ports):
 
 
 @_tensor_rewrite(proof="Structax.Protocols.entries_product")
+def peel_boundary_weights(a: TensorNetwork):
+    """Expose weights on independent boundary wires as diagonal matrix factors."""
+    boundary = a.output_ports + a.input_ports
+    if (
+        a._coefficients
+        or not a.nodes
+        or not a.output_ports
+        or not a.input_ports
+        or len(set(boundary)) != len(boundary)
+    ):
+        return
+    rows = any(a.wires[w].weight is not None for w in a.output_ports)
+    cols = any(a.wires[w].weight is not None for w in a.input_ports)
+    if rows or cols:
+        middle = _factor_at_cut(a, a.nodes, a.output_ports, a.input_ports, unweight=boundary)
+        left = (_wire_diagonal(a, a.output_ports),) if rows else ()
+        right = (_wire_diagonal(a, a.input_ports),) if cols else ()
+        yield _cut_product(a, (*left, middle, *right), scale_at=len(left))
+
+
+@_tensor_rewrite(proof="Structax.Protocols.entries_product")
 def peel_boundary_isometry(a: TensorNetwork):
     """Expose matching isometric generators at the boundaries of a congruence."""
     outer = a.output_ports + a.input_ports
@@ -364,12 +469,26 @@ def peel_boundary_isometry(a: TensorNetwork):
 def expose_diagonal_wires(a: TensorNetwork):
     """Matched equality wires give a diagonal map in boundary order."""
     if (
-        not a.nodes
-        and not a._coefficients
+        not a._coefficients
         and a.output_ports == a.input_ports
         and len(set(a.output_ports)) == len(a.output_ports)
+        and all(
+            len(f.ports) == 1
+            and f.ports[0] in a.output_ports
+            and not isinstance(f.value, Operator)
+            and not f.properties
+            for f in a.nodes
+        )
     ):
-        yield _scale_at_cut(a, _wire_diagonal(a, a.output_ports))
+        weights = {port: [] for port in a.output_ports}
+        for node in a.nodes:
+            diagonal = Diagonal(node.value)
+            weights[node.ports[0]].append(diagonal.conj() if node.conjugated else diagonal)
+        diagonal = tuple(
+            multi_dot((_wire_diagonal(a, (port,)), *weights[port])) for port in a.output_ports
+        )
+        result = kron(*diagonal) if diagonal else identity(1, dtype=a.dtype)
+        yield _scale_at_cut(a, result)
 
 
 @_tensor_rewrite(proof="Structax.AxisPerm.select_diagonal_sides")
@@ -404,10 +523,29 @@ def expose_star_factors(a: TensorNetwork):
     if a._coefficients or a.coefficient == 0:
         return
     unscaled = replace(a, coefficient=1) if a.coefficient != 1 else a
+    vectors = [
+        node
+        for node in unscaled.nodes
+        if len(node.ports) == 1 and not isinstance(node.value, Operator) and not node.properties
+    ]
+    if len(vectors) == 1:
+        (vector,) = vectors
+        (rank,) = vector.ports
+        wire = unscaled.wires[rank]
+        if wire.weight is None and rank not in (*unscaled.output_ports, *unscaled.input_ports):
+            unscaled = replace(
+                unscaled,
+                nodes=tuple(node for node in unscaled.nodes if node is not vector),
+                wires=(
+                    *unscaled.wires[:rank],
+                    Wire(wire.axis, vector.value, vector.conjugated),
+                    *unscaled.wires[rank + 1 :],
+                ),
+            )
     layout = unscaled.star_incidence()
     if layout is None or layout.row_labels is None or layout.column_labels is None:
         return
-    u, weights, vt = _star_sides(a, layout)
+    u, weights, vt = _star_sides(unscaled, layout)
     yield _scale_at_cut(a, Product((u, *weights, vt)))
 
 
@@ -446,8 +584,12 @@ def expose_star_gram(a: TensorNetwork):
     if factor is None:
         return
     layout = factor.star_incidence()
+    mode_grams = layout.row_labels is not None and len(layout.row_labels) > 1
     if layout.row_labels is None or layout.column_labels is None:
-        yield _scale_at_cut(a, Product((factor.H, factor)))
+        # For a tall one-sided basis, emit the smaller mode Grams directly.
+        # Expanding both full bases also expands their rowwise Kronecker views.
+        if not mode_grams or factor.shape[0] <= factor.shape[1]:
+            yield _scale_at_cut(a, Product((factor.H, factor)))
         outer = ()
         rank = (layout.rank_wire,)
         weights = (
@@ -459,7 +601,7 @@ def expose_star_gram(a: TensorNetwork):
         middle = Product((u.H, u))
         yield _scale_at_cut(a, Product((vt.H, *(w.H for w in weights), middle, *weights, vt)))
 
-    if layout.row_labels and len(layout.row_labels) > 1:
+    if mode_grams:
         # Each summed output mode contributes its own small Gram. Multiplying
         # their entries shares the two free rank coordinates, without tracing
         # a matmul, a transpose, or an entrywise kernel during saturation.
@@ -563,7 +705,11 @@ def expose_tucker_gram(a: TensorNetwork):
 rules: tuple[Rule, ...] = (
     single_tensor_generator,
     disconnected_kronecker,
+    inverse_kronecker,
+    expose_batch_sum,
+    expose_kronecker_sum,
     separating_bond_product,
+    peel_boundary_weights,
     peel_boundary_isometry,
     expose_diagonal_wires,
     expose_permutation_wires,

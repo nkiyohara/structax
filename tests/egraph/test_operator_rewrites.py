@@ -126,9 +126,9 @@ def test_congruence_lifts_the_child_proof_and_saturation_is_idempotent():
 def test_rule_statements_and_lean_declarations():
     from pathlib import Path
 
-    from structax.interop.lean import theorems
+    from structax.interop.lean import _MATHLIB_THEOREMS, theorems
 
-    declarations = theorems(Path(__file__).resolve().parents[2] / "lean")
+    declarations = theorems(Path(__file__).resolve().parents[2] / "lean") | _MATHLIB_THEOREMS
     for rule in tensor_network_rewrites:
         assert rule.kind in {"rewrite", "equivalence"}
         assert rule.statement and rule.proof in declarations

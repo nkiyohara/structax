@@ -269,14 +269,29 @@ def test_canonical_composition_and_interchange():
     assert [id(f.value) for f in ab.nodes] == [id(f.value) for f in ba.nodes]
 
 
+def test_fused_weights_use_the_contraction_precision():
+    with stx.use_backend("numpy"):
+        d = np.array([1e30, 2e30], dtype=np.float32)
+        e = np.array([1e20, 2e20], dtype=np.float32)
+        data = np.array([1e-20, -1e-20], dtype=np.float64)
+        left, right = map(TensorNetwork.from_diagonal, (d, e))
+        state = TensorNetwork.from_array(data)
+        expected = d.astype(data.dtype) * e * data
+        for graph in ((left @ right) @ state, left @ (right @ state)):
+            actual = evaluate_dense(graph)
+            assert actual.dtype == expected.dtype
+            np.testing.assert_allclose(actual, expected)
+            np.testing.assert_allclose(stx.compute(graph), expected)
+
+
 def test_spider_reduction():
     with stx.use_backend("numpy"):
         ax = Axis(2)
         d, e = np.array([2, 3j]), np.array([3j, 4])
         fusion = TensorNetwork.from_diagonal(d).H @ TensorNetwork.from_diagonal(e)
-        assert len(fusion.wires) == 1 and not fusion.nodes
-        np.testing.assert_allclose(fusion.wires[0].weight, d.conj() * e)
-        assert fusion.trace().nodes[0].value is fusion.wires[0].weight
+        assert len(fusion.wires) == len(fusion.nodes) == 1
+        assert {id(fusion.wires[0].weight), id(fusion.nodes[0].value)} == {id(d), id(e)}
+        np.testing.assert_allclose(evaluate_dense(fusion), np.diag(d.conj() * e))
         np.testing.assert_allclose(evaluate_dense(fusion.trace()), d.conj() @ e)
         for left, right in (
             (

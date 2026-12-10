@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import reduce
 from operator import index
 from typing import Any
@@ -332,13 +333,34 @@ def checked_psd_diagonal(values, properties):
     return guard(values, check(valid, otherwise=int(Status.VIOLATED)))
 
 
+def _combined_weight(left, right):
+    literals = (int, float, complex)
+    types = type(left), type(right)
+    if types == (int, int) or not all(kind in literals for kind in types):
+        return left + right
+    try:
+        result = left + right
+        exact_real = Fraction(left.real) + Fraction(right.real)
+        exact_imag = Fraction(left.imag) + Fraction(right.imag)
+        if (Fraction(result.real), Fraction(result.imag)) == (exact_real, exact_imag):
+            return result
+    except (ValueError, OverflowError):
+        pass
+    # Keep the two literals as separate terms. A later cancellation may make
+    # their full sum representable without losing a smaller coefficient.
+    return NotImplemented
+
+
 def coalesce_terms(weights, terms, equal, keep_zero=None):
     """Combine structurally equal terms, dropping only literal scalar zeros."""
     combined, unique = [], []
     for weight, term in zip(weights, terms, strict=True):
         for i, previous in enumerate(unique):
             if equal(previous, term):
-                combined[i] = combined[i] + weight
+                total = _combined_weight(combined[i], weight)
+                if total is NotImplemented:
+                    continue
+                combined[i] = total
                 break
         else:
             unique.append(term)

@@ -11,32 +11,73 @@ from ..operators import Identity, Operator, Zero, operators_in, same
 from ..operators.helpers import promote_dtypes
 from ..properties import isometry, unitary
 from .nodes import TensorNode, Wire, _Coefficient
-from .space import Signature, TensorSpace
+from .space import Axis, Signature, TensorSpace
 from .topology import Partition, components
 
 
+def merge_axis(left, right):
+    if (
+        left.size != right.size
+        or (left.name is not None and right.name is not None and left.name != right.name)
+        or (left.blocks is not None and right.blocks is not None and left.blocks != right.blocks)
+    ):
+        raise ValueError(f"incompatible typed axes {left} and {right}")
+    return Axis(
+        left.size,
+        left.name if left.name is not None else right.name,
+        left.blocks if left.blocks is not None else right.blocks,
+    )
+
+
+def sum_space(spaces):
+    # Flat matrix operands can participate in a sum with a tensor coordinate
+    # system. Merge type information only across aligned coordinate axes.
+    space = next((part for part in spaces if len(part) != 1), spaces[0])
+    for part in spaces:
+        if part.shape == space.shape:
+            space = TensorSpace(tuple(map(merge_axis, space.axes, part.axes)))
+        elif len(part) != 1 or part.size != space.size or part.axes[0] != Axis(part.size):
+            raise ValueError(f"incompatible tensor shapes {space.shape} and {part.shape} in sum")
+    return space
+
+
 def _fuse(nodes, wires, output_ports, input_ports, joins):
+    if not joins:
+        return nodes, wires, output_ports, input_ports
     partition = Partition(len(wires))
     for a, b in joins:
         partition.join(a, b)
-    labels, fused = [], {}
+    labels, fused, weights = [], {}, defaultdict(list)
     for i, wire in enumerate(wires):
         root = partition.root(i)
-        if root not in fused:
-            fused[root] = wire
-        elif wire.weight is not None:
-            old = fused[root]
-            fused[root] = (
-                wire if old.weight is None else Wire(wire.axis, old.entries() * wire.entries())
-            )
+        fused.setdefault(root, wire)
+        if wire.weight is not None:
+            weights[root].append(wire)
         labels.append(root)
     positions = {root: i for i, root in enumerate(fused)}
     labels = [positions[root] for root in labels]
+    generators = [f.rewire(labels) for f in nodes]
+    for root, weighted in weights.items():
+        # Keep a canonical wire weight and retain the other weights as unary
+        # factors. The evaluator can promote all operands before multiplying.
+        first = min(weighted, key=lambda w: (_storage_order(w.weight), w.conjugated))
+        fused[root] = first
+        weighted.remove(first)
+        generators.extend(_weight_node(w, positions[root]) for w in weighted)
     return (
-        tuple(f.rewire(labels) for f in nodes),
+        tuple(generators),
         tuple(fused.values()),
         tuple(labels[i] for i in output_ports),
         tuple(labels[i] for i in input_ports),
+    )
+
+
+def _weight_node(wire, port):
+    return TensorNode(
+        wire.weight,
+        Signature(outputs=TensorSpace((wire.axis,))),
+        (port,),
+        conjugated=wire.conjugated,
     )
 
 
@@ -271,14 +312,7 @@ def canonicalize(nodes, wires, output_ports, input_ports, joins, coefficient):
             else:
                 # Keep the reduction in the incidence table so planning and
                 # differentiation see the original vector rather than its sum.
-                nodes += (
-                    TensorNode(
-                        wire.weight,
-                        Signature(outputs=TensorSpace((wire.axis,))),
-                        (i,),
-                        conjugated=wire.conjugated,
-                    ),
-                )
+                nodes += (_weight_node(wire, i),)
                 wires = (*wires[:i], Wire(wire.axis), *wires[i + 1 :])
                 used.add(i)
     if coefficient == 0:

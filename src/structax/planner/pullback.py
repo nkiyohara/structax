@@ -27,7 +27,7 @@ from ..ir.trace import project, variation
 from ..operators import Operator
 from ..rules import infer
 from ..rules.polar_wy import linearize_nested_singular_maps
-from ..rules.tensor_network_ad import network_entries_pairing
+from ..rules.tensor_network_ad import mask_rhs_columns, network_entries_pairing
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import (
@@ -133,9 +133,8 @@ class Reverse:
                 else:
                     fixed = query if rule.via else self.saved.query(query, held)
                 if hasattr(fixed, "vector") and not rule.structured_rhs:
-                    fixed = replace(
-                        fixed, vector=kernels.where(masks[index], rhs_entries(fixed.vector), 0)
-                    )
+                    rhs = mask_rhs_columns(fixed.vector, masks[index])
+                    fixed = replace(fixed, vector=kernels.where(masks[index], rhs_entries(rhs), 0))
                 pullback = self.saved.invoke(rule, query, fixed, (result, bar), held, index)
                 terms = []
                 if pullback.scalar is not None:
@@ -146,10 +145,19 @@ class Reverse:
                         terms.append(weight(argument))
                     elif isinstance(argument, TensorNetwork):
                         source = getattr(query, name)
-                        terms.append(network_entries_pairing(source, weight)(argument))
+                        fixed_source = self.saved._fixed_parts(source, held)
+                        if name == "vector":
+                            source = mask_rhs_columns(source, masks[index])
+                            argument = mask_rhs_columns(argument, masks[index])
+                        terms.append(
+                            network_entries_pairing(source, weight, fixed=fixed_source)(argument)
+                        )
                     elif isinstance(argument, Operator) or differentiable(argument):
                         if isinstance(argument, Operator):
-                            argument = rhs_entry_variation(getattr(query, name), argument)
+                            source = self.saved._fixed(getattr(query, name), held)
+                            argument = rhs_entry_variation(source, argument)
+                        if name == "vector":
+                            argument = kernels.where(masks[index], argument, 0)
                         terms.append(kernels.real(kernels.sum(kernels.conj(weight) * argument)))
                 scalars.append(
                     sum(terms[1:], terms[0]) if terms else kernels.constant(value=0, dtype="real")
@@ -173,6 +181,7 @@ class Reverse:
                 scalars,
                 varied=varied,
                 bound={v: v for v in inputs},
+                held=self.saved.bindings(held),
             )
             results = tuple(resolve(value) for value in scalars)
             permissions = [(rule, {resolve(v) for v in accepted}) for rule, accepted in permissions]

@@ -7,12 +7,26 @@ import structax as stx
 from structax import kernels
 from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 from structax.egraph import OperatorEGraph, saturate_operators
-from structax.ir import Value, guard, verify_promise
-from structax.operators import Dense, Diagonal
+from structax.egraph.operator_egraph import collect_literal_sum
+from structax.ir import Value, ask, guard, verify_promise
+from structax.operators import (
+    Dense,
+    Diagonal,
+    Inverse,
+    Kronecker,
+    MappedDirectSum,
+    Product,
+    Pseudoinverse,
+    Sum,
+    Zero,
+)
+from structax.operators.expressions import ActionVariation, FixedExpression, FunctionVariation
+from structax.planner.goals import answer_call
 from structax.properties import Property
-from structax.queries import Contract
+from structax.queries import Contract, DenseEntries
 from structax.rules import (
     Rules,
+    fact,
     factorization,
     facts,
     infer,
@@ -22,6 +36,7 @@ from structax.rules import (
     shapes,
 )
 from structax.rules.core import RewriteStep
+from structax.structures.lti_state_space import LTIStateSpace
 
 
 @rewrite()
@@ -309,6 +324,260 @@ def test_saturation_budget_bounds_a_rule_yielding_repeated_results():
     )
     assert not graph.complete
     assert graph.equivalents(operator) == ((operator, ()),)
+
+
+def test_finite_sum_congruence_uses_exact_binary_rationals():
+    a = stx.dense(np.eye(2, dtype=np.complex128))
+    tiny = 2.0**-100
+    real = Sum((1.0, tiny, -1.0), (a, a, a))
+    imaginary = Sum((1j, tiny * 1j, -1j), (a, a, a))
+    large = Sum((1e200,), (a,))
+    overflow = Sum((1e200, -1e200, 2), (large, large, a))
+    overflowed_sum = Sum((1e308, 1e308), (a, a))
+    overflowed_product = Sum((2,), (Sum((1e308,), (a,)),))
+    nonfinite = Sum((float("inf"), -float("inf")), (a, a))
+    graph = OperatorEGraph()
+
+    assert graph.add(real) == graph.add(Sum((tiny,), (a,)))
+    assert graph.add(imaginary) == graph.add(Sum((tiny * 1j,), (a,)))
+    assert graph.add(overflow) == graph.add(Sum((2,), (a,)))
+    assert graph.add(overflowed_sum) != graph.add(overflowed_product)
+    assert graph.add(nonfinite) != graph.add(Zero(a.shape, a.dtype))
+    unit = Sum((1e16, 1, -1e16), (a, a, a))
+    (proof,) = dict(graph.equivalents(unit))[a]
+    assert (proof.rule, proof.source, proof.result) == (collect_literal_sum, unit, a)
+
+
+@pytest.mark.parametrize("large", [1e16, 1e16j])
+def test_public_literal_addition_retains_a_small_coefficient(large):
+    with stx.use_backend("numpy"):
+        diagonal = np.array([2.0, -3.0], dtype=np.complex128)
+        operator = stx.diag(diagonal)
+        one = 1j if isinstance(large, complex) else 1.0
+        partial = large * operator + one * operator
+        assert isinstance(partial, Sum) and partial.weights == (large, one)
+        rhs = np.array([0.5, 2.0])
+        result = stx.compute(stx.apply(partial - large * operator, rhs))
+        np.testing.assert_array_equal(result, one * diagonal * rhs)
+        overflow = 1e308 * operator + 1e308 * operator
+        assert overflow.weights == (1e308, 1e308)
+
+
+@pytest.mark.parametrize("inverse", [stx.inv, lambda a: stx.pinv(a, rank=2)])
+def test_collection_preserves_inverse_domain_checks(inverse):
+    with stx.use_backend("numpy"):
+        a = inverse(stx.diag(np.array([0.0, 2.0])))
+        difference = Sum((1, -1), (a, a))
+        graph = saturate_operators(difference, stx.default_rules, stx.Limits())
+        assert graph.add(difference) != graph.add(Zero(a.shape, a.dtype))
+        assert not any(isinstance(op, Zero) for op, _ in graph.equivalents(difference))
+
+
+def test_sum_cancellation_retains_the_child_equality_in_both_directions():
+    a = stx.diag(np.array([2.0, 3.0]))
+    b = stx.dense(np.diag(a.values))
+    difference = Sum((1, -1), (a, b))
+    graph = OperatorEGraph()
+    graph.add(difference)
+    child_step = RewriteStep(diagonal_as_dense, None, None, a, b)
+    graph.union(graph.add(a), graph.add(b), child_step)
+
+    ((zero, path),) = (
+        (op, path) for op, path in graph.equivalents(difference) if isinstance(op, Zero)
+    )
+    proof, collection = path
+    assert proof == child_step.reverse()
+    assert (proof.source, proof.result) == (b, a)
+    assert collection.rule is collect_literal_sum
+    assert dict(graph.equivalents(zero))[difference] == (collection.reverse(), child_step)
+
+
+def test_lookup_saturates_late_terms_without_repeating_prior_rule_attempts():
+    visited = []
+
+    @network_rewrite(statement="A one-factor product is its factor.", proof="Test.")
+    def unwrap(a: Product):
+        visited.append(a.shape)
+        yield a.factors[0]
+
+    rules = Rules((unwrap,))
+    a, b = (stx.dense(np.eye(n)) for n in (2, 3))
+    first, late = Product((a,)), Product((b,))
+    graph = saturate_operators(first, rules, stx.Limits())
+    assert visited == [(2, 2)]
+    assert dict(graph.equivalents(late))[b][0].rule is unwrap
+    assert dict(graph.equivalents(first))[a][0].rule is unwrap
+    assert graph.complete
+    assert visited == [(2, 2), (3, 3)]
+
+
+def test_plan_saturates_an_operand_created_by_a_delegated_query():
+    @network_rewrite(statement="A one-factor product is its factor.", proof="Test.")
+    def unwrap(a: Product):
+        yield a.factors[0]
+
+    @reduction(Contract)
+    def delegated(a: Diagonal):
+        return ask(DenseEntries(operator=Product((a,))))
+
+    @reduction(DenseEntries)
+    def entries(a: Diagonal):
+        return kernels.diag(a.values)
+
+    a = stx.diag(np.array([2.0, 3.0]))
+    with stx.use_backend("numpy"):
+        plan = stx.plan(Contract(a), rules=Rules((unwrap, delegated, entries)))
+        np.testing.assert_array_equal(plan(Contract(a)), np.diag(a.values))
+    (step,) = plan.rewrite_steps
+    assert step.rule is unwrap
+
+
+@pytest.mark.parametrize(
+    ("transform", "variation"),
+    [(stx.inv, ActionVariation), (stx.expm, FunctionVariation)],
+)
+def test_delegated_variation_has_a_reusable_goal(transform, variation):
+    matrix = Value((2, 2), np.dtype("float64"))
+    rhs = Value((2,), matrix.dtype)
+    varied = transform(stx.dense(matrix))
+    query = stx.apply(variation(FixedExpression(varied), varied), rhs)
+
+    goal, inputs = answer_call(query, "numpy")
+    repeated, repeated_inputs = answer_call(query, "numpy")
+
+    assert inputs == repeated_inputs
+    assert goal == repeated
+    assert hash(goal) == hash(repeated)
+
+
+def test_rules_see_independent_child_choices_in_either_slot():
+    @network_rewrite(
+        statement="Mark the product of a stored dense and diagonal factor.",
+        proof="Test.",
+        where=lambda a: isinstance(a.factors[0], Dense) and isinstance(a.factors[1], Diagonal),
+    )
+    def expose_mixed(a: Product):
+        yield stx.assume(a, stx.invertible)
+
+    left, right = (stx.dense(np.diag(values)) for values in ([2.0, 4.0], [3.0, 5.0]))
+    original = Product((left, right))
+    graph = saturate_operators(original, Rules((expose_mixed,)), stx.Limits())
+    for child in (left, right):
+        graph.union(graph.add(child), graph.add(stx.diag(np.diag(child.matrix))))
+    assert any(path and path[-1].rule is expose_mixed for _, path in graph.equivalents(original))
+    assert graph.complete
+
+
+def test_parent_evidence_combines_promises_from_distinct_members():
+    p, q, r = map(Property, ("first_premise", "second_premise", "inverse_conclusion"))
+
+    @fact(r, when=(p, q), proof="Test.")
+    def infer_from_both(a: Inverse):
+        return (a.operand,)
+
+    @network_rewrite(statement="Retain the first promise.", proof="Test.", when=p)
+    def second_promise(a: Dense):
+        yield stx.dense(a.matrix, q)
+
+    a = stx.dense(np.eye(2), p)
+    parent = Inverse(a)
+    graph = saturate_operators(parent, Rules((infer_from_both, second_promise)), stx.Limits())
+    assert r in graph.properties(parent)
+    (step,), premises = graph.property_evidence(parent, r)
+    assert step.rule is second_promise
+    assert premises == ((a, p), (step.result, q))
+    assert all(r not in infer(op, graph.rules) for op, _ in graph.equivalents(parent))
+
+
+def test_lazy_constructor_lifting_reaches_structured_operator_fields():
+    diagonal = stx.diag(np.array([2.0, 3.0]))
+    dense = stx.dense(np.diag(diagonal.values))
+    parent = LTIStateSpace(dense, np.ones(2), np.ones(2), 4)
+    multiplier = stx.dense(np.eye(4))
+    outer = Product((parent, multiplier))
+    graph = OperatorEGraph()
+    root = graph.add(parent)
+    graph.add(outer)
+    child_step = RewriteStep(diagonal_as_dense, None, None, diagonal, dense)
+    graph.union(graph.add(diagonal), graph.add(dense), child_step)
+    assert graph[root].members == (parent,)
+
+    ((lifted, (proof,)),) = (
+        (op, path) for op, path in graph.equivalents(parent) if op is not parent
+    )
+    assert lifted.transition is diagonal
+    assert lifted.b is parent.b and lifted.c is parent.c
+    assert (proof.source, proof.result) == (dense, diagonal)
+    (outer_lifted,) = (op for op, _ in graph.equivalents(outer) if op is not outer)
+    assert outer_lifted.factors == (lifted, multiplier)
+
+
+def test_mapped_lifting_rewrites_slices_and_retains_batched_storage():
+    @network_rewrite(statement="A one-factor product is its factor.", proof="Test.")
+    def unwrap(a: Product):
+        assert a.shape == (2, 2)
+        yield stx.assume(a.factors[0], stx.invertible)
+
+    entries = np.broadcast_to(np.eye(2), (3, 2, 2))
+    stack = MappedDirectSum(Product((Dense(entries),)), 3)
+    rules = Rules((*stx.default_rules.of_kind("fact"), unwrap))
+    graph = saturate_operators(stack, rules, stx.Limits())
+    assert stx.invertible not in infer(stack, rules)
+    assert stx.invertible in graph.properties(stack)
+    ((lifted, (step,)),) = ((op, path) for op, path in graph.equivalents(stack) if op is not stack)
+    assert isinstance(lifted.block, Dense) and lifted.block.matrix is entries
+    assert lifted.shape == stack.shape == (6, 6)
+    assert step.rule is unwrap and step.source.shape == (2, 2)
+
+
+@pytest.mark.parametrize("constructor", [Product, Kronecker])
+def test_constructor_lifting_flattens_newly_exposed_factors(constructor):
+    left, middle, right = (stx.dense(np.eye(2)) for _ in range(3))
+    decomposed = constructor((middle, right))
+    original = stx.dense(np.eye(decomposed.shape[0]))
+    parent = constructor((left, original))
+    graph = OperatorEGraph()
+    graph.add(parent)
+    graph.union(graph.add(original), graph.add(decomposed))
+    assert any(op.factors == (left, middle, right) for op, _ in graph.equivalents(parent))
+
+
+def test_pseudoinverse_lifting_preserves_the_singular_value_cutoff():
+    a = stx.dense(np.eye(2))
+    identity = stx.identity(2, dtype=a.dtype)
+    inverse = Pseudoinverse(a, rtol=0.5)
+    discarded = Pseudoinverse(a, rtol=1.0)
+    graph = OperatorEGraph()
+    graph.add(inverse)
+    graph.add(discarded)
+    graph.union(graph.add(a), graph.add(identity))
+    assert identity in dict(graph.equivalents(inverse))
+    assert any(isinstance(op, Zero) for op, _ in graph.equivalents(discarded))
+
+
+def test_sum_lifting_coalesces_only_exactly_representable_weights():
+    a, b = (stx.dense(np.eye(2)) for _ in range(2))
+    total = Sum((1, 2), (a, b))
+    inexact = Sum((1.0, 2.0**-100), (a, b))
+    graph = OperatorEGraph()
+    graph.add(total)
+    graph.add(inexact)
+    graph.union(graph.add(a), graph.add(b))
+    assert any(op.weights == (3,) for op, _ in graph.equivalents(total))
+    assert all(isinstance(op, Sum) and len(op.weights) == 2 for op, _ in graph.equivalents(inexact))
+
+
+def test_constructor_budget_exhaustion_persists_through_unrelated_lookups():
+    children = [stx.dense(np.eye(2)) for _ in range(4)]
+    parent = Product((children[0], stx.dense(np.eye(2))))
+    graph = saturate_operators(parent, Rules(()), stx.Limits(search_budget=1))
+    for other in children[1:3]:
+        graph.union(graph.add(children[0]), graph.add(other))
+
+    assert len(graph.equivalents(parent)) == 2
+    assert not graph.complete
+    assert graph.equivalents(children[-1]) == ((children[-1], ()),)
+    assert not graph.complete
 
 
 def test_saturating_concrete_storage_records_conditional_steps_in_order():

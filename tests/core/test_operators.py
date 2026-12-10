@@ -1283,6 +1283,7 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
 
 
 def test_bound_availability_for_every_operator_kind():
+    from structax.algebra.network import TensorSlice
     from structax.functions.compatible import _KernelShift
     from structax.functions.spectral.queries import _MetricMap, _Pencil
     from structax.functions.subspaces import _Frames
@@ -1321,6 +1322,7 @@ def test_bound_availability_for_every_operator_kind():
         a,
         guard_operator(a, np.int32(stx.Status.OK)),
         stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)),
+        TensorSlice(matrix[None, :, :], 0, 0),
         stx.dense(matrix.astype(complex)).real,
         stx.dense(matrix.astype(complex)).imag,
         d,

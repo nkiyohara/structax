@@ -6,6 +6,7 @@ from typing import Any
 
 from .. import checks
 from .. import kernels as k
+from ..algebra import TensorNetwork
 from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..operators import (
@@ -30,13 +31,17 @@ from ..operators.capabilities import stored_frobenius_parts, supports
 from ..operators.helpers import weight_value
 from ..queries import (
     Norm,
+    apply,
     dense_entries,
     norm,
+    real_dtype,
     svdvals,
     trace,
+    working_precision,
 )
 from ..result import Status
 from . import shapes
+from ._network_facts import single_node
 from .core import Pullback, derivative, reduction, tangent
 from .lowrank import PROOF, concat_lowrank, thin_parts
 from .spectral import singular_parts
@@ -161,10 +166,15 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
     return _length(values)
 
 
-@reduction(
-    Norm,
-    forms=lambda a: (shapes.Request(a, shapes.dense),),
-    where=lambda a: (
+def _needs_frobenius_fallback(a):
+    if isinstance(a, TensorNetwork):
+        # The wire reduction rescales weights before multiplying them.
+        if not a.nodes and not a._coefficients:
+            return False
+        node = single_node(a) or single_node(a, transpose=True)
+        if node is not None and isinstance(node.value, Operator):
+            return _needs_frobenius_fallback(node.value)
+    return (
         not _stored_norm_candidate(a)
         and not isinstance(
             a,
@@ -180,7 +190,13 @@ def norm_singular(a: Operator, forms: Any, ord: str | int) -> Any:
             ),
         )
         and not (isinstance(a, Sum) and len(a.terms) == 1)
-    ),
+    )
+
+
+@reduction(
+    Norm,
+    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    where=_needs_frobenius_fallback,
     proof=PROOF + "frobenius_entries",
 )
 def norm_fallback(a: Operator, forms: Any, ord: str | int) -> Any:
@@ -188,6 +204,25 @@ def norm_fallback(a: Operator, forms: Any, ord: str | int) -> Any:
     if ord != "fro":
         raise Unsupported("spectral norms use the leading singular-value query")
     return _length(forms[0].matrix)
+
+
+@reduction(Norm, where=_needs_frobenius_fallback, proof=PROOF + "frobenius_entries")
+def norm_by_actions(a: Operator, ord: str | int) -> Any:
+    """Evaluate the Frobenius norm by summing column energies on the shorter axis."""
+    if ord != "fro":
+        raise Unsupported("column energies give the Frobenius norm")
+    if 0 in a.shape:
+        return k.zeros((), dtype=real_dtype(a))
+    source = a if int(a.shape[1]) <= int(a.shape[0]) else a.H
+    n = source.shape[1]
+
+    def length(j):
+        basis = k.one_hot(j, n=n, dtype=working_precision(a))
+        column = ask(apply(source, basis))
+        return _length(column)
+
+    lengths = k.map(length, k.arange(n=n), count=n, column_loop=True)
+    return checks.column_norm(lengths)
 
 
 @reduction(Norm, proof=PROOF + "frobenius_kron")
@@ -278,6 +313,7 @@ rules = (
     norm_scaled,
     norm_singular,
     norm_fallback,
+    norm_by_actions,
     norm_kronecker,
     norm_pullback,
     norm_tangent,

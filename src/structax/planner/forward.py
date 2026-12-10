@@ -57,9 +57,10 @@ def _fresh(value):
 class _InputDifferential:
     """A directional derivative with access to the individual input directions."""
 
-    def __init__(self, differentiate, directions):
+    def __init__(self, differentiate, directions, fixed):
         self._differentiate = differentiate
         self._directions = directions
+        self.fixed = fixed
 
     def __call__(self, function, *, at=None):
         """Differentiate on the root query or on a subquery of its primal inputs."""
@@ -97,7 +98,7 @@ class Forward:
             verify_residuals=self.graph.verify_residuals,
         )
 
-    def _differential(self, goal, actuals, rule, directions):
+    def _differential(self, goal, actuals, rule, directions, held):
         def d(function, at):
             subject, slots = (goal, actuals) if at is None else answer_call(at, self.backend.name)
             points = tuple(dict.fromkeys(v for v in slots if v in directions))
@@ -114,7 +115,9 @@ class Forward:
                         network_entries_tangent(fixed_vector, vector, differential, rhs=True)
                         if wire_rhs
                         else d(
-                            lambda q: rhs_entry_variation(fixed_vector, q.operator),
+                            lambda q: rhs_entry_variation(
+                                differential.fixed(fixed_vector), q.operator
+                            ),
                             dense_entries(fixed_vector),
                         )
                     )
@@ -155,6 +158,7 @@ class Forward:
                     varied=params,
                     bound=bound,
                     holes=holes,
+                    held=self.saved.bindings(held) if rule.holds_forms else (),
                 )
                 value = resolve(expression)
                 body, _ = live(target.body, (value, *value.guards))
@@ -170,7 +174,7 @@ class Forward:
             value = region()
             return guard(kernels.zeros(value.shape, dtype=value.dtype), *value.guards)
 
-        differential = _InputDifferential(d, directions)
+        differential = _InputDifferential(d, directions, lambda a: self.saved._fixed(a, held))
         return differential
 
     @cached_property
@@ -209,7 +213,7 @@ class Forward:
                 ):
                     fixed = replace(fixed, vector=rhs_entries(fixed.vector))
                 value = parts if multiple else parts[0]
-                d = self._differential(goal, actuals, rule, directions)
+                d = self._differential(goal, actuals, rule, directions, held)
                 try:
                     result = self.saved.invoke(rule, query, fixed, (value, d), held, index)
                 except Unsupported as error:
@@ -228,7 +232,11 @@ class Forward:
             with target:
                 try:
                     resolve = plan_asked(
-                        self.graph, trace, target, tuple(v for r in roots for v in components(r))
+                        self.graph,
+                        trace,
+                        target,
+                        tuple(v for r in roots for v in components(r)),
+                        held=self.saved.bindings(held),
                     )
                 except Unsupported as error:
                     raise derivative_error(
@@ -264,9 +272,15 @@ class Forward:
 
     def _tangent(self, arguments, tangents, result):
         records, held = result
-        primals = tuple(v for value, _, _ in records for v in components(value))
-        arrays = (*arguments, *held, *primals, *(tangents[i] for i in self.floating))
         table = self.backend.kernels
+        # A failing RHS column is masked again at the output. Give its primal
+        # answer a finite placeholder so contractions can still use good columns.
+        primals = tuple(
+            table["where"](status == 0, v, 0) if status.ndim else v
+            for value, status, _ in records
+            for v in components(value)
+        )
+        arrays = (*arguments, *held, *primals, *(tangents[i] for i in self.floating))
         answers = []
         for tangent, (_, status, diagnostics), answer in zip(
             run(self.program, arrays, self.backend), records, self.program.results, strict=True

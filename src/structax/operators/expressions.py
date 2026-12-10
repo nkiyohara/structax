@@ -582,7 +582,7 @@ class Applied(Operator):
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class FixedExpression(Structured):
     """A fixed defining expression together with any saved ``Factored`` nodes.
 

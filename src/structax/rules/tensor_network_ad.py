@@ -15,7 +15,7 @@ from ..algebra.autodiff import (
     slot_storage,
 )
 from ..backends import canonical_dtype
-from ..fields import array_leaves, map_leaves
+from ..fields import array_leaves, map_leaves, map_nodes
 from ..ir import ask, guard, require
 from ..operators import (
     Banded,
@@ -68,13 +68,19 @@ def _wire_query(query):
     return isinstance(query.operator, TensorNetwork) and query.method is None
 
 
-def _entries(network, query=Contract):
+def inline_products(network, *, dense_only=False):
+    """Expose matrix-product bonds so storage columns enter a contraction directly."""
     products = {
         i: _product_network(node.value, node.signature)
         for i, node in enumerate(network.nodes)
         if isinstance(node.value, Product)
+        and (not dense_only or all(isinstance(f, Dense) for f in node.value.factors))
     }
-    return ask(query(inline_generators(network, products)))
+    return inline_generators(network, products)
+
+
+def _entries(network, query=Contract):
+    return ask(query(inline_products(network)))
 
 
 def _diagonal_environment(network):
@@ -154,7 +160,7 @@ def _pair_occurrence(environment, fixed, value):
     return _pair(_entries(environment), value)
 
 
-def _operator_scalar(network, seed):
+def _operator_scalar(network, seed, *, fixed=None):
     slots = {
         key: slot
         for key, slot in network_slots(network).items()
@@ -164,6 +170,7 @@ def _operator_scalar(network, seed):
         )
     }
     structured = any(isinstance(node.value, Operator) for node in network.nodes)
+    fixed_slots = slots if fixed is None else network_slots(fixed)
     # For a scalar contraction, insert the variation before contracting with
     # the seed so that the planner can close the wires without forming a tensor.
     environments = {
@@ -180,7 +187,7 @@ def _operator_scalar(network, seed):
         for key, slot in slots.items():
             change = slot_storage(varied[key])
             if key in environments:
-                term = _pair_occurrence(environments[key], slot_storage(slot), change)
+                term = _pair_occurrence(environments[key], slot_storage(fixed_slots[key]), change)
             else:
                 # Keep any structured factors in their primal action direction.
                 term = kernels.real(
@@ -198,15 +205,72 @@ def _entry_seed(operator, cotangent):
     return TensorNetwork.from_array(cotangent.reshape(operator.tensor_shape), operator.signature)
 
 
-def network_entries_pairing(operator, cotangent):
+def _mask_matrix_factor(value, active, axis):
+    """Mask a row or column at the outer factor that carries that coordinate."""
+    if isinstance(value, Product):
+        factors = list(value.factors)
+        index = 0 if axis == 0 else -1
+        masked = _mask_matrix_factor(factors[index], active, axis)
+        if masked is not None:
+            factors[index] = masked
+            return replace(value, factors=tuple(factors), properties=frozenset())
+    elif isinstance(value, Diagonal):
+        return replace(value, values=kernels.where(active, value.values, 0), properties=frozenset())
+    elif isinstance(value, Dense):
+        mask = active[:, None] if axis == 0 else active
+        matrix = kernels.where(mask, value.oriented(value.matrix), 0)
+        return replace(value, matrix=value.oriented(matrix), properties=frozenset())
+    return None
+
+
+def mask_rhs_columns(network, active, *, axis=-1, read_operators=False):
+    """Zero inactive RHS storage before it enters a contraction or a hole environment."""
+    if not isinstance(network, TensorNetwork) or active is None or not active.ndim:
+        return network
+    if network.properties:
+        network = replace(network, properties=frozenset())
+    column = (network.output_ports + network.input_ports)[axis]
+    updates = {}
+    wire = network.wires[column]
+    if wire.weight is not None:
+        updates[id(wire)] = replace(wire, weight=kernels.where(active, wire.weight, 0))
+    for node in network.nodes:
+        if column not in node.ports:
+            continue
+        value = node.value
+        shape = tuple(ax.size for ax in node.signature.axes)
+        # Repeated ports select the diagonal. Masking one occurrence suffices.
+        axis = node.ports.index(column)
+        if isinstance(value, TensorNetwork) and value.tensor_shape == shape:
+            masked = mask_rhs_columns(value, active, axis=axis, read_operators=read_operators)
+        else:
+            axes = tuple(active.shape[0] if i == axis else 1 for i in range(len(shape)))
+            mask = active.reshape(axes)
+            if isinstance(value, Operator):
+                cut = len(node.signature.outputs)
+                side = slice(0, cut) if axis < cut else slice(cut, len(shape))
+                flat = kernels.broadcast_to(active.reshape(axes[side]), shape=shape[side])
+                masked = _mask_matrix_factor(value, flat.reshape((-1,)), int(axis >= cut))
+                if masked is None:
+                    if not read_operators:
+                        continue
+                    masked = kernels.where(mask, ask(RHSValues(value)).reshape(shape), 0)
+            else:
+                masked = kernels.where(mask, value, 0)
+        updates[id(node)] = replace(node, value=masked, properties=frozenset())
+    # Preserve occurrence numbering for the derivative's corresponding varied inputs.
+    return map_nodes(network, lambda node: updates.get(id(node), node)) if updates else network
+
+
+def network_entries_pairing(operator, cotangent, *, fixed=None):
     """Pair a tensor's storage variation with an entrywise cotangent."""
-    return _operator_scalar(operator, _entry_seed(operator, cotangent))
+    return _operator_scalar(operator, _entry_seed(operator, cotangent), fixed=fixed)
 
 
 @derivative(Contract, where=_wire_query, proof="Structax.Hypergraph.hole_vjp_trace_identity")
 def contract_pullback(query, value, cotangent, *, original):
     """Pair each varied generator or wire weight with its fixed contraction environment."""
-    return Pullback({}, network_entries_pairing(original.operator, cotangent))
+    return Pullback({}, network_entries_pairing(original.operator, cotangent, fixed=query.operator))
 
 
 @derivative(
@@ -259,7 +323,7 @@ def network_trace_pullback(query, value, cotangent, *, original):
         )
     else:
         seed = _diagonal_seed(operator, kernels.broadcast_to(cotangent, shape=operator.shape[:1]))
-    return Pullback({}, _operator_scalar(operator, seed))
+    return Pullback({}, _operator_scalar(operator, seed, fixed=query.operator))
 
 
 @derivative(
@@ -285,7 +349,10 @@ def network_diagonal_pullback(query, value, cotangent, *, original):
         return Pullback({}, lambda _: kernels.constant(value=0, dtype="real"))
     operator = original.operator
     return Pullback(
-        {}, _operator_scalar(operator, _diagonal_seed(operator, cotangent, query.offset))
+        {},
+        _operator_scalar(
+            operator, _diagonal_seed(operator, cotangent, query.offset), fixed=query.operator
+        ),
     )
 
 
@@ -329,7 +396,7 @@ def network_apply_pullback(query, value, cotangent, *, original):
     left = _rhs(cotangent, operator.outputs, columns)
     right = _rhs(vector, operator.inputs, columns)
     seed = left.compose(right.H)
-    return Pullback({"vector": adjoint}, _operator_scalar(operator, seed))
+    return Pullback({"vector": adjoint}, _operator_scalar(operator, seed, fixed=query.operator))
 
 
 @derivative(
@@ -353,7 +420,7 @@ def network_quad_pullback(query, value, cotangent, *, original):
     row_vector = vector.reshape((operator.outputs.size, *columns.shape))
     adjoint = ask(Apply(operator=operator.H, vector=row_vector), columns=True).reshape(vector.shape)
     gradient = kernels.conj(cotangent) * image + cotangent * adjoint
-    return Pullback({"vector": gradient}, _operator_scalar(operator, seed))
+    return Pullback({"vector": gradient}, _operator_scalar(operator, seed, fixed=query.operator))
 
 
 @derivative(
@@ -367,7 +434,7 @@ def network_frobenius_pullback(query, value, cotangent, *, original):
     operator = original.operator
     valid = require(value > 0)
     scale = cotangent / kernels.where(value > 0, value, 1)
-    scalar = _operator_scalar(operator, operator * scale)
+    scalar = _operator_scalar(operator, operator * scale, fixed=query.operator)
     return Pullback({}, lambda variable: guard(scalar(variable), valid))
 
 
@@ -440,8 +507,10 @@ def _generator_directions(value, d):
 def _generator_column_directions(generator, d):
     """Insert local action tangents one column at a time using rank-one factors."""
 
+    fixed = d.fixed(generator)
+
     def apply_column(query):
-        return operator_variation(generator, query.operator, query.vector)
+        return operator_variation(fixed, query.operator, query.vector)
 
     m, n = generator.shape
     if not int(m):

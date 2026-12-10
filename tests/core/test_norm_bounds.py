@@ -103,7 +103,9 @@ def test_optional_norm_respects_total_work_budget():
         eye = np.eye(3, dtype=np.float32)
         op = stx.inv(stx.dense(2 * eye)) + stx.dense(0.5 * eye)
         query = stx.solve(op, np.ones(3, np.float32))
-        baseline = stx.plan(query, rules=stx.default_rules.without("norm_fallback"))
+        baseline = stx.plan(
+            query, rules=stx.default_rules.without("norm_fallback", "norm_by_actions")
+        )
         budget = int(baseline._program.work.flops)
         assert int(stx.plan(query)._program.work.flops) > budget
         limited = stx.plan(query, limits=stx.Limits(max_flops=budget))

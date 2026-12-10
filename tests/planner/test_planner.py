@@ -1237,10 +1237,13 @@ def test_explicit_kronecker_factor_limits_are_strict(kind, limit):
 
 
 @pytest.mark.parametrize("size", [2, 3, 6])
-def test_default_limit_does_not_form_full_toeplitz(size):
+def test_explicit_toeplitz_readout_gets_its_output_allowance(size):
     operator = stx.toeplitz(jnp.asarray(0.4 ** np.arange(size)), stx.positive_definite)
+    query = stx.dense_entries(operator)
+    expected = 0.4 ** np.abs(np.arange(size)[:, None] - np.arange(size))
+    np.testing.assert_allclose(stx.compute(query), expected)
     with pytest.raises(stx.PlanningError, match="limit"):
-        stx.plan(stx.dense_entries(operator))
+        stx.plan(query, limits=stx.Limits(max_dense_entries=size))
 
 
 @pytest.mark.parametrize(
