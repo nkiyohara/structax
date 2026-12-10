@@ -80,6 +80,11 @@ def initialize_kernels(backend, krylov, dtype_of, *, scan):
     register_core_solve(backend, dtype_of)
     register_adi(backend)
     register_kron_multi(backend, dtype_of)
+    if backend.name == "torch":
+        # The table in backends.torch stays free of this kernel's recurrences.
+        from .torch_banded import hermitian_banded_eigh
+
+        backend.kernels["hermitian_banded_eigh"] = hermitian_banded_eigh
     with _lock:
         backend.kernels.update({name: bind(backend) for name, bind in _composites.items()})
         _instances.add(backend)

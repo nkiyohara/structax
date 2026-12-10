@@ -9,6 +9,12 @@ from ...backends import canonical_dtype, working_dtype
 from ...checks import resolved, tolerance
 from ...fields import array_leaves
 from ...ir import ask, guard, require, verify_promise
+from ...kernels.banded_spectral import (
+    block_cyclic_selected,
+    block_cyclic_slogdet,
+    block_cyclic_solve,
+    reblock_bands,
+)
 from ...kernels.scans import (
     semiseparable_factor_scan,
     semiseparable_scan,
@@ -35,12 +41,6 @@ from ...operators.builders import permutation_from_bijection
 from ...properties import assume, hermitian, isometry, positive_definite, unitary
 from ...queries import apply, solve, working_precision
 from ...rules import shapes
-from ...rules.banded_spectral_algorithms import (
-    block_cyclic_selected,
-    block_cyclic_slogdet,
-    block_cyclic_solve,
-    reblock_bands,
-)
 from ...rules.core import properties_of
 from .operators import (
     BandedQ,

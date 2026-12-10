@@ -1,5 +1,8 @@
 """Compact band reductions, spectral equations, and selected inverse blocks."""
 
+from importlib.util import find_spec
+from pathlib import Path
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -8,14 +11,15 @@ from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
-from structax.backends import use_backend
-from structax.kernels.declare import describe
-from structax.rules.banded_spectral_algorithms import (
+from structax.backends import by_name, use_backend
+from structax.kernels.banded_spectral import (
     block_cyclic_selected,
     block_cyclic_slogdet,
     block_cyclic_solve,
+    hermitian_banded_eigh,
     secular_eigh,
 )
+from structax.kernels.declare import describe
 from structax.structures.block_bands import block_banded, block_tridiagonal, inverse_blocks
 
 RULES = stx.default_rules
@@ -384,3 +388,150 @@ def test_scalar_reblocking_and_spectrum_smoke(backend, width):
 )
 def test_spectral_precision_smoke(backend, dtype):
     test_spectral_precision(backend, dtype)
+
+
+def lower_band(n, width, dtype, *, seed=7, blocks=1):
+    """Lower band storage ab[i, j] = A[j + i, j] and its dense Hermitian matrix.
+
+    Several blocks repeat one decoupled band, so every eigenvalue is repeated.
+    """
+    rng = np.random.default_rng(seed)
+    size = n // blocks
+    ab = np.zeros((width + 1, size), dtype=dtype)
+    ab[0] = rng.normal(size=size) + 3
+    for offset in range(1, width + 1):
+        edge = rng.normal(size=size - offset)
+        if np.issubdtype(dtype, np.complexfloating):
+            edge = edge + 1j * rng.normal(size=size - offset)
+        ab[offset, : size - offset] = 0.4 * edge
+    ab = np.tile(ab, (1, blocks))
+    dense = np.zeros((n, n), dtype=dtype)
+    for offset in range(width + 1):
+        band = ab[offset, : n - offset]
+        dense += np.diag(band, -offset)
+        if offset:
+            dense += np.diag(band.conj(), offset)
+    return ab, dense
+
+
+@pytest.mark.parametrize("width", [1, 2, 3])
+@pytest.mark.parametrize("dtype", [np.float64, np.complex128, np.complex64])
+def test_band_eigh_kernel_matches_dense_spectrum(backend, width, dtype):
+    n = 13
+    ab, dense = lower_band(n, width, dtype)
+    atol = 2e-4 if dtype == np.complex64 else 5e-12
+    values = to_host_array(hermitian_banded_eigh(backend.array(ab), vectors=False))
+    assert values.dtype == np.empty((), dtype=dtype).real.dtype
+    np.testing.assert_allclose(values, np.linalg.eigvalsh(dense), atol=atol)
+    paired, basis = map(to_host_array, hermitian_banded_eigh(backend.array(ab), vectors=True))
+    assert basis.dtype == dtype
+    np.testing.assert_allclose(paired, values, atol=atol)
+    np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=atol)
+    np.testing.assert_allclose(dense @ basis, basis * paired, atol=atol)
+
+
+def test_band_eigh_kernel_resolves_repeated_eigenvalues(backend):
+    n = 12
+    ab, dense = lower_band(n, 2, np.complex128, blocks=3)
+    values, basis = map(to_host_array, hermitian_banded_eigh(backend.array(ab), vectors=True))
+    np.testing.assert_allclose(values, np.linalg.eigvalsh(dense), atol=5e-12)
+    np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=5e-12)
+    np.testing.assert_allclose(dense @ basis, basis * values, atol=5e-12)
+
+
+def test_band_eigh_kernel_reports_nonfinite_bands(backend):
+    ab, _ = lower_band(6, 2, np.float64)
+    ab[1, 2] = np.inf
+    values, basis = map(to_host_array, hermitian_banded_eigh(backend.array(ab), vectors=True))
+    assert np.isnan(values).all() and np.isnan(basis).all()
+
+
+def test_band_kernels_sit_below_rules_on_every_backend():
+    assert find_spec("structax.rules.banded_spectral_algorithms") is None
+    from structax.structures.block_bands import algorithms
+
+    assert "rules.banded_spectral" not in Path(algorithms.__file__).read_text()
+    for name in ("numpy", "jax", "torch"):
+        if name == "torch":
+            pytest.importorskip("torch")
+        assert "hermitian_banded_eigh" in by_name(name).kernels
+
+
+def test_torch_band_eigh_is_native_and_compiles_fullgraph(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from scipy import linalg
+
+    def host(*args, **kwargs):
+        raise AssertionError("the PyTorch band eigensolver left the tensor graph")
+
+    n = 8
+    ab, dense = lower_band(n, 2, np.complex128)
+    offsets = (0, -1, 1, -2, 2)
+    bands = (ab[0], ab[1, : n - 1], ab[1, : n - 1].conj(), ab[2, : n - 2], ab[2, : n - 2].conj())
+    expected = np.linalg.eigvalsh(dense)
+    with use_backend("torch"):
+        operator = stx.banded(tuple(map(torch.from_numpy, bands)), offsets, stx.hermitian)
+        query = stx.eigvals(operator)
+        plan = stx.plan(query)
+        assert "eigvals_hermitian_banded" in {rule.name for rule in plan.rules_used}
+        monkeypatch.setattr(torch.Tensor, "numpy", host)
+        monkeypatch.setattr(linalg, "eig_banded", host)
+        monkeypatch.setattr(linalg, "eigh_tridiagonal", host)
+        eager = plan(query)
+        compiled = plan.compile(fullgraph=True)(query)
+        monkeypatch.undo()
+        np.testing.assert_allclose(to_host_array(eager), expected, atol=5e-12)
+        np.testing.assert_allclose(to_host_array(compiled), expected, atol=5e-12)
+
+
+def test_torch_band_eigh_batches_under_vmap():
+    torch = pytest.importorskip("torch")
+    from structax.backends.torch_banded import hermitian_banded_eigh as native
+
+    stacks = [lower_band(9, 2, np.float64, seed=seed) for seed in (1, 2, 3)]
+    ab = torch.from_numpy(np.stack([band for band, _ in stacks]))
+    values = torch.func.vmap(native)(ab)
+    for row, (_, dense) in zip(values, stacks, strict=True):
+        np.testing.assert_allclose(to_host_array(row), np.linalg.eigvalsh(dense), atol=5e-12)
+
+
+def secular_case(n, rank, *, seed=3):
+    rng = np.random.default_rng(seed)
+    d = np.sort(rng.normal(size=n))
+    d[1] = d[0]
+    u = rng.normal(size=(n, rank)) + 0.3j * rng.normal(size=(n, rank))
+    return d, u
+
+
+def test_secular_program_stays_compact_at_scale():
+    n, rank = 128, 2
+    d, u = secular_case(n, rank)
+    with use_backend("jax"):
+
+        def spectrum(d, u, rho):
+            return secular_eigh(d, u, rho, vectors=False)
+
+        arrays = jnp.asarray(d), jnp.asarray(u), jnp.asarray(0.7)
+        lowered = jax.jit(spectrum).lower(*arrays).as_text()
+        # Python loops over the roots and the columns once emitted 31,297 lines.
+        assert len(lowered.splitlines()) < 2000
+        np.testing.assert_allclose(
+            jax.jit(spectrum)(*arrays),
+            np.linalg.eigvalsh(np.diag(d) + 0.7 * u @ u.conj().T),
+            atol=2e-11,
+        )
+
+
+@pytest.mark.parametrize("rho", [0.7, -1.3])
+def test_secular_roots_span_several_blocks(backend, rho):
+    # 150 roots need two blocks of root-pole pairs.
+    n, rank = 150, 2
+    d, u = secular_case(n, rank)
+    dense = np.diag(d) + rho * u @ u.conj().T
+    arrays = backend.array(d), backend.array(u), backend.array(np.array(rho))
+    values = to_host_array(secular_eigh(*arrays, vectors=False))
+    np.testing.assert_allclose(values, np.linalg.eigvalsh(dense), atol=2e-11)
+    paired, basis = map(to_host_array, secular_eigh(*arrays, vectors=True))
+    np.testing.assert_allclose(paired, values, atol=2e-11)
+    np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=2e-10)
+    np.testing.assert_allclose(dense @ basis, basis * paired, atol=2e-10)

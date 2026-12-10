@@ -216,6 +216,111 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
     return (result[..., 0], status[0]) if single_rhs else (result, status)
 
 
+def _hermitian_banded_eigh(ab, *, vectors=False):
+    """Compact LDL inertia bisection and reorthogonalized inverse iteration.
+
+    Tridiagonal values use JAX's native Sturm solver. Wider bands use the same
+    inertia characterization with a compact band LDL factorization. No dense
+    coefficient is assembled; only a requested eigenbasis has quadratic storage.
+    """
+    n = ab.shape[1]
+    width = ab.shape[0] - 1
+    rows = jnp.arange(n)
+    distances = jnp.arange(1, width + 1)
+    eps = jnp.finfo(ab.real.dtype).eps
+    radius = jnp.zeros(n, dtype=ab.real.dtype)
+    for offset in range(1, width + 1):
+        edge = jnp.abs(ab[offset, : n - offset])
+        radius = radius.at[: n - offset].add(edge).at[offset:].add(edge)
+    scale = jnp.maximum(jnp.max(jnp.abs(ab[0].real) + radius), jnp.finfo(ab.real.dtype).tiny)
+
+    def factor(shift):
+        def step(j, packed):
+            previous = j - distances
+            valid = previous >= 0
+            previous = jnp.maximum(previous, 0)
+            links = jnp.where(valid, packed[distances, previous], 0)
+            pivots = packed[0, previous].real
+            pivot = ab[0, j].real - shift - jnp.sum(jnp.abs(links) ** 2 * pivots)
+            # A negative replacement implements the left limit at a Sturm pole.
+            pivot = jnp.where(jnp.abs(pivot) < eps**2 * scale, -(eps**2) * scale, pivot)
+            packed = packed.at[0, j].set(pivot)
+            for offset in range(1, width + 1):
+                mask = valid & (distances + offset <= width)
+                cross = packed[jnp.minimum(distances + offset, width), previous]
+                correction = jnp.sum(jnp.where(mask, cross * pivots * jnp.conj(links), 0))
+                value = (ab[offset, j] - correction) / pivot
+                packed = packed.at[offset, j].set(jnp.where(j + offset < n, value, 0))
+            return packed
+
+        return jax.lax.fori_loop(0, n, step, jnp.zeros_like(ab))
+
+    if width == 0:
+        order = jnp.argsort(ab[0].real, stable=True)
+        values = ab[0].real[order]
+    elif width == 1:
+        values = la.eigh_tridiagonal(ab[0].real, jnp.abs(ab[1, :-1]), eigvals_only=True)
+    else:
+        lo = jnp.full(n, jnp.min(ab[0].real - radius) - eps * scale * n)
+        hi = jnp.full(n, jnp.max(ab[0].real + radius) + eps * scale * n)
+
+        def bisect(_, bracket):
+            low, high = bracket
+            mid = low + (high - low) / 2
+            negative = jax.lax.map(lambda x: jnp.sum(factor(x)[0].real < 0), mid)
+            return jnp.where(negative <= rows, mid, low), jnp.where(negative > rows, mid, high)
+
+        low, high = jax.lax.fori_loop(0, 80, bisect, (lo, hi))
+        values = low + (high - low) / 2
+    if not vectors:
+        return values
+    if width == 0:
+        return values, jnp.eye(n, dtype=ab.dtype)[:, order]
+
+    def substitute(packed, rhs):
+        def forward(j, value):
+            previous = j - distances
+            links = packed[distances, jnp.maximum(previous, 0)]
+            correction = jnp.sum(
+                jnp.where(previous >= 0, links * value[jnp.maximum(previous, 0)], 0)
+            )
+            return value.at[j].set(rhs[j] - correction)
+
+        value = jax.lax.fori_loop(0, n, forward, jnp.zeros_like(rhs)) / packed[0].real
+
+        def backward(t, result):
+            j = n - 1 - t
+            following = j + distances
+            correction = jnp.sum(
+                jnp.where(
+                    following < n,
+                    jnp.conj(packed[distances, j]) * result[jnp.minimum(following, n - 1)],
+                    0,
+                )
+            )
+            return result.at[j].set(value[j] - correction)
+
+        return jax.lax.fori_loop(0, n, backward, jnp.zeros_like(rhs))
+
+    def eigenvector(j, basis):
+        packed = factor(values[j] + 4 * eps * scale)
+        start = jnp.cos((rows + 1) * (j + 1)) + (rows == j)
+        start = start.astype(ab.dtype)
+
+        def iterate(_, vector):
+            vector = substitute(packed, vector)
+            # Two passes keep clustered and exactly repeated eigenspaces orthogonal.
+            for _ in range(2):
+                vector = vector - basis @ (jnp.conj(basis).T @ vector)
+            return vector / jnp.linalg.norm(vector)
+
+        vector = jax.lax.fori_loop(0, 6, iterate, start)
+        return basis.at[:, j].set(vector)
+
+    basis = jax.lax.fori_loop(0, n, eigenvector, jnp.zeros((n, n), dtype=ab.dtype))
+    return values, basis
+
+
 def _fft(a, *, axis=0, inverse=False):
     transform = jnp.fft.ifft if inverse else jnp.fft.fft
     if a.ndim > 1 and a.size > 0 and jax.default_backend() == "cpu":
@@ -449,6 +554,7 @@ class JAX(Backend):
         "pivots_to_permutation": _pivots_to_permutation,
         "solve_triangular": _floating(_triangular),
         "eigh": _floating(lambda a: jnp.linalg.eigh(a, UPLO="L", symmetrize_input=False)),
+        "hermitian_banded_eigh": _floating(_hermitian_banded_eigh),
         "qr": _floating(lambda a: jnp.linalg.qr(a, mode="reduced")),
         "svd": _floating(lambda a: jnp.linalg.svd(a, full_matrices=False)),
         "schur": _floating(partial(_similarity, la.schur)),

@@ -117,6 +117,30 @@ def _eigh(a):
     )
 
 
+def _hermitian_banded_eigh(ab, *, vectors=False):
+    """LAPACK band reduction; a tridiagonal band keeps its Sturm solver."""
+    n = ab.shape[1]
+    if not np.isfinite(ab).all():
+        values = np.full(n, np.nan, dtype=ab.real.dtype)
+        return (values, np.full((n, n), np.nan, dtype=ab.dtype)) if vectors else values
+    if ab.shape[0] > 2:
+        return linalg.eig_banded(ab, lower=True, eigvals_only=not vectors, check_finite=False)
+    off = ab[1, :-1] if ab.shape[0] == 2 else np.zeros(max(n - 1, 0), dtype=ab.real.dtype)
+    size = np.abs(off)
+    result = linalg.eigh_tridiagonal(ab[0].real, size, eigvals_only=not vectors, check_finite=False)
+    if not vectors:
+        return result
+    # A diagonal unitary similarity makes the off-diagonal real and nonnegative.
+    values, basis = result
+    phases = np.concatenate(
+        (
+            np.ones(min(n, 1), dtype=ab.dtype),
+            np.cumprod(np.where(size > 0, off / np.where(size > 0, size, 1), 1)),
+        )
+    )
+    return values, (phases[:, None] * basis).astype(ab.dtype, copy=False)
+
+
 def _qr(a):
     m, n = a.shape
     k = min(m, n)
@@ -453,6 +477,7 @@ class NumPy(Backend):
         "pivots_to_permutation": _pivots_to_permutation,
         "solve_triangular": _lapack(_triangular),
         "eigh": _lapack(_eigh),
+        "hermitian_banded_eigh": _lapack(_hermitian_banded_eigh),
         "qr": _lapack(_qr),
         "svd": _lapack(_svd),
         "schur": _lapack(partial(_similarity, partial(linalg.schur, check_finite=False))),
