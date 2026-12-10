@@ -189,6 +189,83 @@ def test_square_sample_batches_follow_the_configured_event_axis(family):
                 method(draws[:2])
 
 
+def _event_axis_model(family, backend, event_axis, loc=None):
+    operator = stx.dense(backend.array(K), stx.positive_definite)
+    loc = backend.array(MU if loc is None else loc)
+    if family == "gaussian":
+        return Gaussian.from_covariance(operator, loc, event_axis=event_axis)
+    return StudentT.from_scale(5, operator, loc=loc, event_axis=event_axis)
+
+
+def _event_reference(family, loc=None):
+    loc = MU if loc is None else loc
+    if family == "gaussian":
+        return multivariate_normal(mean=loc, cov=K)
+    return multivariate_t(loc=loc, shape=K, df=5)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "student"])
+@pytest.mark.parametrize("event_axis", [0, -1], ids=["columns", "rows"])
+@pytest.mark.parametrize("count", [3, 5], ids=["square", "rectangular"])
+def test_samples_round_trip_through_log_prob_on_the_event_axis(
+    float64_backend, family, event_axis, count
+):
+    backend = float64_backend
+    n = len(MU)
+    model = _event_axis_model(family, backend, event_axis)
+    draws = model.sample(backend.key(17), num_samples=count)
+    host = to_host_array(draws)
+    assert host.shape == ((n, count) if event_axis == 0 else (count, n))
+    events = host.T if event_axis == 0 else host
+    density = to_host_array(model.log_prob(draws))
+    assert density.shape == (count,)
+    np.testing.assert_allclose(density, _event_reference(family).logpdf(events), rtol=1e-10)
+    # The same key draws the same events in either layout.
+    columns = _event_axis_model(family, backend, 0).sample(backend.key(17), num_samples=count)
+    np.testing.assert_allclose(events, to_host_array(columns).T, rtol=1e-12)
+    single = to_host_array(model.sample(backend.key(3)))
+    assert single.shape == (n,)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "student"])
+def test_multi_output_samples_follow_the_event_axis(float64_backend, family):
+    backend = float64_backend
+    n, channels, count = len(MU), 2, 4
+    loc = np.stack((MU, MU + 1.5), axis=1)
+    rows = _event_axis_model(family, backend, -1, loc)
+    draws = rows.sample(backend.key(9), num_samples=count)
+    host = to_host_array(draws)
+    assert host.shape == (channels, count, n)
+    assert to_host_array(rows.sample(backend.key(9))).shape == (channels, n)
+    density = to_host_array(rows.log_prob(draws))
+    assert density.shape == (channels, count)
+    for channel in range(channels):
+        reference = _event_reference(family, loc[:, channel])
+        np.testing.assert_allclose(density[channel], reference.logpdf(host[channel]), rtol=1e-10)
+    middle = _event_axis_model(family, backend, 1, loc)
+    placed = middle.sample(backend.key(9), num_samples=count)
+    np.testing.assert_allclose(to_host_array(placed), np.moveaxis(host, -1, 1), rtol=1e-12)
+    np.testing.assert_allclose(to_host_array(middle.log_prob(placed)), density, rtol=1e-10)
+
+
+def test_event_axis_errors_name_the_other_layout():
+    with stx.use_backend("numpy"):
+        operator = stx.dense(K, stx.positive_definite)
+        rows = Gaussian.from_covariance(operator, MU, event_axis=-1)
+        columns = np.zeros((len(MU), 5))
+        for method in (rows.log_prob, rows.log_prob_terms, rows.whiten, rows.unwhiten):
+            with pytest.raises(
+                ValueError, match=r"pass event_axis=0 for \(n, \.\.\.\) column events"
+            ):
+                method(columns)
+        with pytest.raises(ValueError, match=r"expected event size 3 on axis 1, got \(4, 5\)$"):
+            rows.log_prob(np.zeros((4, 5)))
+        deep = Gaussian.from_covariance(operator, MU, event_axis=2)
+        assert deep.sample(np.array(1)).shape == (len(MU),)
+        with pytest.raises(ValueError, match="event axis 2 is out of range for samples"):
+            deep.sample(np.array(1), num_samples=4)
+
+
 def test_whitening_preserves_row_batches_and_failure_lanes():
     with stx.use_backend("numpy"):
         scale = stx.diag(np.array([4.0, 9.0]), stx.positive_definite)

@@ -121,8 +121,32 @@ def _event_axis(x, size, event_axis):
         message = f"expected event size {size} on axis {axis}, got {x.shape}"
         if axis == 0 and x.ndim >= 2 and x.shape[-1] == size:
             message += ". pass event_axis=-1 for (..., n) row events"
+        elif axis == x.ndim - 1 and x.ndim >= 2 and x.shape[0] == size:
+            message += ". pass event_axis=0 for (n, ...) column events"
         raise ValueError(message)
     return axis
+
+
+def _sample_axis(ndim, event_axis):
+    """Where a sample with this many axes holds its events.
+
+    A single vector has only its event axis. Batched samples need the model's
+    event axis to exist, as the observations of `log_prob` do.
+    """
+    if ndim == 1:
+        return 0
+    if not -ndim <= event_axis < ndim:
+        raise ValueError(
+            f"event axis {event_axis} is out of range for samples with {ndim} axes; "
+            "use event_axis=0 for (n, ...) column events or event_axis=-1 for (..., n) row events"
+        )
+    return event_axis % ndim
+
+
+def _place_events(value, event_axis):
+    """Move the leading event axis of a sample to the model's event axis."""
+    axis = _sample_axis(value.ndim, event_axis)
+    return kernels.moveaxis(value, source=0, destination=axis) if axis else value
 
 
 def _columns(x, size, event_axis):

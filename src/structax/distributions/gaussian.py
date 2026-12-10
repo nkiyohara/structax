@@ -68,10 +68,12 @@ from ._common import (
     _hermitian_storage,
     _key,
     _method_kinds,
+    _place_events,
     _positive_operator,
     _replace,
     _residual_result,
     _result,
+    _sample_axis,
     _shift_columns,
     _stop_gradient,
     _validate_method,
@@ -111,7 +113,8 @@ class Gaussian(Structured):
     `from_covariance` and `from_precision` promise positive definiteness.
     `from_low_rank` specifies a covariance factor and its static rank.
     Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
-    Samples always have the event axis first.
+    Samples hold their events on the same axis, so `log_prob(sample(...))` reads
+    each draw as one event.
     """
 
     # A model encapsulates its checked parameters across transformations.
@@ -540,7 +543,12 @@ class Gaussian(Structured):
     def sample(
         self, key, *, num_samples: int | None = None, method: Method | None = None
     ) -> Result[Any]:
-        """Draw (n,), (n, num_samples), (n, D), or (n, D, num_samples), respectively."""
+        """Draw (n,), (n, num_samples), (n, D), or (n, D, num_samples), respectively.
+
+        These are the layouts for `event_axis=0`. Any other event axis receives
+        the n events instead: `event_axis=-1` returns (num_samples, n), (D, n) or
+        (D, num_samples, n), the layout `log_prob` reads back.
+        """
         mean, draw, parts = self._sample(key, num_samples, method)
         return self._sample_result(mean, draw, parts, num_samples)
 
@@ -642,6 +650,8 @@ class Gaussian(Structured):
 
     def _sample(self, key, num_samples, method):
         parameter = self._parameter_result()
+        # Refuse an event axis the draws cannot hold before any numerical work.
+        _sample_axis(parameter.value.ndim + (num_samples is not None), self.event_axis)
         key = _key(key, parameter.value)
         channels = parameter.value.shape[1] if parameter.value.ndim == 2 else None
         draws = (
@@ -702,7 +712,8 @@ class Gaussian(Structured):
         collapsed = tuple(replace(part, status=_worst(part.status)) for part in (draw, *parts))
         answer = _result(draw.value, *collapsed, status=status)
         final = _result(shifted + value, status=kernels.max(answer.status))
-        return Result(final.value, final.status, answer.diagnostics)
+        placed = _place_events(final.value, self.event_axis)
+        return Result(placed, final.status, answer.diagnostics)
 
     def condition(
         self, observation: Operator, y, *, noise=None, noise_precision=None, rank: int | None = None

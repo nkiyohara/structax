@@ -44,7 +44,8 @@ class StudentT(Structured):
     The operator holds the scale matrix or its inverse, as named by `form`, and is
     promised positive definite. Densities and draws use the input backend.
     Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
-    Samples always have the event axis first.
+    Samples hold their events on the same axis, so `log_prob(sample(...))` reads
+    each draw as one event.
     """
 
     # A model encapsulates its checked parameters across transformations.
@@ -239,7 +240,10 @@ class StudentT(Structured):
 
     @domain_function
     def sample(self, key, *, num_samples: int | None = None) -> Result[Any]:
-        """Draw independent normal/gamma mixtures on the selected backend."""
+        """Draw independent normal/gamma mixtures on the selected backend.
+
+        Draws have the layout of `Gaussian.sample`, with the events on `event_axis`.
+        """
         gaussian = self._gaussian()
         like = gaussian._parameter_result().value
         key = _key(key, like)
