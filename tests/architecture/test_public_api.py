@@ -3,6 +3,7 @@
 import ast
 import builtins
 import importlib
+import importlib.util
 import inspect
 import keyword
 import pkgutil
@@ -971,15 +972,22 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
 
 
 def test_no_submodule_shares_a_name_with_its_package_attribute():
+    optional = {
+        "structax.backends.torch": "torch",
+        "structax.backends.torch_banded": "torch",
+        "structax.interop.equinox": "equinox",
+        "structax.interop.flax": "flax",
+        "structax.interop.lineax": "lineax",
+    }
     for item in pkgutil.walk_packages(stx.__path__, "structax."):
         owner, name = item.name.rsplit(".", 1)
         package = importlib.import_module(owner)
         existing = vars(package).get(name)
         assert existing is None or isinstance(existing, ModuleType), item.name
-        if item.name.startswith("structax.interop."):
-            module = namespace(item.name.removeprefix("structax."))
-        else:
-            module = importlib.import_module(item.name)
+        dep = optional.get(item.name)
+        if dep is not None and importlib.util.find_spec(dep) is None:
+            continue
+        module = importlib.import_module(item.name)
         assert getattr(package, name) is module, item.name
 
 

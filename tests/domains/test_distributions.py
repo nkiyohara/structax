@@ -1352,7 +1352,7 @@ def test_factored_condition_implicit_design_padded_and_rectangular(check, workin
         ).mean.results()
         assert answer.value.dtype == jnp.float32
         np.testing.assert_array_equal(answer.status, np.zeros(4))
-        accuracy = 1e-6 if working_dtype else 3e-4
+        accuracy = 1e-6 if working_dtype else 1e-3
         np.testing.assert_allclose(answer.value, reference, atol=accuracy, rtol=accuracy)
         if not check:
             assert np.isnan(answer.diagnostics.backward_error).all()

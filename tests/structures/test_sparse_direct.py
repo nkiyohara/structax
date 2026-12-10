@@ -764,6 +764,8 @@ def test_selected_inverse_from_supplied_triangular_root(unit):
     ],
 )
 def test_selected_inverse_divides_within_the_number_range(name, corner, pivot):
+    if name == "torch":
+        pytest.importorskip("torch")
     head, below, first = 2.0, 0.5, 3.0
     with stx.use_backend(name):
 
