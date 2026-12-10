@@ -16,12 +16,14 @@ import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 
+
 @jax.jit
 @stx.compute
 def gp(d, U, y):
     K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
     K_inv = stx.inv(K)
     return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
+
 
 n, r = 100_000, 20
 d = jnp.linspace(1.0, 2.0, n)

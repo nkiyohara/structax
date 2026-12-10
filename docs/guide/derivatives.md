@@ -74,7 +74,7 @@ U = jnp.asarray(rng.standard_normal((200, 5)) / np.sqrt(200))
 K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
 queries = (stx.quadratic_form(stx.inv(K), y), stx.logdet(K))
 report = stx.explain(queries, derivative="reverse", brief=True, names={K: "K"})
-print(report[report.index("Reverse mode"):])
+print(report[report.index("Reverse mode") :])
 ```
 
 ```text
@@ -174,7 +174,9 @@ np.testing.assert_allclose(jax.grad(structured)(d), jax.grad(dense)(d), rtol=1e-
 B = operator(d)
 M = stx.dense(a) @ stx.inv(B)
 queries = (M @ x, stx.logdet(B))
-tree = stx.explain(queries, limits=stx.Limits(max_dense_entries=0), names={B: "B", M: "M"}, brief=True)
+tree = stx.explain(
+    queries, limits=stx.Limits(max_dense_entries=0), names={B: "B", M: "M"}, brief=True
+)
 print(tree)
 ```
 
@@ -234,9 +236,9 @@ gradient = jax.grad(lambda s: structured(s, c).sum())(s)
 np.testing.assert_allclose(gradient, jax.grad(lambda s: dense(s, c).sum())(s), rtol=1e-9)
 
 # Without the Hermitian promise, the derivative can use the saved Schur form.
-general_gradient = jax.grad(
-    lambda s: stx.compute(stx.dense(c) @ stx.expm(stx.dense(s)) @ x).sum()
-)(s)
+general_gradient = jax.grad(lambda s: stx.compute(stx.dense(c) @ stx.expm(stx.dense(s)) @ x).sum())(
+    s
+)
 np.testing.assert_allclose(general_gradient, jax.grad(lambda s: dense(s, c).sum())(s), rtol=1e-9)
 ```
 
