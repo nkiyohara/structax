@@ -63,8 +63,9 @@ def batch_kernel(table, name, arrays, shapes, options, count):
     if name == "outer":
         return table["mul"](arrays[0].reshape(count, -1, 1), arrays[1].reshape(count, 1, -1))
     if name == "sum_squares":
-        a = arrays[0]
-        return table["sum"](a.real**2 + a.imag**2, axis=1)
+        # The scalar kernel contracts its first axis in an inexact dtype. Squaring
+        # in the stored dtype would wrap an int8 at 128.
+        return table[name](np.moveaxis(arrays[0], 0, 1))
     if name == "diagonal":
         return np.diagonal(arrays[0], axis1=1, axis2=2, **options)
     if name in ("tril", "triu", "sort", "argsort"):
@@ -83,11 +84,10 @@ def batch_kernel(table, name, arrays, shapes, options, count):
         value = table[name](**options)
         return np.broadcast_to(value, (count, *value.shape))
     if name == "cholesky":
-        # A failed LAPACK batch must not turn valid neighbours into failures.
-        try:
-            return np.linalg.cholesky(arrays[0])
-        except np.linalg.LinAlgError:
-            return NotImplemented
+        # One scalar factorization per lane. A stacked LAPACK call answers every
+        # lane or none, from a different library and with other dtype rules, so a
+        # failing neighbour would decide which answer a valid lane receives.
+        return np.stack([table[name](lane) for lane in arrays[0]])
     if name == "solve_triangular":
         a, b = arrays
         if not np.isfinite(a).all() or (
