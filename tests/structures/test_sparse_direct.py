@@ -1,4 +1,5 @@
 from dataclasses import replace
+from fractions import Fraction
 from importlib import import_module
 
 import jax
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 from scipy.sparse import diags
 from scipy.sparse.linalg import splu
+from support.arrays import to_backend_array, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
@@ -742,6 +744,52 @@ def test_selected_inverse_from_supplied_triangular_root(unit):
     for result, expected in zip(p.results(queries), (paired, paired, main, [below]), strict=True):
         assert result.ok
         np.testing.assert_allclose(result.value, expected, atol=3e-7)
+
+
+@pytest.mark.usefixtures("sparse_solvable_shape")
+@pytest.mark.parametrize(
+    "name, corner, pivot",
+    [
+        # 1 / pivot overflows before the factor diagonal can bring it back.
+        ("numpy", 1e10, 1e-310),
+        ("torch", 1e10, 1e-310),
+        # Here 1 / corner² underflows instead, unless the pivot is divided first.
+        ("numpy", 1e160, 1e-310),
+        ("torch", 1e160, 1e-310),
+        # 1 / pivot is subnormal. XLA reads subnormal numbers as zero, so JAX
+        # takes only this case: there a subnormal pivot is a singular one.
+        ("numpy", 1e-100, 1.5e308),
+        ("torch", 1e-100, 1.5e308),
+        ("jax", 1e-100, 1.5e308),
+    ],
+)
+def test_selected_inverse_divides_within_the_number_range(name, corner, pivot):
+    head, below, first = 2.0, 0.5, 3.0
+    with stx.use_backend(name):
+
+        def array(values):
+            return to_backend_array(np.array(values), name)
+
+        lower = SparseTriangular(array([head, below, corner]), (0, 1, 1), (0, 0, 1), (2, 2))
+        a = lower @ stx.diag(array([first, pivot])) @ lower.H
+        inv_a = stx.inv(a)
+        rows, cols = (1, 1, 0), (1, 0, 0)
+        queries = (
+            selected_inverse_entries(a, rows, cols),
+            stx.entries(inv_a, rows, cols),
+            stx.diagonal(inv_a),
+        )
+        p = _plan(queries, stx.Limits(max_dense_entries=0, max_column_loops=0))
+        assert sum(instr.op == "_sparse_selected" for instr in p._program.body) == 1
+        results = p.results(queries)
+    # A⁻¹ = L⁻ᵀ D⁻¹ L⁻¹, in exact rational arithmetic.
+    last = 1 / (Fraction(corner) ** 2 * Fraction(pivot))
+    cross = -last * Fraction(below) / Fraction(head)
+    front = 1 / (Fraction(head) ** 2 * Fraction(first)) - cross * Fraction(below) / Fraction(head)
+    paired = [float(last), float(cross), float(front)]
+    for result, expected in zip(results, (paired, paired, paired[::-2]), strict=True):
+        assert result.ok
+        np.testing.assert_allclose(to_host_array(result.value), expected, rtol=1e-12)
 
 
 def test_inverse_entries_outside_fill_and_runtime_indices():

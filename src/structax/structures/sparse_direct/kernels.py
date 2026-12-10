@@ -230,6 +230,8 @@ def _run_selected(lower, upper, rows, ptr, *, kind, unit, work, depth, xp, fori,
     if not n:
         return entries, other
     zero = xp.zeros((), dtype=lower.dtype, device=device)
+    # The squares of magnitudes in this band, and their reciprocals, are normal numbers.
+    small = float(np.sqrt(np.finfo(canonical_dtype(lower)).tiny))
 
     def column(step, state):
         lo, hi = state
@@ -237,9 +239,22 @@ def _run_selected(lower, upper, rows, ptr, *, kind, unit, work, depth, xp, fori,
         start, stop = ptr[j], ptr[j + 1]
         left_scale = 1 if unit else lower[start]
         pivot = 1 if cholesky else upper[start] if general else upper[j]
-        diagonal = 1 / pivot
-        if not unit:
-            diagonal = (diagonal / left_scale) / xp.conj(left_scale)
+        if unit:
+            diagonal = 1 / pivot
+        else:
+            # 1 / (pivot |left|²) can be a number when 1 / pivot or 1 / |left|² is
+            # not. Divide by the pivot last unless the square of the factor
+            # diagonal leaves the normal range; then the pivot must offset it.
+            scaled = 1 / left_scale
+            if cholesky:
+                diagonal = scaled / xp.conj(left_scale)
+            else:
+                size = xp.abs(left_scale)
+                diagonal = xp.where(
+                    (size >= small) & (size <= 1 / small),
+                    (scaled / xp.conj(left_scale)) / pivot,
+                    (scaled / pivot) / xp.conj(left_scale),
+                )
         diagonal = xp.asarray(diagonal, dtype=lower.dtype, device=device)
 
         def tail(p, state):

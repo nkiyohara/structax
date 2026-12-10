@@ -305,6 +305,35 @@ def _train_part_requests(a):
     )
 
 
+def _weighted_cores(cores, weight, dtype):
+    """Scale a train by a sum weight through its first core."""
+    if literal_one(weight):
+        return cores
+    if isinstance(weight, PositiveScalar):
+        weight = checked_positive(weight, dtype=dtype)
+    scalar = (
+        _cast(weight, dtype)
+        if hasattr(weight, "dtype")
+        else kernels.constant(cores[0], value=weight, dtype=dtype)
+    )
+    return (kernels.mul(scalar, cores[0]), *cores[1:])
+
+
+def _closure_cores(a, dtype):
+    """The cores of a train, or of an exact sum or product of mode-aligned trains."""
+    if isinstance(a, TensorTrain):
+        return _oriented_cores(a, dtype)
+    if isinstance(a, Sum):
+        return reduce(
+            _add_cores,
+            (
+                _weighted_cores(_closure_cores(term, dtype), weight, dtype)
+                for weight, term in zip(a.weights, a.terms, strict=True)
+            ),
+        )
+    return reduce(_multiply_cores, (_closure_cores(part, dtype) for part in a.factors))
+
+
 def _train_parts(parts, forms, dtype):
     formed = iter(forms)
     for part in parts:
@@ -323,18 +352,10 @@ def _train_parts(parts, forms, dtype):
 def combine_tensor_train_terms(a: Sum, forms=()) -> TensorTrain:
     """A weighted tensor-train sum is an exact direct sum of its bond spaces."""
     dtype = a.dtype
-    terms = []
-    for weight, cores in zip(a.weights, _train_parts(a.terms, forms, dtype), strict=True):
-        if not literal_one(weight):
-            if isinstance(weight, PositiveScalar):
-                weight = checked_positive(weight, dtype=dtype)
-            scalar = (
-                _cast(weight, dtype)
-                if hasattr(weight, "dtype")
-                else kernels.constant(cores[0], value=weight, dtype=dtype)
-            )
-            cores = (kernels.mul(scalar, cores[0]), *cores[1:])
-        terms.append(cores)
+    terms = (
+        _weighted_cores(cores, weight, dtype)
+        for weight, cores in zip(a.weights, _train_parts(a.terms, forms, dtype), strict=True)
+    )
     return TensorTrain(reduce(_add_cores, terms), properties=properties_of(a))
 
 
@@ -436,61 +457,88 @@ def trace_tensor_train_product(a: Product) -> Array:
     return kernels.reshape(environment, shape=())
 
 
+def _retained_rank(values, budget):
+    """The fewest leading singular values whose discarded squares fit the budget."""
+    count = values.shape[0]
+    later = kernels.triu(kernels.ones((count, count), dtype=canonical_dtype(values), like=values))
+    # tail[j] sums the squares from j on. It does not increase with j.
+    tail = kernels.matmul(later, kernels.mul(values, values))
+    kept = kernels.sum(kernels.astype(kernels.gt(tail, budget), dtype="index"))
+    try:
+        return max(1, int(kept))
+    except TypeError as error:
+        raise TypeError(
+            "tensor_train_round chooses ranks for rtol from concrete values; "
+            "pass max_rank when the cores are traced"
+        ) from error
+
+
 def tensor_train_round(
-    a: TensorTrain, *, max_rank: int | None = None, rtol: float | None = None
+    a: TensorTrain | Sum | Product, *, max_rank: int | None = None, rtol: float | None = None
 ) -> TensorTrain:
     """Explicit TT-SVD compression; never an equality rewrite.
 
+    ``a`` is a tensor train, or a sum or product of trains with matching modes.
+    A sum or product is first merged exactly: its ranks add or multiply at every
+    bond, as in `tensor_train_add` and `tensor_train_matmul`.
+
     Right orthogonalization followed by left SVD truncation bounds the relative
     Frobenius error by ``rtol`` unless ``max_rank`` forces additional truncation.
-    Tolerance-based ranks depend on values and require eager arrays; fixed ranks
-    can be used under AD/JIT. Truncation clears promises about the original map.
+    The sweeps hold the train to a shared power-of-two scale, so the tolerance is
+    met for every train whose Frobenius norm is representable, whatever the scales
+    of its cores. Tolerance-based ranks depend on values and require eager arrays;
+    fixed ranks can be used under AD/JIT. Truncation clears promises about the
+    original map.
     """
     import math
     from operator import index
 
-    if not isinstance(a, TensorTrain):
-        raise TypeError("tensor_train_round expects a TensorTrain")
+    if _train_modes(a) is None:
+        raise TypeError(
+            "tensor_train_round expects a TensorTrain, "
+            "or a sum or product of tensor trains with matching modes"
+        )
     if max_rank is not None:
         max_rank = index(max_rank)
         if max_rank < 1:
             raise ValueError("max_rank must be positive")
     if rtol is not None and (not math.isfinite(rtol) or rtol < 0):
         raise ValueError("rtol must be finite and nonnegative")
-    cores = [_cast(a.oriented(c), working_dtype(a.dtype)) for c in a.cores]
+    dtype = working_dtype(a.dtype)
+    cores = list(_closure_cores(a, dtype))
     if 0 in a.shape:
         return TensorTrain(
-            tuple(
-                kernels.zeros((1, c.shape[1], c.shape[2], 1), dtype=working_dtype(a.dtype), like=c)
-                for c in cores
-            )
+            tuple(kernels.zeros((1, c.shape[1], c.shape[2], 1), dtype=dtype, like=c) for c in cores)
         )
+    if len(cores) == 1:
+        return TensorTrain(tuple(cores))
+    # Each core, and each product of the sweep, is held near one. The binary
+    # exponents add up to the scale of the whole train, which returns at the end.
+    cores[-1], exponent = _scaled_core(cores[-1])
     for i in range(len(cores) - 1, 0, -1):
         left_rank, m, n, r = cores[i].shape
         matrix = kernels.reshape(cores[i], shape=(left_rank, m * n * r))
         q, upper = kernels.qr(kernels.conj(kernels.transpose(matrix)))
         rank = q.shape[1]
         cores[i] = kernels.reshape(kernels.conj(kernels.transpose(q)), shape=(rank, m, n, r))
-        previous = cores[i - 1]
+        previous, power = _scaled_core(cores[i - 1])
         joined = kernels.matmul(
             kernels.reshape(previous, shape=(-1, left_rank)), kernels.conj(kernels.transpose(upper))
         )
+        joined, shift = _scaled_core(joined)
+        exponent = exponent + power + shift
         cores[i - 1] = kernels.reshape(joined, shape=(*previous.shape[:3], rank))
     budget = None
-    if rtol is not None and len(cores) > 1:
-        norm = kernels.sum(kernels.abs(cores[0]) ** 2)
-        if hasattr(norm, "detach"):
-            norm = norm.detach().cpu()
-        budget = float(np.asarray(norm)) * rtol**2 / (len(cores) - 1)
+    if rtol is not None:
+        # Behind right-orthogonal cores, the first core holds the norm of the
+        # scaled train, and every later singular value is at most that norm.
+        budget = kernels.sum(kernels.abs(cores[0]) ** 2) * (rtol**2 / (len(cores) - 1))
     for i in range(len(cores) - 1):
         left_rank, m, n, r = cores[i].shape
         u, s, vh = kernels.svd(kernels.reshape(cores[i], shape=(left_rank * m * n, r)))
         rank = min(s.shape[0], max_rank) if max_rank is not None else s.shape[0]
         if budget is not None:
-            values = s.detach().cpu().numpy() if hasattr(s, "detach") else np.asarray(s)
-            tail = np.cumsum((values**2)[::-1])[::-1]
-            required = next((j for j in range(1, len(values)) if tail[j] <= budget), len(values))
-            rank = min(rank, required)
+            rank = min(rank, _retained_rank(s, budget))
         cores[i] = kernels.reshape(u[:, :rank], shape=(left_rank, m, n, rank))
         transfer = s[:rank, None] * vh[:rank]
         following = cores[i + 1]
@@ -498,6 +546,7 @@ def tensor_train_round(
             kernels.matmul(transfer, kernels.reshape(following, shape=(r, -1))),
             shape=(rank, *following.shape[1:]),
         )
+    cores[-1] = kernels.ldexp(cores[-1], exponent)
     return TensorTrain(tuple(cores))
 
 

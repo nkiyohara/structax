@@ -1,16 +1,22 @@
+from functools import partial
 from math import prod
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.arrays import assert_close
+from support.arrays import assert_close, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
 from structax.ir import Builder, Value
 from structax.operators import Product, Sum
-from structax.structures import tensor_train, tensor_train_add, tensor_train_matmul
+from structax.structures import (
+    tensor_train,
+    tensor_train_add,
+    tensor_train_matmul,
+    tensor_train_round,
+)
 from structax.structures.tensor_trains import TensorTrain
 
 RULES = stx.default_rules
@@ -580,3 +586,153 @@ def test_tensor_train_vector_uses_the_existing_tensor_train_operator():
         stx.compute(column @ jnp.ones(1), errors="raise"),
         (first[0] @ last[..., 0]).reshape(-1),
     )
+
+
+def _rounding_cores(rng, dtype=np.float64, ranks=(3, 3)):
+    shapes = ((1, 2, 2, ranks[0]), (ranks[0], 3, 3, ranks[1]), (ranks[1], 2, 2, 1))
+    return tuple(random_array(rng, shape, dtype) for shape in shapes)
+
+
+def _host_cores(train):
+    return tuple(to_host_array(core) for core in train.cores)
+
+
+def _bond_ranks(train):
+    return tuple(core.shape[3] for core in train.cores[:-1])
+
+
+@pytest.mark.parametrize(
+    "dtype, scales, total",
+    [
+        (np.float64, (1e200, 1.0, 1.0), 1e200),
+        (np.float64, (1e-200, 1.0, 1.0), 1e-200),
+        (np.float64, (1.0, 1.0, 1e200), 1e200),
+        (np.float64, (1e200, 1e200, 1e-200), 1e200),
+        (np.float64, (1e-200, 1e-200, 1e200), 1e-200),
+        (np.float64, (1e100, 1e100, 1e100), 1e300),
+        (np.complex128, (1e-150, 1e-150, 1.0), 1e-300),
+        (np.float32, (1e30, 1.0, 1.0), 1e30),
+        (np.float32, (1e-15, 1e-15, 1.0), 1e-30),
+    ],
+)
+def test_round_keeps_and_drops_the_same_ranks_at_every_scale(backend, dtype, scales, total):
+    cores = _rounding_cores(np.random.default_rng(73), dtype)
+    scaled = tuple(
+        backend.array((core * dtype(scale)).astype(dtype))
+        for core, scale in zip(cores, scales, strict=True)
+    )
+    a = tensor_train(scaled)
+    # The squared norm 1e400 is not a number, and 1e-400 is zero: either once
+    # made every tail fit the budget and left a single rank.
+    kept = tensor_train_round(a, rtol=1e-6)
+    assert _bond_ranks(kept) == (3, 3)
+    # The doubled train has ranks (6, 6), of which half are redundant.
+    halved = tensor_train_round(tensor_train_add(a, a), rtol=1e-6)
+    assert _bond_ranks(halved) == (3, 3)
+    reference = dense_reference(cores)
+    tolerance = 2e-4 if np.dtype(dtype).name in ("float32", "complex64") else 1e-11
+    for rounded, factor in ((kept, 1), (halved, 2)):
+        *front, last = _host_cores(rounded)
+        assert all(np.isfinite(core).all() for core in (*front, last))
+        # Left-orthonormal cores leave the scale of the train in the last one.
+        actual = dense_reference((*front, last / (factor * dtype(total))))
+        assert actual.dtype == np.dtype(dtype)
+        np.testing.assert_allclose(actual, reference, rtol=tolerance, atol=tolerance)
+
+
+def test_round_budget_holds_at_an_extreme_scale(backend):
+    cores = _rounding_cores(np.random.default_rng(89), ranks=(4, 4))
+    exact = dense_reference(cores)
+    a = tensor_train(
+        tuple(backend.array(core * scale) for core, scale in zip(cores, (1e-200, 1, 1)))
+    )
+    rounded = tensor_train_round(a, rtol=0.3)
+    *front, last = _host_cores(rounded)
+    error = np.linalg.norm(dense_reference((*front, last * 1e200)) - exact)
+    assert 0 < error <= 0.3 * np.linalg.norm(exact)
+    assert max(_bond_ranks(rounded)) < 4
+
+
+def test_round_merges_sums_and_products_of_trains(backend):
+    rng = np.random.default_rng(97)
+    a_cores = _rounding_cores(rng, np.complex128, ranks=(2, 2))
+    b_cores = _rounding_cores(rng, np.float64, ranks=(3, 2))
+    a = tensor_train(tuple(map(backend.array, a_cores)))
+    twin = tensor_train(tuple(map(backend.array, a_cores)))
+    b = tensor_train(tuple(map(backend.array, b_cores)))
+    a_dense, b_dense = dense_reference(a_cores), dense_reference(b_cores)
+    weight = -0.7 + 0.35j
+    cases = (
+        # The merged ranks (5, 4) and (6, 4) exceed the four entries of an end mode.
+        (a + weight * b, a_dense + weight * b_dense, (4, 4)),
+        (a.H @ b, a_dense.conj().T @ b_dense, (4, 4)),
+        ((a + b).H @ a - 0.5 * b.T, (a_dense + b_dense).conj().T @ a_dense - 0.5 * b_dense.T, None),
+        # Two copies of one train span the bond spaces of one.
+        (a + 2 * twin, 3 * a_dense, (2, 2)),
+    )
+    for expression, expected, ranks in cases:
+        assert isinstance(expression, (Sum, Product))
+        rounded = tensor_train_round(expression, rtol=1e-12)
+        assert isinstance(rounded, TensorTrain)
+        assert not rounded.properties
+        assert rounded.shape == expected.shape
+        if ranks is not None:
+            assert _bond_ranks(rounded) == ranks
+        np.testing.assert_allclose(dense_reference(_host_cores(rounded)), expected, atol=1e-10)
+    fixed = tensor_train_round(a @ b, max_rank=1)
+    assert _bond_ranks(fixed) == (1, 1)
+
+
+def test_round_rejects_operands_that_are_not_aligned_trains():
+    rng = np.random.default_rng(101)
+    a = tensor_train(_rounding_cores(rng))
+    other = tensor_train((rng.normal(size=(1, 3, 3, 2)), rng.normal(size=(2, 4, 4, 1))))
+    assert a.shape == other.shape
+    for operand in (a + other, a @ other, a + stx.dense(np.eye(12)), stx.dense(np.eye(12)), 3.0):
+        with pytest.raises(TypeError, match="tensor_train_round expects a TensorTrain"):
+            tensor_train_round(operand, rtol=1e-8)
+
+
+def test_round_chooses_torch_ranks_without_host_copies(monkeypatch):
+    torch = pytest.importorskip("torch")
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("rounding copied a tensor to the host")
+
+    cores = tuple(
+        torch.tensor(core, requires_grad=True)
+        for core in _rounding_cores(np.random.default_rng(103))
+    )
+    probe = torch.ones(12, dtype=torch.float64)
+    a = tensor_train(cores)
+    with monkeypatch.context() as patch:
+        patch.setattr(torch.Tensor, "numpy", refuse)
+        patch.setattr(torch.Tensor, "cpu", refuse)
+        rounded = tensor_train_round(tensor_train_add(a, a), rtol=1e-10)
+    assert _bond_ranks(rounded) == (3, 3)
+    # Rounding to the true ranks is the identity map on the represented matrix.
+    actual = torch.autograd.grad(rounded.matvec(probe).sum(), cores)
+    expected = torch.autograd.grad(2 * a.matvec(probe).sum(), cores)
+    for gradient, reference in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(to_host_array(gradient), to_host_array(reference), atol=1e-10)
+
+
+def test_round_under_jit_takes_a_fixed_rank_at_any_scale():
+    first, second = map(jnp.asarray, _rounding_cores(np.random.default_rng(107))[::2])
+    first, second = first[..., :2], second[:2]
+    probe = jnp.ones(4)
+
+    def action(t, **options):
+        a = tensor_train((1e200 * first * t, 1e-200 * second))
+        return jnp.sum(tensor_train_round(a, **options).matvec(probe))
+
+    def reference(t):
+        return jnp.sum(tensor_train((first * t, second)).matvec(probe))
+
+    t = jnp.asarray(0.7)
+    np.testing.assert_allclose(jax.jit(partial(action, max_rank=2))(t), reference(t), rtol=1e-12)
+    np.testing.assert_allclose(
+        jax.jit(jax.grad(partial(action, max_rank=2)))(t), jax.grad(reference)(t), rtol=1e-12
+    )
+    with pytest.raises(TypeError, match="pass max_rank when the cores are traced"):
+        jax.jit(partial(action, rtol=1e-8))(t)
