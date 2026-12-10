@@ -11,6 +11,7 @@ of positive definite maps is positive definite.
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -44,6 +45,17 @@ positive_semidefinite = Property("positive_semidefinite", (hermitian, normal))
 positive_definite = Property("positive_definite", (positive_semidefinite, invertible))
 
 
+def require_operator(name: str, x: object) -> None:
+    """Reject nonoperators before inspecting an operator's shape or properties."""
+    # Operators import the property definitions during initialization.
+    operator_type = import_module(".operators", __package__).Operator
+    if not isinstance(x, operator_type):
+        raise TypeError(
+            f"{name} expects a Structax operator, got {type(x).__name__}. "
+            "Wrap arrays with stx.dense(...)."
+        )
+
+
 def assume(a: "Operator", *properties: Property) -> "Operator":
     """`a` with the promise that it has `properties`.
 
@@ -51,6 +63,7 @@ def assume(a: "Operator", *properties: Property) -> "Operator":
     positive_definite)` says nothing about A or B. Promises contradicted by the
     dimensions are rejected at construction.
     """
+    require_operator("assume", a)
     if not all(isinstance(p, Property) for p in properties):
         raise TypeError("assume expects properties")
     if properties and (reason := shape_conflict(a.shape, properties)):

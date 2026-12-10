@@ -95,21 +95,27 @@ def test_distribution_rules_provenance_and_private_signature(backend):
     assert "operator" in inspect.signature(Gaussian.pushforward).parameters
 
 
-def test_condition_estimates_are_named_and_exact_spectral_default(backend):
+@pytest.mark.parametrize("condition", [stx.cond, stx.rcond])
+def test_condition_estimates_are_named_and_exact_spectral_default(backend, condition):
     array = backend.array
     matrix = np.random.default_rng(42).normal(size=(4, 4))
     operator = stx.dense(array(matrix))
-    query = stx.cond(operator, method=stx.HagerHigham())
+    estimator = stx.HagerHigham()
+    query = condition(operator, method=estimator)
+    assert query.ord == condition(operator, ord=None, method=estimator).ord == 1
     planned = stx.plan(query)
     assert planned.methods == (stx.HagerHigham,)
     assert "exact" not in repr(planned)
     assert planned.results(query).ok
-    assert np.allclose(
-        stx.compute(stx.cond(operator, ord=2), errors="raise"),
-        np.linalg.cond(matrix, 2),
-    )
+    expected = np.linalg.cond(matrix, 2)
+    if condition is stx.rcond:
+        expected = 1 / expected
+    assert condition(operator).ord == condition(operator, ord=None).ord == 2
+    assert np.allclose(stx.compute(condition(operator), errors="raise"), expected)
+    with pytest.raises(ValueError, match="requires ord=1"):
+        condition(operator, ord=2, method=estimator)
     with pytest.raises(stx.PlanningError, match="HagerHigham"):
-        stx.plan(stx.cond(operator))
+        stx.plan(condition(operator, ord=1))
 
 
 @pytest.mark.parametrize("setting", [None, "direct"])

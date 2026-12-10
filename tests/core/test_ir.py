@@ -46,6 +46,31 @@ def test_map_returns_one_status_for_all_columns_of_its_slices(rows):
     assert answer.status == (Status.UNRESOLVED if rows else Status.OK)
 
 
+@pytest.mark.parametrize("axis", [0, 1, -1, (0, 1)])
+def test_flip_keeps_column_failures_with_their_values(axis):
+    x = Value((2, 3), np.dtype("float64"))
+    with Builder((x,)) as builder:
+        checked = guard(x, require(kernels.all(x > 0, axis=0), per_column=True))
+        flipped = kernels.flip(checked, axis=axis)
+        program = builder.finish(builder.result(flipped, columns=(3,)))
+    data = np.array([[-1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    (answer,) = run(program, (data,), backend_of(data))
+    expected = np.flip(data, axis=axis)
+    np.testing.assert_array_equal(answer.value, expected)
+    np.testing.assert_array_equal(answer.status, (expected < 0).any(axis=0) * Status.UNRESOLVED)
+
+
+def test_flip_reduces_a_guard_without_matching_output_columns():
+    x = Value((2, 3), np.dtype("float64"))
+    with Builder((x,)) as builder:
+        rows = require(kernels.all(x > 0, axis=1), per_column=True)
+        flipped = kernels.flip(guard(x, rows), axis=1)
+        program = builder.finish(builder.result(flipped, columns=(3,)))
+    data = np.array([[-1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    (answer,) = run(program, (data,), backend_of(data))
+    np.testing.assert_array_equal(answer.status, [Status.UNRESOLVED] * 3)
+
+
 def test_variation_enters_a_region_declared_under_another_kernel_name():
     mapped = kernels.declaration("map")
 

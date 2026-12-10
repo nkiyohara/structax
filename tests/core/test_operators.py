@@ -353,6 +353,41 @@ def test_implied_properties_include_transitive_consequences():
     }
 
 
+@pytest.mark.parametrize("query", [stx.apply, stx.diagonal, stx.trace])
+@pytest.mark.parametrize("singular", [False, True])
+def test_inverse_cancellation_preserves_the_inverse_domain(query, singular):
+    from structax.operators import coefficient, inverse_operand
+
+    with stx.use_backend("numpy"):
+        inverse = stx.inv(stx.diag(np.array([0.0 if singular else 1.0, 2.0])))
+        difference = inverse - inverse
+        assert inverse_operand(difference) is None
+        assert coefficient(difference) is None
+        args = (np.ones(2),) if query is stx.apply else ()
+        answer = stx.results(query(difference, *args))
+    if singular:
+        assert answer.status == stx.Status.UNRESOLVED
+        assert np.isnan(answer.value).all()
+    else:
+        assert answer.ok
+        np.testing.assert_array_equal(answer.value, 0)
+
+
+def test_zero_scaled_inverse_with_residual_verification():
+    with stx.use_backend("numpy"):
+        operator = 0 * stx.inv(stx.diag(np.array([1.0, 2.0])))
+        answer = stx.results(stx.apply(operator, np.ones(2)))
+    assert answer.ok
+    np.testing.assert_equal(answer.value, np.zeros(2))
+
+
+def test_pseudoinverse_cancellation_checks_the_promised_rank():
+    with stx.use_backend("numpy"):
+        operator = stx.pinv(stx.diag(np.array([0.0, 2.0])), rank=2)
+        answer = stx.results(stx.apply(operator - operator, np.ones(2)))
+    assert answer.status == stx.Status.VIOLATED
+
+
 def test_slots_facts_and_shapes():
     values = np.array([[2.0, 0.0], [1.0, 3.0]])
     lower = stx.triangular(values)

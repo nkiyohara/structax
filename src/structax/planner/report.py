@@ -11,6 +11,7 @@ from numbers import Number
 from ..algebra import TensorNetwork, TensorNode
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder
+from ..ir.pretty import cost_symbol_bounds, validate_axis_name
 from ..ir.trace import project
 from ..kernels import Cost, Poly, Work, declaration
 from ..methods import Method
@@ -170,9 +171,9 @@ def _walk(value, path, blocks=None):
             yield from _walk(part, f"{path}[{index}]", blocks)
 
 
-def locations(graph: GoalGraph) -> dict[str, Operator | TensorNode]:
+def locations(graph: GoalGraph, *, original_questions=None) -> dict[str, Operator | TensorNode]:
     """Operators and tensor generators at the paths in the user's queries."""
-    return dict(_locations(graph))
+    return dict(_locations(graph, original_questions=original_questions))
 
 
 def _display_path(path, names):
@@ -183,10 +184,12 @@ def _display_path(path, names):
     return path
 
 
-def _locations(graph, blocks=None):
+def _locations(graph, blocks=None, *, original_questions=None):
     roots = set()
     methods = {}
-    for query, root, name, _ in questions(graph):
+    for query, root, name, _ in (
+        questions(graph) if original_questions is None else original_questions
+    ):
         if name not in roots:
             roots.add(name)
             yield from _walk(root, name, blocks)
@@ -484,7 +487,14 @@ def with_key_options(graph, error):
     if not keys and len(error.options) < 3:
         return error
     reasons = tuple(dict.fromkeys((*error.missing, *keys)))
-    options = tuple(dict.fromkeys((*error.options, *keys)))
+    options = tuple(
+        dict.fromkeys(
+            (
+                *error.options,
+                *(key for key in keys if not key.startswith("pass key=... for approximate")),
+            )
+        )
+    )
     return _ReportedPlanningError(
         error.query, error.where, reasons, options, task=error.task() | {"options": list(options)}
     )
@@ -496,7 +506,9 @@ def named_error(graph, error, names):
         old: new
         for (*_, old), (*_, new) in zip(questions(graph), questions(graph, names), strict=True)
     }
-    paths = {path: names[path] for path in locations(graph) if path in names}
+    paths = {
+        path: names[path] for path in (*locations(graph), *right_hand_sides(graph)) if path in names
+    }
     changed = labels | paths
     # Method remedies insert or replace the last argument of a query.
     for label in labels:
@@ -569,7 +581,12 @@ def warnings(assembled):
 
 
 def explain(
-    assembled: Assembled, names: Mapping[str, str] | None = None, *, brief: bool = False
+    assembled: Assembled,
+    names: Mapping[str, str] | None = None,
+    *,
+    brief: bool = False,
+    cancellations=(),
+    extra_relied_on=(),
 ) -> str:
     """The chosen rules as a tree, with shared steps, followed by their statements and sources."""
     graph, choice = assembled.graph, assembled.choice
@@ -673,7 +690,9 @@ def explain(
     if brief:
         return "\n".join(lines)
     verified, relied, derivations, facts = _promise_report(assembled)
-    legend = _legend(assembled, facts)
+    cancellations = tuple(cancellations)
+    relied = tuple(dict.fromkeys((*relied, *(p for p, _ in cancellations), *extra_relied_on)))
+    legend = (*_legend(assembled, facts), *(step.rule for _, step in cancellations))
     if legend:
         lines.extend(("", "Rules"))
         lines.extend(_statement(rule) for rule in legend)
@@ -859,6 +878,7 @@ def _axis_names(graph, choice, places, names):
             )
         if not isinstance(name, str) or not name:
             raise ValueError(f"Expected a nonempty size name at {path}")
+        validate_axis_name(name)
         if path not in stored:
             leaves = sorted(p for p in stored if p.startswith(path + "."))
             options = ", ".join(leaves) if leaves else "none at this path"
@@ -937,6 +957,7 @@ def cost(
     if labels is None:
         labels = {path: name for path, name in (names or {}).items() if path in rhs}
     program = assembled.program
+    sizes.update(cost_symbol_bounds(program.body))
     factor_results, intermediates = set(), {}
     arguments = {
         values[slot.index]
@@ -982,6 +1003,8 @@ def cost(
     if retained:
         quantities[_available_label("retained intermediates", quantities)] = work(retained)
     if derivative is not None:
+        for name, bound in cost_symbol_bounds(derivative.body).items():
+            sizes[name] = max(sizes.get(name, 0), bound)
         amount = derivative.work if derivative_work is None else derivative_work
         label = "reverse derivative (estimate)" if mode == "reverse" else "forward derivative"
         quantities = {f"primal: {label}": value for label, value in quantities.items()}

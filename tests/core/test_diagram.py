@@ -86,7 +86,7 @@ def test_folded_woodbury_diagram_highlights_the_visible_gram_product():
     with stx.use_backend("numpy"):
         matrix = stx.diag(np.ones(10), stx.positive_definite) + stx.low_rank(np.ones((10, 3)))
         graph = stx.plan((stx.solve(matrix, np.ones(10)), stx.logdet(matrix))).diagram()
-    assert '["matmul<br/>n·k² FLOPs"]:::hot' in graph.to_mermaid()
+    assert '["matmul<br/>n·m² FLOPs"]:::hot' in graph.to_mermaid()
 
 
 def test_text_and_image_exports_use_cached_graph(tmp_path, monkeypatch):

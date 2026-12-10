@@ -953,13 +953,15 @@ def sample_pullback(query: Sample, value: Array, cotangent: Array) -> Pullback:
 def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) -> Pullback:
     """For the minimum-norm solution x = A⁺ b: b̄ = A⁺ᴴ x̄, and the operator's cotangent is
     the gradient of the three-term formula of Golub and Pereyra, written as products and
-    least-squares queries with A held fixed. With `rtol`, the derivative is that of the
-    truncated problem, and an answer whose kept and dropped singular values are not
-    separated in working precision is `UNRESOLVED`."""
+    least-squares queries with A held fixed. The formula requires full rank or an explicit
+    constant rank. With `rtol`, the derivative is that of the truncated problem, and an answer
+    whose kept and dropped singular values are not separated in working precision is
+    `UNRESOLVED`."""
     differentials.require_apply(query.operator)
     if query.rtol is not None:
         return _truncated_pullback(query, cotangent)
     fixed = query.operator
+    checks = differentials.least_squares_rank_checks(query)
 
     def fit(operator, rhs):
         return ask(replace(query, operator=operator, vector=rhs), columns=True)
@@ -971,13 +973,14 @@ def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) 
     null_component = cotangent - _apply(fixed.H, adjoint, columns=True)
 
     def scalar(operator):
-        return (
+        variation = (
             -_pair(adjoint, operator_variation(fixed, operator, value))
             + _pair(residual, operator_variation(fixed, operator, normal_solution))
             + _pair(dual_solution, operator_variation(fixed, operator, null_component))
         )
+        return guard(variation, *checks)
 
-    return Pullback({"vector": adjoint}, scalar)
+    return Pullback({"vector": guard(adjoint, *checks)}, scalar)
 
 
 @derivative(
@@ -1145,16 +1148,20 @@ def svdvals_pullback(query: SingularValues, value: Array, cotangent: Array, *, h
     proof="Structax.Derivatives.eigvals",
     reference="T. Kato, Perturbation Theory for Linear Operators",
 )
-def eigvals_pullback(query: Eigenvalues, value: Array, cotangent: Array, *, held) -> Pullback:
+def eigvals_pullback(
+    query: Eigenvalues, value: Array, cotangent: Array, *, held, original
+) -> Pullback:
     """dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹, so the scalar is Re tr(X diag(conj(λ̄)) X⁻¹ A)
-    with X held fixed. Equal eigenvalues make the answer `UNRESOLVED`."""
+    with X held fixed. Equal eigenvalues and magnitude ties affecting the output order make
+    the derivative `UNRESOLVED`."""
     if held:
         return _ritz_pullback(query, cotangent, held)
-    status = differentials.eigenvalue_separation(value)
+    variation, checks = differentials.eigenvalue_variation(
+        query.operator, value, query.k, query.which, original=original.operator
+    )
 
     def scalar(operator):
-        changes = differentials.eigenvalue_variation(query.operator, operator, value)
-        return guard(_pair(cotangent, changes), status)
+        return guard(_pair(cotangent, variation(operator)), *checks)
 
     return Pullback({}, scalar)
 

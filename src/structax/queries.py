@@ -8,7 +8,7 @@ A solve is an application of `inv(K)`, and `diagonal(inv(K))` gives the inverse 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, fields
 from math import isfinite
 from numbers import Real
@@ -22,9 +22,19 @@ from .fields import Structured, array_leaves, key_field, static
 from .methods import CG, Auto, HagerHigham, Method
 from .operators import ImagPart, Inverse, Leaf, Operator, RealPart, Sum, identity, inv
 from .operators.helpers import array_input, spectral_rank, weight_dtype
-from .properties import Property, assume, hermitian, positive_definite
+from .properties import Property, assume, hermitian, positive_definite, require_operator
 
 Array = Any
+
+
+def require_method(name: str, method: object) -> None:
+    if method is None or isinstance(method, Method):
+        return
+    if isinstance(method, type) and issubclass(method, Method):
+        raise TypeError(f"{name} needs a Method instance. Pass stx.{method.__name__}().")
+    raise TypeError(
+        f"{name} method must be a Method instance or None, got {type(method).__name__}."
+    )
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -37,6 +47,11 @@ class Query(Structured):
     operator: Operator
     method: Method | None = None
     key: Array | None = key_field(default=None)
+
+    def __post_init__(self):
+        name = type(self).__name__
+        require_operator(name, self.operator)
+        require_method(name, self.method)
 
     def __repr__(self):
         parts = [repr(self.operator)]
@@ -109,6 +124,7 @@ class DiagonalEntries(Query):
     offset: int = static(default=0)
 
     def __post_init__(self):
+        super().__post_init__()
         if type(self.offset) is not int:
             object.__setattr__(self, "offset", index(self.offset))
 
@@ -276,6 +292,7 @@ def apply(
         A lazy query. `stx.compute` returns a `Result` with a value of shape ``(m,)``
         or ``(m, k)``.
     """
+    require_operator("apply", a)
     vector_shape(a, b)
     return Apply(operator=a, vector=b, method=method, key=key)
 
@@ -298,6 +315,7 @@ def solve(
     Returns:
         A lazy query, answered by `stx.compute`.
     """
+    require_operator("solve", a)
     return apply(inv(a), b, method=method, key=key)
 
 
@@ -315,6 +333,7 @@ def quadratic_form(
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
     """
+    require_operator("quadratic_form", a)
     is_square(a)
     vector_shape(a, b)
     return QuadraticForm(operator=a, vector=b, method=method, key=key)
@@ -337,13 +356,13 @@ def diagonal(
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
     """
+    require_operator("diagonal", a)
     return DiagonalEntries(operator=a, offset=offset, method=method, key=key)
 
 
 def dense_entries(a: Operator) -> DenseEntries:
     """Read the whole matrix, subject to the plan's formation and work limits."""
-    if not isinstance(a, Operator):
-        raise TypeError("matrix expects a Structax operator")
+    require_operator("dense_entries", a)
     return DenseEntries(operator=a)
 
 
@@ -357,6 +376,7 @@ def trace(a: Operator, *, method: Method | None = None, key: Array | None = None
         key: A random key, for a method that draws random vectors. A stochastic
             estimator such as `stx.Hutchinson()` needs one.
     """
+    require_operator("trace", a)
     is_square(a)
     return Trace(operator=a, method=method, key=key)
 
@@ -373,6 +393,7 @@ def logdet(a: Operator, *, method: Method | None = None, key: Array | None = Non
         key: A random key, for a method that draws random vectors. Stochastic
             Lanczos quadrature, `stx.SLQ()`, needs one.
     """
+    require_operator("logdet", a)
     is_square(a)
     return LogDet(operator=a, method=method, key=key)
 
@@ -386,6 +407,7 @@ def logabsdet(a: Operator, *, method: Method | None = None, key: Array | None = 
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
     """
+    require_operator("logabsdet", a)
     is_square(a)
     return LogAbsDet(operator=a, method=method, key=key)
 
@@ -402,6 +424,7 @@ def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = No
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
     """
+    require_operator("slogdet", a)
     is_square(a)
     return SLogDet(operator=a, method=method, key=key)
 
@@ -431,6 +454,7 @@ def lstsq(
         A lazy query whose value has shape ``(n,)`` or ``(n, k)``. It is `OK` when
         the residual is orthogonal to the range of `a` to working precision.
     """
+    require_operator("lstsq", a)
     _require_array(b)
     arithmetic_dtype(b)
     if len(b.shape) not in (1, 2) or int(b.shape[0]) != int(a.shape[0]):
@@ -451,6 +475,7 @@ def svdvals(
             `stx.RandomizedSVD()`.
         key: A random key for the iterative method's start.
     """
+    require_operator("svdvals", a)
     k = spectral_count(k, min(a.shape, key=int), method)
     return SingularValues(operator=a, k=k, method=method, key=key)
 
@@ -477,6 +502,7 @@ def eigvals(
             `stx.LOBPCG()`.
         key: A random key for the iterative method's start.
     """
+    require_operator("eigvals", a)
     is_square(a)
     k = spectral_count(k, a.shape[0], method)
     if which not in ("largest", "smallest"):
@@ -501,6 +527,7 @@ def sample(
             perturbation solve of ``sample(inv(P), key)`` with precision P, or
             `stx.CirculantEmbedding()` for a Toeplitz covariance.
     """
+    require_operator("sample", a)
     is_square(a)
     if num_samples is not None:
         if isinstance(num_samples, bool) or not isinstance(num_samples, int):
@@ -551,6 +578,7 @@ def is_square(a):
 
 def spectral_count(k, size, method):
     """Validate a spectral method's requested count and return an integer or None."""
+    require_method("spectral query", method)
     if k is None:
         if method is not None and not isinstance(method, Auto):
             raise ValueError("a named spectral method needs k")
@@ -654,8 +682,7 @@ def norm(a: Operator, ord: str | int = "fro") -> Norm:
     Frobenius reductions use scaled sums of squares and stored structure.
     Other orders are not supported.
     """
-    if not isinstance(a, Operator):
-        raise TypeError("norm expects a Structax operator")
+    require_operator("norm", a)
     if ord not in ("fro", 2):
         raise ValueError("norm supports only ord='fro' and ord=2")
     return Norm(operator=a, ord=ord)
@@ -663,6 +690,7 @@ def norm(a: Operator, ord: str | int = "fro") -> Norm:
 
 def sqrt_factor(a: Operator, *, method: Method | None = None) -> SqrtFactor:
     """A square covariance factor S with A = S Sᴴ, subject to formation limits."""
+    require_operator("sqrt_factor", a)
     is_square(a)
     return SqrtFactor(operator=a, method=method)
 
@@ -689,6 +717,7 @@ def entries(a: Operator, rows, cols) -> Entries:
     Integer tuples also supply static coordinates, allowing sparse selected
     inversion when the requested pairs lie in the filled factor pattern.
     """
+    require_operator("entries", a)
     coordinates = (
         (tuple(map(index, rows)), tuple(map(index, cols)))
         if isinstance(rows, tuple)
@@ -727,6 +756,7 @@ def inertia(a: Operator, *, atol: float = 0.0) -> Inertia:
     A positive cutoff uses spectral evaluation where these identities do not
     preserve eigenvalue magnitudes. Dense spectral work remains subject to Limits.
     """
+    require_operator("inertia", a)
     if a.shape[0] != a.shape[1]:
         raise ValueError("inertia requires a square operator")
     if not isinstance(atol, (int, float)) or not isfinite(atol) or atol < 0:
@@ -738,47 +768,54 @@ def inertia(a: Operator, *, atol: float = 0.0) -> Inertia:
 class ConditionNumber(Query):
     """A condition number, or its reciprocal, with an optional explicit estimator."""
 
-    ord: int = static(default=1)
+    ord: Literal[1, 2] | None = static(default=None)
     reciprocal: bool = static(default=False)
+
+    def __post_init__(self):
+        name = "rcond" if self.reciprocal else "cond"
+        require_operator(name, self.operator)
+        require_method(name, self.method)
+        if self.method is not None and not isinstance(self.method, HagerHigham):
+            raise TypeError(f"{name} method must be HagerHigham() or None")
+        is_square(self.operator)
+        if not int(self.operator.shape[0]):
+            raise ValueError(f"{name} requires a nonempty operator")
+        ord = self.ord
+        if ord is None:
+            ord = 2 if self.method is None else 1
+        if ord not in (1, 2):
+            raise ValueError(f"{name} supports ord=1 or ord=2")
+        if self.method is not None and ord != 1:
+            raise ValueError("HagerHigham requires ord=1")
+        object.__setattr__(self, "ord", ord)
 
     def output_spec(self, properties):
         return (), real_dtype(self.operator)
 
 
 def cond(
-    a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None
+    a: Operator, *, ord: Literal[1, 2] | None = None, method: HagerHigham | None = None
 ) -> ConditionNumber:
-    """Compute a condition number; ord=2 uses singular values.
+    """Compute a condition number. The default uses the 2-norm and singular values.
 
-    Use method=HagerHigham() for matrix-free 1-norm estimation.
+    With ``method=HagerHigham()``, the default is matrix-free 1-norm estimation.
 
     The deterministic Hager–Higham estimate is a lower estimate, not a certified
     bound on forward error. Unitary matrices have κ₂=1, but generally κ₁>1.
     """
-    if not isinstance(a, Operator):
-        raise TypeError("cond expects a Structax operator")
-    is_square(a)
-    if not int(a.shape[0]):
-        raise ValueError("cond requires a nonempty operator")
-    if ord not in (1, 2):
-        raise ValueError("cond supports ord=1 or ord=2")
-    if method is not None and type(method) is not HagerHigham:
-        raise TypeError("cond method must be HagerHigham() or None")
-    if method is not None and ord != 1:
-        raise ValueError("HagerHigham requires ord=1")
     return ConditionNumber(operator=a, ord=ord, method=method)
 
 
 def rcond(
-    a: Operator, *, ord: Literal[1, 2] = 1, method: HagerHigham | None = None
+    a: Operator, *, ord: Literal[1, 2] | None = None, method: HagerHigham | None = None
 ) -> ConditionNumber:
     """Reciprocal condition estimate, zero when an exact reduction detects singularity.
 
+    The norm defaults to 2, or to 1 with ``method=HagerHigham()``.
     Matrix-free estimates retain failed solve statuses: a singular or unresolved
     factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.
     """
-    query = cond(a, ord=ord, method=method)
-    return ConditionNumber(operator=query.operator, ord=query.ord, reciprocal=True, method=method)
+    return ConditionNumber(operator=a, ord=ord, reciprocal=True, method=method)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -793,6 +830,7 @@ class DetPolynomial(Query):
 
 def det_polynomial(a: Operator, degree: int) -> DetPolynomial:
     """Return [e₀, …, e_degree] with zeros beyond the degree of det(I + t A)."""
+    require_operator("det_polynomial", a)
     is_square(a)
     degree = index(degree)
     if degree < 0:
@@ -830,6 +868,7 @@ def shifted_solves(
     A must be Hermitian. Each shifted coefficient supplied to CG must be positive
     definite. Pass one method or a sequence with one entry per shift.
     """
+    require_operator("shifted_solves", a)
     is_square(a)
     vector_shape(a, b)
     shifts = tuple(shifts)
@@ -838,10 +877,14 @@ def shifted_solves(
     shifts = tuple(map(float, shifts))
     if method is None:
         method = CG(preconditioner=None)
-    methods = (method,) * len(shifts) if isinstance(method, Method) else tuple(method)
-    if len(shifts) != len(methods) or any(
-        m is not None and not isinstance(m, Method) for m in methods
-    ):
+    if isinstance(method, Iterable) and not isinstance(method, (Method, str, bytes)):
+        methods = tuple(method)
+        for item in methods:
+            require_method("shifted_solves", item)
+    else:
+        require_method("shifted_solves", method)
+        methods = (method,) * len(shifts)
+    if len(shifts) != len(methods):
         raise ValueError("specify one method for every shift")
     group = tuple(
         i

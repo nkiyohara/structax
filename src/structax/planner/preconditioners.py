@@ -302,15 +302,18 @@ def choose(
 ) -> tuple[Factory, Operator] | None:
     """The least estimated-work admissible factory, or None.
 
-    The iteration budget prices setup plus repeated solves for each candidate.
+    The iteration budget prices setup plus at least one solve for each candidate.
     `accept` remains responsible for proving requirements and compiling an
     exact inverse within the limits. Equal structural terms stay together.
     """
     if a.shape[0] != a.shape[1]:
         return None
-    count = max(1, 10 * int(a.shape[0])) if iterations is None else iterations
-    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+    n = int(a.shape[0])
+    count = 10 * n if iterations is None else iterations
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0 or (n and count == 0):
         raise ValueError("iterations must be a positive integer")
+    # Empty systems have a zero default budget but still need a setup price.
+    count = max(count, 1)
     limits = limits or Limits()
     trials = []
     for factory in AUTOMATIC:

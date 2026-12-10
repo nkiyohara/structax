@@ -17,8 +17,44 @@ if TYPE_CHECKING:
     from .program import Instruction, Program, Region
 
 _SLOT = re.compile(r"\$\d+\.\d+")
-_DIMS = ("n", "k", "m", "p", "q", "r", "s", "t")
+_DIMS = ("n", "m", "p", "q", "r", "s", "t")
 _SUPER = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+_COST_SYMBOLS = frozenset(("iters", "fn"))
+
+
+def validate_axis_name(name):
+    if isinstance(name, str) and name in _COST_SYMBOLS:
+        raise ValueError(f"{name!r} is reserved for a cost symbol")
+
+
+def cost_symbol_bounds(body):
+    """The largest iteration bound and dense-equivalent callback estimate in the IR."""
+    bounds = {}
+    for ins in body:
+        options = dict(ins.static)
+        if (iterations := options.get("max_iterations")) is not None:
+            polynomials = (ins.work.flops, ins.work.depth)
+            if any(
+                atom == "iters"
+                for poly in polynomials
+                for powers, _ in poly.terms
+                for atom, _ in powers
+            ):
+                limit = max(int(iterations), int(options.get("steps") or 0))
+                bounds["iters"] = max(bounds.get("iters", 0), limit)
+        if ins.op in ("call", "call_if", "call_adjoint") and any(
+            atom == "fn" for powers, _ in ins.work.flops.terms for atom, _ in powers
+        ):
+            x = ins.inputs[1 if ins.op == "call_if" else 0]
+            y = ins.outputs[0]
+            rows = int(y.shape[0]) if y.shape else 1
+            columns = int(x.shape[0]) if x.shape else 1
+            bounds["fn"] = max(bounds.get("fn", 0), rows * columns)
+        for arg in ins.inputs:
+            if not isinstance(arg, SymbolicValue):
+                for name, bound in cost_symbol_bounds(arg.body).items():
+                    bounds[name] = max(bounds.get(name, 0), bound)
+    return bounds
 
 
 def _dtype(dtype):
@@ -59,7 +95,12 @@ class _View:
                     extra = (label for label in self.checks(status) if label not in inherited)
                     self.notes[v] = _unique((*self.notes.get(v, ()), *extra))
         for ins in reversed(body):
-            if self.statuses.intersection(ins.outputs) and ins.op in ("reshape", "max", "guard"):
+            if self.statuses.intersection(ins.outputs) and ins.op in (
+                "reshape",
+                "max",
+                "guard",
+                "flip",
+            ):
                 self.statuses.add(ins.inputs[0])
 
         for ins in reversed(body):
@@ -135,7 +176,7 @@ class _View:
             ins = self.defs.get(v)
             labels = ("status",)
             if ins:
-                if ins.op in ("maximum", "max", "reshape", "guard", "where"):
+                if ins.op in ("maximum", "max", "reshape", "guard", "where", "flip"):
                     if ins.op == "where":
                         # Either branch can supply the status, including the
                         # promise verified on the finite-input branch.
@@ -215,6 +256,8 @@ class _Printer:
         self.params = count()
         self.dims = {}
         self.sizes = {}
+        for name in names or ():
+            validate_axis_name(name)
         custom = iter(names or ())
         groups = _dimension_groups(body)
         aliases = {}
@@ -364,8 +407,11 @@ def format_program(
     labels = value_labels(output_names, len(program.results), "output")
     params = ", ".join(printer.typed(v, view) for v in program.inputs)
     header = f"program({params}) {{"
-    if printer.sizes:
-        header += "  # " + ", ".join(f"{k}={v}" for k, v in printer.sizes.items())
+    sizes = printer.sizes | cost_symbol_bounds(program.body)
+    if sizes:
+        header += "  # " + ", ".join(
+            f"{name}{'<=' if name == 'iters' else '='}{value}" for name, value in sizes.items()
+        )
     lines = [header, *printer.body(view, "  ")]
     results = []
     for name, r in zip(labels, program.results, strict=True):

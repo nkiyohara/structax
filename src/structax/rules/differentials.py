@@ -4,6 +4,7 @@ their separation, and the coefficients of a truncated pseudoinverse. Each is sta
 and read in either direction."""
 
 from dataclasses import replace
+from functools import reduce
 
 from .. import kernels
 from ..checks import tolerance
@@ -25,6 +26,7 @@ from ..operators import (
     Triangular,
     diag,
     inv,
+    kron,
     operators_in,
     same,
 )
@@ -69,6 +71,41 @@ def pseudoinverse_rank_checks(a):
         return ()
     _, sigma, _ = spectral.singular_parts(a)
     return (require(kernels.all(spectral.resolved_singular_values(a, sigma))),)
+
+
+def least_squares_rank_checks(query):
+    """An unstated exact rank must be full for the least-squares variation."""
+    a = query.operator
+    full_rank = min(map(int, a.shape))
+    if query.rank is not None or query.rtol is not None or not full_rank:
+        return ()
+    form = a.factorization if isinstance(a, Factored) else a
+    parts = shapes.isometric.parts(form)
+    if parts is None:
+        return (_least_squares_projection_check(query),)
+    if min(map(int, parts[1].shape)) < full_rank:
+        return (require(kernels.constant(value=False, dtype="bool")),)
+    return pseudoinverse_rank_checks(form)
+
+
+def _least_squares_projection_check(query):
+    """Certify rank from the projector on the smaller side using the selected fit."""
+    a = query.operator
+    if a.shape[0] < a.shape[1]:
+        a = a.H
+    n = a.shape[1]
+
+    def error(index):
+        unit = kernels.one_hot(index, n=n, dtype=working_precision(a, query.vector))
+        rhs = ask(apply(a, unit))
+        projected = ask(replace(query, operator=a, vector=rhs))
+        difference = kernels.abs(projected - unit)
+        return kernels.sum(difference * difference)
+
+    errors = kernels.map(error, (kernels.arange(n=n),), count=n, column_loop=True)
+    # A deficient projector has Frobenius distance at least one from identity.
+    # Leave a margin for rounding and errors in an iterative fit.
+    return require(kernels.sum(errors) < 0.25)
 
 
 def require_apply(a):
@@ -190,33 +227,58 @@ def projected_column(left, operator, right, index):
     return ask(apply(left.H, ask(apply(operator, column))))
 
 
-def eigenvalue_variation(fixed, operator, value):
+def eigenvalue_variation(fixed, value, k, which, *, original):
     """dλᵢ = (X⁻¹ dA X)ᵢᵢ with the eigenvectors X of the plan's eigen form held fixed, and
-    −λᵢ² (X⁻¹ dK X)ᵢᵢ for an inverse A = K⁻¹, in the order of the answer: ascending for a
-    Hermitian spectrum, decreasing magnitude otherwise. Without a saved eigen form
-    there is no derivative."""
-    parts = shapes.eigen.parts(fixed)
+    −λᵢ² (X⁻¹ dK X)ᵢᵢ for an inverse A = K⁻¹, in the order of the requested spectrum."""
+    parts = _eigen_parts(fixed)
     if parts is None:
-        if shapes.gram_factor(operator) is not None:
+        if shapes.gram_factor(original) is not None:
             raise Unsupported(
                 "the derivative of a Gram spectrum needs its eigenvectors, "
                 "which this plan does not form"
             )
         raise Unsupported("the derivative needs the saved eigenvectors")
     basis, middle = parts
-    inverse = isinstance(operator, Inverse)
-    varied = operator.operand if inverse else operator
-    changes = ask(DiagonalEntries(operator=inv(basis) @ varied @ basis))
-    hermitian = value.dtype.kind != "c"
     eigenvalues = ask(diagonal(middle))
-    if inverse:
-        changes = -eigenvalues * changes * eigenvalues
-    order = (
-        kernels.argsort(kernels.real(eigenvalues))
-        if hermitian
-        else magnitude_order(eigenvalues, "largest")
-    )
-    return as_original(kernels.gather(changes, order), value.dtype)
+    values = as_original(eigenvalues, value.dtype)
+    statuses = [eigenvalue_separation(values)]
+    hermitian = value.dtype.kind != "c"
+    if hermitian:
+        order = kernels.argsort(values)
+        if k is not None and which == "largest":
+            order = kernels.flip(order)
+    else:
+        order = magnitude_order(values, "largest" if k is None else which)
+        n = int(values.shape[0])
+        if n > 1:
+            magnitudes = kernels.abs(kernels.gather(values, order))
+            gap = tolerance(n, magnitudes.dtype) * kernels.max(magnitudes)
+            # Include the first omitted magnitude, since a tie there changes selection.
+            magnitudes = magnitudes if k is None else magnitudes[: k + 1]
+            separated = kernels.abs(magnitudes[1:] - magnitudes[:-1]) > gap
+            statuses.append(require(kernels.all(separated)))
+    order = order[:k]
+
+    def variation(operator):
+        inverse = isinstance(operator, Inverse)
+        varied = operator.operand if inverse else operator
+        changes = ask(DiagonalEntries(operator=inv(basis) @ varied @ basis))
+        if inverse:
+            changes = -eigenvalues * changes * eigenvalues
+        return as_original(kernels.gather(changes, order), value.dtype)
+
+    return variation, statuses
+
+
+def _eigen_parts(a):
+    if not isinstance(a, Kronecker):
+        return shapes.eigen.parts(a)
+    # Exact Kronecker spectra can be read from the axes without saving a whole form.
+    parts = tuple(_eigen_parts(axis) for axis in a.factors)
+    if any(part is None for part in parts):
+        return None
+    bases, middles = zip(*parts, strict=True)
+    return kron(*bases), diag(reduce(kernels.kron, (ask(diagonal(m)) for m in middles)))
 
 
 def eigenvalue_separation(values):

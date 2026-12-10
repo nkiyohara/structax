@@ -160,6 +160,71 @@ def test_hermitian_eigenvalue_derivatives_follow_the_sorted_values(direct_sum):
     np.testing.assert_allclose(jnp.vdot(change, bar), jnp.vdot(direction, adjoint))
 
 
+@pytest.mark.parametrize("which", ["smallest", "largest"])
+@pytest.mark.parametrize("hermitian", [False, True])
+def test_exact_partial_eigenvalue_derivatives_follow_primal_order(hermitian, which):
+    entries = jnp.array([3.0, -7.0, 1.0, 8.0])
+    direction = jnp.array([0.2, -0.3, 0.5, -0.7])
+    scales = jnp.array([2.0, 5.0])
+    if hermitian:
+        order = np.argsort(np.kron(entries, scales))
+        order = order[::-1] if which == "largest" else order
+    else:
+        entries = entries + 1j * jnp.array([2.0, 0.5, -1.0, 4.0])
+        direction = direction + 0.3j
+        spectrum = np.kron(entries, scales)
+        magnitude = np.abs(spectrum)
+        order = np.argsort(-magnitude if which == "largest" else magnitude)
+    selected = order[:2]
+    bar = jnp.array([0.3, -0.7], dtype=entries.dtype)
+    if not hermitian:
+        bar = bar + 1j * jnp.array([0.25, 0.1])
+
+    def query(x):
+        properties = (stx.hermitian,) if hermitian else ()
+        a = stx.kron(stx.diag(x, *properties), stx.diag(scales, *properties))
+        return stx.compute(stx.eigvals(a, k=2, which=which))
+
+    def reference(x):
+        return jnp.kron(x, scales)[selected]
+
+    _compare(query, reference, (entries,), (direction,))
+    (actual,) = jax.vjp(query, entries)[1](bar)
+    (expected,) = jax.vjp(reference, entries)[1](bar)
+    np.testing.assert_allclose(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "entries,k,which,resolved",
+    [
+        ([5.0, 2.0, -2.0], None, "largest", False),
+        ([5.0, 2.0, -2.0], 2, "largest", False),
+        ([5.0, 2.0, -2.0], 1, "largest", True),
+        ([5.0, 2.0, -2.0], 1, "smallest", False),
+        ([5.0, 2.0, 2.0], 1, "largest", False),
+    ],
+)
+def test_eigenvalue_derivatives_check_full_separation_and_selected_magnitude_order(
+    entries, k, which, resolved
+):
+    entries = jnp.array(entries, dtype=complex)
+
+    def spectrum(x):
+        return stx.compute(
+            stx.eigvals(stx.diag(x), k=k, which=which), limits=stx.Limits(max_dense_entries=9)
+        )
+
+    primal, change = jax.jvp(spectrum, (entries,), (jnp.ones_like(entries),))
+    (gradient,) = jax.vjp(spectrum, entries)[1](jnp.ones_like(primal))
+    assert np.isfinite(primal).all()
+    if resolved:
+        np.testing.assert_array_equal(change, [1.0])
+        np.testing.assert_array_equal(gradient, [1.0, 0.0, 0.0])
+    else:
+        assert np.isnan(change).all()
+        assert np.isnan(gradient).all()
+
+
 @pytest.mark.parametrize("adjoint_first", [False, True])
 def test_gram_spectrum_explains_the_missing_eigenvectors_in_both_modes(adjoint_first):
     entries = jnp.array([[1.0], [2.0]])
@@ -297,6 +362,33 @@ def test_truncated_lstsq_tangent_at_the_cutoff():
     _, constant = jax.jvp(lambda s: solve(s, 1.0), values, delta)
     assert jnp.isnan(unresolved).all()
     np.testing.assert_array_equal(constant, jnp.zeros(2))
+
+
+@pytest.mark.parametrize("rank,matrix_free", [(None, False), (1, False), (None, True)])
+def test_lstsq_derivatives_require_full_rank_or_an_explicit_rank_promise(rank, matrix_free):
+    entries = jnp.array([2.0, 0.0])
+    rhs = jnp.array([3.0, 4.0])
+
+    def fit(x, b):
+        if matrix_free:
+            a = stx.linear(lambda v, d: d * v, (2, 2), x.dtype, inputs=(x,))
+            method = stx.LSMR(rtol=1e-12, max_iterations=10)
+            return stx.compute(
+                stx.lstsq(a, b, method=method), limits=stx.Limits(max_dense_entries=0)
+            )
+        return stx.compute(stx.lstsq(stx.diag(x), b, rank=rank))
+
+    primal, change = jax.jvp(fit, (entries, rhs), (jnp.array([0.5, 0.0]), jnp.ones(2)))
+    entries_bar, rhs_bar = jax.vjp(fit, entries, rhs)[1](jnp.ones(2))
+    np.testing.assert_array_equal(primal, [1.5, 0.0])
+    if rank is None:
+        assert np.isnan(change).all()
+        assert np.isnan(entries_bar).all()
+        assert np.isnan(rhs_bar).all()
+    else:
+        np.testing.assert_array_equal(change, [0.125, 0.0])
+        np.testing.assert_array_equal(entries_bar, [-0.75, 0.0])
+        np.testing.assert_array_equal(rhs_bar, [0.5, 0.0])
 
 
 @pytest.mark.parametrize("k", [None, 2])

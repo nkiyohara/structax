@@ -333,12 +333,14 @@ def sample_tangent(query: Sample, value: Array, d: Differential) -> Array:
 def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
     """For x = A⁺ b with r = b − A x: dx = A⁺ (db − dA x) + (Aᴴ A)⁺ dAᴴ r
     + (I − A⁺ A) dAᴴ A⁺ᴴ x (Golub and Pereyra), as least-squares queries with A held
-    fixed. With `rtol`, the tangent is that of the truncated problem, and an answer
+    fixed. The formula requires full rank or an explicit constant rank. With `rtol`,
+    the tangent is that of the truncated problem, and an answer
     whose kept and dropped singular values are not separated is `UNRESOLVED`."""
     differentials.require_apply(query.operator)
     if query.rtol is not None:
         return _truncated_lstsq(query, value, d)
     a = query.operator
+    checks = differentials.least_squares_rank_checks(query)
 
     def fit(operator, rhs):
         return ask(replace(query, operator=operator, vector=rhs), columns=True)
@@ -348,7 +350,7 @@ def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
     normal = fit(a, fit(a.H, d(lambda q: operator_variation(a.H, q.operator.H, residual))))
     dual = fit(a.H, value)
     change = d(lambda q: operator_variation(a.H, q.operator.H, dual))
-    return direct + normal + (change - fit(a, _product(a, change)))
+    return guard(direct + normal + (change - fit(a, _product(a, change))), *checks)
 
 
 @tangent(
@@ -472,13 +474,15 @@ def svdvals_tangent(query: SingularValues, value: Array, d: Differential, *, hel
     proof="Structax.Derivatives.eigvals",
     reference="T. Kato, Perturbation Theory for Linear Operators",
 )
-def eigvals_tangent(query: Eigenvalues, value: Array, d: Differential, *, held) -> Array:
-    """dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹ with X held fixed. Equal eigenvalues make the
-    answer `UNRESOLVED`."""
+def eigvals_tangent(query: Eigenvalues, value: Array, d: Differential, *, held, original) -> Array:
+    """dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹ with X held fixed. Equal eigenvalues and
+    magnitude ties affecting the output order make the derivative `UNRESOLVED`."""
     if held:
         return _ritz_tangent(query, held, d)
-    changes = d(lambda q: differentials.eigenvalue_variation(query.operator, q.operator, value))
-    return guard(changes, differentials.eigenvalue_separation(value))
+    variation, checks = differentials.eigenvalue_variation(
+        query.operator, value, query.k, query.which, original=original.operator
+    )
+    return guard(d(lambda q: variation(q.operator)), *checks)
 
 
 def _ritz_tangent(query, held, d):

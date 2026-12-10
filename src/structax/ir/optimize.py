@@ -58,19 +58,14 @@ class Rewrite:
                 and x in self.nonnegative
             )
         kind = np.result_type(x.dtype, other.dtype).kind
+        # Programs can run on backends that flush subnormal operands during
+        # arithmetic. Returning a floating input directly preserves its bits.
+        if np.dtype(x.dtype).kind == "f" and kind == "f":
+            return False
         if op in ("div", "mul"):
             # Complex arithmetic mixes the real and imaginary components (0 * inf).
             return literal == 1 and kind != "c"
-        if literal != 0 or kind == "c":
-            return False
-        if kind != "f" or np.dtype(x.dtype).kind in "biu":
-            return True
-        # x + (-0) and x - (+0) preserve the sign of either zero. For the
-        # opposite sign we need evidence that x cannot be negative zero.
-        source = self.definition(x)
-        return np.signbit(literal) == (op == "add") or (
-            source is not None and source.op in ("abs", "eye")
-        )
+        return literal == 0 and kind != "c"
 
     def replacement(self, ins, args):
         if len(ins.outputs) != 1 or not args:

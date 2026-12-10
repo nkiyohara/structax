@@ -9,6 +9,7 @@ from types import MappingProxyType
 from ... import kernels
 from ...checks import tolerance as roundoff
 from ...operators import Dense, MatrixFunction, Operator
+from ...properties import require_operator
 
 _DOMAINS = ("complex", "positive", "nonnegative", "nonzero", "unit_disk")
 
@@ -43,6 +44,10 @@ class _ScalarFunction(MatrixFunction):
 
     def __repr__(self):
         return f"<matrix function {self.__name__}>"
+
+    def __call__(self, a: Operator) -> Operator:
+        require_operator(self.__name__, a)
+        return super().__call__(a)
 
     @property
     def domain(self):
@@ -248,6 +253,7 @@ def sqrtm(a: Operator) -> Operator:
     Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
     admissible Schur route.
     """
+    require_operator("sqrtm", a)
     return MatrixFunction("sqrt")(a)
 
 
@@ -257,6 +263,7 @@ def expm(a: Operator) -> Operator:
     Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
     admissible Schur route.
     """
+    require_operator("expm", a)
     return MatrixFunction("exp")(a)
 
 
@@ -266,6 +273,7 @@ def logm(a: Operator) -> Operator:
     Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
     admissible Schur route.
     """
+    require_operator("logm", a)
     return MatrixFunction("log")(a)
 
 
@@ -279,4 +287,5 @@ def fractional_matrix_power(a: Operator, p: float) -> Operator:
     Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
     admissible Schur route.
     """
+    require_operator("fractional_matrix_power", a)
     return MatrixFunction("power", p)(a)

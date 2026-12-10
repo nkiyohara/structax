@@ -6,12 +6,13 @@ import pytest
 
 import structax as stx
 from structax import kernels
+from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 from structax.ir import ask
 from structax.methods import Method
-from structax.operators import Dense, Operator
+from structax.operators import Dense, Operator, Sum
 from structax.planner import report
 from structax.queries import Apply, Trace
-from structax.rules import Rules, closure, factorizations, reduction, shapes
+from structax.rules import Rules, closure, factorizations, named, reduction, rewrite, shapes
 from structax.structures.sparse_direct import selected_inverse_entries, static_sparse
 
 
@@ -53,8 +54,9 @@ def test_planning_error_names_operands_in_the_message_and_task():
         stx.plan(query, names=[(a, "P"), (b, "b")], limits=stx.Limits(max_dense_entries=0))
     error = failed.value
     assert (error.query, error.where) == ("solve(P, b)", "P")
+    assert error.options[0] == "stx.solve(P, b, method=stx.Auto())"
     assert "stx.solve(P, b, method=stx.GMRES())" in error.options
-    assert str(error).count("stx.solve(P, b, method=") == 1
+    assert str(error).count("stx.solve(P, b, method=") == 2
     assert "BiCGSTAB" in str(error) and "FlexibleGMRES" in str(error)
     assert error.task()["query"] == "solve(P, b)"
     assert error.task()["operators"][0]["path"] == "P"
@@ -108,6 +110,24 @@ def test_failure_identifies_the_missing_promise_on_the_original_factor():
         item["path"] == error.where and item["shape"] == [3, 3] for item in task["operators"]
     )
     assert task["attempts"]
+
+
+def test_failure_addresses_an_equivalent_normalized_operand_by_its_original_path():
+    @rewrite()
+    def as_weighted(a: Dense):
+        yield Sum((1,), (a,), properties=a.properties)
+
+    @reduction(Trace, when=stx.hermitian)
+    def weighted_trace(a: Sum):
+        return kernels.sum(kernels.diagonal(a.terms[0].matrix))
+
+    a = stx.dense(np.eye(3))
+    rules = Rules((as_weighted, weighted_trace))
+    with pytest.raises(stx.PlanningError) as failure:
+        stx.plan(stx.trace(a), rules=rules)
+    assert failure.value.where == "K"
+    assert failure.value.options == ("stx.assume(K, stx.hermitian)",)
+    assert stx.plan(stx.trace(stx.assume(a, stx.hermitian)), rules=rules)
 
 
 def test_equal_sizes_on_distinct_inputs_keep_their_own_names():
@@ -240,6 +260,77 @@ def test_raising_a_formation_limit_is_only_offered_if_it_supplies_the_answer():
     assert any("needs 4 entries" in reason for reason in joint.value.missing)
 
 
+@pytest.mark.parametrize("size", [4, 10_001])
+def test_missing_promise_can_reveal_a_formation_limit(size):
+    @reduction(Trace, when=stx.hermitian, forms=lambda a: (shapes.Request(a, shapes.dense),))
+    def stored_trace(a: Operator, forms):
+        return kernels.sum(kernels.diagonal(forms[0].matrix))
+
+    operator = stx.diag(np.ones(size))
+    rules = Rules((stored_trace, factorizations.form_matrix, closure.apply_leaf))
+    with pytest.raises(stx.PlanningError) as failure:
+        stx.plan(stx.trace(operator), rules=rules, limits=stx.Limits(max_dense_entries=0))
+    error = failure.value
+    if size == 4:
+        assert error.options == (
+            "stx.assume(K, stx.hermitian) and limits=stx.Limits(max_dense_entries=16)",
+        )
+        assert error.task()["required_limits"] == {"max_dense_entries": 16}
+        assert stx.plan(
+            stx.trace(stx.assume(operator, stx.hermitian)),
+            rules=rules,
+            limits=stx.Limits(**error.task()["required_limits"]),
+        )
+    else:
+        assert error.options == (
+            "if these properties hold, use stx.assume(K, stx.hermitian) and replan",
+        )
+        assert "required_limits" not in error.task()
+
+
+def test_missing_key_remedy_keeps_the_estimator_settings():
+    operator = stx.diag(np.arange(1.0, 5.0))
+    method = stx.Hutchinson(11)
+    rules = Rules((named.trace_hutchinson, closure.apply_leaf))
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.trace(operator, method=method), rules=rules)
+    assert failed.value.options == (f"pass key=<backend key> and keep method={method.describe()}",)
+    assert stx.plan(stx.trace(operator, method=method, key=jax.random.key(0)), rules=rules)
+
+
+def test_key_remedy_also_fits_when_the_exact_route_exceeds_memory():
+    @reduction(Trace)
+    def trace_formed_diagonal(a: Operator):
+        return kernels.sum(kernels.diag(a.values))
+
+    operator = stx.diag(np.arange(1.0, 65.0))
+    key = jax.random.key(0)
+    rules = Rules((trace_formed_diagonal, named.trace_hutchinson, closure.apply_leaf))
+    method = stx.Auto(probes=2)
+    approximate = stx.plan(stx.trace(operator, method=stx.Hutchinson(2), key=key), rules=rules)
+    limits = stx.Limits(max_memory_entries=int(approximate._program.work.memory))
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.trace(operator, method=method), limits=limits, rules=rules)
+    assert failed.value.options[0] == f"pass key=<backend key> and keep method={method.describe()}"
+    assert stx.plan(stx.trace(operator, method=method, key=key), limits=limits, rules=rules)
+
+
+def test_report_includes_cancelled_generators_and_extra_promises():
+    signature = Signature(outputs=TensorSpace((Axis(3),)), inputs=TensorSpace((Axis(2),)))
+    generator = TensorNetwork.from_array(np.eye(3, 2), signature, properties=(stx.isometry,))
+    plan = stx.plan(generator.H @ generator)
+    explanation = report.explain(
+        plan._assembled, cancellations=plan._cancellations, extra_relied_on=plan.relied_on
+    )
+    for path, prop in plan.relied_on:
+        assert f"{path} {prop.name}" in explanation
+    assert explanation.count("cancelled generator[0] isometry") == 1
+    assert "isometry_cancel" in explanation
+    assert "cancelled generator[0] isometry" in report.explain(
+        plan._assembled, extra_relied_on=plan.relied_on
+    )
+
+
 def test_a_named_method_is_tried_alone_and_with_its_own_missing_promise():
     class StoredTrace(Method):
         pass
@@ -277,6 +368,7 @@ def test_solve_offers_the_missing_factor_promise_a_named_iteration_and_a_form_li
     assert failed.value.where == "K.terms[0].factors[0], K.terms[1].factors[0]"
     assert failed.value.missing == ("pencil: requires positive_definite on K.terms[0].factors[0]",)
     assert set(failed.value.options) == {
+        "stx.solve(K, y, method=stx.Auto())",
         "stx.assume(K.terms[0].factors[0], stx.positive_definite)",
         "stx.assume(K.terms[0].factors[1], stx.positive_definite)",
         "stx.assume(K, stx.positive_definite) with method=stx.CG()",

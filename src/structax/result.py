@@ -1,6 +1,6 @@
 """What a computation returns: a value, its status, and what was measured.
 
-With `errors="nan"`, failed floating-point and complex values are masked with NaN.
+By default, failed floating-point and complex values are masked with NaN.
 A failed integer or boolean answer raises `NumericalError`. Use `stx.results(...)`
 to inspect the status array alongside the value. `OK` means:
 
@@ -62,12 +62,13 @@ _remedies = {
 }
 
 
-def _failed_status(code, diagnostics=None):
+def _failed_status(code, diagnostics=None, path=None):
     status = Status(int(code))
     parts = diagnostics._parts() if diagnostics is not None else ()
     details = ", ".join((status.name, *parts))
+    location = f" at {path}" if path else ""
     raise NumericalError(
-        f"Structax result failed with {details}. {_remedies[status]}",
+        f"Structax result failed{location} with {details}. {_remedies[status]}",
         status=status,
         diagnostics=diagnostics,
     )
@@ -181,6 +182,17 @@ class Diagnostics(Structured):
     def __repr__(self):
         return f"Diagnostics({', '.join(self._parts())})"
 
+    def _concrete(self):
+        """Measurements that can safely be retained by a backend's host callback."""
+        return Diagnostics(
+            **{
+                name: value
+                for name in DIAGNOSTIC_FIELDS
+                if (value := getattr(self, name)) is not None and _is_concrete(value)
+            },
+            origin=self.origin,
+        )
+
 
 DiagnosticName = Literal[
     "backward_error",
@@ -212,6 +224,13 @@ class Result(Structured, Generic[T]):
     status: Array
     diagnostics: Diagnostics
     _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
+    _scalar_status: bool = static(init=False, default=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        # A backend may prepend mapped axes to both arrays. Keep the original
+        # scalar scope so a batch of failures still masks whole vectors.
+        if not self._masked and not getattr(self.status, "shape", ()):
+            object.__setattr__(self, "_scalar_status", True)
 
     def __repr__(self):
         parts = [f"value={_summary(self.value)}", f"status={_status_text(self.status)}"]
@@ -239,9 +258,14 @@ class Result(Structured, Generic[T]):
         exporting it. ``assert`` uses PyTorch assertions, NumPy assertions, or a JAX
         debug callback.
         """
+        return self._unwrap(mode, path=None)
+
+    def _unwrap(self, mode, path):
         if mode not in ("auto", "host", "checkify", "assert"):
             raise ValueError("unwrap mode must be 'auto', 'host', 'checkify', or 'assert'")
         message = "Structax result failed"
+        if path:
+            message += f" at {path}"
         if self.diagnostics.origin:
             message += f" at {self.diagnostics.origin}"
         if mode == "checkify":
@@ -251,14 +275,16 @@ class Result(Structured, Generic[T]):
             checkify.check(jnp.all(jnp.asarray(self.status) == int(Status.OK)), message)
             return self.value
         if mode == "assert":
+            diagnostics = self.diagnostics._concrete()
             native_backend_of(self.status).assert_status(
-                self.status, message, lambda code: _failed_status(code, self.diagnostics)
+                self.status, message, lambda code: _failed_status(code, diagnostics, path)
             )
             return self.value
         if not _is_concrete(self.status):
             if mode == "auto":
+                diagnostics = self.diagnostics._concrete()
                 native_backend_of(self.status).check_traced_status(
-                    self.status, lambda code, d=self.diagnostics: _failed_status(code, d)
+                    self.status, lambda code: _failed_status(code, diagnostics, path)
                 )
                 return self.value
             raise RuntimeError(
@@ -270,7 +296,7 @@ class Result(Structured, Generic[T]):
             return self.value
         code = _concrete_reduction(self.status, lambda s: s.max()) if shape else int(self.status)
         if code:
-            _failed_status(code, self.diagnostics)
+            _failed_status(code, self.diagnostics, path)
         return self.value
 
 
@@ -317,14 +343,14 @@ def worst_status(tree, /):
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
 
 
-def values(results, /, *, errors: Literal["nan", "raise"] = "nan"):
+def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
     """Project a tree of checked results onto backend-native values."""
-    if errors not in ("nan", "raise"):
+    if errors not in (None, "nan", "raise"):
         raise ValueError('errors must be "nan" or "raise"')
-    return _map_results(results, errors)
+    return _map_results(results, errors or "nan")
 
 
-def _nan_leaf(value, result):
+def _nan_leaf(value, result, path):
     status = result.status
     is_array = hasattr(value, "dtype")
     if not is_array and not isinstance(value, (float, int, complex)):
@@ -332,7 +358,7 @@ def _nan_leaf(value, result):
     xp = array_namespace(value) if is_array else np_api
     dtype = value.dtype if is_array else _dtype(value)
     if xp.isdtype(dtype, ("bool", "integral")):
-        result.unwrap(mode="assert" if native_backend_of(status).is_compiling() else "auto")
+        result._unwrap("assert" if native_backend_of(status).is_compiling() else "auto", path)
         return value
     if result._masked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
@@ -343,10 +369,19 @@ def _nan_leaf(value, result):
     # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
         shape = tuple(value.shape)
-        if shape[: ok.ndim - 1] == tuple(ok.shape[:-1]) and shape[-1] == ok.shape[-1]:
-            ok = xp.reshape(ok, (*ok.shape[:-1], *(1,) * (len(shape) - ok.ndim), ok.shape[-1]))
+        padding = (1,) * (len(shape) - ok.ndim)
+        matches_columns = (*shape[: ok.ndim - 1], shape[-1]) == tuple(ok.shape)
+        matches_batch = shape[: ok.ndim] == tuple(ok.shape)
+        # When the shapes match both ways, a per-RHS status omits one matrix
+        # row axis. A status on a batch of whole matrices omits both axes.
+        if (
+            not result._scalar_status
+            and matches_columns
+            and (len(padding) == 1 or not matches_batch)
+        ):
+            ok = xp.reshape(ok, (*ok.shape[:-1], *padding, ok.shape[-1]))
         else:
-            ok = xp.reshape(ok, (*ok.shape, *(1,) * (len(shape) - ok.ndim)))
+            ok = xp.reshape(ok, (*ok.shape, *padding))
     return xp.where(ok, value, float("nan"))
 
 
@@ -355,26 +390,35 @@ def _unchecked_values(tree):
     return _map_results(tree, None)
 
 
+def _reject_exact_for_explicit_nan(tree):
+    """Check that every checked output can represent the requested NaN mask."""
+    _map_results(tree, "validate_nan")
+
+
 def _map_results(tree, errors):
     memo = {}
 
-    def visit(node, masks=()):
+    def visit(node, masks=(), path="output"):
         # Shared leaves can occur under different failure statuses. Retain each
         # source for as long as its id is a key in this traversal.
         key = (id(node), *map(id, masks))
         if key not in memo:
-            memo[key] = (node, transform(node, masks))
+            memo[key] = (node, transform(node, masks, path))
         return memo[key][1]
 
-    def transform(node, masks):
+    def transform(node, masks, path):
         if isinstance(node, Result):
             if errors == "raise":
-                return visit(node.unwrap())
+                mode = "assert" if native_backend_of(node.status).is_compiling() else "auto"
+                return visit(node._unwrap(mode, path), path=path)
+            if errors == "validate_nan":
+                visit(node.value, (*masks, node), path)
+                return node
             if errors == "nan" and not (
                 isinstance(node.status, (int, np.integer)) and node.status == 0
             ):
                 masks = (*masks, node)
-            return visit(node.value, masks)
+            return visit(node.value, masks, path)
         if getattr(type(node), "_result_tree_leaf", False):
             return node
         if isinstance(node, Structured):
@@ -383,34 +427,49 @@ def _map_results(tree, errors):
                 if field.metadata.get("static"):
                     continue
                 old = getattr(node, field.name)
-                new = visit(old, masks)
+                new = visit(old, masks, f"{path}.{field.name}")
                 if new is not old:
                     if result is node:
                         result = copy_structure(node)
                     object.__setattr__(result, field.name, new)
             return result
         if isinstance(node, (tuple, list, Mapping)):
-            children = node.values() if isinstance(node, Mapping) else node
-            if all(visit(child, masks) is child for child in children):
+            items = node.items() if isinstance(node, Mapping) else enumerate(node)
+
+            def child_at(key, child):
+                return visit(child, masks, f"{path}[{key!r}]")
+
+            if all(child_at(key, child) is child for key, child in items):
                 return node
-            return map_container(node, lambda _, child: visit(child, masks))
+            return map_container(node, child_at)
         if not is_structure(node) and not hasattr(node, "shape"):
             try:
-                from jax.tree_util import tree_flatten, tree_unflatten
+                from jax.tree_util import keystr, tree_flatten_with_path, tree_unflatten
             except ModuleNotFoundError as error:
                 if error.name not in {"jax", "jaxlib"}:
                     raise
                 return node
-            leaves, definition = tree_flatten(
+            leaves, definition = tree_flatten_with_path(
                 node,
                 is_leaf=lambda v: (
                     isinstance(v, Structured) or getattr(type(v), "_result_tree_leaf", False)
                 ),
             )
-            if any(leaf is not node and visit(leaf, masks) is not leaf for leaf in leaves):
-                return tree_unflatten(definition, [visit(leaf, masks) for leaf in leaves])
+            if leaves and leaves[0][1] is not node:
+                projected = [visit(leaf, masks, path + keystr(p)) for p, leaf in leaves]
+                if any(v is not leaf for v, (_, leaf) in zip(projected, leaves)):
+                    return tree_unflatten(definition, projected)
+                return node
+        if errors == "validate_nan":
+            if masks and (hasattr(node, "dtype") or isinstance(node, (bool, int))):
+                if _dtype(node).kind in "biu":
+                    raise ValueError(
+                        f'{path} has dtype {_dtype(node)}, which cannot represent errors="nan". '
+                        'Use stx.results(...) or errors="raise".'
+                    )
+            return node
         for result in reversed(masks):
-            node = _nan_leaf(node, result)
+            node = _nan_leaf(node, result, path)
         return node
 
     return visit(tree)

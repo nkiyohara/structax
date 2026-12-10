@@ -38,6 +38,8 @@ def test_assembly_carries_measurements_and_api_explains_limits(resource):
     task = failed.value.task()
     assert task["required_limits"][field] == int(getattr(work, resource))
     assert task["exceeded"][resource]["limit"] == 0
+    assert type(task["exceeded"][resource]["value"]) is int
+    assert "input[" not in task["exceeded"][resource]["formula"]
     assert failed.value.query == "apply(K, y)"
     assert failed.value.options == (f"limits=stx.Limits({field}={int(getattr(work, resource))})",)
     assert stx.plan(query, limits=stx.Limits(**task["required_limits"]))

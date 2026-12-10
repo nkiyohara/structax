@@ -311,7 +311,7 @@ def solve_triangular(a: Inverse, vector: Array) -> Array:
     value = kernels.solve_triangular(
         t.matrix, vector, lower=t.lower, unit=t.unit, orientation=t.orientation
     )
-    if t.unit:
+    if t.unit or not int(t.shape[0]):
         return value
     diagonal = kernels.abs(kernels.diagonal(t.matrix))
     stored = kernels.tril(t.matrix) if t.lower else kernels.triu(t.matrix)

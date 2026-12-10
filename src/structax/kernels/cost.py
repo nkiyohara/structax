@@ -468,9 +468,9 @@ class Cost:
 
     `factor` is the work shared by the queries, paid once per set of values. `queries`
     maps each query to its own work after that, and `checks` includes backward-error
-    measurements and output validation. Work inside a loop is multiplied by k, the
-    number of iterations,
-    whose value is the method's limit. `str` gives the table that `stx.cost` prints.
+    measurements and output validation. The `iters` symbol is bounded by the
+    method's iteration limit. `fn` estimates the work of one callback on a vector.
+    `str` gives the table that `stx.cost` prints.
     """
 
     factor: Work
@@ -498,7 +498,10 @@ class Cost:
             yield name, total(work.flops), total(work.memory), total(work.depth)
 
     def _size_bindings(self) -> str:
-        return ", ".join(f"{name} = {n}" for name, n in sorted(self.sizes.items()))
+        return ", ".join(
+            f"{name} {'<=' if name == 'iters' else '='} {n}"
+            for name, n in sorted(self.sizes.items())
+        )
 
     def __str__(self) -> str:
         table = ["stage | flops | stored entries | depth"]

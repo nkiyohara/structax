@@ -8,13 +8,14 @@ from ...backends import working_dtype
 from ...fields import static
 from ...methods import LOBPCG, Arnoldi, Auto, Lanczos, Method
 from ...operators import Array, Operator, identity
-from ...properties import Property, hermitian
+from ...properties import Property, hermitian, require_operator
 from ...queries import (
     Query,
     complex_dtype,
     count_arg,
     is_square,
     real_dtype,
+    require_method,
     spectral_count,
     vector_shape,
     working_precision,
@@ -31,7 +32,10 @@ class Eigenpairs(Query):
     which: End = static(default="largest")
 
     def __init__(self, *, operator, k=None, which="largest", method=None, key=None, metric=None):
+        require_operator("eigenpairs", operator)
+        require_method("eigenpairs", method)
         if metric is not None:
+            require_operator("eigenpairs metric", metric)
             if metric.shape != operator.shape:
                 raise ValueError("the metric must have the same shape as the coefficient")
             if method is not None and not isinstance(method, (LOBPCG, Auto)):
@@ -116,6 +120,7 @@ def eigenpairs(
     basis. First derivatives are available for full exact ordinary Hermitian
     spectra with separated eigenvalues and a locally fixed column phase.
     """
+    require_operator("eigenpairs", a)
     is_square(a)
     _end(which)
     k = spectral_count(k, a.shape[0], method)
@@ -158,11 +163,15 @@ def singular_triplets(
         A lazy query whose value is ``(U, s, V)`` with shapes ``(m, k)``, ``(k,)``
         and ``(n, k)``.
     """
+    require_operator("singular_triplets", a)
+    require_method("singular_triplets", method)
     if left_metric is not None or right_metric is not None:
         metrics = []
         for metric, size in zip((left_metric, right_metric), a.shape, strict=True):
             if metric is None:
                 metric = identity(size, dtype=a.dtype)
+            else:
+                require_operator("singular_triplets metric", metric)
             if metric.shape != (size, size):
                 raise ValueError(f"expected a square metric of shape {(size, size)}")
             metrics.append(metric)
@@ -189,6 +198,8 @@ def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps
     Returns:
         A lazy query whose value is ``(Q, H, r, active)``.
     """
+    require_operator("krylov_projection", a)
+    require_method("krylov_projection", method)
     is_square(a)
     vector_shape(a, b)
     if len(b.shape) != 1:

@@ -22,6 +22,7 @@ from ..properties import (
     normal,
     positive_definite,
     positive_semidefinite,
+    require_operator,
     symmetric,
     unitary,
 )
@@ -126,8 +127,7 @@ def identity(n: int, *, dtype: DType = None) -> Operator:
 
 def identity_like(a: Operator, *, dtype: DType = None) -> Operator:
     """The identity of the same order and dtype as a square operator."""
-    if not isinstance(a, Operator):
-        raise TypeError("identity_like expects an operator")
+    require_operator("identity_like", a)
     if not _square(a):
         raise ValueError(f"identity_like needs a square operator, got {a.shape}")
     return identity(a.shape[0], dtype=a.dtype if dtype is None else dtype)
@@ -319,8 +319,8 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
     factors = tuple(operators)
     if not factors:
         raise ValueError("multi_dot needs at least one factor")
-    if not all(isinstance(factor, Operator) for factor in factors):
-        raise TypeError("multi_dot needs operator factors")
+    for factor in factors:
+        require_operator("multi_dot", factor)
     for left, right in pairwise(factors):
         if int(left.shape[1]) != int(right.shape[0]):
             raise ValueError(f"incompatible product {left.shape} and {right.shape}")
@@ -378,6 +378,8 @@ def kron(*factors: Operator) -> Operator:
     """
     if not factors:
         raise ValueError("kron needs at least one factor")
+    for factor in factors:
+        require_operator("kron", factor)
     parts = tuple(
         part
         for factor in factors
@@ -397,10 +399,10 @@ def kron_sum(*operators: Operator) -> Operator:
     Raises:
         ValueError: If fewer than two operators are given, or one is not square.
     """
+    for a in operators:
+        require_operator("kron_sum", a)
     if len(operators) < 2:
         raise ValueError("kron_sum needs at least two operators")
-    if not all(isinstance(a, Operator) for a in operators):
-        raise TypeError("kron_sum needs operator arguments")
     if not all(_square(a) for a in operators):
         raise ValueError("kron_sum needs square operators")
     units = tuple(identity(a.shape[0], dtype=a.dtype) for a in operators)
@@ -420,6 +422,10 @@ def block(rows: Sequence[Sequence[Operator | None]]) -> Operator:
     rows = tuple(tuple(row) for row in rows)
     if not rows or not rows[0] or any(len(row) != len(rows[0]) for row in rows):
         raise ValueError("block requires a nonempty rectangular grid")
+    for row in rows:
+        for part in row:
+            if part is not None:
+                require_operator("block", part)
 
     def extent(parts, axis):
         sizes = [part.shape[axis] for part in parts if part is not None]
@@ -445,6 +451,8 @@ def block_diag(*blocks: Operator) -> Operator:
     """The block-diagonal matrix with these blocks, which need not be square."""
     if not blocks:
         raise ValueError("block_diag needs at least one block")
+    for part in blocks:
+        require_operator("block_diag", part)
     parts = tuple(
         part
         for block in blocks
@@ -457,6 +465,8 @@ def block_diag(*blocks: Operator) -> Operator:
 
 def multiply(a: Operator, b: Operator) -> Operator:
     """The entrywise (Hadamard) product A ∘ B of two operators of one shape."""
+    require_operator("multiply", a)
+    require_operator("multiply", b)
     if not _aligned(a.shape, b.shape):
         raise ValueError("entrywise multiplication requires equal shapes")
     if isinstance(a, Sparse) and isinstance(b, Entrywise):
@@ -649,8 +659,7 @@ def direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
         raise ValueError("direct_sum arrays must have the same nonempty leading axis")
     slices = tuple(ShapeOnlyArray(tuple(a.shape[1:]), canonical_dtype(a)) for a in arrays)
     operand = function(*slices)
-    if not isinstance(operand, Operator):
-        raise TypeError("direct_sum function must return an operator")
+    require_operator("direct_sum", operand)
     by_slice = dict(zip(map(id, slices), arrays, strict=True))
 
     def batched(path, value):
@@ -670,6 +679,7 @@ def inv(a: Operator) -> Operator:
     Raises:
         ValueError: If `a` is not square.
     """
+    require_operator("inv", a)
     if not _square(a):
         raise ValueError(f"inverse requires a square operator, got {a.shape}")
     if (inverse := a.known_inverse()) is not None:
@@ -736,6 +746,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
         rank: Promise the exact rank, so that zero singular modes can be identified
             to working precision. Exclusive with `rtol`.
     """
+    require_operator("pinv", a)
     rank = spectral_rank(a, rtol, rank)
     if rank is None and not a.properties:
         if isinstance(a, Zero):
@@ -773,6 +784,7 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
             ``rtol · σ_max`` in the kernel.
         rank: Promise the exact rank of `a`. Exclusive with `rtol`.
     """
+    require_operator("null_space", a)
     rank = spectral_rank(a, rtol, rank)
     if not a.properties:
         n = a.shape[1]
@@ -791,6 +803,7 @@ def orth_complement(a: Operator, *, rtol: float | None = None, rank: int | None 
 
     This is ``null_space(a.H, rtol=rtol, rank=rank)``, on the output space of `a`.
     """
+    require_operator("orth_complement", a)
     return null_space(a.H, rtol=rtol, rank=rank)
 
 
@@ -798,10 +811,21 @@ def inverse_operand(operator):
     """The coefficient K when this operator is K⁻¹ written apart, as `inv` distributes
     it over products, Kronecker products and direct sums; None when it is not a pure
     inverse."""
-    if any(isinstance(a, Inverse) for a in operators_in(operator)) and _square(operator):
-        a = inv(operator)
-        if not any(isinstance(part, Inverse) for part in operators_in(a)):
-            return a
+    parts = tuple(operators_in(operator))
+    if not any(isinstance(part, Inverse) for part in parts) or not _square(operator):
+        return None
+    # A cancelled inverse remains in the expression to check its domain.
+    if any(
+        isinstance(part, Sum)
+        and len(part.terms) == 1
+        and type(part.weights[0]) in (int, float, complex)
+        and part.weights[0] == 0
+        for part in parts
+    ):
+        return None
+    candidate = inv(operator)
+    if not any(isinstance(part, Inverse) for part in operators_in(candidate)):
+        return candidate
     return None
 
 
@@ -894,4 +918,5 @@ def polar(a: Operator, *, rtol: float | None = None, rank: int | None = None) ->
         A lazy operator of the shape of `a`. Use `singular_value_function` for
         U diag(f(s)) Vᴴ with other scalar maps.
     """
+    require_operator("polar", a)
     return SingularValueMap(a, rank=spectral_rank(a, rtol, rank), rtol=rtol)

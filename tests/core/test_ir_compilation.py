@@ -50,7 +50,7 @@ def test_woodbury_identity_dot_is_absent_from_ssa_work_and_hlo():
         assert "residual" in compact and "finite" in compact
         assert "guard(" not in compact and "guard(" in verbose and "verify(" in verbose
         assert compact.startswith(
-            "program(x0: f64[n], x1: f64[n, k], x2: f64[n]) {  # n=2000, k=50"
+            "program(x0: f64[n], x1: f64[n, m], x2: f64[n]) {  # n=2000, m=50"
         )
         assert "= x0[:, None]" in compact
         compiled = jax.jit(lambda *arrays: plan.results(_woodbury(*arrays))).lower(*args)
@@ -73,7 +73,7 @@ def test_identities_dce_and_casts_preserve_values_and_statuses():
         eye = k.eye(n=3, dtype=integer.dtype)
         a = k.reshape(k.astype(x.T.T, dtype=x.dtype), shape=x.shape)
         hi = k.constant(value=1, dtype=np.float64)
-        promoted = ((hi * a) * 1) / 1
+        promoted = hi * integer
         result = (
             abs(abs(promoted)),
             -(-a.conj().conj()),
@@ -116,11 +116,11 @@ def test_identities_dce_and_casts_preserve_values_and_statuses():
 @pytest.mark.parametrize("code", [stx.Status.VIOLATED, stx.Status.UNRESOLVED])
 @pytest.mark.parametrize("op", ["matmul", "mul", "add"])
 def test_eliminated_checked_operand_keeps_failed_status_and_nan(code, op):
-    x = ir.Value((2, 2), np.dtype("int32" if op == "matmul" else "float64"))
+    x = ir.Value((2, 2), np.dtype("int32"))
     with ir.Builder((x,)) as b:
         s = ir.require(k.all(x > 0), code)
         identity = (
-            k.eye(n=2, dtype=x.dtype) if op == "matmul" else b.constant(1 if op == "mul" else -0.0)
+            k.eye(n=2, dtype=x.dtype) if op == "matmul" else b.constant(1 if op == "mul" else 0)
         )
         guarded = ir.guard(identity, s)
         value = k.declaration(op)(x, guarded)
@@ -154,7 +154,7 @@ def test_broadcast_signed_zero_nonfinite_and_signed_integer_clamps():
 def test_recursive_dce_rewrites_captures_results_diagnostics_and_map_work():
     x = ir.Value((4, 3), np.dtype("float64"))
     with ir.Builder((x,)) as b:
-        rows = k.map(lambda p: abs(abs(p / 1)), x, count=4)
+        rows = k.map(lambda p: abs(abs(p.conj())), x, count=4)
         program = b.finish(rows)
     (ins,) = (ins for ins in program.body if ins.op == "map")
     region = ins.inputs[0]
@@ -350,6 +350,24 @@ def test_constant_products_preserve_backend_subnormal_arithmetic(left, right):
     for backend in ("numpy", "jax"):
         (reference,), (answer,) = (ir.run(p, (), by_name(backend)) for p in (raw, optimized))
         np.testing.assert_array_equal(answer.value, reference.value, strict=True)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_arithmetic_identities_preserve_backend_subnormal_handling(dtype):
+    x = ir.Value((2,), np.dtype(dtype))
+    with ir.Builder((x,)) as builder:
+        one = k.constant(value=1, dtype=dtype)
+        zero = k.constant(value=0, dtype=dtype)
+        negative_zero = k.constant(value=-0.0, dtype=dtype)
+        raw = builder.raw_program((x * one, x / one, x + negative_zero, x - zero))
+    optimized = ir.optimize_program(raw)
+    assert {"mul", "div", "add", "sub"} <= {i.op for i in optimized.body}
+    tiny = np.finfo(dtype).smallest_subnormal
+    data = np.array([tiny, -tiny], dtype=dtype)
+    for backend in ("jax", "numpy"):
+        before, after = (ir.run(p, (data,), by_name(backend)) for p in (raw, optimized))
+        for reference, actual in zip(before, after, strict=True):
+            assert np.asarray(actual.value).tobytes() == np.asarray(reference.value).tobytes()
 
 
 def test_fused_reshape_preserves_order_and_guard():

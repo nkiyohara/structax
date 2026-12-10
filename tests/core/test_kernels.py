@@ -55,10 +55,10 @@ def test_constant_polynomial_arithmetic_preserves_measured_sizes():
 
 def test_unnamed_cost_rounds_only_constant_totals_without_losing_exact_work():
     work = k.Work(k.Poly.constant(32) / 3, k.Poly.constant(13) / 3)
-    iteration = k.Work(k.Poly.symbol("k", 5) / 3, 0)
+    iteration = k.Work(k.Poly.symbol("iters", 5) / 3, 0)
     cost = k.Cost(work, {"iteration": iteration}, k.Work(), {})
     assert "factor | 11 | 4" in str(cost)
-    assert "iteration | 1/3 k | 0" in str(cost)
+    assert "iteration | 1/3 iters | 0" in str(cost)
     assert "checks | 0 | 0" in str(cost)
     assert "factor | 32/3 | 13/3" in str(k.Cost(work, {}, k.Work(), {"n": 4}))
     assert str(cost.factor.flops) == "32/3"
@@ -702,7 +702,7 @@ def test_opaque_complex_action_and_both_adjoints():
         auto = k.call_adjoint(action, yv, av, like=(x.shape, x.dtype))
         given = k.call_adjoint(action, yv, av, like=(x.shape, x.dtype), adjoint=adjoint)
         program = builder.finish((result, auto, given))
-    assert str(program.work.flops) == "3 f"
+    assert str(program.work.flops) == "3 fn"
     assert program.work.flops.value == 3 * a.size
 
     def evaluate(matrix, v, w):
@@ -995,8 +995,8 @@ def test_region_costs_use_named_iteration_limit_and_shared_workspace():
     assert declared.per_column_status
     assert (apply.position, precondition.position) == (0, 2)
     assert apply.parameters == precondition.parameters == ((b, (n,)),)
-    assert str(apply.times) == "k m + m" and int(apply.times) == 123
-    assert str(precondition.times) == "k m" and int(precondition.times) == 120
+    assert str(apply.times) == "iters m + m" and int(apply.times) == 123
+    assert str(precondition.times) == "iters m" and int(precondition.times) == 120
     types, work = k.describe(
         "conjugate_gradient", action, b, rtol=1e-8, atol=0.0, max_iterations=40
     )
@@ -1008,7 +1008,7 @@ def test_region_costs_use_named_iteration_limit_and_shared_workspace():
     assert work.flops.value == 40 * 3 * (49 + 5 * 7) + fixed.flops.value
     _, with_precondition = k.describe("conjugate_gradient", action, b, action, max_iterations=40)
     assert with_precondition.flops - work.flops == precondition.times * n**2
-    assert "k" in str(work.flops) and "k" not in str(work.memory)
+    assert "iters" in str(work.flops) and "iters" not in str(work.memory)
     _, ten = k.describe("conjugate_gradient", action, b, rtol=1e-8, atol=0, max_iterations=10)
     assert work.flops - fixed.flops == 4 * (ten.flops - fixed.flops)
     assert work.memory == ten.memory

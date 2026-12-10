@@ -160,6 +160,12 @@ class Builder:
             )
             if op == "guard":
                 guards = tuple(dict.fromkeys(operands[1:]))
+            elif op == "flip" and guards:
+                shape = operands[0].shape
+                axes = static.get("axis", 0)
+                axes = (axes,) if isinstance(axes, (int, np.integer)) else axes
+                flip_columns = axes is None or -1 in axes or len(shape) - 1 in axes
+                guards = tuple(self._flipped_guard(g, shape, flip_columns) for g in guards)
             source = (
                 (operands[0].source if operands[0].source is not None else operands[0])
                 if op == "guard" and not per_column and isinstance(operands[0], Value)
@@ -184,6 +190,17 @@ class Builder:
             self._define(outputs)
             self.body.append(Instruction(op, operands, options, outputs, work))
         return self._known[key]
+
+    def _flipped_guard(self, guard, shape, flip_columns):
+        if not guard.per_column:
+            return guard
+        # A column guard from a differently shaped intermediate has no
+        # reliable correspondence with this operand's trailing RHS axis.
+        if not guard.shape or guard.shape != shape[-1:]:
+            return self.whole_status(guard)
+        if flip_columns:
+            return self.emit("flip", guard, axis=-1, per_column=True)[0]
+        return guard
 
     def dtype(self, dtype):
         """Resolve a typeless operator's result in the backend's default precision."""

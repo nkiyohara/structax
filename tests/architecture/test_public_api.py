@@ -123,6 +123,148 @@ def test_vector_queries_reject_non_arrays_cleanly(query_fn):
         query_fn(a, [1.0, 2.0])
 
 
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("apply", (np.ones(2),)),
+        ("solve", (np.ones(2),)),
+        ("quadratic_form", (np.ones(2),)),
+        ("diagonal", ()),
+        ("dense_entries", ()),
+        ("trace", ()),
+        ("logdet", ()),
+        ("logabsdet", ()),
+        ("slogdet", ()),
+        ("lstsq", (np.ones(2),)),
+        ("svdvals", ()),
+        ("eigvals", ()),
+        ("eigenpairs", ()),
+        ("singular_triplets", ()),
+        ("sample", (0,)),
+        ("norm", ()),
+        ("sqrt_factor", ()),
+        ("entries", ((0,), (0,))),
+        ("inertia", ()),
+        ("cond", ()),
+        ("rcond", ()),
+        ("det_polynomial", (1,)),
+        ("shifted_solves", (np.ones(2), (0.0,))),
+        ("identity_like", ()),
+        ("inv", ()),
+        ("pinv", ()),
+        ("null_space", ()),
+        ("orth_complement", ()),
+        ("polar", ()),
+        ("assume", (stx.invertible,)),
+        ("sqrtm", ()),
+        ("expm", ()),
+        ("logm", ()),
+        ("fractional_matrix_power", (0.5,)),
+        ("sinm", ()),
+        ("cosm", ()),
+        ("sinhm", ()),
+        ("coshm", ()),
+        ("tanhm", ()),
+        ("inv_sqrtm", ()),
+    ],
+)
+@pytest.mark.parametrize("operand", [np.eye(2), [[1, 0], [0, 1]], "matrix"])
+def test_operator_arguments_report_the_constructor_name(name, args, operand):
+    with pytest.raises(TypeError) as exc:
+        getattr(stx, name)(operand, *args)
+    assert str(exc.value) == (
+        f"{name} expects a Structax operator, got {type(operand).__name__}. "
+        "Wrap arrays with stx.dense(...)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("kron", lambda a: (a,)),
+        ("kron", lambda a: (stx.identity(2), a)),
+        ("kron_sum", lambda a: (stx.identity(2), a)),
+        ("block", lambda a: (((stx.identity(2), a),),)),
+        ("block_diag", lambda a: (a,)),
+        ("block_diag", lambda a: (stx.identity(2), a)),
+        ("multi_dot", lambda a: ((stx.identity(2), a),)),
+        ("direct_sum", lambda a: (lambda _: a, np.ones((1, 2)))),
+    ],
+)
+@pytest.mark.parametrize("operand", [np.eye(2), [[1, 0], [0, 1]], "matrix"])
+def test_composite_operators_validate_each_operand(name, arguments, operand):
+    with pytest.raises(TypeError) as exc:
+        getattr(stx, name)(*arguments(operand))
+    assert str(exc.value) == (
+        f"{name} expects a Structax operator, got {type(operand).__name__}. "
+        "Wrap arrays with stx.dense(...)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("query", "keyword"),
+    [
+        (stx.eigenpairs, "metric"),
+        (stx.singular_triplets, "left_metric"),
+        (stx.singular_triplets, "right_metric"),
+    ],
+)
+def test_spectral_metrics_require_operators(query, keyword):
+    with pytest.raises(TypeError, match="Wrap arrays with stx.dense"):
+        query(stx.identity(2), **{keyword: np.eye(2)})
+
+
+@pytest.mark.parametrize("operand", [np.eye(2), [[1, 0], [0, 1]], "matrix"])
+def test_krylov_projection_validates_the_operator_before_its_shape(operand):
+    with pytest.raises(TypeError, match="krylov_projection.*Wrap arrays with stx.dense"):
+        stx.krylov_projection(operand, np.ones(2), method=stx.Lanczos())
+
+
+def test_custom_matrix_function_reports_its_name():
+    function = stx.matrix_function("custom", lambda x: x)
+    with pytest.raises(TypeError) as exc:
+        function(np.eye(2))
+    assert str(exc.value) == (
+        "custom expects a Structax operator, got ndarray. Wrap arrays with stx.dense(...)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("apply", (np.ones(2),)),
+        ("solve", (np.ones(2),)),
+        ("quadratic_form", (np.ones(2),)),
+        ("diagonal", ()),
+        ("trace", ()),
+        ("logdet", ()),
+        ("logabsdet", ()),
+        ("slogdet", ()),
+        ("lstsq", (np.ones(2),)),
+        ("svdvals", ()),
+        ("eigvals", ()),
+        ("eigenpairs", ()),
+        ("singular_triplets", ()),
+        ("sample", (0,)),
+        ("sqrt_factor", ()),
+        ("krylov_projection", (np.ones(2),)),
+        ("cond", ()),
+        ("rcond", ()),
+        ("shifted_solves", (np.ones(2), (0.0,))),
+    ],
+)
+@pytest.mark.parametrize(("method", "message"), [("cg", "got str"), (stx.CG, r"Pass stx\.CG\(\)")])
+def test_query_methods_need_instances(name, args, method, message):
+    with pytest.raises(TypeError, match=message):
+        getattr(stx, name)(stx.identity(2), *args, method=method)
+
+
+@pytest.mark.parametrize("method", [stx.CG, (None, stx.CG)])
+def test_shifted_solve_methods_in_sequences_need_instances(method):
+    with pytest.raises(TypeError, match=r"Pass stx\.CG\(\)"):
+        stx.shifted_solves(stx.identity(2), np.ones(2), (1.0, 2.0), method=method)
+
+
 def test_public_builders_and_default_registry():
     assert "default_rules" in stx.__all__ and "rules" in stx.__all__
     assert not hasattr(stx, "Wavelet") and not hasattr(stx, "SparseSketch")

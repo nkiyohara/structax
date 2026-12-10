@@ -3,8 +3,11 @@
 from fractions import Fraction
 
 import jax.numpy as jnp
+import numpy as np
+import pytest
 
 import structax as stx
+from structax.ir import format_program
 from structax.kernels import Cost, Poly, Work
 
 
@@ -42,3 +45,27 @@ def test_stage_work_matches_program_for_fractional_flops():
     assert reported == plan._program.work
     assert sum((stage.work for stage in plan.telemetry), Work()) == reported
     assert dict(reported.kernel_flops)["other"] == Fraction(260, 3)
+
+
+def test_iteration_and_callback_bounds_appear_in_cost_and_ir_legends():
+    operator = stx.linear(lambda x: 2 * x, (4, 4), np.float64, stx.positive_definite)
+    query = stx.solve(operator, np.ones(4), method=stx.CG(max_iterations=6))
+    plan = stx.plan(query)
+    cost = plan.cost()
+    (work,) = cost.queries.values()
+    assert "fn iters" in str(work.flops)
+    assert cost.sizes == {"fn": 16, "iters": 6}
+    assert "fn = 16, iters <= 6" in str(cost)
+    assert "fn = 16, iters &lt;= 6" in cost._repr_html_()
+    legend = format_program(plan._program).splitlines()[0]
+    assert "iters<=6" in legend and "fn=16" in legend
+
+
+@pytest.mark.parametrize("name", ["fn", "iters"])
+def test_cost_symbols_cannot_name_operand_dimensions(name):
+    operator = stx.dense(np.eye(4))
+    query = stx.apply(operator, np.ones(4))
+    with pytest.raises(ValueError, match="reserved for a cost symbol"):
+        stx.cost(query, names={operator: name})
+    with pytest.raises(ValueError, match="reserved for a cost symbol"):
+        format_program(stx.plan(query)._program, names=[name])

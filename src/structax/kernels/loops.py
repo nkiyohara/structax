@@ -42,7 +42,7 @@ def _batched_cg_regions(action, b, precondition=None, *, max_iterations, steps, 
     shape = np.shape(b)
     if len(shape) != 2:
         raise ValueError("Batched CG needs a matrix of right-hand sides")
-    count = Poly.symbol("k", max(max_iterations, steps))
+    count = Poly.symbol("iters", max(max_iterations, steps))
     params = ((b, shape),)
     return (
         RegionArgument(0, "action", params, count + 1, independent_columns=True),
@@ -89,7 +89,7 @@ def _batched_cg_memory(action, b, precondition=None, **options):
 def _cg_regions(action, b, precondition=None, *, max_iterations, **options):
     shape = np.shape(b)
     columns = prod(shape[1:])
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     parameters = ((b, shape[:1]),)
     return (
         RegionArgument(
@@ -242,9 +242,14 @@ def _cg_lanczos_regions(rhs, starts, status, *actions, steps, max_iterations, **
     n, columns = rhs.shape
     joint = (n, columns + starts.shape[1])
     phases = [
-        ("action", ((rhs, joint),), Poly.symbol("k", min(max_iterations, steps)), True),
+        ("action", ((rhs, joint),), Poly.symbol("iters", min(max_iterations, steps)), True),
         ("action", ((rhs, rhs.shape),), max(0, max_iterations - steps) + 1, True),
-        ("precondition", ((rhs, rhs.shape),), Poly.symbol("k", max_iterations), int(columns) > 1),
+        (
+            "precondition",
+            ((rhs, rhs.shape),),
+            Poly.symbol("iters", max_iterations),
+            int(columns) > 1,
+        ),
     ]
     if steps > max_iterations:
         phases.append(("action", ((starts, starts.shape),), steps - max_iterations, True))
@@ -415,7 +420,7 @@ def map(function: Callable[..., Any], inputs: Any, *, count: int, column_loop: b
 
 def _minres_regions(action, b, precondition=None, *, max_iterations, **options):
     columns = prod(b.shape[1:])
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     parameters = ((b, b.shape[:1]),)
     return (
         RegionArgument(
@@ -470,7 +475,7 @@ def minres(
 
 
 def _gmres_flops(action, b, precondition=None, **options):
-    steps = Poly.symbol("k", options["max_iterations"])
+    steps = Poly.symbol("iters", options["max_iterations"])
     width = min(options["restart"], options["max_iterations"], b.shape[0])
     return _cg_flops(action, b, precondition, **options) + steps * (
         (6 * width + 12) * b.shape[0] + 4 * width
@@ -507,7 +512,7 @@ def gmres(
 
 def _lsmr_regions(action, adjoint, b, *, columns, max_iterations, **options):
     count = prod(b.shape[1:])
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     return (
         RegionArgument(0, "action", ((b, (columns,)),), (steps + 1) * count, depth_times=steps + 1),
         RegionArgument(
@@ -648,7 +653,7 @@ def _lobpcg_regions(action, start, precondition=None, *, max_iterations, **optio
     if len(start.shape) != 2:
         raise ValueError("LOBPCG needs a block of starting vectors")
     n, count = start.shape
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     parameters = ((start, (n,)),)
     return (
         RegionArgument(
@@ -661,7 +666,7 @@ def _lobpcg_regions(action, start, precondition=None, *, max_iterations, **optio
 def _lobpcg_flops(action, start, precondition=None, **options):
     forward, pre = _lobpcg_regions(action, start, precondition, **options)
     n, count = start.shape
-    steps = Poly.symbol("k", int(options["max_iterations"]))
+    steps = Poly.symbol("iters", int(options["max_iterations"]))
     width = count + min(n, 2 * count)
     local = 12 * n * (2 * count) ** 2 + 8 * n * width**2 + 9 * width**3
     flops = (
@@ -860,7 +865,7 @@ def directional(function: Callable[..., Any], points: Any, tangents: Any) -> Any
 
 
 def _iterative_regions(action, b, x0, low, high, precondition=None, *, max_iterations, **options):
-    steps = Poly.symbol("k", int(max_iterations))
+    steps = Poly.symbol("iters", int(max_iterations))
     count = prod(b.shape[1:])
     # Includes true residual checks and two actions per BiCGSTAB step.
     calls = (4 * steps + 3) * count
