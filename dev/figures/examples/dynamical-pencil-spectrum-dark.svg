@@ -37,7 +37,7 @@
 </style>
 <rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
 <text class="title" x="24" y="32">Eigenvalues of the damped chain&#x27;s pencil (A, E)</text>
-<text class="subtitle" x="24" y="52">From stx.pencil_eigenpairs; the fourth spring stiffened by 30% moves every mode</text>
+<text class="subtitle" x="24" y="52">From stx.generalized_eigenpairs; the fourth spring stiffened by 30% moves every mode</text>
 <line class="grid" x1="72.0" x2="740.0" y1="270.0" y2="270.0"/>
 <text class="tick" x="64.0" y="274.0" text-anchor="end">-10</text>
 <line class="grid" x1="72.0" x2="740.0" y1="194.0" y2="194.0"/>

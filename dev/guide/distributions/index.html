@@ -312,6 +312,8 @@
       
         
       
+        
+      
     
     
     
@@ -1607,6 +1609,8 @@
       
         
       
+        
+      
     
     
     
@@ -1669,6 +1673,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -3037,6 +3068,8 @@
       
         
       
+        
+      
     
     
     
@@ -3075,14 +3108,8 @@ draws and conditioning become queries on that operator, so they get the plan its
 structure allows: a diagonal plus low-rank covariance is never formed, and a Kronecker
 precision is factored one factor at a time. Core Structax never imports this module.</p>
 <h2 id="gaussian-densities">Gaussian densities<a class="headerlink" href="#gaussian-densities" title="Permanent link">&para;</a></h2>
-<p><a class="autorefs autorefs-internal" title="            from_covariance
-
-
-  
-      classmethod
-  " href="../../reference/distributions/#structax.distributions.Gaussian.from_covariance"><code>Gaussian.from_covariance(K, mean=None)</code></a> takes any square real or complex operator as the
-covariance and defaults to zero mean.
-<a class="autorefs autorefs-internal" title="            log_prob" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob"><code>log_prob</code></a> asks for <span class="arithmatex">\((x - \mu)^\mathsf{T} K^{-1} (x - \mu)\)</span> and <span class="arithmatex">\(\log\det K\)</span> in one
+<p><code>Gaussian.from_covariance(K, mean=None)</code> takes any square real or complex operator as
+the covariance and defaults to zero mean. <code>log_prob</code> asks for <span class="arithmatex">\((x - \mu)^\mathsf{T} K^{-1} (x - \mu)\)</span> and <span class="arithmatex">\(\log\det K\)</span> in one
 plan, so both read the same factorization. Here the covariance is a diagonal plus a
 rank-5 term, and the plan uses the Woodbury identity and the matrix determinant lemma
 with a 5 × 5 Cholesky factor; the 200 × 200 matrix is never formed.</p>
@@ -3103,87 +3130,85 @@ with a 5 × 5 Cholesky factor; the 200 × 200 matrix is never formed.</p>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">mean</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">))</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">x</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="n">n</span><span class="p">)))</span>  <span class="c1"># three events, one per row</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">model</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">cov</span><span class="p">,</span> <span class="n">mean</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="n">k</span> <span class="o">*</span> <span class="n">k</span><span class="p">))</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">log_prob</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">multivariate_normal</span><span class="p">(</span><span class="n">mean</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">U</span> <span class="o">@</span> <span class="n">U</span><span class="o">.</span><span class="n">T</span><span class="p">)</span><span class="o">.</span><span class="n">logpdf</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">reference</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="nb">print</span><span class="p">(</span><span class="nb">bool</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">ok</span><span class="p">))</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">model</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">cov</span><span class="p">,</span> <span class="n">mean</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="n">k</span> <span class="o">*</span> <span class="n">k</span><span class="p">))</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="n">log_density</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">log_prob</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">print</span><span class="p">(</span><span class="n">log_density</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="nb">print</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">log_prob</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>(3,)
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>Result(value=(3,) float64, status=(3,) (worst OK))
 </code></pre></div>
-<p>An event is a vector of length <span class="arithmatex">\(n\)</span>. Several events can be the columns of an
-<span class="arithmatex">\((n, m)\)</span> array or the rows of an array of shape <span class="arithmatex">\((\ldots, n)\)</span>; for a square array,
-columns take precedence. <a class="autorefs autorefs-internal" title="            log_prob_queries" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob_queries"><code>log_prob_queries(x)</code></a> returns the queries, so
-<a class="autorefs autorefs-internal" title="            explain" href="../../reference/planning/#structax.api.Plan.explain"><code>stx.plan(model.log_prob_queries(x)).explain()</code></a> shows the plan before it runs.</p>
-<p><code>from_covariance</code> and <a class="autorefs autorefs-internal" title="            from_precision
-
-
-  
-      classmethod
-  " href="../../reference/distributions/#structax.distributions.Gaussian.from_precision"><code>from_precision</code></a> promise the operator positive definite unless
+<details class="success">
+<summary>Checked against SciPy</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">multivariate_normal</span><span class="p">(</span><span class="n">mean</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">U</span> <span class="o">@</span> <span class="n">U</span><span class="o">.</span><span class="n">T</span><span class="p">)</span><span class="o">.</span><span class="n">logpdf</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">log_density</span><span class="p">,</span> <span class="n">reference</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+</code></pre></div>
+</details>
+<p><code>log_prob</code> returns the densities as an array, NaN where an answer failed;
+<code>model.log_prob.results(...)</code> returns them with their status, as <code>stx.results</code> does for
+queries. Every method that computes a value works the same way, including <code>mean</code>,
+<code>variance</code>, <code>sample</code> and <code>kl_divergence</code>, and each takes <code>errors="raise"</code>.</p>
+<p>An event is a vector of length <span class="arithmatex">\(n\)</span>. By default events are the columns of an
+<span class="arithmatex">\((n, m)\)</span> array (<code>event_axis=0</code>); pass <code>event_axis=-1</code> for rows of an array of shape
+<span class="arithmatex">\((\ldots, n)\)</span>, on the constructor or on <code>log_prob</code>, <code>whiten</code> and <code>unwhiten</code>. The model's
+<code>event_axis</code> also sets the layout of <code>sample</code>. <code>log_prob_terms(x)</code> returns the queries
+<code>log_prob</code> asks, so <code>stx.plan(model.log_prob_terms(x)).explain()</code> shows the plan before
+it runs.</p>
+<p><code>from_covariance</code> and <code>from_precision</code> promise the operator positive definite unless
 the rules already infer it. The promise is the user's (see
 <a href="../../concepts/contracts/">contracts</a>): a covariance that is not positive
 definite gives <code>VIOLATED</code> and NaN where a Cholesky factorization confirms it.</p>
 <h2 id="precision-form-and-factor-reuse">Precision form and factor reuse<a class="headerlink" href="#precision-form-and-factor-reuse" title="Permanent link">&para;</a></h2>
-<p><a class="autorefs autorefs-internal" title="            from_precision
-
-
-  
-      classmethod
-  " href="../../reference/distributions/#structax.distributions.Gaussian.from_precision"><code>Gaussian.from_precision(P, mean=mu)</code></a> takes a precision, and
+<p><code>Gaussian.from_precision(P, mean=mu)</code> takes a precision, and
 <code>Gaussian.from_precision(P, h)</code> the canonical form with linear term <span class="arithmatex">\(h = P\mu\)</span>.
-<a class="autorefs autorefs-internal" title="            factor" href="../../reference/distributions/#structax.distributions.Gaussian.factor"><code>factor()</code></a> factors the operator once and returns a new <a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-  " href="../../reference/distributions/#structax.distributions.Gaussian"><code>Gaussian</code></a> that holds the
+<code>factor()</code> factors the operator once and returns a new <code>Gaussian</code> that holds the
 factors. The variances, densities and draws that follow use them instead of factoring
-again, as <a class="autorefs autorefs-internal" title="            inspect" href="../../reference/planning/#structax.api.inspect"><code>stx.inspect()</code></a> shows.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">multivariate_normal</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="n">B</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mi">6</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="n">P</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">B</span><span class="p">)</span>  <span class="c1"># 24 × 24 precision</span>
-<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="n">mean</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="mi">24</span><span class="p">))</span>
-<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="n">x</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="mi">24</span><span class="p">))</span>
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="n">model</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_precision</span><span class="p">(</span><span class="n">P</span><span class="p">,</span> <span class="n">mean</span><span class="o">=</span><span class="n">mean</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="n">saved</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">factor</span><span class="p">()</span>
-<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="k">for</span> <span class="n">gaussian</span> <span class="ow">in</span> <span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">saved</span><span class="p">):</span>
-<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a>    <span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">inspect</span><span class="p">()</span> <span class="k">as</span> <span class="n">report</span><span class="p">:</span>
-<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>        <span class="n">variance</span> <span class="o">=</span> <span class="n">gaussian</span><span class="o">.</span><span class="n">variance</span><span class="p">()</span>
-<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>        <span class="n">density</span> <span class="o">=</span> <span class="n">gaussian</span><span class="o">.</span><span class="n">log_prob</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
-<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>        <span class="n">draws</span> <span class="o">=</span> <span class="n">gaussian</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">count</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
-<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a>    <span class="nb">print</span><span class="p">([(</span><span class="n">repeat</span><span class="o">.</span><span class="n">form</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">repeat</span><span class="o">.</span><span class="n">locations</span><span class="p">))</span> <span class="k">for</span> <span class="n">repeat</span> <span class="ow">in</span> <span class="n">report</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">])</span>
-<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a>
-<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a><span class="n">covariance</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">A</span><span class="o">.</span><span class="n">matrix</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">B</span><span class="o">.</span><span class="n">values</span><span class="p">)))</span>
-<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">variance</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">covariance</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">multivariate_normal</span><span class="p">(</span><span class="n">mean</span><span class="p">,</span> <span class="n">covariance</span><span class="p">)</span><span class="o">.</span><span class="n">logpdf</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
-<a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">density</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">reference</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a><span class="nb">print</span><span class="p">(</span><span class="n">density</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">draws</span><span class="o">.</span><span class="n">value</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+again, as <code>stx.record_plans()</code> shows.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">multivariate_normal</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">B</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mi">6</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="n">P</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">B</span><span class="p">)</span>  <span class="c1"># 24 × 24 precision</span>
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">mean</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="mi">24</span><span class="p">))</span>
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">x</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="mi">24</span><span class="p">))</span>
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="n">model</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_precision</span><span class="p">(</span><span class="n">P</span><span class="p">,</span> <span class="n">mean</span><span class="o">=</span><span class="n">mean</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="n">saved</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">factor</span><span class="p">()</span>
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="k">for</span> <span class="n">gaussian</span> <span class="ow">in</span> <span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">saved</span><span class="p">):</span>
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>    <span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
+<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>        <span class="n">variance</span> <span class="o">=</span> <span class="n">gaussian</span><span class="o">.</span><span class="n">variance</span><span class="p">()</span>
+<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>        <span class="n">density</span> <span class="o">=</span> <span class="n">gaussian</span><span class="o">.</span><span class="n">log_prob</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>        <span class="n">draws</span> <span class="o">=</span> <span class="n">gaussian</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">num_samples</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>    <span class="nb">print</span><span class="p">([(</span><span class="n">repeat</span><span class="o">.</span><span class="n">form</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">repeat</span><span class="o">.</span><span class="n">locations</span><span class="p">))</span> <span class="k">for</span> <span class="n">repeat</span> <span class="ow">in</span> <span class="n">recording</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">])</span>
+<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a><span class="nb">print</span><span class="p">(</span><span class="n">draws</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>[('root', 3)]
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>[]
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>OK (24, 4)
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>[('sqrt_factor', 3)]
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>[]
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>(24, 4)
 </code></pre></div>
-<p>Without <code>factor()</code>, each of the three calls computes the same square root of the
-precision, and <code>stx.inspect()</code> reports the repeat with a remedy. With it, they share the
-kept factors.</p>
-<p><code>factor(serve=...)</code> names the kinds of query to keep factors for, as in core
-<a class="autorefs autorefs-internal" title="            factor" href="../../reference/planning/#structax.api.factor.factor"><code>stx.factor</code></a>.</p>
+<details class="success">
+<summary>Checked against a dense computation</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">covariance</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">A</span><span class="o">.</span><span class="n">matrix</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">B</span><span class="o">.</span><span class="n">values</span><span class="p">)))</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">variance</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">covariance</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">multivariate_normal</span><span class="p">(</span><span class="n">mean</span><span class="p">,</span> <span class="n">covariance</span><span class="p">)</span><span class="o">.</span><span class="n">logpdf</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">density</span><span class="p">,</span> <span class="n">reference</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+</code></pre></div>
+</details>
+<p>Without <code>factor()</code>, each of the three calls computes the same square-root factor of the
+precision, and <code>stx.record_plans()</code> reports the repeat with a remedy. With it, they
+share the kept factors. <code>factor(for_queries=...)</code> names the kinds of query to keep
+factors for, as in core <code>stx.factor</code>.</p>
 <h2 id="conditioning-on-linear-observations">Conditioning on linear observations<a class="headerlink" href="#conditioning-on-linear-observations" title="Permanent link">&para;</a></h2>
-<p><a class="autorefs autorefs-internal" title="            condition" href="../../reference/distributions/#structax.distributions.Gaussian.condition"><code>condition(H, y, noise=R)</code></a> returns the posterior given <span class="arithmatex">\(y = H x + \varepsilon\)</span>,
+<p><code>condition(H, y, noise=R)</code> returns the posterior given <span class="arithmatex">\(y = H x + \varepsilon\)</span>,
 <span class="arithmatex">\(\varepsilon \sim \mathcal{N}(0, R)\)</span>, in information form:</p>
 <div class="arithmatex">\[
 P_{\text{post}} = P + H^\mathsf{T} R^{-1} H, \qquad
@@ -3191,42 +3216,6 @@ h_{\text{post}} = h + H^\mathsf{T} R^{-1} y .
 \]</div>
 <p>The posterior precision is an operator expression, so the planner sees its structure.
 <code>noise</code> is a positive definite operator or a scalar variance.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">n</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="mi">50</span><span class="p">,</span> <span class="mi">3</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="n">prior_variance</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="n">H</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">m</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="n">y</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="n">mean</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="n">prior</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span>
-<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">prior_variance</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">),</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mean</span><span class="p">),</span>
-<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>    <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="n">m</span> <span class="o">*</span> <span class="n">m</span><span class="p">),</span>
-<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="p">)</span>
-<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="n">posterior</span> <span class="o">=</span> <span class="n">prior</span><span class="o">.</span><span class="n">condition</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">H</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">y</span><span class="p">),</span> <span class="n">noise</span><span class="o">=</span><span class="mf">0.1</span><span class="p">)</span>
-<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a>
-<a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="n">S</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">prior_variance</span><span class="p">)</span>  <span class="c1"># Kalman update, dense</span>
-<a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="n">gain</span> <span class="o">=</span> <span class="n">S</span> <span class="o">@</span> <span class="n">H</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">H</span> <span class="o">@</span> <span class="n">S</span> <span class="o">@</span> <span class="n">H</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="mf">0.1</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">m</span><span class="p">))</span>
-<a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">mean</span> <span class="o">+</span> <span class="n">gain</span> <span class="o">@</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">H</span> <span class="o">@</span> <span class="n">mean</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">variance</span><span class="p">()</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">S</span> <span class="o">-</span> <span class="n">gain</span> <span class="o">@</span> <span class="n">H</span> <span class="o">@</span> <span class="n">S</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="nb">print</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">posterior</span><span class="o">.</span><span class="n">variance</span><span class="p">()</span><span class="o">.</span><span class="n">status_name</span><span class="p">)</span>
-</code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>OK OK
-</code></pre></div>
-<p>A scalar noise variance can be a traced array. A negative or non-finite one gives
-<code>VIOLATED</code> and NaN at run time rather than an exception.</p>
-<p>Without <code>noise</code> or <code>noise_precision</code>, conditioning is exact: the posterior lies on the
-affine subspace <span class="arithmatex">\(\{x : H x = y\}\)</span>, its covariance is singular, and draws satisfy the
-constraint to rounding. Pass <code>rank=</code> when the rows of <span class="arithmatex">\(H\)</span> are redundant on the prior's
-support.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3235,63 +3224,96 @@ support.</p>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
 <a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>
 <a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">6</span><span class="p">)</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">5</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="n">prior</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">),</span>
-<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>    <span class="n">jnp</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n</span><span class="p">),</span>
-<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>    <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="n">n</span> <span class="o">*</span> <span class="n">n</span><span class="p">),</span>
-<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="p">)</span>
-<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="n">n</span><span class="p">)))</span>  <span class="c1"># the constraint sum(x) = 1</span>
-<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="n">posterior</span> <span class="o">=</span> <span class="n">prior</span><span class="o">.</span><span class="n">condition</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">]))</span>  <span class="c1"># noise=None: exact</span>
-<a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="n">draws</span> <span class="o">=</span> <span class="n">posterior</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">count</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">value</span>
-<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a>
-<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">draws</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
-<a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a><span class="nb">print</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">value</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="mi">12</span><span class="p">))</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="n">n</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="mi">50</span><span class="p">,</span> <span class="mi">3</span>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="n">prior_variance</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="n">H</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">m</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="n">y</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
+<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="n">mean</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a>
+<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="n">prior</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span>
+<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">prior_variance</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">),</span>
+<a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a>    <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mean</span><span class="p">),</span>
+<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a>    <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="n">m</span> <span class="o">*</span> <span class="n">m</span><span class="p">),</span>
+<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="p">)</span>
+<a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a><span class="n">posterior</span> <span class="o">=</span> <span class="n">prior</span><span class="o">.</span><span class="n">condition</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">H</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">y</span><span class="p">),</span> <span class="n">noise</span><span class="o">=</span><span class="mf">0.1</span><span class="p">)</span>
+<a id="__codelineno-6-22" name="__codelineno-6-22" href="#__codelineno-6-22"></a><span class="nb">print</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">posterior</span><span class="o">.</span><span class="n">variance</span><span class="p">()</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>OK 1.0
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>(50,) (50,)
+</code></pre></div>
+<details class="success">
+<summary>Checked against a dense Kalman update</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">S</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">prior_variance</span><span class="p">)</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">gain</span> <span class="o">=</span> <span class="n">S</span> <span class="o">@</span> <span class="n">H</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">H</span> <span class="o">@</span> <span class="n">S</span> <span class="o">@</span> <span class="n">H</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="mf">0.1</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">m</span><span class="p">))</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="n">mean</span> <span class="o">+</span> <span class="n">gain</span> <span class="o">@</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">H</span> <span class="o">@</span> <span class="n">mean</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">variance</span><span class="p">(),</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">S</span> <span class="o">-</span> <span class="n">gain</span> <span class="o">@</span> <span class="n">H</span> <span class="o">@</span> <span class="n">S</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+</code></pre></div>
+</details>
+<p>A scalar noise variance can be a traced array. A negative or non-finite one gives
+<code>VIOLATED</code> and NaN at run time rather than an exception.</p>
+<p>Without <code>noise</code> or <code>noise_precision</code>, conditioning is exact: the posterior lies on the
+affine subspace <span class="arithmatex">\(\{x : H x = y\}\)</span>, its covariance is singular, and draws satisfy the
+constraint to rounding. Pass <code>rank=</code> when the rows of <span class="arithmatex">\(H\)</span> are redundant on the prior's
+support.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">6</span><span class="p">)</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">5</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="n">prior</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">),</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>    <span class="n">jnp</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n</span><span class="p">),</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>    <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="n">n</span> <span class="o">*</span> <span class="n">n</span><span class="p">),</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="p">)</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="n">n</span><span class="p">)))</span>  <span class="c1"># the constraint sum(x) = 1</span>
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a><span class="n">posterior</span> <span class="o">=</span> <span class="n">prior</span><span class="o">.</span><span class="n">condition</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">]))</span>  <span class="c1"># noise=None: exact</span>
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a><span class="n">draws</span> <span class="o">=</span> <span class="n">posterior</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">num_samples</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a><span class="nb">print</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">draws</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)),</span> <span class="mi">12</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">posterior</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="mi">12</span><span class="p">))</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>[1. 1. 1. 1.] 1.0
 </code></pre></div>
 <h2 id="draws">Draws<a class="headerlink" href="#draws" title="Permanent link">&para;</a></h2>
-<p><a class="autorefs autorefs-internal" title="            sample" href="../../reference/distributions/#structax.distributions.Gaussian.sample"><code>sample(key, count=m)</code></a> returns <span class="arithmatex">\(m\)</span> draws as columns. The square root is the one the plan
-chooses for the covariance. For a fixed model, plan and count, the same key gives the
-same draws.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
-<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>
-<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
-<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span>
-<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="n">covariance</span> <span class="o">=</span> <span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
-<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="n">model</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">covariance</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
-<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a>
-<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="n">key</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="n">draws</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">count</span><span class="o">=</span><span class="mi">100_000</span><span class="p">)</span><span class="o">.</span><span class="n">value</span>
-<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="n">again</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">count</span><span class="o">=</span><span class="mi">100_000</span><span class="p">)</span><span class="o">.</span><span class="n">value</span>
-<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a>
-<a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">draws</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span> <span class="n">atol</span><span class="o">=</span><span class="mf">0.03</span><span class="p">)</span>
-<a id="__codelineno-8-19" name="__codelineno-8-19" href="#__codelineno-8-19"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">cov</span><span class="p">(</span><span class="n">draws</span><span class="p">),</span> <span class="n">covariance</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">0.05</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
-<a id="__codelineno-8-20" name="__codelineno-8-20" href="#__codelineno-8-20"></a><span class="nb">print</span><span class="p">(</span><span class="n">draws</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="nb">bool</span><span class="p">((</span><span class="n">draws</span> <span class="o">==</span> <span class="n">again</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()))</span>
+<p><code>sample(key, num_samples=m)</code> returns <span class="arithmatex">\(m\)</span> draws as columns, or as rows for a model
+built with <code>event_axis=-1</code>. The square root is the one the plan
+chooses for the covariance. For a fixed model, plan and number of draws, the same key
+gives the same draws.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="n">covariance</span> <span class="o">=</span> <span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="n">model</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">covariance</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
+<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a>
+<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a><span class="n">key</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a><span class="n">draws</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">num_samples</span><span class="o">=</span><span class="mi">100_000</span><span class="p">)</span>
+<a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a><span class="n">again</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">num_samples</span><span class="o">=</span><span class="mi">100_000</span><span class="p">)</span>
+<a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a>
+<a id="__codelineno-11-18" name="__codelineno-11-18" href="#__codelineno-11-18"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">draws</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span> <span class="n">atol</span><span class="o">=</span><span class="mf">0.03</span><span class="p">)</span>
+<a id="__codelineno-11-19" name="__codelineno-11-19" href="#__codelineno-11-19"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">cov</span><span class="p">(</span><span class="n">draws</span><span class="p">),</span> <span class="n">covariance</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">0.05</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">covariance</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
+<a id="__codelineno-11-20" name="__codelineno-11-20" href="#__codelineno-11-20"></a><span class="nb">print</span><span class="p">(</span><span class="n">draws</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="nb">bool</span><span class="p">((</span><span class="n">draws</span> <span class="o">==</span> <span class="n">again</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>(3, 100000) True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>(3, 100000) True
 </code></pre></div>
 <h2 id="expectations-and-distances">Expectations and distances<a class="headerlink" href="#expectations-and-distances" title="Permanent link">&para;</a></h2>
-<p><a class="autorefs autorefs-internal" title="            expected_quad" href="../../reference/distributions/#structax.distributions.Gaussian.expected_quad"><code>expected_quad(Q, linear=A, offset=b)</code></a> is</p>
+<p><code>expected_quadratic_form(Q, linear=A, offset=b)</code> is</p>
 <div class="arithmatex">\[
 \mathbb E\big[(A x - b)^{\mathsf H} Q (A x - b)\big]
 = (A\mu - b)^{\mathsf H} Q (A\mu - b) + \operatorname{tr}(Q A K A^{\mathsf H}),
 \]</div>
 <p>asked as one bundle of queries that shares its factors. Pass <code>key=</code> and <code>method=</code>,
-such as <a class="autorefs autorefs-internal" title="            Hutchinson
-
-
-  
-      dataclass
-  " href="../../reference/methods/#structax.methods.Hutchinson"><code>method=stx.Hutchinson(64)</code></a>, to estimate the trace instead.
-<a class="autorefs autorefs-internal" title="            wasserstein2_squared" href="../../reference/distributions/#structax.distributions.Gaussian.wasserstein2_squared"><code>wasserstein2_squared(other)</code></a> is the squared 2-Wasserstein distance between real
+such as <code>method=stx.Hutchinson(num_probes=64)</code>, to estimate the trace instead.
+<code>wasserstein2_squared(other)</code> is the squared 2-Wasserstein distance between real
 positive definite Gaussians,</p>
 <div class="arithmatex">\[
 W_2^2 = \lVert \mu_1 - \mu_2 \rVert^2 + \operatorname{tr} K_1 + \operatorname{tr} K_2
@@ -3299,140 +3321,127 @@ W_2^2 = \lVert \mu_1 - \mu_2 \rVert^2 + \operatorname{tr} K_1 + \operatorname{tr
 \]</div>
 <p>computed from square-root factors aligned by orthogonal Procrustes, so no matrix square
 root of a product is formed.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.linalg</span><span class="w"> </span><span class="kn">import</span> <span class="n">sqrtm</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="n">n</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">3</span>
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">)),</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="n">K1</span><span class="p">,</span> <span class="n">K2</span> <span class="o">=</span> <span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">b</span> <span class="o">@</span> <span class="n">b</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="n">mu1</span><span class="p">,</span> <span class="n">mu2</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="n">p</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">K1</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mu1</span><span class="p">))</span>
-<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a><span class="n">q</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">K2</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mu2</span><span class="p">))</span>
-<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>
-<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a><span class="n">A</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">m</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a><span class="n">weights</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">m</span><span class="p">)</span>
-<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a><span class="n">Q</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">weights</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a><span class="n">c</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-<a id="__codelineno-10-22" name="__codelineno-10-22" href="#__codelineno-10-22"></a><span class="n">risk</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">expected_quad</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">A</span><span class="p">)),</span> <span class="n">offset</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">c</span><span class="p">))</span>
-<a id="__codelineno-10-23" name="__codelineno-10-23" href="#__codelineno-10-23"></a><span class="n">w2</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">wasserstein2_squared</span><span class="p">(</span><span class="n">q</span><span class="p">)</span>
-<a id="__codelineno-10-24" name="__codelineno-10-24" href="#__codelineno-10-24"></a>
-<a id="__codelineno-10-25" name="__codelineno-10-25" href="#__codelineno-10-25"></a><span class="n">r</span><span class="p">,</span> <span class="n">W</span> <span class="o">=</span> <span class="n">A</span> <span class="o">@</span> <span class="n">mu1</span> <span class="o">-</span> <span class="n">c</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">weights</span><span class="p">)</span>
-<a id="__codelineno-10-26" name="__codelineno-10-26" href="#__codelineno-10-26"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">risk</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">r</span> <span class="o">@</span> <span class="n">W</span> <span class="o">@</span> <span class="n">r</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">W</span> <span class="o">@</span> <span class="n">A</span> <span class="o">@</span> <span class="n">K1</span> <span class="o">@</span> <span class="n">A</span><span class="o">.</span><span class="n">T</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-10-27" name="__codelineno-10-27" href="#__codelineno-10-27"></a><span class="n">root</span> <span class="o">=</span> <span class="n">sqrtm</span><span class="p">(</span><span class="n">sqrtm</span><span class="p">(</span><span class="n">K1</span><span class="p">)</span> <span class="o">@</span> <span class="n">K2</span> <span class="o">@</span> <span class="n">sqrtm</span><span class="p">(</span><span class="n">K1</span><span class="p">))</span><span class="o">.</span><span class="n">real</span>
-<a id="__codelineno-10-28" name="__codelineno-10-28" href="#__codelineno-10-28"></a><span class="n">expected</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">((</span><span class="n">mu1</span> <span class="o">-</span> <span class="n">mu2</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">K1</span> <span class="o">+</span> <span class="n">K2</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">root</span><span class="p">)</span>
-<a id="__codelineno-10-29" name="__codelineno-10-29" href="#__codelineno-10-29"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">w2</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">expected</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">)</span>
-<a id="__codelineno-10-30" name="__codelineno-10-30" href="#__codelineno-10-30"></a><span class="nb">print</span><span class="p">(</span><span class="n">risk</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">w2</span><span class="o">.</span><span class="n">status_name</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.linalg</span><span class="w"> </span><span class="kn">import</span> <span class="n">sqrtm</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
+<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>
+<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span>
+<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="n">n</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">3</span>
+<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">)),</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="n">K1</span><span class="p">,</span> <span class="n">K2</span> <span class="o">=</span> <span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">b</span> <span class="o">@</span> <span class="n">b</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="n">mu1</span><span class="p">,</span> <span class="n">mu2</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="n">p</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">K1</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mu1</span><span class="p">))</span>
+<a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="n">q</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">K2</span><span class="p">)),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mu2</span><span class="p">))</span>
+<a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a>
+<a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a><span class="n">A</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">m</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a><span class="n">weights</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">m</span><span class="p">)</span>
+<a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a><span class="n">Q</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">weights</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a><span class="n">c</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
+<a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a><span class="n">risk</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">expected_quadratic_form</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">A</span><span class="p">)),</span> <span class="n">offset</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">c</span><span class="p">))</span>
+<a id="__codelineno-13-23" name="__codelineno-13-23" href="#__codelineno-13-23"></a><span class="n">w2</span> <span class="o">=</span> <span class="n">p</span><span class="o">.</span><span class="n">wasserstein2_squared</span><span class="p">(</span><span class="n">q</span><span class="p">)</span>
+<a id="__codelineno-13-24" name="__codelineno-13-24" href="#__codelineno-13-24"></a><span class="nb">print</span><span class="p">(</span><span class="nb">bool</span><span class="p">(</span><span class="n">risk</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">),</span> <span class="nb">bool</span><span class="p">(</span><span class="n">w2</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>OK OK
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>True True
 </code></pre></div>
+<details class="success">
+<summary>Checked against the closed forms</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">r</span><span class="p">,</span> <span class="n">W</span> <span class="o">=</span> <span class="n">A</span> <span class="o">@</span> <span class="n">mu1</span> <span class="o">-</span> <span class="n">c</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">weights</span><span class="p">)</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">risk</span><span class="p">,</span> <span class="n">r</span> <span class="o">@</span> <span class="n">W</span> <span class="o">@</span> <span class="n">r</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">W</span> <span class="o">@</span> <span class="n">A</span> <span class="o">@</span> <span class="n">K1</span> <span class="o">@</span> <span class="n">A</span><span class="o">.</span><span class="n">T</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="n">root</span> <span class="o">=</span> <span class="n">sqrtm</span><span class="p">(</span><span class="n">sqrtm</span><span class="p">(</span><span class="n">K1</span><span class="p">)</span> <span class="o">@</span> <span class="n">K2</span> <span class="o">@</span> <span class="n">sqrtm</span><span class="p">(</span><span class="n">K1</span><span class="p">))</span><span class="o">.</span><span class="n">real</span>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="n">expected</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">((</span><span class="n">mu1</span> <span class="o">-</span> <span class="n">mu2</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">K1</span> <span class="o">+</span> <span class="n">K2</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">root</span><span class="p">)</span>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">w2</span><span class="p">,</span> <span class="n">expected</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">)</span>
+</code></pre></div>
+</details>
 <h2 id="student-t">Student-t<a class="headerlink" href="#student-t" title="Permanent link">&para;</a></h2>
-<p><a class="autorefs autorefs-internal" title="            from_scale
-
-
-  
-      classmethod
-  " href="../../reference/distributions/#structax.distributions.StudentT.from_scale"><code>StudentT.from_scale(df, scale, loc=loc)</code></a> takes the positive definite
-scale matrix <span class="arithmatex">\(S\)</span>. Use <a class="autorefs autorefs-internal" title="            from_inverse_scale
-
-
-  
-      classmethod
-  " href="../../reference/distributions/#structax.distributions.StudentT.from_inverse_scale"><code>StudentT.from_inverse_scale(df, inverse_scale, loc=loc)</code></a> when
-you have <span class="arithmatex">\(S^{-1}\)</span>. Both constructors default to zero location. The density reuses
+<p><code>StudentT.from_scale(df, scale, loc=loc)</code> takes the positive definite scale matrix
+<span class="arithmatex">\(S\)</span>. Use <code>StudentT.from_inverse_scale(df, inverse_scale, loc=loc)</code> when you have
+<span class="arithmatex">\(S^{-1}\)</span>. Both constructors default to zero location. The density reuses
 the Gaussian quadratic and log determinant queries. The gamma functions and
 chi-square draws use the selected NumPy, JAX or PyTorch backend.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">multivariate_t</span>
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">StudentT</span>
-<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>
-<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span>
-<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">30</span>
-<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a><span class="n">d</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="n">U</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span> <span class="o">/</span> <span class="mi">3</span>
-<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a><span class="n">scale</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">U</span><span class="p">))</span>
-<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a><span class="n">loc</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a><span class="n">x</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a>
-<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a><span class="n">model</span> <span class="o">=</span> <span class="n">StudentT</span><span class="o">.</span><span class="n">from_scale</span><span class="p">(</span><span class="mf">4.0</span><span class="p">,</span> <span class="n">scale</span><span class="p">,</span> <span class="n">loc</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">loc</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-12-19" name="__codelineno-12-19" href="#__codelineno-12-19"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">log_prob</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
-<a id="__codelineno-12-20" name="__codelineno-12-20" href="#__codelineno-12-20"></a>
-<a id="__codelineno-12-21" name="__codelineno-12-21" href="#__codelineno-12-21"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">multivariate_t</span><span class="p">(</span><span class="n">loc</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">U</span> <span class="o">@</span> <span class="n">U</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="n">df</span><span class="o">=</span><span class="mf">4.0</span><span class="p">)</span><span class="o">.</span><span class="n">logpdf</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
-<a id="__codelineno-12-22" name="__codelineno-12-22" href="#__codelineno-12-22"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">reference</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-12-23" name="__codelineno-12-23" href="#__codelineno-12-23"></a><span class="nb">print</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">variance</span><span class="p">()</span><span class="o">.</span><span class="n">status_name</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">multivariate_t</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">StudentT</span>
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span>
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">30</span>
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="n">d</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="n">U</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span> <span class="o">/</span> <span class="mi">3</span>
+<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="n">scale</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">U</span><span class="p">))</span>
+<a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="n">loc</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a><span class="n">x</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a>
+<a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a><span class="n">limits</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+<a id="__codelineno-16-19" name="__codelineno-16-19" href="#__codelineno-16-19"></a><span class="n">model</span> <span class="o">=</span> <span class="n">StudentT</span><span class="o">.</span><span class="n">from_scale</span><span class="p">(</span><span class="mf">4.0</span><span class="p">,</span> <span class="n">scale</span><span class="p">,</span> <span class="n">loc</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">loc</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">limits</span><span class="p">)</span>
+<a id="__codelineno-16-20" name="__codelineno-16-20" href="#__codelineno-16-20"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">log_prob</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
+<a id="__codelineno-16-21" name="__codelineno-16-21" href="#__codelineno-16-21"></a><span class="nb">print</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">variance</span><span class="o">.</span><span class="n">results</span><span class="p">()</span><span class="o">.</span><span class="n">status_name</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>OK OK
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>OK OK
 </code></pre></div>
+<details class="success">
+<summary>Checked against SciPy</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">multivariate_t</span><span class="p">(</span><span class="n">loc</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">U</span> <span class="o">@</span> <span class="n">U</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="n">df</span><span class="o">=</span><span class="mf">4.0</span><span class="p">)</span><span class="o">.</span><span class="n">logpdf</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">reference</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+</code></pre></div>
+</details>
 <p>For <code>df &gt; 1</code>, the mean equals the location. For <code>df &gt; 2</code>, the covariance is
-<span class="arithmatex">\(\frac{\mathrm{df}}{\mathrm{df}-2} S\)</span>. Calling <a class="autorefs autorefs-internal" title="            mean" href="../../reference/distributions/#structax.distributions.StudentT.mean"><code>mean()</code></a> or <a class="autorefs autorefs-internal" title="            variance" href="../../reference/distributions/#structax.distributions.StudentT.variance"><code>variance()</code></a> below or at
-its threshold returns <code>VIOLATED</code>.</p>
+<span class="arithmatex">\(\frac{\mathrm{df}}{\mathrm{df}-2} S\)</span>. Calling <code>mean()</code> or <code>variance()</code> at or below its
+threshold gives <code>VIOLATED</code>.</p>
 <table>
 <thead>
 <tr>
-<th><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-  " href="../../reference/distributions/#structax.distributions.Gaussian"><code>Gaussian</code></a> / <a class="autorefs autorefs-internal" title="            StudentT
-
-
-  
-      dataclass
-  " href="../../reference/distributions/#structax.distributions.StudentT"><code>StudentT</code></a></th>
+<th><code>Gaussian</code> / <code>StudentT</code></th>
 <th>Returns</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            mean" href="../../reference/distributions/#structax.distributions.Gaussian.mean"><code>mean()</code></a></td>
+<td><code>mean()</code></td>
 <td>The mean, using a solve for a Gaussian in canonical form</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            variance" href="../../reference/distributions/#structax.distributions.Gaussian.variance"><code>variance()</code></a></td>
+<td><code>variance()</code></td>
 <td>The diagonal of the covariance</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            log_prob" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob"><code>log_prob(x)</code></a></td>
+<td><code>log_prob(x)</code></td>
 <td>Log density of each event</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            log_prob_queries" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob_queries"><code>log_prob_queries(x)</code></a></td>
-<td>The queries <code>log_prob</code> asks, for <a class="autorefs autorefs-internal" title="            plan" href="../../reference/planning/#structax.api.entry.plan"><code>stx.plan</code></a></td>
+<td><code>log_prob_terms(x)</code></td>
+<td>The queries <code>log_prob</code> asks, for <code>stx.plan</code></td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            sample" href="../../reference/distributions/#structax.distributions.Gaussian.sample"><code>sample(key, count=None)</code></a></td>
-<td>One draw, or <code>count</code> draws as columns</td>
+<td><code>sample(key, num_samples=None)</code></td>
+<td>One draw, or <code>num_samples</code> draws</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            factor" href="../../reference/distributions/#structax.distributions.Gaussian.factor"><code>factor(serve=None)</code></a></td>
+<td><code>factor(for_queries=None)</code></td>
 <td>A copy that holds the factors of its operator</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            condition" href="../../reference/distributions/#structax.distributions.Gaussian.condition"><code>condition(H, y, noise=R)</code></a></td>
+<td><code>condition(H, y, noise=R)</code></td>
 <td>The posterior <code>Gaussian</code> given <span class="arithmatex">\(y = Hx + \varepsilon\)</span>; exact with <code>noise=None</code> (Gaussian only)</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            expected_quad" href="../../reference/distributions/#structax.distributions.Gaussian.expected_quad"><code>expected_quad(Q, linear=A, offset=b, key=None, method=None)</code></a></td>
+<td><code>expected_quadratic_form(Q, linear=A, offset=b, key=None, method=None)</code></td>
 <td><span class="arithmatex">\(\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]\)</span> (Gaussian only)</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            kl_divergence" href="../../reference/distributions/#structax.distributions.Gaussian.kl_divergence"><code>kl_divergence(other)</code></a>, <a class="autorefs autorefs-internal" title="            wasserstein2_squared" href="../../reference/distributions/#structax.distributions.Gaussian.wasserstein2_squared"><code>wasserstein2_squared(other)</code></a></td>
+<td><code>kl_divergence(other)</code>, <code>wasserstein2_squared(other)</code></td>
 <td><span class="arithmatex">\(\mathrm{KL}(p \Vert q)\)</span>; <span class="arithmatex">\(W_2^2(p, q)\)</span> (Gaussian only)</td>
 </tr>
 <tr>
-<td><a class="autorefs autorefs-internal" title="            condition_on" href="../../reference/distributions/#structax.distributions.StudentT.condition_on"><code>condition_on(indices, values)</code></a></td>
+<td><code>condition_on_coordinates(indices, values)</code></td>
 <td>The conditional of the other coordinates (Student-t only)</td>
 </tr>
 </tbody>
@@ -3441,68 +3450,34 @@ its threshold returns <code>VIOLATED</code>.</p>
 samples from it and conditions it, and the <a href="../../reference/distributions/">API reference</a>
 lists every method.</p>
 <h2 id="configuration-and-event-layout">Configuration and event layout<a class="headerlink" href="#configuration-and-event-layout" title="Permanent link">&para;</a></h2>
-<p>Both Gaussian constructors and both Student-t constructors accept <code>limits</code>, <code>check</code>,
-<code>working_dtype</code>, <code>method</code>, and <code>event_axis</code>. <code>working_dtype="float64"</code> sets the core
-working-precision policy through <a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-  " href="../../reference/planning/#structax.limits.Limits"><code>Limits</code></a>; it does not modify the supplied arrays.
-<code>check=False</code> disables optional solve residual checks, while numerical failures and
-violated promises still produce a non-OK status and NaN.</p>
-<p>The default event axis is the first axis when it has length <code>n</code>, otherwise the last
-axis. Set <code>event_axis=0</code> for columns or <code>event_axis=-1</code> for rows, including square
-<code>(n, n)</code> inputs. <a class="autorefs autorefs-internal" title="            log_prob" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob"><code>log_prob</code></a>, <a class="autorefs autorefs-internal" title="            whiten" href="../../reference/distributions/#structax.distributions.Gaussian.whiten"><code>whiten</code></a>, and <a class="autorefs autorefs-internal" title="            unwhiten" href="../../reference/distributions/#structax.distributions.Gaussian.unwhiten"><code>unwhiten</code></a> also accept an override.
-The density result has the input shape with the event axis removed. Whitening
-preserves the entire input layout.</p>
+<p>Both Gaussian constructors and both Student-t constructors accept <code>limits</code>, <code>errors</code>,
+<code>verify_residuals</code>, <code>working_dtype</code>, <code>method</code>, <code>event_axis</code> and <code>rules</code>.
+<code>working_dtype="float64"</code> sets the core working-precision policy through <code>Limits</code>; it
+does not modify the supplied arrays. <code>verify_residuals=False</code> disables optional solve
+residual checks, while numerical failures and violated promises still produce a
+non-<code>OK</code> status and NaN. <code>errors="raise"</code> on a constructor makes every method raise on
+a failed answer.</p>
+<p><code>event_axis=0</code>, the default, reads events as columns; <code>event_axis=-1</code> reads them as
+rows, including for square <code>(n, n)</code> inputs. <code>log_prob</code>, <code>whiten</code> and <code>unwhiten</code> also
+accept an override. The density has the input shape with the event axis removed.
+Whitening preserves the entire input layout.</p>
 <p>A mean, canonical linear term, or Student-t location can have shape <code>(n, D)</code>.
 The <code>D</code> columns describe independent output channels sharing one covariance or scale.
 After removing the event axis, the first remaining axis must have size <code>D</code>; any
 following axes enumerate repeated observations. Thus <code>log_prob</code> of <code>(n, D, count)</code>
-returns <code>(D, count)</code>, and <a class="autorefs autorefs-internal" title="            sample" href="../../reference/distributions/#structax.distributions.Gaussian.sample"><code>sample(key, count=count)</code></a> returns <code>(n, D, count)</code>.
-Without <code>count</code>, sampling returns the same shape as the mean. Marginal variance is
-reported once as <code>(n,)</code>, since every channel shares it.</p>
+returns <code>(D, count)</code>, and <code>sample(key, num_samples=count)</code> returns <code>(n, D, count)</code>.
+Without <code>num_samples</code>, sampling returns the same shape as the mean. Marginal variance
+is reported once as <code>(n,)</code>, since every channel shares it.</p>
 <p><code>method</code> accepts a method or a mapping from query classes to methods, for example
-<code>{stx.queries.Apply: stx.CG(), stx.queries.LogDet: stx.SLQ(32),
-stx.queries.Diag: stx.XDiag(32)}</code>. Solves use the application policy, determinants use
-the determinant policy, and variances use the diagonal policy. Randomized query
-policies require an explicit caller <code>key=</code> on <code>log_prob</code>, <a class="autorefs autorefs-internal" title="            log_prob_queries" href="../../reference/distributions/#structax.distributions.Gaussian.log_prob_queries"><code>log_prob_queries</code></a>,
-<a class="autorefs autorefs-internal" title="            variance" href="../../reference/distributions/#structax.distributions.Gaussian.variance"><code>variance</code></a>, and <a class="autorefs autorefs-internal" title="            kl_divergence" href="../../reference/distributions/#structax.distributions.Gaussian.kl_divergence"><code>kl_divergence</code></a>; sampling also requires a key. Reusing a key reproduces
-the estimate. A single <a class="autorefs autorefs-internal" title="            CG
-
-
-  
-      dataclass
-  " href="../../reference/methods/#structax.methods.CG"><code>CG</code></a>, <a class="autorefs autorefs-internal" title="            MINRES
-
-
-  
-      dataclass
-  " href="../../reference/methods/#structax.methods.MINRES"><code>MINRES</code></a>, or <a class="autorefs autorefs-internal" title="            GMRES
-
-
-  
-      dataclass
-  " href="../../reference/methods/#structax.methods.GMRES"><code>GMRES</code></a> configures solves, <a class="autorefs autorefs-internal" title="            SLQ
-
-
-  
-      dataclass
-  " href="../../reference/methods/#structax.methods.SLQ"><code>SLQ</code></a> configures determinants, and
-<a class="autorefs autorefs-internal" title="            XDiag
-
-
-  
-      dataclass
-  " href="../../reference/methods/#structax.methods.XDiag"><code>XDiag</code></a> configures variances. <a class="autorefs autorefs-internal" title="            Lanczos
-
-
-  
-      dataclass
-  " href="../../reference/methods/#structax.methods.Lanczos"><code>Lanczos</code></a> configures sampling and whitening through
-core matrix-function actions; its <code>max_iterations</code> sets the projection size (at most
-30 by default). Unconfigured quantities use the core's exact planner.</p>
+<code>{stx.queries.Apply: stx.CG(), stx.queries.LogDet: stx.SLQ(num_probes=32),
+stx.queries.DiagonalEntries: stx.XDiag(num_probes=32)}</code>. Solves use the application
+policy, determinants the determinant policy, and variances the diagonal policy.
+Randomized query policies need an explicit <code>key=</code> on <code>log_prob</code>, <code>log_prob_terms</code>,
+<code>variance</code> and <code>kl_divergence</code>; sampling always needs a key. Reusing a key reproduces
+the estimate. A single <code>CG</code>, <code>MINRES</code> or <code>GMRES</code> configures solves, <code>SLQ</code> configures
+determinants, and <code>XDiag</code> configures variances. <code>Lanczos</code> configures sampling and
+whitening through core matrix-function actions. Unconfigured quantities use the
+core's exact planner.</p>
 <h2 id="complex-gaussians">Complex Gaussians<a class="headerlink" href="#complex-gaussians" title="Permanent link">&para;</a></h2>
 <p>A complex covariance, mean, or density argument selects a circularly symmetric
 complex normal. Its density is</p>
@@ -3514,40 +3489,36 @@ complex normal. Its density is</p>
 uses the corresponding complex formula without the real Gaussian's factor of one
 half. Student-t distributions use real scales and locations.</p>
 <h2 id="transformations-and-fusion">Transformations and fusion<a class="headerlink" href="#transformations-and-fusion" title="Permanent link">&para;</a></h2>
-<p><a class="autorefs autorefs-internal" title="            pushforward" href="../../reference/distributions/#structax.distributions.Gaussian.pushforward"><code>pushforward(A, offset=None)</code></a> returns the law of <code>A x + offset</code>.
-<a class="autorefs autorefs-internal" title="            marginal" href="../../reference/distributions/#structax.distributions.Gaussian.marginal"><code>marginal(indices)</code></a> selects coordinates in the requested order.
-<a class="autorefs autorefs-internal" title="            predict" href="../../reference/distributions/#structax.distributions.Gaussian.predict"><code>predict(H, noise=R, offset=None)</code></a> includes independent observation noise; it also
-accepts <code>noise_precision=W</code>. <a class="autorefs autorefs-internal" title="            cross_covariance" href="../../reference/distributions/#structax.distributions.Gaussian.cross_covariance"><code>cross_covariance(A, B)</code></a> returns the operator
-<code>A @ covariance @ B.H</code>, and omitting <code>B</code> returns <code>A @ covariance</code>.
-These expressions preserve structure and remain usable with core queries.</p>
-<p><a class="autorefs autorefs-internal" title="            whiten" href="../../reference/distributions/#structax.distributions.Gaussian.whiten"><code>whiten(x)</code></a> maps to unit covariance coordinates and <a class="autorefs autorefs-internal" title="            unwhiten" href="../../reference/distributions/#structax.distributions.Gaussian.unwhiten"><code>unwhiten(z)</code></a> reverses the map.
-<a class="autorefs autorefs-internal" title="            kl_divergence" href="../../reference/distributions/#structax.distributions.Gaussian.kl_divergence"><code>kl_divergence(other)</code></a> returns <code>KL(self || other)</code>.
-<a class="autorefs autorefs-internal" title="            multiply" href="../../reference/distributions/#structax.distributions.Gaussian.multiply"><code>multiply(other)</code></a> returns <code>(fused, log_Z)</code>, with
+<p><code>pushforward(A, offset=None)</code> returns the law of <code>A x + offset</code>. <code>marginal(indices)</code>
+selects coordinates in the requested order. <code>predict(H, noise=R, offset=None)</code> includes
+independent observation noise; it also accepts <code>noise_precision=W</code>.
+<code>cross_covariance(A, B)</code> returns the operator <code>A @ covariance @ B.H</code>, and omitting <code>B</code>
+returns <code>A @ covariance</code>. These expressions preserve structure and remain usable with
+core queries.</p>
+<p><code>whiten(x)</code> maps to unit-covariance coordinates and <code>unwhiten(z)</code> reverses the map.
+<code>kl_divergence(other)</code> returns <code>KL(self || other)</code>. <code>density_product(other)</code> returns
+<code>(fused, log_Z)</code>, with
 <code>self.log_prob(x) + other.log_prob(x) == log_Z + fused.log_prob(x)</code>.</p>
 <p>Noisy conditioning takes one of <code>noise</code> and <code>noise_precision</code>, and needs a positive
 definite prior; with neither, conditioning is exact. Either can be an operator, a
-positive scalar, or <a class="autorefs autorefs-internal" title="            positive" href="../../reference/operators/#structax.operators.positive.positive"><code>stx.positive(s)</code></a>.
-A precision operator may have zero diagonal weights to omit observations.
-When the covariance exposes a square root <code>L</code>, conditioning uses
-<code>L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H</code>; other cases retain the
-structured information-form update. Formation limits apply to every query.</p>
-<p>For sequential JAX updates, call <a class="autorefs autorefs-internal" title="            to_precision_dense" href="../../reference/distributions/#structax.distributions.Gaussian.to_precision_dense"><code>state = prior.to_precision_dense()</code></a> before
-<code>jax.lax.scan</code>, then use <a class="autorefs autorefs-internal" title="            condition_step" href="../../reference/distributions/#structax.distributions.Gaussian.condition_step"><code>state.condition_step(H, y, noise=R)</code></a> inside its body.
-This explicit materialization respects <code>limits.form</code> and gives a fixed dense
-precision and linear array shape throughout the scan.</p>
-<p><a class="autorefs autorefs-internal" title="            marginal" href="../../reference/distributions/#structax.distributions.StudentT.marginal"><code>StudentT.marginal(indices)</code></a> preserves the degrees of freedom.
-<a class="autorefs autorefs-internal" title="            condition_on" href="../../reference/distributions/#structax.distributions.StudentT.condition_on"><code>StudentT.condition_on(indices, values)</code></a> conditions on those coordinates and returns
-the remaining coordinates in ascending order. It adds the observed dimension to the
-degrees of freedom and scales the Schur complement by the residual quadratic.
-Partition conditioning accepts one output, since different output channels would
-in general require different scale operators. NumPy and PyTorch samples accept
-integer seeds or their native generators; JAX accepts integer seeds or random keys.</p>
-<p>Constructors accept <code>rules=</code> for custom reductions, and <a class="autorefs autorefs-internal" title="            factor" href="../../reference/distributions/#structax.distributions.Gaussian.factor"><code>factor()</code></a> preserves that
-rule set unless another is supplied explicitly. Unsupported method settings fail at
-construction. The standard error reported by a real Gaussian log density is half
-the log-determinant standard error when the quadratic term is exact. When several
-uncertain estimates contribute and their covariance is unknown, the aggregate
-standard error is unset. Diagnostic origins survive distribution composition.</p>
+positive scalar, or <code>stx.positive_scalar(s)</code>. A precision operator may have zero
+diagonal weights to omit observations. When the covariance exposes a square-root
+factor <code>L</code>, conditioning uses <code>L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H</code>; other cases
+retain the structured information-form update. The limits apply to every query.</p>
+<p>For sequential JAX updates, call <code>state = prior.to_dense_precision()</code> before
+<code>jax.lax.scan</code>, then use <code>state.precision_update(H, y, noise=R)</code> inside its body. This
+explicit materialization respects <code>limits.max_dense_entries</code> and keeps a fixed dense
+precision and linear-term shape throughout the scan.</p>
+<p><code>StudentT.marginal(indices)</code> preserves the degrees of freedom.
+<code>StudentT.condition_on_coordinates(indices, values)</code> conditions on those coordinates
+and returns the remaining coordinates in ascending order. It adds the observed
+dimension to the degrees of freedom and scales the Schur complement by the residual
+quadratic. NumPy and PyTorch samples accept integer seeds or their native generators;
+JAX accepts integer seeds or random keys.</p>
+<p>Constructors accept <code>rules=</code> for custom reductions, and <code>factor()</code> preserves that rule
+set unless another is supplied. Unsupported method settings fail at construction. The
+standard error reported by a real Gaussian log density is half the log-determinant
+standard error when the quadratic term is exact.</p>
 
 
 

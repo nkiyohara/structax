@@ -310,6 +310,8 @@
       
         
       
+        
+      
     
     
     
@@ -1605,6 +1607,8 @@
       
         
       
+        
+      
     
     
     
@@ -1664,6 +1668,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -3107,11 +3138,12 @@
 
 
 <h1 id="implicit-functions">Implicit functions<a class="headerlink" href="#implicit-functions" title="Permanent link">&para;</a></h1>
-<p><code>structax.implicit</code> finds roots, stationary points and fixed points by iterations whose
+<p><code>stx.implicit</code> finds roots, stationary points and fixed points by iterations whose
 linear steps are Structax solves with a structured Jacobian or Hessian. The iterations
-are not differentiated: first derivatives come from the implicit function theorem, as
-one more solve at the solution.</p>
-<p>Guide → <a href="../../guide/derivatives/#roots-and-optima">Derivatives: roots and optima</a></p>
+are never differentiated: the first derivative is one more planned solve at the
+solution, by the implicit function theorem, so memory does not grow with the number of
+iterations.</p>
+<p>Guide → <a href="../../guide/derivatives/">Derivatives</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3144,7 +3176,6 @@ one more solve at the solution.</p>
 </tr>
 </tbody>
 </table>
-<h2 id="solvers">Solvers<a class="headerlink" href="#solvers" title="Permanent link">&para;</a></h2>
 
 
 <div class="doc doc-object doc-module">
@@ -3158,7 +3189,8 @@ one more solve at the solution.</p>
 <p><code>find_root</code>, <code>minimize</code> and <code>fixed_point</code> run an iteration forward and
 differentiate its answer by the implicit function theorem: the derivative is one
 planned linear solve with the Jacobian at the solution, so no iteration is
-differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solvers for <code>minimize</code>.</p>
+differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solvers for <code>minimize</code>.
+Call the function’s <code>.results(...)</code> method to retain status and diagnostics with the solution.</p>
 
 
 
@@ -3180,6 +3212,15 @@ differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solve
 
 
 
+
+
+  </div>
+
+    </div>
+
+</div><h2 id="solvers">Solvers<a class="headerlink" href="#solvers" title="Permanent link">&para;</a></h2>
+
+
 <div class="doc doc-object doc-function">
 
 
@@ -3197,19 +3238,19 @@ differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solve
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">linear_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">inner_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">1e-10</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">50</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
@@ -3217,13 +3258,13 @@ differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solve
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3235,18 +3276,20 @@ differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solve
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Solve <code>residual(x, *args) = 0</code> by damped Newton iteration.</p>
 <p>States may be scalars, ND arrays or PyTrees of inexact arrays. The residual
 preserves their tree, leaf shapes and fields. <code>jacobian(x, *args)</code> returns
-an operator on flattened coordinates in JAX tree order, with each leaf in
-row-major order. The default uses AD. Up to 256 default coordinates receive
+an operator on flattened coordinates in the tree order of the state's array
+library, with each leaf in row-major order: JAX sorts dict keys, and PyTorch
+states use PyTorch's own PyTree registry, which keeps insertion order.
+The default uses AD. Up to 256 default coordinates receive
 a dense formation budget; larger systems need structure, an iterative
-<code>linear_method</code> or explicit <code>limits</code>.</p>
+<code>inner_method</code> or explicit <code>limits</code>.</p>
 <p>Complex states are holomorphic by default. <code>holomorphic=False</code> represents
 each complex leaf by its real entries followed by its imaginary entries;
 mixed real/complex trees are then allowed. A supplied Jacobian must act on
@@ -3260,7 +3303,12 @@ JAX maps solves with vmap; PyTorch executes the batch sequentially.</p>
 return NaN values and first derivatives with the failure status. Derivatives
 with respect to <code>args</code> use the implicit equation at the returned point;
 <code>x0</code> only selects a solution branch and has zero derivative.</p>
-<p><code>linear_method</code> controls Newton's linear solves. <code>derivative_method</code> defaults to
+<p>Derivatives flow through <code>args</code> only. Pass every parameter you
+differentiate, trace or map as an argument: a PyTorch tensor that requires a
+gradient or a JAX tracer captured by the residual's closure, its default
+values or <code>functools.partial</code> raises <code>ValueError</code> instead of silently
+receiving a zero derivative.</p>
+<p><code>inner_method</code> controls Newton's linear solves. <code>derivative_method</code> defaults to
 that method; <code>derivative_method="direct"</code> explicitly selects direct solves.
 <code>derivative_rtol</code> overrides the iterative relative tolerance
 for both JVP and VJP. Direct derivatives retain one factor at the final
@@ -3290,7 +3338,7 @@ Only first derivatives are supported.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            BFGS
 
 
@@ -3302,25 +3350,25 @@ Only first derivatives are supported.</p>
   
       dataclass
    (structax.implicit._solvers.LBFGS)" href="./#structax.implicit.LBFGS">LBFGS</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">linear_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">inner_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">constraints</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">check_minimum</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">verify_minimum</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">1e-10</span><span class="p">,</span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">50</span><span class="p">,</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
@@ -3328,13 +3376,13 @@ Only first derivatives are supported.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3345,10 +3393,10 @@ Only first derivatives are supported.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Minimize a real scalar objective, optionally subject to <code>A @ x = b</code>.</p>
 <p>States may be arrays or PyTrees, with the batching controls of <code>find_root</code>.
@@ -3356,17 +3404,21 @@ Complex leaves use real coordinates; Hessians and constraint columns act on
 that flattened order (real then imaginary per complex leaf). Constraints
 are shared across independent batches. Constrained results are
 <code>(state, multiplier)</code>, satisfying <code>grad(f) + A.H @ multiplier = 0</code>.
-Arguments and the numeric leaves of <code>constraints=(A, b)</code> are differentiable.</p>
+Arguments and the numeric leaves of <code>constraints=(A, b)</code> are differentiable.
+As in <code>find_root</code>, a differentiable array captured by the objective raises
+<code>ValueError</code>; pass it as an argument.</p>
 <p><code>BFGS()</code> and <code>LBFGS(history_size=10)</code> select Armijo quasi-Newton iterations;
-<code>method=None</code> selects Newton, with <code>linear_method</code> choosing its linear solver.
+<code>method=None</code> selects Newton, with <code>inner_method</code> choosing its linear solver.
 Constraints cannot be combined
 with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
 equation, using the same derivative controls as <code>find_root</code>.</p>
 <p>By default, Hessian/KKT inertia certifies strict local minimality, including
 stationary initial states. Singular solutions are UNRESOLVED and negative
-feasible curvature is VIOLATED. Set <code>check_minimum=False</code> to request only
+feasible curvature is VIOLATED. Set <code>verify_minimum=False</code> to request only
 stationarity, useful for matrix-free solves without a certificate budget.
-Certificates obey <code>limits</code> and do not establish global convexity.</p>
+Certificates obey <code>limits</code> and do not establish global convexity.
+Every method also evaluates the objective at the returned state: a nonfinite
+value is UNRESOLVED, even when its gradient and Hessian are finite.</p>
 
 
     </div>
@@ -3390,7 +3442,7 @@ Certificates obey <code>limits</code> and do not establish global convexity.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">]</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">]</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">history_size</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">5</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">damping</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="mf">1.0</span><span class="p">,</span>
@@ -3402,7 +3454,7 @@ Certificates obey <code>limits</code> and do not establish global convexity.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3411,13 +3463,13 @@ Certificates obey <code>limits</code> and do not establish global convexity.</p>
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">holomorphic</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="n">ndims</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
 <a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="n">in_axes</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3426,10 +3478,10 @@ Certificates obey <code>limits</code> and do not establish global convexity.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Solve <code>x = function(x, *args)</code> with Anderson acceleration.</p>
 <p>Coordinates and batches follow <code>find_root</code>. <code>history_size=0</code> selects
@@ -3447,53 +3499,18 @@ Jacobian of the RESIDUAL <code>x - function(x, *args)</code> in flattened coordi
 save a factor in the primal. Success requires the fixed-point residual norm
 &lt;= <code>atol</code>. Divergence/exhaustion returns a failure status and NaN values
 and derivatives. Anderson acceleration does not guarantee convergence.</p>
+<p>The residual is measured at the state the function receives and the solver
+returns, with every leaf in its own dtype. A float32 leaf beside float64
+leaves therefore converges only as far as float32 resolves <code>x - function(x)</code>;
+choose <code>atol</code> accordingly. As in <code>find_root</code>, a differentiable array
+captured by <code>function</code> raises <code>ValueError</code>; pass it as an argument.</p>
 <p>Anderson, <em>Iterative Procedures for Nonlinear Integral Equations</em>, JACM 1965,
 DOI: 10.1145/321296.321305.</p>
 
 
     </div>
 
-</div>
-
-
-
-  </div>
-
-    </div>
-
 </div><h2 id="quasi-newton-methods">Quasi-Newton methods<a class="headerlink" href="#quasi-newton-methods" title="Permanent link">&para;</a></h2>
-
-
-<div class="doc doc-object doc-module">
-
-
-
-
-    <div class="doc doc-contents first">
-
-        <p>Roots, stationary points and accelerated fixed points with implicit derivatives.</p>
-<p><code>find_root</code>, <code>minimize</code> and <code>fixed_point</code> run an iteration forward and
-differentiate its answer by the implicit function theorem: the derivative is one
-planned linear solve with the Jacobian at the solution, so no iteration is
-differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solvers for <code>minimize</code>.</p>
-
-
-
-
-
-
-
-
-
-
-<div class="doc doc-children">
-
-
-
-
-
-
-
 
 
 <div class="doc doc-object doc-class">
@@ -3511,28 +3528,28 @@ differentiated. <code>BFGS</code> and <code>LBFGS</code> name quasi-Newton solve
 <a href="#structax.implicit.BFGS" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">BFGS</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">scale</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mf">1.0</span><span class="p">),</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">solve</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">inner_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="p">)</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
               Bases: <code><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></code></p>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></code></p>
 
 
 
         <p>BFGS primal iterations; implicit derivatives use the exact final Hessian.</p>
-<p><code>scale</code> is the positive initial inverse-Hessian scale. <code>solve</code> optionally
+<p><code>scale</code> is the positive initial inverse-Hessian scale. <code>inner_method</code> optionally
 names the linear method used for implicit derivatives, such as <code>stx.CG()</code>.
 The full history is retained, bounded by <code>max_iterations</code>.</p>
 
@@ -3580,17 +3597,17 @@ The full history is retained, bounded by <code>max_iterations</code>.</p>
 <a href="#structax.implicit.LBFGS" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">LBFGS</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">scale</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mf">1.0</span><span class="p">),</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">solve</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">inner_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">history_size</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">10</span><span class="p">),</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
               Bases: <code><a class="autorefs autorefs-internal" title="            BFGS
 
@@ -3622,15 +3639,6 @@ The full history is retained, bounded by <code>max_iterations</code>.</p>
 
 
 
-
-
-
-
-  </div>
-
-    </div>
-
-</div>
 
 
 

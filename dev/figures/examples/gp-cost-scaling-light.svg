@@ -50,13 +50,13 @@
 <circle class="dot f-muted" cx="311.3" cy="170.1" r="3.5"/>
 <circle class="dot f-muted" cx="366.3" cy="138.1" r="3.5"/>
 <circle class="dot f-muted" cx="421.2" cy="106.1" r="3.5"/>
-<polyline class="line s-violet" points="146.5,284.7 201.4,273.7 256.4,262.8 311.3,251.8 366.3,240.8 421.2,229.8"/>
-<circle class="dot f-violet" cx="146.5" cy="284.7" r="3.5"/>
-<circle class="dot f-violet" cx="201.4" cy="273.7" r="3.5"/>
-<circle class="dot f-violet" cx="256.4" cy="262.8" r="3.5"/>
-<circle class="dot f-violet" cx="311.3" cy="251.8" r="3.5"/>
-<circle class="dot f-violet" cx="366.3" cy="240.8" r="3.5"/>
-<circle class="dot f-violet" cx="421.2" cy="229.8" r="3.5"/>
+<polyline class="line s-violet" points="146.5,285.0 201.4,274.1 256.4,263.1 311.3,252.1 366.3,241.1 421.2,230.1"/>
+<circle class="dot f-violet" cx="146.5" cy="285.0" r="3.5"/>
+<circle class="dot f-violet" cx="201.4" cy="274.1" r="3.5"/>
+<circle class="dot f-violet" cx="256.4" cy="263.1" r="3.5"/>
+<circle class="dot f-violet" cx="311.3" cy="252.1" r="3.5"/>
+<circle class="dot f-violet" cx="366.3" cy="241.1" r="3.5"/>
+<circle class="dot f-violet" cx="421.2" cy="230.1" r="3.5"/>
 <polyline class="line s-blue" points="146.5,318.9 201.4,304.0 256.4,291.0 311.3,278.1 366.3,265.4 421.2,252.8"/>
 <circle class="dot f-blue" cx="146.5" cy="318.9" r="3.5"/>
 <circle class="dot f-blue" cx="201.4" cy="304.0" r="3.5"/>
@@ -100,20 +100,20 @@
 <circle class="dot f-muted" cx="754.3" cy="165.4" r="3.5"/>
 <circle class="dot f-muted" cx="809.3" cy="128.1" r="3.5"/>
 <circle class="dot f-muted" cx="864.2" cy="90.7" r="3.5"/>
-<polyline class="line s-violet" points="589.5,257.8 644.4,238.4 699.4,218.9 754.3,199.2 809.3,179.5 864.2,159.6"/>
-<circle class="dot f-violet" cx="589.5" cy="257.8" r="3.5"/>
-<circle class="dot f-violet" cx="644.4" cy="238.4" r="3.5"/>
-<circle class="dot f-violet" cx="699.4" cy="218.9" r="3.5"/>
-<circle class="dot f-violet" cx="754.3" cy="199.2" r="3.5"/>
-<circle class="dot f-violet" cx="809.3" cy="179.5" r="3.5"/>
-<circle class="dot f-violet" cx="864.2" cy="159.6" r="3.5"/>
-<polyline class="line s-blue" points="589.5,312.3 644.4,268.2 699.4,249.5 754.3,230.9 809.3,212.2 864.2,193.5"/>
-<circle class="dot f-blue" cx="589.5" cy="312.3" r="3.5"/>
-<circle class="dot f-blue" cx="644.4" cy="268.2" r="3.5"/>
-<circle class="dot f-blue" cx="699.4" cy="249.5" r="3.5"/>
-<circle class="dot f-blue" cx="754.3" cy="230.9" r="3.5"/>
-<circle class="dot f-blue" cx="809.3" cy="212.2" r="3.5"/>
-<circle class="dot f-blue" cx="864.2" cy="193.5" r="3.5"/>
+<polyline class="line s-violet" points="589.5,265.4 644.4,245.8 699.4,226.1 754.3,206.2 809.3,186.2 864.2,166.1"/>
+<circle class="dot f-violet" cx="589.5" cy="265.4" r="3.5"/>
+<circle class="dot f-violet" cx="644.4" cy="245.8" r="3.5"/>
+<circle class="dot f-violet" cx="699.4" cy="226.1" r="3.5"/>
+<circle class="dot f-violet" cx="754.3" cy="206.2" r="3.5"/>
+<circle class="dot f-violet" cx="809.3" cy="186.2" r="3.5"/>
+<circle class="dot f-violet" cx="864.2" cy="166.1" r="3.5"/>
+<polyline class="line s-blue" points="589.5,313.1 644.4,268.5 699.4,249.8 754.3,231.2 809.3,212.5 864.2,193.8"/>
+<circle class="dot f-blue" cx="589.5" cy="313.1" r="3.5"/>
+<circle class="dot f-blue" cx="644.4" cy="268.5" r="3.5"/>
+<circle class="dot f-blue" cx="699.4" cy="249.8" r="3.5"/>
+<circle class="dot f-blue" cx="754.3" cy="231.2" r="3.5"/>
+<circle class="dot f-blue" cx="809.3" cy="212.5" r="3.5"/>
+<circle class="dot f-blue" cx="864.2" cy="193.8" r="3.5"/>
 </g>
 <rect class="legend-box" x="521.0" y="86.0" width="142.0" height="59.0" rx="4"/>
 <text class="legend" x="555.0" y="102.0">dense Cholesky</text>

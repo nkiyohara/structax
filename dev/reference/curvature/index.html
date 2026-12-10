@@ -310,6 +310,8 @@
       
         
       
+        
+      
     
     
     
@@ -1605,6 +1607,8 @@
       
         
       
+        
+      
     
     
     
@@ -1664,6 +1668,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -2685,10 +2716,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.curvature.layernorm_jacobian" class="md-nav__link">
+  <a href="#structax.curvature.layer_norm_jacobian" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;layernorm_jacobian
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;layer_norm_jacobian
       </span>
     </span>
   </a>
@@ -2696,10 +2727,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.curvature.rmsnorm_jacobian" class="md-nav__link">
+  <a href="#structax.curvature.rms_norm_jacobian" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;rmsnorm_jacobian
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;rms_norm_jacobian
       </span>
     </span>
   </a>
@@ -3046,10 +3077,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.curvature.layernorm_jacobian" class="md-nav__link">
+  <a href="#structax.curvature.layer_norm_jacobian" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;layernorm_jacobian
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;layer_norm_jacobian
       </span>
     </span>
   </a>
@@ -3057,10 +3088,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.curvature.rmsnorm_jacobian" class="md-nav__link">
+  <a href="#structax.curvature.rms_norm_jacobian" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;rmsnorm_jacobian
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;rms_norm_jacobian
       </span>
     </span>
   </a>
@@ -3227,9 +3258,11 @@
 
 
 <h1 id="curvature">Curvature<a class="headerlink" href="#curvature" title="Permanent link">&para;</a></h1>
-<p><code>structax.curvature</code> builds the curvature matrices of second-order optimization and
-Laplace approximations as operators, so <code>solve</code>, <code>logdet</code>, <code>diagonal(inv(H))</code> and
-<code>sample</code> apply to them directly. Core Structax never imports this module.</p>
+<p><code>stx.curvature</code> builds the curvature matrices of second-order optimization and Laplace
+approximations as operators, so <code>stx.solve</code>, <code>stx.logdet</code>, <code>stx.diagonal(stx.inv(H))</code>
+and <code>stx.sample</code> apply to them directly. A K-FAC solve costs one eigendecomposition of each
+Kronecker factor instead of a factorization of order <span class="arithmatex">\(p\)</span>, and a Gauss–Newton matrix is applied through its Jacobian
+without being formed.</p>
 <p>Guide → <a href="../../guide/curvature/">Curvature</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
 <table>
@@ -3265,11 +3298,11 @@ Laplace approximations as operators, so <code>solve</code>, <code>logdet</code>,
 <td><span class="arithmatex">\(\operatorname{diag}(p) - p p^{\mathsf T}\)</span></td>
 </tr>
 <tr>
-<td><a href="#structax.curvature.layernorm_jacobian"><code>layernorm_jacobian</code></a><code>(x, eps=, weight=)</code></td>
+<td><a href="#structax.curvature.layer_norm_jacobian"><code>layer_norm_jacobian</code></a><code>(x, eps=, weight=)</code></td>
 <td>Jacobian of <span class="arithmatex">\(w \odot (x - \bar x) / \sqrt{\operatorname{var} x + \varepsilon}\)</span></td>
 </tr>
 <tr>
-<td><a href="#structax.curvature.rmsnorm_jacobian"><code>rmsnorm_jacobian</code></a><code>(x, eps=, weight=)</code></td>
+<td><a href="#structax.curvature.rms_norm_jacobian"><code>rms_norm_jacobian</code></a><code>(x, eps=, weight=)</code></td>
 <td>Jacobian of <span class="arithmatex">\(w \odot x / \sqrt{\overline{x^2} + \varepsilon}\)</span></td>
 </tr>
 <tr>
@@ -3286,7 +3319,6 @@ Laplace approximations as operators, so <code>solve</code>, <code>logdet</code>,
 </tr>
 </tbody>
 </table>
-<h2 id="builders">Builders<a class="headerlink" href="#builders" title="Permanent link">&para;</a></h2>
 
 
 <div class="doc doc-object doc-module">
@@ -3321,6 +3353,15 @@ directions with shared work, pass them as columns to <code>stx.solve(H, rhs)</co
 
 
 
+
+
+  </div>
+
+    </div>
+
+</div><h2 id="builders">Builders<a class="headerlink" href="#builders" title="Permanent link">&para;</a></h2>
+
+
 <div class="doc doc-object doc-function">
 
 
@@ -3339,16 +3380,16 @@ directions with shared work, pass them as columns to <code>stx.solve(H, rhs)</co
 
   
       dataclass
-   (structax.properties.Property)" href="../properties/#structax.properties.Property">Property</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
+   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Kronecker-factored approximate curvature <code>A ⊗ G + damping I</code>.</p>
 <p>Array factors are promised positive semidefinite. Operator factors retain
@@ -3379,10 +3420,10 @@ See Martens and Grosse (2015), https://proceedings.mlr.press/v37/martens15.html.
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Factored damping <code>(A + damping_a I) ⊗ (G + damping_g I)</code>.</p>
 <p>The shifts act on the factors and introduce cross terms when expanded.
@@ -3408,10 +3449,10 @@ Array factors are promised positive semidefinite.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Eigenvalue-corrected K-FAC <code>Q diag(scale + damping) Qᴴ</code>, with <code>Q = QA ⊗ QG</code>.</p>
 <p>Both bases are square and unitary. <code>scale</code> contains nonnegative eigenvalues
@@ -3437,7 +3478,7 @@ See George et al. (2018), https://arxiv.org/abs/1806.03884.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">weights</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">damping</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
@@ -3446,10 +3487,10 @@ See George et al. (2018), https://arxiv.org/abs/1806.03884.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Generalized Gauss–Newton <code>Jᴴ W J + damping I</code>, with identity weights by default.</p>
 <p>A weights vector supplies a diagonal with promised nonnegative entries.
@@ -3475,10 +3516,10 @@ A weights operator retains its properties.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Empirical Fisher <code>U Uᴴ / m + damping I</code>, with gradients in columns of <code>(p, m)</code> U.</p>
 
@@ -3500,10 +3541,10 @@ A weights operator retains its properties.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p><code>diag(p) - p pᵀ</code> for a probability vector <code>p</code>.</p>
 <p>The all-ones vector is in the null space. Use explicit damping, gauge fixing,
@@ -3527,10 +3568,10 @@ or <code>stx.pinv</code> for solves.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Categorical logits Fisher metric, equal to <code>softmax_jacobian(probs)</code>.</p>
 
@@ -3542,22 +3583,22 @@ or <code>stx.pinv</code> for solves.</p>
 <div class="doc doc-object doc-function">
 
 
-<h3 id="structax.curvature.layernorm_jacobian" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">layernorm_jacobian</span>
+<h3 id="structax.curvature.layer_norm_jacobian" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">layer_norm_jacobian</span>
 
 
-<a href="#structax.curvature.layernorm_jacobian" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">layernorm_jacobian</span><span class="p">(</span>
+<a href="#structax.curvature.layer_norm_jacobian" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">layer_norm_jacobian</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">eps</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">1e-05</span><span class="p">,</span> <span class="n">weight</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="kc">None</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Jacobian of <code>w * (x - mean(x)) / sqrt(var(x) + eps)</code> for a real vector.</p>
 
@@ -3569,22 +3610,22 @@ or <code>stx.pinv</code> for solves.</p>
 <div class="doc doc-object doc-function">
 
 
-<h3 id="structax.curvature.rmsnorm_jacobian" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">rmsnorm_jacobian</span>
+<h3 id="structax.curvature.rms_norm_jacobian" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">rms_norm_jacobian</span>
 
 
-<a href="#structax.curvature.rmsnorm_jacobian" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">rmsnorm_jacobian</span><span class="p">(</span>
+<a href="#structax.curvature.rms_norm_jacobian" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">rms_norm_jacobian</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">eps</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">1e-05</span><span class="p">,</span> <span class="n">weight</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="kc">None</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Jacobian of <code>w * x / sqrt(mean(x**2) + eps)</code> for a real vector.</p>
 
@@ -3606,10 +3647,10 @@ or <code>stx.pinv</code> for solves.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Dirichlet Fisher metric <code>diag(ψ₁(alpha)) - ψ₁(sum(alpha)) 1 1ᵀ</code>.</p>
 <p>Concentrations must be positive. The metric is positive definite for two
@@ -3633,10 +3674,10 @@ or more concentrations and zero for a single concentration.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>BFGS Hessian from chronological step and gradient-change columns.</p>
 <p>Start at <code>scale * I</code> and retain a rank-at-most-<code>2 * history</code> update.
@@ -3665,24 +3706,16 @@ invalid histories yield non-OK, NaN query results. No damping is added.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
 
         <p>Inverse BFGS as <code>scale * I + U V.T</code>, equivalent to the two-loop action.</p>
 <p><code>scale</code> scales the initial inverse Hessian. Thus this is the inverse of
 <code>bfgs(s, y, scale=1 / scale)</code>. The history conventions, complexity and
 invalid-data behavior are those of <code>bfgs</code>.</p>
 
-
-    </div>
-
-</div>
-
-
-
-  </div>
 
     </div>
 
