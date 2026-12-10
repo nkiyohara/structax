@@ -14,7 +14,7 @@ from fractions import Fraction
 from functools import cached_property, lru_cache, total_ordering
 from html import escape
 from math import ceil, log2
-from numbers import Number
+from numbers import Integral, Number
 from operator import index
 from typing import Any
 
@@ -22,7 +22,7 @@ from typing import Any
 @dataclass(frozen=True)
 class _Log2:
     terms: tuple
-    measured: float = field(compare=False)
+    measured: int | Fraction = field(compare=False)
     ceiling: bool = False
 
     @cached_property
@@ -67,6 +67,14 @@ def _coefficient(value):
     return value
 
 
+def _rational(value):
+    if isinstance(value, Integral):
+        return int(value)
+    if not isinstance(value, Fraction):
+        value = Fraction(*value.as_integer_ratio())
+    return _coefficient(value)
+
+
 def _constant_value(terms):
     total = 0
     for powers, coefficient in terms:
@@ -88,13 +96,18 @@ class Poly:
     """A polynomial in named sizes with rational coefficients, kept in canonical form
     so that like terms combine: `10 m^3 + 10 n^3 + m n`.
 
-    `value` is the number it has for the sizes at hand. Sums, products and integer
-    powers of polynomials are polynomials; a factor such as `log₂ n` is kept as an atom.
-    Comparisons use `value`.
+    `value` is the number it has for the sizes at hand. It is stored exactly so
+    grouping work by stage preserves the total. Sums, products and integer powers
+    of polynomials are polynomials. A factor such as `log₂ n` is kept as an atom,
+    with its numerical approximation evaluated once. Comparisons use `value`.
     """
 
     terms: tuple[tuple[tuple[tuple[str | _Log2, int], ...], Any], ...]
-    value: float
+    value: int | Fraction
+
+    def __post_init__(self):
+        if type(self.value) is not int:
+            object.__setattr__(self, "value", _rational(self.value))
 
     @cached_property
     def _canonical(self):
@@ -112,7 +125,9 @@ class Poly:
     def constant(cls, value):
         if isinstance(value, cls):
             return value
-        terms = (((), _coefficient(Fraction(value))),) if value else ()
+        if type(value) is not int:
+            value = _rational(value)
+        terms = (((), value),) if value else ()
         return cls(terms, value)
 
     @classmethod
@@ -229,7 +244,7 @@ class Poly:
 
     def __truediv__(self, other):
         other = Poly.constant(other)
-        value = self.value / other.value
+        value = Fraction(self.value, other.value)
         if len(other.terms) == 1:
             ((divisor, coefficient),) = other.terms
             terms = []

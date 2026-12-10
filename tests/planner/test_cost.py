@@ -1,5 +1,7 @@
 """The dominant stage uses evaluated work without changing cost displays."""
 
+from fractions import Fraction
+
 import jax.numpy as jnp
 
 import structax as stx
@@ -26,3 +28,17 @@ def test_plan_cost_exposes_the_dominant_stage():
     assert plan.explain() == explanation
     assert str(plan.cost()) == plain
     assert plan.cost()._repr_html_() == html
+
+
+def test_stage_work_matches_program_for_fractional_flops():
+    diagonal = stx.diag(jnp.arange(1, 9, dtype=jnp.float32), stx.positive_definite)
+    update = stx.low_rank(jnp.full((8, 2), 0.125, dtype=jnp.float32))
+    query = stx.solve(diagonal + update, jnp.ones(8, dtype=jnp.float32))
+    target = stx.api.HardwareProfile("fixed rates", flops_per_second=1, bytes_per_second=1)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=64, cost_model=target))
+
+    cost = plan.cost()
+    reported = sum(cost.queries.values(), cost.factor) + cost.checks
+    assert reported == plan._program.work
+    assert sum((stage.work for stage in plan.telemetry), Work()) == reported
+    assert dict(reported.kernel_flops)["other"] == Fraction(260, 3)

@@ -69,20 +69,38 @@ class Builder:
         self.held = {}
         self.norm_direction = None
         self._known = {}
-        self._defined = set(self.inputs)
+        self._defined = {}
+        self._define(self.inputs)
         self._outer = None
         self._tokens = []
 
     def __enter__(self):
-        self._tokens.append(active_builder.set(self))
+        parent = active_builder.get(None)
+        enclosing = parent._tokens[-1][1] if parent is not None else ()
+        self._tokens.append((active_builder.set(self), (*enclosing, self._defined)))
         return self
 
     def __exit__(self, *error):
-        active_builder.reset(self._tokens.pop())
+        token, _ = self._tokens.pop()
+        active_builder.reset(token)
 
     def visible(self, value):
         """Whether `value` is defined in this builder or in one that encloses it."""
         return value in self._defined or (self._outer is not None and self._outer.visible(value))
+
+    def _define(self, values):
+        for value in values:
+            self._defined.setdefault(value, len(self._defined))
+
+    def definition_order(self, value):
+        """The scope and position of an SSA definition in the active traces."""
+        # A trial builder can inspect the inputs of a surrounding trace without
+        # treating them as local definitions or hoisting instructions into it.
+        _, scopes = self._tokens[-1]
+        for depth, definitions in enumerate(reversed(scopes)):
+            if value in definitions:
+                return -depth, definitions[value]
+        return None
 
     def emit(self, op: str, *inputs: Any, **static: Any) -> tuple[Value, ...]:
         """The outputs of `op` on these inputs: an existing instruction's when an equal
@@ -163,7 +181,7 @@ class Builder:
                 for i, (shape, dtype) in enumerate(descriptions)
             )
             self._known[key] = outputs
-            self._defined.update(outputs)
+            self._define(outputs)
             self.body.append(Instruction(op, operands, options, outputs, work))
         return self._known[key]
 
@@ -232,7 +250,7 @@ class Builder:
         values = tuple(
             Value(shape, dtype, repeats=repeats) for shape, dtype in self.descriptions(query)
         )
-        self._defined.update(values)
+        self._define(values)
         result = values[0] if len(values) == 1 else values
         self.holes.append((query, result, columns, 1))
         if columns and isinstance(query, Apply) and not isinstance(query.vector, Operator):
@@ -327,14 +345,17 @@ def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, ke
     """An exact nonnegative score, so rounding in the search cannot invalidate pruning."""
     if target is None:
         return 0
+
+    def measured(amount):
+        value = getattr(amount, "value", amount)
+        return float(value) if isinstance(value, Fraction) else value
+
     value = target.estimate(
-        getattr(flops, "value", flops),
+        measured(flops),
         operand_bytes,
         instructions,
-        depth=getattr(depth, "value", depth),
-        kernel_flops=tuple(
-            (name, getattr(amount, "value", amount)) for name, amount in kernel_flops
-        ),
+        depth=measured(depth),
+        kernel_flops=tuple((name, measured(amount)) for name, amount in kernel_flops),
     )
     try:
         if isinstance(value, (bool, np.bool_)):

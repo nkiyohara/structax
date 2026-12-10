@@ -6,6 +6,7 @@ from itertools import chain
 from .. import kernels
 from ..backends import canonical_dtype
 from ..fields import array_leaves
+from ..kernels.declare import SymbolicValue, active_builder
 from ..operators import Identity, Operator, Zero, operators_in, same
 from ..operators.helpers import promote_dtypes
 from ..properties import isometry, unitary
@@ -73,11 +74,23 @@ def _sort_keys(values):
     return tuple(palette[v] for v in values)
 
 
+def _storage_order(value):
+    # A rebuilt plan has fresh SSA objects, but defines them in the same order.
+    if isinstance(value, SymbolicValue) and (builder := active_builder.get(None)) is not None:
+        if (position := builder.definition_order(value)) is not None:
+            return (0, *position)
+    return (1, id(value))
+
+
 def _orbit_order(labeling, nodes, wires):
     # Equal encodings are genuine automorphisms. Keep existing storage slots
     # stable under permutations of the same operands without coloring by value.
     encoding, fs, ws = labeling
-    return encoding, tuple(id(nodes[i].value) for i in fs), tuple(id(wires[i].weight) for i in ws)
+    return (
+        encoding,
+        tuple(_storage_order(nodes[i].value) for i in fs),
+        tuple(_storage_order(wires[i].weight) for i in ws),
+    )
 
 
 def _label_component(
@@ -126,7 +139,7 @@ def _label_component(
             # Choose a cell by invariant sort_key, independent of input traversal.
             cell = min(unresolved, key=lambda g: (len(g), fc[g[0]]))
             representatives = {}
-            for i in sorted(cell, key=lambda i: id(nodes[fs[i]].value)):
+            for i in sorted(cell, key=lambda i: _storage_order(nodes[fs[i]].value)):
                 representatives.setdefault(ports[i], i)
             return min(
                 (
@@ -135,7 +148,7 @@ def _label_component(
                 ),
                 key=lambda r: _orbit_order(r, nodes, wires),
             )
-        order = sorted(fs, key=lambda i: (fc[fn[i]], id(nodes[i].value)))
+        order = sorted(fs, key=lambda i: (fc[fn[i]], _storage_order(nodes[i].value)))
         ordered_wires = tuple(
             dict.fromkeys(
                 chain(

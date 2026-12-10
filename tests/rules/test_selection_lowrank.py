@@ -80,6 +80,27 @@ def test_contiguous_structured_closures(float64_backend, kind):
     )
 
 
+def test_semiseparable_range_apply_uses_contiguous_slice(float64_backend):
+    xp = float64_backend.array
+    n = 12
+    diagonal = np.arange(1.0, n + 1)
+    u = diagonal[:, None] / n
+    transitions = np.linspace(0.25, 0.75, n - 1)[:, None]
+    operator = stx.state_space.semiseparable(
+        xp(diagonal), xp(u), xp(np.ones_like(u)), xp(transitions)
+    )
+    selection = stx.selection(range(3, 6), n)
+    x = np.array([1.0, -2.0, 3.0])
+    lower = np.zeros((3, 3))
+    lower[1, 0] = u[4, 0] * transitions[3, 0]
+    lower[2, 0] = u[5, 0] * np.prod(transitions[3:5, 0])
+    lower[2, 1] = u[5, 0] * transitions[4, 0]
+    expected = (np.diag(diagonal[3:6]) + lower + lower.T) @ x
+
+    plan = answer(stx.apply(selection @ operator @ selection.H, xp(x)), expected)
+    assert "select_contiguous" in plan.explain(brief=True)
+
+
 def test_selection_distribution_and_lowrank(float64_backend):
     xp = float64_backend.array
     rng = np.random.default_rng(31)

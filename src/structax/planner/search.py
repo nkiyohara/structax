@@ -835,7 +835,15 @@ class _Search:
                     result = operator
                     if template is not None and not operators.same(original, operator):
                         result = _in_entry_template(operator, template, "stored form")
-                body = (*prefix, *stored.body)
+                # A rewrite can produce the requested form while emitting kernels.
+                body, work, size, seconds = fragment(
+                    (*prefix, *stored.body),
+                    operand(result, self.backend).values,
+                    (),
+                    (),
+                    self.default_dtype,
+                    self.limits.cost_model,
+                )
                 verified = self._verified(rewrites, (), body)
                 yield Candidate(
                     goal,
@@ -851,6 +859,7 @@ class _Search:
                     relied_on=tuple(
                         p for p in self._assumptions(rewrites, ()) if p not in verified
                     ),
+                    cost=CandidateCost(work, size, seconds),
                 )
                 continue
             matching = {}

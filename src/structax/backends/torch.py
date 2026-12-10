@@ -670,6 +670,9 @@ def _tangent(jvp, inputs, outputs, count, *flat):
 
 
 class _FirstDerivative(torch.autograd.Function):
+    # jacrev batches cotangents of first derivatives through this boundary.
+    generate_vmap_rule = True
+
     @staticmethod
     def forward(function, *args):
         return function(*args)

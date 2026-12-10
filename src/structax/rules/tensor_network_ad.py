@@ -164,10 +164,12 @@ def _operator_scalar(network, seed):
         )
     }
     structured = any(isinstance(node.value, Operator) for node in network.nodes)
+    # For a scalar contraction, insert the variation before contracting with
+    # the seed so that the planner can close the wires without forming a tensor.
     environments = {
         key: occurrence_environment(network, seed, key, slot)
         for key, slot in slots.items()
-        if not structured
+        if (not structured and network.signature.axes)
         or isinstance(slot_storage(slot), Diagonal)
         or has_nested_action(slot_storage(slot))
     }
@@ -180,8 +182,7 @@ def _operator_scalar(network, seed):
             if key in environments:
                 term = _pair_occurrence(environments[key], slot_storage(slot), change)
             else:
-                # Keep the structured factors in their primal action direction.
-                # An open hole may instead need their entries to apply a transpose.
+                # Keep any structured factors in their primal action direction.
                 term = kernels.real(
                     _entries(pair_networks(seed, insert_direction(network, key, change)))
                 )
