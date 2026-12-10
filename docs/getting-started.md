@@ -26,10 +26,10 @@ enables 64-bit JAX, which float64 and complex128 inputs need.
 ## Write the model once
 
 A Gaussian model $y \sim \mathcal N(0, K)$ needs $K^{-1} y$ and $\log\det K$ for its
-likelihood, and $\operatorname{diag}(K^{-1})$ for its posterior variances. Write them as
-you would on paper. `stx.inv(K)` is an expression, not a computed inverse: `K_inv @ y`
+likelihood, and $\operatorname{diag}(K^{-1})$ for its posterior variances. Keep both the
+operator structure and the queries inside `@stx.compute`: regular arrays go in, regular
+arrays come out. `stx.inv(K)` is an expression, not a computed inverse: `K_inv @ y`
 asks for a solve, and `stx.diagonal(K_inv)` for the diagonal of the inverse.
-`@stx.compute` plans the three queries together and returns their values.
 
 ```python
 import jax
@@ -42,23 +42,20 @@ jax.config.update("jax_enable_x64", True)
 
 
 @stx.compute
-def gaussian_terms(K, y):
+def gp_terms(d, U, y):
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
     K_inv = stx.inv(K)
     return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
 
 
-def negative_log_likelihood(K, y):
-    alpha, logdet, variances = gaussian_terms(K, y)
-    return 0.5 * (y @ alpha + logdet + y.size * np.log(2 * np.pi)), variances
-
-
 rng = np.random.default_rng(0)
 n = 1_000
-d, U = rng.uniform(1, 2, n), rng.standard_normal((n, 10))
-K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
+d = jnp.asarray(rng.uniform(1, 2, n))
+U = jnp.asarray(rng.standard_normal((n, 10)))
 y = jnp.asarray(rng.standard_normal(n))
 
-value, variances = negative_log_likelihood(K, y)
+alpha, logdet, variances = gp_terms(d, U, y)
+value = 0.5 * (y @ alpha + logdet + n * np.log(2 * np.pi))
 print(f"{value:.6f}", variances.shape)
 ```
 
@@ -164,9 +161,9 @@ jax.config.update("jax_enable_x64", True)
 
 
 @stx.compute
-def gaussian_terms(K, y):
-    K_inv = stx.inv(K)
-    return K_inv @ y, stx.logdet(K)
+def marginal_terms(log_noise, U, y):
+    K = stx.positive_scalar(jnp.exp(log_noise)) * stx.identity(y.shape[0]) + stx.low_rank(U)
+    return stx.inv(K) @ y, stx.logdet(K)
 
 
 rng = np.random.default_rng(0)
@@ -176,8 +173,7 @@ y = jnp.asarray(rng.standard_normal(n))
 
 
 def negative_log_likelihood(log_noise):
-    K = stx.positive_scalar(jnp.exp(log_noise)) * stx.identity(n) + stx.low_rank(U)
-    alpha, logdet = gaussian_terms(K, y)
+    alpha, logdet = marginal_terms(log_noise, U, y)
     return 0.5 * (y @ alpha + logdet)
 
 
@@ -222,7 +218,8 @@ jax.config.update("jax_enable_x64", True)
 
 @jax.jit
 @stx.compute
-def gaussian_terms(K, y):
+def gp_terms(d, U, y):
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
     K_inv = stx.inv(K)
     return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
 
@@ -233,8 +230,7 @@ with stx.record_plans() as recording:
     for step in range(10):
         d = jnp.asarray(rng.uniform(1, 2, n))
         U = jnp.asarray(rng.standard_normal((n, 10)))
-        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
-        alpha, logdet, variances = gaussian_terms(K, jnp.ones(n))
+        alpha, logdet, variances = gp_terms(d, U, jnp.ones(n))
 print(len(recording.plans), "plan for 10 calls")
 ```
 

@@ -21,18 +21,14 @@ pip install structax
 
 Structax is in pre-1.0 development: APIs may change between minor versions.
 
-## One model, three structures
+## Write the matrix you mean
 
-The function below asks for $K^{-1} y$, $\log\det K$ and the variances
-$\operatorname{diag}(K^{-1})$ of a Gaussian model, written as you would write them on
-paper. The same function then runs on three covariance matrices that would each take
-tens of gigabytes to store.
+Put the matrix structure and the quantities you need inside `@stx.compute`. Regular
+arrays go in, regular arrays come out, and every `stx.*` expression stays inside one
+traced boundary:
 
 ```python
 import jax
-import jax.numpy as jnp
-import numpy as np
-
 import structax as stx
 
 jax.config.update("jax_enable_x64", True)
@@ -40,68 +36,53 @@ jax.config.update("jax_enable_x64", True)
 
 @jax.jit
 @stx.compute
-def gaussian_terms(K, y):
+def gp_terms(d, U, y):
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
     K_inv = stx.inv(K)
     return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
 
 
-def negative_log_likelihood(K, y):
-    alpha, logdet, variances = gaussian_terms(K, y)
-    return 0.5 * (y @ alpha + logdet + y.size * np.log(2 * np.pi)), variances
+n = 100_000  # dense K would take 80 GB
+key = jax.random.key(0)
+d = jax.random.uniform(key, (n,), minval=1.0, maxval=2.0)
+U = jax.random.normal(jax.random.fold_in(key, 1), (n, 20))
+y = jax.random.normal(jax.random.fold_in(key, 2), (n,))
+
+alpha, logdet, variances = gp_terms(d, U, y)
+print(f"n = {n:,}  yᵀK⁻¹y = {float(y @ alpha):.2f}  log|K| = {float(logdet):.2f}")
 
 
-rng = np.random.default_rng(0)
+def nll(d, U):
+    alpha, logdet, _ = gp_terms(d, U, y)
+    return 0.5 * (y @ alpha + logdet)
 
 
-def spd(n):
-    g = rng.standard_normal((n, n))
-    return stx.dense(g @ g.T / n + np.eye(n), stx.positive_definite)
-
-
-n = 100_000
-low_rank = stx.diag(rng.uniform(1, 2, n), stx.positive_definite) + stx.low_rank(
-    rng.standard_normal((n, 20))
-)  # diag(d) + U Uᵀ
-kronecker = stx.kron(spd(300), spd(400))  # A ⊗ B on a 300 × 400 grid
-blocks = rng.standard_normal((10_000, 4, 4))
-markov = stx.structures.block_tridiagonal(
-    blocks @ blocks.transpose(0, 2, 1) + 4 * np.eye(4),
-    0.5 * rng.standard_normal((9_999, 4, 4)),
-    None,  # upper blocks: the transposes of the lower ones
-    stx.positive_definite,
-)  # 10,000 time steps of a 4-dimensional state
-
-structures = {"diag + rank 20": low_rank, "300 ⊗ 400": kronecker, "block tridiagonal": markov}
-for name, K in structures.items():
-    n = K.shape[0]
-    y = jnp.asarray(rng.standard_normal(n))
-    value, variances = negative_log_likelihood(K, y)
-    print(f"{name:18} n = {n:>7,}   dense K = {8e-9 * n**2:>3.0f} GB   nll = {value:.6g}")
+grad_d, grad_U = jax.grad(nll, argnums=(0, 1))(d, U)
+print("grad shapes:", grad_d.shape, grad_U.shape)
 ```
 
 ```text
-diag + rank 20     n = 100,000   dense K =  80 GB   nll = 145921
-300 ⊗ 400          n = 120,000   dense K = 115 GB   nll = 202735
-block tridiagonal  n =  40,000   dense K =  13 GB   nll = 78582.6
+n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
+grad shapes: (100000,) (100000, 20)
 ```
 
-None of the three matrices is formed. For the diagonal plus low rank, Structax applies
-the Woodbury identity and the matrix determinant lemma around one 20 × 20 Cholesky
-factor; for the Kronecker product, it factors the 300 × 300 and 400 × 400 factors; for
-the block-tridiagonal matrix, it runs one block Cholesky and reads the variances by
-selected inversion. The three answers share each factorization, and every solve is
-checked against $K$ as written.
+The 100,000 × 100,000 matrix is never formed. During `jax.jit` tracing, Structax plans
+the Woodbury identity, the matrix determinant lemma and $\operatorname{diag}(K^{-1})$
+around a single 20 × 20 Cholesky factor, shared across all three outputs and reused by
+`jax.grad`. Every solve is checked against $K$ as written.
 
-| | By hand | With Structax |
+Change `K = ...` inside `@stx.compute` — or pass a structured operator `K` when one
+function serves several structures — and Structax re-plans automatically:
+
+| Structure | By hand | With Structax |
 |---|---|---|
-| Diagonal plus low rank | Woodbury, the determinant lemma, and a separate formula for $\operatorname{diag}(K^{-1})$ | `negative_log_likelihood(K, y)` |
-| Kronecker product | An eigendecomposition per factor, and diagonals in the Kronecker basis | The same function |
-| Block tridiagonal | A block Cholesky factorization and the selected-inversion recurrence | The same function |
-| `jax.grad` | A derivative per structure, derived and tested by hand | `jax.grad`, which reuses the factorizations and never differentiates them |
-| A failure | NaN, or a plausible wrong number | A status that says what failed |
+| `diag(d) + low_rank(U)` | Woodbury, determinant lemma, separate $\operatorname{diag}(K^{-1})$ | One `@stx.compute` function |
+| `kron(A, B)` | Eigendecompositions per factor, diagonals in the Kronecker basis | Swap `K = ...` |
+| `structures.block_tridiagonal(...)` | Block Cholesky and selected-inversion recurrence | Swap `K = ...` |
+| `jax.grad` | Hand-derived reverse rules per structure | `jax.grad` reuses the factors |
+| A failure | NaN, or a plausible wrong number | `stx.results` reports the status |
 
-`jax.jit` traces `gaussian_terms` once per structure, and Structax plans during the
-trace. Later calls with new numbers run only the compiled program; see
+Later calls with new arrays run only the compiled program; see
 [planning and limits](guide/planning-and-limits.md#planning-happens-at-trace-time).
 The same decorators stack under `torch.compile` for PyTorch tensors, as
 [frameworks and backends](guide/frameworks-and-backends.md) shows.
