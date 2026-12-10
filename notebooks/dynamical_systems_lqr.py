@@ -24,9 +24,9 @@
 # **Hardware:** CPU. A GPU is optional (JAX runs QZ and Schur steps on CPU, while the
 # LQR rollout and weight tuning run on GPU).
 #
-# **You will use:** `stx.pencil_eigenpairs`, `stx.generalized_schur`,
+# **You will use:** `stx.generalized_eigenpairs`, `stx.generalized_schur`,
 # `stx.principal_angles`, `stx.symplectic_form`, the `stx.symplectic` property,
-# `stx.riccati.lyapunov_factor` and `stx.riccati.finite_horizon_lqr`
+# `stx.riccati.solve_lyapunov_factor` and `stx.riccati.finite_horizon_lqr`
 # ([Riccati equations and control](../reference/riccati.md),
 # [Queries](../reference/queries.md), [Properties](../reference/properties.md)).
 
@@ -60,7 +60,7 @@ jax.config.update("jax_enable_x64", True)
 # $$
 #
 # The modes are the eigenpairs of the pencil $(A, E)$: $\beta A v = \alpha E v$ with
-# $\lambda = \alpha/\beta$. `stx.pencil_eigenpairs` returns the homogeneous pairs
+# $\lambda = \alpha/\beta$. `stx.generalized_eigenpairs` returns the homogeneous pairs
 # $(\alpha, \beta)$ and the right eigenvectors without inverting $E$.
 
 # %%
@@ -86,8 +86,14 @@ C = 0.01 * K
 C[2, 2] += 1.5
 A, E = pencil(K, C)
 
-modes = jax.jit(lambda a, e: stx.compute(stx.pencil_eigenpairs(stx.dense(a), stx.dense(e))))
-alpha_beta, V = (np.asarray(x) for x in modes(A, E).unwrap())
+
+@jax.jit
+@stx.compute
+def modes(A, E):
+    return stx.generalized_eigenpairs(stx.dense(A), stx.dense(E))
+
+
+alpha_beta, V = (np.asarray(x) for x in modes(A, E))
 lam = alpha_beta[0] / alpha_beta[1]
 
 reference = scipy.linalg.eig(A, E, right=False)
@@ -112,9 +118,15 @@ for i, value in enumerate(lam[order], start=1):
 # answers. Both pencil queries run through LAPACK on the CPU and have no derivative
 # rules.
 
+
 # %%
-schur = jax.jit(lambda a, e: stx.compute(stx.generalized_schur(stx.dense(a), stx.dense(e))))
-S, T, Q, Z = (np.asarray(x) for x in schur(A, E).unwrap())
+@jax.jit
+@stx.compute
+def schur(A, E):
+    return stx.generalized_schur(stx.dense(A), stx.dense(E))
+
+
+S, T, Q, Z = (np.asarray(x) for x in schur(A, E))
 
 print("A = Q S Zᴴ to 1e-12:", bool(np.abs(Q @ S @ Z.conj().T - A).max() < 1e-12))
 print("E = Q T Zᴴ to 1e-12:", bool(np.abs(Q @ T @ Z.conj().T - E).max() < 1e-12))
@@ -151,7 +163,7 @@ threshold = np.sort(np.abs(lam))[3:5].mean()
 *_, ordered = scipy.linalg.ordqz(A, E, sort=lambda a, b: np.abs(a) < threshold * np.abs(b))
 frame = slow_frame(lam, V)
 
-principal_angles = jax.jit(lambda u, w: stx.compute(stx.principal_angles(u, w)).unwrap())
+principal_angles = jax.jit(stx.compute(stx.principal_angles))
 angles = principal_angles(frame, ordered[:, :4])
 print("angles to the ordqz basis < 1e-10:", bool(np.max(angles) < 1e-10))
 
@@ -164,7 +176,7 @@ print("angles to the ordqz basis < 1e-10:", bool(np.max(angles) < 1e-10))
 stiffer = springs.copy()
 stiffer[3] *= 1.3
 A2, E2 = pencil(stiffness(stiffer), C)
-alpha_beta2, V2 = (np.asarray(x) for x in modes(A2, E2).unwrap())
+alpha_beta2, V2 = (np.asarray(x) for x in modes(A2, E2))
 lam2 = alpha_beta2[0] / alpha_beta2[1]
 frame2 = slow_frame(lam2, V2)
 
@@ -179,7 +191,7 @@ from svgplot import Figure, show  # noqa: E402
 figure = Figure(
     "dynamical-pencil-spectrum",
     title="Eigenvalues of the damped chain's pencil (A, E)",
-    subtitle="From stx.pencil_eigenpairs; the fourth spring stiffened by 30% moves every mode",
+    subtitle="From stx.generalized_eigenpairs; the fourth spring stiffened by 30% moves every mode",
 )
 panel = figure.panel(
     xlabel="Re λ (1/s)", ylabel="Im λ (rad/s)", xlim=(-0.8, 0.0), legend="upper right"
@@ -209,8 +221,8 @@ show(figure)
 # %%
 J = stx.symplectic_form(n)
 H = scipy.linalg.block_diag(K, np.diag(1 / masses))
-flow = stx.exp(0.5 * (J @ stx.dense(jnp.asarray(H), stx.hermitian)))
-print("log|det Φ| =", float(stx.compute(stx.logabsdet(flow)).unwrap()))
+flow = stx.expm(0.5 * (J @ stx.dense(jnp.asarray(H), stx.hermitian)))
+print("log|det Φ| =", float(stx.compute(stx.logabsdet(flow))))
 
 Jm = np.asarray(stx.to_dense(J))
 Phi = scipy.linalg.expm(0.5 * Jm @ H)
@@ -234,7 +246,7 @@ verlet = k_ @ d_ @ k_
 
 query = stx.logabsdet(verlet)
 print(stx.explain(query, brief=True))
-print("log|det S| =", float(stx.compute(query).unwrap()))
+print("log|det S| =", float(stx.compute(query)))
 step = kick @ drift @ kick
 print("Sᵀ J S = J to 1e-12:", bool(np.abs(step.T @ Jm @ step - Jm).max() < 1e-12))
 
@@ -246,14 +258,13 @@ print("Sᵀ J S = J to 1e-12:", bool(np.abs(step.T @ Jm @ step - Jm).max() < 1e-
 
 # %%
 euler = np.eye(2 * n) + h * Jm @ H
-print(
-    "explicit Euler: log|det| > 0:", bool(stx.compute(stx.logabsdet(stx.dense(euler))).unwrap() > 0)
-)
+print("explicit Euler: log|det| > 0:", bool(stx.compute(stx.logabsdet(stx.dense(euler))) > 0))
 
 broken = kick.copy()
 broken[0, 0] += 1e-3
-answer = stx.compute(stx.logabsdet(stx.dense(jnp.asarray(broken), stx.symplectic)))
-print("broken promise:", stx.Status(int(answer.status)).name)
+# The status is the answer here, so ask for the checked result rather than the value.
+answer = stx.results(stx.logabsdet(stx.dense(jnp.asarray(broken), stx.symplectic)))
+print("broken promise:", answer.status_name)
 
 # %% [markdown]
 # Damping is what breaks the structure in the physical system. By Liouville's formula
@@ -263,7 +274,7 @@ print("broken promise:", stx.Status(int(answer.status)).name)
 
 # %%
 Es = np.linalg.solve(E, A)
-damped = stx.compute(stx.logabsdet(stx.exp(0.5 * stx.dense(jnp.asarray(Es))))).unwrap()
+damped = stx.compute(stx.logabsdet(stx.expm(0.5 * stx.dense(jnp.asarray(Es)))))
 expected = -0.5 * np.trace(np.diag(1 / masses) @ C)
 print("log|det e^{tA}| = -t tr(M⁻¹C) to 1e-12:", bool(abs(damped - expected) < 1e-12))
 
@@ -281,21 +292,21 @@ print("log|det e^{tA}| = -t tr(M⁻¹C) to 1e-12:", bool(abs(damped - expected) 
 # A_s^\top Q_o + Q_o A_s + cc^\top = 0 .
 # $$
 #
-# `stx.riccati.lyapunov_factor` returns a factor $L$ with $P = LL^\top$ without forming
-# $P$. For a stored dense $A_s$ it uses a Schur-based square-root (Hammarling) solve;
-# `method=stx.ADI()` selects low-rank ADI instead, which pays off for large structured
-# operators whose Gramians have rapidly decaying spectra. The Hankel singular values,
-# the singular values of $L_o^\top L_c$, measure how strongly each direction of a
-# balanced realization couples input to output; balanced truncation keeps the largest.
+# `stx.riccati.solve_lyapunov_factor` returns a factor $L$ with $P = LL^\top$ without
+# forming $P$. For a stored dense $A_s$ it uses a Schur-based square-root (Hammarling)
+# solve; `method=stx.ADI()` selects low-rank ADI instead, which pays off for large
+# structured operators whose Gramians have rapidly decaying spectra. The Hankel singular
+# values, the singular values of $L_o^\top L_c$, measure how strongly each direction of
+# a balanced realization couples input to output; balanced truncation keeps the largest.
 
 # %%
 B = np.r_[np.zeros(n), 1 / masses[0], np.zeros(n - 1)][:, None]
 c = np.zeros((2 * n, 1))
 c[n - 1] = 1.0
 
-factor = jax.jit(lambda a, b: stx.riccati.lyapunov_factor(stx.dense(a), b))
-Lc = np.asarray(factor(Es, B).unwrap())
-Lo = np.asarray(factor(Es.T, c).unwrap())
+factor = jax.jit(lambda a, b: stx.riccati.solve_lyapunov_factor(stx.dense(a), b))
+Lc = np.asarray(factor(Es, B))
+Lo = np.asarray(factor(Es.T, c))
 
 P = scipy.linalg.solve_continuous_lyapunov(Es, -B @ B.T)
 Qo = scipy.linalg.solve_continuous_lyapunov(Es.T, -c @ c.T)
@@ -327,9 +338,7 @@ dt, horizon = 0.1, 100
 block = scipy.linalg.expm(np.block([[Es, B], [np.zeros((1, 2 * n + 1))]]) * dt)
 Ad, Bd = jnp.asarray(block[: 2 * n, : 2 * n]), jnp.asarray(block[: 2 * n, 2 * n :])
 
-solve_lqr = jax.jit(
-    lambda q, r: stx.riccati.finite_horizon_lqr(Ad, Bd, q, r, horizon=horizon).unwrap()
-)
+solve_lqr = jax.jit(lambda q, r: stx.riccati.finite_horizon_lqr(Ad, Bd, q, r, horizon=horizon))
 lqr = solve_lqr(jnp.eye(2 * n), jnp.eye(1))
 
 Pt, Ad_, Bd_ = np.eye(2 * n), np.asarray(Ad), np.asarray(Bd)

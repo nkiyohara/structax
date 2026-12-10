@@ -50,8 +50,8 @@ and the matrix determinant lemma, and never forms $H$.
 
 **You will use:** [`stx.diag` and `stx.low_rank`](../reference/operators.md) with
 the [`stx.positive_definite`](../reference/properties.md) promise, the derivative
-of [`stx.logdet`](../reference/queries.md), and `stx.diagonal(stx.inv(H))` with
-`stx.solve` in one `stx.compute`.
+of [`stx.logdet`](../reference/queries.md), and `stx.diagonal(H_inv)` with
+`H_inv @ g` for `H_inv = stx.inv(H)` in one `stx.compute`.
 
 ## The data
 
@@ -80,41 +80,39 @@ training:
 ```python
 p, m = 321, 64
 H = stx.diag(np.ones(p), stx.positive_definite) + stx.low_rank(np.zeros((p, m)))
-queries = (stx.diagonal(stx.inv(H)), stx.solve(H, np.zeros((p, 3))))
+H_inv = stx.inv(H)
+queries = (stx.diagonal(H_inv), H_inv @ np.zeros((p, 3)))
 print(stx.explain(queries, names={H: "H"}, brief=True))
 ```
 
 ```text
 diagonal(inv(H))
-  woodbury  (inv(H))  [update H.terms[1]]
+  woodbury  (inv(H))  [update: H.terms[1]]
     diagonal_sum  (inv(H))
       diagonal_inverse_diagonal  (inv(H.terms[0]))
         diagonal_stored  (H.terms[0])
-      diagonal_outer  (within inv(H))
-        diagonal_thin_product  (within inv(H))
-          through_a_form  (within inv(H))
-            cholesky  (within inv(H))  [shared by diagonal(inv(H)), solve(H, y)]
-              form_matrix  (within inv(H))  [shared by diagonal(inv(H)), solve(H, y)]
-                apply_sum  (within inv(H))
-                  apply_leaf  (within inv(H))
-                  apply_product  (within inv(H))
-                    apply_leaf  (H.terms[1].factors[0])
-                    solve_diagonal  (H.terms[0])
-                    apply_leaf  (H.terms[1].factors[1])
-            apply_product  (within inv(H))
-              solve_triangular  (within inv(H))
-              solve_triangular  (within inv(H))
+      diagonal_outer  (intermediate of inv(H))
+        diagonal_thin_product  (intermediate of inv(H))
+          through_a_form  (intermediate of inv(H))
+            cholesky  (intermediate of inv(H))  [shared by diagonal(inv(H)), solve(H, y)]
+              materialize_dense  (intermediate of inv(H))  [shared by diagonal(inv(H)), solve(H, y)]
+                apply_product  (intermediate of inv(H))
+                  solve_diagonal  (H.terms[0])
+                  apply_leaf  (H.terms[1].factors[1])
+            apply_product  (intermediate of inv(H))
+              solve_triangular  (intermediate of inv(H))
+              solve_triangular  (intermediate of inv(H))
 solve(H, y)
-  woodbury  (H)  [update H.terms[1]]
+  woodbury  (H)  [update: H.terms[1]]
     apply_sum  (H)
       solve_diagonal  (H.terms[0])
-      apply_product  (within H)
+      apply_product  (intermediate of H)
         apply_leaf  (H.terms[1].factors[1])
-        through_a_form  (within H)
-          cholesky  (within H)  [shared]
-          apply_product  (within H)
-            solve_triangular  (within H)
-            solve_triangular  (within H)
+        through_a_form  (intermediate of H)
+          cholesky  (intermediate of H)  [shared]
+          apply_product  (intermediate of H)
+            solve_triangular  (intermediate of H)
+            solve_triangular  (intermediate of H)
         apply_leaf  (H.terms[1].factors[0])
 ```
 
@@ -150,7 +148,7 @@ own weights, so the numbers differ in detail.
     import jax.numpy as jnp
     import optax
 
-    from structax.interop.jax import space
+    from structax.interop.jax import pytree_coordinates
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -179,7 +177,7 @@ own weights, so the numbers differ in detail.
         params = optax.apply_updates(params, updates)
 
     # Per-example gradients of the output, one column per point.
-    coords = space(params)
+    coords = pytree_coordinates(params)
     gradients = jax.vmap(lambda xi: coords.ravel(jax.grad(f)(params, xi)))
     G, g_new = gradients(x).T / sigma, gradients(x_new).T
     p, theta = coords.size, coords.vector
@@ -190,13 +188,13 @@ own weights, so the numbers differ in detail.
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
-    H = precision(lam)
-    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
+    H_inv = stx.inv(precision(lam))
+    variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -228,11 +226,11 @@ own weights, so the numbers differ in detail.
     ```python
     jax_grid = np.linspace(-6, 6, 241)
     g_grid = gradients(jnp.asarray(jax_grid)[:, None]).T
-    solved_grid = stx.compute(stx.solve(H, g_grid)).value
+    solved_grid = stx.compute(H_inv @ g_grid)
     jax_mean = np.asarray(f(params, jnp.asarray(jax_grid)[:, None]))
     jax_spread = np.asarray(jnp.sqrt(jnp.sum(g_grid * solved_grid, axis=0) + sigma**2))
 
-    logdet = jax.jit(lambda lam: stx.compute(stx.logdet(precision(lam))).value)
+    logdet = jax.jit(lambda lam: stx.compute(stx.logdet(precision(lam))))
 
 
     def log_evidence(lam):  # the terms of the Laplace evidence that depend on λ
@@ -271,7 +269,7 @@ own weights, so the numbers differ in detail.
     import optax
     from flax import nnx
 
-    from structax.interop.flax import space
+    from structax.interop.flax import module_coordinates
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -306,7 +304,7 @@ own weights, so the numbers differ in detail.
         train(model, optimizer)
 
     # Per-example gradients of the output, one column per point.
-    coords = space(model)
+    coords = module_coordinates(model)
 
 
     def output(v, xi):
@@ -323,13 +321,13 @@ own weights, so the numbers differ in detail.
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
-    H = precision(lam)
-    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
+    H_inv = stx.inv(precision(lam))
+    variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -366,7 +364,7 @@ own weights, so the numbers differ in detail.
     import jax.numpy as jnp
     import optax
 
-    from structax.interop.jax import space
+    from structax.interop.jax import pytree_coordinates
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -396,7 +394,7 @@ own weights, so the numbers differ in detail.
         params = optax.apply_updates(params, updates)
 
     # Per-example gradients of the output, one column per point.
-    coords = space(params)
+    coords = pytree_coordinates(params)
 
 
     def output(params, xi):
@@ -413,13 +411,13 @@ own weights, so the numbers differ in detail.
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
-    H = precision(lam)
-    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
+    H_inv = stx.inv(precision(lam))
+    variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -456,7 +454,7 @@ own weights, so the numbers differ in detail.
     import jax.numpy as jnp
     import optax
 
-    from structax.interop.equinox import space
+    from structax.interop.equinox import module_coordinates
 
     jax.config.update("jax_enable_x64", True)
     x, y, x_new = jnp.asarray(x_data), jnp.asarray(y_data), jnp.asarray(x_new_data)
@@ -480,7 +478,7 @@ own weights, so the numbers differ in detail.
         model, state = train(model, state)
 
     # Per-example gradients of the output, one column per point.
-    coords = space(model)
+    coords = module_coordinates(model)
     gradients = eqx.filter_vmap(lambda xi: coords.ravel(eqx.filter_grad(lambda m: m(xi))(model)))
     G, g_new = gradients(x).T / sigma, gradients(x_new).T
     p, theta = coords.size, coords.vector
@@ -491,13 +489,13 @@ own weights, so the numbers differ in detail.
 
 
     # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam))).value))
+    trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
     lam = jnp.asarray(1.0)
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
-    H = precision(lam)
-    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
+    H_inv = stx.inv(precision(lam))
+    variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
     predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -578,7 +576,7 @@ own weights, so the numbers differ in detail.
 
     def trace_inverse(lam):  # d log det H / dλ = tr(H⁻¹), through torch.autograd
         lam = lam.clone().requires_grad_()
-        logdet = stx.compute(stx.logdet(precision(lam))).value
+        logdet = stx.compute(stx.logdet(precision(lam)))
         return torch.autograd.grad(logdet, lam)[0]
 
 
@@ -586,8 +584,8 @@ own weights, so the numbers differ in detail.
     for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
         lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
-    H = precision(lam)
-    variances, solved = stx.unwrap(stx.compute((stx.diagonal(stx.inv(H)), stx.solve(H, g_new))))
+    H_inv = stx.inv(precision(lam))
+    variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
     predictive = torch.sqrt(torch.sum(g_new * solved, dim=0) + sigma**2)
     print(f"prior precision {lam:.2f}")
     print(f"weight std from {variances.sqrt().min():.2g} to {variances.sqrt().max():.2g}")

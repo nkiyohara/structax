@@ -47,8 +47,9 @@
 #
 # **Hardware:** CPU. A GPU is optional, for larger problem sizes.
 #
-# **You will use:** `stx.static_sparse`, `stx.exp` with `stx.LanczosFunction`,
-# `stx.selected_inverse_entries` and `stx.inertia`
+# **You will use:** `stx.sparsity.static_sparse`, `stx.expm` with
+# `stx.LanczosFunction`, `stx.sparsity.selected_inverse_entries`, `stx.inertia`, and
+# `stx.results` where a status is read
 # ([Operators](../reference/operators.md), [Structures](../reference/structures.md),
 # [Queries](../reference/queries.md), [Methods](../reference/methods.md)).
 
@@ -99,38 +100,37 @@ graphs = {
 }
 b = np.zeros(n)
 b[n // 2 + w // 2] = 1.0  # row 50, column 50
-lanczos = stx.LanczosFunction(steps=60, rtol=1e-10)
+lanczos = stx.LanczosFunction(num_steps=60, rtol=1e-10)
+no_dense = stx.Limits(max_dense_entries=0)  # never form an n × n matrix
 
 
 def heat_flow(laplacian):
     @jax.jit
+    @stx.compute(limits=no_dense)
     def flow(values, t):
-        L = stx.static_sparse(
+        L = stx.sparsity.static_sparse(
             values, laplacian.row, laplacian.col, (n, n), stx.positive_semidefinite
         )
-        query = stx.apply(stx.exp(-t * L), jnp.asarray(b), method=lanczos)
-        return stx.compute(query, limits=stx.Limits(form=0))
+        return stx.apply(stx.expm(-t * L), jnp.asarray(b), method=lanczos)  # e^{-tL} b
 
     return flow
 
 
-L = stx.static_sparse(
+L = stx.sparsity.static_sparse(
     graphs["400 shortcuts"].data,
     graphs["400 shortcuts"].row,
     graphs["400 shortcuts"].col,
     (n, n),
     stx.positive_semidefinite,
 )
-print(stx.explain(stx.apply(stx.exp(-2.0 * L), jnp.asarray(b), method=lanczos), brief=True))
+print(stx.explain(stx.apply(stx.expm(-2.0 * L), jnp.asarray(b), method=lanczos), brief=True))
 
 times = [0.5, 2.0, 8.0]
 profiles, heat = {}, {}
 for name, laplacian in graphs.items():
     flow = heat_flow(laplacian)
     for t in times:
-        u = flow(jnp.asarray(laplacian.data), t)
-        assert u.ok
-        heat[name, t] = np.asarray(u.value)
+        heat[name, t] = np.asarray(flow(jnp.asarray(laplacian.data), jnp.asarray(t)))
         profiles[name, t] = heat[name, t].reshape(w, w)[w // 2]  # the row through the source
 
 print("heat is conserved:", all(abs(u.sum() - 1) < 1e-10 for u in heat.values()))
@@ -210,10 +210,11 @@ rows, cols = np.concatenate([i, j, i]), np.concatenate([i, j, j])
 
 @jax.jit
 def resistances(values):
-    Q = stx.static_sparse(
+    Q = stx.sparsity.static_sparse(
         values, precision.row, precision.col, (n_small, n_small), stx.positive_definite
     )
-    entries = stx.compute(stx.selected_inverse_entries(Q, rows, cols), limits=stx.Limits(form=0))
+    # Q⁻¹ at the pairs (i, i), (j, j) and (i, j), with the status kept.
+    entries = stx.results(stx.sparsity.selected_inverse_entries(Q, rows, cols), limits=no_dense)
     ii, jj, ij = jnp.split(entries.value, 3)
     return ii + jj - 2 * ij, entries.status
 
@@ -229,8 +230,8 @@ print(f"w·R on shortcuts:  mean {np.mean(weights[~on_grid] * r[~on_grid]):.2f}"
 # ordering, then the Takahashi recursion over the factor's pattern, which contains
 # every requested $(i, j)$. The storage is proportional to the factor's nonzeros, and
 # the work grows with the sum of the squares of its column counts: far less than
-# forming the dense $n \times n$ inverse. The status is returned as an array, so it can
-# leave `jax.jit`.
+# forming the dense $n \times n$ inverse. `stx.results` keeps the status next to the
+# value, as an array, so it can leave `jax.jit` and be checked below.
 #
 # The two means read as fractions of each edge's own resistance $1/w$. A grid edge
 # carries half of the current between its ends, the rest going around through
@@ -278,10 +279,10 @@ def eigenvalue_counter(laplacian):
     @jax.jit
     def count_below(sigma):
         values = jnp.asarray(laplacian.data) - sigma * on_diagonal
-        K = stx.static_sparse(
+        K = stx.sparsity.static_sparse(
             values, laplacian.row, laplacian.col, (n_small, n_small), stx.hermitian
         )
-        counts = stx.compute(stx.inertia(K), limits=stx.Limits(form=0))
+        counts = stx.results(stx.inertia(K), limits=no_dense)
         return counts.value, counts.status
 
     return count_below
@@ -384,4 +385,4 @@ show(figure)
 # selected inversion from a SciPy matrix, [Poisson's equation](poisson.md) for the grid
 # Laplacian with fast transforms instead of a sparse factor, and
 # [Operators and queries](../guide/operators-and-queries.md) for matrix functions such
-# as `stx.exp`.
+# as `stx.expm`.

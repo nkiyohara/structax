@@ -65,22 +65,45 @@
 #
 # $H$ is $200 \times 200$, but $A^{\mathsf T} D A$ has rank 40: a diagonal plus a low-rank
 # update. Every Newton step and the implicit derivative are solves with $H$, and
-# Structax plans each through the Woodbury identity on a $40 \times 40$ core:
+# Structax plans each through the Woodbury identity on a $40 \times 40$ core. A plan
+# depends only on structure and shapes, so a stand-in with zeros shows it. The first
+# two lines of its explanation, which calls any queried operator $K$, name the rule:
 
 # %%
+import jax
 import numpy as np
 
 import structax as stx
 
-H = stx.diag(np.ones(200), stx.positive_definite) + stx.low_rank(np.zeros((200, 40)))
-plan = stx.explain(stx.solve(H, np.zeros(200)), names={H: "H"}, brief=True)
+jax.config.update("jax_enable_x64", True)
+
+
+@stx.compute
+def newton_direction(lam, U, g):
+    H = stx.diag(lam, stx.positive_definite) + stx.low_rank(U)  # Λ + UUᵀ
+    return stx.inv(H) @ g
+
+
+stand_in = np.ones(200), np.zeros((200, 40)), np.zeros(200)
+plan = newton_direction.plan(*stand_in).explain(brief=True)
 print("\n".join(plan.splitlines()[:2]))
+
+# %% [markdown]
+# `.diagram` draws the program the solve compiles to, as a Mermaid flowchart with one
+# node per array operation and its cost in the diagram's own size symbols: here
+# $n = 200$ and $m = 40$. Paste it into a Mermaid viewer to see the graph. The one
+# factorization is the `cholesky` of the $m \times m$ core, $m^3/3$ flops, and the
+# costliest node, the product $U^{\mathsf T} \Lambda^{-1} U$ that forms the core, is
+# marked `hot`. Nothing of size $n \times n$ appears.
+
+# %%
+print(newton_direction.diagram(*stand_in))
 
 # %% [markdown]
 # The same model in JAX and in PyTorch. `validation_loss` solves the inner problem to
 # a gradient norm of $10^{-10}$ and returns the outer loss; twelve steps of gradient
 # descent on $\log \lambda$ then tune the regularizer. The objective is strictly convex
-# for $\lambda > 0$, so a stationary point is the minimum, and `check_minimum=False`
+# for $\lambda > 0$, so a stationary point is the minimum, and `verify_minimum=False`
 # skips the inertia certificate that `minimize` otherwise computes to prove it.
 
 # %% tab="JAX"
@@ -112,9 +135,7 @@ def hessian(w, lam):
 
 
 def validation_loss(log_lam):
-    w = minimize(
-        objective, jnp.zeros(p), jnp.exp(log_lam), hessian=hessian, check_minimum=False
-    ).value
+    w = minimize(objective, jnp.zeros(p), jnp.exp(log_lam), hessian=hessian, verify_minimum=False)
     return jnp.mean(jnp.logaddexp(0, -t_val * (A_val @ w)))
 
 
@@ -203,7 +224,7 @@ def hessian(w, lam):
 
 def validation_loss(log_lam):
     start = torch.zeros(p, dtype=torch.float64)
-    w = minimize(objective, start, log_lam.exp(), hessian=hessian, check_minimum=False).value
+    w = minimize(objective, start, log_lam.exp(), hessian=hessian, verify_minimum=False)
     return torch.nn.functional.softplus(-t_val * (A_val @ w)).mean()
 
 
@@ -348,10 +369,10 @@ def jacobian(dual, cost):
 
 
 def plan(cost):
-    limits = stx.Limits(form=(m + n - 1) ** 2)
+    limits = stx.Limits(max_dense_entries=(m + n - 1) ** 2)
     start = jnp.zeros(m + n - 1)
     dual = find_root(residual, start, cost, jacobian=jacobian, atol=1e-13, limits=limits)
-    return transport(dual.value, cost)
+    return transport(dual, cost)
 
 
 pi, tangent = jax.jvp(plan, (cost,), (direction,))
@@ -451,10 +472,10 @@ show(figure)
 #
 # The Jacobian can be any operator Structax can solve with. In a time-stepping problem,
 # where each step couples only to the one before it, return it as
-# `stx.block_bidiagonal(diagonal, off_diagonal)`; its blocks may be structured, such as
-# `diag + low_rank` or `kron`, and `implicit.find_root` then solves with it without forming
-# it; see "A block bidiagonal operator with structured blocks" in
-# [Operators and queries](../guide/operators-and-queries.md).
+# `stx.structures.block_bidiagonal(diagonal, off_diagonal)`; its blocks may be
+# structured, such as `diag + low_rank` or `kron`, and `implicit.find_root` then solves
+# with it without forming it; see "A block bidiagonal operator with structured blocks"
+# in [Operators and queries](../guide/operators-and-queries.md).
 #
 # ## References
 #
