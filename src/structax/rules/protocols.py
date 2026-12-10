@@ -36,7 +36,18 @@ from ..operators import (
 )
 from ..operators.helpers import checked_index_data, weight_value
 from ..properties import hermitian, positive_definite, positive_semidefinite
-from ..queries import Entries, Inertia, apply, eigvals, entries, entry_dtype, inertia, logabsdet
+from ..queries import (
+    Contract,
+    Entries,
+    Inertia,
+    apply,
+    dense_entries,
+    eigvals,
+    entries,
+    entry_dtype,
+    inertia,
+    logabsdet,
+)
 from ..result import Status
 from .core import Pullback, derivative, properties_of, reduction, tangent
 from .derivatives import has_nested_action, operator_variation
@@ -44,6 +55,16 @@ from .facts import positive_weights
 
 PROOF = "Structax.Protocols."
 Array = Any
+
+
+@reduction(
+    Contract,
+    where=lambda a: not isinstance(a, TensorNetwork),
+    proof="Structax.Algebra.matrix_cut_invariant",
+)
+def contract_operator(a: Operator) -> Array:
+    """Reshape the matrix entries to the operator's tensor coordinates."""
+    return ask(dense_entries(a)).reshape(a.tensor_shape)
 
 
 def _coordinates(a, rows, cols):
@@ -402,6 +423,7 @@ def inertia_spectral(a: Operator, atol: float) -> Array:
 
 
 rules = (
+    contract_operator,
     entries_stored,
     entries_sum,
     entries_hadamard,

@@ -15,7 +15,7 @@ import structax as stx
 from structax import default_rules, kernels
 from structax.operators import Block, Dense, Inverse, Kronecker, Product, Sum
 from structax.queries import DiagonalEntries
-from structax.rules import Rules, network_rewrites, reduction
+from structax.rules import Rules, reduction, tensor_network_rewrites
 from structax.rules.closure_apply import (
     apply_product,
     apply_product_column,
@@ -364,10 +364,10 @@ def test_the_library_declares_krylov_and_separable_theorems():
 def test_default_rules_cite_specific_lean_theorems():
     rules = tuple(default_rules)
     assert len(rules) >= 750
-    assert set(network_rewrites.rules) <= set(rules)
+    assert set(tensor_network_rewrites.rules) <= set(rules)
     placeholders = {"Matrix.ext_iff", "Matrix.ext", "Eq.refl", "rfl", "True.intro"}
     assert not [(r.name, r.proof) for r in rules if r.proof in placeholders]
-    declared = lean()._library_declarations(LEAN, include_lemmas=True) | lean()._MATHLIB_THEOREMS
+    declared = lean().theorems(LEAN) | lean()._MATHLIB_THEOREMS
     assert not [
         (rule.name, rule.proof)
         for rule in rules
@@ -652,7 +652,7 @@ def test_the_proof_records_a_composed_rewrite_chain():
     assert composition.validations == generated.validations
     assert composition.premises == ()
     assert f"theorem {composition.declaration}" in generated.source
-    assert "Eq.trans" in generated.source
+    assert "calc\n" in generated.source
 
 
 def test_composition_stays_within_a_single_goal():
@@ -693,7 +693,7 @@ def test_the_proof_records_rewrites_under_an_inverse():
     assert composition.validations == composition.inverse_steps == generated.validations
     assert composition.premises == ()
     assert "congrArg (fun A : Matrix (Fin 12) (Fin 12) 𝕜 ↦ A⁻¹)" in generated.source
-    assert "Eq.trans" in generated.source
+    assert "calc\n" in generated.source
     assert "(x0 : Fin 4 → Fin 4)" in generated.source
     assert "Matrix.conjTranspose (Structax.selectionMatrix (R := 𝕜) x0)" in generated.source
 
@@ -922,9 +922,14 @@ def test_lean_checks_the_proof_of_a_plan(lean_library, tmp_path):
             {"Structax.Algebra.posDef_weighted_sum", "Structax.Algebra.posSemidef_congruence"},
         ),
         (
+            "NetworkContract.lean",
+            stx.plan(stx.einsum("ij,j->i", np.ones((2, 3)), np.ones(3))),
+            {"Structax.Hypergraph.monoidal_interchange"},
+        ),
+        (
             "NetworkGram.lean",
             stx.plan(stx.diagonal(factors.H @ factors), limits=stx.Limits(max_dense_entries=0)),
-            {"Structax.Hypergraph.network_wire_gram", "Structax.Hypergraph.network_wire_variance"},
+            {"Structax.Hypergraph.network_wire_variance"},
         ),
     )
     for filename, plan, expected in cases:
@@ -1075,7 +1080,7 @@ def test_estimator_without_a_supporting_identity_exports_its_numerical_specifica
     assert proof.missing == ()
 
 
-def test_network_plan_exports_its_rule_stage_rewrite():
+def test_mixed_plan_exports_the_selected_structured_rewrite():
     a = np.arange(10.0).reshape(5, 2)
     b = np.arange(14.0).reshape(2, 7)
     left = stx.dense(a)
@@ -1090,15 +1095,17 @@ def test_network_plan_exports_its_rule_stage_rewrite():
     assert all(item.rule is not factor_out_product for item in proof.unvalidated)
 
 
-def test_network_solve_records_the_iteration_chosen_outside_the_rule_planner():
+def test_network_solve_records_the_numerical_rule_selected_in_the_unified_plan():
     operator = stx.assume(stx.einsum("ij->ij", np.eye(7)), stx.positive_definite)
-    plan = stx.plan(stx.solve(operator, np.ones(7)), limits=stx.Limits(max_dense_entries=0))
+    query = stx.solve(operator, np.ones(7), method=stx.CG(preconditioner=None))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     proof = lean().proof(plan, LEAN)
     (spec,) = proof.numerical
-    assert spec.rule is None
+    assert spec.rule.name == "conjugate_gradients"
     assert spec.methods == (stx.CG,)
-    assert spec.supporting_theorem is None
-    assert "-- Numerical specification for CG" in proof.source
+    assert spec.supporting_theorem == spec.rule.proof
+    assert "-- Numerical specification for conjugate_gradients" in proof.source
+    assert proof.gaps[0].reason == "conjugate_gradients has a numerical specification"
     assert proof.missing == ()
 
 
@@ -1173,6 +1180,11 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
     plan = stx.plan(stx.trace(stx.diag(np.ones(2))), rules=Rules((sum_diagonal, read_diagonal)))
     generated = lean().proof(plan, tmp_path)
     assert plan.rules_used == (sum_diagonal, read_diagonal)
+    if keyword == "lemma":
+        assert generated.theorems == ()
+        assert generated.missing == (sum_diagonal.name, read_diagonal.name)
+        assert "#check" not in generated.source
+        return
     assert generated.theorems == (name,)
     assert [(o.rule, o.theorem) for o in generated.obligations] == [
         (sum_diagonal, name),
@@ -1185,3 +1197,112 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
 
 def test_applying_a_product_to_a_column_uses_the_product_theorem():
     assert apply_product_column.proof == apply_product.proof
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mode", [None, "forward", "reverse"])
+def test_unified_exact_certificates_follow_each_root_and_its_rewrites(mode, lean_library, tmp_path):
+    a = np.arange(6.0).reshape(2, 3)
+    b, w = np.arange(3.0), np.arange(2.0)
+    with stx.use_backend("numpy"):
+        queries = {
+            "apply": stx.apply(stx.dense(a), b),
+            "network": {
+                "product": stx.einsum("ij,j->i", a, b),
+                "diagonal": stx.TensorNetwork.from_diagonal(w),
+            },
+        }
+        pure = [stx.plan(queries["apply"]), stx.plan(queries["network"])]
+        mixed = stx.plan(queries)
+        for i, plan in enumerate((*pure, mixed)):
+            proof = lean().proof(plan, LEAN, derivative=mode)
+            assert proof.full_plan, proof.gaps
+            assert all(
+                step.rule.proof in lean().theorems(LEAN) | lean()._MATHLIB_THEOREMS
+                for certificate in proof.certificates
+                for step in certificate.steps
+            )
+            assert all(
+                bool(c.derivative_declaration) is (mode is not None) for c in proof.certificates
+            )
+            assert all(any(step.derivative == mode for step in c.steps) for c in proof.certificates)
+            assert "calc\n" in proof.source
+            checked = check_lean(proof, tmp_path / f"Unified{i}.lean")
+            assert checked.returncode == 0, checked.stdout + checked.stderr
+
+    assert tuple(c.path for c in proof.certificates) == (
+        "apply",
+        "network.product",
+        "network.diagonal",
+    )
+    (rewrite,) = tuple(step.rewrite for step in proof.certificates[2].steps if step.rewrite)
+    assert rewrite is mixed.rewrite_steps[0]
+    assert rewrite.rule is tensor_network_rewrites.expose_diagonal_wires
+    assert "Structax.Hypergraph.weighted_spider_fuse" in proof.theorems
+
+
+@pytest.mark.slow
+def test_a_wrong_network_body_fails_the_exact_root_equality(lean_library, tmp_path):
+    from structax.rules.tensor_network import contract_network
+
+    def doubled(a, choice):
+        return 2 * contract_network.body(a, choice)
+
+    changed = replace(contract_network, body=doubled)
+    rules = default_rules.without(contract_network.name).extend(changed)
+    a, b = np.arange(6.0).reshape(2, 3), np.arange(3.0)
+    query = stx.einsum("ij,j->i", a, b)
+    generated = lean().proof(stx.plan(query, rules=rules), LEAN)
+    assert generated.full_plan, generated.gaps
+    result = check_lean(generated, tmp_path / "WrongContraction.lean")
+    assert result.returncode != 0
+    assert "unsolved goals" in result.stdout + result.stderr
+
+
+@pytest.mark.slow
+def test_lean_rejects_an_incorrect_exact_network_tangent(lean_library, tmp_path):
+    from structax.rules.tensor_network_ad import network_contract_tangent
+
+    def doubled(query, value, d, *, original):
+        return 2 * network_contract_tangent.body(query, value, d, original=original)
+
+    changed = replace(network_contract_tangent, body=doubled)
+    rules = default_rules.without(changed.name).extend(changed)
+    a, b = np.arange(6.0).reshape(2, 3), np.arange(3.0)
+    query = stx.einsum("ij,j->i", a, b)
+    generated = lean().proof(stx.plan(query, rules=rules), LEAN, derivative="forward")
+    assert generated.full_plan, generated.gaps
+    (certificate,) = generated.certificates
+    assert any(step.rule is changed for step in certificate.steps)
+    result = check_lean(generated, tmp_path / "WrongNetworkTangent.lean")
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert "unsolved goals" in output, output
+
+
+@pytest.mark.slow
+def test_open_root_and_derivative_equalities_keep_symbolic_programs(lean_library, tmp_path):
+    a = stx.dense(np.eye(20))
+    positive = stx.dense(np.array([[4.0, 1.0], [1.0, 3.0]]), stx.positive_definite)
+    queries = {"action": stx.apply(a, np.ones(20)), "logdet": stx.logdet(positive)}
+    with stx.use_backend("numpy"):
+        generated = lean().proof(stx.plan(queries), LEAN, derivative="forward")
+    assert not generated.full_plan
+    assert {(gap.path, gap.derivative) for gap in generated.gaps} == {
+        ("action", None),
+        ("action", "forward"),
+        ("logdet", None),
+        ("logdet", "forward"),
+    }
+    assert all(f"def {gap.declaration}" in generated.source for gap in generated.gaps)
+    assert "Matrix.det" in generated.source
+    assert "SSA kernel cholesky" in generated.source
+    assert any(o.rule.kind == "tangent" for o in generated.obligations)
+    witness = """
+example (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
+    plan_equality_obligation_0 A x := rfl
+"""
+    result = check_lean(
+        replace(generated, source=generated.source + witness), tmp_path / "SymbolicObligations.lean"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

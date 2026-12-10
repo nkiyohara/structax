@@ -508,8 +508,8 @@ def test_jax_and_torch_transform_matrix(dtype, request):
     )
     (bar,) = torch.autograd.grad(solve(td, tb.requires_grad_()).real.sum(), (tb,))
     assert_within_roundoff(torch_cpu.host(bar), np.reciprocal(np.array(d, float)), dtype)
-    with pytest.raises(stx.Unsupported, match="batched transforms of a plan.*torch"):
-        torch.func.vmap(solve)(torch.stack((td, td)), torch.stack((tb, -tb)))
+    batched = torch.func.vmap(solve)(torch.stack((td, td)), torch.stack((tb, -tb)))
+    torch.testing.assert_close(batched, torch.stack((tb / td, -tb / td)))
 
 
 @pytest.mark.parametrize(*representative_cases(("build", _STRUCTURED), ("dtype", DTYPES)))

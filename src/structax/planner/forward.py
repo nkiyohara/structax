@@ -20,15 +20,21 @@ whose queries have derivative rules and no tangent rules still differentiates in
 reverse mode.
 """
 
+from dataclasses import replace
 from functools import cached_property
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..errors import Unsupported
 from ..ir import Builder, Value, guard, run
 from ..ir.trace import current, live, variation
+from ..operators import Operator
+from ..queries import dense_entries
 from ..rules import infer
 from ..rules.closure import as_original
+from ..rules.derivatives import has_nested_action
 from ..rules.polar_wy import linearize_nested_singular_maps
+from ..rules.tensor_network_ad import network_entries_tangent
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import (
@@ -37,9 +43,11 @@ from .differential import (
     finish_derivatives,
     plan_asked,
     primal_query,
+    rhs_entries,
+    rhs_entry_variation,
     varied_query,
 )
-from .goals import answer_call, operand
+from .goals import answer_call, make_query, operand
 
 
 def _fresh(value):
@@ -94,6 +102,24 @@ class Forward:
             subject, slots = (goal, actuals) if at is None else answer_call(at, self.backend.name)
             points = tuple(dict.fromkeys(v for v in slots if v in directions))
             tangents = tuple(directions[v] for v in points)
+            original = make_query(subject, slots)
+            fixed_vector = getattr(original, "vector", None)
+            vector = None
+            wire_rhs = isinstance(fixed_vector, TensorNetwork)
+            if wire_rhs or isinstance(fixed_vector, Operator) and has_nested_action(fixed_vector):
+                vector = rhs_entries(fixed_vector)
+                if differentiable(vector):
+                    # The coefficient variation needs the primal RHS entries.
+                    tangent = (
+                        network_entries_tangent(fixed_vector, vector, differential, rhs=True)
+                        if wire_rhs
+                        else d(
+                            lambda q: rhs_entry_variation(fixed_vector, q.operator),
+                            dense_entries(fixed_vector),
+                        )
+                    )
+                    points = (*points, vector)
+                    tangents = (*tangents, tangent)
 
             def region(*params):
                 target = current()
@@ -105,6 +131,10 @@ class Forward:
                     query = linearize_nested_singular_maps(
                         query, dict(zip(params, points, strict=True))
                     )
+                    if vector is not None:
+                        query = replace(query, vector=moving.get(vector, vector))
+                    elif isinstance(fixed_vector, Operator):
+                        query = replace(query, vector=rhs_entries(query.vector))
                     expression = function(query)
                 bound, recomputed, holes = {}, set(), []
                 for hole in trace.holes:
@@ -140,7 +170,8 @@ class Forward:
             value = region()
             return guard(kernels.zeros(value.shape, dtype=value.dtype), *value.guards)
 
-        return _InputDifferential(d, directions)
+        differential = _InputDifferential(d, directions)
+        return differential
 
     @cached_property
     def program(self):
@@ -173,6 +204,10 @@ class Forward:
                 fixed = (
                     self.saved.query(query, held) if rule.holds_forms and not rule.via else query
                 )
+                if isinstance(getattr(fixed, "vector", None), Operator) and (
+                    not isinstance(query.operator, TensorNetwork) or query.method is not None
+                ):
+                    fixed = replace(fixed, vector=rhs_entries(fixed.vector))
                 value = parts if multiple else parts[0]
                 d = self._differential(goal, actuals, rule, directions)
                 try:

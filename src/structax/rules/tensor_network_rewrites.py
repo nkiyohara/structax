@@ -21,6 +21,7 @@ from ..operators import (
     Sum,
     diag,
     identity,
+    inv,
     kron,
     multi_dot,
     same,
@@ -28,7 +29,7 @@ from ..operators import (
 from ..operators.guarded import guard_operator
 from ..operators.helpers import promote_dtypes
 from ..properties import assume, isometry
-from .core import Rule, rewrite
+from .core import Rule, network_rewrite
 from .shapes import adjoint_pair
 
 
@@ -36,33 +37,32 @@ def _tensor_rewrite(*, proof):
     """Register a matrix-cut equality, including its occurrences inside expressions."""
 
     def declare(match):
-        def alternatives(a):
+        def body(a: TensorNetwork | Sum | Product | Kronecker | Inverse | Pseudoinverse | Applied):
+            # Intern witnesses so reductions can see equalities inside their operands.
             if isinstance(a, TensorNetwork):
-                yield from match(a)
+                # Tensor storage can be Boolean, while matrix operators use arithmetic dtypes.
+                if a.dtype != bool:
+                    yield from match(a)
             elif isinstance(a, (Sum, Product, Kronecker)):
                 field = "terms" if isinstance(a, Sum) else "factors"
                 parts = getattr(a, field)
                 for i, part in enumerate(parts):
-                    if isinstance(part, TensorNetwork):
-                        changed = False
-                        for other in match(part):
-                            yield replace(a, **{field: (*parts[:i], other, *parts[i + 1 :])})
-                            changed = True
-                        if changed:
-                            # Independent substitutions commute. A fixed order avoids
-                            # generating all subsets of otherwise identical steps.
-                            return
+                    changed = False
+                    for other in body(part):
+                        yield replace(a, **{field: (*parts[:i], other, *parts[i + 1 :])})
+                        changed = True
+                    if changed:
+                        # Independent substitutions commute. Use a fixed order.
+                        return
+            elif isinstance(a, (Inverse, Pseudoinverse, Applied)):
+                for other in body(a.operand):
+                    if isinstance(a, Inverse) and isinstance(other, (Kronecker, Product)):
+                        yield assume(inv(other), *a.properties)
+                    else:
+                        yield replace(a, operand=other)
 
-        def body(a: TensorNetwork | Sum | Product | Kronecker | Inverse | Pseudoinverse | Applied):
-            # Congruence closure joins existing parents. Intern their witnesses to
-            # expose child equalities to reductions that match the whole expression.
-            if isinstance(a, (Inverse, Pseudoinverse, Applied)):
-                for other in alternatives(a.operand):
-                    yield replace(a, operand=other)
-            else:
-                yield from alternatives(a)
-
-        return replace(rewrite(proof=proof)(match), body=body)
+        rule = network_rewrite(statement=match.__doc__, proof=proof)(match)
+        return replace(rule, body=body)
 
     return declare
 
@@ -183,11 +183,16 @@ def tensor_matrix_chain(a: TensorNetwork):
 @_tensor_rewrite(proof="Structax.AxisPerm.select_kronecker")
 def disconnected_kronecker(a: TensorNetwork):
     """A disconnected network equals the Kronecker product of its components in boundary order."""
-    # Retained coefficients may carry cancelled premises or checked status.
-    # Bare permutations already have a direct representation.
-    if a._coefficients or a.coefficient == 0 or a.as_axis_permutation() is not None:
+    # A cancelled premise no longer has a subject in the incidence table.
+    if (
+        any(f.cancellations for f in a._coefficients)
+        or a.coefficient == 0
+        or a.as_axis_permutation() is not None
+    ):
         return
-    groups = components(a.nodes, len(a.wires), a.output_ports, a.input_ports)
+    # Retain storage and status from erased generators in their scalar components.
+    nodes = a._generators
+    groups = components(nodes, len(a.wires), a.output_ports, a.input_ports)
     if len(groups) < 2:
         return
 
@@ -195,7 +200,7 @@ def disconnected_kronecker(a: TensorNetwork):
     parts = tuple(
         _factor_at_cut(
             a,
-            tuple(a.nodes[i] for i in group.nodes),
+            tuple(nodes[i] for i in group.nodes),
             tuple(a.output_ports[j] for j in group.output_ports),
             tuple(a.input_ports[j] for j in group.input_ports),
         )
@@ -432,7 +437,9 @@ def expose_rowwise_factors(a: TensorNetwork):
 @_tensor_rewrite(proof="Structax.TensorOps.cp_gram")
 def expose_star_gram(a: TensorNetwork):
     """Contract the row modes of a CP Gram in the shared rank space."""
-    if a._coefficients or a.coefficient == 0:
+    # A scalar normal map is already a squared norm. Expanding its signed
+    # rank products can lose the entire result through cancellation.
+    if a.shape == (1, 1) or a._coefficients or a.coefficient == 0:
         return
     unscaled = replace(a, coefficient=1) if a.coefficient != 1 else a
     factor = unscaled.gram_factor()

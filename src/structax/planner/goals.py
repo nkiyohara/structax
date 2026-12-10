@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ..algebra import TensorNetwork
 from ..fields import LiteralFields, dataclass_fields
@@ -143,12 +143,14 @@ class Candidate:
 
     @property
     def forwarded_call(self):
-        """A named method delegated to one ordinary call on the same columns."""
+        """A method delegated to one ordinary call on the same columns."""
         if self.rule is None or self.rule.method is not Method or len(self.holes) != 1:
             return None
         (hole,) = self.holes
         goal, _, output, aligned, times = hole
-        if not aligned or times != 1 or goal.method is None or goal.method != self.goal.method:
+        if not aligned or times != 1 or goal.method is None:
+            return None
+        if self.goal.method is not None and goal.method != self.goal.method:
             return None
         if any(isinstance(v, Region) for ins in self.body for v in ins.inputs):
             return None
@@ -202,7 +204,7 @@ class GoalGraph:
     placeholders: dict[Form, Operator]
     default_dtype: Any
     saved_inputs: frozenset[Value] = frozenset()
-    residuals: dict[tuple[int, bool | None], Answer] = field(default_factory=dict)
+    residuals: dict[tuple[int, bool | None | Literal["rhs"]], Answer] = field(default_factory=dict)
     operator_egraph: "OperatorEGraph | None" = field(default=None, repr=False, compare=False)
 
 

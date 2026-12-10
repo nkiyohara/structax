@@ -9,9 +9,6 @@ from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 from structax.egraph import OperatorEGraph, saturate_operators
 from structax.ir import Value, guard, verify_promise
 from structax.operators import Dense, Diagonal
-from structax.planner.goals import Form, RewriteStep, operand
-from structax.planner.search import search
-from structax.planner.structure import separate_inputs
 from structax.properties import Property
 from structax.queries import Contract
 from structax.rules import (
@@ -24,6 +21,7 @@ from structax.rules import (
     rewrite,
     shapes,
 )
+from structax.rules.core import RewriteStep
 
 
 @rewrite()
@@ -142,7 +140,7 @@ def test_contract_output_spec_preserves_boundary_axes(outputs, inputs):
     assert Contract(operator=network).output_spec(frozenset()) == (entries.shape, entries.dtype)
 
 
-def test_goal_graph_keeps_rewrite_path_and_exact_candidate_promises():
+def test_plan_keeps_rewrite_path_and_exact_candidate_promises():
     @network_rewrite(
         statement="A weighted equality wire represents a diagonal matrix.",
         proof="Test rule.",
@@ -162,23 +160,16 @@ def test_goal_graph_keeps_rewrite_path_and_exact_candidate_promises():
         stx.symmetric,
     )
     rules = Rules((expose_diagonal, contract_diagonal))
-    structure, _ = separate_inputs(network)
-    graph = search(structure, rules, stx.Limits(), verify_residuals=False)
-    ((goal, _),) = graph.roots
-    (candidate,) = graph.candidates[goal]
-    (step,) = candidate.rewrites
-
-    assert goal.query is Contract
-    assert candidate.rule is contract_diagonal
+    with stx.use_backend("numpy"):
+        plan = stx.plan(network, rules=rules, verify_residuals=False)
+        np.testing.assert_array_equal(plan(network), np.diag([2.0, 3.0]))
+    (step,) = plan.rewrite_steps
+    assert plan.rules_used == (expose_diagonal, contract_diagonal)
     assert step.rule is expose_diagonal
-    assert operand(step.source, structure.backend) == goal.operator
-    assert operand(step.result, structure.backend) == candidate.operator
-    assert isinstance(candidate.operator.read(), Diagonal)
-    assert candidate.verified == ((candidate.operator, stx.positive_definite),)
-    assert candidate.relied_on == (
-        (goal.operator, stx.symmetric),
-        (candidate.operator, stx.hermitian),
-    )
+    assert isinstance(step.source, TensorNetwork) and isinstance(step.result, Diagonal)
+    assert step.result.properties == step.source.properties == network.properties
+    assert plan.verified == (("K", stx.positive_definite),)
+    assert set(plan.relied_on) == {("K", stx.symmetric), ("K", stx.hermitian)}
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.complex64])
@@ -262,22 +253,22 @@ def test_reduction_can_rely_on_a_property_of_a_different_equivalent():
 
     network = stx.assume(TensorNetwork.from_diagonal(np.array([2.0, 3.0])), stx.positive_diagonal)
     rules = Rules((diagonal_network_as_operator, invertible_diagonal, contract_diagonal))
-    structure, _ = separate_inputs(network)
-    graph = search(structure, rules, stx.Limits(), verify_residuals=False)
-    ((goal, _),) = graph.roots
-    (candidate,) = graph.candidates[goal]
-
-    source = goal.operator.read()
-    active = candidate.operator.read()
-    witness = stx.diag(active.values, stx.invertible)
-    assert stx.invertible not in infer(source, rules)
-    assert stx.invertible not in infer(active, rules)
-    assert tuple(step.rule for step in candidate.rewrites) == (diagonal_network_as_operator,)
-    assert len(candidate.relied_on) == 2
-    assert set(candidate.relied_on) == {
-        (goal.operator, stx.positive_diagonal),
-        (operand(witness, structure.backend), stx.invertible),
+    with stx.use_backend("numpy"):
+        plan = stx.plan(network, rules=rules, verify_residuals=False)
+        np.testing.assert_array_equal(plan(network), np.diag([2.0, 3.0]))
+    graph = saturate_operators(network, rules, stx.Limits(), backend="numpy")
+    witness = graph.property_source(network, stx.invertible)
+    (step,) = plan.rewrite_steps
+    assert step.rule is diagonal_network_as_operator
+    assert stx.invertible not in infer(step.source, rules)
+    assert stx.invertible not in infer(step.result, rules)
+    assert isinstance(witness, Diagonal) and stx.invertible in witness.properties
+    candidate = next(c for c in plan._choice.values() if c.rule is contract_diagonal)
+    assert {(type(subject.read()), prop) for subject, prop in candidate.relied_on} == {
+        (TensorNetwork, stx.positive_diagonal),
+        (Diagonal, stx.invertible),
     }
+    assert plan.relied_on == (("K", stx.positive_diagonal),)
 
 
 def test_equivalent_operator_supplies_factorization_for_form_goal():
@@ -292,20 +283,17 @@ def test_equivalent_operator_supplies_factorization_for_form_goal():
 
     network = TensorNetwork.from_diagonal(np.array([2.0, 3.0]))
     rules = Rules((diagonal_network_as_operator, materialize_diagonal, contract_from_dense))
-    structure, _ = separate_inputs(network)
-    graph = search(structure, rules, stx.Limits(max_dense_entries=4), verify_residuals=False)
-    ((goal, _),) = graph.roots
-    (candidate,) = graph.candidates[goal]
-    (form,) = candidate.needs
-    assert form == Form(goal.operator, shapes.dense)
-
-    (producer,) = graph.candidates[form]
-    assert producer.rule is materialize_diagonal
-    (step,) = producer.rewrites
+    with stx.use_backend("numpy"):
+        plan = stx.plan(network, rules=rules, limits=stx.Limits(max_dense_entries=4))
+        np.testing.assert_array_equal(plan(network), np.diag([2.0, 3.0]))
+    assert set(plan.rules_used) == {
+        diagonal_network_as_operator,
+        materialize_diagonal,
+        contract_from_dense,
+    }
+    (step,) = plan.rewrite_steps
     assert step.rule is diagonal_network_as_operator
-    assert operand(step.source, structure.backend) == goal.operator
-    assert operand(step.result, structure.backend) == producer.operator
-    assert shapes.dense.parts(producer.result) is not None
+    assert isinstance(step.source, TensorNetwork) and isinstance(step.result, Diagonal)
 
 
 def test_saturation_budget_bounds_a_rule_yielding_repeated_results():

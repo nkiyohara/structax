@@ -36,6 +36,7 @@ from ..operators import (
     selection,
 )
 from ..operators.positive_scalars import PositiveScalar
+from ..planner.internal_queries import RHSValues
 from ..queries import (
     Apply,
     Contract,
@@ -67,17 +68,13 @@ def _wire_query(query):
     return isinstance(query.operator, TensorNetwork) and query.method is None
 
 
-def _wire_action(query):
-    return _wire_query(query) and not isinstance(query.vector, Operator)
-
-
-def _entries(network):
+def _entries(network, query=Contract):
     products = {
         i: _product_network(node.value, node.signature)
         for i, node in enumerate(network.nodes)
         if isinstance(node.value, Product)
     }
-    return ask(Contract(inline_generators(network, products)))
+    return ask(query(inline_generators(network, products)))
 
 
 def _diagonal_environment(network):
@@ -158,22 +155,37 @@ def _pair_occurrence(environment, fixed, value):
 
 
 def _operator_scalar(network, seed):
-    original = network_slots(network)
-    environments = {
-        key: occurrence_environment(network, seed, key, slot)
-        for key, slot in original.items()
+    slots = {
+        key: slot
+        for key, slot in network_slots(network).items()
         if any(
             getattr(canonical_dtype(v), "kind", None) in ("f", "c")
             for v in array_leaves(slot_storage(slot))
         )
     }
+    structured = any(isinstance(node.value, Operator) for node in network.nodes)
+    environments = {
+        key: occurrence_environment(network, seed, key, slot)
+        for key, slot in slots.items()
+        if not structured
+        or isinstance(slot_storage(slot), Diagonal)
+        or has_nested_action(slot_storage(slot))
+    }
 
     def scalar(variable):
-        slots = network_slots(variable)
-        terms = [
-            _pair_occurrence(environment, slot_storage(original[key]), slot_storage(slots[key]))
-            for key, environment in environments.items()
-        ]
+        varied = network_slots(variable)
+        terms = []
+        for key, slot in slots.items():
+            change = slot_storage(varied[key])
+            if key in environments:
+                term = _pair_occurrence(environments[key], slot_storage(slot), change)
+            else:
+                # Keep the structured factors in their primal action direction.
+                # An open hole may instead need their entries to apply a transpose.
+                term = kernels.real(
+                    _entries(pair_networks(seed, insert_direction(network, key, change)))
+                )
+            terms.append(term)
         # Each occurrence contributes once. The planner ties any repeated input
         # slots when it differentiates these linear pairings.
         return sum(terms[1:], terms[0]) if terms else kernels.constant(value=0, dtype="real")
@@ -185,11 +197,15 @@ def _entry_seed(operator, cotangent):
     return TensorNetwork.from_array(cotangent.reshape(operator.tensor_shape), operator.signature)
 
 
+def network_entries_pairing(operator, cotangent):
+    """Pair a tensor's storage variation with an entrywise cotangent."""
+    return _operator_scalar(operator, _entry_seed(operator, cotangent))
+
+
 @derivative(Contract, where=_wire_query, proof="Structax.Hypergraph.hole_vjp_trace_identity")
 def contract_pullback(query, value, cotangent, *, original):
     """Pair each varied generator or wire weight with its fixed contraction environment."""
-    operator = original.operator
-    return Pullback({}, _operator_scalar(operator, _entry_seed(operator, cotangent)))
+    return Pullback({}, network_entries_pairing(original.operator, cotangent))
 
 
 @derivative(
@@ -292,24 +308,32 @@ def _rhs_columns(query):
 
 @derivative(
     Apply,
-    where=_wire_action,
+    where=_wire_query,
     specializes=apply_pullback,
     proof="Structax.Derivatives.apply",
 )
 def network_apply_pullback(query, value, cotangent, *, original):
     """Join the output cotangent and conjugated right-hand side over the RHS columns."""
     operator, vector = original.operator, query.vector
+    adjoint = ask(Apply(operator=operator.H, vector=cotangent), columns=True).reshape(vector.shape)
+    if not has_nested_action(operator):
+
+        def pairing(varied):
+            image = ask(Apply(operator=varied, vector=vector), columns=True)
+            return _pair(cotangent, image.reshape(cotangent.shape))
+
+        return Pullback({"vector": adjoint}, pairing)
+
     columns = _rhs_columns(original)
     left = _rhs(cotangent, operator.outputs, columns)
     right = _rhs(vector, operator.inputs, columns)
     seed = left.compose(right.H)
-    adjoint = _entries(operator.H.compose(left)).reshape(vector.shape)
     return Pullback({"vector": adjoint}, _operator_scalar(operator, seed))
 
 
 @derivative(
     QuadraticForm,
-    where=_wire_action,
+    where=_wire_query,
     specializes=quad_pullback,
     proof="Structax.Derivatives.quad",
 )
@@ -317,7 +341,6 @@ def network_quad_pullback(query, value, cotangent, *, original):
     """Seed each column with a weighted outer product and pull back both RHS occurrences."""
     operator, vector = original.operator, query.vector
     columns = _rhs_columns(original)
-    row = _rhs(vector, operator.outputs, columns)
     col = _rhs(vector, operator.inputs, columns)
     weighted = _rhs(
         vector.reshape(operator.outputs.shape + columns.shape) * cotangent,
@@ -325,8 +348,9 @@ def network_quad_pullback(query, value, cotangent, *, original):
         columns,
     )
     seed = weighted.compose(col.H)
-    image = _entries(operator.compose(col)).reshape(vector.shape)
-    adjoint = _entries(operator.H.compose(row)).reshape(vector.shape)
+    image = ask(Apply(operator=operator, vector=vector), columns=True).reshape(vector.shape)
+    row_vector = vector.reshape((operator.outputs.size, *columns.shape))
+    adjoint = ask(Apply(operator=operator.H, vector=row_vector), columns=True).reshape(vector.shape)
     gradient = kernels.conj(cotangent) * image + cotangent * adjoint
     return Pullback({"vector": gradient}, _operator_scalar(operator, seed))
 
@@ -414,18 +438,17 @@ def _generator_directions(value, d):
 
 def _generator_column_directions(generator, d):
     """Insert local action tangents one column at a time using rank-one factors."""
-    m, n = generator.shape
-    if not int(m):
-        return
-    dtype = entry_dtype(generator)
 
     def apply_column(query):
         return operator_variation(generator, query.operator, query.vector)
 
+    m, n = generator.shape
+    if not int(m):
+        return
+    dtype = entry_dtype(generator)
     for i in range(int(n)):
         index = kernels.constant(value=i, dtype="index")
         column = kernels.one_hot(index, n=n, dtype=dtype)
-
         delta = d(apply_column, at=Apply(operator=generator, vector=column))
         change = Dense(kernels.reshape(delta, shape=(m, 1)))
         yield change @ selection(slice(i, i + 1), int(n))
@@ -439,11 +462,12 @@ def _sum_directions(terms, value):
     return reduce(add, terms, first)
 
 
-def _read_directional_contractions(query, value, d):
+def network_entries_tangent(operator, value, d, *, rhs=False):
+    """Read the sum of the occurrence tangents in the requested entry coordinates."""
     return _sum_directions(
         (
-            kernels.reshape(_entries(term), shape=value.shape)
-            for term in _network_directions(query.operator, d)
+            kernels.reshape(_entries(term, RHSValues if rhs else Contract), shape=value.shape)
+            for term in _network_directions(operator, d)
         ),
         value,
     )
@@ -457,7 +481,7 @@ def _read_directional_contractions(query, value, d):
 )
 def network_contract_tangent(query, value, d, *, original):
     """Insert each direction in its generator or weight slot and sum by multilinearity."""
-    return _read_directional_contractions(original, value, d)
+    return network_entries_tangent(original.operator, value, d)
 
 
 @tangent(
@@ -468,7 +492,7 @@ def network_contract_tangent(query, value, d, *, original):
 )
 def network_dense_entries_tangent(query, value, d, *, original):
     """Read the directional contractions at the flattened matrix cut."""
-    return _read_directional_contractions(original, value, d)
+    return network_entries_tangent(original.operator, value, d)
 
 
 def _diagonal_direction(operator, row, col, length, *, main):
@@ -550,6 +574,9 @@ def network_diagonal_tangent(query, value, d, *, original):
 def network_apply_tangent(query, value, d, *, original):
     """Compose the changed operator or right-hand side with the other primal operand."""
     a, b = original.operator, original.vector
+    if not has_nested_action(a):
+        return d(lambda q: ask(q, columns=True).reshape(value.shape))
+
     columns = _rhs_columns(original)
     rhs = _rhs(b, a.inputs, columns)
 
@@ -559,9 +586,7 @@ def network_apply_tangent(query, value, d, *, original):
         for db in _generator_directions(b, d):
             yield a.compose(_rhs(db, a.inputs, columns))
 
-    return _sum_directions(
-        (kernels.reshape(_entries(term), shape=value.shape) for term in terms()), value
-    )
+    return _sum_directions((_entries(term).reshape(value.shape) for term in terms()), value)
 
 
 @tangent(

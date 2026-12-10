@@ -21,7 +21,6 @@ from .program import Program, Region
 _Format = Literal["mermaid", "dot"]
 _Checks = Literal["fold", "show"]
 _MERMAID_LIMIT = 200
-_NATIVE_AD = {"backend_vjp", "backend_jvp"}
 
 
 @dataclass(frozen=True, repr=False)
@@ -159,9 +158,7 @@ def render_diagram(
         total = sum(
             float(ins.work.flops)
             for ins in scope.body
-            if ins.op not in _NATIVE_AD
-            and ins.outputs[0] not in scope.aliases
-            and not scope.visible.isdisjoint(ins.outputs)
+            if ins.outputs[0] not in scope.aliases and not scope.visible.isdisjoint(ins.outputs)
         )
         for ins in scope.body:
             if ins.outputs[0] in scope.aliases:
@@ -181,7 +178,6 @@ def render_diagram(
                     enclosing = nodes.copy()
                     for i, value in enumerate(arg.params):
                         input_node(value, f"p{i}", nested)
-                        # Native AD regions reuse the enclosing primal inputs as parameters.
                         if value in enclosing:
                             edges.append((enclosing[value], nodes[value]))
                     body(nested)
@@ -199,18 +195,16 @@ def render_diagram(
             if ins.op == "constant":
                 labels.append(printer.static(dict(ins.static)["value"]))
             flops = float(ins.work.flops)
-            native_ad = ins.op in _NATIVE_AD
-            if native_ad:
-                labels.append("backend-dependent FLOPs")
-            elif flops:
+            if flops:
                 labels.append(f"{printer.polynomial(ins.work.flops)} FLOPs")
-            labels.extend(
-                f"! {s}" for s in _unique(s for v in ins.outputs for s in scope.notes.get(v, ()))
-            )
+            if not scope.verbose:
+                checks = (s for v in ins.outputs for s in scope.notes.get(v, ()))
+                summary = dict(ins.static).get("checks", ()) if ins.op == "primal" else ()
+                labels.extend(f"! {s}" for s in _unique((*checks, *summary)))
             name = node(
                 "\n".join(labels),
                 sources,
-                hot=not native_ad and flops > 0 and flops >= 0.25 * total,
+                hot=flops > 0 and flops >= 0.25 * total,
             )
             nodes.update((v, name) for v in ins.outputs)
 

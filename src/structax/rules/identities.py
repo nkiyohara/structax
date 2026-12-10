@@ -5,7 +5,9 @@ from functools import reduce
 from itertools import combinations
 from operator import matmul
 
+from ..errors import Unsupported
 from ..fields import literal_one
+from ..ir.trace import current
 from ..operators import (
     Block,
     Identity,
@@ -31,6 +33,7 @@ from .shapes import (
     LowRankChoice,
     adjoint_update_bases,
     hermitian_update_core,
+    lowrank_base,
     lowrank_choices,
     lowrank_core,
     lowrank_factors,
@@ -132,9 +135,14 @@ def multiply_kronecker(a: Product) -> Iterator[Operator]:
         yield reduce(matmul, combined)
 
 
+def _invertible_woodbury_base(a, *, choice):
+    return invertible in properties_of(lowrank_base(a.operand, choice))
+
+
 @rewrite(
     where=lambda a: isinstance(a.operand, Sum),
     choices=lambda a: lowrank_choices(a.operand),
+    equivalent_when=_invertible_woodbury_base,
     proof="Structax.Updates.woodbury",
     reference="M. A. Woodbury, Inverting modified matrices, 1950",
 )
@@ -149,6 +157,15 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
     the backward-error check of the solve.
     """
     base, left, middle, right, weight = weighted_lowrank_parts(a.operand, choice)
+    limit = current().dense_entry_limit
+    if (
+        limit is not None
+        and int(a.shape[0]) ** 2 <= limit
+        and invertible not in properties_of(base)
+    ):
+        # The updated matrix may be nonsingular even when this pivot is zero.
+        # If its full matrix fits, solve it without introducing that extra premise.
+        raise Unsupported("a whole-matrix solve avoids the unverified Woodbury pivot")
     kernel = positive_capacitance(base, left, middle, right, weight)
     if (
         kernel is None

@@ -10,10 +10,9 @@ import pytest
 
 import structax as stx
 from structax import ir
+from structax.api import entry
 from structax.backends import by_name
-from structax.egraph import execution
 from structax.kernels import Work, declare
-from structax.planner.structure import separate_inputs
 from structax.serialization import plan_summary
 
 
@@ -35,12 +34,12 @@ def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
         cost = plan.cost()
         assert cost.factor + Work.sum(cost.queries.values()) + cost.checks == plan._program.work
 
-        def no_emission(*args, **kwargs):
-            pytest.fail("network execution reentered the emitter or eager dispatch")
+        def no_planning(*args, **kwargs):
+            pytest.fail("network execution reentered planning or eager dispatch")
 
-        monkeypatch.setattr(execution, "_emit_network", no_emission)
-        monkeypatch.setattr(array_api_compat, "array_namespace", no_emission)
-        monkeypatch.setattr(declare, "backend_of", no_emission)
+        monkeypatch.setattr(entry, "_compile_plan", no_planning)
+        monkeypatch.setattr(array_api_compat, "array_namespace", no_planning)
+        monkeypatch.setattr(declare, "backend_of", no_planning)
         # Mixed input dtypes force the contraction to create promoted arrays.
         # By the time the independent trace starts, those arrays have passed their last use.
         kernels = by_name("numpy").kernels
@@ -116,9 +115,6 @@ def test_network_torch_fullgraph():
     with stx.use_backend("torch"):
         q = queries(a, b)
         plan = stx.plan(q)
-        _, inputs = separate_inputs(q)
-        records, _ = torch.compile(plan.call, fullgraph=True, backend="eager")(*inputs)
-        torch.testing.assert_close(records[0][0], a @ b)
         result, trace = torch.compile(plan, fullgraph=True, backend="eager")(q)
         torch.testing.assert_close(result, a @ b)
         torch.testing.assert_close(trace, b.sum())
@@ -141,10 +137,10 @@ def test_tuned_and_cached_network_program_roundtrips_without_planning(tmp_path, 
         cache = tmp_path / "cache"
         static = stx.plan(q, cache=cache)
 
-        def no_emission(*args):
+        def no_planning(*args):
             pytest.fail("checkpoint load repeated planning")
 
-        monkeypatch.setattr(execution, "_emit_network", no_emission)
+        monkeypatch.setattr(entry, "_compile_plan", no_planning)
         for before, restored in (
             (tuned, stx.serialization.load_plan(checkpoint)),
             (static, stx.plan(q, cache=cache)),

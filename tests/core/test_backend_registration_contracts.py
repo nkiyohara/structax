@@ -392,7 +392,6 @@ def test_unchecked_student_condition():
 def _bound_cases(large, small):
     """Scalar witnesses whose bounds are known independently of the implementation."""
     from structax import operators as op
-    from structax.api.network_plan import _NetworkOutputSlot
     from structax.functions.compatible import _KernelShift
     from structax.structures import hierarchical as hier
     from structax.structures import semiseparable as semi
@@ -467,7 +466,6 @@ def _bound_cases(large, small):
             sparse.SparseQR(x, one[0], z, sparse.analyze_sparse_qr(coo)),
             op.Block(((d,),)),
             op.BlockDiagonal((d,)),
-            _NetworkOutputSlot(m, i[0]),
             op.RealPart(d),
             op.ImagPart(d),
             op.MappedDirectSum(op.Diagonal(m), 1),
@@ -532,8 +530,8 @@ def test_operator_norm_registry():
     unbounded = set(
         """
         Operator Leaf Entrywise Applied Inverse Linear Pseudoinverse
-        FunctionVariation SingularValueMap BandedLU ToeplitzLevinson _Frames _MetricMap
-        _Pencil _PointKernel _RestrictedKernel _ScipyLinear
+        ActionVariation FunctionVariation SingularValueMap BandedLU ToeplitzLevinson
+        _Frames _MetricMap _Pencil _PointKernel _RestrictedKernel _ScipyLinear
     """.split()
     )
     kinds = {c for c in _descendants(stx.Operator) if c.__module__.startswith("structax.")}

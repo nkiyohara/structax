@@ -20,11 +20,14 @@ from dataclasses import replace
 from functools import cached_property, lru_cache
 
 from .. import kernels
+from ..algebra import TensorNetwork
 from ..errors import Unsupported
 from ..ir import Builder, Output, Program, Value, run
 from ..ir.trace import project, variation
+from ..operators import Operator
 from ..rules import infer
 from ..rules.polar_wy import linearize_nested_singular_maps
+from ..rules.tensor_network_ad import network_entries_pairing
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import (
@@ -33,6 +36,8 @@ from .differential import (
     finish_derivatives,
     plan_asked,
     primal_query,
+    rhs_entries,
+    rhs_entry_variation,
     varied_query,
 )
 from .goals import make_query
@@ -127,15 +132,24 @@ class Reverse:
                     result, recomputed = self.saved.recompute(builder, goal, args)
                 else:
                     fixed = query if rule.via else self.saved.query(query, held)
-                if hasattr(fixed, "vector"):
-                    fixed = replace(fixed, vector=kernels.where(masks[index], fixed.vector, 0))
+                if hasattr(fixed, "vector") and not rule.structured_rhs:
+                    fixed = replace(
+                        fixed, vector=kernels.where(masks[index], rhs_entries(fixed.vector), 0)
+                    )
                 pullback = self.saved.invoke(rule, query, fixed, (result, bar), held, index)
                 terms = []
                 if pullback.scalar is not None:
                     terms.append(pullback.scalar(variable.operator))
                 for name, weight in pullback.arguments.items():
                     argument = getattr(variable, name)
-                    if differentiable(argument):
+                    if callable(weight):
+                        terms.append(weight(argument))
+                    elif isinstance(argument, TensorNetwork):
+                        source = getattr(query, name)
+                        terms.append(network_entries_pairing(source, weight)(argument))
+                    elif isinstance(argument, Operator) or differentiable(argument):
+                        if isinstance(argument, Operator):
+                            argument = rhs_entry_variation(getattr(query, name), argument)
                         terms.append(kernels.real(kernels.sum(kernels.conj(weight) * argument)))
                 scalars.append(
                     sum(terms[1:], terms[0]) if terms else kernels.constant(value=0, dtype="real")

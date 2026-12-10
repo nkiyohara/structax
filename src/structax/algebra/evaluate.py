@@ -2,9 +2,8 @@
 
 from string import ascii_letters
 
-from array_api_compat import array_namespace
-
 from .. import kernels
+from ..backends.base import array_namespace
 
 
 def evaluate_dense(graph):

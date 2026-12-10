@@ -296,15 +296,7 @@ def test_einsum_wrapped_toeplitz_keeps_matrix_free_action_and_solve(numpy_backen
     "limits",
     [
         pytest.param(stx.Limits(max_dense_entries=12**2), id="dense-allowed"),
-        pytest.param(
-            _NO_FORM,
-            id="matrix-free",
-            marks=pytest.mark.xfail(
-                raises=stx.PlanningError,
-                strict=True,
-                reason="The network planner cannot select the stored Toeplitz logdet rule.",
-            ),
-        ),
+        pytest.param(_NO_FORM, id="matrix-free"),
     ],
 )
 def test_einsum_wrapped_toeplitz_keeps_exact_logdet(numpy_backend, limits):
@@ -613,7 +605,6 @@ def test_record_plans_reports_one_mixed_execution(mixed_solve_inputs):
     assert not report.duplicate_factorizations
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Recording omits mixed-plan factors")
 def test_record_plans_reports_a_duplicate_factor_across_mixed_and_standalone_calls(
     mixed_solve_inputs,
 ):
@@ -660,6 +651,8 @@ def test_bare_einsum_derivative_explain_and_cost_match_plan_and_singleton(mixed_
     _, _, a, b = mixed_solve_inputs
     contraction = stx.einsum("ij,jk->ik", a, b)
     plan = stx.plan(contraction)
+    singleton = stx.plan((contraction,))
+    assert type(plan) is type(singleton) is stx.api.Plan
     cost = stx.cost(contraction, derivative=mode)
     explanation = stx.explain(contraction, derivative=mode)
     assert explanation == plan.explain(derivative=mode)
@@ -669,9 +662,6 @@ def test_bare_einsum_derivative_explain_and_cost_match_plan_and_singleton(mixed_
     assert _value_flops(cost) == _value_flops(stx.cost((contraction,), derivative=mode))
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="Contraction derivative work is unpriced"
-)
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
 def test_bare_einsum_derivative_cost_counts_work_beyond_the_primal(mixed_solve_inputs, mode):
     _, _, a, b = mixed_solve_inputs
@@ -691,7 +681,9 @@ def mixed_lean_proofs(mixed_jax_precision):
     operator = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
     solve = stx.solve(operator, jnp.ones(6))
     contraction = stx.einsum("ij,j->i", u, jnp.array([1.0, 2.0]))
-    return lean.proof(stx.plan((solve, contraction)), library), lean.proof(stx.plan(solve), library)
+    plans = stx.plan((solve, contraction)), stx.plan(solve)
+    assert all(type(plan) is stx.api.Plan for plan in plans)
+    return tuple(lean.proof(plan, library) for plan in plans)
 
 
 def test_mixed_lean_export_retains_solve_theorem_references(mixed_lean_proofs):

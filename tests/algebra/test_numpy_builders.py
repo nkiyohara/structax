@@ -10,8 +10,6 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
-from structax.egraph import EGraph, execute, extract, saturate
-from structax.egraph.lower import lower_operator, lower_query
 from structax.fields import array_leaves
 from structax.operators import Banded
 from structax.structures.semiseparable import SemiseparableTriangular
@@ -196,24 +194,22 @@ def test_shift_padding_and_fourier():
         n = 7
         unit = np.eye(n)
         flip = stx.reversal(n)
-        eg = EGraph()
-        root = lower_operator(eg, flip @ flip)
-        saturate(eg, stx.default_rules.network_rewrites)
-        assert eg[root].facts.identity
-        np.testing.assert_array_equal((flip @ flip).matvec(unit), unit)
+        reversal = stx.apply(flip @ flip, unit)
+        limits = stx.Limits(max_dense_entries=0)
+        plan = stx.plan(reversal, limits=limits)
+        assert any(rule.name == "cancel_checked_wire_product" for rule in plan.rules_used)
+        np.testing.assert_array_equal(plan.results(reversal).unwrap(), unit)
         np.testing.assert_array_equal(flip.T.matvec(unit), flip.matvec(unit))
         pad = stx.zero_padding(n, (2, 3))
         picks = stx.selection(slice(2, 2 + n), n + 5)
-        root = lower_operator(eg, picks @ pad)
-        saturate(eg, stx.default_rules.network_rewrites)
-        assert eg[root].facts.identity
+        vector = unit[:, 0]
+        query = stx.apply(picks @ pad, vector)
+        plan = stx.plan(query, limits=limits)
+        assert any(rule.name == "cancel_checked_wire_product" for rule in plan.rules_used)
+        np.testing.assert_array_equal(plan.results(query).unwrap(), vector)
         # A reused plan must still check the interval against rebound coordinates.
         invalid = replace(picks, indices=picks.indices + 1)
-        query = lower_query(eg, stx.apply(invalid @ pad, unit[:, 0]))
-        saturate(eg, stx.default_rules.network_rewrites)
-        plan = extract(eg, (query,))
-        (result,) = execute(plan, eg.storage)
-        assert not result.ok
+        assert plan.results(stx.apply(invalid @ pad, vector)).status == stx.Status.VIOLATED
         np.testing.assert_array_equal((picks @ pad).matvec(unit), unit)
         roll = stx.cyclic_shift(n, -2)
         np.testing.assert_array_equal((roll.H @ roll).matvec(unit), unit)
@@ -238,16 +234,11 @@ def test_difference_and_prefix_inverse():
         np.testing.assert_array_equal(inverse.bands[0], 1)
         np.testing.assert_array_equal(inverse.bands[1], -1)
         for expr in (cumulative @ inverse, inverse @ cumulative):
-            eg = EGraph()
-            root = lower_operator(eg, expr)
-            saturate(eg, stx.default_rules.network_rewrites)
-            assert eg[root].facts.identity
-            query = lower_query(eg, stx.apply(expr, x))
-            saturate(eg, stx.default_rules.network_rewrites)
-            plan = extract(eg, (query,), stx.Limits(max_dense_entries=1))
-            assert plan.peak_formation <= 1 and plan.total_work.flops < 16 * len(x)
-            (result,) = execute(plan, eg.storage)
-            np.testing.assert_array_equal(result.value, x)
+            query = stx.apply(expr, x)
+            limits = stx.Limits(max_dense_entries=1, max_flops=16 * len(x) - 1)
+            plan = stx.plan(query, limits=limits)
+            assert any(rule.name == "cancel_checked_wire_product" for rule in plan.rules_used)
+            np.testing.assert_array_equal(plan.results(query).unwrap(), x)
         limits = stx.Limits(max_dense_entries=1)
         for query, expected in (
             (stx.apply(cumulative, x), np.cumsum(x)),

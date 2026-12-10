@@ -1,4 +1,4 @@
-"""Static storage slots shared by the rule and network program compilers."""
+"""Static storage slots and their bindings to concrete or symbolic arrays."""
 
 from dataclasses import dataclass
 from functools import cached_property

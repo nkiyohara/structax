@@ -14,7 +14,7 @@ from ..fields import Structured, dataclass_fields, literal_key, map_leaves
 from ..ir import Builder, Value
 from ..ir.layout import Operand, bind_inputs, separate_storage
 from ..limits import Limits
-from ..operators import Operator
+from ..operators import MappedDirectSum, Operator, Sum
 from ..properties import Property
 from ..rules import Rule, Rules, core_rules, infer
 from ..rules.core import RewriteStep
@@ -95,7 +95,13 @@ class OperatorEGraph:
                 return type(value), id(value)
             return literal_key(value)
 
-        head = fields_of(op)
+        if isinstance(op, MappedDirectSum):
+            # The block is a template over batched storage. Only its slices are
+            # matrix operators on which facts and equalities can be evaluated.
+            layout, arrays = separate_storage(op, backend=self.backend or backend_of().name)
+            head = type(op), layout, tuple(map(id, arrays))
+        else:
+            head = fields_of(op)
         parts = tuple(children)
         exact = head, parts
         if exact in self._exact:
@@ -117,8 +123,47 @@ class OperatorEGraph:
         self._ids[op] = i
         return i
 
+    def _sum_form(self, term: _Term, *, proof: bool = False):
+        """Collect literal-weight sums through known equalities, retaining proof paths."""
+        weights = {}
+        steps = []
+        active = set()
+
+        def visit(i, weight):
+            root = self.find(i)
+            witness = next(
+                (
+                    j
+                    for j in self._members[root]
+                    if _literal_sum(self._terms[j]) and not self._terms[j].operator.properties
+                ),
+                None,
+            )
+            if witness is None or root in active:
+                if proof and i != root:
+                    steps.extend(self._paths(i)[root])
+                weights[root] = weights.get(root, 0) + weight
+                return
+            if proof and i != witness:
+                steps.extend(self._paths(i)[witness])
+            active.add(root)
+            expand(self._terms[witness], weight)
+            active.remove(root)
+
+        def expand(node, scale):
+            for weight, child in zip(node.operator.weights, node.children, strict=True):
+                visit(child, scale * weight)
+
+        expand(term, 1)
+        op = term.operator
+        return (Sum, op.shape, op.dtype, op.properties, tuple(sorted(weights.items()))), tuple(
+            steps
+        )
+
     def _signature(self, term: _Term) -> tuple[tuple, tuple[int, ...]]:
         op = term.operator
+        if _literal_sum(term):
+            return self._sum_form(term)[0], ()
         if not isinstance(op, TensorNetwork):
             return (term.head, tuple(map(self.find, term.children))), term.children
 
@@ -181,6 +226,11 @@ class OperatorEGraph:
         return paths
 
     def _join_parents(self, a: int, b: int) -> None:
+        if _literal_sum(self._terms[a]):
+            left = self._sum_form(self._terms[a], proof=True)[1]
+            right = self._sum_form(self._terms[b], proof=True)[1]
+            self._join(a, b, (*left, *(step.reverse() for step in reversed(right))))
+            return
         # Congruence uses the child equalities in field order, including repeated uses.
         steps = tuple(
             step
@@ -272,6 +322,9 @@ class OperatorEGraph:
                     yield None  # Charge even a choice that supplies no equality.
                 try:
                     args = {"choice": choice} if label else {}
+                    if rule.equivalent_when and not rule.equivalent_when(subject, **args):
+                        yield None
+                        continue
                     for other in rule.body(subject, **args):
                         if trace.body or trace.holes:
                             if rule.kind == "equivalence":
@@ -333,6 +386,12 @@ class OperatorEGraph:
             if len(tried) == count:
                 self.complete = True
                 return
+
+
+def _literal_sum(term: _Term) -> bool:
+    return type(term.operator) is Sum and all(
+        type(w) in (int, float, complex) for w in term.operator.weights
+    )
 
 
 def saturate_operators(

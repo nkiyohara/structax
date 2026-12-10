@@ -71,8 +71,15 @@ def test_structured_exact_solve_wins_and_can_be_factored():
     )
 
 
-def test_opt_in_cg_uses_automatic_preconditioner_and_reports_it():
-    operator = kron_sum(a, b, c, extra=True)
+@pytest.mark.parametrize(
+    ("tail_property", "factory"),
+    [(stx.positive_semidefinite, "leading_terms"), (stx.positive_definite, "nearest_kronecker")],
+)
+def test_opt_in_cg_uses_automatic_preconditioner_and_reports_it(tail_property, factory):
+    # All three terms tie structurally when they have the same declared properties.
+    first = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
+    left, middle, right = (stx.dense(x, tail_property) for x in (a, b, c))
+    operator = first + stx.kron(middle, right) + stx.kron(right, left)
     with pytest.raises(stx.PlanningError, match=r"method=stx.CG\(\)"):
         stx.plan(stx.solve(operator, rhs), limits=no_form)
 
@@ -84,7 +91,7 @@ def test_opt_in_cg_uses_automatic_preconditioner_and_reports_it():
     explained = plan.explain()
     assert "conjugate_gradients" in explained
     assert "stx.CG(rtol=1e-06)" in explained
-    assert "preconditioner: Kronecker (leading_terms)" in explained
+    assert f"preconditioner: Kronecker ({factory})" in explained
     with stx.record_plans() as report:
         answer = stx.results(query, limits=no_form)
     assert report.plans == (plan,)

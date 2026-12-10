@@ -366,6 +366,24 @@ class TensorNetwork(Operator):
         positions = normalize_axis_positions(axis, len(ports))
         if len(set(positions)) != len(positions):
             raise ValueError("reduction requires distinct axis positions")
+        if (
+            positions
+            and len(positions) == len(ports)
+            and type(self.coefficient) is int
+            and self.coefficient == 1
+            and not self._coefficients
+            and len(self.nodes) == 1
+            and all(w.weight is None for w in self.wires)
+        ):
+            (node,) = self.nodes
+            if (
+                isinstance(node.value, TensorNetwork)
+                and len(set(node.ports)) == len(node.ports) == len(self.wires)
+                and len(set(ports)) == len(ports) == len(self.wires)
+            ):
+                # A full reduction commutes with the reshape at this generator.
+                reduced, size = node.value._reduction(None)
+                return (reduced.conj() if node.conjugated else reduced), size
         rows, cols = (
             tuple(w for i, w in enumerate(side, start) if i not in positions)
             for side, start in ((self.output_ports, 0), (self.input_ports, len(self.output_ports)))

@@ -22,13 +22,8 @@ from structax.algebra import (
     node_cotangent,
     wire_cotangent,
 )
-from structax.egraph import (
-    EGraph,
-    NetworkNode,
-    OperationNode,
-    add_network,
-    saturate,
-)
+from structax.egraph import saturate_operators
+from structax.operators import Kronecker
 
 
 def _data(shape, rng, complex_):
@@ -214,18 +209,20 @@ def test_eclass_sharing_of_primal_subcontraction():
     idx = next(i for i, f in enumerate(g.nodes) if f.value is k.nodes[0].value)
     fs, _ = network_vjp(g, swap, nodes=[idx])
     assert_close(evaluate_dense(fs[idx]), evaluate_dense(a @ b), rtol=2e-05, atol=2e-05)
-    e = EGraph()
-    primal, reverse = (add_network(e, h) for h in (g, fs[idx]))
-
-    def children(i):
-        return next(n.children for n in e[i].nodes if isinstance(n, NetworkNode))
-
-    assert set(children(reverse)) < set(children(primal))
-    saturate(e, stx.default_rules.network_rewrites)
-    assert any(
-        isinstance(n, OperationNode) and n.op == "kronecker" and e.find(reverse) in n.parts
-        for n in e[primal].nodes
-    )
+    with stx.use_backend("numpy"):
+        graph = saturate_operators((g, fs[idx]), stx.default_rules, stx.Limits(), backend="numpy")
+        reverse = graph.add(fs[idx])
+        assert any(
+            graph.add(factor) == reverse
+            for equivalent, _ in graph.equivalents(g)
+            if isinstance(equivalent, Kronecker)
+            for factor in equivalent.factors
+        )
+        plan = stx.plan((g, fs[idx]))
+        contractions = [ins for ins in plan._program.body if ins.op == "einsum"]
+        assert len(contractions) == 2
+        (shared,) = contractions[0].outputs
+        assert shared in contractions[1].inputs
 
 
 def test_torch_autograd():

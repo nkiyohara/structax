@@ -27,6 +27,7 @@ from ..queries import (
     solve,
     working_precision,
 )
+from ..result import Status
 from . import core, shapes
 from .closure_parts import Array, _selected_principal, determinant_of_part, weighted_dense_parts
 from .core import reduction
@@ -52,7 +53,10 @@ from .shapes import (
 )
 def determinant_lemma(a: Sum, *, choice: LowRankChoice) -> tuple[Array, Array]:
     """det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update."""
-    base, left, middle, right, weight = weighted_lowrank_parts(a, choice)
+    return _factored_update_determinant(a, *weighted_lowrank_parts(a, choice))
+
+
+def _factored_update_determinant(a, base, left, middle, right, weight):
     left, right = lowrank_factors(left, middle, right)
     phase, magnitude = determinant_of_part(base, a)
     core = lowrank_core(base, left, right, weight, a.dtype)
@@ -99,6 +103,22 @@ def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
         verify_promise(positive_definite, a, kernels.isfinite(magnitude)),
         *_selection_hermitian_status(a, base, basis, middle, weight),
     )
+
+
+@reduction(
+    LogDet,
+    when=positive_definite,
+    choices=lowrank_choices,
+    proof="Structax.Updates.matrix_determinant_lemma",
+)
+def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
+    """Use the determinant lemma for a positive definite sum with separate thin factors."""
+    base, left, middle, right, weight = weighted_lowrank_parts(a, choice)
+    if adjoint_update_bases(left, right) and positive_definite in core.properties_of(base):
+        raise Unsupported("matching adjoints use the Hermitian capacitance matrix")
+    phase, magnitude = _factored_update_determinant(a, base, left, middle, right, weight)
+    valid = kernels.abs(phase - 1) <= tolerance(a.shape[0], magnitude.dtype)
+    return guard(magnitude, require(valid, Status.VIOLATED))
 
 
 def _require_positive_base(base, basis, right):
@@ -262,6 +282,7 @@ rules = (
     sample_whitened_update,
     sample_inverse_whitened_update,
     logdet_lowrank_update,
+    logdet_factored_update,
     solve_whitened_update,
     determinant_lemma,
 )

@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import kernels
+from .. import checks, kernels
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
@@ -38,6 +38,7 @@ from ..queries import (
     SLogDet,
     logabsdet,
     logdet,
+    real_dtype,
     slogdet,
     trace,
     working_precision,
@@ -46,6 +47,7 @@ from ..result import Status
 from . import core, shapes
 from .closure_parts import Array, determinant_of_part
 from .core import reduction
+from .forwarding import as_original
 from .shapes import (
     unit_block,
 )
@@ -263,6 +265,85 @@ def logdet_kron(a: Kronecker) -> Array:
     )
 
 
+def _cholesky_logdet(entries):
+    finite = kernels.all(kernels.isfinite(entries))
+    if not int(entries.shape[0]):
+        return kernels.sum(kernels.real(entries)), finite, finite
+    identity = kernels.eye(entries, n=entries.shape[0], dtype=entries.dtype)
+    lower = kernels.cholesky(kernels.where(finite, entries, identity))
+    pivots = kernels.real(kernels.diagonal(lower))
+    definite = checks.hermitian(entries) & kernels.all(kernels.isfinite(lower))
+    definite = definite & kernels.all(pivots > 0)
+    magnitude = 2 * kernels.sum(kernels.log(kernels.where(pivots > 0, pivots, 1)))
+    return magnitude, definite, finite
+
+
+def _checked_logdet_result(a, magnitude, definite, finite):
+    valid = verify_promise(positive_definite, a, definite | ~finite)
+    return guard(
+        as_original(magnitude, real_dtype(a)), valid, require(finite & kernels.isfinite(magnitude))
+    )
+
+
+def _needs_definiteness_check(a):
+    # Leave established definiteness to the existing structured and shared factor paths.
+    return positive_definite not in core.properties_of(a)
+
+
+@reduction(
+    LogDet,
+    where=_needs_definiteness_check,
+    forms=lambda a: (shapes.Request(a, shapes.dense),),
+    proof="Structax.Dense.cholesky",
+)
+def logdet_checked_dense(a: Operator, forms: Any) -> Array:
+    """Check Hermitian positive definiteness in the budgeted dense form."""
+    (matrix,) = forms
+    entries = kernels.astype(matrix.oriented(matrix.matrix), dtype=working_precision(a))
+    return _checked_logdet_result(a, *_cholesky_logdet(entries))
+
+
+@reduction(
+    LogDet,
+    where=lambda a: (
+        _needs_definiteness_check(a) and all(part.shape[0] == part.shape[1] for part in a.factors)
+    ),
+    forms=lambda a: tuple(
+        shapes.Request(part, shapes.dense) for part in a.factors if part.shape != (1, 1)
+    ),
+    proof="Structax.Closure.logdet_kron",
+)
+def logdet_checked_kron(a: Kronecker, forms: Any) -> Array:
+    """Check definiteness of each phase-normalized factor and cancellation of their phases."""
+    size = int(a.shape[0])
+    if not size:
+        return kernels.constant(value=0, dtype=real_dtype(a))
+    dtype = working_precision(a)
+    magnitude, phase = 0, kernels.constant(value=1, dtype=dtype)
+    definite, finite = True, True
+    matrices = iter(forms)
+    for part, repeat in _determinant_factors(a):
+        if part.shape == (1, 1):
+            # A scalar factor supplies its only entry without forming a matrix.
+            entries = ask(trace(part)).reshape((1, 1))
+        else:
+            matrix = next(matrices)
+            entries = matrix.oriented(matrix.matrix)
+        entries = kernels.astype(entries, dtype=dtype)
+        leading = entries[0, 0]
+        scale = kernels.component_abs(leading)
+        pivot = leading / kernels.where(scale > 0, scale, 1)
+        unit = pivot / kernels.where(scale > 0, kernels.abs(pivot), 1)
+        normalized = entries * kernels.conj(unit)
+        value, valid, resolved = _cholesky_logdet(normalized)
+        magnitude += repeat * value
+        phase = phase * unit
+        definite = definite & valid & (scale > 0)
+        finite = finite & resolved
+    definite = definite & (kernels.abs(phase - 1) <= checks.tolerance(len(a.factors), phase.dtype))
+    return _checked_logdet_result(a, magnitude, definite, finite)
+
+
 @reduction(LogAbsDet, proof="Structax.Closure.logabsdet_leaf")
 def logabsdet_leaf(a: Diagonal | Triangular | Permutation | Identity) -> Array:
     """The log |det| of a diagonal or triangular matrix is the sum of the logs of the
@@ -336,15 +417,30 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     (form,) = forms
     basis, middle = shapes.congruence.parts(form) or shapes.blockwise.parts(form)
     magnitude = _magnitude_of_part(basis, a)
-    finite = kernels.isfinite(magnitude)
     if isinstance(middle, Identity):
-        return guard(2 * magnitude, verify_promise(positive_definite, a, finite))
+        return guard(2 * magnitude, _basis_status(a, magnitude))
+    finite = kernels.isfinite(magnitude)
+    nonsingular = kernels.ne(magnitude, -np.inf)
     if isinstance(middle, Diagonal):
         values = middle.values
         positive = kernels.all(kernels.eq(kernels.imag(values), 0) & (kernels.real(values) > 0))
-        status = verify_promise(positive_definite, a, positive & finite)
-        return guard(2 * magnitude + kernels.sum(kernels.log(kernels.real(values))), status)
-    return guard(2 * magnitude + ask(logdet(middle)), require(finite, Status.VIOLATED))
+        resolved = kernels.all(kernels.isfinite(values))
+        status = verify_promise(positive_definite, a, (positive | ~resolved) & nonsingular)
+        return guard(
+            2 * magnitude + kernels.sum(kernels.log(kernels.real(values))),
+            status,
+            require(finite & resolved),
+        )
+    return guard(
+        2 * magnitude + ask(logdet(middle)), require(nonsingular, Status.VIOLATED), require(finite)
+    )
+
+
+def _basis_status(a, magnitude):
+    """A log magnitude of minus infinity disproves nonsingularity. NaN and overflow
+    leave the status unresolved."""
+    valid = verify_promise(positive_definite, a, kernels.isfinite(magnitude))
+    return kernels.where(magnitude < np.inf, valid, int(Status.UNRESOLVED))
 
 
 @reduction(
@@ -360,10 +456,7 @@ def logdet_congruent_product(a: Product) -> Array:
     """A square congruence needs only a planned finite log magnitude for its basis."""
     basis, middle = shapes.congruent_product(a)
     magnitude = _magnitude_of_part(basis, a)
-    return guard(
-        2 * magnitude + ask(logdet(middle)),
-        verify_promise(positive_definite, a, kernels.isfinite(magnitude)),
-    )
+    return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
 
 
 @reduction(SLogDet, when=positive_definite, proof="Structax.Closure.slogdet_of_posdef")
@@ -485,6 +578,8 @@ rules = (
     logdet_congruent,
     logdet_inverse,
     logdet_kron,
+    logdet_checked_kron,
+    logdet_checked_dense,
     logdet_block_diagonal,
     slogdet_kron,
     slogdet_weighted,

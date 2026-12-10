@@ -5,11 +5,11 @@ from dataclasses import fields, replace
 from math import isnan, prod
 
 import numpy as np
-from array_api_compat import array_namespace
 
 from .. import kernels
 from ..api.registry import default_rules
 from ..backends import backend_of, canonical_dtype, working_dtype
+from ..backends.base import array_namespace
 from ..checks import backward_error_metrics, tolerance
 from ..fields import copy_structure
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
@@ -85,7 +85,9 @@ def _positive_operator(operator):
         raise TypeError("expected a square operator, wrap a matrix with stx.dense(...)")
     if len(operator.shape) != 2 or operator.shape[0] != operator.shape[1]:
         raise ValueError(f"expected a 2D square operator, got shape {operator.shape}")
-    if positive_definite in infer(operator, default_rules):
+    if positive_definite in operator.properties or positive_definite in infer(
+        operator, default_rules
+    ):
         return operator
     return assume(operator, positive_definite)
 

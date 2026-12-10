@@ -31,7 +31,7 @@ from ..operators import (
     kron,
     orthonormal,
 )
-from ..properties import Property, unitary
+from ..properties import Property, hermitian, unitary
 from ..queries import (
     Apply,
     Eigenvalues,
@@ -39,6 +39,7 @@ from ..queries import (
     SingularValues,
     apply,
     diagonal,
+    eigvals,
     lstsq,
     solve,
     svdvals,
@@ -46,6 +47,7 @@ from ..queries import (
 from . import shapes
 from .closure import as_original
 from .core import factorization, properties_of, reduction
+from .schur_values import magnitude_order
 
 Array = Any
 PENROSE = "R. Penrose, A generalized inverse for matrices, 1955"
@@ -297,6 +299,26 @@ def eigen_kron(a: Kronecker, forms: Any) -> Operator:
     return basis @ diag(values) @ inv(basis)
 
 
+@reduction(
+    Eigenvalues,
+    where=lambda a: all(p.shape[0] == p.shape[1] for p in a.factors),
+    proof="Structax.Hypergraph.network_kronecker",
+)
+def eigvals_kronecker(a: Kronecker, k: int | None, which: str) -> Array:
+    """Multiply the factor spectra using their Schur eigenvalues even without eigenbases."""
+    properties = properties_of(a)
+    if hermitian in properties and not all(hermitian in properties_of(p) for p in a.factors):
+        raise Unsupported("the Kronecker spectrum needs checked Hermitian factors")
+    values = reduce(kernels.kron, (ask(eigvals(p)) for p in a.factors))
+    _, dtype = Eigenvalues(operator=a).output_spec(properties)
+    values = as_original(values, dtype)
+    if hermitian in properties:
+        values = kernels.sort(values)
+        return (kernels.flip(values) if k is not None and which == "largest" else values)[:k]
+    order = magnitude_order(values, "largest" if k is None else which)
+    return kernels.gather(values, order[:k])
+
+
 @factorization(
     shapes.eigen,
     forms=lambda a: (shapes.Request(inv(a), shapes.eigen),),
@@ -359,6 +381,7 @@ rules = (
     isometric_kron,
     isometric_direct_sum,
     eigen_kron,
+    eigvals_kronecker,
     eigen_inverse,
     eigen_direct_sum,
     eigvals_gram,

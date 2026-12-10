@@ -1248,7 +1248,6 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
 
 
 def test_bound_availability_for_every_operator_kind():
-    from structax.api.network_plan import _NetworkOutputSlot
     from structax.functions.compatible import _KernelShift
     from structax.functions.spectral.queries import _MetricMap, _Pencil
     from structax.functions.subspaces import _Frames
@@ -1262,7 +1261,9 @@ def test_bound_availability_for_every_operator_kind():
         Operator,
         ToeplitzLevinson,
         bounded,
+        guard_operator,
     )
+    from structax.operators.expressions import ActionVariation
     from structax.structures.block_bands import BandedQ
     from structax.structures.semiseparable import SemiseparableQR
     from structax.structures.sparse_direct import SparseQR
@@ -1283,7 +1284,7 @@ def test_bound_availability_for_every_operator_kind():
     pattern = stx.sparse(entries, np.arange(3), np.arange(3), (3, 3))
     cases = (
         a,
-        _NetworkOutputSlot(matrix, np.int32(0)),
+        guard_operator(a, np.int32(stx.Status.OK)),
         stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)),
         stx.dense(matrix.astype(complex)).real,
         stx.dense(matrix.astype(complex)).imag,
@@ -1399,6 +1400,7 @@ def test_bound_availability_for_every_operator_kind():
         stx.null_space(a),
         Factored(a, lu, np.int32(0)),
         Applied(a, MatrixFunction("exp")),
+        ActionVariation(FixedExpression(stx.inv(a)), stx.inv(a)),
         FunctionVariation(FixedExpression(stx.expm(a)), stx.expm(a)),
         stx.kron(unknown, a),
         stx.direct_sum(

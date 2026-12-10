@@ -515,12 +515,16 @@ def _require_array(b):
         raise TypeError(f"expected an array vector or matrix, got {type(b).__name__}")
 
 
+def action_signature(a):
+    """The tensor domain and codomain of a typed action, including inverse maps."""
+    operator = a.operand if isinstance(a, Inverse) else a
+    signature = getattr(operator, "signature", None)
+    return signature.T if signature is not None and isinstance(a, Inverse) else signature
+
+
 def action_shape(a, b):
     """Output coordinates and trailing RHS axes for a matrix or a typed map."""
-    operator = a.operand if isinstance(a, Inverse) else a
-    sig = getattr(operator, "signature", None)
-    if sig is not None and isinstance(a, Inverse):
-        sig = sig.T
+    sig = action_signature(a)
     rhs = getattr(b, "signature", None)
     shape = tuple(ax.size for ax in rhs.axes) if rhs is not None else b.shape
     if sig is not None and len(sig.inputs) > 1 and shape[: len(sig.inputs)] == sig.inputs.shape:

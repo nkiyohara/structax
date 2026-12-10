@@ -1,12 +1,14 @@
-"""The six kinds of rule.
+"""Rule declarations for the relational planner.
 
 A rule is a small, general piece of numerical knowledge, written as a function whose
 docstring is its statement. The first parameter is the operator the rule is about, and
 its annotation says which kinds of operator the rule applies to.
 
-- `rewrite`: other expressions for the same map. Symbolic; nothing is computed. A
-  rewrite is a choice the planner may take, such as pulling out a common factor;
-  simplifications that always apply belong to the normal form instead.
+- `equivalence`: a storage-preserving equality between operator representations,
+  registered by `network_rewrite` and shared across goals by the operator e-graph.
+- `rewrite`: other expressions for the same map. Applying a
+  rewrite is a choice the planner may take, such as pulling out a common factor.
+  Simplifications that always apply belong to the normal form.
 - `factorization`: an equal operator of a named form, computed from the values.
 - `reduction`: the answer to a query, from smaller queries.
 - `fact`: a property that follows from the properties of the parts.
@@ -42,7 +44,6 @@ from ..properties import Property, implied
 from ..queries import Query
 
 RuleKind = Literal[
-    "network_rewrite",
     "equivalence",
     "rewrite",
     "factorization",
@@ -188,9 +189,11 @@ class Rule:
     proof: str | None = None
     reference: str | None = None
     batchable: bool = False
+    structured_rhs: bool = False
     forms_matrix: bool = False
     holds_forms: bool = True
     via: Callable[[Query], Query | None] | None = None
+    equivalent_when: Callable[..., bool] | None = None
 
     @cached_property
     def _fact_properties(self):
@@ -241,22 +244,15 @@ def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
 def network_rewrite(*, statement: str, proof: str, when: Properties = (), where=None):
     """Declare an equality between typed network representations.
 
-    An operator rule takes one annotated operator and yields equivalent operators
-    built from its storage. The legacy incidence rules take (graph, class_id, node).
+    The body takes one annotated operator and yields equivalent operators built
+    from its storage. The planner considers both directions of each equality.
     """
 
     def declare(body):
-        arity = len(signature(body).parameters)
-        if arity == 1:
-            kind = "equivalence"
-        elif arity == 3 and not when and where is None:
-            kind = "network_rewrite"
-        else:
-            raise TypeError(
-                "use an operator rule for when/where, or accept (graph, class_id, node)"
-            )
+        if len(signature(body).parameters) != 1:
+            raise TypeError("a network rewrite must accept one operator")
         return Rule(
-            kind=kind,
+            kind="equivalence",
             name=body.__name__,
             statement=statement,
             body=body,
@@ -273,6 +269,7 @@ def rewrite(
     when: Properties = (),
     where: Callable[..., bool] | None = None,
     choices: Choices | None = None,
+    equivalent_when: Callable[..., bool] | None = None,
     proof: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
@@ -282,10 +279,18 @@ def rewrite(
     does not apply. Every rewrite must make progress toward a form that can be
     answered, so that applying rewrites always ends: fewer terms, a smaller inverse, a
     smaller matrix to factor. With `choices`, the body runs once per structural choice,
-    as for a reduction.
+    as for a reduction. `equivalent_when` supplies additional premises for
+    recording a bidirectional equality. A directed application may check its
+    pivots numerically when those premises are unknown.
     """
     return _declare(
-        "rewrite", when=when, where=where, choices=choices, proof=proof, reference=reference
+        "rewrite",
+        when=when,
+        where=where,
+        choices=choices,
+        equivalent_when=equivalent_when,
+        proof=proof,
+        reference=reference,
     )
 
 
@@ -342,6 +347,7 @@ def reduction(
     choices: Choices | None = None,
     method: type[Method] | None = None,
     batchable: bool = False,
+    structured_rhs: bool = False,
     offer: Callable[[Query], Method | Query | None] | None = None,
     proof: str | None = None,
     reference: str | None = None,
@@ -359,6 +365,8 @@ def reduction(
     may return its subquery to offer that query's methods.
     With `batchable=True`, applying the rule to a matrix returns the independent
     vector actions, with identical checks that depend only on the coefficient.
+    With `structured_rhs=True`, an action rule receives the original operator-valued
+    right-hand side with its tensor axes intact.
     A straight-line rule that forwards the named method to a single
     `ask(..., columns=True)` inherits its diagnostics. A measurement by the caller
     with the same name takes precedence.
@@ -377,6 +385,7 @@ def reduction(
         choices=choices,
         method=method,
         batchable=batchable,
+        structured_rhs=structured_rhs,
         offer=offer,
         proof=proof,
         reference=reference,
@@ -440,6 +449,7 @@ def derivative(
     *,
     where: Callable[[Query], bool] | None = None,
     holds_forms: bool = True,
+    structured_rhs: bool = False,
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
@@ -455,6 +465,8 @@ def derivative(
     `Pullback`. It asks queries for what it needs, so a derivative reuses the factors of
     the plan and is itself planned and costed. A derivative body that names a `held`
     parameter receives an immutable mapping of the names and values saved by `hold(name, value)`.
+    With `structured_rhs=True`, the rule receives the original right-hand side and
+    handles its structure with the already masked output cotangent.
 
     With `via`, `delegate(value, cotangent)` runs the derivative of the indicated child
     query with the values retained for that call by the forward plan.
@@ -470,6 +482,7 @@ def derivative(
         query=query,
         where=where,
         holds_forms=holds_forms,
+        structured_rhs=structured_rhs,
         specializes=specializes,
         producers=producers,
         via=via,
@@ -519,7 +532,9 @@ class Pullback:
     """How a cotangent reaches the inputs of a query.
 
     `arguments` gives the cotangent of each array the query holds directly, such as its
-    `vector`. The cotangents of the operator's arrays are the gradient of
+    `vector`. For a structured argument it can supply a function that pairs the
+    varied argument with its cotangent directly and returns a real scalar.
+    The cotangents of the operator's arrays are the gradient of
     `scalar(operator)`, a real number computed from the operator by queries with
     everything else held fixed. For `x = K⁻¹ b` with cotangent x̄ and `λ = K⁻ᴴ x̄`, the
     scalar is `−Re⟨λ, K x⟩`: no matrix the size of K is formed, and no rule is needed
@@ -629,7 +644,8 @@ class Rules:
 
     @property
     def network_rewrites(self):
-        return self.of_kind("network_rewrite")
+        """Storage-preserving network equalities in registration order."""
+        return self.of_kind("equivalence")
 
     @cached_property
     def fusion_rules(self):

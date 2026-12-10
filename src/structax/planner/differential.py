@@ -16,9 +16,10 @@ from inspect import signature
 from types import MappingProxyType
 
 from .. import kernels
-from ..algebra import TensorNode
+from ..algebra import TensorNetwork, TensorNode
 from ..errors import Unsupported
 from ..fields import array_leaves, copy_structure, map_nodes
+from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (
     Applied,
@@ -30,11 +31,22 @@ from ..operators import (
     inverse_operand,
     operators_in,
 )
-from ..queries import Eigenvalues, LeastSquares, LogAbsDet, LogDet, SingularValues, SLogDet
+from ..queries import (
+    Eigenvalues,
+    LeastSquares,
+    LogAbsDet,
+    LogDet,
+    SingularValues,
+    SLogDet,
+    dense_entries,
+    entry_dtype,
+)
 from ..rules import shapes
+from ..rules.derivatives import has_nested_action, operator_variation
 from .assemble import Fragments, components
 from .extract import select
 from .goals import make_query, operand
+from .internal_queries import RHSValues
 from .search import search, split_guards
 from .structure import bind_inputs, separate_inputs
 
@@ -43,6 +55,21 @@ def differentiable(value):
     """Whether this input or result component has a floating or complex tangent space;
     an integer or bool one is held fixed and gets no tangent or cotangent."""
     return getattr(value.dtype, "kind", None) in ("f", "c")
+
+
+def rhs_entries(vector):
+    """Read a structured right-hand side in the coordinates of an array argument."""
+    if isinstance(vector, Operator):
+        return ask(RHSValues(vector))
+    return vector
+
+
+def rhs_entry_variation(fixed, varied):
+    """Read the linearized matrix entries of an operator-valued RHS."""
+    if has_nested_action(varied):
+        basis = kernels.eye(n=varied.shape[1], dtype=entry_dtype(varied))
+        return operator_variation(fixed, varied, basis)
+    return ask(dense_entries(varied))
 
 
 def finish_derivatives(builder, values, primals):
@@ -211,6 +238,7 @@ class Held:
         if isinstance(query, Eigenvalues):
             a = self._fixed(a, held, shapes.eigen)
         elif coefficient is not None:
+            # The differential uses the whole inverse identity with the held coefficient.
             a = Inverse(self._fixed(coefficient, held))
         elif isinstance(query, (LeastSquares, SingularValues)):
             a = self._fixed(a, held, shapes.isometric, preserve=isinstance(query, LeastSquares))
@@ -236,6 +264,29 @@ class Held:
         if auxiliary and (
             determinant or any(isinstance(part, Inverse) for part in operators_in(query.operator))
         ):
+            # Saved forms can belong to a coefficient exposed by a structural
+            # rewrite, such as the separating bond of a tensor update.
+            backend = self.graph.structure.backend
+            representations = {
+                operand(step.source, backend): step.result
+                for candidate in self.choice.values()
+                for step in candidate.rewrites
+                if step.rule.kind == "equivalence"
+                and not step.backwards
+                and isinstance(step.source, TensorNetwork)
+                and all(value in inputs for value in operand(step.result, backend).values)
+            }
+
+            def representation(operator):
+                return map_nodes(
+                    operator,
+                    lambda part: (
+                        representations.get(operand(part, backend), part)
+                        if isinstance(part, TensorNetwork)
+                        else part
+                    ),
+                )
+
             # Rewrites can factor auxiliary expressions, such as Woodbury's small
             # core. Carry those forms into the derivative's search as well.
             saved = tuple(
@@ -266,7 +317,7 @@ class Held:
                     return Inverse(
                         Factored(
                             coefficient,
-                            coefficient,
+                            representation(coefficient),
                             kernels.constant(value=0, dtype="int32"),
                             cached_factorizations=saved,
                             properties=coefficient.properties,
@@ -278,7 +329,7 @@ class Held:
             if determinant and not isinstance(a, Inverse):
                 a = Factored(
                     a,
-                    a,
+                    representation(a),
                     kernels.constant(value=0, dtype="int32"),
                     cached_factorizations=saved,
                     properties=a.properties,
@@ -331,7 +382,10 @@ def varied_query(goal, args):
             object.__setattr__(node, "properties", frozenset())
         return node
 
-    return replace(query, operator=map_nodes(a, clear))
+    updates = {"operator": map_nodes(a, clear)}
+    if isinstance(getattr(query, "vector", None), Operator):
+        updates["vector"] = map_nodes(query.vector, clear)
+    return replace(query, **updates)
 
 
 def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=None):

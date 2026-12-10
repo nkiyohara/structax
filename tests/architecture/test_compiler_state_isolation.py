@@ -149,18 +149,19 @@ def test_custom_rule_defaults_invalidate_fingerprint():
     assert plans._rules_fingerprint((rule,)) != second
 
 
-@pytest.mark.parametrize("network", [False, True], ids=["rule-plan", "network-plan"])
+@pytest.mark.parametrize("network", [False, True], ids=["structured", "tensor-network"])
 def test_plan_contract_and_cache_invalidation(network):
-    from structax.api import clear_plan_caches
-    from structax.api.network_plan import _NetworkPlan
-    from structax.api.plans import _RulePlan
+    from structax.algebra import TensorNetwork
+    from structax.api import Plan, clear_plan_caches
+    from structax.planner.goals import GoalGraph
     from structax.rules.core import network_rewrite
 
-    visited = set()
+    visited = []
 
-    @network_rewrite(statement="Observe the typed nodes in this contraction.", proof="rfl")
-    def observe(graph, root, node):
-        visited.add(type(node))
+    @network_rewrite(statement="Observe the tensor network during saturation.", proof="rfl")
+    def observe(operator: TensorNetwork):
+        visited.append(operator)
+        return ()
 
     rules = stx.default_rules.extend(observe)
     with stx.use_backend("numpy"):
@@ -168,7 +169,8 @@ def test_plan_contract_and_cache_invalidation(network):
         op = stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)) if network else stx.dense(matrix)
         query = stx.trace(op)
         plan = stx.plan(query, rules=rules)
-        assert isinstance(plan, _NetworkPlan if network else _RulePlan)
+        assert type(plan) is Plan
+        assert isinstance(plan._graph, GoalGraph)
         assert bool(visited) == network
         assert plan is stx.plan(query, rules=rules)
         with stx.record_plans() as recording:
@@ -187,7 +189,7 @@ def test_plan_contract_and_cache_invalidation(network):
         assert stx.plan(query, rules=rules) is not plan
 
 
-def test_network_plan_reports_the_promises_its_kernels_check():
+def test_contraction_reports_the_promises_its_kernels_check():
     with stx.use_backend("numpy"):
         matrix = stx.as_operator(np.eye(2), out_axes=(0,), in_axes=(1,))
         op = stx.assume(matrix, stx.hermitian)

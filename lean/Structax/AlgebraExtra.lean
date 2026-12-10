@@ -36,7 +36,7 @@ theorem Structax.AlgebraExtra.unitary_shift (U A B : Matrix n n R)
 omit [DecidableEq m] in
 /-- A common isometric basis transports sums and products. For a square
 unitary basis, it also transports the inverse. -/
-theorem Structax.AlgebraExtra.shared_basis (Q : Matrix m n R) (A B : Matrix n n R)
+lemma Structax.AlgebraExtra.shared_basis (Q : Matrix m n R) (A B : Matrix n n R)
     (u v : R) (hQ : Qᴴ * Q = 1) :
     u • (Q * A * Qᴴ) + v • (Q * B * Qᴴ) = Q * (u • A + v • B) * Qᴴ ∧
     (Q * A * Qᴴ) * (Q * B * Qᴴ) = Q * (A * B) * Qᴴ ∧

@@ -17,17 +17,7 @@ LAYERS = (
     (("checks",), ("kernels",)),
     (("algebra", "operators", "properties", "queries", "methods", "result"), ("kernels",)),
     (("ir", "planner.internal_queries"), ("operators",)),
-    (
-        (
-            "egraph.graph",
-            "egraph.properties",
-            "egraph.lower",
-            "egraph.extraction",
-            "egraph.contraction",
-            "egraph.saturation",
-        ),
-        ("algebra", "ir", "checks"),
-    ),
+    (("egraph.contraction",), ("algebra", "ir", "checks")),
     (
         (
             "rules",
@@ -36,9 +26,9 @@ LAYERS = (
             "preconditioning",
             "rule_library",
         ),
-        ("ir", "checks", "egraph.graph"),
+        ("ir", "checks", "egraph.contraction"),
     ),
-    (("egraph",), ("rules", "egraph.graph")),
+    (("egraph",), ("rules", "egraph.contraction")),
     (("planner",), ("rules", "egraph")),
     (("api", "structure_suggestion", "serialization", "structax"), ("planner",)),
     (

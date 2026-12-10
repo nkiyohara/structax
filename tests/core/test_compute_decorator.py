@@ -107,7 +107,7 @@ def test_shapes_and_operator_structures_have_independent_plans():
         np.testing.assert_allclose(plans[0](gp_terms.build_queries(ops[0], y))[0], y / d)
 
 
-def test_network_plan_mixes_contractions_and_regular_queries():
+def test_plan_mixes_contractions_and_regular_queries():
     @stx.compute(verify_residuals=False, limits=stx.Limits(max_dense_entries=4))
     def terms(a):
         return stx.einsum("ij,ji->", a, a), stx.trace(stx.diag(a[0]))
@@ -442,7 +442,8 @@ def test_torch_fullgraph_compute_entry_points():
 
     with warnings.catch_warnings(record=True) as seen:
         for offset, fn in enumerate([build(i) for i in range(10)]):
-            torch.testing.assert_close(fn(x), x * (x + offset))
+            for values in (x, torch.tensor([1.0, 2.0, 4.0])):
+                torch.testing.assert_close(fn(values), values * (values + offset))
         plain, model = Plain(), Model()
         for fn in (lambda y: plain.apply(y), plain.apply, model):
             compiled = torch.compile(fn, backend="aot_eager", fullgraph=True)

@@ -19,7 +19,7 @@ from typing import get_args, get_origin, get_type_hints
 from .. import kernels, operators
 from ..algebra import TensorNetwork
 from ..backends import by_name
-from ..egraph.operator_egraph import saturate_operators
+from ..egraph.operator_egraph import OperatorEGraph
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
 from ..ir import Builder, Output, Region, Value, ask, guard
@@ -44,12 +44,12 @@ from ..queries import (
     QuadraticForm,
     Query,
     action_shape,
-    dense_entries,
+    action_signature,
     diagonal,
     promoted_working_dtype,
     working_precision,
 )
-from ..rules import Rules, infer, shapes
+from ..rules import Rules, shapes
 from ..rules.closure import as_original, original_action
 from ..rules.factorizations import working_dense
 from ..rules.shapes import Request
@@ -70,7 +70,7 @@ from .goals import (
     query_leaves,
     uses_auto_method,
 )
-from .internal_queries import JointQuery, ResidualAction
+from .internal_queries import JointQuery, ResidualAction, RHSValues
 from .preconditioners import (
     PreconditionerChoice,
     nystrom,
@@ -142,7 +142,10 @@ def search(
     for q in query_leaves(structure.tree):
         rows, cols = map(int, q.operator.shape)
         output_allowance = max(output_allowance, rows, cols)
-        if isinstance(q, (Contract, DenseEntries)) and isinstance(q.operator, TensorNetwork):
+        if isinstance(q, Contract) or (
+            isinstance(q, DenseEntries)
+            and any(isinstance(part, TensorNetwork) for part in operators.operators_in(q.operator))
+        ):
             output_allowance = max(output_allowance, rows * cols)
     engine = _Search(
         rules,
@@ -157,10 +160,15 @@ def search(
     queries = tuple(query_leaves(bind_inputs(structure, inputs)))
     roots = tuple(answer_call(q, structure.backend) for q in queries)
     with engine.context:
-        query_ops = tuple(operators.operators_in(queries))
-        if any(isinstance(op, TensorNetwork) for op in query_ops):
-            engine.egraph = saturate_operators(query_ops, rules, limits, backend=structure.backend)
-            engine.complete = engine.egraph.complete
+        for op in operators.operators_in(queries, nested=False):
+            engine.egraph.add(op)
+        # Answer expansion separates guards from the operators matched by reductions.
+        for query in queries:
+            unguarded, statuses = split_guards(query)
+            if statuses:
+                engine.egraph.add(unguarded.operator)
+        engine.egraph.saturate(rules, limits)
+        engine.complete = engine.egraph.complete
         for goal, _ in roots:
             engine.expand(goal)
         residuals = engine.residuals(roots) if verify_residuals else {}
@@ -301,21 +309,9 @@ class _Search:
         self.refusals = {}
         self.active = set()
         self.complete = True
-        self.egraph = None
+        self.egraph = OperatorEGraph(rules, backend=backend)
         self.available = by_name(backend).kernels
-        inferred = {}
-        inference_memo = {}
-
-        @lru_cache(maxsize=None)
-        def properties(a):
-            if self.egraph is not None:
-                return self.egraph.properties(a)
-            structure, _ = separate_inputs(a, backend=backend)
-            if structure not in inferred:
-                inferred[structure] = infer(a, rules, memo=inference_memo)
-            return inferred[structure]
-
-        self.properties = properties
+        self.properties = self.egraph.properties
         self.default_dtype = default_dtype
         self.context = self.builder(inputs)
 
@@ -529,7 +525,7 @@ class _Search:
         return joint, projections
 
     def expand(self, goal):
-        if self.egraph is not None and not self.egraph.complete:
+        if not self.egraph.complete:
             self.candidates[goal] = ()
             self.refusals[goal] = ()
             return ()
@@ -603,9 +599,7 @@ class _Search:
 
     def _equivalents(self, operator):
         """Representations of a single operand or of the operands of a joint form."""
-        if self.egraph is None:
-            yield operator, ()
-        elif isinstance(operator, tuple):
+        if isinstance(operator, tuple):
             for parts in product(*(self._equivalents(op) for op in operator)):
                 yield (
                     tuple(op for op, _ in parts),
@@ -631,26 +625,21 @@ class _Search:
                 queue.append((other, (), tuple(stored.body), True))
         while queue:
             current, rewrites, prefix, from_saved_form = queue.popleft()
-            if rewrites or self.egraph is not None:
-                if not seen and rewrites:
-                    seen.add(operand(start, self.backend))
-                key = operand(current, self.backend)
-                if key in seen:
-                    continue
-                seen.add(key)
+            key = operand(current, self.backend)
+            if key in seen:
+                continue
+            seen.add(key)
             yield current, rewrites, prefix, from_saved_form
-            if self.egraph is not None:
-                for other, path in self._equivalents(current):
-                    if path:
-                        queue.append((other, rewrites + path, prefix, from_saved_form))
+            for other, path in self._equivalents(current):
+                if path:
+                    queue.append((other, rewrites + path, prefix, from_saved_form))
             targets = [(current, False)]
             if isinstance(current, Inverse):
                 targets.append((current.operand, True))
             for rule in self.rules.rewrites_for(*(type(subject) for subject, _ in targets)):
                 for subject, put_back in targets:
                     if (
-                        self.egraph is not None
-                        and not put_back
+                        not put_back
                         and isinstance(subject, Operator)
                         and self.egraph.handles(subject, rule)
                     ):
@@ -841,7 +830,7 @@ class _Search:
                         )
             return
         for operator, rewrites, prefix, _ in self._expressions(goal, original):
-            if (self.egraph is not None or self.saved_forms) and form.parts(operator) is not None:
+            if form.parts(operator) is not None:
                 with self.builder() as stored:
                     result = operator
                     if template is not None and not operators.same(original, operator):
@@ -1022,18 +1011,31 @@ class _Search:
             query = make_query(root, values)
             lsq = isinstance(query, LeastSquares)
             a = query.operator if lsq else operators.coefficient(query.operator)
-            if a is None or not any(
+            if a is None:
+                continue
+            if isinstance(query.vector, Operator):
+                goal, _ = answer_call(RHSValues(query.vector), self.backend)
+                if not self.expand(goal):
+                    if not self.complete:
+                        raise SearchBudgetExceeded(
+                            "plan",
+                            "residual verification",
+                            ("search budget exhausted",),
+                            ("increase Limits.search_budget",),
+                        )
+                    raise PlanningError(
+                        "solve(K, b)",
+                        "b",
+                        ("cannot contract the original right-hand side for the backward error",),
+                        ("increase the formation limit or pass verify_residuals=False",),
+                    )
+                checks[index, "rhs"] = goal
+            if not any(
                 (
                     type(part).matvec is Operator.matvec
                     and type(part).apply_parts is Operator.apply_parts
                 )
-                or (
-                    getattr(part, "entrywise_operands", ())
-                    and not (
-                        isinstance(part.entrywise_operands[0], operators.Dense)
-                        and isinstance(part.entrywise_operands[1], operators.Dense)
-                    )
-                )
+                or isinstance(part, TensorNetwork)
                 for part in operators.operators_in(a)
             ):
                 continue
@@ -1110,35 +1112,35 @@ class _Search:
 
     def _answer_with_method(self, goal, params, query, *, original=False):
         query, statuses = split_guards(query)
+        structured_query = query
         # Rules and equivalent matrix operators consume flat matrix coordinates.
         # Keep the tensor layout at the public boundary of this goal.
         layout, layout_holes = (), ()
         flat_shape = None
+        signature = action_signature(query.operator)
         if isinstance(query, (Apply, QuadraticForm)) and (
-            isinstance(query.vector, Operator) or isinstance(query.operator, TensorNetwork)
+            isinstance(query.vector, Operator) or signature is not None
         ):
-            net, rhs = query.operator, query.vector
+            rhs = query.vector
             with self.builder(params) as boundary:
                 if isinstance(rhs, Operator):
                     statuses += tuple(
                         code for op in operators.operators_in(rhs) for code in op._stored_statuses
                     )
-                    rhs = ask(
-                        Contract(rhs) if isinstance(rhs, TensorNetwork) else dense_entries(rhs)
-                    )
+                    rhs = ask(Contract(rhs))
                 if (
-                    isinstance(net, TensorNetwork)
-                    and len(net.inputs) > 1
-                    and rhs.shape[: len(net.inputs)] == net.inputs.shape
+                    signature is not None
+                    and len(signature.inputs) > 1
+                    and rhs.shape[: len(signature.inputs)] == signature.inputs.shape
                 ):
-                    _, columns = action_shape(net, rhs)
+                    _, columns = action_shape(query.operator, rhs)
                     # A single flat column (n, 1) can itself name the tensor domain.
-                    flat = (net.inputs.size, *columns)
-                    if flat == net.inputs.shape:
-                        flat, columns = (net.inputs.size,), ()
+                    flat = (signature.inputs.size, *columns)
+                    if flat == signature.inputs.shape:
+                        flat, columns = (signature.inputs.size,), ()
                     rhs = kernels.reshape(rhs, shape=flat)
                     flat_shape = (
-                        (net.outputs.size, *columns) if isinstance(query, Apply) else columns
+                        (signature.outputs.size, *columns) if isinstance(query, Apply) else columns
                     )
             query = replace(query, vector=rhs)
             layout, layout_holes = tuple(boundary.body), tuple(boundary.holes)
@@ -1157,7 +1159,28 @@ class _Search:
             factory=None,
             *,
             from_saved_form=False,
+            rewrite_statuses=(),
+            structured_rhs=False,
         ):
+            result_shape = None if structured_rhs else flat_shape
+            if not structured_rhs and isinstance(current, (Apply, QuadraticForm)):
+                # A matrix rewrite can expose a tensor cut whose (n, 1)
+                # domain coincides with a single flat RHS column. Trace the
+                # column as a vector and restore the caller's axes at the goal.
+                sig = action_signature(current.operator)
+                rhs = current.vector
+                if (
+                    sig is not None
+                    and len(sig.inputs) > 1
+                    and rhs.shape == sig.inputs.shape
+                    and rhs.shape == (current.operator.shape[1], 1)
+                ):
+                    with self.builder(params) as align:
+                        current = replace(current, vector=rhs.reshape((rhs.shape[0],)))
+                    prefix = (*prefix, *align.body)
+                    result_shape = (
+                        (current.operator.shape[0],) if isinstance(current, Apply) else ()
+                    )
             _, domain = _signature(rule)
             subject = current if isinstance(current, domain) else current.operator
             if not self._matches(rule, subject):
@@ -1169,8 +1192,8 @@ class _Search:
                 current,
                 rewrites,
                 params,
-                (*layout, *prefix),
-                (*layout_holes, *holes),
+                prefix if structured_rhs else (*layout, *prefix),
+                holes if structured_rhs else (*layout_holes, *holes),
                 factory,
             )
             if rule.choices is None:
@@ -1179,8 +1202,8 @@ class _Search:
                         *args,
                         settings=settings,
                         from_saved_form=from_saved_form,
-                        statuses=statuses,
-                        flat_shape=flat_shape,
+                        statuses=(*statuses, *rewrite_statuses),
+                        flat_shape=result_shape,
                     )
                 return
             refusals = self.refusals[goal]
@@ -1194,24 +1217,34 @@ class _Search:
                         choice=value,
                         settings=settings,
                         from_saved_form=from_saved_form,
-                        statuses=statuses,
-                        flat_shape=flat_shape,
+                        statuses=(*statuses, *rewrite_statuses),
+                        flat_shape=result_shape,
                     )
                 refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
 
         if isinstance(query, ResidualAction):
             yield from trials(original_action, query)
             for rule in self.rules.reductions_for(ResidualAction):
-                if rule.query is ResidualAction:
+                if ResidualAction in rule.query_types:
                     yield from trials(rule, query)
             return
 
         method_kind = type(query.method) if query.method is not None else None
         reductions = []
         for rule in self.rules.reductions_for(type(query)):
-            if rule.method is Method and query.method is not None:
+            if rule.structured_rhs:
+                if (
+                    isinstance(structured_query, (Apply, QuadraticForm))
+                    and isinstance(structured_query.vector, Operator)
+                    and rule.method in (Method, method_kind)
+                ):
+                    yield from trials(rule, structured_query, structured_rhs=True)
+            elif rule.method is Method and query.method is not None:
                 for op, path in self._equivalents(query.operator):
-                    yield from trials(rule, replace(query, operator=op) if path else query, path)
+                    current, codes = (
+                        split_guards(replace(query, operator=op)) if path else (query, ())
+                    )
+                    yield from trials(rule, current, path, rewrite_statuses=codes)
             elif rule.method in (Method, method_kind):
                 reductions.append(rule)
         if not reductions:
@@ -1253,7 +1286,8 @@ class _Search:
             else ((op, path, (), False) for op, path in self._equivalents(matrix))
         )
         for operator, rewrites, prefix, from_saved_form in expressions:
-            rewritten = replace(query, operator=operator)
+            rewritten, codes = split_guards(replace(query, operator=operator))
+            operator = rewritten.operator
             # A reduction may take either the operator or the whole query.
             matching = frozenset(self.rules.reductions_for(type(query), type(operator)))
             matching |= frozenset(self.rules.reductions_for(type(query), type(query)))
@@ -1269,6 +1303,7 @@ class _Search:
                     prefix_builder.holes,
                     factory_choice,
                     from_saved_form=from_saved_form,
+                    rewrite_statuses=codes,
                 )
             )
             yield from self._after_rewrites(goal, rewrites, routes)
@@ -1463,11 +1498,11 @@ class _Search:
                                 for v, (_, dtype) in zip(parts, expected, strict=True)
                             )
                             result = parts if isinstance(result, tuple) else parts[0]
-                        source_shape = (
-                            operator.tensor_shape
-                            if isinstance(query, Contract) and rewrites
-                            else flat_shape
-                        )
+                        source_shape = flat_shape
+                        if rewrites and isinstance(query, Contract):
+                            source_shape = operator.tensor_shape
+                        elif rewrites and isinstance(query, (Apply, QuadraticForm)):
+                            source_shape = builder.descriptions(query)[0][0]
                         if (
                             source_shape is not None
                             and len(parts) == 1
@@ -1603,7 +1638,7 @@ class _Search:
             if (op, prop) in seen:
                 continue
             seen.add((op, prop))
-            source = self.egraph.property_source(op, prop) if self.egraph is not None else op
+            source = self.egraph.property_source(op, prop)
             if source is not op:
                 path = dict(self.egraph.equivalents(op))[source]
                 required.extend(

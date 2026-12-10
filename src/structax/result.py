@@ -30,10 +30,11 @@ from dataclasses import dataclass, fields
 from typing import Any, Generic, Literal, TypeVar
 
 import numpy as np
-from array_api_compat import array_namespace, is_jax_array, is_torch_array
+from array_api_compat import is_jax_array
 from array_api_compat import numpy as np_api
 
 from .backends import canonical_dtype, native_backend_of
+from .backends.base import array_namespace, is_torch_array
 from .errors import NumericalError
 from .fields import Structured, copy_structure, is_structure, map_container, static
 

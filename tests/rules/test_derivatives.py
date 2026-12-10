@@ -51,6 +51,36 @@ def test_logdet_pullback_accepts_a_python_scalar_cotangent():
     np.testing.assert_allclose(gradient, [0.375, 0.25])
 
 
+@pytest.mark.parametrize("inverse", [False, True])
+@pytest.mark.parametrize("operation", [stx.apply, stx.solve])
+def test_operator_valued_rhs_differentiates_both_operands(inverse, operation):
+    a = jnp.array([[2.0, 0.7], [0.5, 3.0]])
+    b = jnp.array([[3.0, 0.3], [-0.1, 2.0]])
+    directions = jnp.ones_like(a), jnp.arange(4.0).reshape(b.shape)
+
+    def query(a, b):
+        rhs = stx.dense(b)
+        return operation(stx.dense(a), stx.inv(rhs) if inverse else rhs)
+
+    plan = stx.plan(query(a, b))
+    if operation is stx.solve:
+        assert (plan.results(query(a, b)).diagnostics.backward_error < 1e-12).all()
+
+    def value(a, b):
+        return plan(query(a, b))
+
+    def reference(a, b):
+        rhs = jnp.linalg.inv(b) if inverse else b
+        return jnp.linalg.solve(a, rhs) if operation is stx.solve else a @ rhs
+
+    actual = jax.jvp(value, (a, b), directions)
+    expected = jax.jvp(reference, (a, b), directions)
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+    actual = jax.vjp(value, a, b)[1](a)
+    expected = jax.vjp(reference, a, b)[1](a)
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+
+
 def test_joint_direct_solve_preserves_the_gmres_action_in_both_derivatives():
     matrix = jnp.array([[3.0, 0.7], [-0.3, 2.0]])
     a = stx.dense(matrix)

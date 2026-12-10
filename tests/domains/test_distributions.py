@@ -204,6 +204,7 @@ def test_whitening_preserves_row_batches_and_failure_lanes():
         np.testing.assert_allclose(model.unwhiten(checked.value), rows)
 
 
+@pytest.mark.filterwarnings("error:Dynamo detected a call")
 def test_compiled_torch_gaussian_density():
     torch = pytest.importorskip("torch")
 

@@ -2,7 +2,7 @@
 
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import partial
 from inspect import signature
 from math import prod
@@ -31,15 +31,7 @@ from ..serialization.plans import load_or_save_plan, plan_cache_key
 from ._batch_cost import _batch_cost
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
-from .network_plan import (
-    _compile_network_plan,
-    _map_roots,
-    _NetworkPlan,
-    contains_network,
-    named_sizes,
-    tune_network_plan,
-)
-from .plans import Plan, _compile_rule_plan, _named_paths
+from .plans import Plan, _compile_plan, _named_paths
 from .registry import default_rules
 
 
@@ -424,11 +416,6 @@ def plan(
         raise TypeError("tune must be a bool")
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
-    tree = queries.layout.tree if isinstance(queries, Batch) else queries
-    roots = []
-    _map_roots(tree, roots.append)
-    network = any(map(contains_network, roots))
-    compile_plan = _compile_network_plan if network else _compile_rule_plan
     structure, arrays = separate_inputs(queries)
 
     def checked(planned):
@@ -444,27 +431,16 @@ def plan(
                     load_or_save_plan(
                         cache,
                         key,
-                        lambda: compile_plan(
+                        lambda: _static_plan(
                             structure,
                             rules,
                             limits,
                             verify_residuals,
-                            by_name(structure.backend).default_dtype,
                         ),
                         rules=rules,
                     )
                 )
-            return checked(_static_plan(compile_plan, structure, rules, limits, verify_residuals))
-        if network:
-            return tune_network_plan(
-                structure,
-                arrays,
-                rules,
-                limits,
-                verify_residuals,
-                tune_candidates=tune_candidates,
-                tune_repeats=tune_repeats,
-            )
+            return checked(_static_plan(structure, rules, limits, verify_residuals))
         return tune_plan(
             structure,
             arrays,
@@ -473,7 +449,7 @@ def plan(
             verify_residuals,
             tune_candidates=tune_candidates,
             tune_repeats=tune_repeats,
-            make_runner=_compile_rule_plan.__wrapped__,
+            make_runner=_compile_plan.__wrapped__,
             calibrate_hardware=calibrate_hardware,
         )
     except PlanningError as error:
@@ -482,13 +458,13 @@ def plan(
         raise
 
 
-def _static_plan(make_runner, structure, rules, limits, verify_residuals):
+def _static_plan(structure, rules, limits, verify_residuals):
     dtype = by_name(structure.backend).default_dtype
     if structure.backend == "torch":
         from ._torch import plan_outside_dynamo
 
-        return plan_outside_dynamo(make_runner, structure, rules, limits, verify_residuals, dtype)
-    return make_runner(structure, rules, limits, verify_residuals, dtype)
+        return plan_outside_dynamo(_compile_plan, structure, rules, limits, verify_residuals, dtype)
+    return _compile_plan(structure, rules, limits, verify_residuals, dtype)
 
 
 def to_dense(a: Operator, /, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
@@ -527,20 +503,6 @@ def explain(
     planned = plan(
         queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
     )
-    if isinstance(planned, _NetworkPlan):
-        text = planned.explain(brief=brief or isinstance(queries, Batch), derivative=derivative)
-        if isinstance(queries, Batch):
-            text = f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
-            if not brief:
-                text += "\n" + str(
-                    _batch_cost(
-                        planned.cost(derivative=derivative), queries.shape, queries.layout.backend
-                    )
-                )
-        if names:
-            labels = named_sizes(queries, names)
-            text += "\n" + ", ".join(f"{name} = {size}" for name, size in labels.items())
-        return text
     if isinstance(queries, Batch):
         paths = _named_paths(planned._assembled.graph, queries.arrays, names) if names else None
         text = planned._explain(paths, brief=True, derivative=derivative)
@@ -578,15 +540,6 @@ def cost(
     planned = plan(
         queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
     )
-    if isinstance(planned, _NetworkPlan):
-        result = planned.cost(derivative=derivative)
-        if names:
-            result = replace(result, sizes=named_sizes(queries, names))
-        return (
-            _batch_cost(result, queries.shape, queries.layout.backend)
-            if isinstance(queries, Batch)
-            else result
-        )
     paths = (
         _named_paths(planned._assembled.graph, separate_inputs(queries)[1], names)
         if names

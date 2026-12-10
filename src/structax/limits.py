@@ -120,8 +120,9 @@ class Limits:
 
     `max_dense_entries` bounds the number of entries a plan may materialize from an operator
     that does not already store one. `None` allows no more entries than the largest
-    input array or the longest vector dimension of the queried operators. This permits
-    small axis factors without materializing a full structured matrix.
+    input array or the longest vector dimension of the queried operators. A requested
+    tensor contraction or dense readout of a tensor expression also allows space for
+    its output. An explicit limit takes precedence.
 
     `max_memory_entries` and `max_flops` cap the plan's cost formula evaluated at the input sizes.
     `max_column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
@@ -130,8 +131,9 @@ class Limits:
     are float16, float32, float64, complex64 and complex128. JAX requires
     `jax_enable_x64` for float64 or complex128 working precision.
     `cost_model` ranks plans by estimated time for an explicit, immutable cost model.
-    `search_budget` bounds each planning stage: goals, fusion proposals, extraction assignments
-    and candidate policies tried against work limits. Exhaustion raises `SearchBudgetExceeded`.
+    `search_budget` bounds operator saturation, goal expansion, fusion proposals, extraction
+    assignments and candidate policies tried against work limits. Exhaustion raises
+    `SearchBudgetExceeded`.
     """
 
     max_dense_entries: int | None = None

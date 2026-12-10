@@ -247,7 +247,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
 
 
 @pytest.mark.parametrize("transform", ["vmap", "double_backward"])
-def test_torch_refuses_unsupported_whole_plan_transforms(torch_cpu, transform):
+def test_torch_whole_plan_transforms(torch_cpu, transform):
     torch = torch_cpu.torch
     request, plan, inputs, _, _ = _transform_problem(torch_cpu, "float64", "dense_lu")
 
@@ -255,8 +255,11 @@ def test_torch_refuses_unsupported_whole_plan_transforms(torch_cpu, transform):
         return plan(request(a, b))
 
     if transform == "vmap":
-        with pytest.raises(stx.Unsupported, match="batched transforms of a plan.*torch"):
-            torch.func.vmap(value)(*(torch.stack((x, 2 * x)) for x in inputs))
+        batched = tuple(torch.stack((x, 2 * x)) for x in inputs)
+        actual = torch.func.vmap(value)(*batched)
+        torch.testing.assert_close(
+            actual, torch.stack([value(*row) for row in zip(*batched, strict=True)])
+        )
     else:
         differentiable = tuple(x.requires_grad_() for x in inputs)
         bars = torch.autograd.grad(value(*differentiable).sum(), differentiable, create_graph=True)

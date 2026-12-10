@@ -3,17 +3,20 @@
 from collections.abc import Mapping
 from copy import copy
 from dataclasses import dataclass, field, fields
-from functools import cache, cached_property
+from functools import cached_property
 from struct import pack
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
+_fields_by_type = {}
 
-@cache
+
 def dataclass_fields(cls):
     """The immutable field descriptors of a dataclass, shared by traversals."""
-    return fields(cls)
+    if cls not in _fields_by_type:
+        _fields_by_type[cls] = fields(cls)
+    return _fields_by_type[cls]
 
 
 def static(**options: Any) -> Any:

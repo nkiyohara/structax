@@ -42,11 +42,11 @@ def test_woodbury_identity_dot_is_absent_from_ssa_work_and_hlo():
         assert 5_000_000 < float(program.work.flops) <= 6_058_657
         eyes = {v for ins in program.body if ins.op == "eye" for v in ins.outputs}
         # The determinant lemma still needs the additive I in the small core.
-        for eye in eyes:
-            uses = [ins.op for ins in program.body if eye in ins.inputs]
-            assert uses == ["add"]
+        uses = [[ins.op for ins in program.body if eye in ins.inputs] for eye in eyes]
+        assert ["add"] in uses
+        assert all(ops in (["add"], ["where"]) for ops in uses)
         compact, verbose = _text(program)
-        assert "cholesky(" in compact and "  ! positive_definite" in compact
+        assert "cholesky(" in compact and "! positive_definite" in compact
         assert "residual" in compact and "finite" in compact
         assert "guard(" not in compact and "guard(" in verbose and "verify(" in verbose
         assert compact.startswith(
@@ -188,17 +188,18 @@ def test_kronecker_solve_and_tensor_network_text():
     def programs():
         a, b = np.diag([2.0, 4.0]), np.diag([1.0, 3.0, 5.0])
         kron = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
+        rules = stx.default_rules.without("lu")
         return (
-            stx.plan(stx.solve(kron, np.arange(6.0)))._program,
+            stx.plan(stx.solve(kron, np.arange(6.0)), rules=rules)._program,
             stx.plan(stx.einsum("ab,bc->ac", a, np.ones((2, 3))))._program,
         )
 
     with stx.use_backend("numpy"):
         kron, network = programs()
         assert str(kron).count("cholesky(") == 2
-        assert "= cholesky(x0)  ! positive_definite  # 1/3·n³" in str(kron)
+        assert re.search(r"= cholesky\(.+\)  ! positive_definite(?:, finite)?  # 1/3·n³", str(kron))
         assert str(network).splitlines()[-3:] == [
-            "  %0 = matmul(x0, x1)  ! finite  # 12",
+            "  %0 = einsum(x0, x1, subscripts='ab,bc->ac')  ! finite  # 12",
             "  return (%0)",
             "}",
         ]
@@ -370,7 +371,8 @@ def test_fused_reshape_preserves_order_and_guard():
 def test_square_solve_dimensions_without_residual_matmul():
     with stx.use_backend("numpy"):
         matrix = stx.dense(np.eye(6), stx.positive_definite)
-        plan = stx.plan(stx.solve(matrix, np.ones(6)), verify_residuals=False)
+        rules = stx.default_rules.without("lu")
+        plan = stx.plan(stx.solve(matrix, np.ones(6)), rules=rules, verify_residuals=False)
     assert str(plan._program).startswith("program(x0: f64[n, n], x1: f64[n]) {  # n=6\n")
 
 

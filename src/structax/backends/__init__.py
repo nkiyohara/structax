@@ -13,10 +13,10 @@ from threading import RLock
 from typing import Any
 
 import numpy as np
-from array_api_compat import is_jax_array, is_torch_array
+from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
-from .base import Backend, working_dtype
+from .base import Backend, is_torch_array, working_dtype
 
 try:
     from .jax import JAX, physical_dtype
@@ -92,6 +92,8 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
             raise TypeError("A PyTorch key must be a scalar integer seed tensor")
     else:
         dtype = np.dtype(dtype)
+        if not key and isinstance(value, (str, type)):
+            return dtype
         if _using_numpy() and isinstance(value, (np.ndarray, np.generic)):
             if key and (value.shape != () or dtype.kind not in "iu"):
                 raise TypeError("A NumPy key must be a scalar integer seed array")

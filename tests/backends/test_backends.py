@@ -815,10 +815,10 @@ def test_implicit_missing_tangent_is_lazy():
     assert torch.func.grad(fn)(x) == 4
     with pytest.raises(stx.Unsupported, match="tangent rule"):
         torch.func.jvp(fn, (x,), (torch.ones_like(x),))
-    with pytest.raises(stx.Unsupported, match="batched transforms.*torch"):
-        torch.func.vmap(fn)(x[None])
-    # jacfwd batches directions; torch may enter either the JVP or the batching rule.
-    with pytest.raises(stx.Unsupported, match="tangent rule|batched transforms"):
+    torch.testing.assert_close(torch.func.vmap(fn)(x[None]), (x * x)[None])
+    empty = torch.empty((0, 2))
+    torch.testing.assert_close(torch.func.vmap(fn)(empty), empty)
+    with pytest.raises(stx.Unsupported, match="tangent rule"):
         torch.func.jacfwd(fn)(x)
 
 

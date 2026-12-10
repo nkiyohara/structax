@@ -94,8 +94,9 @@ def test_sample_derivatives_recompute_the_cholesky_of_the_varied_precision_matri
     plan = stx.plan(sample, limits=stx.Limits(max_dense_entries=0))
     (forward,) = (step.inputs[0] for step in plan.forward.program.body if step.op == "directional")
     reverse = plan.reverse.scalar_program
-    varied = reverse.inputs[-len(plan._program.inputs) :]
-    for body, matrix in ((forward.body, forward.params[0]), (reverse.body, varied[0])):
+    # The key is fixed. The precision matrix is the sole varied reverse input.
+    assert plan.reverse.floating == (0,)
+    for body, matrix in ((forward.body, forward.params[0]), (reverse.body, reverse.inputs[-1])):
         (factor,) = (step for step in body if step.op == "cholesky")
         assert factor.inputs == (matrix,)
         (solve,) = (step for step in body if step.op == "solve_triangular")

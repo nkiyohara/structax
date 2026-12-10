@@ -103,9 +103,7 @@ def plan_summary(plan) -> dict:
         "library_version": _library_version(),
         "queries": _encode(plan.structure.tree),
         "limits": limits,
-        "verify_residuals": plan.verify_residuals
-        if hasattr(plan, "verify_residuals")
-        else plan._assembled.graph.verify_residuals,
+        "verify_residuals": plan._assembled.graph.verify_residuals,
         "program": sha256(_json(_program_signature(plan._program)).encode("ascii")).hexdigest(),
         "rules": [
             {"name": rule.name, "proof": rule.proof, "reference": rule.reference}
@@ -123,13 +121,6 @@ def plan_summary(plan) -> dict:
         },
         "explanation": plan.explain(),
     }
-    if getattr(plan, "stage", None) is not None:
-        core["stages"] = {
-            "network": sha256(_json(_program_signature(plan._network)).encode("ascii")).hexdigest(),
-            "rules": plan_summary(plan.stage)["fingerprint"],
-            "stage_inputs": list(plan._stage_inputs),
-            "outputs": [list(binding) for binding in plan._outputs],
-        }
     fingerprint = sha256(_json(core).encode("ascii")).hexdigest()
     return {**core, "backend": plan.backend.name, "fingerprint": fingerprint}
 
@@ -431,10 +422,7 @@ def save_plan(plan, path):
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
     codec = _PlanCodec(plan.rules)
-    assembled = getattr(plan, "_assembled", None)
-    root = codec.encode(
-        (plan.structure, assembled, plan.limits, plan.tuning) if assembled is not None else plan
-    )
+    root = codec.encode((plan.structure, plan._assembled, plan.limits, plan.tuning))
     payload = {"root": root, "objects": codec.objects}
     document = {
         "schema": "structax.plan",
@@ -450,7 +438,7 @@ def save_plan(plan, path):
 
 def load_plan(path, *, rules=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
-    from ..api.plans import Plan, restore_rule_plan
+    from ..api.plans import Plan
     from ..ir import Program
     from ..planner.assemble import Assembled, check_limits
     from ..planner.structure import InputLayout
@@ -473,24 +461,8 @@ def load_plan(path, *, rules=None):
         codec = _PlanCodec(rules)
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
-        if isinstance(root, Plan):
-            # Legacy composite plans were saved as a single record.
-            if (
-                not isinstance(root._program, Program)
-                or not isinstance(root.structure, InputLayout)
-                or root.structure.backend != document["backend"]
-                or root.rules is not rules
-                or (
-                    root.stage is not None
-                    and (
-                        root.stage.structure.backend != root.structure.backend
-                        or root.stage.rules is not rules
-                    )
-                )
-            ):
-                raise ValueError("Inconsistent executable network plan")
-            check_limits(root, root._program)
-            return root
+        if not isinstance(root, tuple):
+            raise ValueError("Invalid executable plan")
         if len(root) == 3:
             root = (*root, None)
         structure, assembled, limits, tuning = root
@@ -506,7 +478,7 @@ def load_plan(path, *, rules=None):
         if limits != assembled.graph.limits:
             raise ValueError("Inconsistent plan limits")
         check_limits(assembled.graph, assembled.program)
-        return restore_rule_plan(structure, assembled, rules, limits, tuning)
+        return Plan(structure, assembled, rules, limits, tuning)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 

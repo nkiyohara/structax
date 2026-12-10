@@ -747,11 +747,34 @@ class _EagerImplicit(_Implicit):
         return None, *_FirstDerivative.apply(_tangent, *args)
 
     @staticmethod
-    def vmap(info, in_dims, *flat):
-        raise Unsupported(
-            "batched transforms of a plan, including vmap and jacfwd, "
-            "are not available on the torch backend"
-        )
+    def vmap(info, in_dims, value, derivatives, inputs, *flat):
+        # Retain the analytical autograd boundary for each lane, including
+        # shared inputs whose cotangents are accumulated by PyTorch.
+        dims = in_dims[3:]
+        outputs = None
+
+        def lane(index):
+            nonlocal outputs
+            arrays = (
+                x if dim is None else x.select(dim, index)
+                for x, dim in zip(flat, dims, strict=True)
+            )
+            outputs, *results = _EagerImplicit.apply(value, derivatives, inputs, *arrays)
+            return results
+
+        if info.batch_size:
+            results = tuple(
+                map(torch.stack, zip(*(lane(i) for i in range(info.batch_size)), strict=True))
+            )
+        else:
+
+            def forward(*arrays):
+                nonlocal outputs
+                leaves, outputs = _implicit_forward(value, inputs, arrays)
+                return tuple(leaves)
+
+            results = torch.func.vmap(forward, in_dims=dims, randomness=info.randomness)(*flat)
+        return (outputs, *results), (None, *(0 for _ in results))
 
 
 _registered = set()

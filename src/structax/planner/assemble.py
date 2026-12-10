@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field, replace
 
 from .. import checks, kernels, methods
-from ..algebra import TensorNetwork
 from ..backends import by_name
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
@@ -12,12 +11,10 @@ from ..ir.trace import current
 from ..operators import MappedDirectSum, Operator, coefficient, operators_in
 from ..queries import (
     Apply,
-    Contract,
     LeastSquares,
     Norm,
     QuadraticForm,
     action_shape,
-    dense_entries,
     promoted_working_dtype,
 )
 from ..result import Status
@@ -25,7 +22,7 @@ from ..rules import infer, shapes
 from ..rules.core import Rule
 from ..rules.spectral import kept_singular_values, singular_parts
 from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
-from .internal_queries import JointQuery
+from .internal_queries import JointQuery, RHSValues
 from .structure import InputLayout, bind_inputs, input_slots, separate_inputs
 
 
@@ -489,17 +486,20 @@ class Fragments:
                 return self.instantiate(self.choice[goal], args).value
             return bound
 
-        ax = action(a, result.value)
         b = query.vector
+        backend = self.graph.structure.backend
         if isinstance(b, Operator):
-            root, _ = self.graph.roots[index]
-            # The RHS subgoal is keyed by the root fragment's formal inputs.
-            formal = make_query(root, self.choice[root].params, selected=False).vector
-            entries = Contract if isinstance(b, TensorNetwork) else dense_entries
-            backend = self.graph.structure.backend
-            goal, _ = answer_call(entries(formal), backend)
-            _, args = answer_call(entries(b), backend)
+            goal = self.graph.residuals[index, "rhs"]
+            _, args = answer_call(RHSValues(b), backend)
             b = self.instantiate(self.choice[goal], args).value
+        solution = result.value
+        if isinstance(query, Apply):
+            columns = action_shape(query.operator, query.vector)[1]
+            # Residual norms use one flat vector per RHS, even when the result is
+            # presented in the tensor domain of a matrix cut.
+            b = b.reshape((a.shape[0], *columns))
+            solution = solution.reshape((a.shape[1], *columns))
+        ax = action(a, solution)
         if least_squares and query.rtol is not None:
             form = Form(operand(a, self.graph.structure.backend), shapes.isometric)
             left, magnitudes, _ = singular_parts(self.forms.get(form, a))
@@ -516,7 +516,7 @@ class Fragments:
             )
         else:
             error, residual_norm, rhs_norm = checks.backward_error_metrics(
-                ax, result.value, b, coefficient_norm()
+                ax, solution, b, coefficient_norm()
             )
         diagnostics = (*result.diagnostics, ("backward_error", error))
         if not least_squares:

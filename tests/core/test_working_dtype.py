@@ -308,14 +308,11 @@ def test_contraction_budget_includes_optional_residual():
 
 
 def test_direct_network_executable_respects_working_precision():
-    from structax.egraph import EGraph, make_runner
-    from structax.egraph.lower import lower_query
-
     with stx.use_backend("numpy"):
         a, b, reference = problem()
-        graph = EGraph()
-        root = lower_query(graph, stx.solve(stx.einsum("ij->ij", a), b))
-        (result,) = make_runner(graph, root, WIDE)()
+        query = stx.solve(stx.einsum("ij->ij", a), b)
+        plan = stx.plan(query, limits=WIDE)
+        result = plan.results(query)
         np.testing.assert_allclose(result.unwrap(), reference, rtol=8e-8, atol=0.02)
         assert result.value.dtype == np.float32
         assert result.diagnostics.backward_error.dtype == np.float64

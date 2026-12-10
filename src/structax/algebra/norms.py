@@ -3,9 +3,10 @@
 from collections import Counter
 from math import frexp, sqrt
 
-from array_api_compat import array_namespace
+import numpy as np
 
 from .. import kernels
+from ..backends import canonical_dtype
 from ..operators import Operator
 from ..operators.expressions import column_norm_product
 
@@ -33,10 +34,10 @@ def network_norm_bound(network):
                 return None
             if not hasattr(bound, "shape"):
                 bound = kernels.constant(value=bound, dtype="real")
-            columns.append(bound.reshape(-1))
+            columns.append(bound.reshape((-1,)))
             dimension *= min(f.signature.outputs.size, f.signature.inputs.size)
         else:
-            columns.append(f.value.reshape(-1))
+            columns.append(f.value.reshape((-1,)))
     for i, w in enumerate(network.wires):
         if w.weight is not None:
             columns.append(w.weight)
@@ -52,7 +53,6 @@ def network_norm_bound(network):
         return kernels.ldexp(kernels.constant(value=mantissa, dtype="real"), exponent)
     if mantissa != 1:
         like = columns[0]
-        xp = array_namespace(like)
-        dtype = xp.result_type(like.dtype, xp.float32)
-        columns.append(xp.asarray([mantissa], dtype=dtype, device=getattr(like, "device", None)))
+        dtype = np.result_type(canonical_dtype(like), np.float32)
+        columns.append(kernels.constant(like, value=(mantissa,), dtype=dtype))
     return column_norm_product(columns, exponent=exponent)

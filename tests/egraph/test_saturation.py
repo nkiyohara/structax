@@ -1,381 +1,405 @@
-"""Small structural witnesses for typed equality saturation and shared extraction."""
+"""Structural witnesses for operator saturation and shared public planning."""
 
+from functools import reduce
 from itertools import permutations
+from operator import add
 
 import numpy as np
 import pytest
+from support.arrays import assert_ok_value
 
 import structax as stx
-from structax import operators
-from structax.algebra import (
-    Axis,
-    Signature,
-    TensorNetwork,
-    TensorNode,
-    TensorSpace,
-    Wire,
-    evaluate_dense,
-)
-from structax.egraph import (
-    DirectSumNode,
-    EClassFacts,
-    EGraph,
-    FactorizationNode,
-    FunctionNode,
-    InverseNode,
-    LeafNode,
-    NetworkNode,
-    OperationNode,
-    QueryNode,
-    SumNode,
-    add_network,
-    contraction_paths,
-    extract,
-    merge_facts,
-    optimize_contraction,
-    saturate,
-)
-from structax.errors import PlanningError, SearchBudgetExceeded
+from structax.algebra import Axis, TensorNetwork
+from structax.egraph import OperatorEGraph, saturate_operators
+from structax.egraph.contraction import contraction_paths, optimize_contraction
+from structax.ir import Builder
 from structax.kernels.cost import Work
 from structax.limits import HardwareProfile, Limits
+from structax.operators import Dense, Kronecker, Product, Sum
+from structax.queries import Contract
+from structax.rules import Rules, network_rewrite, shapes
+from structax.rules.identities import factor_out_product
+from structax.rules.lowrank import thin_parts
+from structax.rules.tensor_network_rewrites import (
+    peel_boundary_isometry,
+    separating_bond_product,
+    tensor_matrix_chain,
+)
 
 
-def space(*sizes):
-    return TensorSpace(tuple(Axis(n) for n in sizes))
+@pytest.fixture(autouse=True)
+def numpy_backend():
+    with stx.use_backend("numpy"):
+        yield
 
 
-def square(n):
-    return Signature(inputs=space(n), outputs=space(n))
+def matrix(n, m=None):
+    return TensorNetwork.from_array(stx.dense(np.ones((n, n if m is None else m))))
 
 
-def leaf(g, s, key, kind="dense", **meta):
-    return g.add(LeafNode(s, kind, key, tuple(sorted(meta.items()))))
-
-
-def matrix(n, m=None, *, properties=()):
-    s = Signature(inputs=space(m if m is not None else n), outputs=space(n))
-    arrays = (
-        np.eye(s.outputs.size, s.inputs.size)
-        if properties
-        else np.ones((s.outputs.size, s.inputs.size))
-    )
-    return TensorNetwork.from_array(arrays, s, properties=properties)
-
-
-def forms(g, i, name):
-    return [
-        n
-        for n in g[i].nodes
-        if (
-            (isinstance(n, OperationNode) and n.op == name)
-            or (isinstance(n, FactorizationNode) and n.method == name)
-        )
-    ]
-
-
-def test_typed_congruence_through_network_sum_and_query():
-    g = EGraph()
+def test_typed_congruence_through_network_and_sum():
+    graph = OperatorEGraph(stx.default_rules)
     a, b, c = matrix(3), matrix(3), matrix(3)
-    x, y = [add_network(g, t @ c) for t in (a, b)]
-    assert x != y
-    base = add_network(g, c)
-    sums = [g.add(SumNode(square(3), ((1, i), (2, base)))) for i in (x, y)]
-    roots = [g.add(QueryNode("trace", (i,))) for i in sums]
-    g.union(add_network(g, a), add_network(g, b))
-    g.rebuild()
-    for pair in ((x, y), sums, roots):
-        assert g.find(pair[0]) == g.find(pair[1])
-    assert len({n for cls in g.classes.values() for n in cls.nodes}) == g.node_count
-    with pytest.raises(ValueError, match="signature"):
-        g.union(roots[0], x)
-    with pytest.raises(ValueError, match="endomorphism"):
-        s = Signature(inputs=space(2), outputs=space(3))
-        g.add(InverseNode(s, leaf(g, s, "rect")))
+    products = a @ c, b @ c
+    sums = tuple(product + 2 * c for product in products)
+    product_ids = tuple(map(graph.add, products))
+    sum_ids = tuple(map(graph.add, sums))
+    assert product_ids[0] != product_ids[1]
+    assert sum_ids[0] != sum_ids[1]
+    graph.union(graph.add(a.nodes[0].value), graph.add(b.nodes[0].value))
+    for left, right in (product_ids, sum_ids):
+        assert graph.find(left) == graph.find(right)
+
+    queries = tuple(stx.trace(total) for total in sums)
+    np.testing.assert_allclose(stx.compute(queries), [15, 15])
+    with pytest.raises(ValueError, match="shape"):
+        graph.union(product_ids[0], graph.add(matrix(3, 2)))
+    with pytest.raises(ValueError, match="square|endomorphism"):
+        stx.inv(matrix(3, 2))
 
 
-def test_property_lattice_and_propagation_after_union():
-    a, b, c = (
-        EClassFacts(properties=frozenset({stx.positive_definite}), rank_bound=5, bandwidth=(2, 4)),
-        EClassFacts(rank_bound=3, bandwidth=(1, 7), diagonal_axes=frozenset({0})),
-        EClassFacts(triangular_axis=(0, "upper")),
+def test_property_union_is_order_independent_and_propagates_through_parents():
+    entries = np.eye(8)
+    x = stx.dense(entries.copy())
+    proven = (
+        stx.dense(entries, stx.positive_definite),
+        stx.dense(entries.copy(), stx.unitary),
+        stx.dense(entries.copy(), stx.symmetric),
     )
-    for x, y, z in permutations((a, b, c)):
-        assert merge_facts(merge_facts(x, y), z) == merge_facts(x, merge_facts(y, z))
-        assert merge_facts(x, x) == x and merge_facts(x, y) == merge_facts(y, x)
-    joined = merge_facts(merge_facts(a, b), c)
-    assert joined.hermitian and joined.invertible and joined.positive_semidefinite
-    assert joined.rank_bound == 3 and joined.bandwidth == (1, 4)
-    g, s = EGraph(), square(8)
-    x, y = leaf(g, s, "x"), leaf(g, s, "y", properties=frozenset({stx.positive_definite}))
-    total = g.add(SumNode(s, ((1, x), (2, y))))
-    inverse = g.add(InverseNode(s, total))
-    func = g.add(FunctionNode(s, "exp", inverse))
-    block = g.add(DirectSumNode(square(16), (inverse, func)))
-    g.union(x, leaf(g, s, "proof", properties=frozenset({stx.positive_definite})))
-    g.rebuild()
-    assert all(g[j].facts.positive_definite for j in (total, inverse, func, block))
-    complex_sum = g.add(SumNode(s, ((1j, x), (1, y))))
-    assert not g[complex_sum].facts.hermitian
+    expected = stx.properties.implied({stx.positive_definite, stx.unitary, stx.symmetric})
+    y = stx.dense(2 * entries, stx.positive_definite)
+
+    def parents(a):
+        total = a + 2 * y
+        inverse = stx.inv(total)
+        function = stx.expm(inverse)
+        return total, inverse, function, stx.block_diag(inverse, function)
+
+    original = parents(x)
+    alternative = parents(proven[0])
+    for order in permutations(proven):
+        graph = OperatorEGraph(stx.default_rules)
+        for operator in (*original, *alternative):
+            graph.add(operator)
+        root = graph.add(x)
+        for witness in order:
+            result = graph.union(root, graph.add(witness))
+            assert graph.union(result, root) == result
+        assert graph.properties(x) == expected
+        assert all(stx.positive_definite in graph.properties(a) for a in original)
+        assert stx.hermitian not in graph.properties(1j * x + y)
 
 
 def test_sum_normal_form_and_saturation_caps():
-    g, s = EGraph(), square(4)
-    a, b = leaf(g, s, "a"), leaf(g, s, "b")
-    value = g.add(SumNode(s, ((1, a), (2, b))))
-    assert g.add(SumNode(s, ((1, value), (-2, b)))) == a
-    assert g.add(SumNode(s, ((1j, a), (-1j, a)))) == g.add(SumNode(s, ()))
+    a, b = stx.dense(np.ones((4, 4))), stx.dense(np.eye(4))
+    value = a + 2 * b
+    np.testing.assert_allclose(stx.compute(stx.dense_entries(value - 2 * b)), a.matrix)
+    zero = stx.dense_entries(1j * a - 1j * a)
+    np.testing.assert_array_equal(stx.compute(zero, limits=Limits(max_dense_entries=16)), 0)
     for _ in range(12):
-        value = g.add(SumNode(s, ((1, value), (1, b))))
-    assert saturate(g, stx.default_rules.network_rewrites).reason == "fixed_point"
-    size = g.node_count
-    assert saturate(g, stx.default_rules.network_rewrites).iterations == 1 and g.node_count == size
+        value = value + b
+    graph = saturate_operators(value, stx.default_rules, Limits(), backend="numpy")
+    assert graph.complete
+    members = graph.equivalents(value)
+    graph.saturate(stx.default_rules, Limits())
+    assert graph.complete and graph.equivalents(value) == members
 
-    @stx.rules.network_rewrite(statement="Grow the graph.", proof="Test rule.")
-    def grow(g, i, node):
-        g.add(FunctionNode(s, "exp", i))
+    @network_rewrite(statement="Left multiplication by identity preserves a map.", proof="Test.")
+    def insert_identity(a: Dense | Product):
+        yield Product((stx.identity(a.shape[0], dtype=a.dtype), a))
 
-    assert saturate(g, (grow,), max_nodes=size + 2).reason == "max_nodes"
-    assert g.node_count <= size + 2
-    assert saturate(g, (grow,), max_iterations=0).reason == "max_iterations"
+    rules = Rules((insert_identity,))
+    for budget in (0, 2):
+        graph = saturate_operators(a, rules, Limits(search_budget=budget), backend="numpy")
+        assert not graph.complete
+        assert len(graph.equivalents(a)) == budget + 1
 
 
 def test_fourier_basis_fusion_and_inverse():
-    g, s = EGraph(), square(8)
-    a, b = (leaf(g, s, k, "circulant") for k in ("a", "b"))
-    total = g.add(SumNode(s, ((2, a), (-1, b))))
-    inv = g.add(InverseNode(s, total))
-    assert saturate(g, stx.default_rules.network_rewrites).reason == "fixed_point"
-    (form,) = forms(g, total, "basis_congruence")
-    for i in (a, b):
-        assert forms(g, i, "fourier_diagonalization")[0].parts[0] == form.parts[0]
-    assert g[form.parts[1]].facts.diagonal_axes == {0}
-    assert forms(g, inv, "basis_congruence")[0].parts[0] == form.parts[0]
-    assert (
-        extract(g, inv, Limits(max_dense_entries=0)).strategies[g.find(inv)] == "basis_congruence"
-    )
+    a, b = (np.arange(8.0) / 30 + np.r_[v, np.zeros(7)] for v in (2, 1))
+    total = 2 * stx.circulant(a) - stx.circulant(b)
+    y = np.arange(8.0)
+    queries = stx.solve(total, y), stx.apply(stx.inv(total), y)
+    plan = stx.plan(queries, limits=Limits(max_dense_entries=0))
+    assert any(ins.op == "fft" for ins in plan._program.body)
+    assert all(out.shape != (8, 8) for ins in plan._program.body for out in ins.outputs)
+    column = 2 * a - b
+    expected = np.linalg.solve(np.column_stack([np.roll(column, i) for i in range(8)]), y)
+    for result in plan.results(queries):
+        assert_ok_value(result, expected, rtol=2e-12, atol=1e-12)
 
 
 def test_shared_rectangular_basis_on_lifted_contractions():
-    g = EGraph()
-    q = matrix(7, 3, properties=(stx.isometry,))
-    a, b = matrix(3), matrix(3)
-    terms = [add_network(g, q @ t @ q.H) for t in (a, b)]
-    total = g.add(SumNode(square(7), tuple((1, i) for i in terms)))
-    inv = g.add(InverseNode(square(7), total))
-    saturate(g, stx.default_rules.network_rewrites)
-    (f,) = forms(g, total, "basis_congruence")
-    assert g[f.parts[1]].signature == square(3)
-    assert not forms(g, inv, "basis_congruence")
+    q = TensorNetwork.from_array(stx.orthonormal(np.eye(7, 3)))
+    a = TensorNetwork.from_array(stx.dense(np.diag([1.0, 2.0, 3.0])))
+    b = TensorNetwork.from_array(stx.dense(np.diag([4.0, 5.0, 6.0])))
+    total = q @ a @ q.H + q @ b @ q.H
+    rules = Rules((*stx.default_rules.of_kind("fact"), peel_boundary_isometry, factor_out_product))
+    graph = saturate_operators(total, rules, Limits(search_budget=200), backend="numpy")
+    assert graph.complete
+    left, rest = next(
+        op.factors
+        for op, _ in graph.equivalents(total)
+        if isinstance(op, Product) and isinstance(op.factors[1], Sum)
+    )
+    assert left.shape == (7, 3) and rest.shape == (3, 7)
+    inner = saturate_operators(rest, rules, Limits(search_budget=200), backend="numpy")
+    middle, right = next(op.factors for op, _ in inner.equivalents(rest) if isinstance(op, Product))
+    assert middle.shape == (3, 3) and right.shape == (3, 7)
+    assert shapes.solvable.parts(left @ middle @ right) is None
+
+    vector = np.arange(7.0) + 1
+    queries = stx.apply(total, vector), stx.apply(left @ middle @ right, vector)
+    for result in stx.results(queries, limits=Limits(max_dense_entries=9)):
+        assert_ok_value(result, np.r_[5, 14, 27, 0, 0, 0, 0], rtol=2e-12, atol=1e-12)
 
 
 def test_kron_parts_and_determinant_powers():
-    g = EGraph()
-    h = matrix(3, properties=(stx.positive_definite,)).tensor_product(
-        matrix(5, properties=(stx.positive_definite,))
-    )
-    k = add_network(g, h)
-    assert g[k].facts.positive_definite
-    inv = g.add(InverseNode(h.signature, k))
-    ld, sd, ev = (g.add(QueryNode(q, (k,))) for q in ("logdet", "slogdet", "eigenvalues"))
-    saturate(g, stx.default_rules.network_rewrites)
-    parts = forms(g, inv, "kronecker")[0].parts
-    assert [g[j].signature for j in parts] == [square(3), square(5)]
-    weighted = next(n for n in g[ld].nodes if isinstance(n, SumNode))
-    for w, j in weighted.terms:
-        q = next(n for n in g[j].nodes if isinstance(n, QueryNode) and n.method is None)
-        assert w * g[q.operands[0]].signature.outputs.size == 15
-    assert forms(g, sd, "kronecker_slogdet") and forms(g, ev, "eigenvalue_products")
+    a, b = (np.diag(np.arange(2.0, n + 2)) for n in (3, 5))
+    left, right = (TensorNetwork.from_array(stx.dense(p, stx.positive_definite)) for p in (a, b))
+    op = left.tensor_product(right)
+    graph = saturate_operators(op, stx.default_rules, Limits(), backend="numpy")
+    assert stx.positive_definite in graph.properties(op)
+    (kron,) = [member for member, _ in graph.equivalents(op) if isinstance(member, Kronecker)]
+    assert [p.shape for p in kron.factors] == [(3, 3), (5, 5)]
+    queries = stx.logdet(op), stx.slogdet(op), stx.eigvals(op)
+    plan = stx.plan(queries, limits=Limits(max_dense_entries=25))
+    log, signed, spectrum = plan.results(queries)
+    expected = 5 * np.linalg.slogdet(a)[1] + 3 * np.linalg.slogdet(b)[1]
+    assert_ok_value(log, expected, rtol=2e-12, atol=1e-12)
+    assert_ok_value(signed, (1, expected), rtol=2e-12, atol=1e-12)
+    assert spectrum.ok
+    np.testing.assert_allclose(np.sort(spectrum.value.ravel()), np.linalg.eigvalsh(np.kron(a, b)))
+
+
+def test_kronecker_logdet_keeps_phase_checks_and_retained_precision(tmp_path):
+    def query(left, right):
+        # The closed identity disappears from the incidence table but fixes the dtype.
+        unit = stx.identity(1, dtype=np.complex128)
+        return stx.logdet(stx.einsum("ia,jb,kk->ij|ab", left, right, unit))
+
+    left = 1j * np.diag(np.array([2, 3], dtype=np.float32))
+    right = -1j * np.diag(np.array([4, 5, 6], dtype=np.float32))
+    determinant = query(left, right)
+    limits = Limits(max_dense_entries=0)
+    graph = saturate_operators(determinant.operator, stx.default_rules, limits, backend="numpy")
+    (factors,) = [
+        member.factors
+        for member, _ in graph.equivalents(determinant.operator)
+        if isinstance(member, Kronecker)
+    ]
+    assert [part.shape for part in factors] == [(1, 1), (2, 2), (3, 3)]
+
+    plan = stx.plan(determinant, limits=limits, verify_residuals=False)
+    assert {"disconnected_kronecker", "logdet_checked_kron"} <= {
+        rule.name for rule in plan.rules_used
+    }
+    path = tmp_path / "kron-logdet.json"
+    stx.serialization.save_plan(plan, path)
+    restored = stx.serialization.load_plan(path)
+    assert stx.serialization.plan_summary(restored) == stx.serialization.plan_summary(plan)
+
+    result = restored.results(query(2 * left, right))
+    assert result.value.dtype == np.float64
+    assert_ok_value(result, np.linalg.slogdet(np.kron(2 * left, right))[1], rtol=2e-7, atol=1e-12)
+    for factor, status in (
+        (-right, stx.Status.VIOLATED),
+        (0 * right, stx.Status.VIOLATED),
+        (np.nan * right, stx.Status.UNRESOLVED),
+    ):
+        result = restored.results(query(left, factor))
+        assert result.status == status and np.isnan(result.value)
+
+
+def test_interleaved_kronecker_logdet_checks_only_the_component_matrices():
+    left = -np.diag(np.arange(2.0, 6.0)).reshape(2, 2, 2, 2)
+    right = -np.diag(np.arange(1.0, 4.0))
+    a = stx.einsum("ikac,jb->ijk|abc", left, right)
+    q = stx.logdet(a)
+    limits = Limits(max_dense_entries=left.size, max_column_loops=0)
+    plan = stx.plan(q, limits=limits)
+    assert {"disconnected_kronecker", "logdet_congruent_product", "logdet_checked_kron"} <= {
+        rule.name for rule in plan.rules_used
+    }
+    reference = np.einsum("ikac,jb->ijkabc", left, right).reshape(a.shape)
+    assert_ok_value(plan.results(q), np.linalg.slogdet(reference)[1], rtol=2e-12, atol=1e-12)
+    with pytest.raises(stx.PlanningError, match="forming the matrix"):
+        stx.plan(q, limits=Limits(max_dense_entries=left.size - 1, max_column_loops=0))
+
+
+def test_structural_kronecker_logdet_retains_a_factor_status():
+    from structax.operators import guard_operator
+
+    left = -np.diag([2.0, 3.0])
+    status = np.int32(stx.Status.UNRESOLVED)
+    right = guard_operator(stx.dense(-np.eye(3)), status)
+    product = stx.einsum("ia,jb->ij|ab", left, right)
+    queries = stx.logdet(product), stx.trace(stx.dense(left))
+    plan = stx.plan(queries, limits=Limits(max_dense_entries=9), verify_residuals=False)
+    assert "logdet_checked_kron" in {rule.name for rule in plan.rules_used}
+    determinant, sibling = plan.results(queries)
+    assert determinant.status == status and np.isnan(determinant.value)
+    assert_ok_value(sibling, -5.0, rtol=0, atol=0)
+
+
+def test_checked_kronecker_logdet_keeps_analytical_derivatives():
+    import jax
+    import jax.numpy as jnp
+
+    with jax.enable_x64(), stx.use_backend("jax"):
+        left = -jnp.array([[3.0, 0.2], [0.2, 4.0]])
+        right = -jnp.array([[2.0, 0.1, 0.0], [0.1, 3.0, 0.3], [0.0, 0.3, 4.0]])
+        direction = jnp.eye(2)
+
+        def query(entries):
+            return stx.logdet(stx.einsum("ia,jb->ij|ab", entries, right))
+
+        plan = stx.plan(query(left), limits=Limits(max_dense_entries=right.size))
+        assert "analytical_jvp" in plan.diagram(format="dot", derivative="forward").source
+        assert "analytical_vjp" in plan.diagram(format="dot", derivative="reverse").source
+
+        def evaluate(entries):
+            return plan(query(entries))
+
+        gradient = right.shape[0] * np.linalg.inv(left).T
+        _, tangent = jax.jvp(evaluate, (left,), (direction,))
+        np.testing.assert_allclose(tangent, np.sum(gradient * direction), rtol=2e-12)
+        np.testing.assert_allclose(jax.grad(evaluate)(left), gradient, rtol=2e-12)
 
 
 def compound_update(n=64, b=2, r=3):
     rng = np.random.default_rng(28)
-    s = Signature(outputs=space(b, n, r))
-    a = rng.normal(size=s.outputs.shape) + 1j * rng.normal(size=s.outputs.shape)
-    u = TensorNetwork.from_array(a, s)._recut((0, 1), (2,)).expose_as_input()
-    return (u @ u.H).diagonal(0, 0).sum(0)
+    a = rng.normal(size=(b, n, r)) + 1j * rng.normal(size=(b, n, r))
+    u = stx.as_operator(a, out_axes=(0, 1), in_axes=(2,)).expose_as_input()
+    return (u @ u.H).diagonal(0, 0).sum(0), a
 
 
 def test_compound_bond_woodbury_and_determinant_share_capacitance():
-    g, n = EGraph(), 64
-    d = leaf(g, square(n), "d", "diagonal", properties=frozenset({stx.positive_definite}))
-    h = compound_update(n)
-    update = add_network(g, h)
-    assert g[update].facts.rank_bound == 6
-    op = g.add(SumNode(square(n), ((1, d), (1, update))))
-    rhs = leaf(g, Signature(outputs=space(n)), "y")
-    solve = g.add(QueryNode("solve", (op, rhs)))
-    ld = g.add(QueryNode("slogdet", (op,)))
-    assert saturate(g, stx.default_rules.network_rewrites).reason == "fixed_point"
-    plan = extract(g, (solve, ld), Limits(max_dense_entries=n * 6))
-    cores = [
-        (j, v)
-        for j, v in plan.chosen.items()
-        if isinstance(v, FactorizationNode) and v.method == "lu"
+    n, rank = 64, 6
+    update, a = compound_update(n)
+    graph = saturate_operators(update, stx.default_rules, Limits(), backend="numpy")
+    cuts = [
+        thin_parts(op)
+        for op, path in graph.equivalents(update)
+        if path and path[0].rule is separating_bond_product
     ]
-    ((core, lu),) = cores
-    assert g[core].signature == Signature(inputs=space(2, 3), outputs=space(2, 3))
-    assert core in plan.shared_eclasses
-    assert forms(g, lu.parts[0], "capacitance")
-    assert "woodbury" in plan.strategies.values() and "slogdet_lemma" in plan.strategies.values()
-    assert plan.total_work == Work.sum(plan.local_work.values())
-    assert plan.peak_formation <= n * 6
-    assert "shared" in plan.explain()
+    assert any(parts and parts[0].shape == (n, rank) for parts in cuts)
 
-    def cut_matrix(j):
-        h = plan.chosen[j]
-        assert isinstance(h, NetworkNode) and len(h.ports) == 1
-        a = g.storage[plan.chosen[h.children[0]].key]
-        entries = a.conj() if h.conjugated[0] else a
-        return np.einsum(entries, h.ports[0], h.output_ports + h.input_ports).reshape(
-            h.signature.outputs.size, h.signature.inputs.size
-        )
-
-    cap = plan.chosen[lu.parts[0]]
-    v, solved = cap.parts
-    base, u = plan.chosen[solved].parts
-    assert base == d
-    left, right = cut_matrix(u), cut_matrix(v)
     diagonal = 1 + np.arange(n) / n
-    x = left / diagonal[:, None]
-    c = np.eye(6) + right @ x
-    reference = np.diag(diagonal) + np.asarray(evaluate_dense(h))
-    z = np.cos(np.arange(n)) / diagonal
-    np.testing.assert_allclose(
-        z - x @ np.linalg.solve(c, right @ z),
-        np.linalg.solve(reference, np.cos(np.arange(n))),
-        rtol=2e-5,
+    op = stx.diag(diagonal, stx.positive_definite) + update
+    rhs = np.cos(np.arange(n))
+    queries = stx.solve(op, rhs), stx.slogdet(op)
+    limits = Limits(max_dense_entries=n * rank)
+    plan = stx.plan(queries, limits=limits)
+    core_factors = [
+        ins.inputs[0].shape for ins in plan._program.body if ins.op in {"lu", "cholesky"}
+    ]
+    assert core_factors == [(rank, rank)]
+    assert "woodbury" in plan.explain(brief=True).lower()
+    assert "shared" in plan.explain()
+    assert (
+        plan._program.work
+        == plan.cost().factor + Work.sum(plan.cost().queries.values()) + plan.cost().checks
     )
-    np.testing.assert_allclose(
-        np.log(diagonal).sum() + np.linalg.slogdet(c)[1], np.linalg.slogdet(reference)[1], rtol=2e-5
-    )
+
+    x, ld = plan.results(queries)
+    reference = np.diag(diagonal) + np.einsum("bir,bjr->ij", a, a.conj())
+    assert_ok_value(x, np.linalg.solve(reference, rhs), rtol=2e-12, atol=1e-12)
+    assert_ok_value(ld, np.linalg.slogdet(reference), rtol=2e-12, atol=1e-12)
 
 
 def test_interior_bridge_that_does_not_separate_outputs_is_not_a_rank_bound():
-    # Hadamard coupling with a private vector terminates in a dangling factor.
-    s = Signature(outputs=space(7, 7, 2))
-    a = TensorNetwork.from_array(np.ones(s.outputs.shape), s)._recut((0, 1), (2,))
+    a = stx.as_operator(np.ones((7, 7, 2)), out_axes=(0, 1), in_axes=(2,))
     v = TensorNetwork.from_array(np.ones(2))
-    h = (a @ v)._recut((0,), (1,))
-    g = EGraph()
-    i = add_network(g, h)
-    assert h.connected_components().bonds and g[i].facts.rank_bound is None
+    h = stx.as_operator(a @ v, out_axes=(0,), in_axes=(1,))
+    graph = saturate_operators(h, stx.default_rules, Limits(), backend="numpy")
+    assert h.connected_components().bonds
+    assert all(thin_parts(op) is None for op, _ in graph.equivalents(h))
 
 
-def test_multi_axis_schur_and_shifted_product():
-    g = EGraph()
-    eye = [TensorNetwork.from_wire(Axis(n)) for n in (3, 4, 5)]
-    mats = [matrix(n) for n in (3, 4, 5)]
-
-    def kron(items):
-        return add_network(g, items[0].tensor_product(items[1]).tensor_product(items[2]))
-
-    ids = [kron([a if j == i else eye[j] for j, a in enumerate(mats)]) for i in range(3)]
-    sig = g[ids[0]].signature
-    total = g.add(SumNode(sig, tuple((w, i) for w, i in zip((2, -1, 3), ids, strict=True))))
-    shift = g.add(SumNode(sig, ((2, kron(eye)), (-3, kron(mats)))))
-    y = leaf(g, Signature(outputs=sig.outputs), "rhs")
-    solve = g.add(QueryNode("solve", (total, y)))
-    saturate(g, stx.default_rules.network_rewrites)
-    plan = extract(g, solve, Limits(max_dense_entries=25))
-    assert "sylvester_schur" in plan.strategies.values()
-    (f,) = forms(g, total, "sylvester_schur")
-    assert [g[i].signature.outputs.size for i in f.parts[1:]] == [3, 4, 5]
-    assert all(forms(g, i, "schur") for i in f.parts[1:])
-    assert forms(g, shift, "shifted_kronecker_schur")
-
-
-def test_bandwidth_and_rank_propagation():
-    g = EGraph()
-    h = matrix(16) @ matrix(16)
-    op = add_network(g, h)
-    (net,) = g[op].nodes
-    for i, (lo, hi, r) in zip(net.children, ((1, 2, 7), (3, 1, 5)), strict=True):
-        g.union(i, leaf(g, square(16), i, "banded", bandwidth=(lo, hi), rank_bound=r))
-    g.rebuild()
-    assert g[op].facts.bandwidth == (4, 3) and g[op].facts.rank_bound == 5
-
-
-def test_exact_contraction_and_action_under_limits():
-    a, b, c = matrix(30, 2), matrix(2, 40), matrix(40, 3)
-    h = a @ b @ c
-    tree = optimize_contraction(h, Limits(max_dense_entries=90))
-    assert tree.flops == 2 * 40 * 3 + 30 * 2 * 3
-    assert tree.peak == 90 and tree.work.memory == 6 + 90
-    with pytest.raises(PlanningError):
-        optimize_contraction(h, Limits(max_dense_entries=0))
-    action = optimize_contraction(h, Limits(max_dense_entries=0), action=True)
-    assert action.formed == 0 and action.action
-    assert action.flops == 3 * 40 + 40 * 2 + 2 * 30
-    with pytest.raises(PlanningError):
-        optimize_contraction(h, Limits(max_memory_entries=4), action=True)
-    assert not contraction_paths(h, Limits(max_flops=1))
-
-
-def test_matrix_free_iterative_solve_and_dense_rejection():
-    g = EGraph()
-    h = matrix(12) @ matrix(12)
-    k = add_network(g, h)
-    rhs = leaf(g, Signature(outputs=space(12)), "y")
-    solve, ld = g.add(QueryNode("solve", (k, rhs))), g.add(QueryNode("logdet", (k,)))
-    saturate(g, stx.default_rules.network_rewrites)
-    plan = extract(g, solve, Limits(max_dense_entries=0))
-    assert plan.strategies[g.find(solve)] == "gmres"
-    assert plan.contraction_trees[g.find(k)].action
-    with pytest.raises(PlanningError):
-        extract(g, ld, Limits(max_dense_entries=0))
-    g.union(k, leaf(g, h.signature, "promise", properties=frozenset({stx.positive_definite})))
-    g.rebuild()
-    assert extract(g, solve, Limits(max_dense_entries=0)).strategies[g.find(solve)] == "cg"
-
-
-def test_tucker_solve_pushes_inverse_modes_into_thin_factors():
-    g = EGraph()
-    n, r = 32, 3
-    k = add_network(
-        g,
-        TensorNetwork.from_diagonal(np.arange(n) + 1).tensor_product(
-            TensorNetwork.from_diagonal(np.arange(n) + 2)
-        ),
+def test_multi_axis_schur_uses_only_small_axis_factors():
+    dims = (3, 4, 5)
+    rng = np.random.default_rng(29)
+    arrays = [np.eye(n) + 0.1 * rng.normal(size=(n, n)) for n in dims]
+    factors = tuple(stx.dense(a) for a in arrays)
+    identity = tuple(stx.identity(n) for n in dims)
+    weights = (2, -1, 3)
+    terms = (
+        weight * stx.kron(*(factors[j] if i == j else identity[j] for j in range(3)))
+        for i, weight in enumerate(weights)
     )
-    core = np.ones((r, r))
-    h = TensorNetwork(
-        (
-            TensorNode(core, Signature(outputs=space(r, r)), (2, 3)),
-            TensorNode(np.ones((n, r)), Signature(inputs=space(r), outputs=space(n)), (0, 2)),
-            TensorNode(np.ones((n, r)), Signature(inputs=space(r), outputs=space(n)), (1, 3)),
-        ),
-        tuple(Wire(Axis(t)) for t in (n, n, r, r)),
-        (0, 1),
-        (),
+    total = reduce(add, terms)
+    reference = np.zeros((60, 60))
+    for i, weight in enumerate(weights):
+        a, b, c = [arrays[j] if i == j else np.eye(n) for j, n in enumerate(dims)]
+        reference += weight * np.kron(a, np.kron(b, c))
+    rhs = rng.normal(size=60)
+    query = stx.solve(total, rhs)
+    plan = stx.plan(query, limits=Limits(max_dense_entries=25))
+    assert sorted(i.inputs[0].shape for i in plan._program.body if i.op == "schur") == [
+        (3, 3),
+        (4, 4),
+        (5, 5),
+    ]
+    assert_ok_value(plan.results(query), np.linalg.solve(reference, rhs), rtol=2e-12, atol=1e-12)
+
+
+def test_banded_product_preserves_bandwidth_and_thin_cut_preserves_rank():
+    n = 16
+    rng = np.random.default_rng(44)
+
+    def banded(offsets):
+        return stx.banded(tuple(rng.normal(size=n - abs(k)) for k in offsets), offsets)
+
+    left, right = banded((-1, 0, 2)), banded((-3, 0, 1))
+    matrix = stx.to_dense(left @ right)
+    rows, cols = np.indices(matrix.shape)
+    assert not matrix[(rows - cols > 4) | (cols - rows > 3)].any()
+    u, v, w = (rng.normal(size=shape) for shape in ((n, 7), (7, 5), (5, n)))
+    product = stx.dense(u) @ stx.dense(v) @ stx.dense(w)
+    a, b = thin_parts(product)
+    assert a.shape == (n, 5) and b.shape == (5, n)
+    assert np.linalg.matrix_rank(stx.to_dense(product)) == 5
+
+
+@pytest.mark.parametrize("positive", [False, True], ids=["general", "positive-definite"])
+def test_matrix_free_iterative_solve_and_dense_rejection(positive):
+    n = 12
+    a = np.eye(n) + np.diag(np.arange(n - 1) / 50, 1) + 0.01
+    b = np.eye(n) + np.diag(np.arange(n - 1) / 50, -1)
+    left, right = (a.T, a) if positive else (a, b)
+    op = stx.einsum("ia,aj->i|j", left, right)
+    if positive:
+        op = stx.assume(op, stx.positive_definite)
+    rhs = np.arange(float(n))
+    limits = Limits(max_dense_entries=0)
+    method = stx.CG(rtol=1e-12) if positive else stx.GMRES(rtol=1e-12)
+    query = stx.solve(op, rhs, method=method)
+    plan = stx.plan(query, limits=limits)
+    assert type(method) in plan.methods
+    assert_ok_value(plan.results(query), np.linalg.solve(left @ right, rhs), rtol=2e-8, atol=1e-9)
+
+    # Exercise the network's determinant route without exposing already stored square factors.
+    rules = Rules(
+        tuple(rule for rule in stx.default_rules.rules if rule is not tensor_matrix_chain)
     )
-    y = add_network(g, h)
-    q = g.add(QueryNode("solve", (k, y)))
-    saturate(g, stx.default_rules.network_rewrites)
-    plan = extract(g, q, Limits(max_dense_entries=n * r), verify_residuals=False)
-    t = plan.chosen[g.find(q)]
-    assert isinstance(t, OperationNode) and t.op == "tucker"
-    assert [g[j].signature for j in t.parts[1:]] == [
-        Signature(inputs=space(r), outputs=space(n))
-    ] * 2
-    assert plan.total_work.flops == 2 * n * r + 2 * n**2
-    assert plan.total_work.memory <= 2 * n * r + n**2
-    assert plan.peak_formation <= n * r
+    with pytest.raises(stx.PlanningError, match="forming the matrix"):
+        stx.plan(stx.logdet(op), rules=rules, limits=limits)
 
 
 def test_joint_extraction_shares_dense_factorization_and_charges_once():
-    g = EGraph()
-    a = leaf(g, square(10), "A", properties=frozenset({stx.positive_definite}))
-    rhs = leaf(g, Signature(outputs=space(10)), "b")
-    solve, ld = g.add(QueryNode("solve", (a, rhs))), g.add(QueryNode("logdet", (a,)))
-    saturate(g, stx.default_rules.network_rewrites)
-    p = extract(g, (solve, ld))
-    (chol,) = [i for i in p.shared_eclasses if p.strategies[i] == "cholesky"]
-    assert (
-        p.total_work.flops
-        == sum(extract(g, q).total_work.flops for q in (solve, ld)) - p.local_work[chol].flops
-    )
-    with pytest.raises(SearchBudgetExceeded):
-        extract(g, (solve, ld), Limits(search_budget=0))
+    a = stx.dense(2 * np.eye(10), stx.positive_definite)
+    queries = stx.solve(a, np.ones(10)), stx.logdet(a)
+    plan = stx.plan(queries)
+    assert plan.diagram().to_mermaid().count('["cholesky') == 1
+
+    def value_flops(cost):
+        return cost.factor.flops + sum(work.flops for work in cost.queries.values())
+
+    separate = sum(value_flops(stx.cost(query)) for query in queries)
+    assert value_flops(plan.cost()) == separate - plan.cost().factor.flops
+    with pytest.raises(stx.SearchBudgetExceeded):
+        stx.plan(queries, limits=Limits(search_budget=0))
 
 
 def test_greedy_and_target_cost():
@@ -385,86 +409,65 @@ def test_greedy_and_target_cost():
     target = HardwareProfile("bytes", flops_per_second=100, bytes_per_second=1, dtype="float32")
     tree = optimize_contraction(h, Limits(max_dense_entries=9, cost_model=target))
     assert tree.flops == 10 * 27 and len(tree.factors) == 11
-    g = EGraph()
-    k = add_network(g, h)
-    goal = g.add(QueryNode("contract", (k,)))
-    plan = extract(g, goal, Limits(cost_model=target))
-    assert plan.estimated_cost == target.estimate(
-        tree.flops + 18, (tree.traffic + 18) * 4, tree.depth + 1, depth=tree.depth + 1
+    query = Contract(h)
+    rules = Rules(
+        tuple(rule for rule in stx.default_rules.rules if rule is not tensor_matrix_chain)
     )
+    plan = stx.plan(query, rules=rules, limits=Limits(cost_model=target))
+    assert sum(i.work.flops for i in plan._program.body if i.op == "einsum") == tree.flops
+    assert_ok_value(plan.results(query), np.full((3, 3), 3.0**10), rtol=2e-12, atol=1e-12)
 
 
 def test_congruence_after_factor_reordering_and_late_sum_definition():
-    g = EGraph()
-    h = matrix(3) @ matrix(3)
-    op = add_network(g, h)
-    (net,) = g[op].nodes
-    other = leaf(g, square(3), "alias")
-    ids = (other, net.children[0])
-    perm = NetworkNode(
-        net.signature,
-        1,
-        net.ports[::-1],
-        net.conjugated[::-1],
-        ids,
-        net.wire_axes,
-        net.wire_weights,
-        net.output_ports,
-        net.input_ports,
+    graph = OperatorEGraph(stx.default_rules)
+    a, b, c = (stx.dense(np.ones((3, 3))) for _ in range(3))
+    network = stx.einsum("ij,jk->i|k", a, b)
+    reversed_order = stx.einsum("jk,ij->i|k", c, a)
+    left, right = map(graph.add, (network, reversed_order))
+    assert left != right
+    graph.union(graph.add(b), graph.add(c))
+    assert graph.find(left) == graph.find(right)
+
+    alias = stx.dense(np.full((3, 3), 2.0))
+    flat = 2 * a + 2 * b + 3 * c
+    nested = 2 * alias + 3 * c
+    flat_id, nested_id = map(graph.add, (flat, nested))
+    assert graph.find(flat_id) != graph.find(nested_id)
+    graph.union(graph.add(alias), graph.add(a + b))
+    merged = graph.find(flat_id) == graph.find(nested_id)
+    graph.union(graph.add(a), graph.add(a + b))
+    first = graph.equivalents(flat)
+    graph.rebuild()
+    assert graph.equivalents(flat) == first
+    assert merged
+
+
+def test_circulant_product_fuses():
+    a, b = (np.arange(8.0) + v for v in (1, 2))
+    left, right = (TensorNetwork.from_array(stx.circulant(c)) for c in (a, b))
+    rhs = np.arange(8.0)
+    query = stx.solve(left @ right, rhs)
+    plan = stx.plan(query, limits=Limits(max_dense_entries=0))
+    assert any(ins.op == "fft" for ins in plan._program.body)
+    assert all(out.shape != (8, 8) for ins in plan._program.body for out in ins.outputs)
+    circ_a, circ_b = (np.column_stack([np.roll(c, i) for i in range(8)]) for c in (a, b))
+    assert_ok_value(
+        plan.results(query), np.linalg.solve(circ_a @ circ_b, rhs), rtol=2e-12, atol=1e-12
     )
-    parent = g.add(perm)
-    assert parent != op
-    g.union(other, net.children[1])
-    g.rebuild()
-    assert g.find(parent) == g.find(op)
-
-    s = square(3)
-    a, b, c, x = (leaf(g, s, k) for k in "abcx")
-    flat = g.add(SumNode(s, ((2, a), (2, b), (3, c))))
-    nested = g.add(SumNode(s, ((2, x), (3, c))))
-    g.union(x, g.add(SumNode(s, ((1, a), (1, b)))))
-    g.rebuild()
-    assert g.find(flat) == g.find(nested)
-    # A recursive sum witness cannot keep growing on subsequent rebuilds.
-    g.union(a, g.add(SumNode(s, ((1, a), (1, b)))))
-    g.rebuild()
-    first = set(g[flat].nodes)
-    g.rebuild()
-    assert g[flat].nodes == first
 
 
-def test_circulant_product_fuses_and_negative_example_stays_separate():
-    g = EGraph()
-    a, b = [TensorNetwork.from_array(operators.Circulant(np.arange(8) + v)) for v in (1, 2)]
-    op = add_network(g, a @ b)
-    saturate(g, stx.default_rules.network_rewrites)
-    (basis,) = forms(g, op, "basis_congruence")
-    assert forms(g, basis.parts[1], "product") and g[basis.parts[1]].facts.bandwidth == (0, 0)
-    singular = leaf(g, square(8), "possibly singular", "diagonal")
-    update = add_network(g, compound_update(n=8, b=1, r=2))
-    summed = g.add(SumNode(square(8), ((1, singular), (1, update))))
-    inv = g.add(InverseNode(square(8), summed))
-    saturate(g, stx.default_rules.network_rewrites)
-    assert not forms(g, inv, "woodbury")
-
-
-def test_structured_pairwise_action_uses_band_storage():
-    band = TensorNetwork.from_array(operators.Banded((np.ones(15), np.ones(16)), (-1, 0)))
-    h = band @ band
-    t = optimize_contraction(h, Limits(max_dense_entries=0), action=True)
-    assert t.flops == 2 * 2 * 16 and t.formed == 0 and t.kernel == "factor action"
-    with pytest.raises(PlanningError):
-        optimize_contraction(h, Limits(max_dense_entries=0))
-    assert (
-        optimize_contraction(
-            TensorNetwork.from_wire(Axis(16)), Limits(max_dense_entries=0), action=True
-        ).work
-        == Work()
-    )
-    with pytest.raises(PlanningError):
-        optimize_contraction(
-            TensorNetwork.from_diagonal(np.ones(16)), Limits(max_dense_entries=255)
-        )
+@pytest.mark.parametrize("tensor", [False, True])
+def test_singular_woodbury_base_preserves_the_nonsingular_update(tensor):
+    update, factors = compound_update(n=8, b=1, r=2)
+    if not tensor:
+        update = stx.low_rank(factors[0])
+    rhs = np.arange(8.0)
+    diagonal = np.r_[0.0, np.ones(7)]
+    query = stx.solve(stx.diag(diagonal) + update, rhs)
+    plan = stx.plan(query, limits=Limits(max_dense_entries=diagonal.size**2))
+    reference = np.diag(diagonal) + np.einsum("bir,bjr->ij", factors, factors.conj())
+    assert_ok_value(plan.results(query), np.linalg.solve(reference, rhs), rtol=2e-12, atol=1e-12)
+    assert all(rule.name != "woodbury" for rule in plan.rules_used)
 
 
 def test_target_and_joint_memory_budget_keep_nondominated_trees():
@@ -474,60 +477,80 @@ def test_target_and_joint_memory_budget_keep_nondominated_trees():
     traffic = optimize_contraction(h, target=target)
     assert (arithmetic.flops, arithmetic.memory) == (60, 16)
     assert (traffic.flops, traffic.memory) == (63, 15)
-    g = EGraph()
-    i = add_network(g, h)
-    roots = (
-        g.add(QueryNode("contract", (i,))),
-        g.add(QueryNode("trace", (leaf(g, square(2), "z"),))),
-    )
-    plan = extract(g, roots, Limits(max_memory_entries=23))
-    assert plan.contraction_trees[g.find(i)].flops == 63 and plan.total_work.memory == 23
+    queries = Contract(h), stx.trace(stx.dense(np.eye(2)))
+    unrestricted = stx.plan(queries)
+    memory = int(unrestricted._program.work.memory) - 1
+    plan = stx.plan(queries, limits=Limits(max_memory_entries=memory))
+    assert sum(i.work.flops for i in plan._program.body if i.op == "einsum") == 63
+    assert plan._program.work.memory <= memory
+    tensor, trace = plan.results(queries)
+    assert_ok_value(tensor, np.full((2, 3), 15), rtol=0, atol=0)
+    assert_ok_value(trace, 2, rtol=0, atol=0)
 
 
 def test_diagonal_of_inverse_shares_solve_and_determinant_factor():
-    g = EGraph()
-    s = square(6)
-    a = leaf(g, s, "A")
-    y = leaf(g, Signature(outputs=s.outputs), "y")
-    inv = g.add(InverseNode(s, a))
-    roots = (
-        g.add(QueryNode("solve", (a, y))),
-        g.add(QueryNode("slogdet", (a,))),
-        g.add(QueryNode("diagonal", (inv,))),
-    )
-    saturate(g, stx.default_rules.network_rewrites)
-    p = extract(g, roots)
-    (decomp,) = [i for i in p.shared_eclasses if p.strategies[i] == "lu"]
-    assert p.chosen[g.find(roots[2])] == OperationNode(
-        Signature(outputs=s.outputs), "inverse_diagonal", (decomp,)
-    )
+    matrix = np.diag(np.arange(2.0, 8.0)) + 0.05
+    a = stx.dense(matrix)
+    y = np.arange(6.0)
+    queries = stx.solve(a, y), stx.slogdet(a), stx.diagonal(stx.inv(a))
+    plan = stx.plan(queries)
+    assert plan.diagram().to_mermaid().count('["lu') == 1
+    assert "shared" in plan.explain()
+    for result, expected in zip(
+        plan.results(queries),
+        (np.linalg.solve(matrix, y), np.linalg.slogdet(matrix), np.linalg.inv(matrix).diagonal()),
+        strict=True,
+    ):
+        assert_ok_value(result, expected, rtol=2e-12, atol=1e-12)
 
 
 @pytest.mark.parametrize(
     "prop",
-    [p for name in stx.__all__ if isinstance(p := getattr(stx, name), stx.properties.Property)],
+    [p for name in stx.__all__ if isinstance(p := getattr(stx, name), stx.Property)],
     ids=lambda p: p.name,
 )
-def test_exported_property_survives_lowering(prop):
-    from structax.egraph.lower import lower_operator
-
+def test_exported_property_survives_interning(prop):
     op = stx.assume(stx.dense(np.eye(2)), prop)
     for operator in (op, TensorNetwork.from_array(op), stx.assume(matrix(2), prop)):
-        graph = EGraph()
-        root = lower_operator(graph, operator)
-        graph.rebuild()
-        assert stx.properties.implied({prop}) <= graph[root].facts.properties
+        graph = OperatorEGraph(stx.default_rules)
+        assert stx.properties.implied({prop}) <= graph.properties(operator)
 
 
-@pytest.mark.parametrize(
-    "construct",
-    [
-        lambda: LeafNode(square(2), "unknown", 0),
-        lambda: QueryNode("unknown", (0,)),
-        lambda: OperationNode(square(2), "unknown", (0,)),
-        lambda: FactorizationNode(square(2), "unknown", (0,)),
-    ],
-)
-def test_unknown_ir_kind_is_rejected_at_construction(construct):
-    with pytest.raises(ValueError, match="unknown"):
-        construct()
+def test_unknown_ssa_operation_is_rejected_at_construction():
+    with Builder(()) as builder, pytest.raises(stx.Unsupported, match="unknown"):
+        builder.emit("unknown")
+
+
+def test_exact_contraction_and_action_under_limits():
+    a, b, c = matrix(30, 2), matrix(2, 40), matrix(40, 3)
+    h = a @ b @ c
+    tree = optimize_contraction(h, Limits(max_dense_entries=90))
+    assert tree.flops == 2 * 40 * 3 + 30 * 2 * 3
+    assert tree.peak == 90 and tree.work.memory == 6 + 90
+    with pytest.raises(stx.PlanningError):
+        optimize_contraction(h, Limits(max_dense_entries=0))
+    action = optimize_contraction(h, Limits(max_dense_entries=0), action=True)
+    assert action.formed == 0 and action.action
+    assert action.flops == 3 * 40 + 40 * 2 + 2 * 30
+    with pytest.raises(stx.PlanningError):
+        optimize_contraction(h, Limits(max_memory_entries=4), action=True)
+    assert not contraction_paths(h, Limits(max_flops=1))
+
+
+def test_structured_pairwise_action_uses_band_storage():
+    band = TensorNetwork.from_array(stx.banded((np.ones(15), np.ones(16)), (-1, 0)))
+    h = band @ band
+    t = optimize_contraction(h, Limits(max_dense_entries=0), action=True)
+    assert t.flops == 2 * 2 * 16 and t.formed == 0 and t.kernel == "factor action"
+    with pytest.raises(stx.PlanningError):
+        optimize_contraction(h, Limits(max_dense_entries=0))
+    assert (
+        optimize_contraction(
+            TensorNetwork.from_wire(Axis(16)), Limits(max_dense_entries=0), action=True
+        ).work
+        == Work()
+    )
+    with pytest.raises(stx.PlanningError):
+        optimize_contraction(
+            TensorNetwork.from_diagonal(np.ones(16)), Limits(max_dense_entries=255)
+        )

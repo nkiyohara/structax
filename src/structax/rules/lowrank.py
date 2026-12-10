@@ -1,8 +1,10 @@
 """Low-rank factorizations, least squares, roots and their differentials."""
 
+from math import prod
 from typing import Any
 
 from .. import kernels as k
+from ..algebra import TensorNetwork
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask, guard, require, verify_promise
@@ -13,6 +15,7 @@ from ..operators import (
     Diagonal,
     Identity,
     Inverse,
+    Kronecker,
     Operator,
     Orthonormal,
     PositiveScalar,
@@ -80,6 +83,59 @@ def thin_parts(a: Operator) -> tuple[Operator, Operator] | None:
 lowrank = shapes.Shape("low-rank", thin_parts, part_names=("left factor", "right factor"))
 
 
+def rowwise_layout(a):
+    transform = ()
+    if isinstance(a, Product) and len(a.factors) == 2:
+        a, change = a.factors
+        if not isinstance(change, Kronecker):
+            return None
+        transform = change.factors
+    if not isinstance(a, TensorNetwork):
+        return None
+    layout = a.star_incidence()
+    if layout is None or layout.row_labels is not None or len(layout.column_labels) < 2:
+        return None
+    if transform and tuple(p.shape[0] for p in transform) != a.inputs.shape:
+        return None
+    return a, layout, transform
+
+
+def rowwise_gram_entries(a, middle, dtype, *, diagonal_only=False):
+    """Contract a rowwise Gram with a diagonal middle in the product of its mode spaces."""
+    from ..egraph.contraction import wire_einsum
+
+    layout = rowwise_layout(a)
+    if layout is None or not shapes.diagonal_expression(middle):
+        return None
+    a, layout, transform = layout
+    _, modes, weight, _ = a.star_factors(layout, dtype)
+    if transform:
+        modes = tuple(
+            as_original(ask(apply(part.T, mode)), dtype)
+            for part, mode in zip(transform, modes, strict=True)
+        )
+    weights = None if isinstance(middle, Identity) else as_original(ask(diagonal(middle)), dtype)
+    if weight is not None:
+        squares = k.conj(weight) * weight
+        weights = squares if weights is None else weights * squares
+    rows = tuple(range(1, len(modes) + 1))
+    ports = tuple((i, 0) for i in rows)
+    if diagonal_only:
+        values = tuple(k.conj(m) * m for m in modes)
+        output = rows
+    else:
+        cols = tuple(range(len(modes) + 1, 2 * len(modes) + 1))
+        values = (*tuple(k.conj(m) for m in modes), *modes)
+        ports += tuple((i, 0) for i in cols)
+        output = rows + cols
+    if weights is not None:
+        values += (weights,)
+        ports += ((0,),)
+    result = wire_einsum(values, ports, output)
+    size = prod(m.shape[0] for m in modes)
+    return result.reshape((size,) if diagonal_only else (size, size))
+
+
 def capacitance_entries(a, dtype):
     """Form a Woodbury core I + w P U directly from the stored thin columns U."""
     if not isinstance(a, Sum) or len(a.terms) != 2:
@@ -89,10 +145,17 @@ def capacitance_entries(a, dtype):
     if not isinstance(unit, Identity) or not literal_one(shift) or not isinstance(product, Product):
         return None
     basis = product.factors[-1]
-    if not isinstance(basis, Dense) or basis.shape[1] >= basis.shape[0]:
+    if basis.shape[1] >= basis.shape[0]:
         return None
-    columns = as_original(basis.oriented(basis.matrix), dtype)
-    projected = as_original(ask(apply(multi_dot(product.factors[:-1]), columns)), dtype)
+    if isinstance(basis, Dense):
+        columns = as_original(basis.oriented(basis.matrix), dtype)
+        projected = as_original(ask(apply(multi_dot(product.factors[:-1]), columns)), dtype)
+    elif len(product.factors) == 3 and shapes.adjoint_update_bases(product.factors[0], basis):
+        projected = rowwise_gram_entries(basis, product.factors[1], dtype)
+        if projected is None:
+            return None
+    else:
+        return None
     if not literal_one(weight):
         projected = weight_value(weight, dtype) * projected
     return k.eye(n=unit.shape[0], dtype=dtype) + projected

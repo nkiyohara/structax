@@ -79,7 +79,7 @@ def test_exact_rules_name_a_proof():
     unproved = [
         rule.name
         for rule in stx.default_rules
-        if (rule.kind in ("rewrite", "factorization") or rule.method is stx.Method)
+        if (rule.kind in ("rewrite", "equivalence", "factorization") or rule.method is stx.Method)
         and rule.proof is None
     ]
     assert unproved == []
@@ -102,6 +102,9 @@ def test_rules_and_signatures_have_readable_repr():
 
 def test_lean_interop_declares_all():
     assert set(lean.__all__) == {
+        "Certificate",
+        "CertificateGap",
+        "CertificateStep",
         "Composition",
         "Premise",
         "Proof",
@@ -510,6 +513,9 @@ CURATED = {
         "to_scipy_linear_operator",
     ],
     "interop.lean": [
+        "Certificate",
+        "CertificateGap",
+        "CertificateStep",
         "Composition",
         "Premise",
         "Proof",

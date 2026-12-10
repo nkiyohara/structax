@@ -240,7 +240,10 @@ def test_all_proofs_are_declared_and_have_no_placeholders():
     source = (lean / "Structax" / "InverseCancellation.lean").read_text()
     declared = theorems(lean)
     for rule in cancellation.rules:
-        assert rule.proof.startswith("Structax.InverseCancellation.")
+        if rule is cancellation.cancel_checked_wire_product:
+            assert rule.proof == "Structax.Hypergraph.network_inverse_cancellation"
+        else:
+            assert rule.proof.startswith("Structax.InverseCancellation.")
         assert rule.proof in declared
     for name in (
         "inv_mul_self",

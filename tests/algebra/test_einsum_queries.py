@@ -15,9 +15,9 @@ def compound_update_inputs():
     return u, v, np.linspace(1, 2, 8, dtype="f"), rng.normal(size=8).astype("f")
 
 
-def compound_update_queries(u, v, d, y):
+def compound_update_queries(u, v, d, y, *, solve_method=None):
     covariance = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, v)
-    return stx.solve(covariance, y), stx.logabsdet(covariance)
+    return stx.solve(covariance, y, method=solve_method), stx.logabsdet(covariance)
 
 
 def dense_compound_update_answers(u, v, d, y, xp=np):
@@ -35,7 +35,7 @@ def test_compound_update_reuses_the_plan_when_values_change():
         q = compound_update_queries(*args)
         plan = stx.plan(q, limits=stx.Limits(max_dense_entries=16))
         assert isinstance(plan, stx.api.Plan)
-        assert "woodbury_inverse" in plan.explain() and "lu" in plan._extracted.strategies.values()
+        assert "woodbury" in plan.explain() and "lu" in {ins.op for ins in plan._program.body}
         assert "[shared]" in stx.explain(q, limits=stx.Limits(max_dense_entries=16))
         assert plan.cost() == stx.cost(q, limits=stx.Limits(max_dense_entries=16))
         for c in (1, 2):
@@ -50,7 +50,13 @@ def test_compound_update_reuses_the_plan_when_values_change():
         assert checked_result.diagnostics.backward_error < 1e-5
         unchecked = stx.results(q, verify_residuals=False, limits=stx.Limits(max_dense_entries=16))
         assert np.isnan(unchecked[0].diagnostics.backward_error)
-        iterative = stx.results(q[0], limits=stx.Limits(max_dense_entries=0))
+        no_formation = stx.Limits(max_dense_entries=0)
+        with pytest.raises(stx.PlanningError, match="the limit is 0"):
+            stx.plan(q[0], limits=no_formation)
+        auto, _ = compound_update_queries(*args, solve_method=stx.Auto())
+        matrix_free = stx.plan(auto, limits=no_formation)
+        assert matrix_free.methods == (stx.GMRES,) and not matrix_free.exact
+        iterative = matrix_free.results(auto)
         assert_ok_value(iterative, dense_compound_update_answers(*args)[0], rtol=2e-05, atol=2e-05)
         assert iterative.diagnostics.iterations > 0
 

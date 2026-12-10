@@ -441,17 +441,6 @@ def _adjoint(x):
     return kernels.conj(kernels.transpose(x))
 
 
-@reduction(
-    Apply,
-    where=lambda a: a.star_incidence() is not None or a.as_axis_permutation() is not None,
-    batchable=True,
-    proof="Structax.TensorOps.spider_action",
-)
-def apply_spider_map(a: TensorNetwork, vector: Array) -> Array:
-    """Apply a permutation or a single-wire map directly to batched inputs."""
-    return a.matvec(vector)
-
-
 def _isometric(a):
     if isinstance(a, Kronecker):
         return all(_isometric(part) for part in a.factors)
@@ -479,7 +468,10 @@ def _isometric_tucker(a):
     return all(op is None or _isometric(op) for _, op in (*rows, *cols))
 
 
-@rewrite(where=lambda a: a.tucker_modes is not None, proof="Structax.TensorOps.tucker_mode_product")
+@rewrite(
+    where=lambda a: a.dtype != bool and a.tucker_modes is not None,
+    proof="Structax.TensorOps.tucker_mode_product",
+)
 def unfold_tucker_modes(a: TensorNetwork):
     """Apply the row and column bases to the stored core in its requested unfolding."""
     left, core, right = _tucker_parts(a)
@@ -591,7 +583,6 @@ def apply_tucker_normal(a: TensorNetwork, vector: Array) -> Array:
 
 rules = (
     apply_tucker_normal,
-    apply_spider_map,
     contract_partial_trace,
     trace_partial_trace,
     unfold_tucker_modes,

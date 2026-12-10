@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from ..fields import static
 from ..methods import CG
 from ..operators import Array
-from ..queries import Apply, Query, working_precision
+from ..queries import Apply, Contract, Query, working_precision
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -29,3 +29,11 @@ class JointQuery(Query):
 
 class ResidualAction(Apply):
     """The original coefficient action used to check a solve."""
+
+
+class RHSValues(Contract):
+    """Read an operator-valued RHS in its declared coordinates.
+
+    Its final tensor is RHS data. Contractions still obey the formation limit
+    for their intermediates.
+    """

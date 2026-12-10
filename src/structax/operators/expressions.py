@@ -597,6 +597,29 @@ class FixedExpression(Structured):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
+class ActionVariation(Operator):
+    """A generator's first variation used as a compact action in a contraction."""
+
+    fixed: FixedExpression
+    varied: Operator
+
+    bounded = False
+
+    @property
+    def shape(self):
+        return self.varied.shape
+
+    @property
+    def dtype(self):
+        return self.varied.dtype
+
+    def _transform(self, adjoint):
+        fixed, varied = self.fixed.expression, self.varied
+        fixed, varied = (fixed.H, varied.H) if adjoint else (fixed.T, varied.T)
+        return ActionVariation(FixedExpression(fixed), varied)
+
+
+@dataclass(frozen=True, repr=False, eq=False)
 class FunctionVariation(Operator):
     """Internal first variation of a matrix function with its primal forms held.
 
@@ -817,20 +840,22 @@ def _factors(a):
     return a.factors if isinstance(a, Product) and not a.properties else (a,)
 
 
-def operators_in(value):
-    """The operators in an expression, including those nested in its parts."""
+def operators_in(value, *, nested=True):
+    """Yield operators in an expression, optionally stopping at each outermost map."""
     if isinstance(value, Operator):
         yield value
+        if not nested:
+            return
         if isinstance(value, Factored):
             yield from operators_in(value.operator)
             return
     if isinstance(value, Structured):
         for f in fields(value):
             if not f.metadata.get("static"):
-                yield from operators_in(getattr(value, f.name))
+                yield from operators_in(getattr(value, f.name), nested=nested)
     elif isinstance(value, (tuple, list, dict)):
         for part in value.values() if isinstance(value, dict) else value:
-            yield from operators_in(part)
+            yield from operators_in(part, nested=nested)
 
 
 def is_real(dtype):

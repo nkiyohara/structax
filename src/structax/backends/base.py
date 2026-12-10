@@ -2,12 +2,28 @@
 
 from collections.abc import Callable, Mapping
 from functools import wraps
+from sys import modules
 from typing import Any, Protocol
 
 import numpy as np
-from array_api_compat import array_namespace
+from array_api_compat import array_namespace as compat_namespace
 
 Array = Any
+
+
+def is_torch_array(value):
+    """Recognize tensor subclasses without importing an optional backend or tracing a cache."""
+    torch = modules.get("torch")
+    return torch is not None and isinstance(value, getattr(torch, "Tensor", ()))
+
+
+def array_namespace(*arrays):
+    """Use the Torch namespace directly when Dynamo traces a tensor computation."""
+    if arrays and all(is_torch_array(a) for a in arrays):
+        from array_api_compat import torch as xp
+
+        return xp
+    return compat_namespace(*arrays)
 
 
 def working_dtype(*types):

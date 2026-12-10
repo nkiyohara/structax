@@ -10,57 +10,13 @@ from support.arrays import assert_close
 
 import structax as stx
 from structax.algebra import TensorNetwork
-from structax.api.plans import _compile_rule_plan
-from structax.backends import by_name
-from structax.egraph import EGraph, extract, saturate
-from structax.egraph.execution import _emit_network
-from structax.egraph.lower import lower_query
-from structax.ir.trace import current
 from structax.planner.structure import separate_inputs
-from structax.queries import (
-    Apply,
-    Contract,
-    DenseEntries,
-    DiagonalEntries,
-    Norm,
-    QuadraticForm,
-    Query,
-    Trace,
-)
-from structax.rules import reduction, tensor_network_ad
-
-_READS = (Contract, Apply, DenseEntries, DiagonalEntries, Norm, QuadraticForm, Trace)
-
-
-@reduction(_READS, where=lambda q: isinstance(q.operator, TensorNetwork))
-def _network_primal(query: Query):
-    # U1 exposes the tensor emitter independently of the ordinary primal rule library.
-    graph = EGraph()
-    root = lower_query(graph, query.operator if isinstance(query, Contract) else query)
-    saturate(graph, stx.default_rules.network_rewrites)
-    extracted = extract(graph, (root,), stx.Limits(max_dense_entries=64), verify_residuals=False)
-    (answer,) = _emit_network(extracted, graph.storage, current().default_dtype, None, False)
-    shape, _ = query.output_spec(frozenset())
-    return answer.value.reshape(shape)
+from structax.queries import Contract
 
 
 @pytest.fixture(scope="module")
 def analytical_plan():
-    rules = stx.default_rules
-    if not any(Contract in r.query_types for r in rules.of_kind("reduction")):
-        rules = rules.extend(_network_primal)
-    rules = rules.extend(*(r for r in tensor_network_ad.rules if r not in rules))
-    limits = stx.Limits(max_dense_entries=64)
-
-    def plan(queries, *, force=False):
-        if not force:
-            return stx.plan(queries, rules=rules, limits=limits)
-        # Exercise the rule planner directly for reads still served by the network plan.
-        structure, _ = separate_inputs(queries)
-        dtype = by_name(structure.backend).default_dtype
-        return _compile_rule_plan(structure, rules, limits, True, dtype)
-
-    return plan
+    return partial(stx.plan, limits=stx.Limits(max_dense_entries=64))
 
 
 def _contract(equation, *operands):
@@ -161,6 +117,15 @@ _CASES = (
         id="inverse-generator-action",
     ),
     pytest.param(
+        lambda a, b, d, x: stx.apply(
+            stx.einsum("ij,jk->i|k", stx.inv(stx.dense(a)), b).conj() + stx.diag(d), x
+        ),
+        lambda xp, a, b, d, x: (xp.linalg.solve(a, b).conj() + xp.diag(d)) @ x,
+        ((2, 2), (2, 2), (2,), (2,)),
+        (0, 1, 2, 3),
+        id="mixed-inverse-generator-action",
+    ),
+    pytest.param(
         lambda u, v, w, x: stx.apply(_wire_basis(u, v, w), x),
         lambda xp, u, v, w, x: _dense_basis(xp, u, v, w) @ x,
         (*_WIRE_SHAPES, (2, 3)),
@@ -229,7 +194,7 @@ def test_analytical_network_jax(analytical_plan, query, reference, shapes, compl
     with jax.default_device(jax.devices("cpu")[0]), stx.use_backend("jax"):
         point, direction, rng = _data(shapes, complex_slots, jnp.asarray)
         initial = query(*point)
-        plan = analytical_plan(initial, force=not isinstance(initial, Contract))
+        plan = analytical_plan(initial)
         dense = partial(reference, jnp)
 
         def evaluate(*args):
@@ -262,7 +227,7 @@ def test_analytical_network_torch(analytical_plan, query, reference, shapes, com
         point, direction, rng = _data(shapes, complex_slots, partial(torch.as_tensor, device="cpu"))
         point = tuple(x.requires_grad_() for x in point)
         initial = query(*point)
-        plan = analytical_plan(initial, force=not isinstance(initial, Contract))
+        plan = analytical_plan(initial)
         dense = partial(reference, torch)
 
         def evaluate(*args):
@@ -401,7 +366,27 @@ def test_low_rank_generator_derivatives_keep_the_thin_bond(analytical_plan):
             assert max(map(int, sizes)) <= 64
 
 
-def test_exact_slots_in_mixed_network_plan(analytical_plan, autodiff_backend):
+def test_mixed_inverse_generator_with_weighted_wire_is_matrix_free():
+    limits = stx.Limits(max_dense_entries=0, max_column_loops=0)
+
+    def evaluate(d, weights, x):
+        inverse = TensorNetwork.from_array(stx.inv(stx.diag(d)))
+        weighted = inverse.compose(TensorNetwork.from_diagonal(weights))
+        return stx.compute(stx.apply(weighted + stx.diag(d), x), limits=limits)
+
+    def reference(d, weights, x):
+        return (weights / d + d) * x
+
+    point = tuple(map(jnp.asarray, ([2.0, 3.0], [1.0, 4.0], [7.0, 8.0])))
+    direction = tuple(jnp.ones_like(x) for x in point)
+    cotangent = jnp.array([5.0, 6.0])
+    _assert_close(jax.jvp(evaluate, point, direction), jax.jvp(reference, point, direction))
+    _, pullback = jax.vjp(evaluate, *point)
+    _, dense_pullback = jax.vjp(reference, *point)
+    _assert_close(pullback(cotangent), dense_pullback(cotangent))
+
+
+def test_exact_slots_in_mixed_plan(analytical_plan, autodiff_backend):
     from structax.operators import guard_operator
 
     array = autodiff_backend.array

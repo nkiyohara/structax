@@ -763,9 +763,10 @@ def test_slq_derivatives_preserve_the_whole_solve_and_its_status(joint):
     directions = tuple(jnp.ones_like(arrays[i]) for i in plan.forward.floating)
     seeds = tuple(jnp.ones_like(r.value) for r in roots)
     masks = tuple(r.status == stx.Status.OK for r in roots)
+    varied = tuple(arrays[i] for i in plan.reverse.floating)
     for program, inputs in (
         (plan.forward.program, (*fixed, *directions)),
-        (plan.reverse.scalar_program, (*fixed, *seeds, *masks, *arrays)),
+        (plan.reverse.scalar_program, (*fixed, *seeds, *masks, *varied)),
     ):
         assert run(program, inputs, plan.backend)[-1].status == stx.Status.NOT_CONVERGED
 

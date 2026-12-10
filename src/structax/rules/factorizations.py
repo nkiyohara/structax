@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import kernels
+from .. import checks, kernels
 from ..algebra import TensorNetwork
 from ..backends import canonical_dtype
 from ..checks import resolved
@@ -50,6 +50,7 @@ from ..properties import (
     unitary,
 )
 from ..queries import SqrtFactor, apply, entry_dtype, working_precision
+from ..result import Status
 from . import core, shapes
 from .core import factorization, reduction
 from .lowrank import capacitance_entries
@@ -144,13 +145,16 @@ def root_block_diagonal(a: BlockDiagonal, forms: Any) -> Operator:
     reference="Golub & Van Loan, Matrix Computations, 4th ed., §4.2",
 )
 def cholesky(a: Operator, stored: Any) -> Operator:
-    """A = L Lᴴ with L lower triangular. A breakdown refutes positive definiteness, given
-    that A is Hermitian: only its lower triangle is read."""
+    """A = L Lᴴ with L lower triangular. For finite input, a breakdown refutes positive
+    definiteness given that A is Hermitian. The factorization uses the lower triangle."""
     (form,) = stored
     (matrix,) = shapes.dense.parts(form)
-    lower = kernels.cholesky(matrix.matrix)
+    entries = matrix.matrix
+    lower = kernels.cholesky(entries)
+    finite = kernels.all(kernels.isfinite(entries))
     valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(lower)))
-    factor = triangular(guard(lower, valid))
+    status = kernels.where(finite, valid, int(Status.UNRESOLVED))
+    factor = triangular(guard(lower, status))
     return matrix.in_orientation(factor @ factor.H)
 
 
@@ -182,10 +186,17 @@ def lu(a: Operator, stored: Any) -> Operator:
 def eigh(a: Operator, stored: Any) -> Operator:
     """A = Q Λ Qᴴ with Q unitary and Λ real, reading the lower triangle only."""
     (matrix,) = shapes.dense.parts(stored[0])
-    values, vectors = kernels.eigh(matrix.matrix)
-    valid = require(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
-    basis = orthonormal(guard(vectors, valid))
-    return matrix.in_orientation(basis @ diag(guard(values, valid)) @ basis.H)
+    entries = matrix.matrix
+    values, vectors = kernels.eigh(entries)
+    valid = kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors))
+    promises = ()
+    if isinstance(a, TensorNetwork):
+        finite = kernels.all(kernels.isfinite(entries))
+        promises = (verify_promise(hermitian, a, checks.hermitian(entries) | ~finite),)
+        valid = valid & finite
+    status = require(valid)
+    basis = orthonormal(guard(vectors, status, *promises))
+    return matrix.in_orientation(basis @ diag(guard(values, status, *promises)) @ basis.H)
 
 
 @factorization(
@@ -576,10 +587,15 @@ def form_working_matrix(a: Operator) -> Operator:
 
 
 def _form_matrix(a, dtype):
+    if dtype == np.dtype(bool):
+        raise Unsupported("Boolean tensor entries require a wire contraction")
     if (entries := capacitance_entries(a, dtype)) is not None:
         return dense(entries, *a.properties)
     action = matrix_action(a, dtype)
-    return dense(matrix_orientation(a, ask(action)), *a.properties)
+    columns = ask(action)
+    if columns.shape != action.operator.shape:
+        columns = columns.reshape(action.operator.shape)
+    return dense(matrix_orientation(a, columns), *a.properties)
 
 
 def matrix_orientation(a, part):

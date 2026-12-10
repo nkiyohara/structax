@@ -1,6 +1,5 @@
 """Compiled plans and their execution boundary."""
 
-import abc
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
@@ -55,23 +54,14 @@ from ._derivative_diagram import derivative_graph
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .recording import _inspection, _promises_html
 
-_plan_caches = []
-
-
-def _plan_cache(build):
-    cached = lru_cache(maxsize=128)(build)
-    _plan_caches.append(cached)
-    return cached
-
 
 def clear_plan_caches():
-    """Discard all cached rule and network plans."""
-    for cached in _plan_caches:
-        cached.cache_clear()
+    """Discard cached plans."""
+    _compile_plan.cache_clear()
 
 
-@_plan_cache
-def _compile_rule_plan(structure, rules, limits, verify_residuals, default_dtype):
+@lru_cache(maxsize=128)
+def _compile_plan(structure, rules, limits, verify_residuals, default_dtype):
     graph = search(
         structure, rules, limits, verify_residuals=verify_residuals, default_dtype=default_dtype
     )
@@ -87,7 +77,7 @@ def _compile_rule_plan(structure, rules, limits, verify_residuals, default_dtype
         explained = report.with_key_options(graph, error)
         explained._graph = graph
         raise explained from None
-    return _RulePlan(structure, assembled, rules, limits)
+    return Plan(structure, assembled, rules, limits)
 
 
 @contextmanager
@@ -127,118 +117,38 @@ def _output_labels(tree):
     return labels(tree, "")
 
 
-class Plan(abc.ABC):
-    """A reusable, value-independent plan for a tree of checked answers."""
+@dataclass(frozen=True, repr=False, eq=False)
+class Plan:
+    """A way to answer queries of one structure, made without looking at values.
 
-    backend: Backend
+    Call it with queries of that structure to run it. A plan is static: it can be
+    closed over by compiled functions and holds no arrays.
+    """
+
     structure: InputLayout
+    _assembled: Assembled
+    rules: Rules
     limits: Limits
+    tuning: TuningResult | None = None
+    backend: Backend = field(init=False)
+    reverse: Reverse = field(init=False)
+    forward: Forward = field(init=False)
+    call: Callable[..., Any] = field(init=False)
+    _rules_used: tuple[Rule, ...] = field(init=False)
+    _methods: tuple[type[Method], ...] = field(init=False)
 
-    @abc.abstractmethod
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
-        """Execute the plan and project the checked answers onto values."""
-
-    @overload
-    def results(self, queries: Query | TensorNetwork, /) -> Result[Any]: ...
-
-    @overload
-    def results(self, queries: tuple[Query, Query], /) -> tuple[Result[Any], Result[Any]]: ...
-
-    @overload
-    def results(
-        self, queries: tuple[Query, Query, Query], /
-    ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
-
-    @overload
-    def results(
-        self, queries: tuple[Query, Query, Query, Query], /
-    ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
-
-    @overload
-    def results(self, queries: tuple[Query, ...], /) -> tuple[Result[Any], ...]: ...
-
-    @overload
-    def results(self, queries: list[_Q], /) -> list[Result[Any]]: ...
-
-    @overload
-    def results(self, queries: Mapping[_K, Query], /) -> dict[_K, Result[Any]]: ...
-
-    @overload
-    def results(self, queries: _QueryRoot[_Tree], /) -> ResultTree: ...
-
-    @abc.abstractmethod
-    def results(self, queries, /) -> ResultTree:
-        """Execute the plan and retain statuses and diagnostics."""
-
-    @abc.abstractmethod
-    def diagram(
-        self,
-        *,
-        format: Literal["mermaid", "dot"] = "mermaid",
-        checks: Literal["fold", "show"] = "fold",
-        derivative: Literal["reverse", "forward"] | None = None,
-        input_names: Sequence[str] | None = None,
-        output_names: Sequence[str] | None = None,
-    ) -> Diagram:
-        """Render the plan's computation graph."""
-
-    @abc.abstractmethod
-    def explain(self, *, brief=False, derivative=None) -> str:
-        raise NotImplementedError
-
-    @abc.abstractmethod
-    def cost(self, *, derivative=None) -> Cost:
-        raise NotImplementedError
-
-    @abc.abstractmethod
-    def compile(self, **kwargs):
-        """Return a backend-compiled callable (`jax.jit` or `torch.compile`) for this plan."""
-        raise NotImplementedError
-
-    @property
-    @abc.abstractmethod
-    def relied_on(self):
-        """Promises assumed during execution."""
-
-    @property
-    @abc.abstractmethod
-    def verified(self):
-        """Promises checked during execution."""
-
-    @property
-    @abc.abstractmethod
-    def rules_used(self):
-        """Rules selected by the planner."""
-
-    @property
-    @abc.abstractmethod
-    def rewrite_steps(self):
-        """Selected equality transformations."""
-
-    @property
-    @abc.abstractmethod
-    def methods(self):
-        """Selected numerical method classes."""
-
-    @property
-    @abc.abstractmethod
-    def exact(self):
-        """Whether every method is exact."""
-
-    @property
-    @abc.abstractmethod
-    def telemetry(self):
-        """Work associated with each selected stage."""
-
-    @abc.abstractmethod
-    def _repr_html_(self):
-        """Render the plan for notebook display."""
-
-
-class _ProgramPlan(Plan):
-    """Shared execution, batching, telemetry and result packing for compiled programs."""
-
-    _native_autodiff = False
+    def __post_init__(self):
+        backend = by_name(self.structure.backend)
+        reverse, forward = Reverse(self._assembled, backend), Forward(self._assembled, backend)
+        object.__setattr__(self, "backend", backend)
+        object.__setattr__(self, "reverse", reverse)
+        object.__setattr__(self, "forward", forward)
+        object.__setattr__(self, "_rules_used", report.rules_used(self._assembled))
+        object.__setattr__(self, "_methods", report.methods_used(self._assembled))
+        object.__setattr__(
+            self, "call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
+        )
+        self._prepare_binding()
 
     @cached_property
     def _cancellations(self):
@@ -290,7 +200,7 @@ class _ProgramPlan(Plan):
     def _primal(self, *arrays):
         """Run the plan: each answer's value, status and diagnostics, then the arrays of
         the forms it chose, which the derivatives hold."""
-        records = run(self._program, arrays, self.backend, native_autodiff=self._native_autodiff)
+        records = run(self._program, arrays, self.backend)
         answers = _records(records[: self._root_count])
         return answers, tuple(r.value for r in records[self._root_count :])
 
@@ -351,6 +261,34 @@ class _ProgramPlan(Plan):
 
     def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
         return values(self.results(queries), errors=errors)
+
+    @overload
+    def results(self, queries: Query | TensorNetwork, /) -> Result[Any]: ...
+
+    @overload
+    def results(self, queries: tuple[Query, Query], /) -> tuple[Result[Any], Result[Any]]: ...
+
+    @overload
+    def results(
+        self, queries: tuple[Query, Query, Query], /
+    ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
+
+    @overload
+    def results(
+        self, queries: tuple[Query, Query, Query, Query], /
+    ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
+
+    @overload
+    def results(self, queries: tuple[Query, ...], /) -> tuple[Result[Any], ...]: ...
+
+    @overload
+    def results(self, queries: list[_Q], /) -> list[Result[Any]]: ...
+
+    @overload
+    def results(self, queries: Mapping[_K, Query], /) -> dict[_K, Result[Any]]: ...
+
+    @overload
+    def results(self, queries: _QueryRoot[_Tree], /) -> ResultTree: ...
 
     def results(self, queries, /) -> ResultTree:
         return self._answer_queries(queries, call=self.call, batch_call=self._batch_records)
@@ -462,40 +400,6 @@ class _ProgramPlan(Plan):
             selected = next(t for t in self.tuning.candidates if t.index == self.tuning.selected)
             stages.append(StageTelemetry("execute", self._program.work, selected.seconds))
         return tuple(stages)
-
-
-@dataclass(frozen=True, repr=False, eq=False)
-class _RulePlan(_ProgramPlan):
-    """A way to answer queries of one structure, made without looking at values.
-
-    Call it with queries of that structure to run it. A plan is static: it can be
-    closed over by compiled functions and holds no arrays.
-    """
-
-    structure: InputLayout
-    _assembled: Assembled
-    rules: Rules
-    limits: Limits
-    tuning: TuningResult | None = None
-    backend: Backend = field(init=False)
-    reverse: Reverse = field(init=False)
-    forward: Forward = field(init=False)
-    call: Callable[..., Any] = field(init=False)
-    _rules_used: tuple[Rule, ...] = field(init=False)
-    _methods: tuple[type[Method], ...] = field(init=False)
-
-    def __post_init__(self):
-        backend = by_name(self.structure.backend)
-        reverse, forward = Reverse(self._assembled, backend), Forward(self._assembled, backend)
-        object.__setattr__(self, "backend", backend)
-        object.__setattr__(self, "reverse", reverse)
-        object.__setattr__(self, "forward", forward)
-        object.__setattr__(self, "_rules_used", report.rules_used(self._assembled))
-        object.__setattr__(self, "_methods", report.methods_used(self._assembled))
-        object.__setattr__(
-            self, "call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
-        )
-        self._prepare_binding()
 
     def _backward(self, *args):
         with _diagnose_limits(self._assembled.graph):
@@ -701,11 +605,6 @@ class _RulePlan(_ProgramPlan):
                     prop = hermitian
             declared.append((path, prop))
         return tuple(declared)
-
-
-def restore_rule_plan(layout, assembled, rules, limits, tuning=None):
-    """Bind a deserialized rule program after its schema and limits have been validated."""
-    return _RulePlan(layout, assembled, rules, limits, tuning)
 
 
 def _named_paths(graph, arrays, names):

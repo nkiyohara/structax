@@ -46,7 +46,7 @@ from ..queries import (
 from ..rules import infer
 from ..structures.sparse_direct import SelectedInverseEntries
 from .assemble import Assembled, components
-from .goals import Form, GoalGraph, concrete_method, make_query, operand, uses_auto_method
+from .goals import Answer, Form, GoalGraph, concrete_method, make_query, operand, uses_auto_method
 from .internal_queries import JointQuery
 from .structure import InputSlot
 
@@ -586,9 +586,12 @@ def explain(
             output_keys(graph.structure.tree), questions(graph, names), graph.roots, strict=True
         )
     ]
-    for (i, adjoint), goal in graph.residuals.items():
+    for (i, part), goal in graph.residuals.items():
         label, path, _ = roots[i]
-        check = "adjoint residual check" if adjoint else "residual check"
+        if part == "rhs":
+            check = "residual right-hand side"
+        else:
+            check = "adjoint residual check" if part else "residual check"
         roots.append((f"{check} for {label}", path, goal))
     owners = defaultdict(list)
     for label, _, root in roots:
@@ -626,7 +629,10 @@ def explain(
             forms.locate(step, graph)
             for rewrite in step.rewrites:
                 source = operand(rewrite.source, graph.structure.backend)
-                origin = forms.location(source) or location
+                origin = (
+                    forms.location(source, solve=isinstance(goal, Answer) and goal.query is Apply)
+                    or location
+                )
                 text = f"{'  ' * depth}{rewrite.rule.name}  ({origin})"
                 if rewrite.label is not None:
                     text += f"  [{choice_text(rewrite.label, originals, paths, origin)}]"

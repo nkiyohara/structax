@@ -42,6 +42,12 @@ def original_action(a: Operator, vector: Array) -> Array:
     """Apply the original expression by definition, solving its inverse parts separately."""
 
     def image(part, x):
+        if isinstance(part, TensorNetwork) and not part.entrywise_operands:
+            if part is a:
+                raise Unsupported("the original tensor coefficient needs a wire contraction")
+            return ask(
+                ResidualAction(operator=part, vector=x), columns=x.shape[1:] == vector.shape[1:]
+            )
         if type(part).apply_parts is not Operator.apply_parts:
             return part.apply_parts(x, image)
         try:
@@ -63,7 +69,7 @@ def original_action(a: Operator, vector: Array) -> Array:
     # The complete coefficient must be evaluated independently of its factorization.
     if (
         isinstance(a, Inverse)
-        or (isinstance(a, TensorNetwork) and a.entrywise_operands)
+        or isinstance(a, TensorNetwork)
         or type(a).apply_parts is not Operator.apply_parts
     ):
         return image(a, vector)

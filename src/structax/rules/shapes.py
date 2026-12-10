@@ -271,16 +271,20 @@ def _weighted_middle(middle, weight):
     return middle * weight
 
 
+def lowrank_base(a: Sum, choice: LowRankChoice) -> Operator:
+    """The part of the sum used as the pivot for this update."""
+    selected = {choice} if isinstance(choice, int) else set(choice)
+    weights = tuple(w for i, w in enumerate(a.weights) if i not in selected)
+    terms = tuple(term for i, term in enumerate(a.terms) if i not in selected)
+    return terms[0] if len(terms) == 1 and literal_one(weights[0]) else Sum(weights, terms)
+
+
 def weighted_lowrank_parts(
     a: Sum,
     choice: LowRankChoice,
 ) -> tuple[Operator, Operator, Operator, Operator, object]:
     """Read the sum as A + w U C Y."""
-    indices = (choice,) if isinstance(choice, int) else choice
-    selected = set(indices)
-    weights = tuple(w for i, w in enumerate(a.weights) if i not in selected)
-    terms = tuple(term for i, term in enumerate(a.terms) if i not in selected)
-    base = terms[0] if len(terms) == 1 and literal_one(weights[0]) else Sum(weights, terms)
+    base = lowrank_base(a, choice)
     if isinstance(choice, int):
         left, middle, right = update_parts(a.terms[choice])
         # A nonnegative diagonal can be absorbed without inverting it or
@@ -295,7 +299,7 @@ def weighted_lowrank_parts(
             middle = identity(left.shape[1], dtype=left.dtype)
         return base, left, middle, right, a.weights[choice]
 
-    updates = tuple((*update_parts(a.terms[i]), a.weights[i]) for i in indices)
+    updates = tuple((*update_parts(a.terms[i]), a.weights[i]) for i in choice)
     if (basis := _grouped_gram(updates)) is not None:
         return base, basis, identity(basis.shape[1], dtype=basis.dtype), basis.H, 1
     if all(middle.shape[0] == middle.shape[1] for _, middle, _, _ in updates):

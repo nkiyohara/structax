@@ -199,9 +199,9 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("infeasible work was executed")
 
-    from structax.api.plans import _RulePlan
+    from structax.api import Plan
 
-    monkeypatch.setattr(_RulePlan, "_primal", forbidden)
+    monkeypatch.setattr(Plan, "_primal", forbidden)
     with stx.use_backend("numpy"), pytest.raises(stx.PlanningError):
         stx.plan(
             stx.solve(stx.diag(np.ones(8)), np.ones(8)),

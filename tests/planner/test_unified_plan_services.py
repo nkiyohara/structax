@@ -350,7 +350,7 @@ def test_named_seeds_and_retained_factor_feed_the_unified_derivative():
         assert _dot_edge(forward, "tangent input 0", "tangent seed")
         assert _dot_edge(forward, "analytical_jvp", "tangent solution")
         assert _dot_edge(reverse, "cotangent solution", "cotangent seed")
-        assert _dot_edge(reverse, "rule primal", "retained primal factor")
+        assert _dot_edge(reverse, "primal", "retained primal factor")
 
 
 def test_derivative_diagram_preserves_nested_and_colliding_output_labels():

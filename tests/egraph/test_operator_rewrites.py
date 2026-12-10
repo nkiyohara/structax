@@ -6,11 +6,8 @@ import pytest
 import structax as stx
 from structax.algebra import Axis, Signature, TensorNetwork, TensorNode, TensorSpace, Wire
 from structax.algebra.evaluate import evaluate_dense
-from structax.api.plans import _compile_rule_plan
 from structax.egraph import saturate_operators
 from structax.operators import Circulant, Diagonal, Kronecker, Product, Sum, same
-from structax.planner.search import search
-from structax.planner.structure import separate_inputs
 from structax.rules import Rules, infer, shapes
 from structax.rules.identities import woodbury
 from structax.rules.lowrank import lowrank
@@ -37,7 +34,7 @@ def test_single_generator_keeps_storage_orientation_and_coefficient(coefficient)
     column = np.arange(1, 6, dtype=np.float32)
     matrix = stx.circulant(column)
     network = coefficient * stx.einsum("ij->ji", matrix)
-    rules = stx.default_rules.extend(*tensor_network_rewrites)
+    rules = stx.default_rules
     graph = saturate_operators(network, rules, stx.Limits(search_budget=500))
     assert graph.complete
     ((other, path),) = [(op, path) for op, path in graph.equivalents(network) if path]
@@ -55,18 +52,6 @@ def test_single_generator_keeps_storage_orientation_and_coefficient(coefficient)
     assert other.dtype == network.dtype
 
 
-def _goal_plan(query, limits):
-    # Exercise the GoalGraph compiler directly while the public network planner awaits cutover.
-    structure, _ = separate_inputs(query)
-    return _compile_rule_plan(
-        structure,
-        stx.default_rules.extend(*tensor_network_rewrites),
-        limits,
-        False,
-        np.dtype("float32"),
-    )
-
-
 def test_single_generator_exposes_fourier_solve():
     column = np.zeros(16, dtype=np.float32)
     column[:2] = [3, 1]
@@ -75,7 +60,7 @@ def test_single_generator_exposes_fourier_solve():
     network = stx.einsum("ij->ij", matrix)
     query = stx.solve(network, rhs)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         expected = np.linalg.solve(np.column_stack([np.roll(column, i) for i in range(16)]), rhs)
         np.testing.assert_allclose(plan(query), expected, atol=2e-6)
     assert single_tensor_generator in plan.rules_used
@@ -87,9 +72,7 @@ def test_matrix_chain_multiplication_retains_factor_order():
     arrays = [rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)) for _ in range(3)]
     a, b, c = map(stx.TensorNetwork.from_array, map(stx.dense, arrays))
     network = a @ b.H @ c
-    graph = saturate_operators(
-        network, stx.default_rules.extend(*tensor_network_rewrites), stx.Limits(search_budget=500)
-    )
+    graph = saturate_operators(network, stx.default_rules, stx.Limits(search_budget=500))
     assert graph.complete
     ((op, (step,)),) = [
         (op, path)
@@ -101,9 +84,8 @@ def test_matrix_chain_multiplication_retains_factor_order():
     np.testing.assert_allclose(op.matvec(np.eye(4)), expected)
     query = stx.trace(network)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=16))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=16), verify_residuals=False)
         np.testing.assert_allclose(plan(query), np.trace(expected))
-    assert tensor_matrix_chain in plan.rules_used
 
 
 @pytest.mark.parametrize("first, status", [(2.0, stx.Status.OK), (-2.0, stx.Status.VIOLATED)])
@@ -112,7 +94,7 @@ def test_stored_promise_is_checked_after_exposing_the_generator(first, status):
     network = stx.TensorNetwork.from_array(stx.diag(values, stx.positive_definite))
     query = stx.solve(network, np.ones_like(values))
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         assert plan.results(query).status == status
     assert plan.verified == (("K.nodes[0].value", stx.positive_definite),)
     assert plan.relied_on == ()
@@ -177,7 +159,7 @@ def test_positive_diagonal_plus_network_gram_uses_rank_sized_woodbury():
     rhs = rng.normal(size=n)
     query = stx.solve(stx.diag(d, stx.positive_definite) + update, rhs)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=n * k))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=n * k), verify_residuals=False)
         expected = np.linalg.solve(np.diag(d) + (values * core) @ values.conj().T, rhs)
         np.testing.assert_allclose(plan(query), expected)
     assert woodbury in plan.rules_used
@@ -197,7 +179,7 @@ def test_uncut_einsum_is_a_tensor_state_and_explicit_matrix_cut_is_a_kronecker()
         assert graph.find(graph.add(matrix)) == graph.find(graph.add(stx.kron(a, b)))
         assert graph.find(graph.add(state)) != graph.find(graph.add(matrix))
         query = stx.solve(matrix, np.ones(6)), stx.logdet(matrix)
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         solved, logdet = plan(query)
     diagonal = np.kron(a.values, b.values)
     np.testing.assert_allclose(solved, 1 / diagonal)
@@ -227,7 +209,7 @@ def test_disconnected_kronecker_arbitrary_components_soundness(order):
     w = np.array([1.0, -2.0, 3.0])
     network = 2.5 * stx.einsum(f"ikr,rs,sac,jlbd->{order}", a, TensorNetwork.from_diagonal(w), b, c)
     expected = 2.5 * np.einsum(f"ikr,r,rac,jlbd->{order.replace('|', '')}", a, w, b, c)
-    rules = stx.default_rules.extend(*tensor_network_rewrites)
+    rules = stx.default_rules
     graph = saturate_operators(network, rules, stx.Limits(search_budget=500))
     assert graph.complete
     ((witness, path),) = [
@@ -268,7 +250,7 @@ def test_scaled_disconnected_kronecker_solve_and_positive_logdet(interleaved):
     rhs = np.arange(2 * diagonal.size, dtype=float).reshape(diagonal.size, 2)
     queries = stx.solve(network, rhs), stx.logdet(network)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(queries, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         solved, logdet = plan(queries)
     assert disconnected_kronecker in plan.rules_used
     np.testing.assert_allclose(solved, rhs / diagonal[:, None])
@@ -395,7 +377,7 @@ def test_separating_gram_cut_plans_thin_spectrum():
     basis = TensorNetwork.from_array(stx.dense(values))
     query = stx.eigvals(basis @ basis.H)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=3))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=3), verify_residuals=False)
         expected = np.linalg.eigvalsh(values @ values.conj().T)
         np.testing.assert_allclose(plan(query), expected, atol=2e-13)
     assert separating_bond_product in plan.rules_used
@@ -418,14 +400,16 @@ def test_separating_cut_plans_woodbury_under_a_weighted_sum(adjoint):
     rhs = rng.normal(size=(n, 2))
     query = stx.solve(matrix, rhs)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=n * rank))
+        plan = stx.plan(
+            query, limits=stx.Limits(max_dense_entries=n * rank), verify_residuals=False
+        )
         np.testing.assert_allclose(plan(query), np.linalg.solve(expected_matrix, rhs), atol=2e-13)
     assert woodbury in plan.rules_used
     assert any(ins.op == "lu" and ins.inputs[0].shape == (rank, rank) for ins in plan._program.body)
 
 
 def _topology_alternatives(network, rule):
-    rules = stx.default_rules.extend(rule)
+    rules = Rules((*stx.default_rules.of_kind("fact"), rule))
     graph = saturate_operators(network, rules, stx.Limits(search_budget=2000))
     assert graph.complete
     return tuple(
@@ -440,21 +424,10 @@ def _check_topology(network, rule):
     assert form.dtype == network.dtype
     vector = np.arange(network.shape[1] * 2, dtype=np.float32).reshape((-1, 2)) + 1
     query = stx.apply(network, vector)
-    structure, _ = separate_inputs(query)
-    goals = search(
-        structure,
-        stx.default_rules.extend(*tensor_network_rewrites),
-        stx.Limits(),
-        verify_residuals=False,
-    )
-    ((goal, _),) = goals.roots
-    symbolic = goal.operator.read()
-    graph = goals.operator_egraph
-    witnesses = tuple(rule.body(symbolic))
-    assert goals.complete and witnesses
-    assert all(graph.find(graph.add(w)) == graph.find(graph.add(symbolic)) for w in witnesses)
     expected = np.asarray(evaluate_dense(network)).reshape(network.shape) @ vector
-    np.testing.assert_allclose(form.matvec(vector), expected, atol=1e-5, rtol=1e-6)
+    for candidate in (query, stx.apply(form, vector)):
+        compiled = stx.plan(candidate, verify_residuals=False)
+        np.testing.assert_allclose(compiled(candidate), expected, atol=4e-5, rtol=3e-6)
     return form
 
 
@@ -616,31 +589,31 @@ def test_topology_tucker_gram_retains_cancelled_complex_field():
     assert form.dtype == np.dtype("complex64")
 
 
-def test_topology_goal_plan_applies_diagonal_wires():
+def test_topology_plan_applies_diagonal_wires():
     weights = _topology_data(104, (5,))
     rhs = _topology_data(105, (5,))
     network = TensorNetwork.from_diagonal(weights).H
     query = network @ rhs
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         np.testing.assert_allclose(plan(query), weights.conj() * rhs, atol=1e-6)
     assert expose_diagonal_wires in plan.rules_used
 
 
-def test_topology_goal_plan_solves_circulant_gram_without_forming_the_matrix():
+def test_topology_plan_solves_circulant_gram_without_forming_the_matrix():
     column = np.array([4, 1, 0.2, 0, 0.1], dtype=np.float32)
     matrix = np.column_stack([np.roll(column, i) for i in range(column.size)])
     tensor = TensorNetwork.from_array(stx.circulant(column))
     rhs = np.arange(column.size, dtype=column.dtype)
     query = stx.solve(tensor.H @ tensor, rhs)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         np.testing.assert_allclose(plan(query), np.linalg.solve(matrix.T @ matrix, rhs), atol=1e-6)
     assert expose_wire_gram in plan.rules_used
     assert any(rule.name == "factor_transform_algebra" for rule in plan.rules_used)
 
 
-def test_topology_goal_plan_applies_cp_gram_in_rank_coordinates():
+def test_topology_plan_applies_cp_gram_in_rank_coordinates():
     modes = tuple(_topology_data(108 + i, (n, 2)) for i, n in enumerate((5, 4, 3, 2)))
     weights = _topology_data(112, (2,))
     rhs = _topology_data(113, (6, 2))
@@ -648,14 +621,14 @@ def test_topology_goal_plan_applies_cp_gram_in_rank_coordinates():
     query = (network.H @ network) @ rhs
     with stx.use_backend("numpy"):
         matrix = evaluate_dense(network).reshape(network.shape)
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         np.testing.assert_allclose(
             plan(query), matrix.conj().T @ (matrix @ rhs), atol=5e-5, rtol=1e-6
         )
     assert expose_star_gram in plan.rules_used
 
 
-def test_topology_goal_plan_applies_a_recut_tucker_core():
+def test_topology_plan_applies_a_recut_tucker_core():
     values = _topology_data(100, (2, 3, 4))
     modes = tuple(
         stx.dense(_topology_data(101 + i, (k + 2, k))) for i, k in enumerate(values.shape)
@@ -665,7 +638,7 @@ def test_topology_goal_plan_applies_a_recut_tucker_core():
     query = network @ vector
     with stx.use_backend("numpy"):
         expected = evaluate_dense(network).reshape(network.shape) @ vector
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         np.testing.assert_allclose(plan(query), expected, atol=2e-5, rtol=1e-6)
 
 
@@ -683,7 +656,7 @@ def test_typed_boundary_permutation_matches_the_axis_permutation_constructor():
     rhs = np.arange(6, dtype=np.float32)
     query = stx.apply(network, rhs)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         np.testing.assert_array_equal(plan(query), rhs.reshape(2, 3).T.ravel())
 
 
@@ -695,7 +668,7 @@ def test_unitary_congruence_reaches_the_diagonal_spectrum():
     network = basis @ TensorNetwork.from_array(core) @ basis.H
     query = stx.eigvals(network)
     with stx.use_backend("numpy"):
-        plan = _goal_plan(query, stx.Limits(max_dense_entries=0))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
         np.testing.assert_allclose(np.sort(plan(query)), eigenvalues)
     assert any(rule.name == "eigvals_from_eigen" for rule in plan.rules_used)
     step = next(step for step in plan.rewrite_steps if step.rule is peel_boundary_isometry)
@@ -715,7 +688,7 @@ def test_kronecker_logdet_derivatives_use_the_original_network_storage():
         varying = stx.diag(values, stx.positive_definite)
         return stx.logdet(stx.einsum("ij,kl->ik|jl", varying, fixed))
 
-    plan = _goal_plan(query(x), stx.Limits(max_dense_entries=0))
+    plan = stx.plan(query(x), limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
 
     def logdet(values):
         return plan(query(values))

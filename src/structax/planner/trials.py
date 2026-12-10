@@ -12,7 +12,7 @@ from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..ir import Value
 from ..ir.trace import live
 from ..queries import solve
-from .assemble import Fragments
+from .assemble import Fragments, components
 from .extract import assemble_feasible, select
 from .preconditioners import PreconditionerChoice, choose, leading_terms
 from .structure import bind_inputs, separate_inputs
@@ -79,12 +79,18 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
     fragments = Fragments(builder, graph, choice)
     source = dict(zip(graph.inputs, leaves, strict=True))
     structure, arrays = separate_inputs(matrix, backend=engine.backend)
-    _, captures = live(factory.body, arrays)
-    bound = {v: v for v in captures}
-    for (goal, inputs), (_, output, _, _) in zip(graph.roots[:-1], factory.holes, strict=True):
-        arguments = tuple(source[v] for v in inputs)
-        bound[output] = fragments.instantiate(choice[goal], arguments).value
-    resolve = fragments.resolver(factory.body, bound, ())
+    calls = tuple(
+        (goal, tuple(source[v] for v in inputs), output, columns, times)
+        for (goal, inputs), (_, output, columns, times) in zip(
+            graph.roots[:-1], factory.holes, strict=True
+        )
+    )
+    # Factory queries may read values computed earlier in the factory trace.
+    # Replay their arguments and the factory instructions in dependency order.
+    arguments = tuple(v for _, actuals, *_ in calls for v in actuals)
+    outputs = tuple(v for _, _, output, *_ in calls for v in components(output))
+    _, captures = live(factory.body, (*arrays, *arguments), outputs)
+    resolve = fragments.resolver(factory.body, {v: v for v in captures}, calls)
     matrix = bind_inputs(structure, tuple(resolve(v) for v in arrays))
     return matrix, PreconditionerChoice(fn.__name__, tuple(skipped))
 

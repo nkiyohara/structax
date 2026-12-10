@@ -50,13 +50,12 @@ def test_diagram_renders_derivative_programs(derivative, network):
         plan = stx.plan(query)
         graph = plan.diagram(derivative=derivative, format="dot")
         assert graph.source != plan.diagram(format="dot").source
-        if network or derivative == "forward":
-            assert "subgraph cluster_" in graph.to_dot()
-            assert "subgraph region" in graph.to_mermaid()
+        assert "subgraph cluster_" in graph.to_dot()
+        assert "subgraph region" in graph.to_mermaid()
         if network:
-            lines = graph.to_mermaid().splitlines()
-            parameter = next(line.strip().split("[")[0] for line in lines if '["p0: ' in line)
-            assert f"  v0 --> {parameter}" in lines
+            source = graph.to_mermaid()
+            seed = "tangent seed" if derivative == "forward" else "cotangent seed"
+            assert seed in source and "einsum" in source and "! finite" in source
 
 
 def test_diagram_formats_match_pretty_input_and_output_names():

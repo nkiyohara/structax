@@ -30,8 +30,12 @@ from operator import add, matmul
 from typing import Any
 
 from .. import kernels
+from ..algebra import TensorNetwork
+from ..algebra.autodiff import insert_direction, network_slots, slot_storage
+from ..backends import canonical_dtype
 from ..checks import tolerance
 from ..errors import Unsupported
+from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
 from ..methods import SLQ, CirculantEmbedding, HutchPP
 from ..operators import (
@@ -58,6 +62,7 @@ from ..operators import (
     inv,
     operators_in,
 )
+from ..operators.expressions import ActionVariation
 from ..properties import assume, hermitian, invertible, unitary
 from ..queries import (
     Apply,
@@ -123,6 +128,8 @@ def operator_variation(fixed, varied, rhs):
         return _apply(varied, rhs, columns=True)
     if type(fixed) is not type(varied):
         raise Unsupported("nested differentiation needs the saved forms of the operator's parts")
+    if isinstance(varied, TensorNetwork):
+        return _network_operator_variation(fixed, varied, rhs)
     if isinstance(varied, Product):
         left, *rest = zip(fixed.factors, varied.factors, strict=True)
         actual = rhs
@@ -161,6 +168,33 @@ def operator_variation(fixed, varied, rhs):
             ),
         )
     raise Unsupported("nested differentiation needs a supported decomposition of the operator")
+
+
+def _network_operator_variation(fixed, varied, rhs):
+    """Apply the sum of occurrence variations with the other generators held fixed."""
+    shape = (fixed.shape[0], *rhs.shape[1:])
+    fixed_slots = network_slots(fixed)
+
+    def terms():
+        for key, slot in network_slots(varied).items():
+            value = slot_storage(slot)
+            if not any(
+                getattr(canonical_dtype(v), "kind", None) in ("f", "c") for v in array_leaves(value)
+            ):
+                continue
+            if isinstance(value, Operator) and has_nested_action(value):
+                primal = slot_storage(fixed_slots[key])
+                value = ActionVariation(FixedExpression(primal), value)
+            term = insert_direction(fixed, key, value)
+            yield _apply(term, rhs, columns=True).reshape(shape)
+
+    return reduce(add, terms(), kernels.zeros(shape, dtype=entry_dtype(varied), like=rhs))
+
+
+@reduction(Apply, batchable=True, proof="Structax.Derivatives.apply")
+def apply_generator_variation(a: ActionVariation, vector: Array) -> Array:
+    """Apply the generator variation directly to the columns exposed by the contraction."""
+    return operator_variation(a.fixed.expression, a.varied, vector)
 
 
 def _spectral_inverse_variation(fixed, varied, rhs):
@@ -1135,6 +1169,7 @@ def _ritz_pullback(query, cotangent, held):
 
 
 rules = (
+    apply_generator_variation,
     normal_function_chain,
     trace_normal_product,
     sample_pullback,

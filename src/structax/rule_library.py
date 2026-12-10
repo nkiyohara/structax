@@ -5,7 +5,10 @@ from functools import lru_cache
 from .functions import rules as function_rules
 from .functions.probing import rules as probing_rules
 from .rules import core_rules
-from .rules.network_rewrites import rules as network_rewrites
+from .rules.tensor_network import rules as tensor_network_rules
+from .rules.tensor_network_ad import rules as tensor_network_ad
+from .rules.tensor_network_rewrites import rules as tensor_network_rewrites
+from .rules.tensor_rhs import rules as tensor_rhs_rules
 from .structures import boundary, tiled
 from .structures.block_bands.rules import rules as block_banded_rules
 from .structures.displacement.rules import rules as displacement_rules
@@ -22,7 +25,10 @@ from .structures.toeplitz.rules import rules as toeplitz_rules
 def library_rules(preconditioning_rules):
     """Share one immutable library with eager builders and the planner."""
     return core_rules.extend(
-        *network_rewrites,
+        *tensor_network_rules,
+        *tensor_network_rewrites,
+        *tensor_network_ad,
+        *tensor_rhs_rules,
         *semiseparable_rules,
         *block_banded_rules,
         *tensor_train_rules,

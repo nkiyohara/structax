@@ -110,7 +110,7 @@ lemma partialTrace_bond [Semiring R] [Fintype J] [Fintype K]
 
 /-- After projecting the column modes of a CP tensor onto each rank coordinate,
 the weighted row-mode expansion gives its unfolded action. -/
-lemma cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
+theorem cp_unfold [CommSemiring R] [Fintype J] [Fintype K]
     (U : Matrix I K R) (V : Matrix J K R) (w : K → R) (x : J → R) (i : I) :
     (Matrix.of (fun a b ↦ ∑ r, U a r * w r * V b r)).mulVec x i =
       ∑ r, U i r * (w r * ∑ j, V j r * x j) := by
@@ -133,7 +133,7 @@ theorem spider_action [CommRing R] [Fintype J] [Fintype K] [DecidableEq J]
 
 /-- The Gram matrix of paired mode columns is the entrywise product of their
 Grams. Iterating this identity gives the CP rank-space Gram. -/
-lemma cp_gram [CommSemiring R] [StarRing R] [Fintype I] [Fintype J]
+theorem cp_gram [CommSemiring R] [StarRing R] [Fintype I] [Fintype J]
     (U : Matrix I K R) (V : Matrix J K R) (r s : K) :
     (∑ i : I × J, star (U i.1 r * V i.2 r) * (U i.1 s * V i.2 s)) =
       (Uᴴ * U) r s * (Vᴴ * V) r s := by

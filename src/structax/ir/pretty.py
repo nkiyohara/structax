@@ -135,13 +135,22 @@ class _View:
             ins = self.defs.get(v)
             labels = ("status",)
             if ins:
-                if ins.op in ("maximum", "max", "reshape", "guard"):
-                    args = ins.inputs if ins.op == "maximum" else ins.inputs[:1]
+                if ins.op in ("maximum", "max", "reshape", "guard", "where"):
+                    if ins.op == "where":
+                        # Either branch can supply the status, including the
+                        # promise verified on the finite-input branch.
+                        args = ins.inputs[1:]
+                    else:
+                        args = ins.inputs if ins.op == "maximum" else ins.inputs[:1]
                     missing = [a for a in args if a not in self.labels]
                     if missing:
                         stack.extend(missing)
                         continue
                     labels = _unique(label for a in args for label in self.labels[a])
+                    if ins.op == "where" and self.literal(args[1]) == Status.UNRESOLVED:
+                        labels = _unique(
+                            (*self.labels[args[0]], self.condition(ins.inputs[0], "unresolved"))
+                        )
                 elif ins.op == "verify":
                     labels = (str(dict(ins.static)["property"]),)
                 elif ins.op == "check":
@@ -149,14 +158,6 @@ class _View:
                     labels = (self.condition(ins.inputs[0], failure),)
                 elif ins.op == "constant" and self.literal(v) == 0:
                     labels = ()
-                elif ins.op == "mul":
-                    # Network checks encode their failure code as int(~holds) * code.
-                    cast = self.defs.get(ins.inputs[0])
-                    code = self.literal(ins.inputs[1])
-                    if cast and cast.op == "astype" and code in tuple(Status):
-                        test = self.defs.get(cast.inputs[0])
-                        if test and test.op == "logical_not":
-                            labels = (self.condition(test.inputs[0], Status(code).name.lower()),)
             self.labels[v] = labels
         return self.labels[status]
 

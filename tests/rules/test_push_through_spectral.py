@@ -337,14 +337,20 @@ def test_torch_autograd(feature):
 
 def test_rowwise_kron_contractions_do_not_allocate_score_matrix():
     rng = np.random.default_rng(5)
-    a = stx.rowwise_kron(rng.normal(size=(17, 3)), rng.normal(size=(17, 4)))
+    left, right = rng.normal(size=(17, 3)), rng.normal(size=(17, 4))
+    weights = np.arange(1.0, 18)
+    a = stx.rowwise_kron(left, right)
     q = stx.kron(stx.orthonormal(np.eye(3)), stx.orthonormal(np.eye(4)))
-    gram = q.H @ a.H @ stx.diag(np.arange(1.0, 18)) @ a @ q
-    plan = stx.plan(
-        (gram @ np.ones(12), stx.diagonal(gram)), limits=stx.Limits(max_dense_entries=0)
-    )
-    assert plan._extracted.peak_formation == 0
-    assert "wire_variance" in {rule.name for rule in plan.rules_used}
+    gram = q.H @ a.H @ stx.diag(weights) @ a @ q
+    queries = gram @ np.ones(12), stx.diagonal(gram)
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
+    shapes = {tuple(map(int, v.shape)) for ins in plan._program.body for v in ins.outputs}
+    assert shapes.isdisjoint({(17, 12), (17, 3, 4), (12, 12)})
+    basis = np.einsum("ij,ik->ijk", left, right).reshape(17, 12)
+    reference = basis.T @ (weights[:, None] * basis)
+    action, diagonal = plan.results(queries)
+    assert_ok_value(action, reference.sum(axis=1), rtol=1e-12, atol=1e-12)
+    assert_ok_value(diagonal, np.diag(reference), rtol=1e-12, atol=1e-12)
 
 
 def test_push_through_checks_original_operator_and_keeps_column_status():
@@ -522,8 +528,12 @@ def test_rowwise_woodbury_streams_the_compound_bond():
         query = (stx.inv(coefficient) @ basis) @ rhs
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=36, max_column_loops=0))
         assert "woodbury" in plan.explain()
-        assert "stream capacitance columns" in plan.explain()
-        assert plan._extracted.peak_formation <= 36
+        assert all(
+            int(np.prod(v.shape[1:])) < 6
+            for ins in plan._program.body
+            for v in ins.outputs
+            if v.shape and int(v.shape[0]) == 47
+        )
         r = np.einsum("ij,ik->ijk", left, right).reshape(47, 6)
         assert_ok_value(
             plan.results(query),
@@ -539,8 +549,7 @@ def test_multiple_rhs_keep_rowwise_factors_implicit():
         left, right = rng.normal(size=(7, 2)), rng.normal(size=(7, 3))
         rhs = rng.normal(size=(6, 16))
         query = stx.rowwise_kron(left, right) @ rhs
-        plan = stx.plan(query)
-        assert plan._extracted.peak_formation == 0
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         assert_ok_value(
             plan.results(query),
             np.einsum("ij,ik,jkl->il", left, right, rhs.reshape(2, 3, 16)),

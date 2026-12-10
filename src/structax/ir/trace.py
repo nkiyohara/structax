@@ -20,7 +20,7 @@ from ..kernels.declare import active_builder
 from ..limits import Limits
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Query
+from ..queries import Apply, Query
 from ..result import DIAGNOSTIC_FIELDS, DiagnosticName, Status
 from .optimize import Rewrite
 from .program import (
@@ -235,6 +235,14 @@ class Builder:
         self._defined.update(values)
         result = values[0] if len(values) == 1 else values
         self.holes.append((query, result, columns, 1))
+        if columns and isinstance(query, Apply) and not isinstance(query.vector, Operator):
+            # Matrix rules forward flat RHS columns. A tensor domain with a
+            # singleton axis can also read that shape as one tensor coordinate.
+            rhs = query.vector.shape
+            if len(rhs) == 2 and rhs[0] == query.operator.shape[1]:
+                shape = (query.operator.shape[0], rhs[1])
+                if result.shape != shape:
+                    result = result.reshape(shape)
         return result
 
     def result(self, value, diagnostics=(), *, columns=None, rule=None):

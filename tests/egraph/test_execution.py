@@ -1,7 +1,8 @@
 """Numerical witnesses for selected DAGs, contraction paths and checked answers."""
 
-from dataclasses import replace
-from importlib import import_module
+from functools import reduce
+from math import prod
+from operator import add
 
 import jax
 import jax.numpy as jnp
@@ -11,39 +12,12 @@ from support.arrays import assert_ok_value
 
 import structax as stx
 from structax import Limits, Status
-from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace, einsum
-from structax.egraph import (
-    DirectSumNode,
-    EGraph,
-    FactorizationNode,
-    FunctionNode,
-    InverseNode,
-    LeafNode,
-    NetworkNode,
-    QueryNode,
-    SumNode,
-    add_network,
-    execute,
-    extract,
-    make_runner,
-    saturate,
-)
-from structax.egraph import _wire_execution as wire_execution
-
-runtime = import_module("structax.egraph.execution")
-
-
-def goals(g, a, *names, rhs=None):
-    return tuple(g.add(QueryNode(q, (a, rhs) if q in ("solve", "apply") else (a,))) for q in names)
-
-
-def rhs_slot(g, sig):
-    return g.add(LeafNode(Signature(outputs=sig.outputs), "dense", "y"))
-
-
-def plan(g, roots, form):
-    saturate(g, stx.default_rules.network_rewrites)
-    return extract(g, roots, Limits(max_dense_entries=form))
+from structax.algebra import Axis, TensorNetwork, einsum
+from structax.backends import by_name
+from structax.ir import ask
+from structax.operators import Dense
+from structax.queries import Contract
+from structax.rules import Rules, reduction, shapes
 
 
 @pytest.fixture(scope="module")
@@ -53,22 +27,16 @@ def compound():
     u, v = (rng.normal(size=(2, n, 2)).astype("f") * 0.09 for _ in range(2))
     d = np.linspace(1.0, 2.0, n, dtype="f")
     y = rng.normal(size=n).astype("f")
-    h = einsum("bir,bjr->ij", u, v)
-    g = EGraph()
-    low_rank = add_network(g, h)
-    diagonal = g.add(
-        LeafNode(h.signature, "diagonal", "d", {"properties": frozenset({stx.positive_definite})})
-    )
-    a = g.add(SumNode(h.signature, ((1, diagonal), (1, low_rank))))
-    p = plan(g, goals(g, a, "solve", "slogdet", rhs=rhs_slot(g, h.signature)), n * 4)
-    assert {"woodbury", "slogdet_lemma"} <= set(p.strategies.values())
-    assert [i for i in p.shared_eclasses if p.strategies[i] == "lu"]
+    return u, v, d, y
 
-    def run(u1, v1, d1, y1):
-        x, sd = execute(p, {id(u): u1, id(v): v1, "d": d1, "y": y1})
-        return x, replace(sd, value=sd.value[1])
 
-    return run, (u, v, d, y)
+def compound_queries(u, v, d, y):
+    matrix = stx.diag(d, stx.positive_definite) + einsum("bir,bjr->i|j", u, v)
+    return stx.solve(matrix, y), stx.logabsdet(matrix)
+
+
+def compound_plan(args):
+    return stx.plan(compound_queries(*args), limits=Limits(max_dense_entries=len(args[-1]) * 4))
 
 
 def reference(u, v, d, y):
@@ -77,41 +45,38 @@ def reference(u, v, d, y):
 
 
 def test_compound_shares_factorization_without_ambient_formation(compound, monkeypatch):
-    run, args = compound
-    u, v, d, y = args
     shapes = []
-    contract = wire_execution._einsum
+    kernels = by_name("numpy").kernels
+    contract = kernels["einsum"]
 
     def record_shape(*operands, **kwargs):
         value = contract(*operands, **kwargs)
         shapes.append(value.shape)
         return value
 
-    monkeypatch.setattr(wire_execution, "_einsum", record_shape)
+    monkeypatch.setitem(kernels, "einsum", record_shape)
+    n = len(compound[-1])
     with stx.use_backend("numpy"):
-        answers = run(*args)
-        for result, ref in zip(answers, reference(*args), strict=True):
+        queries = compound_queries(*compound)
+        with stx.record_plans() as recording:
+            answers = stx.results(queries, limits=Limits(max_dense_entries=n * 4))
+        for result, ref in zip(answers, reference(*compound), strict=True):
             assert_ok_value(result, ref, rtol=2e-5, atol=2e-5)
         assert answers[0].diagnostics.backward_error < 1e-6
-
-        matrix = stx.diag(d, stx.positive_definite) + stx.einsum("bir,bjr->ij", u, v)
-        queries = stx.solve(matrix, y), stx.logabsdet(matrix)
-        limits = stx.Limits(max_dense_entries=len(y) * 4)
-        with stx.record_plans() as recording:
-            actual = stx.compute(queries, limits=limits)
-        for value, ref in zip(actual, reference(*args), strict=True):
-            np.testing.assert_allclose(value, ref, rtol=2e-5, atol=2e-5)
         (plan,) = recording.plans
-        assert [
-            line.strip() for line in plan.explain().splitlines() if line.strip().startswith("lu")
-        ] == ["lu [shared]"]
+        assert [ins.inputs[0].shape for ins in plan._program.body if ins.op == "lu"] == [(4, 4)]
+        assert "woodbury" in plan.explain(brief=True).lower()
         assert plan.cost().factor.flops > 0
-    assert shapes and max(np.prod(s) for s in shapes) <= len(y) * 4
+    assert shapes and max(map(prod, shapes)) <= n * 4
 
 
 def test_compound_jit_vmap_grad(compound):
-    run, args = compound
+    args = compound
     u, v, d, y = map(jnp.asarray, args)
+    plan = compound_plan((u, v, d, y))
+
+    def run(u, v, d, y):
+        return plan.results(compound_queries(u, v, d, y))
 
     def equations(graph):
         for eqn in graph.eqns:
@@ -145,9 +110,14 @@ def test_compound_jit_vmap_grad(compound):
 
 def test_compound_torch_vmap(compound):
     torch = pytest.importorskip("torch")
-    run, args = compound
+    args = compound
     with stx.use_backend("torch"):
         u, v, d, y = map(torch.from_numpy, args)
+        plan = compound_plan((u, v, d, y))
+
+        def run(u, v, d, y):
+            return plan.results(compound_queries(u, v, d, y))
+
         results = torch.vmap(run, in_dims=(0, None, None, 0))(
             torch.stack((u, 2 * u)), v, d, torch.stack((y, -y))
         )
@@ -160,70 +130,39 @@ def test_weighted_wires_reduction_trace_and_order():
     rng = np.random.default_rng(441)
     a = rng.normal(size=(3, 4, 3))
     w = np.arange(4.0) + 1j
-    h = einsum("iji,jk->k|", a, TensorNetwork.from_diagonal(w).H)
-    g = EGraph()
-    net = add_network(g, h)
-    copy = add_network(g, TensorNetwork.from_wire(Axis(3), outputs=2, inputs=1))
-    roots = goals(g, net, "contract") + goals(g, copy, "contract")
+    copy = TensorNetwork.from_wire(Axis(3), outputs=2, inputs=1)
+
+    def queries(weights):
+        reduced = einsum("iji,jk->k|", a, TensorNetwork.from_diagonal(weights).H)
+        return Contract(reduced), Contract(copy)
+
     with stx.use_backend("numpy"):
-        run = make_runner(g, roots, Limits(max_dense_entries=27))
-        x, delta = run()
+        plan = stx.plan(queries(w), limits=Limits(max_dense_entries=27))
+        x, delta = plan.results(queries(w))
         assert_ok_value(x, np.einsum("iji,j->j", a, w.conj()), rtol=2e-5, atol=2e-5)
         i, j, k = np.indices((3, 3, 3))
         assert_ok_value(delta, (i == j) & (j == k), rtol=2e-5, atol=2e-5)
-        assert_ok_value(run({id(w): 2 * w})[0], 2 * x.value, rtol=2e-5, atol=2e-5)
+        assert_ok_value(plan.results(queries(2 * w))[0], 2 * x.value, rtol=2e-5, atol=2e-5)
 
 
-def test_inverse_after_upstream_contraction(monkeypatch):
+def test_inverse_after_upstream_contraction():
     rng = np.random.default_rng(45)
     n, r, c = 9, 2, 4
     core, u, v, z = [rng.normal(size=s) for s in ((r, r, c), (n, r), (n, r), (c,))]
-    h = einsum("abc,ia,jb->ijc", core, u, v)
-    # The composite is a map from channels to spatial modes. Applying it to z
-    # can consume the channel before forming either spatial output mode.
-    t = h._recut((0, 1), (2,))
+    tensor = einsum("abc,ia,jb->ij|c", core, u, v)
     d, e = [1 + rng.random(n) for _ in range(2)]
-    g = EGraph()
-    k = add_network(
-        g, TensorNetwork.from_diagonal(d).tensor_product(TensorNetwork.from_diagonal(e))
-    )
-    inverse = g.add(InverseNode(g[k].signature, k))
-    tensor = add_network(g, t)
-    composite = g.add(
-        NetworkNode(
-            t.signature,
-            1,
-            ((0, 1, 2, 3), (2, 3, 4)),
-            (False, False),
-            (inverse, tensor),
-            tuple(Axis(size) for size in (n, n, n, n, c)),
-            (None,) * 5,
-            (0, 1),
-            (4,),
-        )
-    )
-    y = add_network(g, TensorNetwork.from_array(z))
-    p = plan(g, goals(g, composite, "apply", rhs=y), 0)
-    assert p.strategies[g.find(inverse)] == "kronecker"
-    assert p.contraction_trees[g.find(tensor)].action and p.peak_formation == 0
-    assert max(t.peak for t in p.contraction_trees.values()) <= n * n
-    shapes = []
-    contract = wire_execution._einsum
-
-    def record(*args):
-        value = contract(*args)
-        shapes.append(value.shape)
-        return value
-
-    monkeypatch.setattr(wire_execution, "_einsum", record)
+    diagonals = TensorNetwork.from_diagonal(d).tensor_product(TensorNetwork.from_diagonal(e))
+    inverse = TensorNetwork.from_array(stx.inv(diagonals), diagonals.signature)
+    query = stx.apply(inverse @ tensor, z)
     with stx.use_backend("numpy"):
-        (result,) = execute(p, g.storage)
-    tensor = np.einsum("abc,ia,jb->ijc", core, u, v)
-    expected = np.linalg.solve(np.kron(np.diag(d), np.diag(e)), (tensor @ z).ravel()).reshape(
-        (n, n)
-    )
-    assert_ok_value(result, expected, rtol=2e-5, atol=2e-5)
-    assert shapes and max(np.prod(s) for s in shapes) <= n * n
+        plan = stx.plan(query, limits=Limits(max_dense_entries=0))
+        result = plan.results(query)
+
+    expected = np.linalg.solve(
+        np.kron(np.diag(d), np.diag(e)), np.einsum("abc,ia,jb,c->ij", core, u, v, z).ravel()
+    ).reshape(n, n)
+    assert_ok_value(result, expected.ravel(), rtol=2e-5, atol=2e-5)
+    assert max(prod(out.shape) for ins in plan._program.body for out in ins.outputs) <= n * n
 
 
 def test_absorbed_tucker_modes():
@@ -231,38 +170,110 @@ def test_absorbed_tucker_modes():
     n, r = 10, 2
     u, v = [rng.normal(size=(n, r)) for _ in range(2)]
     core = rng.normal(size=(r, r))
-    ds = [1 + rng.random(n) for _ in range(2)]
-    g = EGraph()
-    op = add_network(
-        g, TensorNetwork.from_diagonal(ds[0]).tensor_product(TensorNetwork.from_diagonal(ds[1]))
-    )
-    b = add_network(g, einsum("ab,ia,jb->ij|", core, u, v))
-    roots = goals(g, op, "solve", rhs=b)
-    p = plan(g, roots, n * r)
-    assert (
-        extract(g, roots, Limits(max_dense_entries=n * r), verify_residuals=False).strategies[
-            p.roots[0]
-        ]
-        == "tucker"
-    )
+    d, e = [1 + rng.random(n) for _ in range(2)]
+
+    def solve(d, e, core, u, v):
+        op = TensorNetwork.from_diagonal(d).tensor_product(TensorNetwork.from_diagonal(e))
+        return stx.solve(op, einsum("ab,ia,jb->ij|", core, u, v))
+
+    def dense(d, e, core, u, v):
+        return (u @ core @ v.T) / (d[:, None] * e)
+
+    args = d, e, core, u, v
+    query = solve(*args)
+    limits = Limits(max_dense_entries=n * r)
     with stx.use_backend("numpy"):
-        (x,) = execute(p, g.storage)
-    assert_ok_value(x, (u @ core @ v.T) / (ds[0][:, None] * ds[1]), rtol=2e-5, atol=2e-5)
+        plan = stx.plan(query, limits=limits, verify_residuals=False)
+        assert "apply_tucker_rhs" in plan.explain(brief=True)
+        checked = stx.plan(query, limits=limits)
+        assert "apply_tucker_rhs" in checked.explain(brief=True)
+        assert max(prod(out.shape) for ins in checked._program.body for out in ins.outputs) <= n**2
+        x = checked.results(query)
+    assert_ok_value(x, dense(*args), rtol=2e-5, atol=2e-5)
     assert x.diagnostics.backward_error < 1e-12
+
+    with stx.use_backend("jax"):
+        points = tuple(map(jnp.asarray, args))
+        plan = stx.plan(solve(*points), limits=limits)
+
+        def compiled(*inputs):
+            return plan(solve(*inputs))
+
+        directions = tuple(jnp.ones_like(point) for point in points)
+        _, tangent = jax.jvp(compiled, points, directions)
+        _, expected_tangent = jax.jvp(dense, points, directions)
+        np.testing.assert_allclose(tangent, expected_tangent, rtol=2e-5, atol=2e-5)
+
+        seed = jnp.ones((n, n), dtype=points[0].dtype)
+        _, pullback = jax.vjp(compiled, *points)
+        _, expected_pullback = jax.vjp(dense, *points)
+        for cotangent, expected in zip(pullback(seed), expected_pullback(seed), strict=True):
+            np.testing.assert_allclose(cotangent, expected, rtol=2e-5, atol=2e-5)
+
+
+@pytest.mark.parametrize("unseeded_nan_column", [False, True])
+def test_rectangular_tucker_apply_pullback(unseeded_nan_column):
+    rng = np.random.default_rng(13)
+    m, p, n, q, rank, columns = 2, 3, 10, 12, 2, 2
+
+    def sample(shape):
+        return jnp.asarray(
+            rng.normal(size=shape) + 1j * rng.normal(size=shape), dtype=jnp.complex64
+        )
+
+    def query(a, b, core, u, v):
+        return stx.apply(
+            einsum("pi,qj->pq|ij", a, b),
+            einsum("abc,ia,jb->ij|c", core, u, v),
+        )
+
+    def dense(a, b, core, u, v):
+        rhs = jnp.einsum("abc,ia,jb->ijc", core, u, v).reshape((n * q, columns))
+        return (jnp.kron(a, b) @ rhs).reshape((m, p, columns))
+
+    args = tuple(
+        sample(shape) for shape in ((m, n), (p, q), (rank, rank, columns), (n, rank), (q, rank))
+    )
+    seed = sample((m, p, columns))
+    points = args
+    if unseeded_nan_column:
+        a, b, core, u, v = args
+        points = a, b, core.at[..., 1].set(jnp.nan), u, v
+        seed = seed.at[..., 1].set(0)
+    # Each stored factor and the output fit, while the full RHS needs 240 entries.
+    limits = Limits(max_dense_entries=p * q, max_column_loops=0)
+    with stx.use_backend("jax"):
+        plan = stx.plan(query(*points), limits=limits)
+        assert "apply_tucker_rhs" in plan.explain(brief=True)
+
+        def compiled(*inputs):
+            return plan(query(*inputs))
+
+        actual, pullback = jax.vjp(compiled, *points)
+        expected, dense_pullback = jax.vjp(dense, *args)
+        if unseeded_nan_column:
+            assert np.isnan(actual[..., 1]).all()
+            actual, expected = actual[..., 0], expected[..., 0]
+        np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-5)
+        for cotangent, reference in zip(pullback(seed), dense_pullback(seed), strict=True):
+            np.testing.assert_allclose(cotangent, reference, rtol=2e-5, atol=2e-5)
+        program = plan.reverse.scalar_program
+        assert max(prod(out.shape) for ins in program.body for out in ins.outputs) <= p * q
 
 
 def test_disconnected_kronecker():
     a = np.array([[3.0, 1.0], [-0.5, 2.0]])
     b = np.array([[1.0, 0.1, 0], [0, 3.0, 0.2], [0, 0, -0.7]])
     h = einsum("ia,jb->ij|ab", a, b)
-    g = EGraph()
-    op = add_network(g, h)
-    roots = goals(g, op, "solve", "slogdet", "eigenvalues", rhs=rhs_slot(g, h.signature))
-    p = plan(g, roots, 9)
-    assert {"kronecker", "kronecker_slogdet", "eigenvalue_products"} <= set(p.strategies.values())
     y = np.arange(6.0).reshape(2, 3)
+    queries = stx.solve(h, y), stx.slogdet(h), stx.eigvals(h)
     with stx.use_backend("numpy"):
-        x, sd, ev = execute(p, g.storage | {"y": y})
+        plan = stx.plan(queries, limits=Limits(max_dense_entries=9))
+        explanation = plan.explain(brief=True)
+        assert "apply_kron" in explanation
+        assert "eigvals_kronecker" in explanation
+        assert max(prod(out.shape) for ins in plan._program.body for out in ins.outputs) <= 9
+        x, sd, ev = plan.results(queries)
     k = np.kron(a, b)
     assert_ok_value(x, np.linalg.solve(k, y.ravel()).reshape(y.shape), rtol=2e-5, atol=2e-5)
     sign, log = np.linalg.slogdet(k)
@@ -276,19 +287,16 @@ def test_disconnected_kronecker():
 def test_shared_fourier_basis():
     rng = np.random.default_rng(9)
     columns = [rng.normal(size=9) * 0.1 for _ in range(2)]
-    g = EGraph()
     for col in columns:
         col[0] += 2
-    nodes = [
-        add_network(g, TensorNetwork.from_array(stx.operators.Circulant(col))) for col in columns
-    ]
-    sig = g[nodes[0]].signature
-    a = g.add(SumNode(sig, tuple((1, j) for j in nodes)))
-    p = plan(g, goals(g, a, "solve", "slogdet", rhs=rhs_slot(g, sig)), 0)
-    assert "basis_congruence" in p.strategies.values() and "diagonal sum" in p.strategies.values()
+    op = reduce(add, (TensorNetwork.from_array(stx.circulant(col)) for col in columns))
     y = rng.normal(size=9)
+    queries = stx.solve(op, y), stx.slogdet(op)
     with stx.use_backend("numpy"):
-        x, ld = execute(p, g.storage | {"y": y})
+        plan = stx.plan(queries, limits=Limits(max_dense_entries=0))
+        assert any(ins.op == "fft" for ins in plan._program.body)
+        assert all(out.shape != (9, 9) for ins in plan._program.body for out in ins.outputs)
+        x, ld = plan.results(queries)
     col = sum(columns)
     matrix = np.stack([np.roll(col, j) for j in range(9)], axis=1)
     assert_ok_value(x, np.linalg.solve(matrix, y), rtol=2e-5, atol=2e-5)
@@ -310,93 +318,108 @@ def test_matrix_free_iterative(method):
         )
     else:
         h = einsum("ia,aj->ij", a, a.T.copy())
-    g = EGraph()
-    op = add_network(g, h)
     if method == "cg":
-        g.union(
-            op,
-            g.add(
-                LeafNode(
-                    h.signature,
-                    "dense",
-                    "promise",
-                    {"properties": frozenset({stx.positive_definite})},
-                )
-            ),
-        )
-    rhs = rhs_slot(g, h.signature)
-    query = g.add(QueryNode("solve", (op, rhs), method))
-    p = plan(g, (query,), 0)
-    assert p.contraction_trees[g.find(op)].action and p.peak_formation == 0
+        h = stx.assume(h, stx.positive_definite)
     y = rng.normal(size=6)
+    algorithm = stx.CG(rtol=1e-13) if method == "cg" else stx.GMRES(rtol=1e-13)
+    query = stx.solve(h, y, method=algorithm)
     with stx.use_backend("numpy"):
-        (x,) = execute(p, g.storage | {"y": y})
+        plan = stx.plan(query, limits=Limits(max_dense_entries=0))
+        assert type(algorithm) in plan.methods
+        x = plan.results(query)
     assert_ok_value(x, np.linalg.solve(a @ a.T, y), rtol=2e-5, atol=2e-5)
     assert x.diagnostics.iterations > 0 and x.diagnostics.backward_error < 1e-12
 
 
-def test_checked_status_and_optional_residual(monkeypatch):
-    sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(2),)))
-    g = EGraph()
-    a = g.add(LeafNode(sig, "dense", "a", {"properties": frozenset({stx.positive_definite})}))
-    roots = goals(g, a, "solve", "logdet", rhs=rhs_slot(g, sig))
-    p = plan(g, roots, 4)
+@pytest.mark.parametrize("tensor", (False, True), ids=("dense", "network"))
+def test_checked_status_and_optional_residual(tensor):
+    def queries(matrix, rhs):
+        entries = np.asarray(matrix)
+        a = einsum("ij->i|j", entries) if tensor else stx.dense(entries)
+        a = stx.assume(a, stx.positive_definite)
+        return stx.solve(a, rhs), stx.logdet(a)
+
+    y = np.array([1e300, -1e300])
+    good = queries(np.eye(2), y)
     with stx.use_backend("numpy"):
-
-        def solve(m, y, verify_residuals=True):
-            return execute(
-                p, {"a": np.array(m), "y": np.array(y)}, verify_residuals=verify_residuals
-            )
-
-        y = np.array([1e300, -1e300])
-        x, _ = solve(np.eye(2), y)
+        checked = stx.plan(good)
+        unchecked = stx.plan(good, verify_residuals=False)
+        for plan in (checked, unchecked):
+            assert [ins.op for ins in plan._program.body if ins.op in {"cholesky", "lu"}] == [
+                "cholesky"
+            ]
+        x, _ = checked.results(good)
         assert_ok_value(x, y, rtol=2e-5, atol=2e-5)
         assert x.diagnostics.backward_error == 0
-        monkeypatch.setattr(
-            runtime.checks, "backward_error", lambda *args: pytest.fail("residual ran")
-        )
-        x, _ = solve(np.eye(2), y, False)
+        assert checked.cost().checks.flops > unchecked.cost().checks.flops
+        x, _ = unchecked.results(good)
         assert x.ok and np.isnan(x.diagnostics.backward_error)
         for m, status in (
             ([[1.0, 0.0], [0.0, -1.0]], Status.VIOLATED),
             ([[1.0, 0.0], [0.0, 0.0]], Status.VIOLATED),
             ([[np.nan, 0.0], [0.0, 1.0]], Status.UNRESOLVED),
+            ([[1.0, np.inf], [0.0, 1.0]], Status.UNRESOLVED),
         ):
-            for result in solve(m, y, False):
+            for result in unchecked.results(queries(m, y)):
                 assert result.status == status and np.isnan(result.value).all()
 
 
 @pytest.mark.parametrize("form", ["lu", "qr", "eigh", "cholesky", "schur"])
 def test_explicit_decompositions(form):
-    g = EGraph()
-    dim = TensorSpace((Axis(3),))
-    sig = Signature(inputs=dim, outputs=dim)
-    op = g.add(LeafNode(sig, "dense", "a"))
-    decomposed = g.add(FactorizationNode(sig, form, (op,)))
-    roots = goals(g, decomposed, "solve", "logdet", rhs=rhs_slot(g, sig))
+    from structax.rules.factorizations import cholesky, eigh, lu, qr
+    from structax.rules.protocols import contract_operator
+    from structax.rules.schur import schur_factorization
+
+    decompositions = {
+        "lu": (lu, shapes.solvable, stx.full_column_rank),
+        "qr": (qr, shapes.isometric, stx.full_column_rank),
+        "eigh": (eigh, shapes.eigen, stx.positive_definite),
+        "cholesky": (cholesky, shapes.root, stx.positive_definite),
+        "schur": (schur_factorization, shapes.schur, stx.full_column_rank),
+    }
+    chosen, shape, promise = decompositions[form]
+
+    @reduction(Contract, forms=lambda a: (shapes.Request(a, shape),))
+    def contract_from_form(a: Dense, forms):
+        return ask(stx.dense_entries(forms[0]))
+
+    competing = {rule for rule, _, _ in decompositions.values() if rule is not chosen}
+    rules = Rules(
+        tuple(
+            rule
+            for rule in stx.default_rules.rules
+            if rule not in competing and rule is not contract_operator
+        )
+    )
+    rules = rules.extend(contract_from_form)
     a = np.array([[4.0, 0.3, 1.0], [0.3, 2.0, -0.5], [1.0, -0.5, 3.0]])
     y = np.array([2.0, 3.0, -2.0])
-    p = extract(g, roots, Limits(max_dense_entries=9))
-    assert form in p.strategies.values()
+    limits = Limits(max_dense_entries=9)
     with stx.use_backend("numpy"):
-        x, ld = execute(p, {"a": a, "y": y})
+        with stx.record_plans() as recording:
+            saved = stx.factor(
+                stx.dense(a, promise), for_queries=Contract, rules=rules, limits=limits
+            )
+        (plan,) = recording.plans
+        assert chosen in plan.rules_used
+        x, ld = stx.results((stx.solve(saved, y), stx.slogdet(saved)), limits=limits)
     assert_ok_value(x, np.linalg.solve(a, y), rtol=2e-5, atol=2e-5)
-    assert_ok_value(ld, np.linalg.slogdet(a)[1], rtol=2e-5, atol=2e-5)
+    assert_ok_value(ld, np.linalg.slogdet(a), rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("name,p", [("exp", None), ("sqrt", None), ("log", None), ("power", 1.25)])
 def test_functions_on_defective_blocks(name, p):
     from scipy import linalg
 
-    g = EGraph()
-    dim = TensorSpace((Axis(2),))
-    sig = Signature(inputs=dim, outputs=dim)
-    a = g.add(LeafNode(sig, "dense", "a"))
-    f = g.add(FunctionNode(sig, name, a, () if p is None else (p,)))
-    total = TensorSpace((Axis(4),))
-    block = g.add(DirectSumNode(Signature(inputs=total, outputs=total), (a, f)))
-    roots = goals(g, block, "contract")
     m = np.array([[2.0, 1.0], [0.0, 2.0]])
+    a = stx.dense(m)
+    f = {
+        "exp": stx.expm,
+        "sqrt": stx.sqrtm,
+        "log": stx.logm,
+        "power": lambda x: stx.fractional_matrix_power(x, p),
+    }[name]
+    query = stx.dense_entries(stx.block_diag(a, f(a)))
     fn = {
         "exp": linalg.expm,
         "sqrt": linalg.sqrtm,
@@ -404,46 +427,34 @@ def test_functions_on_defective_blocks(name, p):
         "power": lambda x: linalg.fractional_matrix_power(x, p),
     }[name]
     with stx.use_backend("numpy"):
-        (x,) = execute(extract(g, roots, Limits(max_dense_entries=16)), {"a": m})
+        x = stx.results(query, limits=Limits(max_dense_entries=16))
     assert_ok_value(x, linalg.block_diag(m, fn(m)), rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("product", [False, True])
 def test_multi_axis_schur(product):
-    g = EGraph()
     matrices = [
         np.array([[1.0, -0.3], [0.4, 2.0]]),
         np.array([[2.0, 0.7], [-0.2, 1.0]]),
         np.array([[3.0, 0.3], [0, 1.0]]),
     ]
-    eye = TensorNetwork.from_wire(Axis(2))
-
-    def kron(factors):
-        return add_network(g, factors[0].tensor_product(factors[1]).tensor_product(factors[2]))
-
-    factors = [einsum("ij->i|j", a) for a in matrices]
-    identity = kron([eye] * 3)
+    factors = [stx.dense(a) for a in matrices]
     if product:
-        terms = [(1.5, kron(factors))]
+        op = 1.5 * stx.kron(*factors) + 2 * stx.identity(8)
         reference = 1.5 * np.kron(matrices[0], np.kron(*matrices[1:]))
     else:
-        terms = []
-        reference = 0
+        first = stx.dense(matrices[0] + 2 * np.eye(2))
+        op = stx.kron_sum(first, *factors[1:])
+        reference = np.zeros((8, 8))
         for i in range(3):
-            axes = [eye] * 3
-            axes[i] = factors[i]
-            terms.append((1, kron(axes)))
-            arrays = [np.eye(2)] * 3
-            arrays[i] = matrices[i]
-            reference = reference + np.kron(arrays[0], np.kron(*arrays[1:]))
-    sig = g[identity].signature
-    op = g.add(SumNode(sig, ((2, identity), *terms)))
-    (root,) = goals(g, op, "solve", rhs=rhs_slot(g, sig))
-    p = plan(g, root, 4)
-    assert ("shifted_kronecker_schur" if product else "sylvester_schur") in p.strategies.values()
-    y = np.arange(8.0).reshape(2, 2, 2)
+            a, b, c = [matrices[j] if j == i else np.eye(2) for j in range(3)]
+            reference += np.kron(a, np.kron(b, c))
+    y = np.arange(8.0)
+    query = stx.solve(op, y)
     with stx.use_backend("numpy"):
-        (x,) = execute(p, g.storage | {"y": y})
+        plan = stx.plan(query, limits=Limits(max_dense_entries=4))
+        assert "schur" in plan.explain(brief=True).lower()
+        x = plan.results(query)
     assert_ok_value(
         x,
         np.linalg.solve(reference + 2 * np.eye(8), y.ravel()).reshape(y.shape),
@@ -455,75 +466,65 @@ def test_multi_axis_schur(product):
 def test_selected_pairwise_order(monkeypatch):
     rng = np.random.default_rng(42)
     a, b, c = [rng.normal(size=s) for s in ((12, 2), (2, 19), (19, 3))]
-    h = einsum("ia,ab,bj->ij", a, b, c)
-    g = EGraph()
-    net = add_network(g, h)
-    p = plan(g, goals(g, net, "contract"), 12 * 3)
-    t = p.contraction_trees[g.find(net)]
-    assert t.flops == 2 * 19 * 3 + 12 * 2 * 3
+    query = Contract(einsum("ia,ab,bj->i|j", a, b, c))
     products = []
-    contract = wire_execution._einsum
+    kernels = by_name("numpy").kernels
+    contract = kernels["einsum"]
 
-    def record(values, labels, outputs):
-        result = contract(values, labels, outputs)
+    def record(*values, **kwargs):
+        result = contract(*values, **kwargs)
         if len(values) > 1:
             assert len(values) == 2
             products.append(sorted(result.shape))
         return result
 
-    monkeypatch.setattr(wire_execution, "_einsum", record)
+    monkeypatch.setitem(kernels, "einsum", record)
     with stx.use_backend("numpy"):
-        (answer,) = execute(p, g.storage)
+        plan = stx.plan(query, limits=Limits(max_dense_entries=12 * 3))
+        binary = [ins for ins in plan._program.body if ins.op == "einsum" and len(ins.inputs) == 2]
+        assert sum(ins.work.flops for ins in binary) == 2 * 19 * 3 + 12 * 2 * 3
+        answer = plan.results(query)
     assert_ok_value(answer, a @ b @ c, rtol=2e-5, atol=2e-5)
     assert products == [[2, 3], [3, 12]]
 
 
 def test_singular_unresolved_and_per_column_masking():
-    space = TensorSpace((Axis(3),))
-    sig = Signature(inputs=space, outputs=space)
-    g = EGraph()
-    a = g.add(LeafNode(sig, "dense", "a"))
-    b = g.add(LeafNode(Signature(inputs=TensorSpace((Axis(2),)), outputs=space), "dense", "y"))
-    roots = goals(g, a, "solve", "slogdet", rhs=b)
-    p = plan(g, roots, 9)
+    def queries(matrix, y):
+        a = stx.dense(matrix)
+        return stx.solve(a, y), stx.slogdet(a)
+
     y = np.ones((3, 2))
+    singular = queries(np.diag([1.0, 2.0, 0.0]), y)
     with stx.use_backend("numpy"), np.errstate(divide="ignore", invalid="ignore"):
-        x, ld = execute(p, {"a": np.diag([1.0, 2.0, 0.0]), "y": y})
-        for result in (x, ld):
-            assert (result.status == Status.UNRESOLVED).all() and np.isnan(result.value).all()
+        plan = stx.plan(singular, limits=Limits(max_dense_entries=9))
+        for result in plan.results(singular):
+            assert (result.status == Status.UNRESOLVED).all()
+            assert all(np.isnan(value).all() for value in jax.tree.leaves(result.value))
         y[:, 1] = np.nan
-        x, ld = execute(p, {"a": np.eye(3), "y": y})
+        x, ld = plan.results(queries(np.eye(3), y))
         np.testing.assert_array_equal(x.status, [Status.OK, Status.UNRESOLVED])
         np.testing.assert_allclose(x.value[:, 0], y[:, 0])
         assert np.isnan(x.value[:, 1]).all() and ld.ok
 
 
 def test_power_semisimple_zero_and_function_domain():
-    dim = TensorSpace((Axis(2),))
-    sig = Signature(inputs=dim, outputs=dim)
-    g = EGraph()
-    a = g.add(LeafNode(sig, "dense", "a"))
-    f = g.add(FunctionNode(sig, "power", a, (0.25,)))
-    p = extract(g, f, Limits(max_dense_entries=4))
+    def query(matrix):
+        return stx.dense_entries(stx.fractional_matrix_power(stx.dense(matrix), 0.25))
+
     with stx.use_backend("numpy"):
-        (x,) = execute(p, {"a": np.array([[16.0, 2.0], [0.0, 0.0]])})
-        assert_ok_value(x, [[2.0, 0.25], [0.0, 0.0]], rtol=2e-5, atol=2e-5)
-        (x,) = execute(p, {"a": np.diag([-1.0, 1.0])})
+        good = query(np.array([[16.0, 2.0], [0.0, 0.0]]))
+        plan = stx.plan(good, limits=Limits(max_dense_entries=4))
+        assert_ok_value(plan.results(good), [[2.0, 0.25], [0.0, 0.0]], rtol=2e-5, atol=2e-5)
+        x = plan.results(query(np.diag([-1.0, 1.0])))
         assert x.status == Status.VIOLATED and np.isnan(x.value).all()
 
 
 def test_inverse_diagonal_and_keyed_sampling():
-    dim = TensorSpace((Axis(3),))
-    sig = Signature(inputs=dim, outputs=dim)
-    g = EGraph()
-    a = g.add(LeafNode(sig, "dense", "a", {"properties": frozenset({stx.positive_definite})}))
-    key = g.add(LeafNode(Signature(), "dense", "seed"))
-    inv = g.add(InverseNode(sig, a))
-    s = g.add(QueryNode("sample", (a, key)))
-    p = plan(g, (*goals(g, inv, "diagonal"), s), 9)
     m = np.diag([1.0, 2.0, 3.0])
+    a = stx.dense(m, stx.positive_definite)
+    queries = stx.diagonal(stx.inv(a)), stx.sample(a, np.array(4))
     with stx.use_backend("numpy"):
-        invd, draw = execute(p, {"a": m, "seed": np.array(4)})
+        invd, draw = stx.results(queries, limits=Limits(max_dense_entries=9))
     assert_ok_value(invd, 1 / m.diagonal(), rtol=2e-5, atol=2e-5)
     assert_ok_value(
         draw, np.linalg.cholesky(m) @ np.random.default_rng(4).normal(size=3), rtol=2e-5, atol=2e-5
@@ -535,26 +536,23 @@ def test_permuted_kronecker_components():
     a = np.eye(4) + rng.normal(size=(4, 4)) * 0.1
     b = np.diag([1.0, 2.0, 3.0])
     h = einsum("ikac,jb->ijk|abc", a.reshape(2, 2, 2, 2), b)
-    g = EGraph()
-    op = add_network(g, h)
-    p = plan(g, goals(g, op, "solve", rhs=rhs_slot(g, h.signature)), 16)
-    assert "permuted_kronecker" in p.strategies.values()
     y = rng.normal(size=(2, 3, 2))
     mat = np.einsum("ikac,jb->ijkabc", a.reshape(2, 2, 2, 2), b).reshape(12, 12)
+    query = stx.solve(h, y)
     with stx.use_backend("numpy"):
-        (x,) = execute(p, g.storage | {"y": y})
+        plan = stx.plan(query, limits=Limits(max_dense_entries=16))
+        assert any(rule.name == "disconnected_kronecker" for rule in plan.rules_used)
+        x = plan.results(query)
     assert_ok_value(x, np.linalg.solve(mat, y.ravel()).reshape(y.shape), rtol=2e-5, atol=2e-5)
 
 
 @pytest.mark.parametrize("check", (False, True))
-def test_direct_egraph_cancellation_preserves_factor_status(check):
+def test_cancelled_network_preserves_factor_status(check):
     with stx.use_backend("numpy"):
         d = stx.diag(np.array([2.0, 3.0]))
         op = TensorNetwork.from_array(stx.operators.Factored(d, d, np.int32(stx.Status.VIOLATED)))
-        graph = EGraph()
-        source = add_network(graph, op)
-        zero = graph.add(SumNode(op.signature, ((1, source), (-1, source))))
-        root = graph.add(QueryNode("contract", (zero,)))
-        (result,) = make_runner(graph, root, verify_residuals=check)()
+        result = stx.results(
+            Contract(op - op), limits=Limits(max_dense_entries=4), verify_residuals=check
+        )
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()

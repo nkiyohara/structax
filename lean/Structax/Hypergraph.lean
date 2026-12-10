@@ -33,13 +33,13 @@ lemma tensor_transpose [Mul R] (A : Matrix I J R) (B : Matrix K L R) :
     (A ⊗ₖ B)ᵀ = Aᵀ ⊗ₖ Bᵀ := rfl
 
 /-- Tensoring maps respects composition on finite coordinate spaces. -/
-lemma monoidal_interchange [CommSemiring R] [Fintype J] [Fintype M]
+theorem monoidal_interchange [CommSemiring R] [Fintype J] [Fintype M]
     (A : Matrix I J R) (B : Matrix J K R) (C : Matrix L M R) (D : Matrix M N R) :
     (A * B) ⊗ₖ (C * D) = (A ⊗ₖ C) * (B ⊗ₖ D) :=
   Matrix.mul_kronecker_mul A B C D
 
 /-- Reversing both tensor factors reverses their product diagram. -/
-lemma tensor_adjoint [CommSemiring R] [StarRing R] (A : Matrix I J R) (B : Matrix K L R) :
+theorem tensor_adjoint [CommSemiring R] [StarRing R] (A : Matrix I J R) (B : Matrix K L R) :
     (A ⊗ₖ B)ᴴ = Aᴴ ⊗ₖ Bᴴ := Matrix.conjTranspose_kronecker A B
 
 section Spider
@@ -63,12 +63,12 @@ lemma copy_assoc [Fintype I] :
   simp [Matrix.submatrix_apply, Matrix.one_apply, ← ite_and, and_assoc, and_comm]
 
 /-- Fusing two weighted equality wires multiplies their coordinate weights. -/
-lemma weighted_spider_fuse [Fintype I] (u v : I → R) :
+theorem weighted_spider_fuse [Fintype I] (u v : I → R) :
     Matrix.diagonal u * Matrix.diagonal v = Matrix.diagonal (fun i ↦ u i * v i) :=
   Matrix.diagonal_mul_diagonal u v
 
 /-- Merging just-copied coordinates gives back the original wire. -/
-lemma copy_special [Fintype I] : (copy (R := R) (I := I))ᵀ * copy (R := R) (I := I) = 1 := by
+theorem copy_special [Fintype I] : (copy (R := R) (I := I))ᵀ * copy (R := R) (I := I) = 1 := by
   unfold copy
   rw [Matrix.mul_submatrix_one]
   ext i j
@@ -93,7 +93,7 @@ lemma spider_axis_sum [Fintype I] (w : I → R) (j : I) :
     ∑ i, Matrix.diagonal w i j = w j := by
   simp [Matrix.diagonal_apply]
 
-lemma spider_trace [Fintype I] (w : I → R) :
+theorem spider_trace [Fintype I] (w : I → R) :
     (Matrix.diagonal w).trace = ∑ i, w i := Matrix.trace_diagonal w
 
 end Spider
@@ -118,7 +118,7 @@ lemma batch_sum_low_rank_eq_compound_bond [CommSemiring R] [StarRing R] [Fintype
   simp [Matrix.sum_apply, Matrix.mul_apply, Fintype.sum_prod_type, Matrix.conjTranspose_apply]
 
 /-- The middle-factor pullback is adjoint to inserting its tangent in the primal diagram. -/
-lemma hole_vjp_trace_identity [CommSemiring R] [StarRing R]
+theorem hole_vjp_trace_identity [CommSemiring R] [StarRing R]
     [Fintype I] [Fintype J] [Fintype K] [Fintype L]
     (A : Matrix I J R) (dB : Matrix J K R) (C : Matrix K L R) (Y : Matrix I L R) :
     (Yᴴ * (A * dB * C)).trace = ((Aᴴ * Y * Cᴴ)ᴴ * dB).trace := by
@@ -182,7 +182,7 @@ private lemma sample_update_root (A L : Matrix I I 𝕜)
 `U`. Inversion and solve require an invertible base and core. A determinant
 requires only an invertible base, and its finite log requires a nonzero core
 determinant. Sampling uses the diagonal root and a checked whitened core. -/
-theorem network_woodbury (A : Matrix I I 𝕜) (U : Matrix I J 𝕜) (V : Matrix J I 𝕜) :
+lemma network_woodbury (A : Matrix I I 𝕜) (U : Matrix I J 𝕜) (V : Matrix J I 𝕜) :
     let X := A⁻¹ * U
     let C := 1 + V * X
     (IsUnit A → IsUnit C →
@@ -307,7 +307,7 @@ private lemma det_of_lex_upper_triangular [LinearOrder I] [LinearOrder J]
 /-- Both shifted tensor cores intertwine with the product of the axis Schur
 bases. This transports a solve from either core, and multiplication or addition
 of the axis diagonals gives the corresponding determinant pivots. -/
-theorem network_schur (A Q S : Matrix I I 𝕜) (B V T : Matrix J J 𝕜)
+lemma network_schur (A Q S : Matrix I I 𝕜) (B V T : Matrix J J 𝕜)
     (hA : A * Q = Q * S) (hB : B * V = V * T) (s w v : 𝕜) :
     let P := Q ⊗ₖ V
     let As := s • 1 + w • (A ⊗ₖ (1 : Matrix J J 𝕜)) + v • ((1 : Matrix I I 𝕜) ⊗ₖ B)
@@ -397,7 +397,7 @@ end Tensor
 /-- Substituting the matrix represented by the factorization preserves the solve,
 determinant, and inverse diagonal. The inverse diagonal uses one solve per
 coordinate, with the corresponding standard basis vector. -/
-theorem network_factored_queries [Field R] [Fintype I] [DecidableEq I]
+lemma network_factored_queries [Field R] [Fintype I] [DecidableEq I]
     (A F : Matrix I I R) (hF : F = A) :
     (∀ y, A⁻¹ *ᵥ y = F⁻¹ *ᵥ y) ∧ A.det = F.det ∧
     (∀ i, A⁻¹ i i = (F⁻¹ *ᵥ Pi.single i 1) i) := by
@@ -406,7 +406,7 @@ theorem network_factored_queries [Field R] [Fintype I] [DecidableEq I]
 
 /-- A bare wire identifies its two boundary coordinates. A stored weight and
 the scalar network coefficient multiply that wire's matching entries. -/
-theorem network_diagonal_wire [CommSemiring R] [DecidableEq I] (c : R) (w : I → R) :
+lemma network_diagonal_wire [CommSemiring R] [DecidableEq I] (c : R) (w : I → R) :
     (Matrix.of fun i j : I ↦ if i = j then c * w i else 0) = c • Matrix.diagonal w ∧
     (Matrix.of fun i j : I ↦ if i = j then c else 0) = c • (1 : Matrix I I R) := by
   constructor <;> ext i j <;> by_cases h : i = j <;> simp [h]

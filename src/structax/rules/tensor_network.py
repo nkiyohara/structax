@@ -1,20 +1,34 @@
 """Eliminate tensor-network wires inside ordinary query plans."""
 
 from dataclasses import replace
+from functools import reduce
 from math import frexp, prod
 from numbers import Integral
+from operator import mul
 from typing import Any
 
 from .. import checks
 from .. import kernels as k
 from ..algebra import Axis, Signature, TensorNetwork, TensorSpace
 from ..algebra.evaluate import permute_action
-from ..algebra.star import apply_gram, apply_star
-from ..egraph.contraction import emit_contraction, lower_contraction, wire_contraction_paths
+from ..algebra.star import apply_gram, apply_star, gram_matrix
+from ..egraph.contraction import (
+    emit_contraction,
+    lower_contraction,
+    wire_contraction_paths,
+    wire_einsum,
+)
 from ..errors import Unsupported
 from ..ir import ask, guard, hold, require, verify_promise
 from ..ir.trace import current
-from ..operators import Array, Operator, operators_in
+from ..operators import (
+    Array,
+    Operator,
+    Product,
+    identity,
+    operators_in,
+)
+from ..planner.internal_queries import ResidualAction
 from ..properties import positive_semidefinite
 from ..queries import (
     Apply,
@@ -36,10 +50,20 @@ from ..queries import (
     trace,
     working_precision,
 )
+from . import shapes
 from ._network_facts import single_node
-from .core import Rule, reduction
+from .axis_permutation import rules as permutation_rules
+from .core import Pullback, Rule, derivative, reduction, tangent
+from .derivatives import _pair
 from .forwarding import as_original
+from .lowrank import rowwise_gram_entries, rowwise_layout
 from .protocols import _divmod
+from .tensor_network_ad import (
+    network_diagonal_pullback,
+    network_diagonal_tangent,
+    network_frobenius_pullback,
+    network_norm_tangent,
+)
 
 
 def _contract_choices(a):
@@ -54,28 +78,10 @@ def contract_network(a: TensorNetwork, choice) -> Array:
     return emit_contraction(a, choice)
 
 
-@reduction(
-    Contract,
-    where=lambda a: not isinstance(a, TensorNetwork),
-    proof="Structax.Algebra.matrix_cut_invariant",
-)
-def contract_operator(a: Operator) -> Array:
-    """Reshape the matrix entries to the operator's tensor coordinates."""
-    return ask(dense_entries(a)).reshape(a.tensor_shape)
-
-
 @reduction(DenseEntries, proof="Structax.Algebra.matrix_cut_invariant")
 def matrix_from_network(a: TensorNetwork) -> Array:
     """Read the contracted tensor in its flattened matrix coordinates."""
     return ask(Contract(operator=a)).reshape(a.shape)
-
-
-def _wire_rhs(a, vector, columns):
-    if isinstance(vector, TensorNetwork):
-        vector = ask(Contract(vector))
-    elif isinstance(vector, Operator):
-        vector = ask(dense_entries(vector))
-    return k.reshape(vector, shape=(a.inputs.size, *columns))
 
 
 def _wire_operator(a):
@@ -131,12 +137,98 @@ def _wire_star_normal(basis, x):
     return apply_gram(*factors, basis.shape)(x)
 
 
-def _apply_wire_fast(a, x):
-    """Apply a recognized wire pattern to flat RHS columns."""
+def _rowwise_star_action(rows, cols, weights, rank, x):
+    """Contract the mode factors and RHS together without storing their rowwise product."""
+    modes = cols if rows is None else rows
+    expand = rows is None
+    mode_ports = tuple(range(1, len(modes) + 1))
+    batch = (len(modes) + 1,)
+    if expand:
+        x = x.reshape(tuple(m.shape[0] for m in modes) + x.shape[1:])
+        inputs, outputs = mode_ports, (0,)
+    else:
+        inputs, outputs = (0,), mode_ports
+    values = (*modes, x)
+    ports = tuple((w, 0) for w in mode_ports) + (inputs + batch,)
+    if weights is not None:
+        values += (weights,)
+        ports += ((0,),)
+    image = wire_einsum(values, ports, outputs + batch)
+    return image.reshape((rank if expand else prod(m.shape[0] for m in modes), x.shape[-1]))
+
+
+def _rowwise_gram(a):
+    if isinstance(a, TensorNetwork):
+        basis = a.gram_factor()
+        if basis is not None and rowwise_layout(basis) is not None:
+            return basis, identity(basis.shape[0], dtype=basis.dtype)
+        return None
+    parts = shapes.congruent_product(a)
+    if parts is not None:
+        left, middle = parts
+        if rowwise_layout(left.H) is not None and shapes.diagonal_expression(middle):
+            return left.H, middle
+    return None
+
+
+@reduction(
+    DiagonalEntries,
+    where=lambda a: _rowwise_gram(a) is not None,
+    proof="Structax.Hypergraph.network_wire_variance",
+)
+def diagonal_rowwise_gram(a: TensorNetwork | Product, offset: int) -> Array:
+    """Contract the diagonal Gram query over weighted squared mode entries."""
+    if offset:
+        raise Unsupported("rowwise Gram variance supplies the main diagonal")
+    basis, middle = _rowwise_gram(a)
+    values = rowwise_gram_entries(basis, middle, entry_dtype(a), diagonal_only=True)
+    statuses = tuple(dict.fromkeys(code for op in operators_in(a) for code in op._stored_statuses))
+    return guard(values, *statuses) if statuses else values
+
+
+@derivative(
+    DiagonalEntries,
+    producers=(diagonal_rowwise_gram,),
+    specializes=network_diagonal_pullback,
+    proof="Structax.Protocols.entries_pairing",
+)
+def rowwise_gram_diagonal_pullback(query, value, cotangent):
+    """Pair the cotangent with the weighted mode contraction before differentiating."""
+    return Pullback(
+        {},
+        lambda a: k.real(k.sum(k.conj(cotangent) * diagonal_rowwise_gram.body(a, query.offset))),
+    )
+
+
+@tangent(
+    DiagonalEntries,
+    producers=(diagonal_rowwise_gram,),
+    specializes=network_diagonal_tangent,
+    proof="Structax.Derivatives.diag",
+)
+def rowwise_gram_diagonal_tangent(query, value, d):
+    """Differentiate the weighted mode contraction without forming its basis matrix."""
+    return d(lambda q: diagonal_rowwise_gram.body(q.operator, q.offset))
+
+
+def _spider_map(a):
+    return a.as_axis_permutation() is not None or a.star_incidence() is not None
+
+
+def _spider_action(a, rhs):
+    x = rhs if rhs.ndim == 2 else rhs[:, None]
     if (order := a.as_axis_permutation()) is not None:
         return permute_action(x, a.inputs.shape, order)
-    if (star := a.star_incidence()) is not None:
-        return apply_star(*a.star_factors(star, x.dtype), a.shape, x)
+    rows, cols, weights, rank = a.star_factors(a.star_incidence(), x.dtype)
+    if (rows is None and len(cols) > 1) or (cols is None and len(rows) > 1):
+        return _rowwise_star_action(rows, cols, weights, rank, x)
+    return apply_star(rows, cols, weights, rank, a.shape, x)
+
+
+def _factored_action(a, rhs):
+    if (part := _wire_operator(a)) is not None:
+        return ask(apply(part, rhs), columns=True)
+    x = rhs if rhs.ndim == 2 else rhs[:, None]
     if (basis := a.gram_factor()) is not None:
         return _wire_star_normal(basis, x)
     if (tucker := a.tucker_modes) is not None:
@@ -145,32 +237,26 @@ def _apply_wire_fast(a, x):
         image = _wire_tucker_action(basis, basis.tucker_modes, x)
         adjoint = basis.H
         return _wire_tucker_action(adjoint, adjoint.tucker_modes, image)
-    return None
+    raise Unsupported("the network has no recognized factored action")
 
 
-@reduction(Apply, proof="Structax.Hypergraph.monoidal_interchange")
+@reduction((Apply, ResidualAction), proof="Structax.Hypergraph.monoidal_interchange")
 def apply_wire_contraction(a: TensorNetwork, vector: Array) -> Array:
     """Apply the ordered wire contraction with the RHS attached to its input ports."""
     rows, columns = action_shape(a, vector)
-    rhs = _wire_rhs(a, vector, columns)
+    rhs = vector.reshape((a.inputs.size, *columns))
     return lower_contraction(a, rhs).reshape(rows + columns)
 
 
-@reduction(Apply, proof="Structax.Hypergraph.monoidal_interchange")
-def apply_structured_wires(a: TensorNetwork, vector: Array) -> Array:
-    """Apply generators, permutations, stars and Tucker unfoldings in their factor spaces."""
+def _wire_action(a, vector, action):
+    """Run a flat-column action and restore tensor coordinates, dtype and guards."""
     rows, columns = action_shape(a, vector)
     dtype = current().dtype(action_dtype(a, vector))
-    rhs = _wire_rhs(a, vector, columns)
+    rhs = vector.reshape((a.inputs.size, *columns))
     if rhs.dtype != dtype:
         rhs = k.astype(rhs, dtype=dtype)
 
-    if (part := _wire_operator(a)) is not None:
-        value = ask(apply(part, rhs), columns=True)
-    else:
-        value = _apply_wire_fast(a, rhs if columns else rhs[:, None])
-        if value is None:
-            raise Unsupported("the network has no recognized factored action")
+    value = action(a, rhs)
     if value.dtype != dtype:
         value = k.astype(value, dtype=dtype)
     value = k.reshape(value, shape=rows + columns)
@@ -181,6 +267,27 @@ def apply_structured_wires(a: TensorNetwork, vector: Array) -> Array:
 
 
 @reduction(
+    (Apply, ResidualAction),
+    where=_spider_map,
+    batchable=True,
+    proof="Structax.TensorOps.spider_action",
+)
+def apply_spider_map(a: TensorNetwork, vector: Array) -> Array:
+    """Apply a permutation or single-spider map directly to RHS columns."""
+    return _wire_action(a, vector, _spider_action)
+
+
+@reduction(
+    (Apply, ResidualAction),
+    where=lambda a: not _spider_map(a),
+    proof="Structax.Hypergraph.monoidal_interchange",
+)
+def apply_structured_wires(a: TensorNetwork, vector: Array) -> Array:
+    """Apply a wrapped generator, a Gram map or a Tucker unfolding in its factor spaces."""
+    return _wire_action(a, vector, _factored_action)
+
+
+@reduction(
     QuadraticForm,
     batchable=True,
     proof="Structax.Hypergraph.hole_vjp_trace_identity",
@@ -188,11 +295,10 @@ def apply_structured_wires(a: TensorNetwork, vector: Array) -> Array:
 def quadratic_wire_contraction(a: TensorNetwork, vector: Array) -> Array:
     """Contract each RHS with its image under the wire map, reusing the application."""
     _, columns = action_shape(a, vector)
-    rhs = _wire_rhs(a, vector, columns)
     product = ask(apply(a, vector), columns=True)
     hold("product", product)
     shape = (a.inputs.size, *columns) if columns else (a.inputs.size, 1)
-    rhs = k.reshape(rhs, shape=shape)
+    rhs = k.reshape(vector, shape=shape)
     image = k.reshape(product, shape=shape)
     if rhs.dtype != image.dtype:
         rhs = k.astype(rhs, dtype=image.dtype)
@@ -200,7 +306,14 @@ def quadratic_wire_contraction(a: TensorNetwork, vector: Array) -> Array:
     return k.reshape(value, shape=columns)
 
 
-@reduction(Trace, proof="Structax.Hypergraph.spider_trace")
+def _star_gram(a):
+    basis = a.gram_factor()
+    if basis is not None and (layout := basis.star_incidence()) is not None:
+        return basis, layout
+    return None
+
+
+@reduction(Trace, where=lambda a: _star_gram(a) is None, proof="Structax.Hypergraph.spider_trace")
 def trace_tensor_network(a: TensorNetwork) -> Any:
     """Trace identifies each row wire with its matching column wire and sums the joined wires."""
     if a.outputs != a.inputs:
@@ -332,6 +445,91 @@ def _norm_coefficient(coefficient):
         shift = max(0, coefficient.bit_length() - 1)
         return coefficient / (1 << shift), shift
     return frexp(abs(coefficient))
+
+
+def _star_squared_norm(a, layout):
+    """Scaled squared norm and its exponent from the mode Gram matrices."""
+    dtype = working_precision(a)
+    rows, cols, weights, rank = a.star_factors(layout, dtype)
+    factors = (rows or ()) + (cols or ())
+    if not rank or 0 in a.shape:
+        return k.zeros((), dtype=real_dtype(a), like=factors[0]), 0, ()
+    factors, shifts = zip(*(_scale_norm_tensor(f, dtype) for f in factors), strict=True)
+    exponent = sum(shifts)
+    if weights is not None:
+        weights, shift = _scale_norm_tensor(weights, dtype)
+        exponent = exponent + shift
+    if rows is None or cols is None:
+        squared = reduce(mul, (k.sum(k.real(f.conj() * f), axis=0) for f in factors))
+        if weights is not None:
+            squared = squared * k.real(weights.conj() * weights)
+        return k.sum(squared), exponent, ()
+    if len(factors) == 1:
+        columns = factors[0] if weights is None else factors[0] * weights
+        entries = k.sum(columns, axis=1)
+        squared = k.sum(k.real(entries.conj() * entries))
+        magnitude = k.max(k.sum(k.abs(columns), axis=1))
+        resolved = k.max(k.abs(entries)) > checks.tolerance(rank, entries.dtype) * magnitude
+    else:
+        gram = gram_matrix(factors)
+        if weights is not None:
+            gram = weights.conj()[:, None] * gram * weights
+        squared = k.real(k.sum(gram))
+        magnitude = k.sum(k.abs(gram))
+        terms = rank**2 + sum(f.shape[0] for f in factors)
+        resolved = squared > checks.tolerance(terms, gram.dtype) * magnitude
+    return squared, exponent, (require(k.isfinite(magnitude) & (k.eq(magnitude, 0) | resolved)),)
+
+
+@reduction(
+    Norm,
+    where=lambda a: a.star_incidence() is not None,
+    proof="Structax.Hypergraph.network_wire_gram",
+)
+def norm_star_wires(a: TensorNetwork, ord: str | int) -> Array:
+    """Compute the Frobenius norm in rank coordinates without forming the tensor."""
+    if ord != "fro":
+        raise Unsupported("mode Gram matrices compute the Frobenius norm")
+    squared, exponent, statuses = _star_squared_norm(a, a.star_incidence())
+    value = k.ldexp(k.sqrt(k.maximum(squared, 0)), exponent)
+    return guard(as_original(value, real_dtype(a)), *statuses)
+
+
+@reduction(
+    Trace, where=lambda a: _star_gram(a) is not None, proof="Structax.Hypergraph.network_wire_gram"
+)
+def trace_star_gram(a: TensorNetwork) -> Array:
+    """Evaluate the trace of a star's normal map in the same coordinates as its norm."""
+    basis, layout = _star_gram(a)
+    squared, exponent, statuses = _star_squared_norm(basis, layout)
+    value = k.ldexp(squared, 2 * exponent)
+    return guard(as_original(value, entry_dtype(a)), *statuses)
+
+
+@derivative(
+    Norm,
+    producers=(norm_star_wires,),
+    specializes=network_frobenius_pullback,
+    proof="Structax.SelectionLowRank.frobenius_differential",
+)
+def norm_star_pullback(query, value, cotangent):
+    """Differentiate the rank-space norm on its positive, resolved stratum."""
+    valid = require(value > 0)
+    return Pullback(
+        {}, lambda a: guard(_pair(cotangent, norm_star_wires.body(a, query.ord)), valid)
+    )
+
+
+@tangent(
+    Norm,
+    producers=(norm_star_wires,),
+    specializes=network_norm_tangent,
+    proof="Structax.SelectionLowRank.frobenius_differential",
+)
+def norm_star_tangent(query, value, d):
+    """Differentiate the same rank-space contraction in the forward direction."""
+    valid = require(value > 0)
+    return guard(d(lambda q: norm_star_wires.body(q.operator, q.ord)), valid)
 
 
 def _whole_tensor_norm_leaf(a):
@@ -466,13 +664,21 @@ def sample_tensor_diagonal(a: TensorNetwork, key: Any, num_samples: int | None) 
 
 rules: tuple[Rule, ...] = (
     contract_network,
-    contract_operator,
     matrix_from_network,
+    *permutation_rules,
     apply_wire_contraction,
+    apply_spider_map,
     apply_structured_wires,
     quadratic_wire_contraction,
     trace_tensor_network,
     diagonal_tensor_network,
+    diagonal_rowwise_gram,
+    rowwise_gram_diagonal_pullback,
+    rowwise_gram_diagonal_tangent,
+    norm_star_wires,
+    trace_star_gram,
+    norm_star_pullback,
+    norm_star_tangent,
     norm_tensor_network,
     norm_network_by_actions,
     sample_tensor_gram,

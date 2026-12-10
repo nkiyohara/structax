@@ -77,7 +77,7 @@ theorem Structax.Derivatives.quad [Fintype n]
       (hasDerivAt_affine (b i) (db i)).star.mul (Structax.Derivatives.apply A dA b db i)
 
 /-- The directional derivative of a diagonal is the diagonal of the direction. -/
-lemma Structax.Derivatives.diag (A dA : Matrix n n 𝕜) (i : n) :
+theorem Structax.Derivatives.diag (A dA : Matrix n n 𝕜) (i : n) :
     HasDerivAt (fun t : ℝ ↦ (A + t • dA).diag i) (dA.diag i) 0 :=
   hasDerivAt_affine (A i i) (dA i i)
 
@@ -93,7 +93,7 @@ theorem Structax.Derivatives.selected_entries {k : Type*} [Fintype k]
     (hA (row i) (col i)).const_mul (star (bar i))⟩
 
 /-- The directional derivative of a trace is the trace of the direction. -/
-lemma Structax.Derivatives.trace [Fintype n] (A dA : Matrix n n 𝕜) :
+theorem Structax.Derivatives.trace [Fintype n] (A dA : Matrix n n 𝕜) :
     HasDerivAt (fun t : ℝ ↦ (A + t • dA).trace) dA.trace 0 :=
   HasDerivAt.fun_sum fun i (_ : i ∈ Finset.univ) ↦ Structax.Derivatives.diag A dA i
 
@@ -234,7 +234,7 @@ theorem Structax.Derivatives.quad_pullback [Fintype n]
   ring
 
 /-- The trace contracts the entrywise variation of an inverse product. -/
-lemma Structax.Derivatives.nested_trace [Fintype n] [DecidableEq n]
+theorem Structax.Derivatives.nested_trace [Fintype n] [DecidableEq n]
     (A B C : ℝ → Matrix n n 𝕜) (dA dB dC : Matrix n n 𝕜) (t : ℝ)
     (ha : HasMatrixDerivAt A dA t) (hb : HasMatrixDerivAt B dB t)
     (hc : HasMatrixDerivAt C dC t) (hr : ∀ᶠ u in 𝓝 t, B u * C u = 1)

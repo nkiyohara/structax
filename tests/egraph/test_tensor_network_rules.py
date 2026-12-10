@@ -7,14 +7,10 @@ import pytest
 
 import structax as stx
 from structax.algebra import Axis, TensorNetwork
-from structax.api.plans import _compile_rule_plan
 from structax.errors import PlanningError
 from structax.operators import Factored, guard_operator
-from structax.planner.structure import separate_inputs
 from structax.queries import Contract
 from structax.rules.tensor_network import rules as tensor_network_rules
-
-RULES = stx.default_rules.extend(*tensor_network_rules)
 
 
 @pytest.fixture(autouse=True)
@@ -24,8 +20,7 @@ def numpy_backend():
 
 
 def plan(query, **limits):
-    structure, _ = separate_inputs(query)
-    return _compile_rule_plan(structure, RULES, stx.Limits(**limits), True, np.dtype("float64"))
+    return stx.plan(query, limits=stx.Limits(**limits))
 
 
 def assert_value(result, expected):
@@ -59,7 +54,7 @@ def test_repeated_boundary_ports_embed_a_weighted_copy():
     assert_value(tensor, reference)
     assert_value(matrix, reference.reshape(net.shape))
     np.testing.assert_array_equal(
-        stx.compute(queries[0], rules=RULES, limits=stx.Limits(max_dense_entries=27)), reference
+        stx.compute(queries[0], limits=stx.Limits(max_dense_entries=27)), reference
     )
 
 
