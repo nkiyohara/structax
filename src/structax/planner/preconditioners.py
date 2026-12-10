@@ -168,8 +168,7 @@ def strang(a: Operator) -> Operator | None:
 def chan(a: Operator, *, source_properties: frozenset[Property] = frozenset()) -> Operator | None:
     """For a Toeplitz matrix, the circulant nearest in the Frobenius norm (T. F. Chan,
     SIAM J. Sci. Stat. Comput. 9, 1988). It is the average of the cyclic unitary
-    conjugates of the input, so it is positive definite when the input is
-    (Structax.Preconditioners.chan_posDef)."""
+    conjugates of the input, so it is positive definite when the input is."""
     if not isinstance(a, Toeplitz):
         return None
     column = toeplitz_circulant_column(a, kind="chan")
@@ -243,7 +242,7 @@ def leading_terms(a: Operator) -> Operator | None:
 def jacobi(a: Operator, *, source_properties: frozenset[Property] = frozenset()) -> Operator | None:
     """The diagonal of the coefficient, when it has a structured exact plan. A positive
     definite coefficient has positive diagonal entries, so this diagonal is positive
-    definite too (Structax.Preconditioners.jacobi_posDef)."""
+    definite too."""
     if a.shape[0] != a.shape[1]:
         return None
     return diag(ask(diagonal(a)), *source_properties.intersection((positive_definite,)))
