@@ -296,6 +296,21 @@ def test_affine_support_rank_promise_and_empty_observation(backend):
     )
 
 
+def test_affine_support_density_is_projected_onto_the_support(backend):
+    array = backend.array
+    # Full-rank planar law: the support is the first two coordinates.
+    planar = Gaussian.from_low_rank(None, array(np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])))
+    inside = planar.log_prob.results(array(np.array([1.0, 1.0, 0.0])))
+    assert_close(inside.unwrap(), -0.5 * (2 + 2 * np.log(2 * np.pi)), rtol=5e-12, atol=5e-12)
+    # Rank-one line x = 2z with covariance 4: the pseudo-determinant is 4.
+    line = Gaussian.from_low_rank(None, array(np.array([[2.0], [0.0], [0.0]])))
+    on_line = line.log_prob.results(array(np.array([2.0, 0.0, 0.0])))
+    expected = -0.5 * (1 + np.log(4) + np.log(2 * np.pi))
+    assert_close(on_line.unwrap(), expected, rtol=5e-12, atol=5e-12)
+    off_line = line.log_prob.results(array(np.array([0.0, 1.0, 0.0])))
+    assert off_line.status == stx.Status.VIOLATED
+
+
 def _wasserstein_path(xp, t, structure):
     left = xp.eye(2, dtype=t.dtype) * (1 + t)
     right = xp.eye(2, dtype=t.dtype) * 2

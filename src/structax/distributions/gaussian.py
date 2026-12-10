@@ -45,6 +45,7 @@ from ..queries import (
     QuadraticForm,
     Query,
     Sample,
+    SingularValues,
     apply,
     dense_entries,
     diagonal,
@@ -508,11 +509,48 @@ class Gaussian(Structured):
         )
         return self._configured(self._density_queries(x, self._parameter_result(), batch), key=key)
 
+    def _support_density_terms(self, x, parameter, batch):
+        """The density on the affine support, relative to its rank-r measure.
+
+        The quadratic form is ‖B⁺ (x − μ)‖², exact when x − μ lies in the range of
+        the factor B. The log determinant is the rank-r pseudo-determinant of BBᴴ,
+        2 Σᵢ log σᵢ(B) over the top r singular values. Points off the support
+        fail the membership check.
+        """
+        if self._rank == 0:
+            raise ValueError("a rank-zero affine-support law has no density")
+        basis, rank = self._support, self._rank
+        centered = x - _shift_columns(parameter.value, x, batch)
+        inverse = pinv(basis, rank=rank)
+        coefficients = self._compute(apply(inverse, centered))
+        image = self._compute(apply(basis @ inverse, centered))
+        membership = _residual_result(
+            centered - image.value,
+            centered,
+            None,
+            1,
+            tolerance(self.operator.shape[0], canonical_dtype(centered)),
+            origin="Gaussian affine support",
+            outside=Status.VIOLATED,
+        )
+        squared = kernels.sum(kernels.conj(coefficients.value) * coefficients.value, axis=0)
+        quadratic = _result(squared, coefficients, membership)
+        singular = self._compute(SingularValues(operator=basis, k=rank))
+        determinant = _result(2 * kernels.sum(kernels.log(singular.value)), singular)
+        return (
+            kernels.real(quadratic.value),
+            kernels.real(determinant.value),
+            (quadratic, determinant, parameter),
+            batch,
+        )
+
     def _density_terms(self, x, event_axis=None, *, key=None):
         x, batch = _columns(
             x, self.operator.shape[0], self.event_axis if event_axis is None else event_axis
         )
         parameter = self._parameter_result()
+        if self._support is not None:
+            return self._support_density_terms(x, parameter, batch)
         queries = self._density_queries(x, parameter, batch)
         answers = self._compute(queries, key=key)
         if self._form == "canonical":
@@ -548,7 +586,7 @@ class Gaussian(Structured):
         quadratic, magnitude, parts, batch = self._density_terms(x, event_axis, key=key)
         complex_ = self._complex(x)
         value = -(1 if complex_ else 0.5) * (
-            quadratic + magnitude + self.operator.shape[0] * log(pi if complex_ else 2 * pi)
+            quadratic + magnitude + self.rank * log(pi if complex_ else 2 * pi)
         )
         return _density_result(value, parts, batch, 1 if complex_ else 0.5)
 
