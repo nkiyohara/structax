@@ -102,6 +102,13 @@ def implied(properties: Iterable[Property]) -> frozenset[Property]:
             if consequence not in found:
                 found.add(consequence)
                 pending.append(consequence)
+        if (
+            positive_semidefinite in found
+            and invertible in found
+            and positive_definite not in found
+        ):
+            found.add(positive_definite)
+            pending.append(positive_definite)
     return frozenset(found)
 
 

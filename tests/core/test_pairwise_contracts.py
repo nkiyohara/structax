@@ -633,7 +633,8 @@ def test_unified_lean_certificates_distinguish_exact_and_numerical_roots():
     assert gap.path == "estimated"
     assert numerical.methods == (stx.Hutchinson,)
     assert numerical.rule.name in gap.reason
-    assert f"def {gap.declaration}" in mixed.source
+    assert gap.declaration is None
+    assert f"value certificate gap: {numerical.rule.name}" in mixed.source
     assert numerical.supporting_theorem == "Structax.Estimators.trace_hutchinson"
     assert f"#check @{numerical.supporting_theorem}" not in mixed.source
 

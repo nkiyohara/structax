@@ -245,9 +245,10 @@ def _plan_symbols(rules):
     """
     import sys
 
+    from ..egraph.operator_egraph import collect_literal_sum
     from ..rules import shapes
 
-    symbols = {}
+    symbols = {"rule:builtin:collect_literal_sum": collect_literal_sum}
     for name, module in tuple(sys.modules.items()):
         if module is None or not name.startswith("structax."):
             continue

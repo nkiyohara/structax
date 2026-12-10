@@ -233,6 +233,8 @@ _MATHLIB_THEOREMS = frozenset(
         "Matrix.posDef_iff_dotProduct_mulVec",
         "Matrix.blockDiagonal_apply",
         "Matrix.IsHermitian.hadamard",
+        "Matrix.inv_kronecker",
+        "add_smul",
     }
 )
 

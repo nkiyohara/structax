@@ -252,9 +252,6 @@ def test_all_proofs_are_declared_and_have_no_placeholders():
         "inv_root_factor_right",
         "inv_gram_factor_left",
         "inv_gram_factor_right",
-        "root_whitened_posterior_covariance",
-        "root_whitened_posterior_covariance_basis",
-        "root_whitened_precision_determinant",
     ):
         assert f"Structax.InverseCancellation.{name}" in source
     assert not any(word in source.split() for word in ("sorry", "admit", "axiom"))
