@@ -1,5 +1,11 @@
-"""Structured operator families: Toeplitz blocks, displacement, hierarchical, block-banded,
-tiled and tensor-train operators."""
+"""Structured operator families with factorizations of their own.
+
+Block-banded and block-tridiagonal, semiseparable, multilevel Toeplitz and circulant,
+displacement-structured (Cauchy-like, Loewner), hierarchical (HODLR, HSS), tiled
+kernels and tensor trains. Each builder returns an ordinary operator, so every query
+and combinator applies, and each query costs what the structure allows rather than
+the cube of the order.
+"""
 
 from importlib import import_module as _import_module
 

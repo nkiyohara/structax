@@ -175,10 +175,23 @@ def block_banded(
 
 
 def block_tridiagonal(diagonal, lower, upper=None, *properties: Property) -> BlockBanded:
-    """Build a block tridiagonal map. Omit upper to use the adjoints of lower.
+    """The block tridiagonal matrix with these diagonal, lower and upper blocks.
 
-    With upper omitted, the diagonal blocks must be Hermitian. Empty maps use
-    zero blocks in each band.
+    For N blocks of order b, solves, `logdet` and the blocks of the inverse inside
+    the band cost O(N b³) by block Cholesky or block LU, never the (N b)³ of the full
+    matrix. `stx.structures.CyclicReduction` trades work for O(log N) depth.
+
+    Args:
+        diagonal: An array of shape ``(N, b, b)``.
+        lower: An array of shape ``(N - 1, b, b)``: block ``i`` sits below
+            diagonal block ``i``.
+        upper: An array of shape ``(N - 1, b, b)``. Omit it to use the adjoints of
+            `lower`, which makes the matrix Hermitian; the diagonal blocks must then
+            be Hermitian too.
+        *properties: Promises about the matrix, such as `stx.positive_definite`.
+
+    Returns:
+        The N b × N b operator. With N = 1 it is the single diagonal block.
     """
     lower, diagonal = array_input(lower, 3), array_input(diagonal, 3)
     count = diagonal.shape[0]

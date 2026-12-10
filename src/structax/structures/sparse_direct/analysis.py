@@ -173,7 +173,28 @@ def static_sparse(
     ordering: SparseOrdering | str = SparseOrdering.AMD,
     max_nnz: int | None = None,
 ) -> StaticSparse:
-    """Build a static COO matrix. Repeated coordinates add, and missing entries are zero."""
+    """A sparse matrix whose pattern is fixed when the operator is built.
+
+    Repeated coordinates add, and missing entries are zero. Because the pattern is
+    static, the fill-reducing ordering and the symbolic factorization are computed
+    once per pattern, and solves, `logdet`, selected entries of the inverse and
+    samples cost what the sparse factor costs: O(n) for a banded pattern, never the
+    n³ of a dense factorization. The values may change between calls and under
+    `jax.jit`; the coordinates may not.
+
+    Args:
+        values: A one-dimensional array of the stored entries.
+        rows: The row of each entry, as static integers.
+        cols: The column of each entry, as static integers.
+        shape: The ``(m, n)`` shape.
+        *properties: Promises about the matrix, such as `stx.positive_definite`.
+        ordering: The symmetric ordering used for elimination.
+        max_nnz: A bound on the entries of the sparse factor. Analysis fails with
+            a message naming the fill when the ordering needs more.
+
+    Returns:
+        The m × n operator.
+    """
     size = tuple(static_size(n, "sparse dimension") for n in shape)
     if len(size) != 2:
         raise ValueError("sparse shape must have two dimensions")

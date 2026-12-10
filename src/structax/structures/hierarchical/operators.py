@@ -140,13 +140,18 @@ class HODLR(Leaf):
 
 
 def hodlr(diagonal_blocks, off_diagonal, *properties: Property) -> HODLR:
-    """Build a HODLR matrix from diagonal leaves and levels in leaf-to-root order.
+    """A hierarchically off-diagonal low-rank (HODLR) matrix.
 
-    Each sibling entry is a pair U_left, V_right for the upper block U_left V_rightᴴ.
+    For leaves of bounded size and off-diagonal rank r, a positive definite HODLR
+    matrix is solved and its log determinant found by a hierarchical Cholesky
+    factorization in O(n r² log² n), never the n³ of a dense one.
+
+    The diagonal leaves come first, then the levels in leaf-to-root order. Each
+    sibling entry is a pair U_left, V_right for the upper block U_left V_rightᴴ.
     Supply a pair of pairs to store both blocks. An omitted lower block is the
-    adjoint of the upper block. At each level adjacent nodes merge; an
-    unmatched final node carries unchanged to the next level. Leaf counts
-    and leaf sizes need not be powers of two.
+    adjoint of the upper block. At each level adjacent nodes merge; an unmatched
+    final node carries unchanged to the next level. Leaf counts and leaf sizes need
+    not be powers of two.
     """
 
     def entry(node):

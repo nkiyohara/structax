@@ -1,54 +1,21 @@
-"""Rules: what Structax knows, as data.
+"""Rules: what Structax knows, as data, and the decorators to add your own.
 
-    identities              equal expressions the planner may choose between
-    cancellation            inverse-factor and root-factor cancellations
-    factorizations          operators rewritten as products of easy parts
-    closure                 how each query passes through each way of building an operator
-    condition               matrix-free condition number and reciprocal condition rules
-    randnla                 randomized low-rank builders and shared probe/Krylov fusion
-    structured              circulant, Toeplitz and banded matrices, transforms, and stacks
-    schur                   Schur and Hessenberg reductions and Sylvester solves
-    kron_block              block diagonalization and one-axis low-rank Kronecker updates
-    spectral                least squares, singular values and functions of matrices
-    least_squares           rectangular direct sums and coupled block least squares
-    sampling                sampling through a precision solve
-    shifted_spectral        cosine diagonalization, determinant polynomials and shifted solves
-    unitary_algebra         cancellation and algebra in a shared unitary basis
-    kronecker_exponential   Kronecker-sum exponentials and their derivatives
-    periodic_circulant      periodic restrictions and DFT block decompositions
-    lowrank_complement      low-rank inverse complements and their derivatives
-    polar_wy                polar factors and compact rank-one update products
-    schur_values            scalar Schur-block algebra and spectral ordering
-    named                   iterations, used only when named
-    facts                   properties that follow from structure
-    derivatives             the cotangent of each kind of query
-    tangents                the tangent of each kind of query
-    banded_spectral         tridiagonal spectra and structured inertia
-    factor_updates          Cholesky and QR updates of retained factors
-    lowrank                 low-rank reductions and thin-factor identities
-    norms                   Frobenius and spectral norm reductions
-    selection               selected rows, columns and inverse entries
-    soundness               checked propagation of structural promises
-    protocols               operator capability reductions
-    axis_permutation        axis reorderings
-    tensor_network          numerical queries on tensor networks
-    tensor_network_rewrites structure exposed by tensor wiring
-    tensor_network_ad       derivatives of tensor queries
-    tensor_rhs              structured right-hand sides
-    _network_facts          properties inferred from tensor wiring
-    symplectic              symplectic structure and identities
-    differentials           derivatives delegated to child queries
+Each rule states one fact of numerical linear algebra and cites a Lean 4 theorem. The
+planner combines them; `stx.explain` prints the rules a plan chose, and the rules
+catalog lists every built-in one. Each decorator declares one kind of rule:
 
-Query records live in `structax.queries`, concrete leaves in `structax.operators`,
-and graph probing in `structax.functions.probing`. The core, forms and forwarding
-modules supply declaration and matching helpers to the rule collections above.
+    rewrite         another expression for the same map
+    equivalence     an equality between tensor-network representations
+    factorization   an equal operator of a named form, such as A = L Lᴴ
+    reduction       a query answered from smaller queries
+    fusion          several queries answered by one computation
+    fact            a property that follows from structure
+    derivative      the cotangent of a query (reverse mode)
+    tangent         the tangent of a query (forward mode)
 
-`default_rules` holds all of them. To add your own, write a rule with the decorators
-here and pass `rules=stx.default_rules.extend(my_rule)`. The API assembles this
-collection from `core_rules` and the structure modules. This module resolves it lazily
-and imports the IR helpers directly. A rule body computes with
-`structax.kernels` and uses `ask`, `require`, `verify_promise`, `guard`, `measure` and
-`norm_witness` from `structax.ir`.
+A rule body computes with `structax.kernels` and reports through `ask`, `require`,
+`verify_promise`, `guard`, `measure` and `norm_witness`. Plan with your rule by
+passing `rules=stx.default_rules.extend(my_rule)`.
 """
 
 from ..ir import ask, guard, measure, norm_witness, require, verify_promise
@@ -133,6 +100,10 @@ core_rules = Rules(
     + banded_spectral.rules
     + factor_updates.rules
 )
+"""The rules for dense, diagonal, low-rank, Kronecker, block and other core operators.
+`stx.default_rules` extends them with the structured families (tensor networks,
+semiseparable, block-banded, hierarchical, sparse, Toeplitz and others) and the
+preconditioners. Plan with `core_rules` only to restrict a plan to core algorithms."""
 
 __all__ = [
     "Rule",

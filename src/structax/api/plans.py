@@ -120,8 +120,10 @@ def _output_labels(tree):
 class Plan:
     """A way to answer queries of one structure, made without looking at values.
 
-    Call it with queries of that structure to run it. A plan is static: it can be
-    closed over by compiled functions and holds no arrays.
+    Call it with queries of that structure to get their values, as `stx.compute`
+    returns them, or use `results` to keep each status. A plan is static: it holds no
+    arrays, so `jax.jit` can close over it, and one plan answers every set of arrays
+    of its structure.
     """
 
     _layout: InputLayout
@@ -310,6 +312,15 @@ class Plan:
     def results(self, queries: _QueryRoot[_Tree], /) -> ResultTree: ...
 
     def results(self, queries, /) -> ResultTree:
+        """Answer queries of this plan's structure, keeping each status.
+
+        Args:
+            queries: A query tree of the structure the plan was made for, with any
+                arrays of matching shapes and dtypes.
+
+        Returns:
+            A `Result` for each query, in the shape of `queries`.
+        """
         return self._answer_queries(queries, call=self._call, batch_call=self._batch_records)
 
     def diagram(
@@ -321,6 +332,21 @@ class Plan:
         input_names: Sequence[str] | None = None,
         output_names: Sequence[str] | None = None,
     ) -> Diagram:
+        """Draw the plan's computation as a graph of kernels, from inputs to outputs.
+
+        Args:
+            format: The default text form, ``"mermaid"`` or Graphviz ``"dot"``.
+            checks: ``"summary"`` draws the computation only; ``"full"`` adds every
+                check, diagnostic and status.
+            derivative: ``"reverse"`` or ``"forward"`` to draw the derivative
+                program instead.
+            input_names: Labels for the inputs, in order.
+            output_names: Labels for the outputs, in order.
+
+        Returns:
+            A `Diagram`, which renders in notebooks and saves as Mermaid, DOT, SVG,
+            PNG or PDF.
+        """
         from ..ir import render_diagram
 
         tree = self._layout.tree
@@ -536,6 +562,11 @@ class Plan:
         )
 
     def cost(self, *, derivative=None) -> Cost:
+        """Flops, stored entries and depth per stage; see `stx.cost`.
+
+        Args:
+            derivative: ``"reverse"`` or ``"forward"`` to add the derivative stages.
+        """
         return self._cost(derivative=derivative)
 
     def _cost(
@@ -677,11 +708,13 @@ class CompiledPlan:
         return values(self.results(queries), errors=policy)
 
     def results(self, queries, /) -> ResultTree:
+        """Answer queries of the plan's structure through the compiled program."""
         return self.plan._answer_queries(queries, call=self._call, batch_call=self._batch_call)
 
     def explain(
         self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
     ) -> str:
+        """The explanation of the plan this compiled plan runs; see `Plan.explain`."""
         return self.plan.explain(brief=brief, derivative=derivative)
 
     def __getattr__(self, name):

@@ -1,4 +1,10 @@
-"""Public entry points and compiled execution plans."""
+"""The objects behind `stx.compute`: plans, compiled plans, costs and recordings.
+
+Most programs need only `stx.compute` and `stx.results`. Reach for this namespace to
+keep a `Plan` and run it on new arrays, to `compile` it once for a fixed backend, to
+price plans with a `CostModel`, or to find repeated factorizations with
+`stx.record_plans`. `Plan.diagram()` and `ComputeFunction.diagram()` draw a plan.
+"""
 
 from ..ir import Diagram
 from ..kernels.cost import Cost

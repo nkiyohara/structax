@@ -94,6 +94,9 @@ def dense(matrix: Array, *properties: Property) -> Operator:
 def diag(values: Array, *properties: Property) -> Operator:
     """The diagonal matrix with these entries.
 
+    Every query costs O(n): solves divide, `logdet` sums logs, and `inv` and the
+    matrix functions act entrywise.
+
     Args:
         values: A one-dimensional array of length ``n``.
         *properties: Promises about the matrix, such as `stx.positive_definite` when
@@ -177,7 +180,7 @@ def permutation_from_bijection(indices: Array) -> Permutation:
 def selection(indices: Array | slice | range, n: int, *, distinct: bool = False) -> Operator:
     """The selection `x ↦ x[indices]` of entries of a vector of length `n`.
 
-    For k indices this is a k × n operator, and `select(i, n).H @ y` adds y back
+    For k indices this is a k × n operator, and `selection(i, n).H @ y` adds y back
     into those entries. Repeated indices are allowed unless `distinct` is set. An
     index outside [0, n) makes the answer `VIOLATED`. NumPy indices retain their
     bounds when transferred to JAX; enable `jax_enable_x64` for coordinates and
@@ -223,9 +226,9 @@ def sparse(
     """The m × n matrix with `values[k]` at `(rows[k], cols[k])`.
 
     Entries at the same coordinates add. A coordinate outside the shape makes the
-    answer `VIOLATED`. As for `select`, enable `jax_enable_x64` for coordinates
+    answer `VIOLATED`. As for `selection`, enable `jax_enable_x64` for coordinates
     beyond the range of 32 bits. For a pattern known when the plan is built, which
-    allows a fill-reducing ordering and sparse Cholesky, use `static_sparse`.
+    allows a fill-reducing ordering and sparse Cholesky, use `stx.sparsity.static_sparse`.
 
     Args:
         values: A one-dimensional array of entries.
@@ -372,8 +375,12 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
 def kron(*factors: Operator) -> Operator:
     """The Kronecker product A₁ ⊗ A₂ ⊗ ⋯, acting on row-major flattened arrays.
 
-    For stored matrices a and b, `kron(dense(a), dense(b)).matvec(X.ravel())` equals
-    `(a @ X @ b.T).ravel()`. The factors may have any shapes; nested Kronecker
+    `solve`, `logdet` and `diagonal(inv(·))` cost what they cost on the factors, never
+    the (mn)³ of the full m n × m n matrix: a solve factors each Aᵢ once, and the log
+    determinant combines the factors' log determinants.
+
+    For stored matrices a and b, `stx.compute(kron(dense(a), dense(b)) @ X.ravel())`
+    is `(a @ X @ b.T).ravel()`. The factors may have any shapes; nested Kronecker
     products are flattened.
     """
     if not factors:
@@ -524,6 +531,11 @@ def toeplitz(
     column: Array, *properties: Property, row: Array | None = None, n: int | None = None
 ) -> Operator:
     """The Toeplitz matrix with this first column, and this first row when given.
+
+    Stores O(n) entries and applies in O(n log n) by circulant embedding. A positive
+    definite Toeplitz matrix is solved and its log determinant found by a superfast
+    factorization in O(n log² n); any other invertible one by an O(n²) pivoted
+    Cauchy-like (GKO) LU.
 
     Without `row`, the entries above the diagonal are the conjugates of those below
     and the diagonal is `column[0]`, so the matrix is Hermitian when that entry is
@@ -837,7 +849,12 @@ def coefficient(a):
 
 
 def low_rank(u: Array | Operator, v: Array | Operator | None = None) -> Operator:
-    """Form the product U Vᴴ, using U for both factors when V is omitted.
+    """The low-rank product U Vᴴ, or U Uᴴ when V is omitted.
+
+    Added to an operator with fast solves, such as `diag(d) + low_rank(U)`, it gives
+    solves, `logdet` and `diagonal(inv(·))` at O(n k²) through the Woodbury identity
+    and the matrix determinant lemma, sharing one k × k Cholesky factor. The n × n
+    matrix is never formed.
 
     Args:
         u: An m × k array or operator.

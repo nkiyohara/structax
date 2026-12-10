@@ -531,7 +531,20 @@ class Gaussian(Structured):
 
     @domain_function
     def log_prob(self, x, *, event_axis: int | None = None, key=None) -> Result[Any]:
-        """Return each event's real or circularly symmetric complex log density."""
+        """The log density of each event: real, or circularly symmetric complex.
+
+        Args:
+            x: Events of length n on `event_axis`, with any other axes as batch
+                axes, such as ``(n,)``, ``(n, k)`` or, with ``event_axis=-1``,
+                ``(k, n)``.
+            event_axis: The axis that holds each event. Defaults to the
+                distribution's own `event_axis`, which is 0 unless set.
+            key: A random key, for a plan that estimates a log determinant.
+
+        Returns:
+            One log density per event, with the event axis removed. Call
+            `log_prob.results(...)` to keep the status.
+        """
         quadratic, magnitude, parts, batch = self._density_terms(x, event_axis, key=key)
         complex_ = self._complex(x)
         value = -(1 if complex_ else 0.5) * (
@@ -543,11 +556,25 @@ class Gaussian(Structured):
     def sample(
         self, key, *, num_samples: int | None = None, method: Method | None = None
     ) -> Result[Any]:
-        """Draw (n,), (n, num_samples), (n, D), or (n, D, num_samples), respectively.
+        """Draws μ + S z, with S the covariance root the plan chose.
 
-        These are the layouts for `event_axis=0`. Any other event axis receives
-        the n events instead: `event_axis=-1` returns (num_samples, n), (D, n) or
-        (D, num_samples, n), the layout `log_prob` reads back.
+        The draws hold their events on the distribution's `event_axis`, so
+        `log_prob` reads them back as events. With the default ``event_axis=0``, a
+        mean of shape ``(n,)`` gives one draw of shape ``(n,)`` or `num_samples`
+        draws of shape ``(n, num_samples)``; a mean of shape ``(n, D)`` gives
+        ``(n, D)`` or ``(n, D, num_samples)``. With ``event_axis=-1`` the n
+        coordinates come last: ``(num_samples, n)``, ``(D, n)`` or
+        ``(D, num_samples, n)``. The same key gives the same draws.
+
+        Args:
+            key: A random key.
+            num_samples: The number of independent draws. By default, one draw
+                without a sample axis.
+            method: A `stx.Method` for the covariance root, such as
+                `stx.QRCholesky()`.
+
+        Returns:
+            The draws.
         """
         mean, draw, parts = self._sample(key, num_samples, method)
         return self._sample_result(mean, draw, parts, num_samples)

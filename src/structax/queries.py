@@ -287,8 +287,8 @@ def apply(
         key: A random key, for a method that draws random vectors.
 
     Returns:
-        A lazy query. `stx.compute` returns a `Result` with a value of shape ``(m,)``
-        or ``(m, k)``.
+        A lazy query. `stx.compute` answers it with an array of shape ``(m,)`` or
+        ``(m, k)``.
     """
     require_operator("apply", a)
     vector_shape(a, b)

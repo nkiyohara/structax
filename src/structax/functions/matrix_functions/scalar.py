@@ -134,6 +134,7 @@ sinm = matrix_function(
         (_sin if k % 2 == 0 else kernels.cos)(x) * ((-1) ** (k // 2) * _factorial_inverse(k))
     ),
 )
+"""The matrix sine of a square operator."""
 
 
 cosm = matrix_function(
@@ -144,6 +145,7 @@ cosm = matrix_function(
         (kernels.cos if k % 2 == 0 else _sin)(x) * ((-1) ** ((k + 1) // 2) * _factorial_inverse(k))
     ),
 )
+"""The matrix cosine of a square operator."""
 
 
 sinhm = matrix_function(
@@ -152,6 +154,7 @@ sinhm = matrix_function(
     derivative=_cosh,
     taylor=lambda x, k: (_cosh if k % 2 else _sinh)(x) * _factorial_inverse(k),
 )
+"""The hyperbolic matrix sine of a square operator."""
 
 
 coshm = matrix_function(
@@ -160,6 +163,7 @@ coshm = matrix_function(
     derivative=_sinh,
     taylor=lambda x, k: (_sinh if k % 2 else _cosh)(x) * _factorial_inverse(k),
 )
+"""The hyperbolic matrix cosine of a square operator."""
 
 
 tanhm = matrix_function(
@@ -169,6 +173,8 @@ tanhm = matrix_function(
     taylor=_tanh_coefficient,
     domain=lambda x: kernels.abs(_cosh(x)) > roundoff(1, x.dtype),
 )
+"""The hyperbolic matrix tangent of a square operator. Every eigenvalue must keep
+cosh away from zero."""
 
 
 inv_sqrtm = matrix_function(
@@ -177,6 +183,7 @@ inv_sqrtm = matrix_function(
     derivative=lambda x: -0.5 / (x * kernels.sqrt(x)),
     domain="positive",
 )
+"""The inverse principal square root A⁻¹ᐟ² of an operator with positive real spectrum."""
 
 
 for _function, _name, _description in (

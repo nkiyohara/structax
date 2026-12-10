@@ -118,6 +118,12 @@ class HardwareProfile:
 class Limits:
     """The resources a plan may use. A plan that needs more is not a candidate.
 
+    The default `Limits()` already keeps every plan from forming a matrix larger than
+    its inputs. For `diag(d) + low_rank(U)` of order 10⁶, a query that would need the
+    10¹² dense entries fails to plan with a `PlanningError` that names the limit,
+    instead of running out of memory. Tighten a limit to rule out more plans; loosen
+    one to allow them.
+
     `max_dense_entries` bounds the number of entries a plan may materialize from an operator
     that does not already store one. `None` allows no more entries than the largest
     input array or the longest vector dimension of the queried operators. A requested

@@ -1,4 +1,9 @@
-"""Versioned operator and plan persistence."""
+"""Operators and plans on disk, in versioned formats.
+
+An operator is saved as a NumPy archive with a JSON manifest. A plan is saved as JSON
+with its selected policy and is restored without searching again; loading checks it
+against the installed rules and schema.
+"""
 
 from .operators import load_operator, save_operator
 from .plans import load_plan, plan_summary, save_plan, save_plan_metadata

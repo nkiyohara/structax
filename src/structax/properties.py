@@ -29,20 +29,49 @@ class Property:
         return self.name
 
 
-positive_diagonal = Property("positive_diagonal")  # Real, strictly positive diagonal entries.
+positive_diagonal = Property("positive_diagonal")
+"""Every diagonal entry is real and strictly positive."""
+
 normal = Property("normal")
+"""Aᴴ A = A Aᴴ, so A is unitarily diagonalizable."""
+
 hermitian = Property("hermitian", (normal,))
-skew_hermitian = Property("skew_hermitian", (normal,))  # Aᴴ = -A.
+"""Aᴴ = A. Implies `normal`."""
+
+skew_hermitian = Property("skew_hermitian", (normal,))
+"""Aᴴ = −A. Implies `normal`; the exponential and the Cayley transform are unitary."""
+
 symmetric = Property("symmetric")
+"""Aᵀ = A, without conjugation. A real symmetric matrix is also Hermitian."""
+
 invertible = Property("invertible")
-symplectic = Property("symplectic")  # Real matrices preserving the standard symplectic form.
-diagonally_dominant = Property("diagonally_dominant", (invertible,))  # Strict row dominance.
+"""A is square and nonsingular."""
+
+symplectic = Property("symplectic")
+"""A is real of even order with Aᵀ J A = J for the standard symplectic form J."""
+
+diagonally_dominant = Property("diagonally_dominant", (invertible,))
+"""|aᵢᵢ| > Σⱼ≠ᵢ |aᵢⱼ| in every row. Implies `invertible`; with `hermitian` and
+`positive_diagonal` it implies `positive_definite`."""
+
 full_column_rank = Property("full_column_rank")
+"""The rank equals the number of columns."""
+
 full_row_rank = Property("full_row_rank")
+"""The rank equals the number of rows."""
+
 isometric = Property("isometric", (full_column_rank,))
+"""Aᴴ A = I: the columns are orthonormal. Implies `full_column_rank`."""
+
 unitary = Property("unitary", (isometric, invertible, normal))
+"""Aᴴ A = A Aᴴ = I. Implies `isometric`, `invertible` and `normal`."""
+
 positive_semidefinite = Property("positive_semidefinite", (hermitian, normal))
+"""Hermitian with xᴴ A x ≥ 0 for every x. Implies `hermitian`."""
+
 positive_definite = Property("positive_definite", (positive_semidefinite, invertible))
+"""Hermitian with xᴴ A x > 0 for every x ≠ 0. Implies `positive_semidefinite` and
+`invertible`; unlocks Cholesky factorizations, `logdet` and `sample`."""
 
 
 def require_operator(name: str, x: object) -> None:

@@ -299,7 +299,55 @@ def compute(
     rules: Rules = default_rules,
     limits: Limits = Limits(),
 ):
-    """Execute queries, or decorate a function that builds them."""
+    """Answer queries together, or decorate a function that builds them.
+
+    Queries answered in one call share every factorization they have in common:
+    `inv(K) @ y`, `logdet(K)` and `diagonal(inv(K))` cost one factorization of `K`.
+    Under `jax.jit` the plan is made while JAX traces, so the compiled program holds
+    only the chosen factorizations and later calls never plan again. Eager calls
+    reuse a cached plan for the same structure.
+
+    Stack `@stx.compute` under the framework's compiler: `@jax.jit`,
+    `@eqx.filter_jit` or `@torch.compile` above it, or nothing on NumPy.
+
+    ```python
+    @jax.jit
+    @stx.compute
+    def posterior(d, U, y):
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+        K_inv = stx.inv(K)
+        return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
+    ```
+
+    Args:
+        queries: A query, a tree of queries (tuple, list or dict), a `stx.batch`, or
+            a function that returns one. Given a function, `compute` returns a
+            `ComputeFunction` instead of answering.
+        errors: What a failed answer becomes. By default a failed floating-point or
+            complex value is NaN and a failed integer or boolean value raises.
+            ``"raise"`` raises `NumericalError` for any failure. ``"nan"`` asks for
+            NaN everywhere, so a query with an integer or boolean value, which
+            cannot hold NaN, is rejected with `ValueError` whatever its status.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written. Turning it off skips only this check: an inexact
+            value marked `OK` is still finite.
+        rules: The rules to plan with.
+        limits: The resources the plan may use. A plan that needs more is not
+            considered.
+
+    Returns:
+        The values, in the shape of `queries`, as arrays of the inputs' backend. Use
+        `stx.results` to keep each status and diagnostics.
+
+    Raises:
+        PlanningError: Before anything runs, when no plan answers the queries within
+            `limits`. The message names the missing promise or method that would
+            give one.
+        NumericalError: With ``errors="raise"``, or for a failed integer or boolean
+            answer.
+        ValueError: With ``errors="nan"`` and a query with an integer or boolean
+            value.
+    """
     if errors is ...:
         policy = None
     elif errors in ("nan", "raise"):
@@ -423,7 +471,27 @@ def results(
     rules: Rules = default_rules,
     limits: Limits = Limits(),
 ) -> ResultTree:
-    """Execute a query tree and retain each answer's status and diagnostics."""
+    """Answer queries and keep each answer's status and diagnostics.
+
+    The plan is the one `stx.compute` would use; only the return value differs.
+    A `Result` is a PyTree of arrays, so it passes through `jax.jit` and `jax.vmap`.
+
+    Args:
+        queries: A query or a tree of queries (tuple, list or dict), or a
+            `stx.batch`. For a function decorated with `@stx.compute`, call its
+            `results` method instead.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
+
+    Returns:
+        A `Result` for each query, in the shape of `queries`.
+
+    Raises:
+        PlanningError: When no plan answers the queries within `limits`.
+        TypeError: If `queries` is a function.
+    """
     if _is_builder(queries):
         raise TypeError("decorate with @stx.compute and call fn.results(...)")
     return plan(queries, verify_residuals=verify_residuals, rules=rules, limits=limits).results(
@@ -444,13 +512,36 @@ def plan(
     tune_repeats: int = 5,
     cache: str | Path | None = None,
 ) -> "Plan":
-    """Plan statically, or explicitly measure feasible policies with ``tune=True``.
+    """A reusable `Plan` for these queries, made without reading array values.
 
-    Tuning uses concrete arrays on their current backend/device, excludes warmup,
-    and chooses the smallest synchronized median execution time. It never changes
-    global settings or the static plan cache. Tune outside JAX transformations;
-    the returned plan can subsequently be closed over by ``jax.jit``.
-    When ``cache`` is a directory path, static plans are persisted as versioned JSON.
+    A plan depends on the shapes, dtypes, structure and promises of the queries,
+    never on their values, so one plan answers every set of arrays of that
+    structure: `plan(queries).results(other_queries)`.
+
+    Args:
+        queries: A query, a tree of queries, or a `stx.batch`.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
+        names: Labels for operators and right-hand sides in a `PlanningError`, as a
+            mapping or as `(object, name)` pairs when an object is unhashable.
+        tune: Time the feasible candidates on the given arrays instead of ranking
+            them by the cost model. Tuning runs on the arrays' current device,
+            excludes warmup, and keeps the smallest median time. It never changes
+            global settings or the static plan cache. Tune outside JAX
+            transformations; `jax.jit` can then close over the returned plan.
+        tune_candidates: How many candidates to time.
+        tune_repeats: How many timed runs per candidate.
+        cache: A directory in which static plans persist as versioned JSON.
+
+    Returns:
+        The plan. Its `results`, `explain`, `cost` and `diagram` methods answer and
+        describe queries of this structure.
+
+    Raises:
+        PlanningError: When no plan answers the queries within `limits`.
+        SearchBudgetExceeded: When the search stops at `Limits.search_budget`.
     """
     if not isinstance(tune, bool):
         raise TypeError("tune must be a bool")
@@ -536,9 +627,27 @@ def explain(
     rules: Rules = default_rules,
     limits: Limits = Limits(),
 ) -> str:
-    """Explain the plan with optional names for operators and right-hand sides.
+    """The rule tree of the plan for these queries, as text.
 
-    `derivative` compiles reverse or forward derivative IR without numerical execution.
+    Each line names one rule, the operator it applies to, and the queries that
+    share it, as in ``cholesky (K) [shared by solve(K, y), logdet(K)]``. Every
+    rule name is a row of the rules catalog.
+
+    Args:
+        queries: A query, a tree of queries, or a `stx.batch`.
+        names: Labels for operators and right-hand sides, as a mapping or as
+            `(object, name)` pairs when an object is unhashable.
+        brief: Print the rule tree only, without rule statements, sources and
+            promises.
+        derivative: ``"reverse"`` or ``"forward"`` to include the derivative
+            program, compiled without numerical execution.
+        verify_residuals: Check each direct solve's backward error against the
+            operator as written.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
+
+    Returns:
+        The explanation.
     """
     planned = plan(
         queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
@@ -571,11 +680,24 @@ def cost(
     rules: Rules = default_rules,
     limits: Limits = Limits(),
 ) -> Cost:
-    """Report cost with named operator sizes and optional right-hand-side labels.
+    """Flops, stored entries and depth of the plan for these queries, per stage.
 
-    Pass pairs, as in `[(A, "m"), (b, "b")]`, when a right-hand side is unhashable.
-    `derivative` includes primal and derivative stages, compiled without execution.
-    Reverse work uses the same three-times AD estimate as forward directional regions.
+    The stages are the shared factorization, each query, and the checks. With
+    `names`, each size is also given as a formula in the named dimensions.
+
+    Args:
+        queries: A query, a tree of queries, or a `stx.batch`.
+        names: Labels for operators and right-hand sides, as a mapping or as pairs,
+            as in ``[(A, "m"), (b, "b")]``, when an object is unhashable.
+        derivative: ``"reverse"`` or ``"forward"`` to add the derivative stages,
+            compiled without execution. Reverse work uses the same three-times
+            estimate as forward directional regions.
+        verify_residuals: Count the residual checks of direct solves.
+        rules: The rules to plan with.
+        limits: The resources the plan may use.
+
+    Returns:
+        The cost, printable as a table.
     """
     planned = plan(
         queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals

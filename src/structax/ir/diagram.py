@@ -25,7 +25,11 @@ _MERMAID_LIMIT = 200
 
 @dataclass(frozen=True, repr=False)
 class Diagram:
-    """An immutable graph with reusable Mermaid and Graphviz representations."""
+    """A drawing of a plan, from `Plan.diagram()` or `ComputeFunction.diagram(...)`.
+
+    It renders itself in notebooks, prints as its `source`, and converts to Mermaid
+    and Graphviz DOT text, or, with Graphviz installed, to SVG, PNG and PDF.
+    """
 
     format: _Format
     _mermaid: str
@@ -34,6 +38,7 @@ class Diagram:
 
     @property
     def source(self) -> str:
+        """The diagram as text, in its `format`."""
         return self.to_mermaid() if self.format == "mermaid" else self.to_dot()
 
     def __str__(self) -> str:
@@ -43,11 +48,13 @@ class Diagram:
         return f"Diagram(format={self.format!r}, nodes={self._node_count})"
 
     def to_mermaid(self) -> str:
+        """Mermaid source. Very large graphs raise `ValueError`; use DOT for them."""
         if self._node_count > _MERMAID_LIMIT:
             raise ValueError(f'This graph has {self._node_count} nodes. Use format="dot".')
         return self._mermaid
 
     def to_dot(self) -> str:
+        """Graphviz DOT source."""
         return self._dot
 
     def _graphviz(self, fmt: str) -> bytes:
@@ -59,12 +66,15 @@ class Diagram:
         return process.stdout
 
     def to_svg(self) -> str:
+        """SVG rendered by Graphviz, which must be installed."""
         return self._graphviz("svg").decode()
 
     def to_png(self) -> bytes:
+        """PNG rendered by Graphviz, which must be installed."""
         return self._graphviz("png")
 
     def to_pdf(self) -> bytes:
+        """PDF rendered by Graphviz, which must be installed."""
         return self._graphviz("pdf")
 
     def save(
@@ -73,6 +83,16 @@ class Diagram:
         *,
         format: Literal["mermaid", "dot", "svg", "png", "pdf"] | None = None,
     ) -> Path:
+        """Write the diagram to `path`, in the format its suffix names.
+
+        Args:
+            path: The destination. ``.mmd`` is Mermaid and ``.gv`` is DOT.
+            format: ``"mermaid"``, ``"dot"``, ``"svg"``, ``"png"`` or ``"pdf"``, when
+                the suffix does not say.
+
+        Returns:
+            The path written.
+        """
         dest = Path(path)
         suffix = dest.suffix.lower().lstrip(".")
         if format is None and not suffix:

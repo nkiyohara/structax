@@ -344,7 +344,24 @@ def worst_status(tree, /):
 
 
 def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
-    """Project a tree of checked results onto backend-native values."""
+    """The values of a tree of results, with failures handled by `errors`.
+
+    `stx.compute(queries)` is `stx.values(stx.results(queries))`.
+
+    Args:
+        results: A `Result` or a tree of them.
+        errors: By default a failed floating-point or complex value is NaN and a
+            failed integer or boolean value raises. ``"raise"`` raises for any
+            failure. ``"nan"`` asks for NaN everywhere and rejects a tree with an
+            integer or boolean value.
+
+    Returns:
+        The values, in the shape of `results`, as arrays of their own backend.
+
+    Raises:
+        NumericalError: For a failure that `errors` does not turn into NaN.
+        ValueError: With ``errors="nan"`` and an integer or boolean value.
+    """
     if errors not in (None, "nan", "raise"):
         raise ValueError('errors must be "nan" or "raise"')
     if errors == "nan":

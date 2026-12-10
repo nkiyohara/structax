@@ -1,4 +1,17 @@
-"""Export algebraic proof obligations and numerical specifications for a plan."""
+"""Lean 4 evidence for a plan: what is proved, and what is checked at run time.
+
+`prove(plan, lean_root)` exports Lean source for the exact steps of a plan. Each exact
+rule cites a theorem of the Structax Lean library or of Mathlib, and each root whose
+computation the exporter supports gets an end-to-end certificate that the recorded
+computation equals the query. Compiling the source checks those goals.
+`Proof.coverage` says which roots are certified and which steps rest on a rule's
+theorem alone.
+
+Numerical algorithms are not proved correct in floating point. Each one is listed in
+`Proof.numerical_specs` with its statement and literature reference, and its answer
+is guarded at run time by the residual and status checks that `Result.status`
+reports.
+"""
 
 import re
 from dataclasses import dataclass
@@ -161,6 +174,8 @@ class Proof:
 
     @property
     def coverage(self) -> Coverage:
+        """The emitted evidence by kind: complete root certificates, the algebraic and
+        definitional theorem references, and the numerical specifications."""
         open_roots = {g.root for g in self.gaps}
         return Coverage(
             tuple(c for c in self.certificates if not self.missing and c.root not in open_roots),

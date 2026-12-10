@@ -1,8 +1,9 @@
 # Planning and execution
 
-Entry points that plan queries, run them and report what they chose, with the result
-type, limits, errors, persistence and the rule decorators. A plan depends on the
-structure of the queries and the promises on their operators, never on array values.
+`stx.compute` answers queries; everything else on this page keeps, inspects, limits or
+extends the plan it makes. A plan depends on the shapes, dtypes, structure and promises
+of the queries, never on array values, so under `jax.jit` it is made once while JAX
+traces and the compiled program runs only the chosen factorizations.
 
 Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 [Results and failures](../guide/results-and-failures.md) ·
@@ -12,142 +13,420 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 
 | Symbol | Role |
 |---|---|
-| [`compute`](#structax.api.compute) | Plan and run queries together, sharing every common factorization |
-| [`plan`](#structax.api.entry.plan) | Build a reusable `Plan` without reading values; `tune=True` measures candidates |
-| [`batch`](#structax.api.batch) | Independent queries over leading array axes, with one scalar structure |
-| [`factor`](#structax.api.factor.factor) | An operator factored once for the kinds of query in `serve` |
-| [`unwrap`](#structax.api.unwrap) | The values of a tree of results, or `NumericalError` for a non-`OK` status |
-| [`to_dense`](#structax.api.to_dense) | The checked matrix of an operator, within a formation limit |
-| [`explain`](#structax.api.explain) | The rule tree, rule statements, sources and promises of a plan |
-| [`cost`](#structax.api.cost) | Flops, stored entries and depth per stage, as numbers or formulas |
-| [`inspect`](#structax.api.inspect) | Record every plan run in a block in an `InspectionReport` |
-| [`calibrate_target`](#structax.api.calibrate_target) | Measure a device's kernel rates as a `TargetProfile` |
-| [`diagnose_structure`](#structax.diagnostics.diagnose_structure) | Suggest builders and promises for a concrete dense array |
-| [`use_backend`](#structax.backends.use_backend) | Select the NumPy, JAX or PyTorch backend in a context |
-| [`save_operator`](#structax.serialization.save_operator), [`load_operator`](#structax.serialization.load_operator) | An operator as a NumPy archive with a versioned manifest |
-| [`save_plan`](#structax.serialization.save_plan), [`load_plan`](#structax.serialization.load_plan) | A plan and its selected policy as versioned JSON, restored without search |
-| [`plan_summary`](#structax.serialization.plan_summary), [`save_plan_metadata`](#structax.serialization.save_plan_metadata) | A value-independent JSON description of a plan |
-| [`Result`](#structax.answers.Result) | `value`, `status` and `diagnostics` of one query |
-| [`Status`](#structax.answers.Status) | `OK` < `NOT_CONVERGED` < `UNRESOLVED` < `VIOLATED` |
-| [`status`](#structax.answers.status), [`ok`](#structax.answers.ok) | The worst status of a tree of results; whether it is `OK` |
-| [`Limits`](#structax.limits.Limits) | Caps on formed entries, flops, memory, search and column loops |
-| [`TargetProfile`](#structax.limits.TargetProfile) | Rank plans by estimated seconds on a device |
-| [`StructaxError`](#structax.errors.StructaxError) | Base class of every planning and numerical error |
-| [`default_rules`](#structax.api.registry.default_rules), [`Rules`](#structax.rules.core.Rules) | The built-in rule set, and an immutable set to extend |
-| [`rewrite`](#structax.rules.rewrite), [`factorization`](#structax.rules.factorization), [`reduction`](#structax.rules.reduction), [`fusion`](#structax.rules.fusion), [`fact`](#structax.rules.fact), [`derivative`](#structax.rules.derivative), [`tangent`](#structax.rules.tangent) | Decorators that declare a rule of each kind |
+| [`compute`](#structax.compute) | Answer queries together, sharing every common factorization; or decorate a query builder |
+| [`results`](#structax.results), [`values`](#structax.values) | Answers with their status and diagnostics; the values of such a tree |
+| [`batch`](#structax.batch) | Independent queries over leading array axes, with one scalar plan |
+| [`plan`](#structax.plan), [`Plan`](#structax.api.Plan), [`CompiledPlan`](#structax.api.CompiledPlan) | A reusable plan made without reading values; the same, compiled once |
+| [`factor`](#structax.factor) | An operator factored once, reusable across later queries and expressions |
+| [`to_dense`](#structax.to_dense) | The checked matrix of an operator, within a formation limit |
+| [`explain`](#structax.explain), [`cost`](#structax.cost), [`Diagram`](#structax.api.Diagram) | The rule tree a plan chose; its flops, storage and depth; a drawing of it |
+| [`record_plans`](#structax.record_plans) | Every plan run inside a block, with repeated factorizations flagged |
+| [`suggest_structure`](#structax.suggest_structure) | Builders and promises that fit a concrete dense array |
+| [`Result`](#structax.Result), [`Status`](#structax.Status), [`Diagnostics`](#structax.Diagnostics) | One answer; `OK` < `NOT_CONVERGED` < `UNRESOLVED` < `VIOLATED`; what was measured |
+| [`Limits`](#structax.Limits) | Caps on formed entries, storage, flops, column loops and search |
+| [`CostModel`](#structax.api.CostModel), [`HardwareProfile`](#structax.api.HardwareProfile), [`calibrate_hardware`](#structax.calibrate_hardware) | Rank plans by estimated seconds on a measured device |
+| [`use_backend`](#structax.use_backend) | Select the JAX, PyTorch or NumPy backend for a block |
+| [`StructaxError`](#structax.StructaxError), [`PlanningError`](#structax.PlanningError), [`NumericalError`](#structax.NumericalError) | Errors: no plan within the limits; a failed answer you asked to raise |
+| [`Rules`](#structax.Rules), [`default_rules`](#structax.default_rules), [`rewrite`](#structax.rules.rewrite), [`factorization`](#structax.rules.factorization), [`reduction`](#structax.rules.reduction) | Rule sets and the decorators that declare a rule |
+| [`save_plan`](#structax.serialization.save_plan), [`load_plan`](#structax.serialization.load_plan) | A plan on disk, restored without searching again |
 
-## Planning and running
+## Answering queries
+
+`stx.compute` takes a query, a tuple, list or dict of queries, or a function that
+builds them. Stack it under the framework's compiler: `@jax.jit` or `@eqx.filter_jit`
+over `@stx.compute` in JAX, `@torch.compile` over it in PyTorch, and `@stx.compute`
+alone on NumPy.
+
+By default a failed floating-point answer is NaN and a failed integer or boolean
+answer raises. `errors="raise"` raises `NumericalError` for any failure; `errors="nan"`
+asks for NaN everywhere and refuses queries whose integer or boolean values cannot
+hold it. Every inexact answer marked `OK` is finite.
+
+::: structax.compute
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.results
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.values
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.batch
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.to_dense
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Plans
 
 ::: structax.api
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [compute, batch, unwrap, to_dense, explain, cost, inspect, calibrate_target, Plan, Batch, InspectionReport]
+      members: false
 
-::: structax.api.entry
+::: structax.plan
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [plan]
+      show_root_full_path: false
 
-::: structax.api.factor
+::: structax.factor
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [factor, FactorQueryFactory, QueryFactory]
+      show_root_full_path: false
 
-## Diagnostics and backends
-
-::: structax.diagnostics
+::: structax.api.Plan
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [diagnose_structure, StructureReport]
+      show_root_full_path: false
 
-::: structax.backends
+::: structax.api.CompiledPlan
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [use_backend]
+      show_root_full_path: false
 
-## Persistence
-
-`save_operator` and `save_plan` take `(object, path)`. A loaded plan is checked against
-the installed rules and schema and is never searched again.
-
-::: structax.serialization
+::: structax.api.ComputeFunction
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [save_operator, load_operator, save_plan, load_plan, plan_summary, save_plan_metadata]
+      show_root_full_path: false
+
+::: structax.api.DomainFunction
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.Batch
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.clear_plan_caches
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.QueryFactory
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.SupportsFactorQuery
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.QueryTree
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.ResultTree
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Inspecting a plan
+
+`stx.explain` prints the rules a plan chose, each with the operator it applies to and
+the queries that share it; every rule name is a row of
+[Rules and theorems](../concepts/rules-and-theorems.md). `stx.cost` prices the same plan
+per stage, and `Plan.diagram()` or `ComputeFunction.diagram(...)` draws its kernels.
+
+::: structax.explain
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.cost
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.Cost
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.Diagram
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.record_plans
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.PlanRecording
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.RecordedCall
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.DuplicateFactorization
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.suggest_structure
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.StructureSuggestion
+    options:
+      heading_level: 3
+      show_root_full_path: false
 
 ## Results
 
-A failed answer has a NaN value (zero for integers, false for booleans) and a status that
-says why; its derivatives are NaN too.
+A failed answer carries a status that says why. Under the default policy its value is
+NaN, and so are its derivatives. The worst status in a tree wins.
 
-::: structax.answers
+::: structax.Result
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [Result, Status, Diagnostics, status, ok]
+      show_root_full_path: false
 
-## Limits
-
-::: structax.limits
+::: structax.Status
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [Limits, TargetProfile]
+      show_root_full_path: false
+
+::: structax.Diagnostics
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.worst_status
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Limits and cost models
+
+::: structax.Limits
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.CostModel
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.api.HardwareProfile
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.calibrate_hardware
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Backends
+
+::: structax.use_backend
+    options:
+      heading_level: 3
+      show_root_full_path: false
 
 ## Errors
 
-`PlanningError` is raised before anything runs and lists the options that would give a
-plan; `NumericalError` is raised only by `unwrap`.
+`PlanningError` is raised before anything runs and lists the promises, methods or
+limits that would give a plan. `NumericalError` is raised only when you ask for it,
+with `errors="raise"` or `Result.unwrap()`, or for a failed integer or boolean answer.
 
-::: structax.errors
+::: structax.StructaxError
     options:
-      show_root_heading: false
-      show_root_toc_entry: false
       heading_level: 3
-      members: [StructaxError, NumericalError, PlanningError, SearchBudgetExceeded, Unsupported]
+      show_root_full_path: false
+
+::: structax.PlanningError
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.SearchBudgetExceeded
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.NumericalError
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.Unsupported
+    options:
+      heading_level: 3
+      show_root_full_path: false
 
 ## Rules
-
-The knowledge the planner uses. Pass `rules=stx.default_rules.extend(my_rule)` to plan
-with a rule of your own; [Rules and theorems](../concepts/rules-and-theorems.md) lists
-every built-in one.
-
-::: structax.rules.core
-    options:
-      show_root_heading: false
-      show_root_toc_entry: false
-      heading_level: 3
-      members: [Rules]
-
-`default_rules` is the `Rules` instance that `compute`, `plan` and `factor` use when no
-`rules=` is given.
-
-::: structax.api.registry
-    options:
-      show_root_heading: false
-      show_root_toc_entry: false
-      heading_level: 3
-      show_if_no_docstring: true
-      show_attribute_values: false
-      members: [default_rules]
 
 ::: structax.rules
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [rewrite, factorization, reduction, fusion, fact, derivative, tangent]
+      members: false
+
+::: structax.Rules
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.default_rules
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.core_rules
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.Rule
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.Pullback
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.rewrite
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.equivalence
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.factorization
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.reduction
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.fusion
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.fact
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.derivative
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.tangent
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.infer
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.properties_of
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.ask
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.require
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.verify_promise
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.guard
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.measure
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.norm_witness
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Persistence
+
+::: structax.serialization
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: false
+
+::: structax.serialization.save_operator
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.serialization.load_operator
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.serialization.save_plan
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.serialization.load_plan
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.serialization.plan_summary
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.serialization.save_plan_metadata
+    options:
+      heading_level: 3
+      show_root_full_path: false

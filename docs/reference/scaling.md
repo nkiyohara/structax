@@ -1,6 +1,6 @@
 # Matrix scaling
 
-`structax.scaling` balances a positive kernel $K$ to prescribed row and column sums,
+`stx.scaling` balances a positive kernel $K$ to prescribed row and column sums,
 finding positive $u$ and $v$ with
 
 $$
@@ -12,20 +12,31 @@ $$
 by alternating normalization in the log domain (Sinkhorn–Knopp). With
 $K_{ij} = e^{-C_{ij}/\varepsilon}$ this is entropic optimal transport. The kernel may be
 a structured operator, stored log entries, or a callable that evaluates blocks of log
-entries, so it is never formed.
+entries, so it is never formed, and the derivative is one implicit solve rather than a
+pass back through every iteration.
 
-Guide → [State space and control: matrix scaling](../guide/state-space-and-control.md#matrix-scaling)
+Guide → [State space and control](../guide/state-space-and-control.md)
 
 ## Summary
 
 | Symbol | Returns |
 |---|---|
-| [`matrix_scaling`](#structax.scaling.matrix_scaling)`(r, c, kernel=K)` or `(r, c, log_kernel=...)` | A `Result` holding a `ScalingSolution`; derivatives by one implicit solve |
-| [`ScalingSolution`](#structax.scaling.ScalingSolution) | Log potentials $\log u$, $\log v$ with $\log v_0 = 0$, the balanced kernel's action (`apply`, `rmatvec`), and `entropic_cost` |
+| [`matrix_scaling`](#structax.scaling.matrix_scaling)`(r, c, kernel=K)` or `(r, c, log_kernel=...)` | A `ScalingSolution`; derivatives by one implicit solve |
+| [`ScalingSolution`](#structax.scaling.ScalingSolution) | Log potentials $\log u$, $\log v$ with $\log v_0 = 0$, the balanced kernel's action, and the residuals |
 
 ::: structax.scaling
     options:
       show_root_heading: false
       show_root_toc_entry: false
       heading_level: 3
-      members: [matrix_scaling, ScalingSolution]
+      members: false
+
+::: structax.scaling.matrix_scaling
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.scaling.ScalingSolution
+    options:
+      heading_level: 3
+      show_root_full_path: false

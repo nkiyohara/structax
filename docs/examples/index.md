@@ -1,187 +1,161 @@
 # Examples
 
-Every example is a complete, runnable notebook with figures drawn from its own results
-and numerical checks against an independent computation. Each page opens in Google Colab
-in one click or downloads as a `.ipynb` notebook; the page and the notebook come from
-one source. Examples that use PyTorch, Flax, Equinox or Lineax need the matching extra,
-as in `pip install "structax[torch]"`.
+Each example is a complete notebook that solves one problem, checks the answer against
+an independent computation, and draws its figures from its own results. Every page opens
+in Google Colab or downloads as a `.ipynb`; the page and the notebook come from one
+source. Pages with JAX, Flax, Equinox and PyTorch tabs remember the framework you pick.
 
-## Gaussian processes and state-space models
+## Start here
+
+Four problems, four different reasons to reach for Structax.
+
+<div class="grid cards" markdown>
+
+-   **[Gaussian processes without a dense Cholesky](gaussian-processes.md)**
+
+    Toeplitz, hierarchical, tiled-kernel and Kronecker-plus-low-rank covariances, each
+    giving posterior means, variances and gradients from one shared factor instead of
+    a dense Cholesky.
+
+-   **[Laplace uncertainty for a trained network](laplace-uncertainty.md)**
+
+    Error bars for a trained network from weight variances and predictive solves that
+    share one factorization, without forming the $p \times p$ precision.
+
+-   **[Kalman smoothing as one block-tridiagonal precision](kalman-smoothing.md)**
+
+    Means, variances, draws and a differentiable marginal likelihood for a whole
+    trajectory, all from one block-tridiagonal factor.
+
+-   **[Poisson's equation with fast sine transforms](poisson.md)**
+
+    A 65,025-unknown heated plate solved exactly by a few sine transforms, where
+    conjugate gradients slow down as the grid is refined.
+
+</div>
+
+## Statistics and Gaussian processes
 
 <div class="grid cards" markdown>
 
 -   **[Continuous-time Gaussian processes as state-space models](state-space-gp.md)**
 
-    A Matérn-3/2 process on irregular times as an SDE: exact discretization, sequential
-    and parallel filters, a smoother that skips missing data, linear-time hyperparameter
-    gradients and conditional bridges.
+    A Matérn process on irregular times in linear time: exact discretization,
+    sequential and parallel filters, smoothing across missing data, and bridges.
 
--   **[Gaussian processes at scale without a dense Cholesky](gaussian-processes.md)**
+-   **[Fit Gaussian-process hyperparameters on 10,000 points](gp-hyperparameters.md)**
 
-    Toeplitz, exact HODLR, tiled-kernel and Kronecker-plus-low-rank covariances from one
-    shared factor, reading off posterior means and variances and comparing scaling with
-    [`stx.cost`][structax.cost].
+    Length scale, amplitude and noise by L-BFGS, with every step costing a $64 \times 64$
+    core instead of a $10{,}000 \times 10{,}000$ matrix. JAX, PyTorch and NumPy / SciPy.
 
 -   **[Gaussian models: mean, variances, draws and evidence](gaussian-models.md)**
 
-    A banded smoothing spline across a data gap and a Laplace approximation for binary
-    outcomes; the mean, selected-inversion variances, draws and log evidence all come
-    from one sparse Cholesky factor.
+    A smoothing spline and a Laplace approximation where the mean, selected-inversion
+    variances, draws and log evidence all come from one sparse Cholesky factor.
 
--   **[Kalman smoothing as one block-tridiagonal precision](kalman-smoothing.md)**
+-   **[Solves, log determinants and variances of a sparse matrix](sparse-matrices.md)**
 
-    The full trajectory's precision as one block-tridiagonal matrix: one factor gives
-    RTS means, variances and draws (including unobserved coordinates), plus a
-    differentiable marginal likelihood.
+    The mean, log determinant and every marginal variance of a sparse precision from
+    one factor, and conjugate gradients when that factor fills in.
 
 </div>
 
-## Differential equations and dynamical systems
+## Differential equations and control
 
 <div class="grid cards" markdown>
 
 -   **[Stiff PDEs and exponential integrators](stiff-pdes.md)**
 
-    Exponential and $\varphi$-function time stepping for a 2D advection–diffusion–reaction
-    equation, non-normal Arnoldi vs Lanczos Krylov actions, exact sine-basis flows and
-    parameter gradients.
-
--   **[Poisson's equation with fast sine transforms](poisson.md)**
-
-    A 65,025-unknown heated plate solved by a few sine transforms, second-order grid
-    convergence, conjugate gradients slowing as the grid is refined, and banded or
-    sparse storage of the same operator.
-
--   **[Generalized pencils, symplectic flows and differentiable LQR](dynamical-systems-lqr.md)**
-
-    Damped modes of a mass–spring chain from its generalized pencil, modal subspace
-    principal angles, certified symplectic flows, Gramian factors and LQR weight tuning
-    with `jax.grad`.
+    Exponential time steps for a stiff 2D advection–diffusion–reaction equation, from
+    Krylov actions that never form $e^{tA}$, with parameter gradients.
 
 -   **[Lyapunov equations and Gramians](lyapunov.md)**
 
-    Controllability Gramians by Bartels–Stewart and banded ADI, how spectral bounds set
-    ADI's pace, rapid Gramian eigenvalue decay, and finite-horizon Gramians by Van Loan's
-    block exponential.
+    Controllability Gramians by Bartels–Stewart and low-rank ADI, without the
+    $n^2 \times n^2$ system.
+
+-   **[Generalized pencils, symplectic flows and differentiable LQR](dynamical-systems-lqr.md)**
+
+    Damped modes from a generalized eigenproblem, structure-preserving flows, and LQR
+    weights tuned with `jax.grad`.
 
 -   **[Diffusion, resistances and spectral counts on a graph](graphs.md)**
 
-    Heat spreading over a small-world graph by matrix-free Lanczos, effective
-    resistances by selected inversion, and Laplacian eigenvalue counts and spectral gaps
-    from sparse inertia.
+    Heat diffusion by matrix-free Lanczos, effective resistances by selected inversion,
+    and eigenvalue counts from sparse inertia.
 
 </div>
 
-## Optimization, transport and machine learning
+## Machine learning and optimization
 
 <div class="grid cards" markdown>
 
--   **[Polar steps, Kronecker curvature and streamed recurrences](structured-optimization.md)**
+-   **[Train a network with matrix-free Gauss–Newton steps](second-order-training.md)**
 
-    Orthogonalized updates through the exact polar factor and its derivative,
-    natural-gradient steps with row-wise Kronecker vs Kronecker-factored Fisher
-    preconditioners, and chunk-streamed recurrences.
+    Conjugate-gradient steps on $J^{\mathsf T} J + \lambda I$ that never form the
+    curvature matrix, in JAX, Flax, Equinox and PyTorch.
 
--   **[Optimal transport and Bures–Wasserstein geometry](optimal-transport-bures.md)**
+-   **[Train a state-space layer on long sequences](state-space-layers.md)**
 
-    Sinkhorn scaling with a Kronecker Gibbs kernel that is never formed, implicit
-    derivatives of the entropic cost, Bures–Wasserstein geodesics and exact noiseless
-    conditioning on marginals.
+    A diagonal state-space layer on 4,096-step sequences, trained through a scan and
+    streamed in chunks.
 
 -   **[Structured layers and determinants](structured-layers.md)**
 
-    Score and sample diverse subsets with a Kronecker DPP, apply LoRA, Monarch,
-    Walsh–Hadamard and RoPE layers without forming them, and take normalizing-flow log
-    determinants in linear time.
+    Kronecker DPPs, LoRA, Monarch, Walsh–Hadamard and RoPE layers applied without being
+    formed, and normalizing-flow log determinants in linear time.
 
--   **[Implicit differentiation](implicit-differentiation.md)**
+-   **[Tune a regularizer by differentiating through the optimum](implicit-differentiation.md)**
 
-    Tune a regularizer by differentiating through an optimum, and differentiate an
-    entropic transport plan through its marginal equations, with one structured solve
-    each in JAX and PyTorch.
+    Gradients through an optimum and through an entropic transport plan, each one
+    structured solve rather than a backward pass through the iterations.
+
+-   **[Polar steps, Kronecker curvature and streamed recurrences](structured-optimization.md)**
+
+    Orthogonalized updates through the exact polar factor, and natural-gradient steps
+    with Kronecker-factored curvature.
+
+-   **[Optimal transport and Bures–Wasserstein geometry](optimal-transport-bures.md)**
+
+    Sinkhorn scaling with a Kronecker Gibbs kernel that is never formed, and implicit
+    derivatives of the transport cost.
 
 </div>
 
-## Signals, tensors and randomized methods
+## Signals and tensors
 
 <div class="grid cards" markdown>
-
--   **[Image deblurring](deblurring.md)**
-
-    Undo a Gaussian blur with one Fourier-domain division, sweep regularization with
-    `jax.vmap`, and precondition zero-boundary conjugate gradients with the periodic
-    problem.
-
--   **[Nonuniform signals and Hankel maps](signals.md)**
-
-    Recover a profile from irregular Fourier samples through a superfast Toeplitz solve,
-    and extract hidden frequencies from a Hankel matrix's leading singular vectors.
-
--   **[Wavelets, sparse sketches and randomized trace estimation](wavelets-and-sketching.md)**
-
-    Wavelet-domain Besov denoising tuned by Stein's unbiased risk estimate, sketched
-    least squares through a sparse embedding, and Hutchinson, Hutch++ and XTrace on a
-    GMRF covariance trace.
 
 -   **[Partial traces and tensor unfoldings](tensor-contractions.md)**
 
-    Reduce a 40-site spin-chain density operator (order $3^{40}$) with
-    [`stx.partial_trace`][structax.partial_trace] to read off spectra and entropy, then fit, solve and
-    differentiate matrix-free CP and Tucker unfoldings.
+    Spectra and entropy of a 40-site spin chain, an operator of order $3^{40}$, from
+    its partial traces.
 
--   **[Tensor trains](tensor-trains.md)**
+-   **[A Laplacian on a million grid points as a tensor train](tensor-trains.md)**
 
-    The $d$-dimensional Laplacian as a rank-2 tensor train: matrix-free conjugate
-    gradients on a million unknowns, and an exact quadratic form on $10^{30}$ grid
-    points.
+    Conjugate gradients on a million unknowns, and an exact quadratic form on $10^{30}$
+    grid points.
 
-</div>
+-   **[Deblur an image with Tikhonov regularization](deblurring.md)**
 
-## Framework integrations
+    One Fourier-domain division per regularization strength, swept with `jax.vmap`.
 
-Each of these notebooks solves one task across several frameworks in linked tabs. Pick
-your framework once and every page follows it.
+-   **[Nonuniform signals and Hankel maps](signals.md)**
 
-<div class="grid cards" markdown>
+    Irregular Fourier samples inverted by a superfast Toeplitz solve, and hidden
+    frequencies from a Hankel matrix's singular vectors.
 
--   **[GP hyperparameters](gp-hyperparameters.md)**
+-   **[Wavelets, sparse sketches and randomized trace estimation](wavelets-and-sketching.md)**
 
-    Fit the length scale, amplitude and noise of a random-feature Gaussian process on
-    10,000 points by L-BFGS on a $64 \times 64$ core, in JAX, PyTorch or NumPy / SciPy.
+    Wavelet denoising tuned by Stein's unbiased risk estimate, sketched least squares,
+    and Hutchinson, Hutch++ and XTrace estimates of a covariance trace.
 
--   **[Second-order training](second-order-training.md)**
+-   **[Use Structax operators with Lineax solvers](lineax.md)**
 
-    Train a network with matrix-free Gauss–Newton CG steps on $J^{\mathsf T} J + \lambda I$
-    under [`stx.Limits(form=0)`][structax.Limits] in JAX, Flax, Equinox and PyTorch, compared against Adam.
-
--   **[Laplace uncertainty](laplace-uncertainty.md)**
-
-    Tune the prior precision by MacKay's evidence fixed point, then compute weight
-    variances and predictive error bars that widen away from the data, without forming
-    the $p \times p$ precision.
-
--   **[State-space layers](state-space-layers.md)**
-
-    Train a 16-state diagonal SSM layer on 4,096-step sequences in JAX, Flax, Equinox or
-    PyTorch, recover its input with a scan, and stream it in chunks with [`state_response`][structax.state_response].
-
--   **[Sparse matrices](sparse-matrices.md)**
-
-    Factor a sparse GMRF precision once for its mean, log determinant and every marginal
-    variance, then switch to conjugate gradients when the Cholesky factor fills in.
-
--   **[Lineax](lineax.md)**
-
-    Pass a Kronecker covariance to Lineax's CG with [`to_lineax`][structax.interop.lineax.to_lineax], compare it with
-    Structax's direct solve, and bring a Lineax tridiagonal operator back for a log
-    determinant and variances.
+    A Kronecker covariance handed to Lineax's CG, and a Lineax operator brought back
+    for a log determinant and variances.
 
 </div>
 
-| Framework | Pages with a tab for it |
-|---|---|
-| JAX | All six above, plus [Implicit differentiation](implicit-differentiation.md) |
-| Flax NNX, Flax Linen, Equinox | [Second-order training](second-order-training.md), [Laplace uncertainty](laplace-uncertainty.md), [State-space layers](state-space-layers.md) |
-| PyTorch | [GP hyperparameters](gp-hyperparameters.md), [Second-order training](second-order-training.md), [Laplace uncertainty](laplace-uncertainty.md), [Implicit differentiation](implicit-differentiation.md), [State-space layers](state-space-layers.md) |
-| NumPy / SciPy | [GP hyperparameters](gp-hyperparameters.md), [Sparse matrices](sparse-matrices.md) |
-| Lineax | [Lineax](lineax.md) |
+Examples that use PyTorch, Flax, Equinox or Lineax need the matching extra, as in
+`pip install "structax[torch]"`.
