@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.2/reference/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1605,6 +1607,8 @@
       
         
       
+        
+      
     
     
     
@@ -1664,6 +1668,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -2853,43 +2884,72 @@
 
 
 <h1 id="api-reference">API reference<a class="headerlink" href="#api-reference" title="Permanent link">&para;</a></h1>
-<p>Every public name of Structax, grouped by what it does. The examples use
-<code>import structax as stx</code>: builders, queries, properties, methods and entry points are
-top-level names such as <code>stx.dense</code>, <code>stx.solve</code> and <code>stx.CG</code>. The domain modules,
-<code>structax.distributions</code> and the others below, are imported on their own, and core
-Structax never imports them.</p>
+<p>Every public name of Structax, grouped by what it does. Builders, queries, properties,
+methods and entry points are top-level names such as <code>stx.diag</code>, <code>stx.solve</code> and
+<code>stx.CG</code>; fifteen namespaces, such as <code>stx.structures</code> and <code>stx.distributions</code>, hold
+the rest.</p>
+<p>A program has three parts: build an operator that keeps its structure, ask queries of
+it, and answer them together with <code>stx.compute</code>. Queries answered together share every
+factorization they have in common.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">gp</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">U</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">K_inv</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="k">return</span> <span class="n">K_inv</span> <span class="o">@</span> <span class="n">y</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">K_inv</span><span class="p">)</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">n</span><span class="p">,</span> <span class="n">r</span> <span class="o">=</span> <span class="mi">100_000</span><span class="p">,</span> <span class="mi">20</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="n">d</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">U</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">r</span><span class="p">))</span> <span class="o">/</span> <span class="n">jnp</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">r</span><span class="p">)</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="n">alpha</span><span class="p">,</span> <span class="n">logdet</span><span class="p">,</span> <span class="n">variance</span> <span class="o">=</span> <span class="n">gp</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">U</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">print</span><span class="p">(</span><span class="n">alpha</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">variance</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>(100000,) (100000,)
+</code></pre></div>
+<p>The three answers share one 20 × 20 Cholesky factor. The dense <code>K</code> would hold 10¹⁰
+entries, 80 GB in float64; no plan forms it.</p>
 <h2 id="core">Core<a class="headerlink" href="#core" title="Permanent link">&para;</a></h2>
 <div class="grid cards">
 <ul>
 <li>
 <p><strong><a href="planning/">Planning and execution</a></strong></p>
-<p><code>compute</code>, <code>plan</code>, <code>factor</code>, <code>explain</code>, <code>cost</code>, <code>inspect</code>; <code>Result</code>, <code>Status</code>,
-<code>Limits</code>, errors, persistence and the rule decorators.</p>
+<p><code>compute</code>, <code>results</code>, <code>plan</code>, <code>factor</code>, <code>explain</code>, <code>cost</code>; <code>Result</code>, <code>Status</code>,
+<code>Limits</code>, errors, rules and persistence. Namespaces <code>stx.api</code>, <code>stx.rules</code>,
+<code>stx.serialization</code>.</p>
 </li>
 <li>
 <p><strong><a href="operators/">Operators</a></strong></p>
-<p><code>dense</code>, <code>diag</code>, <code>low_rank</code>, <code>kron</code>, <code>block</code>, <code>inv</code>, <code>pinv</code>, transforms, tensor
-unfoldings, and maps known by their action.</p>
+<p><code>dense</code>, <code>diag</code>, <code>low_rank</code>, <code>kron</code>, <code>block</code>, <code>inv</code>, transforms, maps known by
+their action, and the tensor algebra of <code>einsum</code>.</p>
 </li>
 <li>
 <p><strong><a href="structures/">Structured families</a></strong></p>
-<p>Block-banded, static sparse, semiseparable and state-space, hierarchical,
-displacement, multilevel Toeplitz, tiled kernels, tensor trains.</p>
+<p>Block-banded, multilevel Toeplitz, displacement, hierarchical, tiled kernels,
+tensor trains and static sparse patterns. Namespaces <code>stx.structures</code>,
+<code>stx.sparsity</code>.</p>
 </li>
 <li>
 <p><strong><a href="functions/">Matrix functions</a></strong></p>
-<p><span class="arithmatex">\(f(A)\)</span> for <code>exp</code>, <code>log</code>, <code>sqrt</code> and others; functions of singular values;
+<p><code>expm</code>, <code>logm</code>, <code>sqrtm</code> and other <span class="arithmatex">\(f(A)\)</span>; functions of singular values;
 Chebyshev and <span class="arithmatex">\(\varphi\)</span>-function actions.</p>
 </li>
 <li>
 <p><strong><a href="queries/">Queries</a></strong></p>
-<p><code>solve</code>, <code>logdet</code>, <code>diagonal</code>, <code>sample</code>, eigen- and singular decompositions,
-pencils, selected inverses and factor updates.</p>
+<p><code>solve</code>, <code>logdet</code>, <code>diagonal</code>, <code>sample</code>, spectra, pencils and subspaces; updates
+of saved factors. Namespace <code>stx.factor_updates</code>.</p>
 </li>
 <li>
 <p><strong><a href="methods/">Methods and preconditioners</a></strong></p>
-<p>Krylov solvers, eigensolvers, randomized estimators, preconditioners and randomized
-low-rank approximations.</p>
+<p>Named Krylov solvers, eigensolvers and estimators; preconditioners and randomized
+approximations. Namespaces <code>stx.preconditioning</code>, <code>stx.randomized</code>.</p>
 </li>
 <li>
 <p><strong><a href="properties/">Properties</a></strong></p>
@@ -2902,48 +2962,48 @@ on.</p>
 <table>
 <thead>
 <tr>
-<th>Module</th>
+<th>Namespace</th>
 <th>Contents</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><a href="distributions/"><code>structax.distributions</code></a></td>
+<td><a href="distributions/"><code>stx.distributions</code></a></td>
 <td><code>Gaussian</code> and <code>StudentT</code> with any operator as covariance, precision or scale</td>
 </tr>
 <tr>
-<td><a href="curvature/"><code>structax.curvature</code></a></td>
+<td><a href="state_space/"><code>stx.state_space</code></a></td>
+<td>Linear-Gaussian state-space models, and the causal and semiseparable operators beneath them</td>
+</tr>
+<tr>
+<td><a href="curvature/"><code>stx.curvature</code></a></td>
 <td>K-FAC, EK-FAC, Gauss–Newton, empirical Fisher, BFGS and layer Jacobians as operators</td>
 </tr>
 <tr>
-<td><a href="implicit/"><code>structax.implicit</code></a></td>
+<td><a href="implicit/"><code>stx.implicit</code></a></td>
 <td><code>find_root</code>, <code>minimize</code> and <code>fixed_point</code> with implicit derivatives</td>
 </tr>
 <tr>
-<td><a href="state_space/"><code>structax.state_space</code></a></td>
-<td><code>LinearGaussianSSM</code>: filtering, smoothing, sampling and bridges</td>
+<td><a href="riccati/"><code>stx.riccati</code></a></td>
+<td>Lyapunov factors, algebraic Riccati equations and finite-horizon LQR</td>
 </tr>
 <tr>
-<td><a href="riccati/"><code>structax.riccati</code></a></td>
-<td>Lyapunov factors, <code>care</code>, <code>dare</code> and finite-horizon LQR</td>
-</tr>
-<tr>
-<td><a href="scaling/"><code>structax.scaling</code></a></td>
+<td><a href="scaling/"><code>stx.scaling</code></a></td>
 <td><code>matrix_scaling</code>: Sinkhorn balancing of a structured positive kernel</td>
 </tr>
 <tr>
-<td><a href="interop/"><code>structax.interop</code></a></td>
-<td>Adapters for JAX PyTrees, Flax, Equinox, PyTorch, SciPy, Lineax and Lean</td>
+<td><a href="interop/"><code>stx.interop</code></a></td>
+<td>JAX PyTrees, Flax, Equinox, PyTorch, SciPy, Lineax and Lean 4</td>
 </tr>
 </tbody>
 </table>
+<p>The domain namespaces load on first access; <code>import structax</code> does not import them.</p>
 <h2 id="reading-a-reference-page">Reading a reference page<a class="headerlink" href="#reading-a-reference-page" title="Permanent link">&para;</a></h2>
 <p>Each page opens with a summary table that links to the full entries below it. An entry
 shows the signature, the mathematical statement and the conditions under which it
-holds. The concrete classes a builder returns, such as <code>structax.operators.Dense</code>, live
-in their defining modules; you need them only to match on types, as a
-<a href="../guide/extending/">rule</a> does. Selected classes are documented beside their
-builders.</p>
+holds. Builders return operators whose concrete classes live in their defining
+modules; you need those classes only to match on types, as a
+<a href="../guide/extending/">rule</a> does.</p>
 
 
 

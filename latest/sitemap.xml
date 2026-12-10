@@ -1,168 +1,171 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/concepts/contracts/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/concepts/contracts/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/concepts/how-it-works/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/concepts/how-it-works/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/concepts/lean-proofs/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/concepts/lean-proofs/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/concepts/rules-and-theorems/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/concepts/rules-and-theorems/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/deblurring/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/deblurring/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/dynamical-systems-lqr/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/dynamical-systems-lqr/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/gaussian-models/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/gaussian-models/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/gaussian-processes/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/gaussian-processes/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/gp-hyperparameters/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/gp-hyperparameters/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/graphs/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/graphs/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/implicit-differentiation/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/implicit-differentiation/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/kalman-smoothing/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/kalman-smoothing/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/laplace-uncertainty/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/laplace-uncertainty/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/lineax/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/lineax/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/lyapunov/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/lyapunov/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/optimal-transport-bures/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/optimal-transport-bures/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/poisson/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/poisson/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/second-order-training/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/second-order-training/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/signals/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/signals/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/sparse-matrices/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/sparse-matrices/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/state-space-gp/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/state-space-gp/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/state-space-layers/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/state-space-layers/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/stiff-pdes/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/stiff-pdes/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/structured-layers/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/structured-layers/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/structured-optimization/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/structured-optimization/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/tensor-contractions/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/tensor-contractions/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/tensor-trains/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/tensor-trains/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/examples/wavelets-and-sketching/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/examples/wavelets-and-sketching/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/getting-started/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/getting-started/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/curvature/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/curvature/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/derivatives/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/derivatives/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/distributions/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/distributions/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/extending/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/extending/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/frameworks-and-backends/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/frameworks-and-backends/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/operators-and-queries/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/operators-and-queries/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/planning-and-limits/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/planning-and-limits/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/results-and-failures/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/results-and-failures/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/guide/state-space-and-control/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/state-space-and-control/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/guide/tensors-and-networks/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/curvature/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/distributions/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/curvature/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/functions/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/distributions/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/implicit/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/functions/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/interop/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/implicit/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/methods/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/interop/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/operators/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/methods/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/planning/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/operators/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/properties/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/planning/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/queries/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/properties/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/riccati/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/queries/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/scaling/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/riccati/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/state_space/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/scaling/</loc>
       </url>
       <url>
-        <loc>https://nkiyohara.github.io/structax/0.2/reference/structures/</loc>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/state_space/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/0.3/reference/structures/</loc>
       </url>
 </urlset>

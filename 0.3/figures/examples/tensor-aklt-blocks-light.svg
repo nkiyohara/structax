@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Reduced states of ℓ middle sites of a 40-site AKLT chain">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="379" rx="8"/>
+<text class="title" x="24" y="32">Reduced states of ℓ middle sites of a 40-site AKLT chain</text>
+<text class="subtitle" x="24" y="52">From stx.partial_trace on an operator of order 3⁴⁰; q = (−1/3)^ℓ</text>
+<line class="grid" x1="72.0" x2="367.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="64.0" y="332.0" text-anchor="end">0</text>
+<line class="grid" x1="72.0" x2="367.0" y1="266.0" y2="266.0"/>
+<text class="tick" x="64.0" y="270.0" text-anchor="end">0.1</text>
+<line class="grid" x1="72.0" x2="367.0" y1="204.0" y2="204.0"/>
+<text class="tick" x="64.0" y="208.0" text-anchor="end">0.2</text>
+<line class="grid" x1="72.0" x2="367.0" y1="142.0" y2="142.0"/>
+<text class="tick" x="64.0" y="146.0" text-anchor="end">0.3</text>
+<line class="grid" x1="72.0" x2="367.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">0.4</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="72.0" y="346.0" text-anchor="middle">1</text>
+<line class="grid" x1="145.8" x2="145.8" y1="80.0" y2="328.0"/>
+<text class="tick" x="145.8" y="346.0" text-anchor="middle">2</text>
+<line class="grid" x1="219.5" x2="219.5" y1="80.0" y2="328.0"/>
+<text class="tick" x="219.5" y="346.0" text-anchor="middle">3</text>
+<line class="grid" x1="293.2" x2="293.2" y1="80.0" y2="328.0"/>
+<text class="tick" x="293.2" y="346.0" text-anchor="middle">4</text>
+<line class="grid" x1="367.0" x2="367.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="367.0" y="346.0" text-anchor="middle">5</text>
+<rect class="frame" x="72.0" y="80.0" width="295.0" height="248.0"/>
+<text class="axis-label" x="219.5" y="366.0" text-anchor="middle">block length ℓ</text>
+<text class="axis-label" x="22.0" y="204.0" text-anchor="middle" transform="rotate(-90 22.0 204.0)">four largest eigenvalues</text>
+<clipPath id="tensor-aklt-blocks-clip-0"><rect x="72.0" y="80.0" width="295.0" height="248.0"/></clipPath>
+<g clip-path="url(#tensor-aklt-blocks-clip-0)">
+<line class="ref" x1="72.0" x2="367.0" y1="173.0" y2="173.0"/>
+<polyline class="line s-orange dashed" points="72.0,328.0 145.8,121.3 219.5,190.2 293.2,167.3 367.0,174.9"/>
+<polyline class="line s-green dashed" points="72.0,121.3 145.8,190.2 219.5,167.3 293.2,174.9 367.0,172.4"/>
+<circle class="dot f-blue" cx="72.0" cy="121.3" r="4.5"/>
+<circle class="dot f-blue" cx="72.0" cy="121.3" r="4.5"/>
+<circle class="dot f-blue" cx="72.0" cy="121.3" r="4.5"/>
+<circle class="dot f-blue" cx="72.0" cy="328.0" r="4.5"/>
+<circle class="dot f-blue" cx="145.8" cy="121.3" r="4.5"/>
+<circle class="dot f-blue" cx="145.8" cy="190.2" r="4.5"/>
+<circle class="dot f-blue" cx="145.8" cy="190.2" r="4.5"/>
+<circle class="dot f-blue" cx="145.8" cy="190.2" r="4.5"/>
+<circle class="dot f-blue" cx="219.5" cy="167.3" r="4.5"/>
+<circle class="dot f-blue" cx="219.5" cy="167.3" r="4.5"/>
+<circle class="dot f-blue" cx="219.5" cy="167.3" r="4.5"/>
+<circle class="dot f-blue" cx="219.5" cy="190.2" r="4.5"/>
+<circle class="dot f-blue" cx="293.2" cy="167.3" r="4.5"/>
+<circle class="dot f-blue" cx="293.2" cy="174.9" r="4.5"/>
+<circle class="dot f-blue" cx="293.2" cy="174.9" r="4.5"/>
+<circle class="dot f-blue" cx="293.2" cy="174.9" r="4.5"/>
+<circle class="dot f-blue" cx="367.0" cy="172.4" r="4.5"/>
+<circle class="dot f-blue" cx="367.0" cy="172.4" r="4.5"/>
+<circle class="dot f-blue" cx="367.0" cy="172.4" r="4.5"/>
+<circle class="dot f-blue" cx="367.0" cy="174.9" r="4.5"/>
+</g>
+<rect class="legend-box" x="170.0" y="86.0" width="191.0" height="76.0" rx="4"/>
+<text class="legend" x="204.0" y="102.0">1/4</text>
+<line class="ref" x1="178.0" x2="196.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="204.0" y="119.0">¼(1 + 3q)</text>
+<line class="line s-orange" x1="178.0" x2="196.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="204.0" y="136.0">¼(1 − q), three times</text>
+<line class="line s-green" x1="178.0" x2="196.0" y1="132.0" y2="132.0"/>
+<text class="legend" x="204.0" y="153.0">computed</text>
+<circle class="dot f-blue" cx="187.0" cy="149.0" r="3.5"/>
+<line class="grid" x1="445.0" x2="740.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="437.0" y="332.0" text-anchor="end">1</text>
+<line class="grid" x1="445.0" x2="740.0" y1="266.0" y2="266.0"/>
+<text class="tick" x="437.0" y="270.0" text-anchor="end">1.2</text>
+<line class="grid" x1="445.0" x2="740.0" y1="204.0" y2="204.0"/>
+<text class="tick" x="437.0" y="208.0" text-anchor="end">1.4</text>
+<line class="grid" x1="445.0" x2="740.0" y1="142.0" y2="142.0"/>
+<text class="tick" x="437.0" y="146.0" text-anchor="end">1.6</text>
+<line class="grid" x1="445.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="437.0" y="84.0" text-anchor="end">1.8</text>
+<line class="grid" x1="445.0" x2="445.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="445.0" y="346.0" text-anchor="middle">1</text>
+<line class="grid" x1="518.8" x2="518.8" y1="80.0" y2="328.0"/>
+<text class="tick" x="518.8" y="346.0" text-anchor="middle">2</text>
+<line class="grid" x1="592.5" x2="592.5" y1="80.0" y2="328.0"/>
+<text class="tick" x="592.5" y="346.0" text-anchor="middle">3</text>
+<line class="grid" x1="666.2" x2="666.2" y1="80.0" y2="328.0"/>
+<text class="tick" x="666.2" y="346.0" text-anchor="middle">4</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="740.0" y="346.0" text-anchor="middle">5</text>
+<rect class="frame" x="445.0" y="80.0" width="295.0" height="248.0"/>
+<text class="axis-label" x="592.5" y="366.0" text-anchor="middle">block length ℓ</text>
+<text class="axis-label" x="395.0" y="204.0" text-anchor="middle" transform="rotate(-90 395.0 204.0)">von Neumann entropy</text>
+<clipPath id="tensor-aklt-blocks-clip-1"><rect x="445.0" y="80.0" width="295.0" height="248.0"/></clipPath>
+<g clip-path="url(#tensor-aklt-blocks-clip-1)">
+<polyline class="line s-orange" points="445.0,297.4 518.8,172.0 592.5,131.2 666.2,105.5 740.0,85.1"/>
+<circle class="dot f-orange" cx="445.0" cy="297.4" r="3.5"/>
+<circle class="dot f-orange" cx="518.8" cy="172.0" r="3.5"/>
+<circle class="dot f-orange" cx="592.5" cy="131.2" r="3.5"/>
+<circle class="dot f-orange" cx="666.2" cy="105.5" r="3.5"/>
+<circle class="dot f-orange" cx="740.0" cy="85.1" r="3.5"/>
+<polyline class="line s-blue" points="445.0,297.4 518.8,213.6 592.5,208.9 666.2,208.3 740.0,208.3"/>
+<circle class="dot f-blue" cx="445.0" cy="297.4" r="3.5"/>
+<circle class="dot f-blue" cx="518.8" cy="213.6" r="3.5"/>
+<circle class="dot f-blue" cx="592.5" cy="208.9" r="3.5"/>
+<circle class="dot f-blue" cx="666.2" cy="208.3" r="3.5"/>
+<circle class="dot f-blue" cx="740.0" cy="208.3" r="3.5"/>
+<line class="ref" x1="445.0" x2="740.0" y1="208.2" y2="208.2"/>
+</g>
+<rect class="legend-box" x="451.0" y="86.0" width="149.0" height="59.0" rx="4"/>
+<text class="legend" x="485.0" y="102.0">mixed, p = 0.05</text>
+<line class="line s-orange" x1="459.0" x2="477.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="485.0" y="119.0">pure AKLT state</text>
+<line class="line s-blue" x1="459.0" x2="477.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="485.0" y="136.0">2 ln 2</text>
+<line class="ref" x1="459.0" x2="477.0" y1="132.0" y2="132.0"/>
+</svg>

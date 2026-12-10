@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.2/reference/scaling/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/scaling/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1605,6 +1607,8 @@
       
         
       
+        
+      
     
     
     
@@ -1664,6 +1668,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -2705,6 +2736,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#structax.scaling.matrix_scaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;matrix_scaling
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.scaling.ScalingSolution" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2717,10 +2759,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#structax.scaling.ScalingSolution.apply" class="md-nav__link">
+  <a href="#structax.scaling.ScalingSolution.matvec" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;apply
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;matvec
       </span>
     </span>
   </a>
@@ -2784,17 +2826,6 @@
         
       </ul>
     </nav>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#structax.scaling.matrix_scaling" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;matrix_scaling
-      </span>
-    </span>
-  </a>
   
 </li>
         
@@ -2909,6 +2940,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#structax.scaling.matrix_scaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;matrix_scaling
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.scaling.ScalingSolution" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2921,10 +2963,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#structax.scaling.ScalingSolution.apply" class="md-nav__link">
+  <a href="#structax.scaling.ScalingSolution.matvec" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;apply
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;matvec
       </span>
     </span>
   </a>
@@ -2988,17 +3030,6 @@
         
       </ul>
     </nav>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#structax.scaling.matrix_scaling" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;matrix_scaling
-      </span>
-    </span>
-  </a>
   
 </li>
         
@@ -3129,7 +3160,7 @@
 
 
 <h1 id="matrix-scaling">Matrix scaling<a class="headerlink" href="#matrix-scaling" title="Permanent link">&para;</a></h1>
-<p><code>structax.scaling</code> balances a positive kernel <span class="arithmatex">\(K\)</span> to prescribed row and column sums,
+<p><code>stx.scaling</code> balances a positive kernel <span class="arithmatex">\(K\)</span> to prescribed row and column sums,
 finding positive <span class="arithmatex">\(u\)</span> and <span class="arithmatex">\(v\)</span> with</p>
 <div class="arithmatex">\[
 \operatorname{diag}(u)\, K \operatorname{diag}(v)\, \mathbf 1 = r, \qquad
@@ -3139,8 +3170,9 @@ finding positive <span class="arithmatex">\(u\)</span> and <span class="arithmat
 <p>by alternating normalization in the log domain (Sinkhorn–Knopp). With
 <span class="arithmatex">\(K_{ij} = e^{-C_{ij}/\varepsilon}\)</span> this is entropic optimal transport. The kernel may be
 a structured operator, stored log entries, or a callable that evaluates blocks of log
-entries, so it is never formed.</p>
-<p>Guide → <a href="../../guide/state-space-and-control/#matrix-scaling">State space and control: matrix scaling</a></p>
+entries, so it is never formed, and the derivative is one implicit solve rather than a
+pass back through every iteration.</p>
+<p>Guide → <a href="../../guide/state-space-and-control/">State space and control</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3152,11 +3184,11 @@ entries, so it is never formed.</p>
 <tbody>
 <tr>
 <td><a href="#structax.scaling.matrix_scaling"><code>matrix_scaling</code></a><code>(r, c, kernel=K)</code> or <code>(r, c, log_kernel=...)</code></td>
-<td>A <code>Result</code> holding a <code>ScalingSolution</code>; derivatives by one implicit solve</td>
+<td>A <code>ScalingSolution</code>; derivatives by one implicit solve</td>
 </tr>
 <tr>
 <td><a href="#structax.scaling.ScalingSolution"><code>ScalingSolution</code></a></td>
-<td>Log potentials <span class="arithmatex">\(\log u\)</span>, <span class="arithmatex">\(\log v\)</span> with <span class="arithmatex">\(\log v_0 = 0\)</span>, the balanced kernel's action (<code>apply</code>, <code>rmatvec</code>), and <code>entropic_cost</code></td>
+<td>Log potentials <span class="arithmatex">\(\log u\)</span>, <span class="arithmatex">\(\log v\)</span> with <span class="arithmatex">\(\log v_0 = 0\)</span>, the balanced kernel's action, and the residuals</td>
 </tr>
 </tbody>
 </table>
@@ -3195,6 +3227,378 @@ is a <code>ScalingSolution</code> with implicit first derivatives.</p>
 
 
 
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="structax.scaling.matrix_scaling" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">matrix_scaling</span>
+
+
+<a href="#structax.scaling.matrix_scaling" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">matrix_scaling</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">row_sums</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">col_sums</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">kernel</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">log_kernel</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span> <span class="o">|</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">parameters</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">1000</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">tile_size</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">64</span><span class="p">,</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ScalingSolution
+
+
+  
+      dataclass
+   (structax.scaling.ScalingSolution)" href="./#structax.scaling.ScalingSolution">ScalingSolution</a></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Balance a positive real kernel to positive row and column sums of equal mass.</p>
+<p>Supply a structured operator, a matrix of finite log entries, or a callable
+<code>log_kernel(i, j, *parameters)</code> on two vectors of integer indices.
+A callable returns their Cartesian block. Pass differentiable block parameters
+explicitly. Stored kernels are checked directly. Other operators are checked one
+column at a time using their action. Log entries support kernels outside the value range.</p>
+<p>The derivative fixes log_v[0] at zero and uses Structax CG by default. Valid
+marginal perturbations preserve equal total mass. The omitted column equation
+chooses a representative of the cotangent on this constrained domain.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>row_sums</code>
+            </td>
+            <td>
+                  <code><span title="structax.scaling.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The positive row sums, of length m.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>col_sums</code>
+            </td>
+            <td>
+                  <code><span title="structax.scaling.Array">Array</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The positive column sums, of length n, with the same total.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>kernel</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × n operator with positive real entries. Exclusive with
+<code>log_kernel</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>log_kernel</code>
+            </td>
+            <td>
+                  <code><span title="structax.scaling.Array">Array</span> | <span title="collections.abc.Callable">Callable</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>An m × n array of finite log entries, or a callable
+<code>log_kernel(i, j, *parameters)</code> returning the block of log entries
+for index vectors i and j.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>parameters</code>
+            </td>
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="typing.Any">Any</span>, ...]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Arrays passed to a callable <code>log_kernel</code>, to differentiate
+through.</p>
+              </div>
+            </td>
+            <td>
+                  <code>()</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rtol</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The relative tolerance on the marginal residuals.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>max_iterations</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The largest number of alternating normalizations.</p>
+              </div>
+            </td>
+            <td>
+                  <code>1000</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>limits</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Resource limits for the constituent plans.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rules</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The rules the constituent plans may use.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>derivative_method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a> | <span title="typing.Literal">Literal</span>[&#39;direct&#39;] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The method for the implicit derivative's solve, or
+<code>"direct"</code>. Defaults to unpreconditioned <code>stx.CG</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>derivative_rtol</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The tolerance for an iterative <code>derivative_method</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>tile_size</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The block size for a callable <code>log_kernel</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>64</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a>[<a class="autorefs autorefs-internal" title="            ScalingSolution
+
+
+  
+      dataclass
+   (structax.scaling.ScalingSolution)" href="./#structax.scaling.ScalingSolution">ScalingSolution</a>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>ScalingSolution</code>, or its checked <code>Result</code> with <code>.results(...)</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="ValueError">ValueError</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If neither or both of <code>kernel</code> and <code>log_kernel</code> are given, or
+the shapes disagree.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
 <div class="doc doc-object doc-class">
 
 
@@ -3216,9 +3620,9 @@ is a <code>ScalingSolution</code> with implicit first derivatives.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rows</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">cols</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">row_sums</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">col_sums</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">row_residual</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">col_residual</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">iterations</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
@@ -3227,23 +3631,23 @@ is a <code>ScalingSolution</code> with implicit first derivatives.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
               Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
 
@@ -3278,12 +3682,12 @@ use the combined log entries. Residuals are relative infinity norms.</p>
 <div class="doc doc-object doc-function">
 
 
-<h4 id="structax.scaling.ScalingSolution.apply" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">apply</span>
+<h4 id="structax.scaling.ScalingSolution.matvec" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">matvec</span>
 
 
-<a href="#structax.scaling.ScalingSolution.apply" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">apply</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+<a href="#structax.scaling.ScalingSolution.matvec" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">matvec</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -3402,378 +3806,6 @@ the Frobenius inner product. The anchored column cotangent is zero.</p>
         <p>For K = exp(-cost/epsilon), return <P,cost> + epsilon sum(P (log P - 1)).</p>
 <p>The Sinkhorn divergence subtracts half the sum of both self-transport
 costs from the cross-transport cost, using the same epsilon throughout.</p>
-
-
-    </div>
-
-</div>
-
-
-
-  </div>
-
-    </div>
-
-</div>
-
-
-<div class="doc doc-object doc-function">
-
-
-<h3 id="structax.scaling.matrix_scaling" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">matrix_scaling</span>
-
-
-<a href="#structax.scaling.matrix_scaling" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">matrix_scaling</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">row_sums</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">col_sums</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">kernel</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
-
-
-  
-      dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">log_kernel</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span> <span class="o">|</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">parameters</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">1000</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
-
-
-  
-      dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
-
-
-  
-      dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">tile_size</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">64</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
-
-
-  
-      dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ScalingSolution
-
-
-  
-      dataclass
-   (structax.scaling.ScalingSolution)" href="./#structax.scaling.ScalingSolution">ScalingSolution</a></span><span class="p">]</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Balance a positive real kernel to positive row and column sums of equal mass.</p>
-<p>Supply a structured operator, a matrix of finite log entries, or a callable
-<code>log_kernel(i, j, *parameters)</code> on two vectors of integer indices.
-A callable returns their Cartesian block. Pass differentiable block parameters
-explicitly. Stored kernels are checked directly. Other operators are checked one
-column at a time using their action. Log entries support kernels outside the value range.</p>
-<p>The derivative fixes log_v[0] at zero and uses Structax CG by default. Valid
-marginal perturbations preserve equal total mass. The omitted column equation
-chooses a representative of the cotangent on this constrained domain.</p>
-
-
-<p><span class="doc-section-title">Parameters:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Type</th>
-          <th>Description</th>
-          <th>Default</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                <code>row_sums</code>
-            </td>
-            <td>
-                  <code><span title="structax.scaling.Array">Array</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The positive row sums, of length m.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>col_sums</code>
-            </td>
-            <td>
-                  <code><span title="structax.scaling.Array">Array</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The positive column sums, of length n, with the same total.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>kernel</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            Operator
-
-
-  
-      dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>An m × n operator with positive real entries. Exclusive with
-<code>log_kernel</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>log_kernel</code>
-            </td>
-            <td>
-                  <code><span title="structax.scaling.Array">Array</span> | <span title="collections.abc.Callable">Callable</span> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>An m × n array of finite log entries, or a callable
-<code>log_kernel(i, j, *parameters)</code> returning the block of log entries
-for index vectors i and j.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>parameters</code>
-            </td>
-            <td>
-                  <code><span title="tuple">tuple</span>[<span title="typing.Any">Any</span>, ...]</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Arrays passed to a callable <code>log_kernel</code>, to differentiate
-through.</p>
-              </div>
-            </td>
-            <td>
-                  <code>()</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>rtol</code>
-            </td>
-            <td>
-                  <code><span title="float">float</span> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The relative tolerance on the marginal residuals.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>max_iterations</code>
-            </td>
-            <td>
-                  <code><span title="int">int</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The largest number of alternating normalizations.</p>
-              </div>
-            </td>
-            <td>
-                  <code>1000</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>limits</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Resource limits for the constituent plans.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>rules</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            Rules
-
-
-  
-      dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The rules the constituent plans may use.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>derivative_method</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            Method
-
-
-  
-      dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a> | <span title="typing.Literal">Literal</span>[&#39;direct&#39;] | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The method for the implicit derivative's solve, or
-<code>"direct"</code>. Defaults to unpreconditioned <code>stx.CG</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>derivative_rtol</code>
-            </td>
-            <td>
-                  <code><span title="float">float</span> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The tolerance for an iterative <code>derivative_method</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>tile_size</code>
-            </td>
-            <td>
-                  <code><span title="int">int</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The block size for a callable <code>log_kernel</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>64</code>
-            </td>
-          </tr>
-      </tbody>
-    </table>
-
-
-    <p><span class="doc-section-title">Returns:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Type</th>
-          <th>Description</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="            Result
-
-
-  
-      dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a>[<a class="autorefs autorefs-internal" title="            ScalingSolution
-
-
-  
-      dataclass
-   (structax.scaling.ScalingSolution)" href="./#structax.scaling.ScalingSolution">ScalingSolution</a>]</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>A <code>Result</code> whose value is a <code>ScalingSolution</code>.</p>
-              </div>
-            </td>
-          </tr>
-      </tbody>
-    </table>
-
-
-<p><span class="doc-section-title">Raises:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Type</th>
-          <th>Description</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                  <code><span title="ValueError">ValueError</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>If neither or both of <code>kernel</code> and <code>log_kernel</code> are given, or
-the shapes disagree.</p>
-              </div>
-            </td>
-          </tr>
-      </tbody>
-    </table>
 
 
     </div>

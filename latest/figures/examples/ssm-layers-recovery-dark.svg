@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Applying the trained layer, and inverting it with stx.solve">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Applying the trained layer, and inverting it with stx.inv">
 <style>
   .surface { fill: #ffffff; stroke: #e3e3e3; }
   .title { fill: #191919; font-weight: 600; font-size: 15px; }
@@ -36,8 +36,8 @@
     .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
 </style>
 <rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
-<text class="title" x="24" y="32">Applying the trained layer, and inverting it with stx.solve</text>
-<text class="subtitle" x="24" y="52">Left: K u against the target, first sequence. Right: |solve(K, K u) − u|, largest over the four sequences and 16 steps.</text>
+<text class="title" x="24" y="32">Applying the trained layer, and inverting it with stx.inv</text>
+<text class="subtitle" x="24" y="52">Left: K u against the target, first sequence. Right: |K⁻¹(K u) − u|, largest over the four sequences and 16 steps.</text>
 <text class="legend" x="72.0" y="84.0">Output, steps 0–400</text>
 <line class="grid" x1="72.0" x2="367.0" y1="308.0" y2="308.0"/>
 <text class="tick" x="64.0" y="312.0" text-anchor="end">-0.1</text>

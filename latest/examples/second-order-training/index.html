@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.2/examples/second-order-training/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/second-order-training/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1751,6 +1753,8 @@
       
         
       
+        
+      
     
     
     
@@ -1810,6 +1814,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -3097,16 +3128,21 @@ and <span class="arithmatex">\(J^{\mathsf T} J\)</span> is <span class="arithmat
 entries. Conjugate gradients never needs it: each iteration takes one product
 <span class="arithmatex">\(J v\)</span>, a forward-mode derivative of the model (a JVP), and one product <span class="arithmatex">\(J^{\mathsf T} u\)</span>,
 a reverse-mode derivative (a VJP). Structax builds the operator from the model,
-and <code>stx.Limits(form=0)</code> turns "never forms a matrix" from a hope into a guarantee
+and <code>stx.Limits(max_dense_entries=0)</code> turns "never forms a matrix" from a hope into a
+guarantee
 that the planner enforces.</p>
 <p>The same step runs in five frameworks below. Each wraps its own model in flat
-parameter coordinates with <code>space(model)</code>; from there the Structax lines are
+parameter coordinates, with <code>module_coordinates(model)</code> for a module or
+<code>pytree_coordinates(params)</code> for a tree of arrays; from there the Structax lines are
 identical.</p>
 <p><strong>Hardware:</strong> CPU. A GPU is optional, for larger networks or datasets.</p>
-<p><strong>You will use:</strong> <code>space(model).jacobian</code> from <a href="../../reference/interop/"><code>structax.interop</code></a>,
+<p><strong>You will use:</strong> <code>module_coordinates(model).jacobian</code> and <code>pytree_coordinates</code> from
+<a href="../../reference/interop/"><code>structax.interop</code></a>,
 <a href="../../reference/curvature/"><code>curvature.gauss_newton</code></a>, a named
-<a href="../../reference/methods/"><code>stx.CG</code></a>, and <a href="../../reference/planning/"><code>stx.Limits(form=0)</code></a>,
-which forbids forming any matrix.</p>
+<a href="../../reference/methods/"><code>stx.CG</code></a>,
+<a href="../../reference/planning/"><code>stx.Limits(max_dense_entries=0)</code></a>, which forbids forming
+any matrix, and <code>stx.results</code>, which returns each step with its
+status and CG iteration count.</p>
 <h2 id="the-data">The data<a class="headerlink" href="#the-data" title="Permanent link">&para;</a></h2>
 <p>Sixty-four noisy samples of <span class="arithmatex">\(\sin x\)</span> on <span class="arithmatex">\([-3, 3]\)</span>, shared by every framework. The
 loss of <span class="arithmatex">\(\sin x\)</span> itself on these samples, about 0.08, is the floor a good fit should
@@ -3122,7 +3158,7 @@ reach without going far below it.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>loss of sin x on the samples: 0.0785
 </code></pre></div>
 <h2 id="why-the-solve-must-be-iterative">Why the solve must be iterative<a class="headerlink" href="#why-the-solve-must-be-iterative" title="Permanent link">&para;</a></h2>
-<p>Under <code>stx.Limits(form=0)</code> no plan may form a matrix, so a direct factorization is
+<p>Under <code>stx.Limits(max_dense_entries=0)</code> no plan may form a matrix, so a direct factorization is
 off the table and the solve has to be an iteration. An iteration runs only when you
 name it. Ask without <code>method=</code> and the planner refuses <em>before running anything</em>,
 and lists what would work. A tiny stand-in shows it:</p>
@@ -3130,31 +3166,25 @@ and lists what would work. A tiny stand-in shows it:</p>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="kn">import</span> <span class="n">curvature</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.jax</span><span class="w"> </span><span class="kn">import</span> <span class="n">space</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.jax</span><span class="w"> </span><span class="kn">import</span> <span class="n">pytree_coordinates</span>
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">params</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"w"</span><span class="p">:</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="mi">8</span><span class="p">,</span> <span class="mi">16</span><span class="p">))}</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">J</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">params</span><span class="p">)</span><span class="o">.</span><span class="n">jacobian</span><span class="p">(</span><span class="k">lambda</span> <span class="n">p</span><span class="p">:</span> <span class="n">jnp</span><span class="o">.</span><span class="n">tanh</span><span class="p">(</span><span class="n">p</span><span class="p">[</span><span class="s2">"w"</span><span class="p">])</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">gauss_newton</span><span class="p">(</span><span class="n">J</span><span class="p">,</span> <span class="n">damping</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="k">try</span><span class="p">:</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">128</span><span class="p">)),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">H</span><span class="p">:</span> <span class="s2">"H"</span><span class="p">})</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="k">except</span> <span class="n">stx</span><span class="o">.</span><span class="n">PlanningError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">MATRIX_FREE</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">params</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"w"</span><span class="p">:</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="mi">8</span><span class="p">,</span> <span class="mi">16</span><span class="p">))}</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">J</span> <span class="o">=</span> <span class="n">pytree_coordinates</span><span class="p">(</span><span class="n">params</span><span class="p">)</span><span class="o">.</span><span class="n">jacobian</span><span class="p">(</span><span class="k">lambda</span> <span class="n">p</span><span class="p">:</span> <span class="n">jnp</span><span class="o">.</span><span class="n">tanh</span><span class="p">(</span><span class="n">p</span><span class="p">[</span><span class="s2">"w"</span><span class="p">])</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">gauss_newton</span><span class="p">(</span><span class="n">J</span><span class="p">,</span> <span class="n">damping</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="k">try</span><span class="p">:</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">H</span><span class="p">)</span> <span class="o">@</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">128</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">MATRIX_FREE</span><span class="p">,</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">H</span><span class="p">:</span> <span class="s2">"H"</span><span class="p">})</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="k">except</span> <span class="n">stx</span><span class="o">.</span><span class="n">PlanningError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>cannot answer  solve(H, y)
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  at       H
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>  missing  lu: forming the matrix needs 64 entries; the limit is 0
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>           woodbury [update H.terms[0]]: unmet Apply
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  options  limits=stx.Limits(form=64)
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>           limits=stx.Limits(form=16384)
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>           stx.solve(H, y, method=stx.BiCGSTAB())
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>           stx.solve(H, y, method=stx.Chebyshev())
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>           stx.solve(H, y, method=stx.FlexibleCG())
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>           stx.solve(H, y, method=stx.FlexibleGMRES())
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>           stx.solve(H, y, method=stx.BlockCG())
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>           stx.solve(H, y, method=stx.BlockGMRES())
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>           stx.solve(H, y, method=stx.CG())
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>           stx.solve(H, y, method=stx.MINRES())
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>           stx.solve(H, y, method=stx.GMRES())
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>  missing  lu: forming the matrix needs 64 entries; Limits.max_dense_entries is 0
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>           woodbury [update: H.terms[0]]: needs apply(…)
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  options  stx.solve(H, y, method=stx.Auto())
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>           limits=stx.Limits(max_dense_entries=64)
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>           limits=stx.Limits(max_dense_entries=16384)
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>           stx.solve(H, y, method=stx.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
 </code></pre></div>
 <p><code>curvature.gauss_newton(J, damping=1.0)</code> is the operator <span class="arithmatex">\(J^{\mathsf T} J + \lambda I\)</span>
 with the damping written by you; Structax never adds any of its own. <code>jacobian</code>
@@ -3163,11 +3193,12 @@ left are the Krylov methods in the list. CG fits: the matrix is symmetric positi
 definite.</p>
 <h2 id="one-step-five-frameworks">One step, five frameworks<a class="headerlink" href="#one-step-five-frameworks" title="Permanent link">&para;</a></h2>
 <p>Every tab trains the same <span class="arithmatex">\(1 \to 32 \to 32 \to 1\)</span> tanh network for eight steps, and
-every step is one <code>stx.compute</code>:</p>
+every step is one call to <code>stx.results</code>, which returns the step with its status and
+diagnostics so the loop can print the CG iteration count:</p>
 <ol>
-<li><code>coords = space(model)</code> flattens the parameters into a vector;</li>
+<li><code>coords = module_coordinates(model)</code> flattens the parameters into a vector;</li>
 <li><code>coords.jacobian(residual)</code> is <span class="arithmatex">\(J\)</span>, applied by JVPs and VJPs;</li>
-<li><code>stx.solve(H, -g, method=cg)</code> runs CG on <span class="arithmatex">\(J^{\mathsf T} J + I\)</span>, under <code>Limits(form=0)</code>;</li>
+<li><code>stx.solve(H, -g, method=cg)</code> runs CG on <span class="arithmatex">\(J^{\mathsf T} J + I\)</span> under <code>MATRIX_FREE</code>;</li>
 <li>the step is mapped back into the framework's own parameter structure.</li>
 </ol>
 <p>The step's status is <code>OK</code> only when CG meets the tolerance you set; otherwise it is
@@ -3212,10 +3243,10 @@ whole step, model derivatives and CG iterations included, into one program.</p>
 <a id="__codelineno-4-31" name="__codelineno-4-31" href="#__codelineno-4-31"></a>
 <a id="__codelineno-4-32" name="__codelineno-4-32" href="#__codelineno-4-32"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-4-33" name="__codelineno-4-33" href="#__codelineno-4-33"></a><span class="k">def</span><span class="w"> </span><span class="nf">gauss_newton_step</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
-<a id="__codelineno-4-34" name="__codelineno-4-34" href="#__codelineno-4-34"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<a id="__codelineno-4-34" name="__codelineno-4-34" href="#__codelineno-4-34"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">pytree_coordinates</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 <a id="__codelineno-4-35" name="__codelineno-4-35" href="#__codelineno-4-35"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">gauss_newton</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">jacobian</span><span class="p">(</span><span class="n">residual</span><span class="p">),</span> <span class="n">damping</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
 <a id="__codelineno-4-36" name="__codelineno-4-36" href="#__codelineno-4-36"></a>    <span class="n">g</span> <span class="o">=</span> <span class="n">coords</span><span class="o">.</span><span class="n">ravel</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="n">loss</span><span class="p">)(</span><span class="n">params</span><span class="p">))</span>
-<a id="__codelineno-4-37" name="__codelineno-4-37" href="#__codelineno-4-37"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-4-37" name="__codelineno-4-37" href="#__codelineno-4-37"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">MATRIX_FREE</span><span class="p">)</span>
 <a id="__codelineno-4-38" name="__codelineno-4-38" href="#__codelineno-4-38"></a>    <span class="k">return</span> <span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">vector</span> <span class="o">+</span> <span class="n">delta</span><span class="o">.</span><span class="n">value</span><span class="p">),</span> <span class="n">delta</span>
 <a id="__codelineno-4-39" name="__codelineno-4-39" href="#__codelineno-4-39"></a>
 <a id="__codelineno-4-40" name="__codelineno-4-40" href="#__codelineno-4-40"></a>
@@ -3239,7 +3270,7 @@ whole step, model derivatives and CG iterations included, into one program.</p>
 <details class="success">
 <summary>One step checked against a dense solve</summary>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">_</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="n">gauss_newton_step</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">pytree_coordinates</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">J</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jacfwd</span><span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="n">residual</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">v</span><span class="p">)))(</span><span class="n">coords</span><span class="o">.</span><span class="n">vector</span><span class="p">)</span>
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">H</span> <span class="o">=</span> <span class="n">J</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">J</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">expected</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">J</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">params</span><span class="p">))</span>
@@ -3302,7 +3333,7 @@ returns only the Structax result.</p>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">flax</span><span class="w"> </span><span class="kn">import</span> <span class="n">nnx</span>
 <a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.flax</span><span class="w"> </span><span class="kn">import</span> <span class="n">space</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.flax</span><span class="w"> </span><span class="kn">import</span> <span class="n">module_coordinates</span>
 <a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
 <a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x_data</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">y_data</span><span class="p">)</span>
@@ -3335,10 +3366,10 @@ returns only the Structax result.</p>
 <a id="__codelineno-9-35" name="__codelineno-9-35" href="#__codelineno-9-35"></a>
 <a id="__codelineno-9-36" name="__codelineno-9-36" href="#__codelineno-9-36"></a><span class="nd">@nnx</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-9-37" name="__codelineno-9-37" href="#__codelineno-9-37"></a><span class="k">def</span><span class="w"> </span><span class="nf">gauss_newton_step</span><span class="p">(</span><span class="n">model</span><span class="p">):</span>
-<a id="__codelineno-9-38" name="__codelineno-9-38" href="#__codelineno-9-38"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+<a id="__codelineno-9-38" name="__codelineno-9-38" href="#__codelineno-9-38"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">module_coordinates</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
 <a id="__codelineno-9-39" name="__codelineno-9-39" href="#__codelineno-9-39"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">gauss_newton</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">jacobian</span><span class="p">(</span><span class="n">residual</span><span class="p">),</span> <span class="n">damping</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
 <a id="__codelineno-9-40" name="__codelineno-9-40" href="#__codelineno-9-40"></a>    <span class="n">g</span> <span class="o">=</span> <span class="n">coords</span><span class="o">.</span><span class="n">ravel</span><span class="p">(</span><span class="n">nnx</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="n">loss</span><span class="p">)(</span><span class="n">model</span><span class="p">))</span>
-<a id="__codelineno-9-41" name="__codelineno-9-41" href="#__codelineno-9-41"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-9-41" name="__codelineno-9-41" href="#__codelineno-9-41"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">MATRIX_FREE</span><span class="p">)</span>
 <a id="__codelineno-9-42" name="__codelineno-9-42" href="#__codelineno-9-42"></a>    <span class="n">nnx</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">coords</span><span class="o">.</span><span class="n">state</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">vector</span> <span class="o">+</span> <span class="n">delta</span><span class="o">.</span><span class="n">value</span><span class="p">))</span>
 <a id="__codelineno-9-43" name="__codelineno-9-43" href="#__codelineno-9-43"></a>    <span class="k">return</span> <span class="n">delta</span>
 <a id="__codelineno-9-44" name="__codelineno-9-44" href="#__codelineno-9-44"></a>
@@ -3362,7 +3393,7 @@ returns only the Structax result.</p>
 </code></pre></div>
 <details class="success">
 <summary>One step checked against a dense solve</summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">module_coordinates</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">J</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jacfwd</span><span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="n">residual</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">v</span><span class="p">)))(</span><span class="n">coords</span><span class="o">.</span><span class="n">vector</span><span class="p">)</span>
 <a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">expected</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">J</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">J</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">size</span><span class="p">),</span> <span class="o">-</span><span class="n">J</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">model</span><span class="p">))</span>
 <a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="n">delta</span> <span class="o">=</span> <span class="n">gauss_newton_step</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
@@ -3378,7 +3409,7 @@ adapter <code>structax.interop.jax</code> handles it and <code>jax.jit</code> co
 <a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">flax.linen</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">nn</span>
 <a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.jax</span><span class="w"> </span><span class="kn">import</span> <span class="n">space</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.jax</span><span class="w"> </span><span class="kn">import</span> <span class="n">pytree_coordinates</span>
 <a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>
 <a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x_data</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">y_data</span><span class="p">)</span>
@@ -3408,10 +3439,10 @@ adapter <code>structax.interop.jax</code> handles it and <code>jax.jit</code> co
 <a id="__codelineno-12-32" name="__codelineno-12-32" href="#__codelineno-12-32"></a>
 <a id="__codelineno-12-33" name="__codelineno-12-33" href="#__codelineno-12-33"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-12-34" name="__codelineno-12-34" href="#__codelineno-12-34"></a><span class="k">def</span><span class="w"> </span><span class="nf">gauss_newton_step</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
-<a id="__codelineno-12-35" name="__codelineno-12-35" href="#__codelineno-12-35"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<a id="__codelineno-12-35" name="__codelineno-12-35" href="#__codelineno-12-35"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">pytree_coordinates</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 <a id="__codelineno-12-36" name="__codelineno-12-36" href="#__codelineno-12-36"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">gauss_newton</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">jacobian</span><span class="p">(</span><span class="n">residual</span><span class="p">),</span> <span class="n">damping</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
 <a id="__codelineno-12-37" name="__codelineno-12-37" href="#__codelineno-12-37"></a>    <span class="n">g</span> <span class="o">=</span> <span class="n">coords</span><span class="o">.</span><span class="n">ravel</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="n">loss</span><span class="p">)(</span><span class="n">params</span><span class="p">))</span>
-<a id="__codelineno-12-38" name="__codelineno-12-38" href="#__codelineno-12-38"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-12-38" name="__codelineno-12-38" href="#__codelineno-12-38"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">MATRIX_FREE</span><span class="p">)</span>
 <a id="__codelineno-12-39" name="__codelineno-12-39" href="#__codelineno-12-39"></a>    <span class="k">return</span> <span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">vector</span> <span class="o">+</span> <span class="n">delta</span><span class="o">.</span><span class="n">value</span><span class="p">),</span> <span class="n">delta</span>
 <a id="__codelineno-12-40" name="__codelineno-12-40" href="#__codelineno-12-40"></a>
 <a id="__codelineno-12-41" name="__codelineno-12-41" href="#__codelineno-12-41"></a>
@@ -3435,7 +3466,7 @@ adapter <code>structax.interop.jax</code> handles it and <code>jax.jit</code> co
 <details class="success">
 <summary>One step checked against a dense solve</summary>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="n">_</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="n">gauss_newton_step</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">pytree_coordinates</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">J</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jacfwd</span><span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="n">residual</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">v</span><span class="p">)))(</span><span class="n">coords</span><span class="o">.</span><span class="n">vector</span><span class="p">)</span>
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">expected</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">J</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">J</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">size</span><span class="p">),</span> <span class="o">-</span><span class="n">J</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">params</span><span class="p">))</span>
 <a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">delta</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">expected</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-9</span><span class="p">)</span>
@@ -3444,13 +3475,13 @@ adapter <code>structax.interop.jax</code> handles it and <code>jax.jit</code> co
 </div>
 <div class="tabbed-block">
 <p>An Equinox model is a pytree with arrays and non-array leaves (the activation).
-<code>eqx.filter_jit</code> traces only the arrays, <code>structax.interop.equinox.space</code> gives
+<code>eqx.filter_jit</code> traces only the arrays, <code>module_coordinates</code> gives
 coordinates to those arrays alone, and <code>eqx.apply_updates</code> adds the step.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># pip install "structax[equinox]"</span>
 <a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">equinox</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">eqx</span>
 <a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.equinox</span><span class="w"> </span><span class="kn">import</span> <span class="n">space</span>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.equinox</span><span class="w"> </span><span class="kn">import</span> <span class="n">module_coordinates</span>
 <a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>
 <a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x_data</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">y_data</span><span class="p">)</span>
@@ -3469,10 +3500,10 @@ coordinates to those arrays alone, and <code>eqx.apply_updates</code> adds the s
 <a id="__codelineno-15-21" name="__codelineno-15-21" href="#__codelineno-15-21"></a>
 <a id="__codelineno-15-22" name="__codelineno-15-22" href="#__codelineno-15-22"></a><span class="nd">@eqx</span><span class="o">.</span><span class="n">filter_jit</span>
 <a id="__codelineno-15-23" name="__codelineno-15-23" href="#__codelineno-15-23"></a><span class="k">def</span><span class="w"> </span><span class="nf">gauss_newton_step</span><span class="p">(</span><span class="n">model</span><span class="p">):</span>
-<a id="__codelineno-15-24" name="__codelineno-15-24" href="#__codelineno-15-24"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+<a id="__codelineno-15-24" name="__codelineno-15-24" href="#__codelineno-15-24"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">module_coordinates</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
 <a id="__codelineno-15-25" name="__codelineno-15-25" href="#__codelineno-15-25"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">gauss_newton</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">jacobian</span><span class="p">(</span><span class="n">residual</span><span class="p">),</span> <span class="n">damping</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
 <a id="__codelineno-15-26" name="__codelineno-15-26" href="#__codelineno-15-26"></a>    <span class="n">g</span> <span class="o">=</span> <span class="n">coords</span><span class="o">.</span><span class="n">ravel</span><span class="p">(</span><span class="n">eqx</span><span class="o">.</span><span class="n">filter_grad</span><span class="p">(</span><span class="n">loss</span><span class="p">)(</span><span class="n">model</span><span class="p">))</span>
-<a id="__codelineno-15-27" name="__codelineno-15-27" href="#__codelineno-15-27"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-15-27" name="__codelineno-15-27" href="#__codelineno-15-27"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">MATRIX_FREE</span><span class="p">)</span>
 <a id="__codelineno-15-28" name="__codelineno-15-28" href="#__codelineno-15-28"></a>    <span class="k">return</span> <span class="n">eqx</span><span class="o">.</span><span class="n">apply_updates</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">delta</span><span class="o">.</span><span class="n">value</span><span class="p">)),</span> <span class="n">delta</span>
 <a id="__codelineno-15-29" name="__codelineno-15-29" href="#__codelineno-15-29"></a>
 <a id="__codelineno-15-30" name="__codelineno-15-30" href="#__codelineno-15-30"></a>
@@ -3497,7 +3528,7 @@ coordinates to those arrays alone, and <code>eqx.apply_updates</code> adds the s
 <details class="success">
 <summary>One step checked against a dense solve</summary>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="n">_</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="n">gauss_newton_step</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">module_coordinates</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
 <a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="n">J</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jacfwd</span><span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="n">residual</span><span class="p">(</span><span class="n">eqx</span><span class="o">.</span><span class="n">apply_updates</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">v</span><span class="p">))))(</span>
 <a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>    <span class="n">jnp</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
 <a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="p">)</span>
@@ -3508,13 +3539,13 @@ coordinates to those arrays alone, and <code>eqx.apply_updates</code> adds the s
 </div>
 <div class="tabbed-block">
 <p>PyTorch runs eagerly, with derivatives through <code>torch.autograd</code> and <code>torch.func</code>.
-<code>space(model)</code> reads the module's named parameters; <code>jacobian(residual, x)</code>
+<code>module_coordinates(model)</code> reads the module's named parameters; <code>jacobian(residual, x)</code>
 passes the input through to the residual, and the step is added to the parameters
 in place under <code>torch.no_grad()</code>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># pip install "structax[torch]"</span>
 <a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.torch</span><span class="w"> </span><span class="kn">import</span> <span class="n">space</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop.torch</span><span class="w"> </span><span class="kn">import</span> <span class="n">module_coordinates</span>
 <a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>
 <a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="n">x_t</span><span class="p">,</span> <span class="n">y_t</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">x_data</span><span class="p">),</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">y_data</span><span class="p">)</span>
 <a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="n">torch</span><span class="o">.</span><span class="n">manual_seed</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
@@ -3539,11 +3570,11 @@ in place under <code>torch.no_grad()</code>.</p>
 <a id="__codelineno-18-26" name="__codelineno-18-26" href="#__codelineno-18-26"></a>
 <a id="__codelineno-18-27" name="__codelineno-18-27" href="#__codelineno-18-27"></a>
 <a id="__codelineno-18-28" name="__codelineno-18-28" href="#__codelineno-18-28"></a><span class="k">def</span><span class="w"> </span><span class="nf">gauss_newton_step</span><span class="p">(</span><span class="n">model</span><span class="p">):</span>
-<a id="__codelineno-18-29" name="__codelineno-18-29" href="#__codelineno-18-29"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+<a id="__codelineno-18-29" name="__codelineno-18-29" href="#__codelineno-18-29"></a>    <span class="n">coords</span> <span class="o">=</span> <span class="n">module_coordinates</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
 <a id="__codelineno-18-30" name="__codelineno-18-30" href="#__codelineno-18-30"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">gauss_newton</span><span class="p">(</span><span class="n">coords</span><span class="o">.</span><span class="n">jacobian</span><span class="p">(</span><span class="n">residual</span><span class="p">,</span> <span class="n">x_t</span><span class="p">),</span> <span class="n">damping</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
 <a id="__codelineno-18-31" name="__codelineno-18-31" href="#__codelineno-18-31"></a>    <span class="n">names</span><span class="p">,</span> <span class="n">params</span> <span class="o">=</span> <span class="nb">zip</span><span class="p">(</span><span class="o">*</span><span class="n">model</span><span class="o">.</span><span class="n">named_parameters</span><span class="p">())</span>
 <a id="__codelineno-18-32" name="__codelineno-18-32" href="#__codelineno-18-32"></a>    <span class="n">g</span> <span class="o">=</span> <span class="n">coords</span><span class="o">.</span><span class="n">ravel</span><span class="p">(</span><span class="nb">dict</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">names</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">autograd</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="n">loss</span><span class="p">(</span><span class="n">model</span><span class="p">),</span> <span class="n">params</span><span class="p">))))</span>
-<a id="__codelineno-18-33" name="__codelineno-18-33" href="#__codelineno-18-33"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-18-33" name="__codelineno-18-33" href="#__codelineno-18-33"></a>    <span class="n">delta</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="o">-</span><span class="n">g</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">MATRIX_FREE</span><span class="p">)</span>
 <a id="__codelineno-18-34" name="__codelineno-18-34" href="#__codelineno-18-34"></a>    <span class="k">with</span> <span class="n">torch</span><span class="o">.</span><span class="n">no_grad</span><span class="p">():</span>
 <a id="__codelineno-18-35" name="__codelineno-18-35" href="#__codelineno-18-35"></a>        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">update</span> <span class="ow">in</span> <span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">delta</span><span class="o">.</span><span class="n">value</span><span class="p">)</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
 <a id="__codelineno-18-36" name="__codelineno-18-36" href="#__codelineno-18-36"></a>            <span class="n">model</span><span class="o">.</span><span class="n">get_parameter</span><span class="p">(</span><span class="n">name</span><span class="p">)</span><span class="o">.</span><span class="n">add_</span><span class="p">(</span><span class="n">update</span><span class="p">)</span>
@@ -3568,7 +3599,7 @@ in place under <code>torch.no_grad()</code>.</p>
 </code></pre></div>
 <details class="success">
 <summary>One step checked against a dense solve</summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">space</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="n">coords</span> <span class="o">=</span> <span class="n">module_coordinates</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
 <a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="n">J</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">func</span><span class="o">.</span><span class="n">jacrev</span><span class="p">(</span>
 <a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>    <span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">func</span><span class="o">.</span><span class="n">functional_call</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">coords</span><span class="o">.</span><span class="n">unravel</span><span class="p">(</span><span class="n">v</span><span class="p">),</span> <span class="p">(</span><span class="n">x_t</span><span class="p">,))[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">y_t</span>
 <a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="p">)(</span><span class="n">coords</span><span class="o">.</span><span class="n">vector</span><span class="p">)</span>
@@ -3604,12 +3635,12 @@ error bars on exactly that.</p>
 <p><img alt="The fitted functions" src="../../figures/examples/second-order-fit-light.svg#only-light" />
 <img alt="The fitted functions" src="../../figures/examples/second-order-fit-dark.svg#only-dark" /></p>
 <h2 id="what-structax-did">What Structax did<a class="headerlink" href="#what-structax-did" title="Permanent link">&para;</a></h2>
-<p>Each Gauss–Newton step is one <code>stx.compute</code>. <code>space(model)</code> gives the parameters
+<p>Each Gauss–Newton step is one <code>stx.results</code>. <code>module_coordinates(model)</code> gives the parameters
 flat coordinates, and <code>jacobian</code> wraps the residual function as an operator that
 can only be applied: a product <span class="arithmatex">\(J v\)</span> is a Jacobian-vector product of the model and
 <span class="arithmatex">\(J^{\mathsf T} u\)</span> a vector-Jacobian product. No <span class="arithmatex">\(64 \times 1{,}153\)</span> Jacobian and no
 <span class="arithmatex">\(1{,}153 \times 1{,}153\)</span> curvature matrix exists at any point, and
-<code>stx.Limits(form=0)</code> would have refused a plan that built one. The dense checks
+<code>stx.Limits(max_dense_entries=0)</code> would have refused a plan that built one. The dense checks
 in each tab form both, once, only to confirm the answer.</p>
 <p>The same code scales: the memory of a step is a few parameter-sized vectors, and
 its cost is the CG iterations times a forward and a backward pass. See

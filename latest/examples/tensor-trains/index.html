@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.2/examples/tensor-trains/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/tensor-trains/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1383,6 +1385,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#train-arithmetic-and-rounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Train arithmetic and rounding
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#apply-it-in-ten-dimensions" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1409,6 +1422,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Stay in train form at <span class="arithmatex">\(d = 50\)</span>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#derivatives-in-train-form" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Derivatives in train form
       </span>
     </span>
   </a>
@@ -1729,6 +1753,8 @@
       
         
       
+        
+      
     
     
     
@@ -1788,6 +1814,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -2850,6 +2903,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#train-arithmetic-and-rounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Train arithmetic and rounding
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#apply-it-in-ten-dimensions" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2876,6 +2940,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Stay in train form at <span class="arithmatex">\(d = 50\)</span>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#derivatives-in-train-form" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Derivatives in train form
       </span>
     </span>
   </a>
@@ -3036,9 +3111,8 @@
 </div>
 <p>A function of <span class="arithmatex">\(d\)</span> variables sampled on a grid with <span class="arithmatex">\(n\)</span> points per axis has <span class="arithmatex">\(n^d\)</span>
 values. For <span class="arithmatex">\(n = 4\)</span> and <span class="arithmatex">\(d = 10\)</span> that is a million; for <span class="arithmatex">\(d = 50\)</span> it is <span class="arithmatex">\(10^{30}\)</span>,
-more numbers than any computer will ever store. This is the curse of
-dimensionality, and it is what quantum many-body states, high-dimensional
-Fokker–Planck equations and parametric PDEs run into.</p>
+more numbers than any computer will ever store. Quantum many-body states,
+high-dimensional Fokker–Planck equations and parametric PDEs all meet this wall.</p>
 <p>Many of the operators that act on such functions are nevertheless simple. The
 discrete Laplacian is the Kronecker sum of the one-dimensional second difference <span class="arithmatex">\(T\)</span>
 over the <span class="arithmatex">\(d\)</span> axes,</p>
@@ -3047,11 +3121,12 @@ L = \sum_{k=1}^{d} I \otimes \cdots \otimes \underbrace{T}_{k\text{-th}}
 \otimes \cdots \otimes I ,
 \]</div>
 <p>a sum of <span class="arithmatex">\(d\)</span> terms, each of which differentiates along one axis and leaves the
-others alone. A <strong>tensor train</strong>, or matrix product operator, writes <span class="arithmatex">\(L\)</span> as a chain
-of <span class="arithmatex">\(d\)</span> small cores, one per axis, linked by a bond of rank 2. Read the chain from
-left to right as a two-state machine: state 1 means "the <span class="arithmatex">\(T\)</span> has not been placed
-yet", state 2 means "it has". Each core either stays in state 1 and applies <span class="arithmatex">\(I\)</span>,
-moves to state 2 and applies <span class="arithmatex">\(T\)</span>, or stays in state 2 and applies <span class="arithmatex">\(I\)</span>:</p>
+others alone. Each term is a <strong>tensor train</strong> (a matrix product operator) of bond
+rank 1: a chain of <span class="arithmatex">\(d\)</span> small cores, one per axis. Their sum is again a train, and
+it compresses to bond rank 2. Read the compressed chain from left to right as a
+two-state machine: state 1 means "the <span class="arithmatex">\(T\)</span> has not been placed yet", state 2 means
+"it has". Each core either stays in state 1 and applies <span class="arithmatex">\(I\)</span>, moves to state 2 and
+applies <span class="arithmatex">\(T\)</span>, or stays in state 2 and applies <span class="arithmatex">\(I\)</span>:</p>
 <div class="arithmatex">\[
 L = \begin{bmatrix} T &amp; I \end{bmatrix}
 \begin{bmatrix} I &amp; 0 \\ T &amp; I \end{bmatrix}
@@ -3060,15 +3135,19 @@ L = \begin{bmatrix} T &amp; I \end{bmatrix}
 \begin{bmatrix} I \\ T \end{bmatrix},
 \]</div>
 <p>where the products of the <span class="arithmatex">\(n \times n\)</span> blocks are Kronecker products. Every path
-through the chain places exactly one <span class="arithmatex">\(T\)</span>, so the chain sums the <span class="arithmatex">\(d\)</span> terms. Storing
-it takes <span class="arithmatex">\(O(d n^2)\)</span> numbers, linear in <span class="arithmatex">\(d\)</span>. You will see the train applied and
-inverted on a million grid points, and a quadratic form evaluated on <span class="arithmatex">\(10^{30}\)</span>.</p>
+through the chain places exactly one <span class="arithmatex">\(T\)</span>, so the chain sums the <span class="arithmatex">\(d\)</span> terms, in
+<span class="arithmatex">\(O(d n^2)\)</span> stored numbers.</p>
+<p>In Structax a train is an operator like any other. <code>A + B</code> and <code>A @ B</code> of trains
+are ordinary expressions; the planner contracts them core by core when that is
+cheaper, and <code>tensor_train_round</code> turns an expression of trains back into one
+compressed train. This notebook applies and inverts the train on a million grid
+points, then evaluates and differentiates a quadratic form on <span class="arithmatex">\(10^{30}\)</span>.</p>
 <p><strong>Hardware:</strong> CPU. A GPU is optional, for larger grids or higher dimensions.</p>
-<p><strong>You'll use:</strong> <code>stx.tensor_train</code>, <code>stx.tensor_train_add</code> and
-<code>stx.tensor_train_matmul</code> (<a href="../../reference/structures/">Structures</a>), <code>stx.CG</code>
-(<a href="../../reference/methods/">Methods</a>), <code>stx.apply</code>, <code>stx.solve</code> and <code>stx.trace</code>
-(<a href="../../reference/queries/">Queries</a>), and <code>stx.plan</code> with <code>plan.forms</code> and
-<code>plan.cost</code> (<a href="../../reference/planning/">Planning</a>).</p>
+<p><strong>You'll use:</strong> <code>tensor_train</code> and <code>tensor_train_round</code> from <code>stx.structures</code>
+(<a href="../../reference/structures/">Structures</a>), <code>stx.CG</code>
+(<a href="../../reference/methods/">Methods</a>), <code>stx.solve</code> and <code>stx.trace</code>
+(<a href="../../reference/queries/">Queries</a>), and the <code>@stx.compute</code> decorator with its
+<code>cost</code>, <code>explain</code> and <code>results</code> (<a href="../../reference/planning/">Planning</a>).</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">reduce</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3076,86 +3155,109 @@ inverted on a million grid points, and a quadratic form evaluated on <span class
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">NO_FORM</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">form</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">4</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="n">t</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">i</span><span class="p">,</span> <span class="n">zero</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.structures</span><span class="w"> </span><span class="kn">import</span> <span class="n">tensor_train</span><span class="p">,</span> <span class="n">tensor_train_round</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">NO_FORM</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">4</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">t</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">i</span><span class="p">,</span> <span class="n">zero</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="k">def</span><span class="w"> </span><span class="nf">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="o">*</span><span class="n">properties</span><span class="p">):</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="w">    </span><span class="sd">"""The d-dimensional Laplacian as a train of cores (left bond, row, column, right bond)."""</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="n">first</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">t</span><span class="p">,</span> <span class="n">i</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)[</span><span class="kc">None</span><span class="p">]</span>
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="n">middle</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">zero</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">t</span><span class="p">,</span> <span class="n">i</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)])</span>
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>    <span class="n">last</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">t</span><span class="p">])[</span><span class="o">...</span><span class="p">,</span> <span class="kc">None</span><span class="p">]</span>
-<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">tensor_train</span><span class="p">([</span><span class="n">first</span><span class="p">]</span> <span class="o">+</span> <span class="p">[</span><span class="n">middle</span><span class="p">]</span> <span class="o">*</span> <span class="p">(</span><span class="n">d</span> <span class="o">-</span> <span class="mi">2</span><span class="p">)</span> <span class="o">+</span> <span class="p">[</span><span class="n">last</span><span class="p">],</span> <span class="o">*</span><span class="n">properties</span><span class="p">)</span>
-<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>
-<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>
-<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"cores at d = 4:"</span><span class="p">,</span> <span class="p">[</span><span class="n">core</span><span class="o">.</span><span class="n">shape</span> <span class="k">for</span> <span class="n">core</span> <span class="ow">in</span> <span class="n">laplacian</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">cores</span><span class="p">])</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="k">def</span><span class="w"> </span><span class="nf">axis_term</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">k</span><span class="p">):</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="w">    </span><span class="sd">"""I ⊗ ⋯ ⊗ T ⊗ ⋯ ⊗ I, with T on axis k, as a train of bond rank 1."""</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="k">return</span> <span class="n">tensor_train</span><span class="p">([(</span><span class="n">t</span> <span class="k">if</span> <span class="n">j</span> <span class="o">==</span> <span class="n">k</span> <span class="k">else</span> <span class="n">i</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">)])</span>
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="k">def</span><span class="w"> </span><span class="nf">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="o">*</span><span class="n">properties</span><span class="p">):</span>
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="w">    </span><span class="sd">"""The d-dimensional Laplacian as a train of cores (left bond, row, column, right bond)."""</span>
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>    <span class="n">first</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">t</span><span class="p">,</span> <span class="n">i</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)[</span><span class="kc">None</span><span class="p">]</span>
+<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>    <span class="n">middle</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">zero</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">t</span><span class="p">,</span> <span class="n">i</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)])</span>
+<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>    <span class="n">last</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">i</span><span class="p">,</span> <span class="n">t</span><span class="p">])[</span><span class="o">...</span><span class="p">,</span> <span class="kc">None</span><span class="p">]</span>
+<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>    <span class="k">return</span> <span class="n">tensor_train</span><span class="p">([</span><span class="n">first</span><span class="p">]</span> <span class="o">+</span> <span class="p">[</span><span class="n">middle</span><span class="p">]</span> <span class="o">*</span> <span class="p">(</span><span class="n">d</span> <span class="o">-</span> <span class="mi">2</span><span class="p">)</span> <span class="o">+</span> <span class="p">[</span><span class="n">last</span><span class="p">],</span> <span class="o">*</span><span class="n">properties</span><span class="p">)</span>
+<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>
+<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>
+<a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"cores at d = 4:"</span><span class="p">,</span> <span class="p">[</span><span class="n">core</span><span class="o">.</span><span class="n">shape</span> <span class="k">for</span> <span class="n">core</span> <span class="ow">in</span> <span class="n">laplacian</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">cores</span><span class="p">])</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>cores at d = 4: [(1, 4, 4, 2), (2, 4, 4, 2), (2, 4, 4, 2), (2, 4, 4, 1)]
 </code></pre></div>
-<h2 id="apply-it-in-ten-dimensions">Apply it in ten dimensions<a class="headerlink" href="#apply-it-in-ten-dimensions" title="Permanent link">&para;</a></h2>
-<p>With <span class="arithmatex">\(d = 10\)</span>, <span class="arithmatex">\(L\)</span> acts on vectors of length <span class="arithmatex">\(4^{10} = 1{,}048{,}576\)</span>. The vector
-here is dense, so the product still touches all its entries: it contracts the
-vector with the ten cores in turn, each contraction a small tensor product over one
-axis, at <span class="arithmatex">\(O(d r^2 n^{d+1})\)</span> work for bond rank <span class="arithmatex">\(r\)</span>. <code>stx.plan</code> shows that the plan
-forms nothing and what it costs before anything runs.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">d</span> <span class="o">=</span> <span class="mi">10</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">a</span> <span class="o">=</span> <span class="n">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">x</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="n">d</span><span class="p">)</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">x</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="nb">print</span><span class="p">(</span><span class="n">a</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="s2">"formed:"</span><span class="p">,</span> <span class="n">plan</span><span class="o">.</span><span class="n">forms</span><span class="p">)</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="nb">print</span><span class="p">(</span><span class="n">plan</span><span class="o">.</span><span class="n">cost</span><span class="p">())</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">apply</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">x</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">))</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">ax</span> <span class="o">=</span> <span class="n">apply</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"status:"</span><span class="p">,</span> <span class="n">ax</span><span class="o">.</span><span class="n">status_name</span><span class="p">)</span>
+<h2 id="train-arithmetic-and-rounding">Train arithmetic and rounding<a class="headerlink" href="#train-arithmetic-and-rounding" title="Permanent link">&para;</a></h2>
+<p>Written as the mathematics reads, <span class="arithmatex">\(L\)</span> is the sum of the <code>axis_term(d, k)</code>.
+That expression is a <code>Sum</code> of <span class="arithmatex">\(d\)</span> trains, not yet a train. <code>tensor_train_round</code>
+merges the terms exactly, stacking their bonds into one train of bond rank <span class="arithmatex">\(d\)</span>, and
+then truncates each bond by an SVD sweep, keeping the singular values above <code>rtol</code>
+relative to the Frobenius norm. For the Laplacian it finds the rank-2 chain above.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">d</span> <span class="o">=</span> <span class="mi">8</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">terms</span> <span class="o">=</span> <span class="p">[</span><span class="n">axis_term</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">)]</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">written</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">terms</span><span class="p">[</span><span class="mi">1</span><span class="p">:],</span> <span class="n">start</span><span class="o">=</span><span class="n">terms</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">rounded</span> <span class="o">=</span> <span class="n">tensor_train_round</span><span class="p">(</span><span class="n">written</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="nb">print</span><span class="p">(</span><span class="nb">type</span><span class="p">(</span><span class="n">written</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="p">,</span> <span class="s2">"of"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">written</span><span class="o">.</span><span class="n">terms</span><span class="p">),</span> <span class="s2">"trains"</span><span class="p">)</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"bond ranks after rounding:"</span><span class="p">,</span> <span class="p">[</span><span class="n">core</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span> <span class="k">for</span> <span class="n">core</span> <span class="ow">in</span> <span class="n">rounded</span><span class="o">.</span><span class="n">cores</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]])</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>(1048576, 1048576) formed: {}
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>stage | flops | stored entries | depth
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>factor | 0 | 0 | 0
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>apply(K, y) | 150994944 | 19922945 | 10
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>checks | 3145734 | 2097161 | 9
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>status: OK
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>Sum of 8 trains
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>bond ranks after rounding: [2, 2, 2, 2, 2, 2, 2]
 </code></pre></div>
-<p><strong>What Structax did.</strong> The contraction takes about <span class="arithmatex">\(1.5 \times 10^8\)</span> flops, and
-<code>plan.forms</code> is empty: nothing was formed. Stored densely, <span class="arithmatex">\(L\)</span> would have <span class="arithmatex">\(10^{12}\)</span>
-entries; its train has 576.</p>
 <details class="success">
-<summary>Checked against the definition, and against a dense matrix at d = 3</summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">reshape</span><span class="p">((</span><span class="n">n</span><span class="p">,)</span> <span class="o">*</span> <span class="n">d</span><span class="p">)</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">expected</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">tensordot</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">grid</span><span class="p">,</span> <span class="n">axes</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">k</span><span class="p">)),</span> <span class="mi">0</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">))</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="nb">print</span><span class="p">(</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="s2">"matches the Kronecker sum axis by axis:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">ax</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">expected</span><span class="o">.</span><span class="n">ravel</span><span class="p">(),</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="p">)</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c1"># The rank-2 train, the exact sum of three rank-1 trains, and the dense Kronecker sum.</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="n">terms</span> <span class="o">=</span> <span class="p">[</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">tensor_train</span><span class="p">([(</span><span class="n">t</span> <span class="k">if</span> <span class="n">j</span> <span class="o">==</span> <span class="n">k</span> <span class="k">else</span> <span class="n">i</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">)])</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="p">]</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="n">dense</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">reduce</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">kron</span><span class="p">,</span> <span class="p">[</span><span class="n">t</span> <span class="k">if</span> <span class="n">j</span> <span class="o">==</span> <span class="n">k</span> <span class="k">else</span> <span class="n">i</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">)])</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="n">x3</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="mi">3</span><span class="p">)</span>
-<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">train</span> <span class="ow">in</span> <span class="p">(</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>    <span class="p">(</span><span class="s2">"rank-2 train"</span><span class="p">,</span> <span class="n">laplacian</span><span class="p">(</span><span class="mi">3</span><span class="p">)),</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>    <span class="p">(</span><span class="s2">"sum of 3 terms"</span><span class="p">,</span> <span class="n">reduce</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">tensor_train_add</span><span class="p">,</span> <span class="n">terms</span><span class="p">)),</span>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="p">):</span>
-<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>    <span class="n">agrees</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">train</span> <span class="o">@</span> <span class="n">x3</span><span class="p">)</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">dense</span> <span class="o">@</span> <span class="n">x3</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="nb">print</span><span class="p">(</span>
-<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: bond ranks </span><span class="si">{</span><span class="p">[</span><span class="n">core</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span><span class="w"> </span><span class="k">for</span><span class="w"> </span><span class="n">core</span><span class="w"> </span><span class="ow">in</span><span class="w"> </span><span class="n">train</span><span class="o">.</span><span class="n">cores</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]]</span><span class="si">}</span><span class="s2">, matches dense:"</span><span class="p">,</span> <span class="n">agrees</span>
-<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a>    <span class="p">)</span>
+<summary>Checked against the hand-built train and a dense matrix at d = 3</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">x8</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="n">d</span><span class="p">))</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">by_sum</span><span class="p">,</span> <span class="n">by_round</span><span class="p">,</span> <span class="n">by_hand</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="p">(</span><span class="n">written</span> <span class="o">@</span> <span class="n">x8</span><span class="p">,</span> <span class="n">rounded</span> <span class="o">@</span> <span class="n">x8</span><span class="p">,</span> <span class="n">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">@</span> <span class="n">x8</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="p">)</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"Σ terms, rounded and hand-built trains agree:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">by_sum</span><span class="p">,</span> <span class="n">by_round</span><span class="p">)))</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"rounded train equals the hand-built one:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">by_round</span><span class="p">,</span> <span class="n">by_hand</span><span class="p">)))</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="n">dense</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">reduce</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">kron</span><span class="p">,</span> <span class="p">[</span><span class="n">t</span> <span class="k">if</span> <span class="n">j</span> <span class="o">==</span> <span class="n">k</span> <span class="k">else</span> <span class="n">i</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">)])</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">small</span> <span class="o">=</span> <span class="n">tensor_train_round</span><span class="p">(</span><span class="n">axis_term</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">+</span> <span class="n">axis_term</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="o">+</span> <span class="n">axis_term</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"d = 3 matches the dense Kronecker sum:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">to_dense</span><span class="p">(</span><span class="n">small</span><span class="p">),</span> <span class="n">dense</span><span class="p">)))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>matches the Kronecker sum axis by axis: True
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>rank-2 train: bond ranks [2, 2], matches dense: True
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>sum of 3 terms: bond ranks [3, 3], matches dense: True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>Σ terms, rounded and hand-built trains agree: True
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>rounded train equals the hand-built one: True
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>d = 3 matches the dense Kronecker sum: True
 </code></pre></div>
 </details>
-<p><code>stx.tensor_train_add</code> adds trains exactly by stacking their cores, so the sum of
-the three Kronecker terms has bond rank 3, one more than it needs. The hand-built
-train above is the compressed form: bond rank 2 at every <span class="arithmatex">\(d\)</span>.</p>
+<p>Rounding happens once, outside any solve. Its result is an ordinary train that every
+later section reuses: the bond rank, not the number of terms, sets the cost of each
+product with <span class="arithmatex">\(L\)</span>.</p>
+<h2 id="apply-it-in-ten-dimensions">Apply it in ten dimensions<a class="headerlink" href="#apply-it-in-ten-dimensions" title="Permanent link">&para;</a></h2>
+<p>With <span class="arithmatex">\(d = 10\)</span>, <span class="arithmatex">\(L\)</span> acts on vectors of length <span class="arithmatex">\(4^{10} = 1{,}048{,}576\)</span>. The vector
+here is dense, so the product still touches all its entries: it contracts the vector
+with the ten cores in turn, each contraction a small tensor product over one axis, at
+<span class="arithmatex">\(O(d r^2 n^{d+1})\)</span> work for bond rank <span class="arithmatex">\(r\)</span>. A function decorated with <code>@stx.compute</code>
+returns the arrays its queries ask for; the same function also reports the plan's
+cost before anything runs.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">d</span> <span class="o">=</span> <span class="mi">10</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">L</span> <span class="o">=</span> <span class="n">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="k">def</span><span class="w"> </span><span class="nf">apply_laplacian</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>    <span class="k">return</span> <span class="n">L</span> <span class="o">@</span> <span class="n">x</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="n">x</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="n">d</span><span class="p">))</span>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="nb">print</span><span class="p">(</span><span class="n">L</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="nb">print</span><span class="p">(</span><span class="n">apply_laplacian</span><span class="o">.</span><span class="n">cost</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="n">Lx</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">apply_laplacian</span><span class="p">)(</span><span class="n">x</span><span class="p">)</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>(1048576, 1048576)
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>stage       |     flops | stored entries | depth
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>apply(K, x) | 150994944 |       19922945 |    10
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>checks      |   3145734 |        2097161 |     9
+</code></pre></div>
+<p><strong>What Structax did.</strong> The contraction takes about <span class="arithmatex">\(1.5 \times 10^8\)</span> flops and the
+plan stores no matrix: <code>Limits(max_dense_entries=0)</code> would have refused one. Stored
+densely, <span class="arithmatex">\(L\)</span> would have <span class="arithmatex">\(10^{12}\)</span> entries; its train has 576.</p>
+<details class="success">
+<summary>Checked against the definition, axis by axis</summary>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">((</span><span class="n">n</span><span class="p">,)</span> <span class="o">*</span> <span class="n">d</span><span class="p">)</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">expected</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">tensordot</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">grid</span><span class="p">,</span> <span class="n">axes</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">k</span><span class="p">)),</span> <span class="mi">0</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">))</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"matches the Kronecker sum axis by axis:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">Lx</span><span class="p">,</span> <span class="n">expected</span><span class="o">.</span><span class="n">ravel</span><span class="p">(),</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">))</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>matches the Kronecker sum axis by axis: True
+</code></pre></div>
+</details>
 <h2 id="solve-with-conjugate-gradients">Solve with conjugate gradients<a class="headerlink" href="#solve-with-conjugate-gradients" title="Permanent link">&para;</a></h2>
 <p><span class="arithmatex">\(L\)</span> is positive definite. Its eigenvalues are the sums
 <span class="arithmatex">\(\mu_{k_1} + \cdots + \mu_{k_d}\)</span> of eigenvalues of <span class="arithmatex">\(T\)</span>, so the smallest is
@@ -3163,28 +3265,34 @@ train above is the compressed form: bond rank 2 at every <span class="arithmatex
 <span class="arithmatex">\(\kappa = \mu_{\max}/\mu_{\min} \approx 9.5\)</span> does not depend on <span class="arithmatex">\(d\)</span>. Conjugate
 gradients therefore needs a number of iterations that stops growing with <span class="arithmatex">\(d\)</span>, each
 one a product with the train. The promise <code>stx.positive_definite</code> lets the plan use
-CG, and <code>jax.jit</code> compiles each solve once.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">cg_solve</span><span class="p">(</span><span class="n">d</span><span class="p">):</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="n">a</span> <span class="o">=</span> <span class="n">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="n">method</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="k">return</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="k">lambda</span> <span class="n">b</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">))</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="n">b</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="mi">10</span><span class="p">)</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="n">u</span> <span class="o">=</span> <span class="n">cg_solve</span><span class="p">(</span><span class="mi">10</span><span class="p">)(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">b</span><span class="p">))</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"d = 10: </span><span class="si">{</span><span class="n">u</span><span class="o">.</span><span class="n">status_name</span><span class="si">}</span><span class="s2">, in fewer than 40 iterations:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">u</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">iterations</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">40</span><span class="p">)</span>
+CG, which never starts by itself: the method is named in the query. The solver
+reports its iteration count, so these cells call <code>.results</code>, which returns the
+checked answer with its status and diagnostics instead of the bare array.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">cg_solver</span><span class="p">(</span><span class="n">d</span><span class="p">):</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>    <span class="n">L</span> <span class="o">=</span> <span class="n">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    <span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">solve</span><span class="p">(</span><span class="n">b</span><span class="p">):</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>        <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">L</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">))</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>    <span class="k">return</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">solve</span><span class="o">.</span><span class="n">results</span><span class="p">)</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="n">b</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="mi">10</span><span class="p">)</span>
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="n">u</span> <span class="o">=</span> <span class="n">cg_solver</span><span class="p">(</span><span class="mi">10</span><span class="p">)(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">b</span><span class="p">))</span>
+<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"d = 10: </span><span class="si">{</span><span class="n">u</span><span class="o">.</span><span class="n">status_name</span><span class="si">}</span><span class="s2">, in fewer than 40 iterations:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">u</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">iterations</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">40</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>d = 10: OK, in fewer than 40 iterations: True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>d = 10: OK, in fewer than 40 iterations: True
 </code></pre></div>
 <details class="success">
 <summary>Checked by the residual of the definition</summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">u</span><span class="o">.</span><span class="n">value</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">((</span><span class="n">n</span><span class="p">,)</span> <span class="o">*</span> <span class="mi">10</span><span class="p">)</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">residual</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">tensordot</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">grid</span><span class="p">,</span> <span class="n">axes</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">k</span><span class="p">)),</span> <span class="mi">0</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">))</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="nb">print</span><span class="p">(</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    <span class="s2">"‖L u − b‖ ≤ 1e-9 ‖b‖:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">residual</span><span class="o">.</span><span class="n">ravel</span><span class="p">()</span> <span class="o">-</span> <span class="n">b</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-9</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span><span class="p">))</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">u</span><span class="o">.</span><span class="n">value</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">((</span><span class="n">n</span><span class="p">,)</span> <span class="o">*</span> <span class="mi">10</span><span class="p">)</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">residual</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">tensordot</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">grid</span><span class="p">,</span> <span class="n">axes</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">k</span><span class="p">)),</span> <span class="mi">0</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">))</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="nb">print</span><span class="p">(</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>    <span class="s2">"‖L u − b‖ ≤ 1e-9 ‖b‖:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">residual</span><span class="o">.</span><span class="n">ravel</span><span class="p">()</span> <span class="o">-</span> <span class="n">b</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-9</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span><span class="p">))</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>‖L u − b‖ ≤ 1e-9 ‖b‖: True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>‖L u − b‖ ≤ 1e-9 ‖b‖: True
 </code></pre></div>
 </details>
 <p><strong>What Structax did.</strong> Each CG iteration is one product with the train, so the
@@ -3196,34 +3304,34 @@ most as many steps as the matrix has distinct eigenvalues; in finite precision, 
 is also bounded by the condition number, through
 <span class="arithmatex">\(2\sqrt{\kappa}\,\bigl((\sqrt{\kappa}-1)/(\sqrt{\kappa}+1)\bigr)^k \le 10^{-10}\)</span>.
 <code>stx.CG.from_spectrum</code> evaluates that bound.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">mu</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">dimensions</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">11</span><span class="p">))</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">iterations</span><span class="p">,</span> <span class="n">distinct</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">dimensions</span><span class="p">:</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    <span class="n">rhs</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="n">d</span><span class="p">)</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>    <span class="n">iterations</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">cg_solve</span><span class="p">(</span><span class="n">d</span><span class="p">)(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rhs</span><span class="p">))</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">iterations</span><span class="p">))</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>    <span class="n">sums</span> <span class="o">=</span> <span class="n">reduce</span><span class="p">(</span><span class="k">lambda</span> <span class="n">s</span><span class="p">,</span> <span class="n">_</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">s</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">mu</span><span class="p">,</span> <span class="mi">9</span><span class="p">)),</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span> <span class="o">-</span> <span class="mi">1</span><span class="p">),</span> <span class="n">mu</span><span class="p">)</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>    <span class="n">distinct</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">sums</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">bound</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="o">.</span><span class="n">from_spectrum</span><span class="p">(</span>
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>    <span class="n">laplacian</span><span class="p">(</span><span class="mi">10</span><span class="p">),</span> <span class="p">(</span><span class="mi">10</span> <span class="o">*</span> <span class="nb">float</span><span class="p">(</span><span class="n">mu</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="mi">10</span> <span class="o">*</span> <span class="nb">float</span><span class="p">(</span><span class="n">mu</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="p">)</span><span class="o">.</span><span class="n">max_iterations</span>
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"κ = </span><span class="si">{</span><span class="n">mu</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">mu</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> at every d; the bound allows </span><span class="si">{</span><span class="n">bound</span><span class="si">}</span><span class="s2"> iterations"</span><span class="p">)</span>
-<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"d:                 "</span><span class="p">,</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">d</span><span class="si">:</span><span class="s2">&gt;3</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">dimensions</span><span class="p">))</span>
-<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"distinct eigenvalues"</span><span class="p">,</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">c</span><span class="si">:</span><span class="s2">&gt;3</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">distinct</span><span class="p">))</span>
-<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="nb">print</span><span class="p">(</span>
-<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>    <span class="s2">"CG never needs more steps than distinct eigenvalues:"</span><span class="p">,</span>
-<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>    <span class="nb">all</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="nb">int</span><span class="o">.</span><span class="fm">__le__</span><span class="p">,</span> <span class="n">iterations</span><span class="p">,</span> <span class="n">distinct</span><span class="p">)),</span>
-<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a><span class="p">)</span>
-<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"CG stays within the condition-number bound:"</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="n">iterations</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">bound</span><span class="p">)</span>
-<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"iterations level off, within 2 of each other for d = 8, 9, 10:"</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">" "</span><span class="p">)</span>
-<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a><span class="nb">print</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="n">iterations</span><span class="p">[</span><span class="o">-</span><span class="mi">3</span><span class="p">:])</span> <span class="o">-</span> <span class="nb">min</span><span class="p">(</span><span class="n">iterations</span><span class="p">[</span><span class="o">-</span><span class="mi">3</span><span class="p">:])</span> <span class="o">&lt;=</span> <span class="mi">2</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="n">mu</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">dimensions</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">11</span><span class="p">))</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">iterations</span><span class="p">,</span> <span class="n">distinct</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">dimensions</span><span class="p">:</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>    <span class="n">rhs</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="n">n</span><span class="o">**</span><span class="n">d</span><span class="p">))</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>    <span class="n">iterations</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">cg_solver</span><span class="p">(</span><span class="n">d</span><span class="p">)(</span><span class="n">rhs</span><span class="p">)</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">iterations</span><span class="p">))</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>    <span class="n">sums</span> <span class="o">=</span> <span class="n">reduce</span><span class="p">(</span><span class="k">lambda</span> <span class="n">s</span><span class="p">,</span> <span class="n">_</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">s</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">mu</span><span class="p">,</span> <span class="mi">9</span><span class="p">)),</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span> <span class="o">-</span> <span class="mi">1</span><span class="p">),</span> <span class="n">mu</span><span class="p">)</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>    <span class="n">distinct</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">sums</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="n">bound</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="o">.</span><span class="n">from_spectrum</span><span class="p">(</span>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a>    <span class="n">laplacian</span><span class="p">(</span><span class="mi">10</span><span class="p">),</span> <span class="p">(</span><span class="mi">10</span> <span class="o">*</span> <span class="nb">float</span><span class="p">(</span><span class="n">mu</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="mi">10</span> <span class="o">*</span> <span class="nb">float</span><span class="p">(</span><span class="n">mu</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="p">)</span><span class="o">.</span><span class="n">max_iterations</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"κ = </span><span class="si">{</span><span class="n">mu</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">mu</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> at every d; the bound allows </span><span class="si">{</span><span class="n">bound</span><span class="si">}</span><span class="s2"> iterations"</span><span class="p">)</span>
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"d:                 "</span><span class="p">,</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">d</span><span class="si">:</span><span class="s2">&gt;3</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">dimensions</span><span class="p">))</span>
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"distinct eigenvalues"</span><span class="p">,</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">c</span><span class="si">:</span><span class="s2">&gt;3</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">distinct</span><span class="p">))</span>
+<a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a><span class="nb">print</span><span class="p">(</span>
+<a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a>    <span class="s2">"CG never needs more steps than distinct eigenvalues:"</span><span class="p">,</span>
+<a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a>    <span class="nb">all</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="nb">int</span><span class="o">.</span><span class="fm">__le__</span><span class="p">,</span> <span class="n">iterations</span><span class="p">,</span> <span class="n">distinct</span><span class="p">)),</span>
+<a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a><span class="p">)</span>
+<a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"CG stays within the condition-number bound:"</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="n">iterations</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">bound</span><span class="p">)</span>
+<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"iterations level off, within 2 of each other for d = 8, 9, 10:"</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">" "</span><span class="p">)</span>
+<a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a><span class="nb">print</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="n">iterations</span><span class="p">[</span><span class="o">-</span><span class="mi">3</span><span class="p">:])</span> <span class="o">-</span> <span class="nb">min</span><span class="p">(</span><span class="n">iterations</span><span class="p">[</span><span class="o">-</span><span class="mi">3</span><span class="p">:])</span> <span class="o">&lt;=</span> <span class="mi">2</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>κ = 9.47 at every d; the bound allows 37 iterations
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>d:                    2   3   4   5   6   7   8   9  10
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>distinct eigenvalues   9  24  45  72 105 144 189 240 297
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>CG never needs more steps than distinct eigenvalues: True
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>CG stays within the condition-number bound: True
-<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>iterations level off, within 2 of each other for d = 8, 9, 10: True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>κ = 9.47 at every d; the bound allows 37 iterations
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>d:                    2   3   4   5   6   7   8   9  10
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>distinct eigenvalues   9  24  45  72 105 144 189 240 297
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>CG never needs more steps than distinct eigenvalues: True
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>CG stays within the condition-number bound: True
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>iterations level off, within 2 of each other for d = 8, 9, 10: True
 </code></pre></div>
 <p>At <span class="arithmatex">\(d = 2\)</span> the 16 eigenvalues of <span class="arithmatex">\(L\)</span> take only 9 distinct values, and CG stops after
 9 steps. The count of distinct values grows quickly with <span class="arithmatex">\(d\)</span>, but the iteration count
@@ -3233,47 +3341,93 @@ cost about as many iterations as sixty-five thousand.</p>
 <img alt="Conjugate gradients on the d-dimensional Laplacian" src="../../figures/examples/tensor-trains-cg-dark.svg#only-dark" /></p>
 <h2 id="stay-in-train-form-at-d-50">Stay in train form at <span class="arithmatex">\(d = 50\)</span><a class="headerlink" href="#stay-in-train-form-at-d-50" title="Permanent link">&para;</a></h2>
 <p>A dense vector has <span class="arithmatex">\(n^d\)</span> entries, so the last section stopped at <span class="arithmatex">\(d = 10\)</span>. When the
-vector is itself a train, the whole computation stays in train form.
-<code>stx.tensor_train_matmul</code> forms exact products of trains, core by core, so the
-quadratic form <span class="arithmatex">\(x^\top L x\)</span> of a rank-one <span class="arithmatex">\(x = x_1 \otimes \cdots \otimes x_d\)</span> is a
-train of <span class="arithmatex">\(1 \times 1\)</span> cores, and its trace is a product of <span class="arithmatex">\(d\)</span> small matrices. Here
-<span class="arithmatex">\(d = 50\)</span> and <span class="arithmatex">\(4^{50} \approx 10^{30}\)</span>.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">d</span> <span class="o">=</span> <span class="mi">50</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">a</span> <span class="o">=</span> <span class="n">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="n">xs</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="k">def</span><span class="w"> </span><span class="nf">quadratic_form</span><span class="p">(</span><span class="n">xs</span><span class="p">):</span>
-<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>    <span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">tensor_train</span><span class="p">([</span><span class="n">xk</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">]</span> <span class="k">for</span> <span class="n">xk</span> <span class="ow">in</span> <span class="n">xs</span><span class="p">])</span>
-<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>    <span class="n">form</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">tensor_train_matmul</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">tensor_train_matmul</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">x</span><span class="p">))</span>
-<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">form</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span>
-<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>
-<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>
-<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="n">quadratic</span> <span class="o">=</span> <span class="n">quadratic_form</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">xs</span><span class="p">))</span>
-<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"x has shape"</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">tensor_train</span><span class="p">([</span><span class="n">xk</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">]</span> <span class="k">for</span> <span class="n">xk</span> <span class="ow">in</span> <span class="n">xs</span><span class="p">])</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
-<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"status:"</span><span class="p">,</span> <span class="n">quadratic</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"| xᵀ L x ≈ </span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">quadratic</span><span class="o">.</span><span class="n">value</span><span class="p">)</span><span class="si">:</span><span class="s2">.4e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+vector is itself a train, the whole computation stays in train form. A rank-one
+<span class="arithmatex">\(x = x_1 \otimes \cdots \otimes x_d\)</span> is a train of <span class="arithmatex">\(n \times 1\)</span> cores, and the
+quadratic form <span class="arithmatex">\(x^\top L x\)</span> is written exactly so: <code>stx.trace(x.T @ L @ x)</code>. The
+planner sees a product of trains with matching modes, multiplies them core by core
+into one train of <span class="arithmatex">\(1 \times 1\)</span> cores and bond rank 2, and takes its trace as a
+product of <span class="arithmatex">\(d\)</span> small matrices. Here <span class="arithmatex">\(d = 50\)</span> and <span class="arithmatex">\(4^{50} \approx 10^{30}\)</span>.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="n">d</span> <span class="o">=</span> <span class="mi">50</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">L</span> <span class="o">=</span> <span class="n">laplacian</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="k">def</span><span class="w"> </span><span class="nf">quadratic_form</span><span class="p">(</span><span class="n">xs</span><span class="p">):</span>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a>    <span class="n">x</span> <span class="o">=</span> <span class="n">tensor_train</span><span class="p">([</span><span class="n">xk</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">]</span> <span class="k">for</span> <span class="n">xk</span> <span class="ow">in</span> <span class="n">xs</span><span class="p">])</span>
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">L</span> <span class="o">@</span> <span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a>
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="n">xs</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="mf">0.9</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">n</span><span class="p">)))</span>
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="nb">print</span><span class="p">(</span><span class="n">quadratic_form</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">xs</span><span class="p">)</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">brief</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="n">value</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">quadratic_form</span><span class="p">)(</span><span class="n">xs</span><span class="p">)</span>
+<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n</span><span class="s2">xᵀ L x ≈ </span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">:</span><span class="s2">.4e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>x has shape (1267650600228229401496703205376, 1)
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>status: OK | xᵀ L x ≈ 2.2528e+22
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>trace(K)
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>  trace_from_diagonal  (K)
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>    diagonal_by_columns  (K)
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>      through_tensor_train_closure  (K)
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>        multiply_tensor_train_terms  (K)
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>        apply_leaf  (the combination of K)
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>Warning: 1 column loop(s): basis-column actions can require O(n^2) work
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>xᵀ L x ≈ 2.0707e+24
 </code></pre></div>
 <details class="success">
 <summary>The same by hand, from the Kronecker structure</summary>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># For a rank-one x, xᵀ L x = Σₖ (xₖᵀ T xₖ) Πⱼ≠ₖ ‖xⱼ‖².</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">norms</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">xs</span><span class="o">**</span><span class="mi">2</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">forms</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">einsum</span><span class="p">(</span><span class="s2">"ki,ij,kj-&gt;k"</span><span class="p">,</span> <span class="n">xs</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">xs</span><span class="p">)</span>
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">expected</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">forms</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="n">norms</span><span class="p">,</span> <span class="n">k</span><span class="p">))</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">))</span>
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"matches to 1e-12:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">quadratic</span><span class="o">.</span><span class="n">value</span><span class="p">)</span> <span class="o">-</span> <span class="n">expected</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-12</span> <span class="o">*</span> <span class="nb">abs</span><span class="p">(</span><span class="n">expected</span><span class="p">)))</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># For a rank-one x, xᵀ L x = Σₖ (xₖᵀ T xₖ) Πⱼ≠ₖ ‖xⱼ‖².</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="n">norms</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">xs</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="n">forms</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">einsum</span><span class="p">(</span><span class="s2">"ki,ij,kj-&gt;k"</span><span class="p">,</span> <span class="n">xs</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">xs</span><span class="p">)</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="n">expected</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">forms</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="n">norms</span><span class="p">,</span> <span class="n">k</span><span class="p">))</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">))</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"matches to 1e-12:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">-</span> <span class="n">expected</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-12</span> <span class="o">*</span> <span class="nb">abs</span><span class="p">(</span><span class="n">expected</span><span class="p">)))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>matches to 1e-12: True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>matches to 1e-12: True
 </code></pre></div>
 </details>
-<p><strong>What Structax did.</strong> It multiplied the trains core by core, so the product
-<span class="arithmatex">\(x^\top L x\)</span> is a train of bond rank 2, and took its trace as a product of 50
-<span class="arithmatex">\(2 \times 2\)</span> matrices. Stored densely, <span class="arithmatex">\(x\)</span> would have <span class="arithmatex">\(10^{30}\)</span> entries; its train has
-200.</p>
-<p>The storage gap is the whole point of the format. A dense <span class="arithmatex">\(L\)</span> grows like <span class="arithmatex">\(n^{2d}\)</span>, a
-dense vector like <span class="arithmatex">\(n^d\)</span>, and the trains of both grow linearly in <span class="arithmatex">\(d\)</span>.</p>
+<p><strong>What Structax did.</strong> <code>multiply_tensor_train_terms</code> multiplied the three trains
+core by core, and the trace became a product of 50 <span class="arithmatex">\(2 \times 2\)</span> matrices. Stored
+densely, <span class="arithmatex">\(x\)</span> would have <span class="arithmatex">\(10^{30}\)</span> entries; its train has 200. The plan reads the
+diagonal of the product one column at a time, and its warning about a column loop is
+the general caution for that rule: here the product is <span class="arithmatex">\(1 \times 1\)</span>, and the loop
+runs once.</p>
+<h2 id="derivatives-in-train-form">Derivatives in train form<a class="headerlink" href="#derivatives-in-train-form" title="Permanent link">&para;</a></h2>
+<p><code>jax.grad</code> differentiates through the plan. The derivative of a trace is planned
+like the primal: Structax pulls the cotangent back through the same core-by-core
+contraction, so the gradient with respect to the 200 numbers of <span class="arithmatex">\(x\)</span> costs about as
+much as the value. The closed form for a rank-one <span class="arithmatex">\(x\)</span> checks it,</p>
+<div class="arithmatex">\[
+\frac{\partial\, x^\top L x}{\partial x_k}
+= 2\, T x_k \prod_{j \ne k} \lVert x_j \rVert^2
++ 2\, x_k \sum_{m \ne k} \bigl(x_m^\top T x_m\bigr) \prod_{j \ne k, m} \lVert x_j \rVert^2 .
+\]</div>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="n">value</span><span class="p">,</span> <span class="n">gradient</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">value_and_grad</span><span class="p">(</span><span class="n">quadratic_form</span><span class="p">))(</span><span class="n">xs</span><span class="p">)</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="n">total</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="n">norms</span><span class="p">)</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="n">closed_form</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">(</span>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>    <span class="p">[</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>        <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">t</span> <span class="o">@</span> <span class="n">xs</span><span class="p">[</span><span class="n">k</span><span class="p">])</span> <span class="o">*</span> <span class="n">total</span> <span class="o">/</span> <span class="n">norms</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>        <span class="o">+</span> <span class="mi">2</span>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>        <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">xs</span><span class="p">[</span><span class="n">k</span><span class="p">])</span>
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a>        <span class="o">*</span> <span class="nb">sum</span><span class="p">(</span><span class="n">forms</span><span class="p">[</span><span class="n">m</span><span class="p">]</span> <span class="o">*</span> <span class="n">total</span> <span class="o">/</span> <span class="p">(</span><span class="n">norms</span><span class="p">[</span><span class="n">m</span><span class="p">]</span> <span class="o">*</span> <span class="n">norms</span><span class="p">[</span><span class="n">k</span><span class="p">])</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="k">if</span> <span class="n">m</span> <span class="o">!=</span> <span class="n">k</span><span class="p">)</span>
+<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a>        <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
+<a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a>    <span class="p">]</span>
+<a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a><span class="p">)</span>
+<a id="__codelineno-20-12" name="__codelineno-20-12" href="#__codelineno-20-12"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"gradient shape:"</span><span class="p">,</span> <span class="n">gradient</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+<a id="__codelineno-20-13" name="__codelineno-20-13" href="#__codelineno-20-13"></a><span class="n">error</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">gradient</span> <span class="o">-</span> <span class="n">closed_form</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">closed_form</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
+<a id="__codelineno-20-14" name="__codelineno-20-14" href="#__codelineno-20-14"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"gradient matches the closed form to 1e-12:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">error</span> <span class="o">&lt;</span> <span class="mf">1e-12</span><span class="p">))</span>
+<a id="__codelineno-20-15" name="__codelineno-20-15" href="#__codelineno-20-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">quadratic_form</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">xs</span><span class="p">)</span><span class="o">.</span><span class="n">cost</span><span class="p">(</span><span class="n">derivative</span><span class="o">=</span><span class="s2">"reverse"</span><span class="p">))</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>gradient shape: (50, 4)
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>gradient matches the closed form to 1e-12: True
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>stage                         | flops | stored entries | depth
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>factor                        |  3920 |            981 |   100
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a>primal: trace(K)              |   199 |            106 |    55
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>reverse derivative (estimate) | 12360 |           2175 |   311
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a>checks                        |     9 |             11 |     9
+</code></pre></div>
+<p>By the plan's own estimate the reverse stage costs about twelve thousand flops, a
+small multiple of the primal, and no array in it is longer than a core. The storage
+gap is the
+whole point of the format: a dense <span class="arithmatex">\(L\)</span> grows like <span class="arithmatex">\(n^{2d}\)</span>, a dense vector like
+<span class="arithmatex">\(n^d\)</span>, and the trains of both grow linearly in <span class="arithmatex">\(d\)</span>.</p>
 <p><img alt="Numbers stored for the Laplacian and a vector on an nᵈ grid" src="../../figures/examples/tensor-trains-storage-light.svg#only-light" />
 <img alt="Numbers stored for the Laplacian and a vector on an nᵈ grid" src="../../figures/examples/tensor-trains-storage-dark.svg#only-dark" /></p>
 <p>The dashed lines mark <span class="arithmatex">\(d = 10\)</span>, where the dense vector still fits in memory and
@@ -3300,7 +3454,8 @@ the CG solve above ran, and <span class="arithmatex">\(d = 50\)</span>, where on
 <ul>
 <li><a href="../poisson/">Poisson equation</a>: the same Laplacian in two dimensions, with fast
   sine transforms and sparse Cholesky.</li>
-<li><a href="../tensor-contractions/">Tensor contractions</a>: einsum paths and tensor networks.</li>
+<li><a href="../tensor-contractions/">Tensor contractions</a>: <code>stx.einsum</code> with matrix cuts,
+  partial traces and tensor unfoldings.</li>
 <li><a href="../lyapunov/">Lyapunov and Gramians</a>: Kronecker sums as matrix equations.</li>
 </ul>
 

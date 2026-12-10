@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.2/reference/distributions/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/distributions/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1605,6 +1607,8 @@
       
         
       
+        
+      
     
     
     
@@ -1664,6 +1668,33 @@
     
   
   Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
 
     
   </span>
@@ -2703,10 +2734,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.expected_quad" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.expected_quadratic_form" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;expected_quad
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;expected_quadratic_form
       </span>
     </span>
   </a>
@@ -2714,10 +2745,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.log_prob_queries" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.log_prob_terms" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_queries
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_terms
       </span>
     </span>
   </a>
@@ -2747,6 +2778,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.distributions.Gaussian.to_dense_precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;to_dense_precision
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.distributions.Gaussian.condition" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2758,21 +2800,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.to_precision_dense" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.precision_update" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;to_precision_dense
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.condition_step" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_step
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;precision_update
       </span>
     </span>
   </a>
@@ -2824,10 +2855,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.wasserstein2_squared" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.density_product" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;wasserstein2_squared
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;density_product
       </span>
     </span>
   </a>
@@ -2868,10 +2899,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.multiply" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.wasserstein2_squared" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;multiply
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;wasserstein2_squared
       </span>
     </span>
   </a>
@@ -2968,10 +2999,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.StudentT.log_prob_queries" class="md-nav__link">
+  <a href="#structax.distributions.StudentT.log_prob_terms" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_queries
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_terms
       </span>
     </span>
   </a>
@@ -2983,6 +3014,28 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.distributions.StudentT.whiten" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;whiten
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.distributions.StudentT.unwhiten" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;unwhiten
       </span>
     </span>
   </a>
@@ -3012,10 +3065,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.StudentT.condition_on" class="md-nav__link">
+  <a href="#structax.distributions.StudentT.condition_on_coordinates" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_on
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_on_coordinates
       </span>
     </span>
   </a>
@@ -3406,10 +3459,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.expected_quad" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.expected_quadratic_form" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;expected_quad
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;expected_quadratic_form
       </span>
     </span>
   </a>
@@ -3417,10 +3470,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.log_prob_queries" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.log_prob_terms" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_queries
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_terms
       </span>
     </span>
   </a>
@@ -3450,6 +3503,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.distributions.Gaussian.to_dense_precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;to_dense_precision
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.distributions.Gaussian.condition" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3461,21 +3525,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.to_precision_dense" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.precision_update" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;to_precision_dense
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.condition_step" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_step
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;precision_update
       </span>
     </span>
   </a>
@@ -3527,10 +3580,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.wasserstein2_squared" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.density_product" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;wasserstein2_squared
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;density_product
       </span>
     </span>
   </a>
@@ -3571,10 +3624,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.Gaussian.multiply" class="md-nav__link">
+  <a href="#structax.distributions.Gaussian.wasserstein2_squared" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;multiply
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;wasserstein2_squared
       </span>
     </span>
   </a>
@@ -3671,10 +3724,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.StudentT.log_prob_queries" class="md-nav__link">
+  <a href="#structax.distributions.StudentT.log_prob_terms" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_queries
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob_terms
       </span>
     </span>
   </a>
@@ -3686,6 +3739,28 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;log_prob
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.distributions.StudentT.whiten" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;whiten
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.distributions.StudentT.unwhiten" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;unwhiten
       </span>
     </span>
   </a>
@@ -3715,10 +3790,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.distributions.StudentT.condition_on" class="md-nav__link">
+  <a href="#structax.distributions.StudentT.condition_on_coordinates" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_on
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;condition_on_coordinates
       </span>
     </span>
   </a>
@@ -3857,10 +3932,17 @@
 
 
 <h1 id="distributions">Distributions<a class="headerlink" href="#distributions" title="Permanent link">&para;</a></h1>
-<p><code>structax.distributions</code> gives Gaussian and Student-t distributions whose covariance,
-precision or scale is any Structax operator. Densities, moments, draws and conditioning
-become queries on that operator. Core Structax never imports this module.</p>
+<p><code>stx.distributions</code> gives Gaussian and Student-t distributions whose covariance,
+precision or scale is any Structax operator. Densities, moments, draws and
+conditioning become queries on that operator, so a Kronecker, banded or
+diagonal-plus-low-rank covariance keeps its cost all the way through
+<code>log_prob</code>, <code>condition</code> and <code>sample</code>.</p>
 <p>Guide → <a href="../../guide/distributions/">Distributions</a></p>
+<p>Events sit on axis 0 by default. Pass <code>event_axis=-1</code> for row events: <code>log_prob</code> then
+reads each row as an event, and <code>sample</code> returns draws with the events last, so
+<code>log_prob(sample(...))</code> reads each draw back as one event either way. Each method
+returns values, with failures handled by <code>errors=</code>; call <code>method.results(...)</code>, as in
+<code>g.log_prob.results(x)</code>, to keep the status.</p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3871,23 +3953,23 @@ become queries on that operator. Core Structax never imports this module.</p>
 </thead>
 <tbody>
 <tr>
-<td><a href="#structax.distributions.Gaussian.from_covariance"><code>Gaussian.from_covariance</code></a><code>(K, mean)</code>, <a href="#structax.distributions.Gaussian.from_precision"><code>from_precision</code></a><code>(P, mean=)</code>, <a href="#structax.distributions.Gaussian.from_low_rank"><code>from_low_rank</code></a></td>
-<td><span class="arithmatex">\(\mathcal N(\mu, K)\)</span>; <span class="arithmatex">\(\mathcal N(\mu, P^{-1})\)</span>, or the canonical form with <span class="arithmatex">\(h = P\mu\)</span>; the law of <span class="arithmatex">\(\mu + F z\)</span>, possibly degenerate</td>
+<td><a href="#structax.distributions.Gaussian.from_covariance"><code>Gaussian.from_covariance</code></a><code>(K, mean)</code>, <a href="#structax.distributions.Gaussian.from_precision"><code>from_precision</code></a><code>(P, mean=)</code>, <a href="#structax.distributions.Gaussian.from_low_rank"><code>from_low_rank</code></a><code>(mean, F)</code></td>
+<td><span class="arithmatex">\(\mathcal N(\mu, K)\)</span>; <span class="arithmatex">\(\mathcal N(\mu, P^{-1})\)</span>; the law of <span class="arithmatex">\(\mu + F z\)</span>, possibly degenerate</td>
 </tr>
 <tr>
 <td><a href="#structax.distributions.Gaussian.log_prob"><code>log_prob</code></a><code>(x)</code>, <a href="#structax.distributions.Gaussian.mean"><code>mean</code></a><code>()</code>, <a href="#structax.distributions.Gaussian.variance"><code>variance</code></a><code>()</code></td>
 <td>Log density of each event; <span class="arithmatex">\(\mu\)</span>; <span class="arithmatex">\(\operatorname{diag} K\)</span></td>
 </tr>
 <tr>
-<td><a href="#structax.distributions.Gaussian.sample"><code>sample</code></a><code>(key, count=)</code></td>
-<td><span class="arithmatex">\(\mu + S z\)</span> for the root <span class="arithmatex">\(S\)</span> the plan chose</td>
+<td><a href="#structax.distributions.Gaussian.sample"><code>sample</code></a><code>(key, num_samples=)</code></td>
+<td><span class="arithmatex">\(\mu + S z\)</span> for the covariance root <span class="arithmatex">\(S\)</span> the plan chose</td>
 </tr>
 <tr>
 <td><a href="#structax.distributions.Gaussian.condition"><code>condition</code></a><code>(H, y, noise=R)</code></td>
 <td>The posterior given <span class="arithmatex">\(y = H x + \varepsilon\)</span>, <span class="arithmatex">\(\varepsilon \sim \mathcal N(0, R)\)</span>; with <code>noise=None</code>, given <span class="arithmatex">\(H x = y\)</span> exactly</td>
 </tr>
 <tr>
-<td><a href="#structax.distributions.Gaussian.condition_step"><code>condition_step</code></a>, <a href="#structax.distributions.Gaussian.to_precision_dense"><code>to_precision_dense</code></a></td>
+<td><a href="#structax.distributions.Gaussian.precision_update"><code>precision_update</code></a>, <a href="#structax.distributions.Gaussian.to_dense_precision"><code>to_dense_precision</code></a></td>
 <td>One fixed-shape update inside <code>lax.scan</code>, and the dense state it carries</td>
 </tr>
 <tr>
@@ -3899,7 +3981,7 @@ become queries on that operator. Core Structax never imports this module.</p>
 <td><span class="arithmatex">\(A K B^{\mathsf H}\)</span> as an operator</td>
 </tr>
 <tr>
-<td><a href="#structax.distributions.Gaussian.expected_quad"><code>expected_quad</code></a><code>(Q, linear=A, offset=b, key=, method=)</code></td>
+<td><a href="#structax.distributions.Gaussian.expected_quadratic_form"><code>expected_quadratic_form</code></a><code>(Q, linear=A, offset=b)</code></td>
 <td><span class="arithmatex">\(\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]\)</span></td>
 </tr>
 <tr>
@@ -3911,15 +3993,15 @@ become queries on that operator. Core Structax never imports this module.</p>
 <td><span class="arithmatex">\(W_2^2 = \lVert \mu_1 - \mu_2 \rVert^2 + \operatorname{tr} K_1 + \operatorname{tr} K_2 - 2 \operatorname{tr}(K_1^{1/2} K_2 K_1^{1/2})^{1/2}\)</span></td>
 </tr>
 <tr>
-<td><a href="#structax.distributions.Gaussian.multiply"><code>multiply</code></a><code>(other)</code></td>
-<td>The normalized product and <span class="arithmatex">\(\log Z\)</span></td>
+<td><a href="#structax.distributions.Gaussian.density_product"><code>density_product</code></a><code>(other)</code></td>
+<td>The normalized product of two densities and <span class="arithmatex">\(\log Z\)</span></td>
 </tr>
 <tr>
 <td><a href="#structax.distributions.Gaussian.whiten"><code>whiten</code></a><code>(x)</code>, <a href="#structax.distributions.Gaussian.unwhiten"><code>unwhiten</code></a><code>(z)</code></td>
 <td><span class="arithmatex">\(S^{-1}(x - \mu)\)</span> and <span class="arithmatex">\(\mu + S z\)</span></td>
 </tr>
 <tr>
-<td><a href="#structax.distributions.Gaussian.factor"><code>factor</code></a><code>(serve=)</code></td>
+<td><a href="#structax.distributions.Gaussian.factor"><code>factor</code></a><code>(for_queries=)</code></td>
 <td>A copy that keeps the factors of its operator</td>
 </tr>
 <tr>
@@ -3927,12 +4009,11 @@ become queries on that operator. Core Structax never imports this module.</p>
 <td>Multivariate <span class="arithmatex">\(t_\nu(\mu, S)\)</span> from <span class="arithmatex">\(S\)</span> or <span class="arithmatex">\(S^{-1}\)</span></td>
 </tr>
 <tr>
-<td><a href="#structax.distributions.StudentT.condition_on"><code>StudentT.condition_on</code></a><code>(indices, values)</code></td>
+<td><a href="#structax.distributions.StudentT.condition_on_coordinates"><code>StudentT.condition_on_coordinates</code></a><code>(indices, values)</code></td>
 <td>The conditional <span class="arithmatex">\(t\)</span> of the remaining coordinates</td>
 </tr>
 </tbody>
 </table>
-<h2 id="gaussian">Gaussian<a class="headerlink" href="#gaussian" title="Permanent link">&para;</a></h2>
 
 
 <div class="doc doc-object doc-module">
@@ -3946,8 +4027,8 @@ become queries on that operator. Core Structax never imports this module.</p>
 <p><code>Gaussian</code> holds a mean and a covariance or precision operator, or an explicit
 affine support, and answers densities, draws, conditioning, marginals,
 pushforwards, KL divergences and squared 2-Wasserstein distances through planned
-queries. <code>StudentT</code> does the same for a scale or inverse-scale operator. Every
-answer is a checked <code>stx.Result</code>.</p>
+queries. <code>StudentT</code> does the same for a scale or inverse-scale operator. Call a method’s
+<code>.results(...)</code> to retain its status and diagnostics.</p>
 <div class="language-text highlight"><pre><span></span><code>import structax.distributions as dist
 
 prior = dist.Gaussian.from_covariance(stx.diag(d, stx.positive_definite))
@@ -3974,6 +4055,16 @@ log_p = posterior.log_prob(x)
 
 
 
+
+
+
+  </div>
+
+    </div>
+
+</div><h2 id="gaussian">Gaussian<a class="headerlink" href="#gaussian" title="Permanent link">&para;</a></h2>
+
+
 <div class="doc doc-object doc-class">
 
 
@@ -3990,7 +4081,7 @@ log_p = posterior.log_prob(x)
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Gaussian</span><span class="p">()</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
               Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
 
@@ -3998,7 +4089,10 @@ log_p = posterior.log_prob(x)
 
         <p>A Gaussian with positive definite covariance or an explicit affine support.</p>
 <p><code>from_covariance</code> and <code>from_precision</code> promise positive definiteness.
-<code>from_low_rank</code> specifies a covariance factor and its static rank.</p>
+<code>from_low_rank</code> specifies a covariance factor and its static rank.
+Events occupy axis 0 by default. Use <code>event_axis=-1</code> for row-oriented inputs.
+Samples hold their events on the same axis, so <code>log_prob(sample(...))</code> reads
+each draw as one event.</p>
 
 
 
@@ -4060,7 +4154,7 @@ log_p = posterior.log_prob(x)
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4113,7 +4207,7 @@ log_p = posterior.log_prob(x)
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4140,12 +4234,12 @@ log_p = posterior.log_prob(x)
 
 <a href="#structax.distributions.Gaussian.from_covariance" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">from_covariance</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">cov</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">covariance</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
@@ -4153,23 +4247,24 @@ log_p = posterior.log_prob(x)
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4199,7 +4294,7 @@ log_p = posterior.log_prob(x)
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">linear</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
@@ -4208,23 +4303,24 @@ log_p = posterior.log_prob(x)
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4258,22 +4354,23 @@ log_p = posterior.log_prob(x)
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4297,23 +4394,26 @@ represents a point mass. <code>mean=None</code> uses the zero vector.</p>
 
 <a href="#structax.distributions.Gaussian.factor" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">factor</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="p">,</span> <span class="n">serve</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">for_queries</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Retain factors for solves and determinants, or the queries in <code>serve</code>.</p>
+        <p>Retain factors for solves and determinants, or the queries in <code>for_queries</code>.</p>
 <p>Later queries can reuse the saved forms of the operator and of intermediate
 systems, such as the small system in a low-rank update.</p>
 
@@ -4335,7 +4435,7 @@ systems, such as the small system in a low-rank update.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4360,7 +4460,7 @@ systems, such as the small system in a low-rank update.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4375,12 +4475,12 @@ systems, such as the small system in a low-rank update.</p>
 <div class="doc doc-object doc-function">
 
 
-<h4 id="structax.distributions.Gaussian.expected_quad" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">expected_quad</span>
+<h4 id="structax.distributions.Gaussian.expected_quadratic_form" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">expected_quadratic_form</span>
 
 
-<a href="#structax.distributions.Gaussian.expected_quad" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">expected_quad</span><span class="p">(</span>
+<a href="#structax.distributions.Gaussian.expected_quadratic_form" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">expected_quadratic_form</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">quadratic</span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">linear</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
@@ -4392,7 +4492,7 @@ systems, such as the small system in a low-rank update.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4510,11 +4610,11 @@ By default the trace is exact.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a>[<span title="typing.Any">Any</span>]</code>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A <code>Result</code> holding the expectation.</p>
+                <p>The expectation, or its checked <code>Result</code> with <code>.results(...)</code>.</p>
               </div>
             </td>
           </tr>
@@ -4529,19 +4629,19 @@ By default the trace is exact.</p>
 <div class="doc doc-object doc-function">
 
 
-<h4 id="structax.distributions.Gaussian.log_prob_queries" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">log_prob_queries</span>
+<h4 id="structax.distributions.Gaussian.log_prob_terms" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">log_prob_terms</span>
 
 
-<a href="#structax.distributions.Gaussian.log_prob_queries" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob_queries</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
+<a href="#structax.distributions.Gaussian.log_prob_terms" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob_terms</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.queries.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4561,17 +4661,126 @@ By default the trace is exact.</p>
 
 
 <a href="#structax.distributions.Gaussian.log_prob" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Return each event's real or circularly symmetric complex log density.</p>
+        <p>The log density of each event: real, or circularly symmetric complex.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>x</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Events of length n on <code>event_axis</code>, with any other axes as batch
+axes, such as <code>(n,)</code>, <code>(n, k)</code> or, with <code>event_axis=-1</code>,
+<code>(k, n)</code>.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>event_axis</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The axis that holds each event. Defaults to the
+distribution's own <code>event_axis</code>, which is 0 unless set.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key, for a plan that estimates a log determinant.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a>[<span title="typing.Any">Any</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>One log density per event, with the event axis removed. Call</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a>[<span title="typing.Any">Any</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>log_prob.results(...)</code> to keep the status.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
@@ -4589,24 +4798,149 @@ By default the trace is exact.</p>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">sample</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">key</span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">count</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">num_samples</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Draw (n,), (n, count), (n, D), or (n, D, count), respectively.</p>
+        <p>Draws μ + S z, with S the covariance root the plan chose.</p>
+<p>The draws hold their events on the distribution's <code>event_axis</code>, so
+<code>log_prob</code> reads them back as events. With the default <code>event_axis=0</code>, a
+mean of shape <code>(n,)</code> gives one draw of shape <code>(n,)</code> or <code>num_samples</code>
+draws of shape <code>(n, num_samples)</code>; a mean of shape <code>(n, D)</code> gives
+<code>(n, D)</code> or <code>(n, D, num_samples)</code>. With <code>event_axis=-1</code> the n
+coordinates come last: <code>(num_samples, n)</code>, <code>(D, n)</code> or
+<code>(D, num_samples, n)</code>. The same key gives the same draws.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>key</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A random key.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>num_samples</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of independent draws. By default, one draw
+without a sample axis.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>stx.Method</code> for the covariance root, such as
+<code>stx.QRCholesky()</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a>[<span title="typing.Any">Any</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The draws.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.distributions.Gaussian.to_dense_precision" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">to_dense_precision</span>
+
+
+<a href="#structax.distributions.Gaussian.to_dense_precision" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">to_dense_precision</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n"><span title="typing.Self">Self</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Materialize a fixed precision state, subject to this model's form limit.</p>
+<p>Call once before a scan; precision_update retains its exact PyTree structure.</p>
 
 
     </div>
@@ -4627,18 +4961,13 @@ By default the trace is exact.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">y</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">noise_precision</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">rank</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="typing.Self">Self</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4672,7 +5001,7 @@ consistency for each observation column.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></code>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4764,12 +5093,7 @@ redundant observations.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></code>
+                  <code><span title="typing.Self">Self</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4811,59 +5135,28 @@ redundant observations.</p>
 <div class="doc doc-object doc-function">
 
 
-<h4 id="structax.distributions.Gaussian.to_precision_dense" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">to_precision_dense</span>
+<h4 id="structax.distributions.Gaussian.precision_update" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">precision_update</span>
 
 
-<a href="#structax.distributions.Gaussian.to_precision_dense" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">to_precision_dense</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Materialize a fixed precision state, subject to this model's form limit.</p>
-<p>Call once before a scan; condition_step retains its exact PyTree structure.</p>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="structax.distributions.Gaussian.condition_step" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">condition_step</span>
-
-
-<a href="#structax.distributions.Gaussian.condition_step" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">condition_step</span><span class="p">(</span>
+<a href="#structax.distributions.Gaussian.precision_update" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">precision_update</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">observation</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">y</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">noise_precision</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="typing.Self">Self</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Update a state produced by to_precision_dense, preserving array shapes.</p>
+        <p>Update a state produced by to_dense_precision, preserving array shapes.</p>
 
 
     </div>
@@ -4884,7 +5177,7 @@ redundant observations.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">offset</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rank</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -4893,7 +5186,7 @@ redundant observations.</p>
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4921,7 +5214,7 @@ reduces this further or to request an affine-support output.</p>
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4947,7 +5240,7 @@ reduces this further or to request an affine-support output.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">noise_precision</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
@@ -4958,7 +5251,7 @@ reduces this further or to request an affine-support output.</p>
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4984,18 +5277,18 @@ reduces this further or to request an affine-support output.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span> <span class="n">right</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">right</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5010,22 +5303,121 @@ reduces this further or to request an affine-support output.</p>
 <div class="doc doc-object doc-function">
 
 
+<h4 id="structax.distributions.Gaussian.density_product" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">density_product</span>
+
+
+<a href="#structax.distributions.Gaussian.density_product" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">density_product</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">other</span><span class="p">:</span> <span class="n"><span title="typing.Self">Self</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="typing.Self">Self</span></span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">]]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Fuse two densities and return their log normalization constant.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.distributions.Gaussian.whiten" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">whiten</span>
+
+
+<a href="#structax.distributions.Gaussian.whiten" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">whiten</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Map observations to unit covariance coordinates.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.distributions.Gaussian.unwhiten" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">unwhiten</span>
+
+
+<a href="#structax.distributions.Gaussian.unwhiten" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">unwhiten</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">z</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Map unit covariance coordinates to observations.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.distributions.Gaussian.kl_divergence" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">kl_divergence</span>
+
+
+<a href="#structax.distributions.Gaussian.kl_divergence" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">kl_divergence</span><span class="p">(</span><span class="n">other</span><span class="p">:</span> <span class="n"><span title="typing.Self">Self</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>KL(self || other), per channel for multi-output means.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h4 id="structax.distributions.Gaussian.wasserstein2_squared" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">wasserstein2_squared</span>
 
 
 <a href="#structax.distributions.Gaussian.wasserstein2_squared" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">wasserstein2_squared</span><span class="p">(</span><span class="n">other</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">wasserstein2_squared</span><span class="p">(</span><span class="n">other</span><span class="p">:</span> <span class="n"><span title="typing.Self">Self</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
       dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
-
-
-  
-      dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5053,12 +5445,7 @@ orthogonal Procrustes, which avoids the nested square root.</p>
                 <code>other</code>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></code>
+                  <code><span title="typing.Self">Self</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5089,11 +5476,11 @@ orthogonal Procrustes, which avoids the nested square root.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></code>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A <code>Result</code> with one distance per mean column.</p>
+                <p>One distance per mean column, or its checked <code>Result</code> with <code>.results(...)</code>.</p>
               </div>
             </td>
           </tr>
@@ -5129,132 +5516,6 @@ event sizes differ.</p>
 
 </div>
 
-<div class="doc doc-object doc-function">
-
-
-<h4 id="structax.distributions.Gaussian.whiten" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">whiten</span>
-
-
-<a href="#structax.distributions.Gaussian.whiten" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">whiten</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
-
-
-  
-      dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Map observations to unit covariance coordinates.</p>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="structax.distributions.Gaussian.unwhiten" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">unwhiten</span>
-
-
-<a href="#structax.distributions.Gaussian.unwhiten" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">unwhiten</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
-
-
-  
-      dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Map unit covariance coordinates to observations.</p>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="structax.distributions.Gaussian.kl_divergence" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">kl_divergence</span>
-
-
-<a href="#structax.distributions.Gaussian.kl_divergence" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">kl_divergence</span><span class="p">(</span><span class="n">other</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
-
-
-  
-      dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>KL(self || other), per channel for multi-output means.</p>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="structax.distributions.Gaussian.multiply" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">multiply</span>
-
-
-<a href="#structax.distributions.Gaussian.multiply" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">multiply</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">other</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
-
-
-  
-      dataclass
-   (structax.distributions.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
-
-
-  
-      dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">]</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Fuse two densities and return their log normalization constant.</p>
-
-
-    </div>
-
-</div>
-
-
-
-  </div>
-
-    </div>
-
-</div>
-
-
 
 
   </div>
@@ -5262,45 +5523,6 @@ event sizes differ.</p>
     </div>
 
 </div><h2 id="student-t">Student-t<a class="headerlink" href="#student-t" title="Permanent link">&para;</a></h2>
-
-
-<div class="doc doc-object doc-module">
-
-
-
-
-    <div class="doc doc-contents first">
-
-        <p>Multivariate distributions built from Structax operators.</p>
-<p><code>Gaussian</code> holds a mean and a covariance or precision operator, or an explicit
-affine support, and answers densities, draws, conditioning, marginals,
-pushforwards, KL divergences and squared 2-Wasserstein distances through planned
-queries. <code>StudentT</code> does the same for a scale or inverse-scale operator. Every
-answer is a checked <code>stx.Result</code>.</p>
-<div class="language-text highlight"><pre><span></span><code>import structax.distributions as dist
-
-prior = dist.Gaussian.from_covariance(stx.diag(d, stx.positive_definite))
-posterior = prior.condition(stx.dense(H), y, noise=stx.diag(r, stx.positive_definite))
-log_p = posterior.log_prob(x)
-</code></pre></div>
-
-
-
-
-
-
-
-
-
-
-<div class="doc doc-children">
-
-
-
-
-
-
-
 
 
 <div class="doc doc-object doc-class">
@@ -5324,63 +5546,69 @@ log_p = posterior.log_prob(x)
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">form</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"scale"</span><span class="p">,</span> <span class="s2">"inverse_scale"</span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"scale"</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="p">),</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">parameterization</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>        <span class="s2">"scale"</span><span class="p">,</span> <span class="s2">"inverse_scale"</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"scale"</span><span class="p">),</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span><span class="p">()),</span>
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">()),</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(repr)">repr</span></span><span class="o">=</span><span class="kc">False</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="p">),</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">check</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">True</span><span class="p">),</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>        <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="p">),</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">True</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="p">),</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="n"><span title="collections.abc.Mapping">Mapping</span></span><span class="p">[</span><span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="o">|</span> <span class="n"><span title="collections.abc.Mapping">Mapping</span></span><span class="p">[</span><span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.queries.Query">Query</a></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span><span class="p">]</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="p">),</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="p">)</span>
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span><span class="p">]</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">0</span><span class="p">),</span>
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="p">)</span>
 </code></pre></div>
 
-    <div class="doc doc-contents ">
+    <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
               Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
 
 
 
         <p>A Student-t distribution with scalar degrees of freedom and an operator scale.</p>
-<p>The operator holds the scale matrix or its inverse, as named by <code>form</code>, and is
-promised positive definite. Densities and draws use the input backend.</p>
+<p>The operator holds the scale matrix or its inverse, as named by <code>parameterization</code>, and is
+promised positive definite. Densities and draws use the input backend.
+Events occupy axis 0 by default. Use <code>event_axis=-1</code> for row-oriented inputs.
+Samples hold their events on the same axis, so <code>log_prob(sample(...))</code> reads
+each draw as one event.</p>
 
 
 
@@ -5422,7 +5650,7 @@ promised positive definite. Densities and draws use the input backend.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">loc</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
@@ -5430,23 +5658,24 @@ promised positive definite. Densities and draws use the input backend.</p>
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 
   
       dataclass
-   (structax.distributions.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
+   (structax.distributions.student_t.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5477,7 +5706,7 @@ promised positive definite. Densities and draws use the input backend.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.operators.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">loc</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
@@ -5485,23 +5714,24 @@ promised positive definite. Densities and draws use the input backend.</p>
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.limits.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">check</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 
   
       dataclass
-   (structax.distributions.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
+   (structax.distributions.student_t.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5522,18 +5752,21 @@ promised positive definite. Densities and draws use the input backend.</p>
 
 <a href="#structax.distributions.StudentT.factor" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">factor</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="p">,</span> <span class="n">serve</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">for_queries</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.core.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 
   
       dataclass
-   (structax.distributions.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
+   (structax.distributions.student_t.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5558,7 +5791,7 @@ promised positive definite. Densities and draws use the input backend.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5583,7 +5816,7 @@ promised positive definite. Densities and draws use the input backend.</p>
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5598,19 +5831,19 @@ promised positive definite. Densities and draws use the input backend.</p>
 <div class="doc doc-object doc-function">
 
 
-<h4 id="structax.distributions.StudentT.log_prob_queries" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">log_prob_queries</span>
+<h4 id="structax.distributions.StudentT.log_prob_terms" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">log_prob_terms</span>
 
 
-<a href="#structax.distributions.StudentT.log_prob_queries" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob_queries</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
+<a href="#structax.distributions.StudentT.log_prob_terms" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob_terms</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.queries.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5630,12 +5863,14 @@ promised positive definite. Densities and draws use the input backend.</p>
 
 
 <a href="#structax.distributions.StudentT.log_prob" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_prob</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5650,22 +5885,77 @@ promised positive definite. Densities and draws use the input backend.</p>
 <div class="doc doc-object doc-function">
 
 
+<h4 id="structax.distributions.StudentT.whiten" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">whiten</span>
+
+
+<a href="#structax.distributions.StudentT.whiten" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">whiten</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Map observations to a centered Student-t with identity scale.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.distributions.StudentT.unwhiten" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">unwhiten</span>
+
+
+<a href="#structax.distributions.StudentT.unwhiten" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">unwhiten</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">z</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Map identity-scale Student-t coordinates to observations.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h4 id="structax.distributions.StudentT.sample" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">sample</span>
 
 
 <a href="#structax.distributions.StudentT.sample" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">sample</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">count</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">sample</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">key</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">num_samples</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
       dataclass
-   (structax.answers.Result)" href="../planning/#structax.answers.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
         <p>Draw independent normal/gamma mixtures on the selected backend.</p>
+<p>Draws have the layout of <code>Gaussian.sample</code>, with the events on <code>event_axis</code>.</p>
 
 
     </div>
@@ -5685,7 +5975,7 @@ promised positive definite. Densities and draws use the input backend.</p>
 
   
       dataclass
-   (structax.distributions.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
+   (structax.distributions.student_t.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5700,17 +5990,17 @@ promised positive definite. Densities and draws use the input backend.</p>
 <div class="doc doc-object doc-function">
 
 
-<h4 id="structax.distributions.StudentT.condition_on" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">condition_on</span>
+<h4 id="structax.distributions.StudentT.condition_on_coordinates" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">condition_on_coordinates</span>
 
 
-<a href="#structax.distributions.StudentT.condition_on" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">condition_on</span><span class="p">(</span><span class="n">indices</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
+<a href="#structax.distributions.StudentT.condition_on_coordinates" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">condition_on_coordinates</span><span class="p">(</span><span class="n">indices</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 
   
       dataclass
-   (structax.distributions.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
+   (structax.distributions.student_t.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5784,7 +6074,7 @@ conditional scales.</p>
 
   
       dataclass
-   (structax.distributions.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></code>
+   (structax.distributions.student_t.StudentT)" href="./#structax.distributions.StudentT">StudentT</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5799,15 +6089,6 @@ conditional scales.</p>
     </div>
 
 </div>
-
-
-
-  </div>
-
-    </div>
-
-</div>
-
 
 
 

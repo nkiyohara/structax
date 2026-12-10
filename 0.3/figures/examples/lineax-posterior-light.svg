@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Posterior mean of a Kronecker Gaussian process, one row of the 40 × 50 grid">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Posterior mean of a Kronecker Gaussian process, one row of the 40 × 50 grid</text>
+<text class="subtitle" x="24" y="52">s = 0.256; noise standard deviation 0.3, σ² = 0.1</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">-2</text>
+<line class="grid" x1="72.0" x2="740.0" y1="251.0" y2="251.0"/>
+<text class="tick" x="64.0" y="255.0" text-anchor="end">-1</text>
+<line class="grid" x1="72.0" x2="740.0" y1="194.0" y2="194.0"/>
+<text class="tick" x="64.0" y="198.0" text-anchor="end">0</text>
+<line class="grid" x1="72.0" x2="740.0" y1="137.0" y2="137.0"/>
+<text class="tick" x="64.0" y="141.0" text-anchor="end">1</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">2</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="205.6" x2="205.6" y1="80.0" y2="308.0"/>
+<text class="tick" x="205.6" y="326.0" text-anchor="middle">0.2</text>
+<line class="grid" x1="339.2" x2="339.2" y1="80.0" y2="308.0"/>
+<text class="tick" x="339.2" y="326.0" text-anchor="middle">0.4</text>
+<line class="grid" x1="472.8" x2="472.8" y1="80.0" y2="308.0"/>
+<text class="tick" x="472.8" y="326.0" text-anchor="middle">0.6</text>
+<line class="grid" x1="606.4" x2="606.4" y1="80.0" y2="308.0"/>
+<text class="tick" x="606.4" y="326.0" text-anchor="middle">0.8</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">1</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">t</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">value</text>
+<clipPath id="lineax-posterior-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#lineax-posterior-clip-0)">
+<circle class="dot f-muted" cx="72.0" cy="114.9" r="2.5"/>
+<circle class="dot f-muted" cx="85.6" cy="129.8" r="2.5"/>
+<circle class="dot f-muted" cx="99.3" cy="167.8" r="2.5"/>
+<circle class="dot f-muted" cx="112.9" cy="153.7" r="2.5"/>
+<circle class="dot f-muted" cx="126.5" cy="123.3" r="2.5"/>
+<circle class="dot f-muted" cx="140.2" cy="143.3" r="2.5"/>
+<circle class="dot f-muted" cx="153.8" cy="153.3" r="2.5"/>
+<circle class="dot f-muted" cx="167.4" cy="150.9" r="2.5"/>
+<circle class="dot f-muted" cx="181.1" cy="152.1" r="2.5"/>
+<circle class="dot f-muted" cx="194.7" cy="183.1" r="2.5"/>
+<circle class="dot f-muted" cx="208.3" cy="182.8" r="2.5"/>
+<circle class="dot f-muted" cx="222.0" cy="182.5" r="2.5"/>
+<circle class="dot f-muted" cx="235.6" cy="201.5" r="2.5"/>
+<circle class="dot f-muted" cx="249.2" cy="201.8" r="2.5"/>
+<circle class="dot f-muted" cx="262.9" cy="184.5" r="2.5"/>
+<circle class="dot f-muted" cx="276.5" cy="230.2" r="2.5"/>
+<circle class="dot f-muted" cx="290.1" cy="187.4" r="2.5"/>
+<circle class="dot f-muted" cx="303.8" cy="194.4" r="2.5"/>
+<circle class="dot f-muted" cx="317.4" cy="261.6" r="2.5"/>
+<circle class="dot f-muted" cx="331.0" cy="239.8" r="2.5"/>
+<circle class="dot f-muted" cx="344.7" cy="235.9" r="2.5"/>
+<circle class="dot f-muted" cx="358.3" cy="258.3" r="2.5"/>
+<circle class="dot f-muted" cx="371.9" cy="260.7" r="2.5"/>
+<circle class="dot f-muted" cx="385.6" cy="254.0" r="2.5"/>
+<circle class="dot f-muted" cx="399.2" cy="238.2" r="2.5"/>
+<circle class="dot f-muted" cx="412.8" cy="259.6" r="2.5"/>
+<circle class="dot f-muted" cx="426.4" cy="218.7" r="2.5"/>
+<circle class="dot f-muted" cx="440.1" cy="243.1" r="2.5"/>
+<circle class="dot f-muted" cx="453.7" cy="247.1" r="2.5"/>
+<circle class="dot f-muted" cx="467.3" cy="216.9" r="2.5"/>
+<circle class="dot f-muted" cx="481.0" cy="226.7" r="2.5"/>
+<circle class="dot f-muted" cx="494.6" cy="226.0" r="2.5"/>
+<circle class="dot f-muted" cx="508.2" cy="232.2" r="2.5"/>
+<circle class="dot f-muted" cx="521.9" cy="189.3" r="2.5"/>
+<circle class="dot f-muted" cx="535.5" cy="199.8" r="2.5"/>
+<circle class="dot f-muted" cx="549.1" cy="210.2" r="2.5"/>
+<circle class="dot f-muted" cx="562.8" cy="226.4" r="2.5"/>
+<circle class="dot f-muted" cx="576.4" cy="185.8" r="2.5"/>
+<circle class="dot f-muted" cx="590.0" cy="204.5" r="2.5"/>
+<circle class="dot f-muted" cx="603.7" cy="207.1" r="2.5"/>
+<circle class="dot f-muted" cx="617.3" cy="175.7" r="2.5"/>
+<circle class="dot f-muted" cx="630.9" cy="159.7" r="2.5"/>
+<circle class="dot f-muted" cx="644.6" cy="136.6" r="2.5"/>
+<circle class="dot f-muted" cx="658.2" cy="148.3" r="2.5"/>
+<circle class="dot f-muted" cx="671.8" cy="134.6" r="2.5"/>
+<circle class="dot f-muted" cx="685.5" cy="165.3" r="2.5"/>
+<circle class="dot f-muted" cx="699.1" cy="141.6" r="2.5"/>
+<circle class="dot f-muted" cx="712.7" cy="136.8" r="2.5"/>
+<circle class="dot f-muted" cx="726.4" cy="122.8" r="2.5"/>
+<circle class="dot f-muted" cx="740.0" cy="135.1" r="2.5"/>
+<polyline class="line s-fg dashed thin" points="72.0,137.0 85.6,137.5 99.3,138.9 112.9,141.2 126.5,144.4 140.2,148.4 153.8,153.1 167.4,158.5 181.1,164.5 194.7,170.9 208.3,177.8 222.0,184.9 235.6,192.2 249.2,199.5 262.9,206.7 276.5,213.7 290.1,220.3 303.8,226.6 317.4,232.3 331.0,237.4 344.7,241.7 358.3,245.3 371.9,248.1 385.6,249.9 399.2,250.8 412.8,250.8 426.4,249.9 440.1,248.1 453.7,245.3 467.3,241.7 481.0,237.4 494.6,232.3 508.2,226.6 521.9,220.3 535.5,213.7 549.1,206.7 562.8,199.5 576.4,192.2 590.0,184.9 603.7,177.8 617.3,170.9 630.9,164.5 644.6,158.5 658.2,153.1 671.8,148.4 685.5,144.4 699.1,141.2 712.7,138.9 726.4,137.5 740.0,137.0"/>
+<polyline class="line s-blue" points="72.0,133.7 85.6,135.4 99.3,137.7 112.9,140.7 126.5,144.3 140.2,148.6 153.8,153.5 167.4,158.9 181.1,164.8 194.7,171.1 208.3,177.8 222.0,184.7 235.6,191.7 249.2,198.8 262.9,205.8 276.5,212.6 290.1,219.2 303.8,225.3 317.4,231.0 331.0,236.0 344.7,240.4 358.3,244.1 371.9,246.9 385.6,248.8 399.2,249.9 412.8,250.0 426.4,249.2 440.1,247.5 453.7,244.9 467.3,241.4 481.0,237.2 494.6,232.2 508.2,226.7 521.9,220.6 535.5,214.1 549.1,207.3 562.8,200.3 576.4,193.2 590.0,186.1 603.7,179.2 617.3,172.6 630.9,166.3 644.6,160.4 658.2,155.1 671.8,150.3 685.5,146.2 699.1,142.7 712.7,139.9 726.4,137.8 740.0,136.4"/>
+</g>
+<rect class="legend-box" x="78.0" y="243.0" width="142.0" height="59.0" rx="4"/>
+<text class="legend" x="112.0" y="259.0">data</text>
+<circle class="dot f-muted" cx="95.0" cy="255.0" r="3.5"/>
+<text class="legend" x="112.0" y="276.0">true field</text>
+<line class="line s-fg" x1="86.0" x2="104.0" y1="272.0" y2="272.0"/>
+<text class="legend" x="112.0" y="293.0">posterior mean</text>
+<line class="line s-blue" x1="86.0" x2="104.0" y1="289.0" y2="289.0"/>
+</svg>
