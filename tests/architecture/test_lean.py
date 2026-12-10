@@ -1,8 +1,12 @@
 """Lean theorem references and validation of selected rewrites."""
 
+import ast
+import io
+import json
 import re
 import shutil
 import subprocess
+import tokenize
 from dataclasses import replace
 from pathlib import Path
 
@@ -375,10 +379,116 @@ def test_default_rules_cite_specific_lean_theorems():
     ]
 
 
+def _hypergraph_cancellation_plans():
+    with stx.use_backend("numpy"):
+        q = stx.TensorNetwork.from_array(stx.dense(np.eye(3, 2)), properties=(stx.isometry,))
+        u = stx.TensorNetwork.from_array(
+            stx.dense(np.array([[0.0, 1.0], [-1.0, 0.0]])), properties=(stx.unitary,)
+        )
+        return stx.plan(q.H @ q), stx.plan(u @ u.H)
+
+
+def _lean_lemma_references():
+    """Read declaration locations and resolved source references from Lean's index."""
+    lemmas = set()
+    dependencies = {}
+    build = LEAN / ".lake" / "build" / "lib" / "lean"
+    for path in sorted((LEAN / "Structax").rglob("*.lean")):
+        index_path = build / path.relative_to(LEAN).with_suffix(".ilean")
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for name, (start, _, _, _, line, column, _, _) in index["decls"].items():
+            prefix = "\n".join([*lines[start:line], lines[line][:column]])
+            if re.search(r"\blemma\s*$", prefix):
+                lemmas.add(name)
+        for ref, spans in index["references"].items():
+            constant = json.loads(ref).get("c")
+            if constant:
+                for span in spans["usages"]:
+                    if len(span) == 5:
+                        dependencies.setdefault(span[-1], set()).add(constant["n"])
+    return lemmas, dependencies
+
+
+def _add_lean_proof_dependencies(dependencies, path):
+    """Include implicit references made by elaboration and tactics."""
+    source = r"""import Structax
+open Lean
+
+set_option maxHeartbeats 0 in
+run_cmd do
+  let env ← getEnv
+  for (mod, data) in env.header.moduleNames.zip env.header.moduleData do
+    if (`Structax).isPrefixOf mod then
+      for decl in data.constants do
+        for ref in decl.getUsedConstantsAsSet do
+          if let some idx := env.getModuleIdxFor? ref then
+            if (`Structax).isPrefixOf env.header.moduleNames[idx]! then
+              IO.println s!"{decl.name}\t{ref}"
+"""
+    result = check_lean(lean().Proof((), (), source), path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for edge in result.stdout.splitlines():
+        declaration, reference = edge.split("\t")
+        dependencies.setdefault(declaration, set()).add(reference)
+
+
+def test_every_lean_lemma_is_referenced(lean_library, tmp_path):
+    lemmas, dependencies = _lean_lemma_references()
+    _add_lean_proof_dependencies(dependencies, tmp_path / "LemmaReferences.lean")
+    pending = list(lean().theorems(LEAN))
+    reachable = set(pending)
+    while pending:
+        references = dependencies.get(pending.pop(), set()) - reachable
+        reachable.update(references)
+        pending.extend(references)
+    assert not (dead := sorted(lemmas - reachable)), f"Unreachable Lean lemmas: {dead}"
+
+
+def _source_documentation(path):
+    source = path.read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(source, filename=str(path))):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if docstring := ast.get_docstring(node):
+                yield docstring
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            yield token.string
+
+
+def _source_theorem_citations(root, declared):
+    """Find Lean names in algorithm docstrings and source comments."""
+    names = re.compile(
+        r"(?<![\w.])(?P<qualified>(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*)"
+        r"(?:`*[ \t]+and[ \t]+`*(?P<sibling>[A-Za-z_]\w*)(?!\w|\.[A-Za-z_]))?"
+    )
+    citations = set()
+    for path in root.rglob("*.py"):
+        if path.relative_to(root).parts[0] == "interop":
+            continue
+        for documentation in _source_documentation(path):
+            for match in names.finditer(documentation):
+                name = "Structax." + match["qualified"].removeprefix("Structax.")
+                if name in declared:
+                    citations.add(name)
+                    if match["sibling"]:
+                        namespace = name.rsplit(".", 1)[0]
+                        sibling = f"{namespace}.{match['sibling']}"
+                        if sibling in declared:
+                            citations.add(sibling)
+    return citations
+
+
 def test_every_theorem_is_cited_by_a_rule_or_a_public_kernel():
     declared = lean().theorems(LEAN)
     assert len(declared) >= 500
     rules = {rule.proof for rule in default_rules if rule.proof}
+    rules.update(
+        rule.proof
+        for plan in _hypergraph_cancellation_plans()
+        for rule in plan.rules_used
+        if rule.proof
+    )
     exported = (getattr(kernels, name) for name in kernels.__all__)
     kernel_proofs = {
         name
@@ -387,7 +497,8 @@ def test_every_theorem_is_cited_by_a_rule_or_a_public_kernel():
         for name in re.findall(r"`(Structax(?:\.\w+){2,})`", kernel.__doc__ or "")
     }
     assert kernel_proofs <= declared
-    assert declared <= rules | kernel_proofs
+    source_proofs = _source_theorem_citations(LEAN.parent / "src" / "structax", declared)
+    assert not (uncited := sorted(declared - rules - kernel_proofs - source_proofs)), uncited
 
 
 def test_the_library_has_no_placeholders():
@@ -1046,11 +1157,18 @@ def test_the_proof_includes_the_entire_relied_on_derivation(reverse_facts, monke
     assert cg.rule.name == "conjugate_gradients"
     assert cg.supporting_theorem == cg.rule.proof
     assert cg.supporting_theorem not in generated.source
+    assert generated.coverage.numerical == (cg,)
+    assert generated.coverage.end_to_end == ()
     exact = tuple(rule for rule in plan.rules_used if rule is not cg.rule)
     assert tuple(o.rule for o in generated.obligations) == exact
     assert generated.theorems == tuple(dict.fromkeys(rule.proof for rule in exact))
     assert generated.theorems[-len(facts) :] == tuple(fact.proof for fact in facts)
     assert generated.missing == ()
+    assert generated.referenced_theorems == generated.theorems
+    assert facts[0] in {
+        obligation.rule
+        for obligation in (*generated.coverage.algebraic, *generated.coverage.definitional)
+    }
 
 
 def test_a_fused_estimator_retains_its_method_and_exact_dependencies():
@@ -1141,6 +1259,7 @@ def test_only_specific_known_references_resolve_for_custom_rules(name):
         assert generated.missing == ()
     else:
         assert obligation.theorem is None
+        assert not generated.full_plan
         assert generated.theorems == ()
         assert "#check" not in generated.source
         assert generated.missing == (read_diagonal.name,)
@@ -1197,6 +1316,89 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
 
 def test_applying_a_product_to_a_column_uses_the_product_theorem():
     assert apply_product_column.proof == apply_product.proof
+
+
+@pytest.mark.slow
+def test_erased_generators_leave_conditional_certificates_and_gaps(lean_library, tmp_path):
+    for plan in _hypergraph_cancellation_plans():
+        ((path, prop),) = plan.relied_on
+        proof = lean().proof(plan, LEAN)
+        assert proof.missing == ()
+        assert f"Structax.Hypergraph.{prop.name}_cancel" in proof.referenced_theorems
+        (certificate,) = proof.certificates
+        (premise,) = certificate.premises
+        assert premise.origin == f"{path} {prop.name}"
+        assert (path, prop) in certificate.relied_on
+        assert "cancelled0ᴴ * cancelled0 = 1" in premise.statement
+        assert f"({premise.name} : {premise.statement})" in proof.source
+        assert not proof.full_plan
+        assert proof.coverage.end_to_end == ()
+        assert any(path in gap.reason for gap in proof.gaps)
+        result = check_lean(proof, tmp_path / f"{prop.name}.lean")
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.slow
+def test_retained_rule_premise_binds_the_actual_matrix(lean_library, tmp_path):
+    from structax.queries import Trace
+
+    @reduction(Trace, when=stx.unitary, proof="Structax.Closure.trace_from_diagonal")
+    def promised_trace(a: Dense):
+        return kernels.sum(kernels.diagonal(a.matrix))
+
+    with stx.use_backend("numpy"):
+        query = stx.trace(stx.dense(np.eye(2), stx.unitary))
+        plan = stx.plan(query, rules=Rules((promised_trace,)))
+        proof = lean().proof(plan, LEAN)
+    assert plan.relied_on == (("K", stx.unitary),)
+    (certificate,) = proof.coverage.end_to_end
+    (premise,) = certificate.premises
+    assert premise.origin == "K unitary"
+    assert "x0 0 1" in premise.statement
+    assert f"({premise.name} : {premise.statement})" in proof.source
+    assert proof.full_plan
+    assert not replace(proof, missing=("missing_fact",)).full_plan
+    assert proof.coverage.definitional == proof.obligations
+    assert proof.coverage.algebraic == ()
+    result = check_lean(proof, tmp_path / "RetainedPromise.lean")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_symbolic_matrix_keys_distinguish_storage_and_share_rebuilt_operators():
+    from structax.interop._lean_symbolic import _SymbolicMatrices
+    from structax.ir import Value
+    from structax.operators import Triangular
+
+    matrices = _SymbolicMatrices()
+    storage = Value((2, 2), np.dtype("float64"))
+    op = Triangular(storage, lower=True)
+    assert matrices.read(op) == matrices.read(replace(op))
+    assert matrices.read(op) != matrices.read(replace(op, lower=False))
+    assert matrices.read(op) != matrices.read(Triangular(replace(storage), lower=True))
+
+
+@pytest.mark.slow
+def test_lean_interprets_elementary_symbolic_ssa(lean_library, tmp_path):
+    from structax.queries import Trace
+
+    @reduction(Trace, proof="Structax.Closure.trace_from_diagonal")
+    def trace_ssa(a: Dense):
+        eye = kernels.eye(n=int(a.shape[0]), dtype=a.matrix.dtype)
+        two = kernels.constant(value=2.0, dtype=a.matrix.dtype)
+        entries = -(-a.matrix.conj()).conj() * two / two + eye - eye
+        return kernels.sum(kernels.diagonal(entries))
+
+    with stx.use_backend("numpy"):
+        query = stx.trace(stx.dense(np.eye(256, dtype=complex)))
+        proof = lean().proof(stx.plan(query, rules=Rules((trace_ssa,))), LEAN)
+    (gap,) = proof.gaps
+    assert gap.declaration
+    witness = f"""
+example (A : Matrix (Fin 256) (Fin 256) ℂ) : {gap.declaration} A := by
+  simp [{gap.declaration}, Matrix.trace, Matrix.diag]
+"""
+    result = check_lean(replace(proof, source=proof.source + witness), tmp_path / "Elementary.lean")
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.slow
@@ -1281,7 +1483,7 @@ def test_lean_rejects_an_incorrect_exact_network_tangent(lean_library, tmp_path)
 
 
 @pytest.mark.slow
-def test_open_root_and_derivative_equalities_keep_symbolic_programs(lean_library, tmp_path):
+def test_open_equalities_require_symbolic_semantics_for_both_sides(lean_library, tmp_path):
     a = stx.dense(np.eye(20))
     positive = stx.dense(np.array([[4.0, 1.0], [1.0, 3.0]]), stx.positive_definite)
     queries = {"action": stx.apply(a, np.ones(20)), "logdet": stx.logdet(positive)}
@@ -1294,9 +1496,11 @@ def test_open_root_and_derivative_equalities_keep_symbolic_programs(lean_library
         ("logdet", None),
         ("logdet", "forward"),
     }
-    assert all(f"def {gap.declaration}" in generated.source for gap in generated.gaps)
-    assert "Matrix.det" in generated.source
-    assert "SSA kernel cholesky" in generated.source
+    action, *opaque = generated.gaps
+    assert f"def {action.declaration}" in generated.source
+    assert all(gap.declaration is None for gap in opaque)
+    assert "cholesky" in next(gap.reason for gap in opaque if gap.path == "logdet")
+    assert "supplies SSA kernel" not in generated.source
     assert any(o.rule.kind == "tangent" for o in generated.obligations)
     witness = """
 example (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
@@ -1306,3 +1510,62 @@ example (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
         replace(generated, source=generated.source + witness), tmp_path / "SymbolicObligations.lean"
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.slow
+def test_lean_rejects_a_wrong_conjugated_constant_in_a_contraction(lean_library, tmp_path):
+    from structax.rules.tensor_network import contract_network
+
+    def changed_body(a, choice):
+        result = contract_network.body(a, choice)
+        imaginary = kernels.constant(value=1j, dtype=result.dtype)
+        return result + (imaginary - kernels.conj(imaginary))
+
+    changed = replace(contract_network, body=changed_body)
+    rules = default_rules.without(changed.name).extend(changed)
+    a = np.array([1 + 2j, 3 - 4j])
+    b = np.array([2 - 1j, 3 + 2j])
+    with stx.use_backend("numpy"):
+        query = stx.einsum("i,i->", a, b)
+        proof = lean().proof(stx.plan(query, rules=rules), LEAN)
+    assert proof.full_plan, proof.gaps
+    (certificate,) = proof.certificates
+    assert any(step.rule is changed for step in certificate.steps)
+    checked = check_lean(proof, tmp_path / "WrongConjugatedConstant.lean")
+    assert checked.returncode != 0
+    output = checked.stdout + checked.stderr
+    assert "unsolved goals" in output, output
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["diagonal_inverse", "kronecker", "product"])
+def test_lean_checks_the_reverse_certificate_for_a_real_scalar(kind, lean_library, tmp_path):
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.array([[1.0, 2.0], [3.0, 4.0]]))
+        b = stx.dense(np.array([[2.0, -1.0], [4.0, 3.0]]))
+        if kind == "diagonal_inverse":
+            matrix = stx.inv(stx.diag(np.array([2.0, 4.0])))
+        else:
+            matrix = stx.kron(a, b) if kind == "kronecker" else a @ b
+        query = stx.trace(matrix)
+        proof = lean().proof(stx.plan(query), LEAN, derivative="reverse")
+    assert proof.full_plan, proof.gaps
+    (certificate,) = proof.certificates
+    assert certificate.derivative_declaration == "plan_certificate_0_reverse"
+    checked = check_lean(proof, tmp_path / "RealScalarReverse.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+@pytest.mark.slow
+def test_lean_checks_the_reverse_certificate_for_a_complex_scalar(lean_library, tmp_path):
+    a = np.array([1 + 2j, 3 - 4j])
+    b = np.array([2.0, 3.0])
+    with stx.use_backend("numpy"):
+        left = stx.TensorNetwork.from_array(a).conj()
+        query = (0.25 + 0.5j) * stx.einsum("i,i->", left, b)
+        proof = lean().proof(stx.plan(query), LEAN, derivative="reverse")
+    assert proof.full_plan, proof.gaps
+    (certificate,) = proof.certificates
+    assert certificate.derivative_declaration == "plan_certificate_0_reverse"
+    checked = check_lean(proof, tmp_path / "ComplexScalarReverse.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr

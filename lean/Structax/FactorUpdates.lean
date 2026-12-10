@@ -39,64 +39,6 @@ theorem qr_update [LinearOrder n] [LocallyFiniteOrderBot n]
       (∀ i, ∃ r : ℝ, 0 < r ∧ T i i = RCLike.ofReal r) := by
   exact Structax.Dense.qr _ h
 
-omit [Fintype m] in
-/-- A left rotation of R and the inverse rotation of Q preserve their product. -/
-lemma rotation_product [DecidableEq n]
-    (Q : Matrix m n 𝕜) (R G : Matrix n n 𝕜) (hG : Gᴴ * G = 1) :
-    (Q * Gᴴ) * (G * R) = Q * R := by
-  simp only [Matrix.mul_assoc]
-  rw [← Matrix.mul_assoc Gᴴ G, hG, Matrix.one_mul]
-
-/-- Right unitary rotations preserve the orthonormality of a thin basis. -/
-lemma rotation_orthonormal [DecidableEq n]
-    (Q : Matrix m n 𝕜) (G : Matrix n n 𝕜)
-    (hQ : Qᴴ * Q = 1) (hG : G * Gᴴ = 1) :
-    (Q * Gᴴ)ᴴ * (Q * Gᴴ) = 1 := by
-  simp only [Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose,
-    Matrix.mul_assoc]
-  rw [← Matrix.mul_assoc Qᴴ Q, hQ, Matrix.one_mul, hG]
-
-omit [Fintype m] in
-/-- A transformation preserving a signed metric preserves the corresponding
- Gram matrix. Ordinary and hyperbolic rotations are instances of this identity. -/
-lemma signed_gram_invariant (X : Matrix m n 𝕜) (J G : Matrix n n 𝕜)
-    (hG : G * J * Gᴴ = J) :
-    (X * G) * J * (X * G)ᴴ = X * J * Xᴴ := by
-  simp only [Matrix.conjTranspose_mul, Matrix.mul_assoc]
-  have h := congrArg (fun A => X * A * Xᴴ) hG
-  simpa only [Matrix.mul_assoc] using h
-
-/-- The first scalar downdate pivot must be strictly positive. -/
-lemma downdate_pivot (d t : ℝ) (hd : 0 < d) (ht : 0 ≤ t) :
-    0 < d ^ 2 - t ^ 2 ↔ t < d := by
-  constructor <;> intro h <;> nlinarith
-
-omit [Fintype m] in
-/-- Rotating the update coordinates together with the old core puts the
-outer product in the rotated rows while preserving the represented matrix. -/
-lemma qr_update_rotation [DecidableEq n]
-    (Q : Matrix m n 𝕜) (R G : Matrix n n 𝕜)
-    (W : Matrix n k 𝕜) (V : Matrix n k 𝕜) (hG : Gᴴ * G = 1) :
-    (Q * Gᴴ) * (G * R + (G * W) * Vᴴ) = Q * R + (Q * W) * Vᴴ := by
-  rw [Matrix.mul_assoc G, ← Matrix.mul_add, rotation_product Q _ G hG, Matrix.mul_add,
-    Matrix.mul_assoc Q]
-
-/-- The signed Cholesky sweep preserves each entry of the weighted Gram
-matrix. The two column equations are the kernel's update and tail equations
-after multiplying the update by its real pivot scale. -/
-lemma cholesky_update_step (w c s a b x y u v : 𝕜)
-    (hw : star w = w) (hc : star c = c)
-    (hmetric : c * c - w * s * star s = 1)
-    (hu : c * u = a + w * star s * x) (hv : c * v = b + w * star s * y) :
-    u * star v + w * (c * x - s * u) * star (c * y - s * v) =
-      a * star b + w * x * star y := by
-  have hb := congrArg star hv
-  simp only [star_mul, star_add, star_star, hw, hc] at hb
-  rw [show a = c * u - w * star s * x by linear_combination -hu,
-    show star b = c * star v - w * s * star y by linear_combination -hb,
-    star_sub, star_mul, star_mul, hc]
-  linear_combination (w * x * star y - u * star v) * hmetric
-
 /-- Solving the banded upper core after projection gives a left inverse and
  satisfies the least-squares normal equation. Bandwidth does not affect the identity. -/
 lemma banded_qr_lstsq [DecidableEq n]

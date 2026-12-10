@@ -73,8 +73,8 @@ class Certificate:
 class CertificateGap:
     """An open equality and the reason it could not be proved during export.
 
-    `declaration` names its Lean proposition when a selected program is available.
-    Kernels without a symbolic interpretation are parameters of the proposition.
+    `declaration` names the open proposition when the exporter can express both
+    the query and the successful computation with their intended semantics.
     """
 
     root: int

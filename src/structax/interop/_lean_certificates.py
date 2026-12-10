@@ -10,6 +10,7 @@ from ..planner.goals import make_query
 from ..planner.report import output_keys
 from ._lean_manifest import Certificate, CertificateGap, Premise, Validation
 from ._lean_matrix import _theorem
+from ._lean_premises import _PlanPremises
 from ._lean_provenance import _certificate_provenance, _certificate_steps, _derivative_steps
 from ._lean_ssa import _program_terms, _scalars, _value_term
 from ._lean_symbolic import _symbolic_obligation
@@ -78,13 +79,23 @@ class _CertificateContext:
                 "Runtime singularity checks provide numerical evidence.",
             )
 
-    def theorem(self, declaration, before, expressions, shape):
+    def theorem(self, declaration, before, expressions, shape, *, reverse=False):
         if not expressions:
             raise ValueError("an equality certificate needs a destination")
         vector = "funext i\n      fin_cases i <;> " if shape else ""
+        normalize = "try simp"
+        proof = "first | rfl"
+        if reverse:
+            proof = "solve | rfl | ring"
+            # Expand the conjugates in the real pairing before comparing scalar terms.
+            normalize = (
+                "try simp only [RCLike.star_def, RCLike.conj_conj, RCLike.conj_ofReal, "
+                "RCLike.conj_I, map_add, map_sub, map_mul, map_div₀, map_pow, "
+                "map_neg, map_zero, map_one, map_ofNat]"
+            )
         tactic = (
-            f"      {vector}first | rfl | ((try simp) <;> ring) | "
-            "((try simp) <;> field_simp <;> ring)"
+            f"      {vector}{proof} | (({normalize}) <;> ring) | "
+            f"(({normalize}) <;> field_simp <;> ring)"
         )
         calc = "  calc\n" + "".join(
             f"    {before if i == 0 else '_'} = {rhs} := by\n{tactic}\n"
@@ -204,6 +215,7 @@ class _CertificateContext:
 
 def _certificates(plan, assembled, declared, numerical, mode):
     certificates, sources, gaps, derivative_rules = [], [], [], {}
+    promises = _PlanPremises(plan)
     paths = output_keys(plan.structure.tree)
     derivative_program, derivative_error = None, None
     if mode is not None:
@@ -228,13 +240,30 @@ def _certificates(plan, assembled, declared, numerical, mode):
             expected, actual = context.value(index, goal, arguments)
             lhs, rhs = _expression(expected), _expression(actual)
             intermediates = tuple(context.rewrite_expressions(goal, arguments, expected.shape))
+            promises.bind(context, index, candidates)
             source = context.theorem(declaration, lhs, (*intermediates, rhs), expected.shape)
             sources.append(_certificate_provenance(steps) + source)
         except Unsupported as exc:
             primal_gap = str(exc)
-            obligation, source = _symbolic_obligation(plan, index, goal, arguments, primal_gap)
+            obligation, source = None, ""
+            if not any(step.rule in numerical_rules for step in steps):
+                try:
+                    obligation, source = _symbolic_obligation(
+                        plan, index, goal, arguments, primal_gap
+                    )
+                    if promises.cancellations[index] or any(
+                        c.relied_on or c.verified for c in candidates
+                    ):
+                        raise Unsupported("the symbolic equality needs the selected rule premises")
+                except Unsupported as symbolic:
+                    obligation, source = None, ""
+                    primal_gap += f". {symbolic}"
             gaps.append(CertificateGap(index, path, primal_gap, declaration=obligation))
             sources.append(_certificate_provenance(steps, numerical_rules) + source)
+        cancellations = promises.cancellations[index]
+        if cancellations:
+            origins = ", ".join(f"{where} {prop.name}" for (where, prop), _ in cancellations)
+            gaps.append(CertificateGap(index, path, f"Original generator erased for {origins}"))
         derivative_declaration = None
         if mode is not None:
             differential = []
@@ -257,17 +286,15 @@ def _certificates(plan, assembled, declared, numerical, mode):
                         _expression(expected_diff),
                         (_expression(actual_diff),),
                         expected_diff.shape,
+                        reverse=mode == "reverse",
                     )
                 )
                 derivative_declaration = diff
             except Unsupported as exc:
-                reason, obligation = str(exc), None
-                if derivative_program is not None:
-                    obligation, source = _symbolic_obligation(
-                        plan, index, goal, arguments, reason, mode=mode, program=derivative_program
-                    )
-                    sources.append(_certificate_provenance(differential) + source)
-                gaps.append(CertificateGap(index, path, reason, mode, obligation))
+                # A free function standing for the derivative would not express
+                # differentiation of this query with respect to these inputs.
+                gaps.append(CertificateGap(index, path, str(exc), mode))
+                sources.append(_certificate_provenance(differential))
             steps += tuple(differential)
         if primal_gap is not None:
             continue
@@ -279,9 +306,17 @@ def _certificates(plan, assembled, declared, numerical, mode):
                 steps,
                 tuple(context.premises.values()),
                 tuple(dict.fromkeys(p for c in candidates for p in c.verified)),
-                tuple(dict.fromkeys(p for c in candidates for p in c.relied_on)),
+                (
+                    *dict.fromkeys(p for c in candidates for p in c.relied_on),
+                    *(pair for pair, _ in cancellations),
+                ),
                 derivative_declaration,
             )
+        )
+    for gap in gaps:
+        mode = gap.derivative or "value"
+        sources.append(
+            f"\n-- Root {gap.root}, {mode} certificate gap: {' '.join(gap.reason.splitlines())}\n"
         )
     return tuple(certificates), tuple(sources), tuple(gaps), tuple(derivative_rules)
 

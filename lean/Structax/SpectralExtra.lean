@@ -80,28 +80,6 @@ theorem Structax.SpectralExtra.chebyshev {R S : Type*} [CommRing R] [Ring S]
   simp [show (2 : R[X]) = 1 + 1 by norm_num, show (1 : S) + 1 = 2 by norm_num]
 
 namespace Structax.SpectralExtra
-/-- Evaluating the same recurrence on upper triangular blocks propagates the
-polynomial in the diagonal and its first variation in the upper right block. -/
-lemma chebyshev_variation {𝕜 n : Type*} [CommRing 𝕜] [Fintype n] [DecidableEq n]
-    (f : 𝕜[X] →+* Matrix (n ⊕ n) (n ⊕ n) 𝕜) (u v : 𝕜[X])
-    (A dA U dU V dV : Matrix n n 𝕜)
-    (hA : f X = Matrix.fromBlocks A dA 0 A)
-    (hU : f u = Matrix.fromBlocks U dU 0 U)
-    (hV : f v = Matrix.fromBlocks V dV 0 V) :
-    (f (2 * X * v - u)).toBlocks₁₂ = (2 : ℕ) • (A * dV + dA * V) - dU := by
-  rw [two_nsmul, chebyshev, hA, hU, hV, mul_assoc, two_mul, Matrix.fromBlocks_multiply]
-  ext i j
-  simp [Matrix.toBlocks₁₂]
-/-- The adjoint of a weighted Chebyshev action conjugates every coefficient
-and applies the adjoints of the same basis matrices to the output seed. -/
-lemma chebyshev_pullback {𝕜 k n : Type*} [RCLike 𝕜] [Fintype k] [Fintype n]
-    (c : k → 𝕜) (T : k → Matrix n n 𝕜) (z v : n → 𝕜) :
-    star z ⬝ᵥ ((∑ i, c i • T i) *ᵥ v) =
-      star ((∑ i, star (c i) • (T i)ᴴ) *ᵥ z) ⬝ᵥ v := by
-  rw [Matrix.star_mulVec, Matrix.dotProduct_mulVec]
-  simp only [Matrix.conjTranspose_sum, Matrix.conjTranspose_smul, star_star,
-    Matrix.conjTranspose_conjTranspose]
-
 end Structax.SpectralExtra
 
 /-- A scaled Taylor action multiplies the current term by the scaled operator. -/

@@ -145,12 +145,6 @@ theorem Structax.Closure.diagonal_weighted_sum [Semiring R] {k : Type*}
   funext j
   simp only [Matrix.sum_apply, Matrix.smul_apply, smul_eq_mul]
 
-/-- Taking the main diagonal commutes with a weighted sum. -/
-lemma Structax.Closure.diag_add [Semiring R]
-    (s : Finset ι) (w : ι → R) (A : ι → Matrix n n R) :
-    (∑ i ∈ s, w i • A i).diag = ∑ i ∈ s, w i • (A i).diag := by
-  simp only [Matrix.diag_sum, Matrix.diag_smul]
-
 /-- The diagonal of a Kronecker product multiplies the diagonals along separate axes,
 and the diagonal of a direct sum concatenates them. -/
 theorem Structax.Closure.diag_kron [MulZeroClass R] (A : Matrix m m R) (B : Matrix n n R) :
@@ -231,28 +225,12 @@ theorem Structax.Closure.selection_entry [Zero R] [One R] [DecidableEq n]
     (Structax.selectionMatrix f : Matrix m n R)ᵀ j i = (if f i = j then 1 else 0) :=
   ⟨rfl, rfl⟩
 
-/-- A selection has ones at the fixed indices on its main diagonal. -/
-lemma Structax.Closure.diagonal_selection {m n : ℕ} [Zero R] [One R]
-    (f : Fin m → Fin n) :
-    (fun i : Fin (min m n) ↦
-      (fun (j : Fin m) (k : Fin n) ↦ if f j = k then (1 : R) else 0)
-        (i.castLE (Nat.min_le_left m n)) (i.castLE (Nat.min_le_right m n))) =
-      fun i ↦ if (f (i.castLE (Nat.min_le_left m n))).val = i.val then 1 else 0 := by
-  funext i
-  simp only [Fin.ext_iff, Fin.val_castLE]
-
 /-- A principal selection reads entries at the paired picks, including repeats. -/
 theorem Structax.Closure.selected_principal_entry {R k n : Type*} [Semiring R]
     [Fintype n] [DecidableEq n] (f : k → n) (A : Matrix n n R) (i j : k) :
     (Structax.selectionMatrix f * A * (Structax.selectionMatrix f)ᵀ : Matrix k k R) i j =
       A (f i) (f j) := by
   simp [Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
-
-/-- The main diagonal of a principal selection reads the same picked diagonal coordinates. -/
-lemma Structax.Closure.diag_selected_principal {R k n : Type*} [Semiring R]
-    [Fintype n] [DecidableEq n] (f : k → n) (A : Matrix n n R) :
-    (Structax.selectionMatrix f * A * (Structax.selectionMatrix f)ᵀ).diag = A.diag ∘ f :=
-  funext fun i ↦ Structax.Closure.selected_principal_entry f A i i
 
 /-- The diagonal of a selected Kronecker product reads a pair of axis entries at each pick. -/
 theorem Structax.Closure.selected_kron_entry {R k s l m n p : Type*} [CommSemiring R]
@@ -262,15 +240,6 @@ theorem Structax.Closure.selected_kron_entry {R k s l m n p : Type*} [CommSemiri
     (Structax.selectionMatrix f * (A ⊗ₖ B) * (Structax.selectionMatrix g)ᵀ : Matrix k s R) i j =
       A (f i).1 (g j).1 * B (f i).2 (g j).2 := by
   simp [Matrix.mul_apply, Structax.selectionMatrix, ite_mul, mul_ite, eq_comm]
-
-/-- On the main diagonal, the left and right selections share a picked position. -/
-lemma Structax.Closure.diag_selected_kron {R k l m n p : Type*} [CommSemiring R]
-    [Fintype m] [Fintype p] [DecidableEq m] [DecidableEq p]
-    [Fintype l] [Fintype n] [DecidableEq l] [DecidableEq n]
-    (A : Matrix l m R) (B : Matrix n p R) (f : k → l × n) (g : k → m × p) :
-    (Structax.selectionMatrix f * (A ⊗ₖ B) * (Structax.selectionMatrix g)ᵀ).diag =
-      fun i ↦ A (f i).1 (g i).1 * B (f i).2 (g i).2 :=
-  funext fun i ↦ Structax.Closure.selected_kron_entry A B f g i i
 
 /-- A selected Kronecker application sums over the picked columns, counting repeats. -/
 theorem Structax.Closure.selected_kron_mulVec {R k s l m n p : Type*} [CommSemiring R]
@@ -291,17 +260,6 @@ theorem Structax.Closure.sparse_entry [AddCommMonoid R] [Fintype ι]
     (∑ k, Matrix.of (fun a b ↦ if row k = a ∧ col k = b then v k else 0)) i j =
       ∑ k ∈ Finset.univ.filter (fun k ↦ row k = i ∧ col k = j), v k := by
   simp only [Matrix.sum_apply, Matrix.of_apply, Finset.sum_filter]
-
-/-- On the main diagonal, matching indices must have the same row and column. -/
-lemma Structax.Closure.diagonal_sparse [AddCommMonoid R] [Fintype ι] [DecidableEq n]
-    (row col : ι → n) (v : ι → R) :
-    Matrix.diag (∑ k, Matrix.of (fun i j ↦ if row k = i ∧ col k = j then v k else 0)) =
-      fun i ↦ ∑ k, if row k = col k ∧ row k = i then v k else 0 := by
-  rw [Matrix.diag_sum]
-  funext i
-  simp only [Finset.sum_apply, Matrix.diag_apply, Matrix.of_apply]
-  congr with k
-  by_cases h : row k = i <;> simp [h, eq_comm]
 
 /-- Addition, multiplication and Kronecker products preserve diagonal form. -/
 theorem Structax.Closure.diagonal_algebra [CommSemiring R] [Fintype n] [DecidableEq n]
@@ -571,32 +529,59 @@ theorem Structax.Closure.slogdet_leaf [Fintype n] [LinearOrder n]
 
 end BasicQueries
 
-/-- Substitution on a lower triangular matrix with nonzero pivots solves its
-inverse action. Only the already computed coordinates enter each row. -/
-theorem Structax.Closure.solve_triangular {𝕜 n : Type*} [RCLike 𝕜]
-    [Fintype n] [LinearOrder n] (T : Matrix n n 𝕜) (b x : n → 𝕜)
-    (hT : T.IsLowerTriangular) (hd : ∀ i, T i i ≠ 0)
-    (hx : ∀ i, x i = (b i - ∑ j ∈ Finset.univ.filter (· < i), T i j * x j) / T i i) :
-    T⁻¹ *ᵥ b = x := by
-  have he : T *ᵥ x = b := by
-    ext i
-    have hi := (eq_div_iff (hd i)).mp (hx i)
-    have hs : ∑ j, T i j * x j = T i i * x i +
-        ∑ j ∈ Finset.univ.filter (· < i), T i j * x j := by
-      rw [← Finset.sum_filter_add_sum_filter_not (s := Finset.univ) (p := (· < i))]
-      have hr : ∑ j ∈ Finset.univ.filter (fun j ↦ ¬j < i), T i j * x j = T i i * x i := by
-        apply Finset.sum_eq_single i
-        · intro j hj hji
-          have hij : i < j := lt_of_le_of_ne (le_of_not_gt (Finset.mem_filter.mp hj).2) hji.symm
-          rw [hT hij, zero_mul]
-        · simp
-      rw [hr, add_comm]
-    change ∑ j, T i j * x j = b i
-    rw [hs]
-    linear_combination hi
+/-- Forward or backward substitution gives the inverse action of the effective
+triangle of the stored matrix. Transposition reverses the solve order and
+conjugation acts on each selected entry, including nonunit pivots. Setting both
+flags gives the adjoint. Unit pivots are taken as ones, regardless of storage.
+A banded triangle specializes the same recurrence by setting off-band entries to zero. -/
+theorem Structax.Closure.solve_triangular {𝕜 n : Type*} [Field 𝕜] [StarRing 𝕜]
+    [Fintype n] [LinearOrder n] (A : Matrix n n 𝕜) (b x : n → 𝕜)
+    (lower unit transposed conjugated : Bool) (hd : unit = false → ∀ i, A i i ≠ 0) :
+    let entry (i j : n) :=
+      let a := if transposed then A j i else A i j
+      if conjugated then star a else a
+    let pivot (i : n) := if unit then 1 else entry i i
+    let preceding (i : n) := Finset.univ.filter (fun j ↦ if lower = transposed then i < j else j < i)
+    let T := Matrix.of (fun i j ↦ if j ∈ preceding i then entry i j else if j = i then pivot i else 0)
+    (∀ i, x i = (b i - ∑ j ∈ preceding i, entry i j * x j) / pivot i) →
+      T⁻¹ *ᵥ b = x := by
+  intro entry pivot preceding T hx
+  have hp (i : n) : pivot i ≠ 0 := by
+    cases unit with
+    | false =>
+      cases conjugated <;> simpa [pivot, entry, star_ne_zero] using hd rfl i
+    | true => simp [pivot]
+  have hself (i : n) : i ∉ preceding i := by simp [preceding]
+  have hdiag (i : n) : T i i = pivot i := by simp [T, hself]
+  have hzero {i j : n} (hj : j ∉ preceding i) (hne : j ≠ i) : T i j = 0 := by
+    simp [T, hj, hne]
+  have hT : T.IsUpperTriangular ∨ T.IsLowerTriangular := by
+    by_cases h : lower = transposed
+    · refine Or.inl fun {i j} hj ↦ ?_
+      change j < i at hj
+      exact hzero (by simpa [preceding, h] using hj.not_gt) hj.ne
+    · refine Or.inr fun {i j} hj ↦ ?_
+      change i < j at hj
+      exact hzero (by simpa [preceding, h] using hj.not_gt) hj.ne'
   have hu : IsUnit T.det := by
-    rw [Matrix.det_of_isLowerTriangular T hT]
-    exact isUnit_iff_ne_zero.mpr (Finset.prod_ne_zero_iff.mpr fun i _ ↦ hd i)
+    apply isUnit_iff_ne_zero.mpr
+    exact (hT.elim Matrix.IsUpperTriangular.det_ne_zero_iff Matrix.IsLowerTriangular.det_ne_zero_iff).mpr
+      (fun i ↦ by simpa only [Matrix.diag_apply, hdiag] using hp i)
+  have he : T *ᵥ x = b := by
+    funext i
+    change ∑ j, T i j * x j = b i
+    calc
+      _ = ∑ j ∈ insert i (preceding i), T i j * x j := by
+        symm
+        apply Finset.sum_subset (Finset.subset_univ _)
+        intro j _ hj
+        rw [Finset.mem_insert, not_or] at hj
+        rw [hzero hj.2 hj.1, zero_mul]
+      _ = pivot i * x i + ∑ j ∈ preceding i, entry i j * x j := by
+        rw [Finset.sum_insert (hself i), hdiag]
+        congr 1
+        exact Finset.sum_congr rfl fun j hj ↦ by simp [T, hj]
+      _ = b i := by linear_combination (eq_div_iff (hp i)).mp (hx i)
   rw [← he, Matrix.mulVec_mulVec, Matrix.nonsing_inv_mul T hu, Matrix.one_mulVec]
 
 section WaveOne

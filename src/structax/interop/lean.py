@@ -64,11 +64,66 @@ class NumericalSpec:
 
 
 @dataclass(frozen=True)
+class Coverage:
+    """Evidence emitted by the exporter. Lean must compile the source to check it.
+
+    `end_to_end` identifies complete root certificates and their selected steps.
+    `algebraic` and `definitional` classify resolved rule references, including
+    those on certified roots. `numerical` identifies runtime specifications.
+    """
+
+    end_to_end: tuple[Certificate, ...]
+    algebraic: tuple[Obligation, ...]
+    definitional: tuple[Obligation, ...]
+    numerical: tuple[NumericalSpec, ...]
+
+
+# Coordinate definitions and rules that forward equality through a query/form.
+# Referencing these declarations says nothing about the input form's correctness.
+_DEFINITIONAL = frozenset(
+    {
+        "Matrix.diag_apply",
+        "Matrix.hadamard_apply",
+        "Matrix.kronecker_apply",
+        "Matrix.mul_apply",
+        "Structax.AxisPerm.select_entries",
+        "Structax.AxisPerm.select_kronecker",
+        "Structax.BlockToeplitz.hadamard_lags",
+        "Structax.BlockToeplitz.hadamard_toeplitz",
+        "Structax.Closure.apply_leaf",
+        "Structax.Closure.diagonal_stored",
+        "Structax.Closure.diagonal_thin_product",
+        "Structax.Closure.factor_through_form",
+        "Structax.Closure.hadamard_mulVec",
+        "Structax.Closure.matrix_from_dense",
+        "Structax.Closure.selection_entry",
+        "Structax.Closure.through_a_form",
+        "Structax.Closure.trace_from_diagonal",
+        "Structax.Closure.trace_mul",
+        "Structax.Dense.hadamard",
+        "Structax.Protocols.entries_blocks",
+        "Structax.Protocols.entries_hadamard",
+        "Structax.Protocols.entries_kronecker",
+        "Structax.Protocols.entries_pairing",
+        "Structax.Protocols.entries_product",
+        "Structax.Protocols.entries_sum",
+        "Structax.SemiseparableMIMO.through_generators",
+        "Structax.SoundnessExtra.component_matrix",
+        "Structax.TensorTrain.diagonal",
+        "Structax.TensorTrain.trace_product",
+        "Structax.Tiled.diagonal_kernel",
+        "Structax.Tiled.trace_kernel",
+    }
+)
+
+
+@dataclass(frozen=True)
 class Proof:
     """Lean source and its coverage. Compile the source to check the goals.
 
     `obligations` records every selected exact rule, including rules sharing a theorem.
-    `theorems` lists their distinct resolved declarations and `missing` names exact
+    `referenced_theorems` (also `theorems`) lists their distinct resolved declarations.
+    `coverage` groups root certificates and rule evidence, and `missing` names exact
     rules with unresolved references. A Lean `#check` exposes the general theorem type.
     `validations` gives the separately instantiated goals and their premises.
     `numerical` records algorithms whose accuracy depends on a numerical specification.
@@ -100,9 +155,24 @@ class Proof:
     gaps: tuple[CertificateGap, ...] = ()
 
     @property
-    def full_plan(self):
-        """Every root has an emitted certificate, including any requested differential."""
-        return bool(self.certificates) and not self.gaps
+    def referenced_theorems(self) -> tuple[str, ...]:
+        """Resolved exact rule references emitted as Lean `#check` declarations."""
+        return self.theorems
+
+    @property
+    def coverage(self) -> Coverage:
+        open_roots = {g.root for g in self.gaps}
+        return Coverage(
+            tuple(c for c in self.certificates if not self.missing and c.root not in open_roots),
+            tuple(o for o in self.obligations if o.theorem and o.theorem not in _DEFINITIONAL),
+            tuple(o for o in self.obligations if o.theorem in _DEFINITIONAL),
+            self.numerical,
+        )
+
+    @property
+    def full_plan(self) -> bool:
+        """Every root has a complete emitted certificate. Compile the source to check it."""
+        return bool(self.certificates) and not self.missing and not self.gaps
 
 
 _source_tokens = re.compile(
@@ -291,6 +361,9 @@ __all__ = [
     "CertificateGap",
     "CertificateStep",
     "Composition",
+    "Coverage",
+    "NumericalSpec",
+    "Obligation",
     "Premise",
     "Proof",
     "Unvalidated",

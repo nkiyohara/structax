@@ -62,16 +62,6 @@ theorem Structax.HierarchicalSelected.hss_root_det
     (Q * Matrix.fromBlocks L 0 C S).det = Q.det * (L.det * S.det) := by
   rw [Matrix.det_mul, Matrix.det_fromBlocks_zero₁₂]
 
-/-- The local selected-inverse propagation used at each symmetric HSS node.
-`T` lifts the surviving coordinates and `D` is the eliminated inverse block. -/
-lemma Structax.HierarchicalSelected.selected_congruence
-    (D : Matrix m m R) (T : Matrix m n R) (G : Matrix n n R) :
-    Matrix.fromBlocks (1 : Matrix m m R) T 0 (1 : Matrix n n R) *
-      Matrix.fromBlocks D 0 0 G *
-      (Matrix.fromBlocks (1 : Matrix m m R) T 0 (1 : Matrix n n R))ᴴ =
-      Matrix.fromBlocks (D + T * G * Tᴴ) (T * G) (G * Tᴴ) G := by
-  simp [Matrix.fromBlocks_conjTranspose, Matrix.fromBlocks_multiply]
-
 
 omit [StarRing R] in
 /-- The general nested elimination selects the same inverse Schur blocks,
@@ -140,16 +130,6 @@ lemma Structax.HierarchicalSelected.concatenate_factors
       w₁ • (U₁ * V₁ᴴ) + w₂ • (U₂ * V₂ᴴ) := by
   rw [Matrix.conjTranspose_fromCols_eq_fromRows_conjTranspose,
     Matrix.fromCols_mul_fromRows, Matrix.smul_mul, Matrix.smul_mul]
-
-/-- Real weights retain the implicit adjoint lower block after concatenation. -/
-lemma Structax.HierarchicalSelected.concatenate_adjoint
-    (U₁ : Matrix l p 𝕜) (V₁ : Matrix r p 𝕜)
-    (U₂ : Matrix l q 𝕜) (V₂ : Matrix r q 𝕜) (w₁ w₂ : 𝕜)
-    (hw₁ : star w₁ = w₁) (hw₂ : star w₂ = w₂) :
-    (Matrix.fromCols (w₁ • U₁) (w₂ • U₂) * (Matrix.fromCols V₁ V₂)ᴴ)ᴴ =
-      w₁ • (V₁ * U₁ᴴ) + w₂ • (V₂ * U₂ᴴ) := by
-  rw [Structax.HierarchicalSelected.concatenate_factors]
-  simp [Matrix.conjTranspose_smul, hw₁, hw₂]
 
 variable {s t : Type*} [Fintype s] [Fintype t]
 

@@ -33,25 +33,6 @@ theorem Structax.AlgebraExtra.unitary_shift (U A B : Matrix n n R)
   · simp only [Matrix.mul_add, Matrix.add_mul, Matrix.mul_smul, Matrix.smul_mul,
       Matrix.mul_one, (Structax.AlgebraExtra.unitary_cancel U hU).1]
 
-omit [DecidableEq m] in
-/-- A common isometric basis transports sums and products. For a square
-unitary basis, it also transports the inverse. -/
-lemma Structax.AlgebraExtra.shared_basis (Q : Matrix m n R) (A B : Matrix n n R)
-    (u v : R) (hQ : Qᴴ * Q = 1) :
-    u • (Q * A * Qᴴ) + v • (Q * B * Qᴴ) = Q * (u • A + v • B) * Qᴴ ∧
-    (Q * A * Qᴴ) * (Q * B * Qᴴ) = Q * (A * B) * Qᴴ ∧
-    (∀ U : Matrix n n R, Uᴴ * U = 1 → (U * A * Uᴴ)⁻¹ = U * A⁻¹ * Uᴴ) := by
-  refine ⟨?_, ?_, ?_⟩
-  · simp only [Matrix.mul_add, Matrix.add_mul, Matrix.mul_smul, Matrix.smul_mul]
-  · calc
-      _ = (Q * A) * (Qᴴ * Q) * B * Qᴴ := by simp only [Matrix.mul_assoc]
-      _ = _ := by rw [hQ, Matrix.mul_one, Matrix.mul_assoc Q A B]
-  · intro U hU
-    have hu : (Uᴴ)⁻¹ = U :=
-      Matrix.inv_eq_left_inv (Structax.AlgebraExtra.unitary_cancel U hU).1
-    have hv : U⁻¹ = Uᴴ := Matrix.inv_eq_left_inv hU
-    rw [Matrix.mul_inv_rev, Matrix.mul_inv_rev, hu, hv, Matrix.mul_assoc]
-
 private def kronLeft : Matrix m m ℂ →+* Matrix (m × n) (m × n) ℂ where
   toFun A := A ⊗ₖ (1 : Matrix n n ℂ)
   map_zero' := Matrix.zero_kronecker _

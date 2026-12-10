@@ -254,17 +254,6 @@ theorem Structax.Derivatives.trace_from_actions [Fintype n] [DecidableEq n]
   simpa only [Matrix.mulVec_single_one, Matrix.col, Matrix.transpose_apply, Matrix.trace, Matrix.diag] using
     HasDerivAt.fun_sum fun i (_ : i ∈ Finset.univ) ↦ hA i
 
-/-- Two functions represented in the same eigenbasis compose on the diagonal. -/
-lemma Structax.Derivatives.function_chain [Fintype n] [DecidableEq n]
-    (Q R : Matrix n n 𝕜) (x : n → 𝕜) (f g : 𝕜 → 𝕜)
-    (diagonalized : (𝕜 → 𝕜) → Matrix n n 𝕜 → Matrix n n 𝕜)
-    (h : ∀ k (y : n → 𝕜),
-      diagonalized k (Q * Matrix.diagonal y * R) = Q * Matrix.diagonal (k ∘ y) * R) :
-    diagonalized g (diagonalized f (Q * Matrix.diagonal x * R)) =
-      Q * Matrix.diagonal ((g ∘ f) ∘ x) * R := by
-  rw [h, h]
-  rfl
-
 /-- A list of scalar maps in one spectral frame is evaluated by mapping the
 diagonal once. The action and trace contract the same final spectral values. -/
 theorem Structax.Derivatives.normal_function_chain [Fintype n] [DecidableEq n]
@@ -293,15 +282,6 @@ theorem Structax.Derivatives.normal_function_chain [Fintype n] [DecidableEq n]
     exact Matrix.mulVec_diagonal _ _ i
   · rw [Matrix.trace_mul_comm, ← Matrix.mul_assoc R Q, hRQ, Matrix.one_mul,
       Matrix.trace_diagonal]
-
-/-- A cyclic product with a diagonalized factor can be contracted in its basis. -/
-lemma Structax.Derivatives.trace_function_product [Fintype n] [DecidableEq n]
-    (Q R A : Matrix n n 𝕜) (y : n → 𝕜) :
-    (Q * Matrix.diagonal y * R * A).trace = ∑ i, y i * (R * A * Q) i i := by
-  calc
-    _ = (Q * (Matrix.diagonal y * (R * A))).trace := by simp only [Matrix.mul_assoc]
-    _ = (Matrix.diagonal y * (R * A) * Q).trace := Matrix.trace_mul_comm _ _
-    _ = _ := by simp only [Matrix.mul_assoc, Matrix.trace, Matrix.diag, Matrix.diagonal_mul]
 
 /-- A cyclic product with a diagonalized factor can be contracted in its basis. -/
 theorem Structax.Derivatives.trace_cyclic_function_product [Fintype m] [Fintype n] [DecidableEq n]
@@ -545,23 +525,6 @@ theorem Structax.Derivatives.null_projector
     sub_eq_add_neg, zero_add] using hi
 
 end Pseudoinverse
-
-/-- Between a kept mode `a` and a dropped mode `b`, expand the derivative of
-`f(Aᴴ A) Aᴴ` in their singular coordinates. Here `f(a²) = 1/a²`, `f(b²) = 0`,
-and `p` and `q` are the two entries of the variation and its adjoint.
-The right side uses the normalized denominator of the implemented formula. -/
-lemma Structax.Derivatives.truncated_mixed_coefficients (a b p q : 𝕜)
-    (ha : a ≠ 0) (hgap : a ^ 2 - b ^ 2 ≠ 0) :
-    a⁻¹ ^ 2 * p + (a⁻¹ ^ 2 / (a ^ 2 - b ^ 2)) * (a * q + b * p) * b =
-      let direct := a⁻¹ ^ 2 / ((1 - b / a) * (1 + b / a))
-      direct * p + (direct * (b / a)) * q := by
-  have hden : (1 - b / a) * (1 + b / a) = (a ^ 2 - b ^ 2) / a ^ 2 := by
-    field_simp [ha]
-    ring
-  dsimp only
-  rw [hden]
-  field_simp [ha, hgap]
-  ring
 
 private lemma matrixDeriv_diag [DecidableEq n] {v : ℝ → n → 𝕜}
     {dv : n → 𝕜} {t : ℝ} (h : ∀ i, HasDerivAt (fun u ↦ v u i) (dv i) t) :

@@ -13,14 +13,14 @@ public section
 variable {m n : Type*}
 
 /-- Reciprocal changes of scale cancel entrywise and hence preserve both marginals. -/
-lemma Structax.MatrixScaling.gauge {α : ℝ} (hα : α ≠ 0)
+theorem Structax.MatrixScaling.gauge {α : ℝ} (hα : α ≠ 0)
     (u : m → ℝ) (K : m → n → ℝ) (v : n → ℝ) (i : m) (j : n) :
     (α * u i) * K i j * (α⁻¹ * v j) = u i * K i j * v j := by
   field_simp
 
 /-- With one column potential anchored, the two linearized marginal actions
 have a strictly positive joint quadratic form on every nonzero direction. -/
-lemma Structax.MatrixScaling.anchored_posDef [Fintype m] [Nonempty m] [Fintype n]
+theorem Structax.MatrixScaling.anchored_posDef [Fintype m] [Nonempty m] [Fintype n]
     (P : m → n → ℝ) (hP : ∀ i j, 0 < P i j)
     (f : m → ℝ) (g : n → ℝ) (anchor : n) (hg : g anchor = 0)
     (h : f ≠ 0 ∨ g ≠ 0) :
@@ -52,7 +52,7 @@ lemma Structax.MatrixScaling.anchored_posDef [Fintype m] [Nonempty m] [Fintype n
   ring
 
 /-- The homogeneous marginal equations have only the zero anchored solution. -/
-lemma Structax.MatrixScaling.anchored_injective [Fintype m] [Nonempty m] [Fintype n]
+theorem Structax.MatrixScaling.anchored_injective [Fintype m] [Nonempty m] [Fintype n]
     (P : m → n → ℝ) (hP : ∀ i j, 0 < P i j)
     (f : m → ℝ) (g : n → ℝ) (anchor : n) (hg : g anchor = 0)
     (hr : ∀ i, ∑ j, P i j * (f i + g j) = 0)

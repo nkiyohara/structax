@@ -8,6 +8,7 @@ from numbers import Number
 from typing import Callable
 
 from ..algebra import TensorNetwork
+from ..backends import canonical_dtype
 from ..errors import Unsupported
 from ..ir import Value
 from ..operators import (
@@ -22,6 +23,7 @@ from ..operators import (
     Sum,
     Zero,
 )
+from ..operators.helpers import weight_dtype
 from ..queries import (
     Apply,
     Contract,
@@ -96,6 +98,12 @@ def _fold(op, terms):
 
 def _shape(value):
     return tuple(map(int, value.shape))
+
+
+def _is_complex(dtype):
+    return dtype == "complex" or (
+        dtype is not None and dtype != "real" and canonical_dtype(dtype).kind == "c"
+    )
 
 
 def _coordinates(shape):
@@ -256,7 +264,9 @@ def _matrix_entries(operator, resolve, nonzero):
                 diag = _conjugate(diag)
         else:
             diag = _Tensor(
-                shape[:1], lambda i: _Scalar("1" if isinstance(operator, Identity) else "0")
+                shape[:1],
+                lambda i: _Scalar("1" if isinstance(operator, Identity) else "0"),
+                _is_complex(operator.dtype),
             )
         return _Tensor(
             shape, lambda i: diag.at(i[:1]) if i[0] == i[1] else _Scalar("0"), diag.complex
@@ -266,7 +276,7 @@ def _matrix_entries(operator, resolve, nonzero):
         weights = tuple(
             resolve(w)
             if isinstance(w, Value)
-            else _Tensor((), lambda _, w=w: _number(w), bool(w.imag))
+            else _Tensor((), lambda _, w=w: _number(w), _is_complex(weight_dtype(w)))
             for w in operator.weights
         )
         return reduce(
@@ -301,7 +311,7 @@ def _network_entries(network, resolve, nonzero):
     shape = tuple(network.wires[p].axis.size for p in output)
     coefficient = _number(network.coefficient)
     if coefficient.text == "0":
-        return _Tensor(shape, lambda _: coefficient)
+        return _Tensor(shape, lambda _: coefficient, _is_complex(network.dtype))
     operands, labels = [], []
     for generator in network._generators:
         value = generator.value
@@ -323,7 +333,7 @@ def _network_entries(network, resolve, nonzero):
         operands.append(_conjugate(tensor) if wire.conjugated else tensor)
         labels.append((w,))
     value = _einsum(operands, labels, output, shape)
-    weight = _Tensor((), lambda _: coefficient, bool(network.coefficient.imag))
+    weight = _Tensor((), lambda _: coefficient, _is_complex(weight_dtype(network.coefficient)))
     return _pointwise("mul", shape, weight, value)
 
 

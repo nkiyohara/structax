@@ -57,7 +57,7 @@ lemma nystrom_reconstruction [Fintype n] [Fintype r] [DecidableEq r]
 columns span A. For a Hermitian matrix ΩH is Ωᴴ. An invertible cross Gram
 forces the sketch width to equal the rank; oversampled sketches use a
 pseudoinverse instead. -/
-lemma nystrom_exact_on_range [Fintype n] [Fintype r] [DecidableEq r]
+theorem nystrom_exact_on_range [Fintype n] [Fintype r] [DecidableEq r]
     (A : Matrix n n R) (Ω : Matrix n r R) (ΩH : Matrix r n R)
     (D : Matrix r n R) (hspan : A = (A * Ω) * D)
     (hgram : IsUnit (ΩH * A * Ω).det) :
@@ -65,7 +65,7 @@ lemma nystrom_exact_on_range [Fintype n] [Fintype r] [DecidableEq r]
   exact nystrom_reconstruction A Ω ΩH D _ hspan (Matrix.nonsing_inv_mul _ hgram)
 
 /-- An exact column range with a left inverse gives the ID interpolation. -/
-lemma id_projection_exact [Fintype n] [Fintype r] [DecidableEq r]
+theorem id_projection_exact [Fintype n] [Fintype r] [DecidableEq r]
     (C : Matrix m r R) (Cplus : Matrix r m R) (P : Matrix r n R)
     [Fintype m] (hleft : Cplus * C = 1) :
     C * (Cplus * (C * P)) = C * P := by
@@ -73,7 +73,7 @@ lemma id_projection_exact [Fintype n] [Fintype r] [DecidableEq r]
 
 /-- CUR is exact when the column and row projectors fix A. Moore–Penrose
 inverses satisfy these hypotheses whenever their ranges contain A. -/
-lemma cur_projection_exact [Fintype m] [Fintype n] [Fintype r] [Fintype s]
+theorem cur_projection_exact [Fintype m] [Fintype n] [Fintype r] [Fintype s]
     (A : Matrix m n R) (C : Matrix m r R) (Cplus : Matrix r m R)
     (B : Matrix s n R) (Bplus : Matrix n s R)
     (hcol : C * Cplus * A = A) (hrow : A * Bplus * B = A) :
@@ -84,7 +84,7 @@ lemma cur_projection_exact [Fintype m] [Fintype n] [Fintype r] [Fintype s]
     _ = A := by rw [hcol, hrow]
 
 /-- The block diagonal of inverse blocks is the inverse of the block diagonal. -/
-lemma block_jacobi_inverse_diagonal [Fintype m] [Fintype n]
+theorem block_jacobi_inverse_diagonal [Fintype m] [Fintype n]
     [DecidableEq m] [DecidableEq n]
     (A Ainv : Matrix m m R) (B Binv : Matrix n n R)
     (ha : A * Ainv = 1) (hb : B * Binv = 1) :
@@ -100,7 +100,7 @@ theorem shared_probe_linearity [Fintype n]
   simp [Matrix.add_mulVec, Matrix.smul_mulVec]
 
 /-- An IC(0) off-diagonal update satisfies its retained entry equation. -/
-lemma ic0_entry (a correction pivot : R) (hp : pivot ≠ 0) :
+theorem ic0_entry (a correction pivot : R) (hp : pivot ≠ 0) :
     ((a - correction) / pivot) * pivot + correction = a := by
   field_simp
   ring

@@ -115,15 +115,26 @@ def _kernel(ins, output, resolve):
     args = tuple(map(resolve, ins.inputs))
     if op == "constant":
         value = static["value"]
-        scalar = value if isinstance(value, (bool, int)) else _number(value)
-        return _Tensor(shape, lambda _: scalar)
+        complex_ = output.dtype.kind == "c"
+        scalar = value if not complex_ and isinstance(value, (bool, int)) else _number(value)
+        return _Tensor(shape, lambda _: scalar, complex_)
     if op in ("zeros", "ones"):
-        return _Tensor(shape, lambda _: _Scalar("0" if op == "zeros" else "1"))
-    if op in ("eye", "arange"):
-        return _Tensor(shape, lambda i: int(i[0] == i[1]) if op == "eye" else i[0])
+        return _Tensor(
+            shape, lambda _: _Scalar("0" if op == "zeros" else "1"), output.dtype.kind == "c"
+        )
+    if op == "arange":
+        return _Tensor(shape, lambda i: i[0])
+    if op == "eye":
+        complex_ = output.dtype.kind == "c"
+        return _Tensor(shape, lambda i: _indicator(i[0] == i[1], complex_), complex_)
     if op == "one_hot":
         (indices,) = args
-        return _Tensor(shape, lambda i: int(_static_index(indices.at(i[:-1])) == i[-1]))
+        complex_ = output.dtype.kind == "c"
+        return _Tensor(
+            shape,
+            lambda i: _indicator(_static_index(indices.at(i[:-1])) == i[-1], complex_),
+            complex_,
+        )
     if op == "gather":
         array, indices = args
 
@@ -218,7 +229,7 @@ def _kernel(ins, output, resolve):
             raise Unsupported("discrete casts have no exact field semantics")
         if a.complex and ins.outputs[0].dtype.kind != "c":
             raise Unsupported("complex-to-real casts have no exact field semantics")
-        return a
+        return _Tensor(shape, a.at, output.dtype.kind == "c")
     if op in ("neg", "conj", "real"):
         (a,) = map(_scalars, args)
         if op == "conj":
@@ -234,6 +245,10 @@ def _region_value(ins, output, region):
     if index >= len(region.results):
         raise Unsupported("a region status is not an exact value")
     return region.results[index]
+
+
+def _indicator(condition, complex_):
+    return _Scalar("1" if condition else "0") if complex_ else int(condition)
 
 
 def _static_index(index):

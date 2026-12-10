@@ -16,14 +16,6 @@ namespace Structax.SemiseparableMIMO
 variable {R n r p q : Type*} [CommRing R]
 variable [Fintype n] [Fintype r] [Fintype p] [Fintype q]
 
-/-- Eliminating the two auxiliary generator states recovers the original system. -/
-lemma augmented_solve (D : Matrix n n R) (U : Matrix n r R) (P : Matrix n p R)
-    (L : Matrix r n R) (H : Matrix p n R) (x b : n → R) (l : r → R) (h : p → R)
-    (hl : l = L *ᵥ x) (hh : h = H *ᵥ x)
-    (hb : D *ᵥ x + U *ᵥ l + P *ᵥ h = b) :
-    (D + U * L + P * H) *ᵥ x = b := by
-  simpa [Matrix.add_mulVec, Matrix.mulVec_mulVec, hl, hh] using hb
-
 /-- A solve in the rotated band returns the solution of the scalar Schur
 system after discarding the auxiliary coordinates. -/
 theorem augmented_qr_solve [DecidableEq n] [DecidableEq r]
@@ -50,12 +42,6 @@ theorem augmented_qr_solve [DecidableEq n] [DecidableEq r]
     rw [← Matrix.mulVec_neg, ← hstate, Matrix.mulVec_mulVec, hE, Matrix.one_mulVec]
   rw [Matrix.sub_mulVec, sub_eq_add_neg]
   simpa only [hy, Matrix.mulVec_neg, Matrix.mulVec_mulVec, Matrix.mul_assoc] using h₁
-
-/-- Introducing a unit state block preserves the scalar Schur determinant. -/
-lemma augmented_determinant [DecidableEq n] [DecidableEq r]
-    (D : Matrix n n R) (U : Matrix n r R) (L : Matrix r n R) :
-    (Matrix.fromBlocks D U (-L) 1).det = (D + U * L).det := by
-  rw [Matrix.det_fromBlocks_one₂₂, Matrix.mul_neg, sub_neg_eq_add]
 
 /-- Unit-determinant orthogonal row rotations preserve the determinant. -/
 theorem orthogonal_determinant [DecidableEq n]
@@ -150,13 +136,6 @@ theorem block_logdet {ι : Type*} [Fintype ι] (d : ι → ℝ) (h : ∀ i, 0 < 
   Real.log_prod (fun i _ ↦ (h i).ne')
 
 omit [Fintype q] in
-/-- A diagonal-minus-low-rank transition acts through its narrow update coordinates. -/
-lemma structured_transition [DecidableEq r]
-    (w : r → R) (U : Matrix r p R) (V : Matrix p r R) (s : Matrix r q R) :
-    (Matrix.diagonal w - U * V) * s = Matrix.diagonal w * s - U * (V * s) := by
-  simp [Matrix.sub_mul, Matrix.mul_assoc]
-
-omit [Fintype q] in
 /-- Eliminating the unit-triangular update coordinates gives the compact chunk action.
 The diagonal propagation need not be invertible or positive. -/
 theorem ut_chunk_transition [DecidableEq p]
@@ -172,17 +151,6 @@ theorem ut_chunk_transition [DecidableEq p]
   · simp only [Matrix.mul_add, Matrix.sub_mul, Matrix.mul_assoc]
     abel
 
-/-- Appending a Householder factor uses the existing compact WY identity. -/
-lemma householder_recurrence {𝕜 : Type*} [RCLike 𝕜]
-    [DecidableEq r] [DecidableEq p] [DecidableEq q]
-    (U : Matrix r p 𝕜) (V : Matrix p r 𝕜) (T M : Matrix p p 𝕜)
-    (u : Matrix r q 𝕜) (v : Matrix q r 𝕜) (hT : T * M = 1) :
-    let next := Matrix.fromBlocks T (-(T * (V * u))) 0 1
-    (1 - U * T * V) * (1 - u * v) =
-      1 - Matrix.fromCols U u * next * Matrix.fromRows V v ∧
-    next * Matrix.fromBlocks M (V * u) 0 1 = 1 :=
-  Structax.PolarWY.wy_append U V T M u v hT
-
 /-- Tensor generator pairings are products of the original pairings. -/
 theorem hadamard_generators (u v : r → R) (s t : p → R) :
     (fun i : r × p ↦ u i.1 * s i.2) ⬝ᵥ (fun i : r × p ↦ v i.1 * t i.2) =
@@ -195,12 +163,6 @@ theorem hadamard_generators (u v : r → R) (s t : p → R) :
   apply Finset.sum_congr rfl
   intro j _
   ring
-
-/-- Tensor transition products preserve the separate generator products. -/
-lemma hadamard_transitions (A B : Matrix r r R) (C D : Matrix p p R) :
-    Matrix.kronecker (A * B) (C * D) =
-      Matrix.kronecker A C * Matrix.kronecker B D :=
-  Matrix.mul_kronecker_mul A B C D
 
 omit [Fintype p] [Fintype q] in
 /-- Concatenating skipped intervals contracts their transition products exactly. -/

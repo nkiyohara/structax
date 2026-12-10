@@ -37,15 +37,6 @@ theorem cond_lower_bound_one {M : Type*} [Monoid M] (N : M → ℝ)
   have h := hm A B
   simpa [condition, hi, hn] using h
 
-/-- Scaling the matrix and inverse by reciprocal nonzero real magnitudes cancels. -/
-lemma cond_scale_invariant {M : Type*} [MulAction ℝ M]
-    (N : M → ℝ) (hN : ∀ c A, N (c • A) = |c| * N A)
-    (c : ℝ) (hc : c ≠ 0) (A B : M) :
-    condition N (c • A) (c⁻¹ • B) = condition N A B := by
-  simp only [condition, hN, abs_inv]
-  have ha : |c| ≠ 0 := abs_ne_zero.mpr hc
-  field_simp
-
 /-- Multiplicative tensor norms give multiplicative condition numbers whenever
 both the operator and inverse factor as tensor products. -/
 theorem cond_kronecker_mul {M N P : Type*}

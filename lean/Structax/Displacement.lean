@@ -87,14 +87,6 @@ theorem Structax.Displacement.heinig
       _ = (F * G) * (F * D0⁻¹ᴴ * B)ᴴ := by
             simp [Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose, Matrix.mul_assoc]
 
-/-- The determinant of a unitary matrix has unit modulus: `star (det F) * det F = 1`. -/
-lemma Structax.Displacement.fourier_det
-    (F : Matrix n n R) (hF : Fᴴ * F = 1) :
-    star F.det * F.det = 1 := by
-  have h := congrArg Matrix.det hF
-  rw [Matrix.det_mul, Matrix.det_conjTranspose, Matrix.det_one] at h
-  exact h
-
 /-- One generalized Schur reflection with parameter `γ` scales the hyperbolic norm
 `star u * u - star v * v` by `1 - star γ * γ`. -/
 theorem Structax.Displacement.generalized_schur
