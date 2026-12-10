@@ -347,6 +347,8 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
     """Project a tree of checked results onto backend-native values."""
     if errors not in (None, "nan", "raise"):
         raise ValueError('errors must be "nan" or "raise"')
+    if errors == "nan":
+        _reject_exact_for_explicit_nan(results)
     return _map_results(results, errors or "nan")
 
 

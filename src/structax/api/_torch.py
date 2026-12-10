@@ -166,7 +166,10 @@ def prepare_compute(computed):
             build = captures.bind(objects, state)
             args = tuple(_received(objects, *arg) for arg in args)
             kwargs = {name: _received(objects, *arg) for name, arg in kwargs.items()}
-            return values(computed._query_results(build(*args, **kwargs)), errors=computed.errors)
+            return values(
+                computed._query_results(build(*args, **kwargs)),
+                errors=computed._values_errors,
+            )
         except Exception as error:
             # A compiled graph that calls this function, and AOT, raise as usual.
             if not (_trial.running and is_compiling()):

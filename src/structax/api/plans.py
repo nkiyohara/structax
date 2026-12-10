@@ -262,8 +262,14 @@ class Plan:
         outputs = run_batch(self._program, arrays, self.backend, count=count)
         return _records(outputs[: self._root_count])
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
-        return values(self.results(queries), errors=errors)
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = ...):  # type: ignore[assignment]
+        if errors is ...:
+            policy = None
+        elif errors in ("nan", "raise"):
+            policy = errors
+        else:
+            raise ValueError('errors must be "nan" or "raise"')
+        return values(self.results(queries), errors=policy)
 
     @overload
     def results(self, queries: Query | TensorNetwork, /) -> Result[Any]: ...
@@ -467,7 +473,13 @@ class Plan:
 
     def _explain(self, names=None, *, brief=False, derivative=None):
         program = self._derivative_program(derivative)
-        primal = report.explain(self._assembled, names, brief=brief)
+        primal = report.explain(
+            self._assembled,
+            names,
+            brief=brief,
+            cancellations=self._cancellations,
+            extra_relied_on=self.relied_on,
+        )
         if program is None:
             return primal
         lines = [
@@ -652,8 +664,14 @@ class CompiledPlan:
     _call: Callable[..., Any]
     _batch_call: Callable[..., Any]
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
-        return values(self.results(queries), errors=errors)
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = ...):  # type: ignore[assignment]
+        if errors is ...:
+            policy = None
+        elif errors in ("nan", "raise"):
+            policy = errors
+        else:
+            raise ValueError('errors must be "nan" or "raise"')
+        return values(self.results(queries), errors=policy)
 
     def results(self, queries, /) -> ResultTree:
         return self.plan._answer_queries(queries, call=self._call, batch_call=self._batch_call)

@@ -65,6 +65,7 @@ class _ComputePolicy(Generic[_P]):
 
     build_queries: Callable[_P, Any]
     errors: Literal["nan", "raise"]
+    _values_errors: Literal["nan", "raise"] | None
     verify_residuals: bool
     rules: Rules
     limits: Limits
@@ -72,7 +73,8 @@ class _ComputePolicy(Generic[_P]):
     def __init__(self, function, *, errors, verify_residuals, rules, limits):
         for name, value in (
             ("build_queries", function),
-            ("errors", errors),
+            ("errors", "nan" if errors is None else errors),
+            ("_values_errors", errors),
             ("verify_residuals", verify_residuals),
             ("rules", rules),
             ("limits", limits),
@@ -91,7 +93,7 @@ class _ComputePolicy(Generic[_P]):
             from ._torch import compiled_compute
 
             return compiled_compute(self, None, args, kwargs)
-        return values(self.results(*args, **kwargs), errors=self.errors)
+        return values(self.results(*args, **kwargs), errors=self._values_errors)
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
         return self._query_results(self.build_queries(*args, **kwargs))
@@ -215,7 +217,7 @@ class ComputeFunction(_ComputePolicy[_P]):
     @property
     def _options(self):
         return {
-            "errors": self.errors,
+            "errors": self._values_errors,
             "verify_residuals": self.verify_residuals,
             "rules": self.rules,
             "limits": self.limits,
@@ -280,18 +282,22 @@ def compute(
     queries=...,
     /,
     *,
-    errors: Literal["nan", "raise"] = "nan",
+    errors: Literal["nan", "raise"] = ...,  # type: ignore[assignment]
     verify_residuals: bool = True,
     rules: Rules = default_rules,
     limits: Limits = Limits(),
 ):
     """Execute queries, or decorate a function that builds them."""
-    if errors not in ("nan", "raise"):
+    if errors is ...:
+        policy = None
+    elif errors in ("nan", "raise"):
+        policy = errors
+    else:
         raise ValueError('errors must be "nan" or "raise"')
     if queries is ... or _is_builder(queries):
         decorate = partial(
             ComputeFunction,
-            errors=errors,
+            errors=policy,
             verify_residuals=verify_residuals,
             rules=rules,
             limits=limits,
@@ -299,7 +305,7 @@ def compute(
         return decorate if queries is ... else decorate(queries)
     return values(
         results(queries, verify_residuals=verify_residuals, rules=rules, limits=limits),
-        errors=errors,
+        errors=policy,
     )
 
 
