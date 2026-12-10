@@ -2,12 +2,12 @@
 
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
-from functools import partial
+from functools import partial, update_wrapper
 from inspect import signature
 from math import prod
 from pathlib import Path
-from types import FunctionType
 from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
@@ -86,21 +86,11 @@ class _ComputePolicy(Generic[_P]):
     def __repr__(self):
         return f"<compute function {self.__name__}{signature(self.build_queries)}>"
 
-    def _call_method(self, instance, /, *args, **kwargs):
-        from ._torch import compiled_compute, prepare_compute
-
-        prepare_compute(self)
-        return compiled_compute(self, args, kwargs, instance)
-
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
-        compiler = sys.modules.get("torch.compiler")
-        if compiler is not None and compiler.is_compiling():
-            from ._torch import compiled_compute, prepare_compute
+        if _compiling():
+            from ._torch import compiled_compute
 
-            if hasattr(self, "_unbound"):
-                return self._unbound._call_method(self.build_queries.__self__, *args, **kwargs)
-            prepare_compute(self)
-            return compiled_compute(self, args, kwargs)
+            return compiled_compute(self, None, args, kwargs)
         return values(self.results(*args, **kwargs), errors=self.errors)
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
@@ -159,65 +149,97 @@ class _ComputePolicy(Generic[_P]):
         return planned.diagram(input_names=names)
 
 
-class _ComputeMethod:
-    def __init__(self, computed):
-        self.computed = computed
-        self.policy = computed._policy
+def _compiling():
+    compiler = sys.modules.get("torch.compiler")
+    return compiler is not None and compiler.is_compiling()
 
-    def __get__(self, instance, owner=None):
-        if instance is None:
-            return self.computed
-        compiler = sys.modules.get("torch.compiler")
-        if compiler is not None and compiler.is_compiling():
-            return partial(self.policy._call_method, instance)
-        cache = getattr(instance, "__dict__", None)
-        key = f"_structax_bound_{id(self)}"
-        if cache is not None and key in cache:
-            return cache[key]
-        bound = ComputeFunction(
-            self.computed.build_queries.__get__(instance, owner),
-            errors=self.computed.errors,
-            verify_residuals=self.computed.verify_residuals,
-            rules=self.computed.rules,
-            limits=self.computed.limits,
-        )
-        object.__setattr__(bound._policy, "_unbound", self.computed._policy)
-        if cache is not None:
-            cache[key] = bound
-        return bound
+
+def _restore(function, options):
+    return ComputeFunction(function, **options)
 
 
 @dataclass(frozen=True, eq=False, init=False, repr=False)
-class ComputeFunction(partial, _ComputePolicy[_P]):
-    """A function descriptor exposing the builder's execution and inspection methods."""
+class ComputeFunction(_ComputePolicy[_P]):
+    """A query builder that runs its queries when called.
 
-    def __new__(cls, function, **options):
-        policy = _ComputePolicy(function, **options)
+    It keeps the builder's name, signature and documentation, and exposes the
+    builder's results, plan, explanation, cost and diagram for the same arguments.
+    In a class it binds to an instance like a function. It copies and pickles
+    like one as well: by name where it is defined in a module or class, and
+    with its instance when bound.
+    """
+
+    def __init__(self, function, *, _method=None, **options):
+        super().__init__(function, **options)
+        # A bound compute function keeps its definition and its receiver.
+        object.__setattr__(self, "_method", _method)
 
         def entry(*args, **kwargs):
-            return policy._execute(*args, **kwargs)
+            return self._execute(*args, **kwargs)
 
+        # torch.compile caches by code object and would keep every compute function
+        # in the one cache of `__call__`. Name a function of this one's own as the
+        # compilation target, the way torch.compile names a function it wrapped.
         entry.__code__ = entry.__code__.replace()
-        self = partial.__new__(cls, entry)
-        object.__setattr__(self, "_policy", policy)
-        self.__dict__.update(policy.__dict__)
-        for name in ("__code__", "__closure__", "__globals__", "__defaults__", "__kwdefaults__"):
-            object.__setattr__(self, name, getattr(entry, name))
-        return self
+        object.__setattr__(self, "_torchdynamo_orig_callable", update_wrapper(entry, function))
+        object.__setattr__(self, "_torchdynamo_wrapper_id", id(self))
 
-    def __init__(self, function, **options):
-        pass
+    def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+        return self._execute(*args, **kwargs)
 
-    def __repr__(self):
-        return _ComputePolicy.__repr__(self)
+    def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
+        if self._method is not None and _compiling():
+            definition, instance = self._method
+            return definition._bound(instance, *args, **kwargs)
+        return super()._execute(*args, **kwargs)
+
+    def _bound(self, instance, /, *args, **kwargs):
+        from ._torch import compiled_compute
+
+        return compiled_compute(self, instance, args, kwargs)
 
     def __set_name__(self, owner, name):
-        setattr(owner, name, _ComputeMethod(self))
+        object.__setattr__(self, "_attribute", name)
+
+    def __get__(self, instance, owner=None):
+        if instance is None or self._method is not None:
+            return self
+        if _compiling():
+            return partial(self._bound, instance)
+        return ComputeFunction(
+            self.build_queries.__get__(instance, owner),
+            _method=(self, instance),
+            **self._options,
+        )
 
     @property
-    def __class__(self):
-        # Like a function proxy, expose the concrete entry to inspect and Dynamo.
-        return FunctionType
+    def _options(self):
+        return {
+            "errors": self.errors,
+            "verify_residuals": self.verify_residuals,
+            "rules": self.rules,
+            "limits": self.limits,
+        }
+
+    def __reduce__(self):
+        if self._method is not None:
+            definition, instance = self._method
+            return getattr, (instance, getattr(definition, "_attribute", definition.__name__))
+        found = sys.modules.get(self.__module__)
+        for part in self.__qualname__.split("."):
+            found = getattr(found, part, None)
+        if found is self:
+            return self.__qualname__
+        return _restore, (self.build_queries, self._options)
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        if self._method is None:
+            return self
+        function, (instance, name) = self.__reduce__()
+        return function(deepcopy(instance, memo), name)
 
 
 @overload

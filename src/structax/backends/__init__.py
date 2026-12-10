@@ -71,6 +71,35 @@ def snapshot(array):
     return array
 
 
+_KEYS = {
+    "numpy": "A NumPy key must be a scalar integer seed array",
+    "torch": "A PyTorch key must be a scalar integer seed tensor",
+    "jax": "A JAX key must be a typed key or a pair of uint32 words",
+}
+
+
+def _key_dtype(value, dtype, family):
+    """Check an untyped random key against the form its backend draws from.
+
+    A bare dtype, as when the arrays of a batch are checked against their plan, has
+    no shape to check. A shape-only stand-in for a slice of a batch belongs to no
+    backend, so it may have either form: its arrays are checked when they are bound.
+    """
+    shape = None if isinstance(value, (type, np.dtype)) else getattr(value, "shape", None)
+    seed = dtype.kind in "iu" and shape in (None, ())
+    words = dtype == np.uint32 and shape in (None, (2,))
+    if family is None:
+        if seed or words:
+            return "key"
+        raise TypeError(
+            "A random key must be a scalar integer seed, or for JAX a typed key or "
+            "a pair of uint32 words"
+        )
+    if not (words if family == "jax" else seed):
+        raise TypeError(_KEYS[family])
+    return "key"
+
+
 def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     """The NumPy dtype of an array or dtype of any backend, read from its type alone.
     A random key has the dtype "key": a typed JAX key always, and any other array
@@ -87,22 +116,30 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
             raise TypeError("Expected one typed JAX key")
         return "key"
     if type(dtype).__module__ == "torch":
-        dtype = import_module(".torch", __name__).numpy_dtype(dtype)
-        if key and (value.shape != () or not np.issubdtype(dtype, np.integer)):
-            raise TypeError("A PyTorch key must be a scalar integer seed tensor")
-    else:
-        dtype = np.dtype(dtype)
-        if not key and isinstance(value, (str, type)):
-            return dtype
-        if _using_numpy() and isinstance(value, (np.ndarray, np.generic)):
-            if key and (value.shape != () or dtype.kind not in "iu"):
-                raise TypeError("A NumPy key must be a scalar integer seed array")
-            return "key" if key else dtype
-        if isinstance(value, (np.ndarray, np.generic)) or is_jax_array(value):
-            dtype = physical_dtype(dtype)
-        if key and (getattr(value, "shape", None) != (2,) or dtype != np.uint32):
-            raise TypeError("A JAX key must be a typed key or a pair of uint32 words")
-    return "key" if key else dtype
+        # An import statement, which Dynamo runs where it traces one. It refuses
+        # to trace `import_module`, and the backend must load before Dynamo's graph ends.
+        from .torch import numpy_dtype
+
+        dtype = numpy_dtype(dtype)
+        return _key_dtype(value, dtype, "torch") if key else dtype
+    if key and dtype is value and not isinstance(value, (type, np.dtype)):
+        # Neither an array nor a dtype: a Python number, a string, a generator.
+        raise TypeError(
+            f"A random key must be an array, got {type(value).__name__}: pass a typed "
+            "JAX key, or an integer seed array of the NumPy or PyTorch backend"
+        )
+    dtype = np.dtype(dtype)
+    if not key and isinstance(value, (str, type)):
+        return dtype
+    host = isinstance(value, (np.ndarray, np.generic))
+    bare = isinstance(value, (type, np.dtype))
+    if _using_numpy() and (host or bare):
+        return _key_dtype(value, dtype, "numpy") if key else dtype
+    if host or is_jax_array(value):
+        dtype = physical_dtype(dtype)
+    if not key:
+        return dtype
+    return _key_dtype(value, dtype, "jax" if host or bare or is_jax_array(value) else None)
 
 
 def arithmetic_dtype(value):

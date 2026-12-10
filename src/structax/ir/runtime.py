@@ -4,7 +4,7 @@ from typing import Any
 
 import numpy as np
 
-from ..backends import Backend
+from ..backends import Backend, snapshot
 from .program import Output, Program, Region
 
 Array = Any
@@ -96,6 +96,10 @@ def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[
 def _execute(body, values, backend, releases):
     def function(region):
         captures = {v: values[v] for v in region.captures}
+        if backend.is_compiling():
+            # A compiled loop or branch refuses inputs that share storage, as a
+            # matrix does with its diagonal or adjoint. Give each capture its own.
+            captures = {v: snapshot(array) for v, array in captures.items()}
 
         def call(*args):
             local = {**captures, **dict(zip(region.params, args, strict=True))}

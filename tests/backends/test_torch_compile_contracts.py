@@ -1,0 +1,577 @@
+"""PyTorch compilation contracts for plans, compute functions and domain functions."""
+
+import copy
+import enum
+import io
+import os
+import pickle
+import shutil
+import warnings
+from dataclasses import dataclass
+from types import SimpleNamespace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
+from structax.api.plans import CompiledPlan
+from structax.backends import by_name, canonical_dtype
+from structax.distributions import Gaussian
+from structax.state_space import LinearGaussianStateSpace
+
+torch = pytest.importorskip("torch")
+
+_scale = 2.0
+
+
+def tensor(values, **kwargs):
+    return torch.tensor(values, dtype=torch.float64, **kwargs)
+
+
+def _positive(d):
+    return stx.diag(d, stx.positive_definite)
+
+
+def _spd(a):
+    return stx.dense(a, stx.positive_definite)
+
+
+def _tensors(tree):
+    leaves = torch.utils._pytree.tree_flatten(tree)[0]
+    assert leaves and all(isinstance(leaf, torch.Tensor) for leaf in leaves)
+    return leaves
+
+
+# Compiled plans.
+
+_ONE_SIGNATURE = {
+    "apply then solve": (
+        (lambda a, b: _spd(a) @ b, lambda a, b: a @ b),
+        (lambda a, b: stx.solve(_spd(a), b), torch.linalg.solve),
+    ),
+    "logdet then trace": (
+        (lambda a, b: stx.logdet(_spd(a)), lambda a, b: torch.logdet(a)),
+        (lambda a, b: stx.trace(_spd(a)), lambda a, b: torch.trace(a)),
+    ),
+}
+
+
+@pytest.mark.parametrize("pair", _ONE_SIGNATURE.values(), ids=_ONE_SIGNATURE)
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_compiled_plans_of_one_tensor_signature_keep_their_own_answers(pair, compiler):
+    a = tensor([[4.0, 1.0], [1.0, 3.0]], requires_grad=True)
+    b = tensor([1.0, 2.0])
+    compiled = [stx.plan(build(a, b)).compile(backend=compiler) for build, _ in pair]
+    for run, (build, reference) in zip(compiled, pair, strict=True):
+        value, expected = run(build(a, b)), reference(a, b)
+        torch.testing.assert_close(value, expected)
+        gradients = (torch.autograd.grad(out.sum(), a)[0] for out in (value, expected))
+        torch.testing.assert_close(*gradients)
+
+
+def test_compiled_plan_is_one_wrapper_on_every_backend(backend):
+    a, b = np.array([[4.0, 1.0], [1.0, 3.0]]), np.array([1.0, 2.0])
+    query = stx.solve(_spd(backend.array(a)), backend.array(b))
+    plan = stx.plan(query)
+    compiled = plan.compile(**({"backend": "eager"} if backend.name == "torch" else {}))
+    assert isinstance(compiled, CompiledPlan)
+    assert compiled.plan is plan
+    assert compiled.explain() == plan.explain()
+    assert compiled.rules_used == plan.rules_used
+    result = compiled.results(query)
+    assert int(result.status) == 0
+    for value in (result.value, compiled(query), compiled(query, errors="raise")):
+        np.testing.assert_allclose(np.asarray(value), np.linalg.solve(a, b))
+
+
+def test_cancelled_orthonormal_generator_names_no_placeholder_operands():
+    with stx.use_backend("numpy"):
+        signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
+        operand = TensorNetwork.from_array(np.eye(3, 2), signature, properties=(stx.isometry,))
+        product = operand.H @ operand
+        plan = stx.plan(product)
+        np.testing.assert_allclose(plan(product), np.eye(2))
+        steps = [step for step in plan.rewrite_steps if step.rule.name == "isometry_cancel"]
+        assert steps and all(step.source is None and step.result is None for step in steps)
+        assert any(prop == stx.isometry for _, prop in plan.relied_on)
+        assert "A @ A.H" not in plan.explain()
+
+
+# Compute functions on modules.
+
+
+class _Kind(enum.Enum):
+    PLAIN = 1
+    DOUBLE = 2
+
+
+@dataclass(frozen=True)
+class _Config:
+    shift: float
+    kind: _Kind = _Kind.PLAIN
+
+
+def _configured(d, config):
+    d = d + config.shift
+    return 2 * d if config.kind is _Kind.DOUBLE else d
+
+
+class _Scaled(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(tensor([2.0, 3.0]))
+        self.config = _Config(1.0)
+        self.settings = SimpleNamespace(offset=0.0)
+
+    def weights(self):
+        return self.weight
+
+    @stx.compute
+    def scale(self, y):
+        return _positive(self.weight) @ y
+
+    @stx.compute
+    def aliased(self, y):
+        me = self
+        return _positive(me.weight) @ y
+
+    @stx.compute
+    def through_helper(self, y):
+        return _positive(self.weights()) @ y
+
+    @stx.compute
+    def configured(self, y):
+        return _positive(_configured(self.weight + self.settings.offset, self.config)) @ y
+
+    def forward(self, y):
+        return self.scale(y)
+
+
+@stx.compute
+def _plain(d, y):
+    return _positive(d) @ y
+
+
+def _pickled(value):
+    return pickle.loads(pickle.dumps(value))
+
+
+def _saved(value):
+    buffer = io.BytesIO()
+    torch.save(value, buffer)
+    buffer.seek(0)
+    return torch.load(buffer, weights_only=False)
+
+
+@pytest.mark.parametrize("copied", [copy.deepcopy, _pickled, _saved])
+@pytest.mark.parametrize("called", [False, True], ids=["fresh", "called"])
+def test_module_with_a_compute_method_copies_and_pickles(copied, called):
+    module, y = _Scaled(), tensor([1.0, 2.0])
+    if called:
+        module.scale(y)
+    twin = copied(module)
+    assert not any("structax" in name for name in (*vars(module), *vars(twin)))
+    with torch.no_grad():
+        twin.weight.mul_(2)
+    # The copy's method reads the copy, and the original its own weights.
+    torch.testing.assert_close(twin.scale(y), 2 * module.weight * y)
+    torch.testing.assert_close(module.scale(y), module.weight * y)
+    compiled = torch.compile(twin.scale, fullgraph=True, backend="aot_eager")
+    torch.testing.assert_close(compiled(y), twin.weight * y)
+
+
+@pytest.mark.parametrize("copied", [copy.deepcopy, _pickled])
+def test_compute_function_copies_like_a_function(copied):
+    assert copied(_plain) is _plain
+    assert copy.copy(_plain) is _plain
+    module, y = _Scaled(), tensor([1.0, 2.0])
+    bound = copied(module.scale)
+    assert bound.__name__ == "scale"
+    torch.testing.assert_close(bound(y), module.weight * y)
+
+    @stx.compute(errors="raise")
+    def local(d, y):
+        return _positive(d) @ y
+
+    assert copy.deepcopy(local) is local
+
+
+@pytest.mark.parametrize(
+    "name, shift", [("scale", 0), ("aliased", 0), ("through_helper", 0), ("configured", 1)]
+)
+def test_compute_method_compiles_in_one_graph(name, shift):
+    module, y = _Scaled(), tensor([1.0, 2.0])
+    value = torch.compile(getattr(module, name), fullgraph=True, backend="aot_eager")(y)
+    torch.testing.assert_close(value, (module.weight + shift) * y)
+    (gradient,) = torch.autograd.grad(value.sum(), module.weight)
+    torch.testing.assert_close(gradient, y)
+
+
+def test_compiled_module_follows_its_parameters():
+    module, y = _Scaled(), tensor([1.0, 2.0])
+    compiled = torch.compile(module, fullgraph=True, backend="aot_eager")
+    torch.testing.assert_close(compiled(y), module.weight * y)
+    with torch.no_grad():
+        module.weight.add_(1)
+    torch.testing.assert_close(compiled(y), module.weight * y)
+
+
+def test_compute_method_follows_its_receiver_changed_in_place():
+    module, y = _Scaled(), tensor([1.0, 2.0])
+    run = torch.compile(module.configured, fullgraph=True, backend="aot_eager")
+    torch.testing.assert_close(run(y), (module.weight + 1) * y)
+    module.config = _Config(2.0, _Kind.DOUBLE)
+    torch.testing.assert_close(run(y), 2 * (module.weight + 2) * y)
+    module.settings.offset = 3.0
+    torch.testing.assert_close(run(y), 2 * (module.weight + 5) * y)
+
+
+# What a compiled builder reads.
+
+
+def test_compiled_builder_follows_a_global_read_by_a_nested_lambda(monkeypatch):
+    @torch.compile(fullgraph=True, backend="aot_eager")
+    @stx.compute
+    def scaled(d, y):
+        return _positive(d * (lambda: _scale)()) @ y
+
+    d, y = tensor([2.0, 3.0]), tensor([1.0, 2.0])
+    torch.testing.assert_close(scaled(d, y), 2 * d * y)
+    monkeypatch.setitem(globals(), "_scale", 5.0)
+    torch.testing.assert_close(scaled(d, y), 5 * d * y)
+
+
+@pytest.mark.parametrize("held", ["argument", "closure"])
+def test_compiled_builder_reads_dataclasses_and_enums(held):
+    d, y = tensor([2.0, 3.0]), tensor([1.0, 2.0])
+    doubled = _Config(3.0, _Kind.DOUBLE)
+
+    @stx.compute
+    def by_argument(d, y, config):
+        return _positive(_configured(d, config)) @ y
+
+    @stx.compute
+    def by_closure(d, y):
+        return _positive(_configured(d, doubled)) @ y
+
+    if held == "closure":
+        run = torch.compile(by_closure, fullgraph=True, backend="aot_eager")
+        torch.testing.assert_close(run(d, y), 2 * (d + 3) * y)
+        return
+    run = torch.compile(by_argument, fullgraph=True, backend="aot_eager")
+    torch.testing.assert_close(run(d, y, _Config(1.0)), (d + 1) * y)
+    torch.testing.assert_close(run(d, y, doubled), 2 * (d + 3) * y)
+    torch.testing.assert_close(run(d, y, _Config(0.5)), (d + 0.5) * y)
+
+
+def test_compiled_builder_follows_objects_changed_in_place():
+    held = SimpleNamespace(shift=1.0, inner=SimpleNamespace(scale=1.0, offset=tensor(0.0)))
+    listed = [SimpleNamespace(shift=0.0)]
+
+    def scaled(d):
+        return d * held.inner.scale + held.inner.offset + held.shift + listed[0].shift
+
+    @torch.compile(fullgraph=True, backend="aot_eager")
+    @stx.compute
+    def build(d, y):
+        return _positive(scaled(d)) @ y
+
+    d, y = tensor([2.0, 3.0]), tensor([1.0, 2.0])
+    changes = [
+        lambda: None,
+        lambda: setattr(held, "shift", 2.0),
+        lambda: setattr(held.inner, "scale", 3.0),
+        lambda: setattr(held.inner, "offset", tensor(4.0)),
+        lambda: setattr(listed[0], "shift", 5.0),
+    ]
+    for change in changes:
+        change()
+        torch.testing.assert_close(build(d, y), scaled(d) * y)
+
+
+def test_compiled_builder_reports_its_own_error():
+    @torch.compile(fullgraph=True, backend="aot_eager")
+    @stx.compute
+    def mismatched(d, y):
+        return stx.solve(stx.diag(d), y[:1])
+
+    with pytest.raises(Exception, match="expected a vector or matrix with 2 rows") as raised:
+        mismatched(tensor([2.0, 3.0]), tensor([1.0, 2.0]))
+    assert "Unsupported output type" not in str(raised.value)
+
+
+def test_compiled_compute_raises_at_run_time_and_leaves_later_compiles_clean():
+    good, b = tensor([[4.0, 1.0], [1.0, 3.0]]), tensor([1.0, 2.0])
+
+    @torch.compile(fullgraph=True, backend="eager")
+    @stx.compute(errors="raise")
+    def checked(a, b):
+        return stx.solve(_spd(a), b)
+
+    torch.testing.assert_close(checked(good, b), torch.linalg.solve(good, b))
+    with pytest.raises(stx.NumericalError):
+        checked(torch.zeros(2, 2, dtype=torch.float64), b)
+
+    @torch.compile(fullgraph=True, backend="aot_eager")
+    @stx.compute
+    def unchecked(a, b):
+        return stx.solve(_spd(a), b)
+
+    torch.testing.assert_close(unchecked(good, b), torch.linalg.solve(good, b))
+
+
+# Krylov methods.
+
+_KRYLOV = {
+    "CG": (stx.positive_definite,),
+    "FlexibleCG": (stx.positive_definite,),
+    "MINRES": (stx.hermitian,),
+    "BiCGSTAB": (),
+    "GMRES": (),
+    "LSMR": (),
+}
+
+
+def _krylov(name, compiler):
+    method = getattr(stx, name)()
+
+    @torch.compile(fullgraph=True, backend=compiler)
+    @stx.compute
+    def solve(a, rhs):
+        if name == "LSMR":
+            return stx.lstsq(stx.dense(a), rhs, method=method)
+        return stx.solve(stx.dense(a, *_KRYLOV[name]), rhs, method=method)
+
+    return solve
+
+
+def _system():
+    generator = torch.Generator().manual_seed(0)
+    root = torch.randn(6, 6, dtype=torch.float64, generator=generator)
+    matrix = root @ root.T + 6 * torch.eye(6, dtype=torch.float64)
+    return matrix, torch.randn(6, dtype=torch.float64, generator=generator)
+
+
+@pytest.mark.parametrize("name", _KRYLOV)
+def test_default_krylov_method_compiles_in_one_graph(name):
+    a, rhs = _system()
+    solution = _krylov(name, "aot_eager")(a, rhs)
+    torch.testing.assert_close(solution, torch.linalg.solve(a, rhs), rtol=1e-5, atol=1e-7)
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++")),
+    reason="Inductor needs a C++ compiler",
+)
+def test_inductor_compiles_one_krylov_plan_after_another():
+    a, rhs = _system()
+    expected = torch.linalg.solve(a, rhs)
+    for name in ("CG", "BiCGSTAB", "GMRES"):
+        solution = _krylov(name, "inductor")(a, rhs)
+        torch.testing.assert_close(solution, expected, rtol=1e-5, atol=1e-7)
+
+
+# Domain functions under plain torch.compile.
+
+
+def _domain_case(name):
+    eye = torch.eye(2, dtype=torch.float64)
+    match name:
+        case "gaussian":
+            gaussian = Gaussian.from_covariance(_spd(tensor([[2.0, 0.3], [0.3, 1.0]])))
+
+            def answers(x):
+                return gaussian.log_prob(x), gaussian.whiten(x), gaussian.kl_divergence(gaussian)
+
+            return answers, (tensor([0.5, -1.0]),)
+        case "gaussian built in the frame":
+            return (lambda c, x: Gaussian.from_covariance(_spd(c)).log_prob(x)), (
+                tensor([[2.0, 0.3], [0.3, 1.0]]),
+                tensor([0.5, -1.0]),
+            )
+        case "state space":
+
+            def log_likelihood(a, observations):
+                times = torch.arange(3.0, dtype=torch.float64)
+                states = LinearGaussianStateSpace.from_continuous(a, eye, times, eye, eye)
+                return states.log_likelihood(observations)
+
+            return log_likelihood, (-eye, torch.ones(3, 2, dtype=torch.float64))
+        case "riccati":
+            return (lambda a, q: stx.riccati.solve_continuous_are(a, eye, q, eye)), (-eye, eye)
+        case "root":
+            return (lambda x0: stx.implicit.find_root(lambda x: x**3 + x - 1, x0)), (
+                torch.ones(2, dtype=torch.float64),
+            )
+        case "fixed point":
+            return (lambda x0: stx.implicit.fixed_point(lambda x: x / 2 + 0.5, x0)), (
+                torch.ones(2, dtype=torch.float64),
+            )
+        case "scaling":
+            kernel = tensor([[1.0, 0.5], [0.5, 1.0]])
+            return (lambda a, b, k: stx.scaling.matrix_scaling(a, b, kernel=stx.dense(k))), (
+                tensor([0.4, 0.6]),
+                tensor([0.5, 0.5]),
+                kernel,
+            )
+
+
+_DOMAIN_CASES = [
+    "gaussian",
+    "gaussian built in the frame",
+    "state space",
+    "riccati",
+    "root",
+    "fixed point",
+    "scaling",
+]
+
+
+def _assert_plain_compile_matches_eager(name):
+    function, args = _domain_case(name)
+    expected = function(*args)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        actual = torch.compile(function, backend="aot_eager")(*args)
+    for value, reference in zip(_tensors(actual), _tensors(expected), strict=True):
+        assert torch.equal(value, reference)
+    messages = [str(warning.message) for warning in caught]
+    assert not [m for m in messages if "structax" in m or "lru_cache" in m]
+
+
+@pytest.mark.parametrize("name", _DOMAIN_CASES)
+def test_domain_function_under_plain_compile_matches_eager(name):
+    _assert_plain_compile_matches_eager(name)
+
+
+def test_domain_functions_stay_outside_dynamo_call_after_call():
+    # Dynamo stops tracing a call it has compiled too often, and then runs it.
+    for name in ("gaussian", "state space", "gaussian", "riccati"):
+        _assert_plain_compile_matches_eager(name)
+
+
+def test_operator_built_in_a_compiled_frame_survives_a_graph_break():
+    def solve(covariance, x):
+        operator = _spd(covariance)
+        torch._dynamo.graph_break()
+        return stx.compute(stx.solve(operator, x))
+
+    covariance, x = tensor([[2.0, 0.3], [0.3, 1.0]]), tensor([0.5, -1.0])
+    solution = torch.compile(solve, backend="aot_eager")(covariance, x)
+    torch.testing.assert_close(solution, torch.linalg.solve(covariance, x))
+
+
+def test_canonical_dtype_of_a_tensor_traces_in_one_graph():
+    @torch.compile(fullgraph=True, backend="eager")
+    def widened(x):
+        return x * canonical_dtype(x).itemsize
+
+    x = torch.ones(2, dtype=torch.float32)
+    torch.testing.assert_close(widened(x), 4 * x)
+
+
+# Kernels and derivatives.
+
+
+@pytest.mark.parametrize("nonfinite", [float("nan"), float("inf")])
+def test_eigh_marks_a_nonfinite_matrix_instead_of_raising(nonfinite):
+    eigh = by_name("torch").kernels["eigh"]
+    good = tensor([[2.0, 1.0], [1.0, 3.0]])
+    bad = tensor([[nonfinite, 1.0], [1.0, 3.0]])
+    for part in eigh(bad):
+        assert part.isnan().all()
+    values, vectors = eigh(torch.stack([good, bad, 2 * good]))
+    assert values[1].isnan().all() and vectors[1].isnan().all()
+    kept = torch.stack([good, 2 * good])
+    torch.testing.assert_close(values[[0, 2]], torch.linalg.eigvalsh(kept))
+    torch.testing.assert_close(vectors[[0, 2]], torch.linalg.eigh(kept)[1])
+    # LAPACK reads the lower triangle: an unread entry does not spoil the matrix.
+    unread = good.clone()
+    unread[0, 1] = nonfinite
+    torch.testing.assert_close(eigh(unread)[0], torch.linalg.eigvalsh(good))
+    assert not stx.results(stx.inertia(stx.dense(bad, stx.hermitian))).ok
+
+
+def _model(x):
+    return torch.sin(x) * x.sum()
+
+
+def _energy(x):
+    return (torch.sin(x) * x).sum() * x[0]
+
+
+_ACTIONS = {
+    "jacobian": (
+        lambda x, v: stx.compute(stx.jacobian(_model, x) @ v),
+        lambda x, v: torch.func.jvp(_model, (x,), (v,))[1],
+    ),
+    "hessian": (
+        lambda x, v: stx.compute(stx.hessian(_energy, x) @ v),
+        lambda x, v: torch.func.jvp(torch.func.grad(_energy), (x,), (v,))[1],
+    ),
+}
+
+
+@pytest.mark.parametrize("pair", _ACTIONS.values(), ids=_ACTIONS)
+@pytest.mark.parametrize("varied", [0, 1], ids=["point", "vector"])
+def test_forward_derivative_passes_through_a_derivative_action(pair, varied):
+    inputs = [tensor([0.3, -0.7, 1.1]), tensor([1.0, 2.0, -1.0])]
+    direction = tensor([0.5, 0.25, -0.75])
+
+    def derivatives(function):
+        def at(value):
+            return function(*(value if i == varied else x for i, x in enumerate(inputs)))
+
+        primal, tangent = torch.func.jvp(at, (inputs[varied],), (direction,))
+        return primal, tangent, torch.func.jacfwd(at)(inputs[varied])
+
+    for value, expected in zip(*map(derivatives, pair), strict=True):
+        torch.testing.assert_close(value, expected)
+
+
+# Random keys of a batch.
+
+
+def _samples(d, key):
+    return stx.sample(_positive(d), key)
+
+
+_DIAGONALS = np.array([[1.0, 2.0], [3.0, 4.0]])
+_KEYS = {
+    "numpy int64": ("numpy", lambda: np.array([1, 2], dtype=np.int64)),
+    "numpy int32": ("numpy", lambda: np.array([1, 2], dtype=np.int32)),
+    "torch int64": ("torch", lambda: torch.tensor([1, 2])),
+    "torch int32": ("torch", lambda: torch.tensor([1, 2], dtype=torch.int32)),
+    "jax typed": ("jax", lambda: jax.random.split(jax.random.key(0), 2)),
+    "jax legacy": ("jax", lambda: jax.random.split(jax.random.PRNGKey(0), 2)),
+}
+_ARRAYS = {"numpy": np.asarray, "torch": torch.from_numpy, "jax": jnp.asarray}
+
+
+@pytest.mark.parametrize("name, keys", _KEYS.values(), ids=_KEYS)
+def test_batch_draws_from_one_key_per_lane(name, keys):
+    with stx.use_backend(name):
+        diagonals, keys = _ARRAYS[name](_DIAGONALS), keys()
+        draws = stx.compute(stx.batch(_samples, diagonals, keys))
+        assert tuple(draws.shape) == (2, 2)
+        for lane, (d, key) in enumerate(zip(diagonals, keys, strict=True)):
+            np.testing.assert_allclose(
+                np.asarray(draws[lane]), np.asarray(stx.compute(_samples(d, key)))
+            )
+
+
+@pytest.mark.parametrize("name", ["numpy", "torch", "jax"])
+def test_batch_rejects_keys_that_are_not_keys(name):
+    with stx.use_backend(name):
+        array = _ARRAYS[name]
+        diagonals = array(_DIAGONALS)
+        with pytest.raises(TypeError, match="key"):
+            stx.compute(stx.batch(_samples, diagonals, array(np.array([1.0, 2.0]))))
+        with pytest.raises(TypeError, match="A random key must be an array, got int"):
+            stx.compute(_samples(diagonals[0], 3))
+    if name == "jax":
+        with pytest.raises(TypeError, match="A JAX key must be a typed key or a pair of uint32"):
+            stx.compute(stx.batch(_samples, diagonals, jnp.array([1, 2])))

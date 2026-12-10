@@ -152,25 +152,26 @@ class Plan:
 
     @cached_property
     def _cancellations(self):
+        """Orthonormal generators the network canonicalizer contracted before planning.
+
+        Each is a promise the plan relies on, with the rule that consumed it. The
+        generator is no longer part of the structure, so its step names no operands.
+        """
         records = []
         for op in operators_in(self.structure.tree):
             if isinstance(op, TensorNetwork):
                 for coeff in op._coefficients:
                     for prop, side in coeff.cancellations:
-                        rows = side == "rows"
                         rule = Rule(
                             kind="rewrite",
                             name=f"{prop.name}_cancel",
                             body=canonicalize,
-                            statement="Contract orthonormal rows."
-                            if rows
-                            else "Contract orthonormal columns.",
+                            statement=f"Contract orthonormal {side}.",
                             proof=f"Structax.Hypergraph.{prop.name}_cancel",
                             when=prop,
                         )
                         path = f"cancelled generator[{len(records)}]"
-                        source = "A @ A.H" if rows else "A.H @ A"
-                        records.append(((path, prop), RewriteStep(rule, None, None, source, "I")))
+                        records.append(((path, prop), RewriteStep(rule, None, None, None, None)))
         return tuple(records)
 
     def __repr__(self) -> str:
@@ -181,20 +182,22 @@ class Plan:
         mode = f"methods=({methods})" if methods else "exact"
         return f"Plan({counts}, {mode})"
 
-    def compile(self, **kwargs):
-        """Compile flat numerical calls while binding shared query inputs on the host."""
+    def compile(self, **kwargs) -> "CompiledPlan":
+        """Compile flat numerical calls while binding shared query inputs on the host.
+
+        Keywords go to `jax.jit` or `torch.compile`. NumPy has no compiler; its
+        compiled plan runs this plan, behind the same interface.
+        """
         if self.backend.name == "jax":
             from jax import jit as compile_call
         elif self.backend.name == "torch":
             from torch import compile as compile_call
         else:
-            return self
-        return partial(
-            self._compiled_values,
-            call=compile_call(self.call, **kwargs),
-            batch_call=partial(
-                self._batch_records, flat_call=compile_call(self._batch_call, **kwargs)
-            ),
+            return CompiledPlan(self, self.call, self._batch_records)
+        return CompiledPlan(
+            self,
+            compile_call(self.call, **kwargs),
+            partial(self._batch_records, flat_call=compile_call(self._batch_call, **kwargs)),
         )
 
     def _primal(self, *arrays):
@@ -292,11 +295,6 @@ class Plan:
 
     def results(self, queries, /) -> ResultTree:
         return self._answer_queries(queries, call=self.call, batch_call=self._batch_records)
-
-    def _compiled_values(self, queries, /, *, errors="nan", call, batch_call):
-        return values(
-            self._answer_queries(queries, call=call, batch_call=batch_call), errors=errors
-        )
 
     def diagram(
         self,
@@ -641,7 +639,40 @@ def _named_paths(graph, arrays, names):
     return paths
 
 
-__all__ = ["Plan"]
+@dataclass(frozen=True, repr=False, eq=False)
+class CompiledPlan:
+    """A plan whose numerical calls run through its backend's compiler.
+
+    Call it with queries of the plan's structure, as you would the plan. `plan` is
+    the plan it runs; `results` keeps each answer's status and diagnostics, and the
+    plan's inspection methods and properties are available here by the same names.
+    """
+
+    plan: Plan
+    _call: Callable[..., Any]
+    _batch_call: Callable[..., Any]
+
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = "nan"):
+        return values(self.results(queries), errors=errors)
+
+    def results(self, queries, /) -> ResultTree:
+        return self.plan._answer_queries(queries, call=self._call, batch_call=self._batch_call)
+
+    def explain(
+        self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
+    ) -> str:
+        return self.plan.explain(brief=brief, derivative=derivative)
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.plan, name)
+
+    def __repr__(self) -> str:
+        return f"Compiled{self.plan!r}"
+
+
+__all__ = ["CompiledPlan", "Plan"]
 
 
 def _snapshot(value):

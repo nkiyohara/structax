@@ -19,6 +19,7 @@ from warnings import warn
 import array_api_compat.torch as xp
 import numpy as np
 import torch
+import torch._functorch.eager_transforms as _transforms
 from torch.autograd import forward_ad
 from torch.utils._device import DeviceContext
 from torch.utils._pytree import (
@@ -50,6 +51,56 @@ from .torch_loops import (
 
 def numpy_dtype(dtype):
     return np.dtype(str(dtype).removeprefix("torch."))
+
+
+@torch.compiler.disable
+def outside_compiler(function, args, kwargs):
+    """Run a computation as ordinary Python where Dynamo is tracing its caller."""
+    return function(*args, **kwargs)
+
+
+def _name_rebuilt_frozensets():
+    """Let Dynamo leave its graph while an operator built in the graph is alive.
+
+    At a graph break Dynamo rebuilds each frozenset it traced, such as the
+    properties of an operator. PyTorch 2.15 loads the global `frozenset` for that
+    without adding the name to the frame's code, and fails in every frame that
+    does not name it. Add the name first, where PyTorch still has these parts.
+    """
+    try:
+        from torch._dynamo.output_graph import OutputGraph
+        from torch._dynamo.variables.sets import FrozensetVariable
+    except ImportError:
+        return
+    if not hasattr(OutputGraph, "update_co_names"):
+        return
+    reconstruct = FrozensetVariable.reconstruct
+
+    @wraps(reconstruct)
+    def named(self, codegen):
+        codegen.tx.output.update_co_names("frozenset")
+        return reconstruct(self, codegen)
+
+    FrozensetVariable.reconstruct = named
+
+
+_name_rebuilt_frozensets()
+
+
+def own_code(function):
+    """Give a closure a code object of its own.
+
+    Dynamo keys its cache on the code of a frame and guards a called closure by its
+    code alone. Closures of one definition would otherwise answer for each other:
+    the graph compiled for one plan would run for another with the same tensors.
+    """
+    function.__code__ = function.__code__.replace()
+    return function
+
+
+def nonstrict(function):
+    """Trace a function in AOT rather than Dynamo, guarded apart from every other."""
+    return own_code(torch.compiler.nonstrict_trace(function))
 
 
 def _dtype(dtype):
@@ -197,6 +248,18 @@ def _triangular(a, b, *, lower, unit=False, orientation="plain"):
 def _cholesky(a):
     factor, info = torch.linalg.cholesky_ex(a)
     return torch.where(info[..., None, None] == 0, factor, float("nan"))
+
+
+def _eigh(a):
+    # LAPACK raises on a nonfinite matrix. Factor the identity in its place and
+    # mark the result, so each matrix of a batch fails on its own.
+    finite = torch.isfinite(torch.tril(a)).all(dim=(-2, -1))
+    eye = torch.eye(a.shape[-1], dtype=a.dtype, device=a.device)
+    values, vectors = torch.linalg.eigh(torch.where(finite[..., None, None], a, eye))
+    return (
+        torch.where(finite[..., None], values, torch.nan),
+        torch.where(finite[..., None, None], vectors, torch.nan),
+    )
 
 
 def _svd(a):
@@ -621,6 +684,11 @@ def _dual_jvp(function, points, directions, *, has_aux=False, like=None):
         return torch.zeros_like(primal if template is None else template)
 
     with forward_ad._set_fwd_grad_enabled(True):
+        if any(forward_ad.unpack_dual(x).tangent is not None for x in points):
+            raise Unsupported(
+                "A forward derivative of a forward derivative needs torch.func.jvp; "
+                "forward_ad.dual_level has one level"
+            )
         output = function(*map(forward_ad.make_dual, points, directions))
         if has_aux:
             values, aux = output
@@ -628,13 +696,28 @@ def _dual_jvp(function, points, directions, *, has_aux=False, like=None):
         return tree_map(tangent, output) if like is None else tree_map(tangent, output, like)
 
 
+def _forward(function, points, directions, *, has_aux=False, like=None):
+    """Tangents of `function`, and its auxiliary output, where forward AD may be running.
+
+    With no dual level open, or inside `torch.func.jvp`, `torch.func` opens or nests
+    a level of its own. A level opened by `forward_ad.dual_level` is the only one
+    PyTorch has, and is reused.
+    """
+    open_level = forward_ad._current_level >= 0
+    if open_level and not forward_ad._is_fwd_grad_enabled():
+        # A custom Function runs with forward AD off, yet its inputs keep the
+        # caller's tangents. They belong to the caller's derivative, not this one.
+        with forward_ad._set_fwd_grad_enabled(True):
+            points = tuple(forward_ad.unpack_dual(x).primal for x in points)
+    if open_level and not _transforms.JVP_NESTING:
+        return _dual_jvp(function, points, directions, has_aux=has_aux, like=like)
+    _, *derivatives = torch.func.jvp(function, points, directions, has_aux=has_aux)
+    return tuple(derivatives) if has_aux else derivatives[0]
+
+
 def _directional(function, *arrays):
     count = len(arrays) // 2
-    points, directions = arrays[:count], arrays[count:]
-    if forward_ad._current_level < 0:
-        _, tangents, status = torch.func.jvp(function, points, directions, has_aux=True)
-    else:
-        tangents, status = _dual_jvp(function, points, directions, has_aux=True)
+    tangents, status = _forward(function, arrays[:count], arrays[count:], has_aux=True)
     return (*(tangents if isinstance(tangents, tuple) else (tangents,)), status)
 
 
@@ -879,7 +962,7 @@ class Torch(Backend):
         "lu": _floating(_lu),
         "pivots_to_permutation": _pivots_to_permutation,
         "solve_triangular": _floating(_triangular),
-        "eigh": _floating(torch.linalg.eigh),
+        "eigh": _floating(_eigh),
         "qr": _floating(lambda a: torch.linalg.qr(a, mode="reduced")),
         "svd": _floating(_svd),
         "schur": _floating(partial(_similarity, schur=True)),
@@ -975,7 +1058,7 @@ class Torch(Backend):
     def implicit(self, value, *, vjp, jvp=None):
         # The pullback may build its static program on the first call. Trace
         # its tensor operations without asking Dynamo to trace that planning.
-        compiled_vjp = torch.compiler.nonstrict_trace(vjp)
+        compiled_vjp = nonstrict(vjp)
 
         def wrapped(*args):
             leaves, inputs = tree_flatten(args)
@@ -985,7 +1068,7 @@ class Torch(Backend):
                 outputs, *results = _EagerImplicit.apply(value, (vjp, jvp), inputs, *leaves)
             return tree_unflatten(results, outputs)
 
-        return wrapped
+        return own_code(wrapped)
 
     def vjp(self, function, x, cotangent, *, has_aux=False):
         leaves, structure = tree_flatten(x)
@@ -1030,9 +1113,7 @@ class Torch(Backend):
                 merged[i] = value
             return function(tree_unflatten(merged, structure))
 
-        if forward_ad._current_level < 0:
-            return torch.func.jvp(evaluate, points, directions)[1]
-        return _dual_jvp(evaluate, points, directions, like=like)
+        return _forward(evaluate, points, directions, like=like)
 
     def output_spec(self, function, *arrays, abstract_only=False):
         if abstract_only:
