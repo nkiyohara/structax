@@ -1,13 +1,14 @@
 """Roots, stationary points and accelerated fixed points with implicit derivatives."""
 
+import sys
 from dataclasses import dataclass, field, replace
 from functools import partial
 from math import isfinite
 from operator import index
+from types import FunctionType, MethodType
 from typing import Any, Literal, NamedTuple
 
-import jax
-from array_api_compat import array_namespace, device
+from array_api_compat import array_namespace, device, is_torch_array
 
 from ..api import factor
 from ..api import results as execute_results
@@ -23,6 +24,58 @@ from ..properties import assume, hermitian
 from ..queries import apply, eigvals, inertia
 from ..queries import solve as linear_solve
 from ..result import Diagnostics, Result, Status
+from ._coords import Trees
+
+_CLOSED_OVER = (
+    "implicit solvers differentiate only through *args; pass closed-over parameters as arguments"
+)
+
+
+def _differentiated(value):
+    """Whether an array is being traced or differentiated by its library."""
+    if is_torch_array(value):
+        if value.requires_grad:
+            return True
+        from torch.autograd.forward_ad import unpack_dual
+
+        return unpack_dual(value).tangent is not None
+    jax = sys.modules.get("jax")
+    return jax is not None and isinstance(value, jax.core.Tracer)
+
+
+def require_explicit_parameters(function):
+    """Refuse differentiable arrays that a solver function captures.
+
+    The implicit derivative pairs the solution with ``args`` only. A captured
+    PyTorch tensor that requires a gradient, or a captured JAX tracer, would
+    silently receive a zero derivative. Closure cells, default values and
+    ``functools.partial`` bindings are searched, through tuples, lists, dicts
+    and captured functions.
+    """
+    pending, seen = [function], set()
+    while pending:
+        value = pending.pop()
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if _differentiated(value):
+            raise ValueError(_CLOSED_OVER)
+        if isinstance(value, (tuple, list)):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, partial):
+            pending.extend((value.func, *value.args, *value.keywords.values()))
+        elif isinstance(value, MethodType):
+            pending.append(value.__func__)
+        elif isinstance(value, FunctionType):
+            for cell in value.__closure__ or ():
+                try:
+                    pending.append(cell.cell_contents)
+                except ValueError:  # A cell that is still empty holds nothing.
+                    pass
+            pending.extend(value.__defaults__ or ())
+            pending.extend((value.__kwdefaults__ or {}).values())
 
 
 @dataclass(frozen=True)
@@ -59,10 +112,12 @@ class _LinearState:
     arrays: tuple
     structure: object = field(metadata={"static": True})
     indices: tuple[int, ...] = field(metadata={"static": True})
+    torch: bool = field(default=False, metadata={"static": True})
 
     @property
     def operator(self):
-        return self.structure.unflatten(tuple(self.arrays[i] for i in self.indices))
+        leaves = tuple(self.arrays[i] for i in self.indices)
+        return Trees(self.torch).unflatten(self.structure, leaves)
 
 
 register_kinds(_LinearState, BFGS, LBFGS)
@@ -85,7 +140,7 @@ def _derivative_method(method, derivative_method, derivative_rtol):
     return selected
 
 
-def _save_linear(operator, method, limits, rules):
+def _save_linear(operator, method, limits, rules, torch):
     # Newton's last step used the Jacobian at the PREVIOUS point. Factor at the
     # returned point once, in the primal, and retain it for every derivative solve.
     # Iterative methods retain the operator without forcing a dense factorization.
@@ -94,7 +149,7 @@ def _save_linear(operator, method, limits, rules):
         if method is None
         else operator
     )
-    arrays, structure = jax.tree.flatten(saved)
+    arrays, structure = Trees(torch).flatten(saved)
     # AD transforms each pytree leaf independently. Store a shared array only
     # once so reconstruction preserves Gram and adjoint identities after AD.
     positions, unique, indices = {}, [], []
@@ -103,7 +158,7 @@ def _save_linear(operator, method, limits, rules):
             positions[id(array)] = len(unique)
             unique.append(array)
         indices.append(positions[id(array)])
-    return _LinearState(tuple(unique), structure, tuple(indices))
+    return _LinearState(tuple(unique), structure, tuple(indices), torch)
 
 
 def _default_limits(n, coefficient, method, limits):
@@ -247,9 +302,14 @@ def _vector_root(
     iteration=None,
     primal_solver=None,
     certify=None,
+    accept=None,
     origin="find_root",
 ) -> Result:
-    """Vector root primitive with pluggable primal iteration and final certificate."""
+    """Vector root primitive with pluggable primal iteration and final certificate.
+
+    ``accept(x, params)`` returns a status for a solution of any size, including
+    none. ``certify`` then inspects the linearization of a nonempty solution.
+    """
     xp = array_namespace(x0)
     if x0.ndim != 1 or not xp.isdtype(x0.dtype, ("real floating", "complex floating")):
         raise TypeError("x0 must be a one-dimensional inexact array")
@@ -259,9 +319,17 @@ def _vector_root(
     limits = _default_limits(x0.shape[0], jacobian, method, limits)
     rules = default_rules if rules is None else rules
     backend = backend_of(x0)
+    trees = Trees(backend.name == "torch")
     restore, params = backend.split_args(args)
     initial = backend.stop_gradient(x0)
     n = initial.shape[0]
+
+    def accepted(x, status, arrays):
+        if accept is None:
+            return status
+        return backend.cond(
+            status == int(Status.OK), lambda: accept(x, restore(arrays)), lambda: status
+        )
 
     def evaluate_residual(x, arrays):
         result = residual(x, *restore(arrays))
@@ -283,9 +351,12 @@ def _vector_root(
         ):
             raise TypeError("residual must return an inexact array with the shape and field of x0")
         if not n:
+            # No coordinate can violate the equation, but its checks still can.
+            _, code = evaluate_residual(initial, params)
+            status = accepted(initial, backend.asarray(code, like=initial, dtype=xp.int32), params)
             zero = backend.asarray(0, like=initial, dtype=xp.int32)
             norm = _norm(xp.zeros_like(initial, dtype=residual_dtype))
-            return _root_result(initial, zero, zero, norm, origin)
+            return _root_result(initial, status, zero, norm, origin)
 
     if jacobian is None:
         operator_at = partial(_root_jacobian, residual_value)
@@ -325,11 +396,16 @@ def _vector_root(
             )
         else:
             x, status, iterations, norm = primal_solver(initial, restore(arrays))
+        status = accepted(x, status, arrays)
         if n and certify is not None:
             status = backend.cond(
                 status == int(Status.OK), lambda: certify(x, restore(arrays)), lambda: status
             )
-        saved = _save_linear(operator_at(x, *arrays), derivative_method, limits, rules) if n else ()
+        saved = (
+            _save_linear(operator_at(x, *arrays), derivative_method, limits, rules, trees.torch)
+            if n
+            else ()
+        )
         return xp.where(status == int(Status.OK), x, float("nan")), status, iterations, norm, saved
 
     def tangent(inputs, directions, result):
@@ -347,7 +423,7 @@ def _vector_root(
         dx = backend.cond(
             status == int(Status.OK), differentiate, lambda: xp.full_like(x, float("nan"))
         )
-        return dx, None, None, None, jax.tree.map(lambda _: None, saved)
+        return dx, None, None, None, trees.map(lambda _: None, saved)
 
     def pullback(inputs, result, cotangents):
         _, arrays = inputs
@@ -575,6 +651,12 @@ def _vector_minimize(
     if hessian is None:
         hessian = _objective_hessian(objective, backend)
 
+    def finite_objective(x, params):
+        # Newton reads only the gradient and Hessian. A stationary point of a
+        # nonfinite objective is not a minimizer of it.
+        finite = xp.all(xp.isfinite(objective(x, *params)))
+        return xp.astype(xp.where(finite, int(Status.OK), int(Status.UNRESOLVED)), xp.int32)
+
     if constraints is None:
 
         def certify(x, params):
@@ -605,6 +687,7 @@ def _vector_minimize(
             rules=rules,
             primal_solver=quasi_newton if optimizer is not None else None,
             certify=certify if check_minimum else None,
+            accept=finite_objective,
             derivative_method=derivative_method,
             derivative_rtol=derivative_rtol,
             origin="minimize",
@@ -648,6 +731,7 @@ def _vector_minimize(
         max_iterations=max_iterations,
         rules=rules,
         certify=certify if check_minimum else None,
+        accept=lambda z, params: finite_objective(z[:n], params[0]),
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         origin="minimize",
