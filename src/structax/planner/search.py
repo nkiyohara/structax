@@ -158,7 +158,7 @@ def search(
         dense_entry_limit=limits.dense_entry_limit(inputs, dimension=dimension),
     )
     engine.prune_column_loops = _defer_alternatives and limits.max_column_loops == 0
-    engine.defer_choices = _defer_alternatives
+    engine.defer_rewrites = _defer_alternatives
     roots = tuple(answer_call(q, structure.backend) for q in queries)
     with engine.context:
         for op in operators.operators_in(queries, nested=False):
@@ -180,7 +180,7 @@ def search(
             engine.expand(goal)
         residuals = engine.residuals(roots) if verify_residuals else {}
     if (
-        (engine.skipped_column_loops or engine.egraph.deferred_choices)
+        (engine.skipped_column_loops or engine.egraph.deferred_rewrites)
         and engine.complete
         and engine.egraph.complete
         and any(not engine.candidates.get(goal) for goal, _ in roots)
@@ -367,7 +367,7 @@ class _Search:
         self.readout_limits = {}
         self.rewrite_budget = limits.search_budget
         self.prune_column_loops = False
-        self.defer_choices = True
+        self.defer_rewrites = True
         self.skipped_column_loops = False
         self.candidates = {}
         self.refusals = {}
@@ -695,7 +695,7 @@ class _Search:
                     tuple(step for _, path in parts for step in path),
                 )
         else:
-            yield from self.egraph.equivalents(operator, defer_choices=self.defer_choices)
+            yield from self.egraph.equivalents(operator, defer_rewrites=self.defer_rewrites)
 
     def _expressions(self, goal, operator, *, original=False):
         with self.builder() as initial:
@@ -735,7 +735,7 @@ class _Search:
             for rule in self.rules.rewrites_for(*(type(subject) for subject, _ in targets)):
                 for subject, put_back in targets:
                     if isinstance(subject, Operator) and self.egraph.handles(
-                        subject, rule, defer_choices=self.defer_choices
+                        subject, rule, defer_rewrites=self.defer_rewrites
                     ):
                         continue
                     if not self._matches(rule, subject) or not self._promises(goal, rule, subject):
