@@ -411,6 +411,23 @@ def test_lookup_saturates_late_terms_without_repeating_prior_rule_attempts():
     assert visited == [(2, 2), (3, 3)]
 
 
+def test_expanding_rewrite_keeps_its_proof_and_remains_available_as_a_directed_step():
+    @rewrite()
+    def insert_identity(a: Diagonal):
+        yield Product((stx.identity(a.shape[0], dtype=a.dtype), a))
+
+    a = stx.diag(np.array([2.0, 3.0]))
+    graph = saturate_operators(a, Rules((insert_identity,)), stx.Limits())
+    ((expanded, proof),) = (
+        (op, path) for op, path in graph.equivalents(a) if isinstance(op, Product)
+    )
+    assert proof[0].rule is insert_identity
+    assert graph.add(expanded) == graph.add(a)
+    assert graph.equivalents(a, defer_choices=True) == ((a, ()),)
+    assert graph.handles(a, insert_identity)
+    assert not graph.handles(a, insert_identity, defer_choices=True)
+
+
 def test_plan_saturates_an_operand_created_by_a_delegated_query():
     @network_rewrite(statement="A one-factor product is its factor.", proof="Test.")
     def unwrap(a: Product):

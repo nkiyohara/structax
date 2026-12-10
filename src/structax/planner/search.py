@@ -734,7 +734,9 @@ class _Search:
                 targets.append((current.operand, True))
             for rule in self.rules.rewrites_for(*(type(subject) for subject, _ in targets)):
                 for subject, put_back in targets:
-                    if isinstance(subject, Operator) and self.egraph.handles(subject, rule):
+                    if isinstance(subject, Operator) and self.egraph.handles(
+                        subject, rule, defer_choices=self.defer_choices
+                    ):
                         continue
                     if not self._matches(rule, subject) or not self._promises(goal, rule, subject):
                         continue

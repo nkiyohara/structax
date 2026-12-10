@@ -69,6 +69,7 @@ class _Term:
     properties: frozenset[Property]
     weights: tuple[tuple[Fraction, Fraction], ...] | None
     opaque: bool
+    size: int
     generators: tuple[tuple[int, int], ...] = ()
 
 
@@ -227,11 +228,13 @@ class OperatorEGraph:
         self._facts: OrderedDict[int, None] = OrderedDict()
         self._colors: dict[tuple, int] = {}
         self._edges: list[list[tuple[int, tuple[RewriteStep, ...]]]] = []
+        self._lift_edges: list[list[tuple[int, tuple[RewriteStep, ...]]]] = []
         self._memo: dict = {}
         self._rewrites: Rules | None = None
         self._pending: OrderedDict[int, None] = OrderedDict()
         self._tried: set[tuple[int, Rule]] = set()
         self._structural: set[tuple[int, Rule]] = set()
+        self._directed: set[tuple[int, Rule]] = set()
         self._remaining = Limits().search_budget
         self._running: Iterator | None = None
         self._lift_exhausted = False
@@ -301,11 +304,15 @@ class OperatorEGraph:
                 and weights is None
                 or any(self._terms[j].opaque for j in parts)
             )
-            self._terms.append(_Term(op, head, parts, props, weights, opaque, tuple(generators)))
+            size = 1 + sum(self._terms[j].size for j in parts)
+            self._terms.append(
+                _Term(op, head, parts, props, weights, opaque, size, tuple(generators))
+            )
             self._parent.append(i)
             self._members[i] = [i]
             self._evidence[i] = {p: _Evidence(i) for p in props}
             self._edges.append([])
+            self._lift_edges.append([])
             self._exact[exact] = i
             for child in (*parts, *(j for _, j in generators)):
                 self._uses.setdefault(self.find(child), {})[i] = None
@@ -423,12 +430,15 @@ class OperatorEGraph:
         self.rebuild()
         return self.find(i)
 
-    def _paths(self, seed: int, target: int | None = None) -> dict[int, tuple[RewriteStep, ...]]:
+    def _paths(
+        self, seed: int, target: int | None = None, *, compact: bool = False
+    ) -> dict[int, tuple[RewriteStep, ...]]:
         paths: dict[int, tuple[RewriteStep, ...]] = {seed: ()}
         pending = deque([seed])
+        edges = self._lift_edges if compact else self._edges
         while pending:
             i = pending.popleft()
-            for j, steps in self._edges[i]:
+            for j, steps in edges[i]:
                 if j not in paths:
                     paths[j] = paths[i] + steps
                     if j == target:
@@ -436,12 +446,29 @@ class OperatorEGraph:
                     pending.append(j)
         return paths
 
+    def _defer_step(self, step):
+        if step.rule.kind != "rewrite":
+            return False
+        if step.rule.choices is not None:
+            return True
+        source = self._ids.get(step.source)
+        result = self._ids.get(step.result)
+        if source is None or result is None:
+            return False
+        if step.backwards:
+            source, result = result, source
+        return self._terms[result].size > self._terms[source].size
+
     def _join(self, a: int, b: int, steps: tuple[RewriteStep, ...]) -> None:
         left, right = sorted((self.find(a), self.find(b)))
         if left == right:
             return
-        self._edges[a].append((b, steps))
-        self._edges[b].append((a, _reverse(steps)))
+        forward, reverse = (b, steps), (a, _reverse(steps))
+        self._edges[a].append(forward)
+        self._edges[b].append(reverse)
+        if not any(self._defer_step(step) for step in steps):
+            self._lift_edges[a].append(forward)
+            self._lift_edges[b].append(reverse)
         self._parent[right] = left
         self._members[left].extend(self._members.pop(right))
         evidence = self._evidence[left]
@@ -658,16 +685,16 @@ class OperatorEGraph:
             self._lift(i, set(), defer_choices)
             if (len(self._terms), len(self._members)) == size:
                 break
-        return tuple(
-            (op if j == i else self._terms[j].operator, path) for j, path in self._paths(i).items()
-        )
+        paths = self._paths(i, compact=defer_choices)
+        return tuple((op if j == i else self._terms[j].operator, path) for j, path in paths.items())
 
     def properties(self, op: Operator) -> frozenset[Property]:
         return frozenset(self._evidence[self.add(op)])
 
-    def handles(self, op: Operator, rule: Rule) -> bool:
+    def handles(self, op: Operator, rule: Rule, *, defer_choices: bool = False) -> bool:
         """Whether saturation already explored this entire structural rewrite."""
-        return (self._intern(op), rule) in self._structural
+        key = self._intern(op), rule
+        return key in self._structural and not (defer_choices and key in self._directed)
 
     def property_source(self, op: Operator, prop: Property) -> Operator:
         """An equivalent expression supporting the requested class property."""
@@ -714,16 +741,14 @@ class OperatorEGraph:
         members = self._members[self.find(i)]
         if not defer_choices or len(members) == 1:
             return members
-        # A named algorithmic choice remains available at its own goal. In a
-        # parent use the structural representations without enumerating every
-        # combination of (possibly repeated) child factorization strategies.
+        # A named choice or a directed expansion such as block elimination is
+        # available at its own goal. In a parent use the compact forms first,
+        # preserving shared subexpressions across repeated child solves.
         seen = {i: None}
         pending = [i]
         while pending:
-            for j, steps in self._edges[pending.pop()]:
-                if j not in seen and all(
-                    step.rule.kind != "rewrite" or step.rule.choices is None for step in steps
-                ):
+            for j, _ in self._lift_edges[pending.pop()]:
+                if j not in seen:
                     seen[j] = None
                     pending.append(j)
         if len(seen) < len(members):
@@ -1064,7 +1089,10 @@ class OperatorEGraph:
                     if result is None:
                         structural = False
                     else:
-                        self.union(i, self.add(result.result), result)
+                        other = self.add(result.result)
+                        if self._defer_step(result):
+                            self._directed.add((i, rule))
+                        self.union(i, other, result)
                     while self._remaining == 0:
                         yield
                     result = next(results, end)
@@ -1088,6 +1116,7 @@ class OperatorEGraph:
             self._running = None
             self._tried.clear()
             self._structural.clear()
+            self._directed.clear()
             self._pending.update(dict.fromkeys(range(len(self._terms))))
             self._remaining = limits.search_budget
             self._budget = limits.search_budget
