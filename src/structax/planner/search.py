@@ -801,7 +801,7 @@ class _Search:
         joint = isinstance(source, tuple)
         parts = source if joint else (source,)
         for op in parts:
-            self.egraph.equivalents(op)
+            self.egraph.equivalents(op, defer_rewrites=self.defer_rewrites)
         roots = tuple(map(self.egraph.add, parts))
         for (grouped, ids), options in self.saved_forms.items():
             if grouped == joint and tuple(map(self.egraph.find, ids)) == roots:
