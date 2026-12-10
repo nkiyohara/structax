@@ -237,6 +237,8 @@ def selected_inverse_diagonal(a: Inverse | Product, forms: Any, offset: int) -> 
 class SelectedInverseEntries(Query):
     """Paired entries of the inverse, within the filled factor pattern."""
 
+    _query_name = "selected_inverse_entries"
+
     rows: tuple[int, ...] = static()
     cols: tuple[int, ...] = static()
 

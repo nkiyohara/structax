@@ -132,8 +132,8 @@ def test_with_a_low_rank_term_it_composes_with_woodbury():
     plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=4))
     x, logdet = plan.results(queries)
     text = plan.explain()
-    assert "woodbury  (K)  [update K.terms[2]]" in text
-    assert "logdet_lowrank_update  (K)  [update K.terms[2]]" in text
+    assert "woodbury  (K)  [update: K.terms[2]]" in text
+    assert "logdet_lowrank_update  (K)  [update: K.terms[2]]" in text
     factorizations = [i for i in plan._program.body if i.op in ("cholesky", "lu", "eigh", "svd")]
     assert [(i.op, i.outputs[0].shape) for i in factorizations] == [("cholesky", (2, 2))]
     reference = dense() + 0.5 * jnp.eye(n) + u @ u.T
@@ -163,7 +163,7 @@ def test_determinant_chooses_the_same_small_update_in_either_term_order(kind):
         graph = search(plan._layout, plan.rules, plan.limits, verify_residuals=True)
         text = plan.explain()
         assert text == report.explain(assemble(graph, extract(graph)))
-        assert f"[update K.terms[{update_index}]]" in text
+        assert f"[update: K.terms[{update_index}]]" in text
         assert ("logdet_lowrank_update" if kind is stx.logdet else "determinant_lemma") in text
         explanations.append(
             text.replace(f"K.terms[{pick_index}]", "selection Gram").replace(

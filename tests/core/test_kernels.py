@@ -35,7 +35,7 @@ def test_canonical_polynomial_and_work():
     work = k.Work(m**3 / 3, m * m) + k.Work(2 * m**3 / 3, 0)
     assert str(work.flops) == "m^3"
     report = k.Cost(work, {"solve": k.Work(m * m, m)}, k.Work(), {"m": 3})
-    assert "solve | m^2 | m" in str(report) and "m = 3" in str(report)
+    assert "solve | m^2 | m" in " ".join(str(report).split()) and "m = 3" in str(report)
 
 
 def test_constant_polynomial_arithmetic_preserves_measured_sizes():
@@ -57,10 +57,10 @@ def test_unnamed_cost_rounds_only_constant_totals_without_losing_exact_work():
     work = k.Work(k.Poly.constant(32) / 3, k.Poly.constant(13) / 3)
     iteration = k.Work(k.Poly.symbol("iters", 5) / 3, 0)
     cost = k.Cost(work, {"iteration": iteration}, k.Work(), {})
-    assert "factor | 11 | 4" in str(cost)
-    assert "iteration | 1/3 iters | 0" in str(cost)
-    assert "checks | 0 | 0" in str(cost)
-    assert "factor | 32/3 | 13/3" in str(k.Cost(work, {}, k.Work(), {"n": 4}))
+    assert "factor | 11 | 4" in " ".join(str(cost).split())
+    assert "iteration | 1/3 iters | 0" in " ".join(str(cost).split())
+    assert "checks | 0 | 0" in " ".join(str(cost).split())
+    assert "factor | 32/3 | 13/3" in " ".join(str(k.Cost(work, {}, k.Work(), {"n": 4})).split())
     assert str(cost.factor.flops) == "32/3"
 
 
@@ -77,9 +77,8 @@ def test_logarithmic_work_renames_sizes_inside_the_atom():
     assert dst.flops.value == pytest.approx(5 * 12 * np.log2(12))
     assert "log₂(2 n + 2)" in str(dst.flops.substitute({"$0": "m", "$1": "n"}))
     assert dst.stored_entries.value == 5 * (12 + 5)
-    assert "factor | 23 | 0" in str(
-        k.Cost(k.Work(work.substitute({"$0": 5, "$1": 5})), {}, k.Work(), {})
-    )
+    cost = k.Cost(k.Work(work.substitute({"$0": 5, "$1": 5})), {}, k.Work(), {})
+    assert "factor | 23 | 0" in " ".join(str(cost).split())
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])

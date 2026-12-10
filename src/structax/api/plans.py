@@ -17,15 +17,15 @@ from ..backends.base import Backend
 from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import map_container
-from ..ir import Diagram, Program, Region, Value, run
+from ..ir import Diagram, Program, Value, run
 from ..ir.runtime import run_batch
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator
-from ..operators.expressions import is_real, operators_in
+from ..operators.expressions import is_real
 from ..planner import report
-from ..planner.assemble import Assembled, resource_limit_error
+from ..planner.assemble import Assembled
 from ..planner.autotune import (
     StageTelemetry,
     TuningResult,
@@ -161,7 +161,7 @@ class Plan:
         generator is no longer part of the structure, so its step names no operands.
         """
         records = []
-        for op in operators_in(self._layout.tree):
+        for location, op in report.locations(self._assembled.graph).items():
             if isinstance(op, TensorNetwork):
                 for coeff in op._coefficients:
                     for prop, side in coeff.cancellations:
@@ -177,7 +177,7 @@ class Plan:
                             ),
                             when=prop,
                         )
-                        path = f"cancelled generator[{len(records)}]"
+                        path = f"{location} (cancelled with its adjoint)"
                         records.append(((path, prop), RewriteStep(rule, None, None, None, None)))
         return tuple(records)
 
@@ -240,7 +240,10 @@ class Plan:
             limit = self.limits.max_flops if name == "flops" else self.limits.max_stored_entries
             measured = count * getattr(work, name)
             if limit is not None and measured > limit:
-                raise resource_limit_error(self, work=_batch_work(work, count))
+                graph = self._assembled.graph
+                error = planning_error(graph, work=_batch_work(work, count))
+                error._graph = graph
+                raise error
 
     def _batch_records(self, queries, arrays, *, flat_call=None):
         count = prod(queries.shape)
@@ -313,7 +316,7 @@ class Plan:
         self,
         *,
         format: Literal["mermaid", "dot"] = "mermaid",
-        checks: Literal["fold", "show"] = "fold",
+        checks: Literal["summary", "full"] = "summary",
         derivative: Literal["reverse", "forward"] | None = None,
         input_names: Sequence[str] | None = None,
         output_names: Sequence[str] | None = None,
@@ -326,12 +329,16 @@ class Plan:
             if isinstance(tree, Mapping)
             else [f"output {i}" for i in range(self._root_count)]
         )
+        primal_names = report.input_labels(self._assembled.graph)
         if derivative is None:
+            input_names = primal_names if input_names is None else input_names
             program = replace(self._program, results=self._program.results[: self._root_count])
             if output_names is None and isinstance(tree, Mapping):
                 output_names = names
         else:
-            program, inputs, outputs = derivative_graph(self, derivative, names)
+            if input_names is not None and len(input_names) >= len(primal_names):
+                primal_names = input_names[: len(primal_names)]
+            program, inputs, outputs = derivative_graph(self, derivative, names, primal_names)
             input_names = inputs if input_names is None else input_names
             output_names = outputs if output_names is None else output_names
         return render_diagram(
@@ -489,44 +496,21 @@ class Plan:
         )
         if program is None:
             return primal
-        lines = [
-            "Primal",
-            primal,
-            "",
-            f"Derivative ({derivative})",
-        ]
-        forms = sorted({form.shape.name for form in self._assembled.requested_forms})
-        residuals = sorted(
-            {
-                name
-                for group in self._assembled.held
-                for _, retained in group.values()
-                for name in retained
-            }
+        heading = (
+            "Reverse mode (cost includes a 3× estimate for backend VJP work)"
+            if derivative == "reverse"
+            else "Forward mode"
         )
-        if forms:
-            lines.append("Retained primal factors [shared]: " + ", ".join(forms))
-        if residuals:
-            lines.append("Retained primal contractions [shared]: " + ", ".join(residuals))
-        if derivative == "reverse":
-            lines.append(
-                "Scalar contraction IR; cost includes a 3x VJP estimate for differentiated work."
-            )
-
-        def describe(body, depth=1):
-            for ins in body:
-                lines.append("  " * depth + ins.op)
-                for value in ins.inputs:
-                    if isinstance(value, Region):
-                        describe(value.body, depth + 1)
-
-        describe(program.body)
+        lines = ["Primal", primal, "", heading]
+        engine = self._reverse if derivative == "reverse" else self._forward
+        assembled = self._assembled.working or self._assembled
+        lines.extend(report.derivative_tree(assembled, program, engine.rules_used, names))
         from ..ir.program import column_loops
 
         if count := column_loops(program):
             lines.append(f"Warning: {count} derivative column loop(s), potentially O(n^2) work")
         if not brief:
-            lines.append(str(self._cost(paths=names, derivative=derivative)))
+            lines.append(str(self._cost(labels=names, derivative=derivative)))
         return "\n".join(lines)
 
     def _repr_html_(self) -> str:
@@ -544,12 +528,11 @@ class Plan:
                 f"<dd>{escape(rule.statement)}{sources}</dd>"
             )
         rules = f"<dl>{''.join(entries)}</dl>" if entries else "<p>None</p>"
-        verified, relied_on = report.promises(self._assembled)
         return (
             '<div><pre aria-label="Rule tree" style="overflow:auto;white-space:pre">'
             f"{escape(tree) if tree else 'No queries'}</pre>"
             f"<details><summary>Rule legend</summary>{rules}</details>"
-            f"{_promises_html(verified, relied_on)}</div>"
+            f"{_promises_html(self.verified, self.relied_on)}</div>"
         )
 
     def cost(self, *, derivative=None) -> Cost:
@@ -559,6 +542,7 @@ class Plan:
         self,
         *,
         paths: Mapping[str, str] | None = None,
+        labels: Mapping[str, str] | None = None,
         derivative: Literal["reverse", "forward"] | None = None,
     ) -> Cost:
         """The cost as a formula in the input sizes. `paths` gives a letter to the size
@@ -575,6 +559,7 @@ class Plan:
         return report.cost(
             self._assembled,
             paths,
+            labels=labels,
             derivative=program,
             mode=derivative,
             derivative_work=self._reverse.work if derivative == "reverse" else None,
@@ -624,7 +609,7 @@ class Plan:
         return tuple(declared)
 
 
-def _named_paths(graph, arrays, names):
+def _named_paths(graph, arrays, names, *, builder=False):
     if not names:
         return {}
     symbols = {id(v): s for v, s in zip(arrays, graph.inputs, strict=True) if s.dtype != "key"}
@@ -636,6 +621,8 @@ def _named_paths(graph, arrays, names):
         if not isinstance(op, Operator):
             symbol = symbols.get(id(op))
             if symbol is None:
+                if builder:
+                    continue
                 raise ValueError("A named right-hand side is not part of these queries")
             named[symbol] = name
             continue
@@ -643,6 +630,8 @@ def _named_paths(graph, arrays, names):
         try:
             symbolic = bind_inputs(structure, tuple(symbols[id(v)] for v in leaves))
         except KeyError:
+            if builder:
+                continue
             raise ValueError("A named operator is not part of these queries") from None
         named[operand(symbolic, backend)] = name
     paths, found = {}, set()
@@ -652,6 +641,13 @@ def _named_paths(graph, arrays, names):
             if subject in named:
                 paths[path] = named[subject]
                 found.add(subject)
+    if builder:
+        # A builder may wrap an array in an operator, for example dense(A) or diag(d).
+        for path, op in report.locations(graph).items():
+            subject = operand(op, backend)
+            if len(subject.values) == 1 and subject.values[0] in named:
+                paths.setdefault(path, named[subject.values[0]])
+        return paths
     if missing := named.keys() - found:
         kind = "right-hand side" if all(isinstance(v, Value) for v in missing) else "operator"
         raise ValueError(f"A named {kind} is not part of these queries")

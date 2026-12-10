@@ -9,7 +9,6 @@ from .expressions import (
     AppliedFunction,
     Block,
     BlockDiagonal,
-    Factored,
     Inverse,
     Kronecker,
     MappedDirectSum,
@@ -19,7 +18,7 @@ from .expressions import (
     SingularValueFunction,
     Sum,
 )
-from .leaves import Triangular
+from .leaves import Linear, Triangular
 
 
 def _operator_text(a, depth, *, top=False):
@@ -90,8 +89,8 @@ def _operator_text(a, depth, *, top=False):
             if a.function.exponent is not None:
                 function = f"partial({function}, p={a.function.exponent})"
             text = f"singular_value_function({operand}, {function})"
-    elif isinstance(a, Factored):
-        text = f"Factored({child(a.operator)})"
+    elif getattr(a, "_display_wrapped", False):
+        text = f"{type(a).__name__}({child(a.operator)})"
     elif isinstance(a, MappedDirectSum):
         text = f"MappedDirectSum({a.num_blocks} blocks, {child(a.bind_block())})"
     elif isinstance(a, Block):
@@ -103,10 +102,13 @@ def _operator_text(a, depth, *, top=False):
         text = None
 
     if text is None or top:
-        shape = "×".join(str(int(size)) for size in a.shape)
+        shape = a._display_shape()
         dtype = a.dtype
-        tags[:0] = [shape, str(dtype) if dtype is not None else "dtype=None"]
+        tags[:0] = [shape] if dtype is None else [shape, str(dtype)]
     details = ", ".join(tags)
     if text is None:
-        return f"{type(a).__name__}({details})"
+        name = type(a).__name__
+        if isinstance(a, Linear):
+            name = getattr(a.function, "_display_name", name)
+        return f"{name}({details})"
     return f"{text} [{details}]" if details else text

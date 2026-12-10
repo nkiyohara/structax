@@ -5,7 +5,6 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal
 
-from ..algebra import TensorNetwork
 from ..fields import LiteralFields, dataclass_fields
 from ..ir import Instruction, Region, Value
 from ..ir.layout import Operand as Operand
@@ -14,12 +13,14 @@ from ..limits import Limits
 from ..methods import Auto, Method
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Apply, QuadraticForm, Query, TensorEntries
+from ..queries import Apply, QuadraticForm, Query
 from ..rules import Rule, Rules
 from ..rules.core import RewriteStep as RewriteStep
 from ..rules.forms import FactoredForm
 from .preconditioners import PreconditionerChoice
 from .structure import InputLayout, InputSlot, bind_inputs, separate_inputs
+from .structure import query_leaves as query_leaves
+from .structure import require_query as require_query
 
 if TYPE_CHECKING:
     from ..egraph.operator_egraph import OperatorEGraph
@@ -211,32 +212,6 @@ class GoalGraph:
 def operand(operator, backend):
     """Identify an operator relative to its input or intermediate SSA values."""
     return Operand(*separate_inputs(operator, backend=backend))
-
-
-def require_query(tree):
-    """Return a query, interpreting a bare tensor network as a contraction."""
-    if isinstance(tree, TensorNetwork):
-        return TensorEntries(operator=tree)
-    if not isinstance(tree, Query):
-        array = not isinstance(tree, Operator) and hasattr(tree, "shape") and hasattr(tree, "dtype")
-        given = "an array" if array else type(tree).__name__
-        raise TypeError(
-            f"Expected a query, got {given}. Pass K @ b, stx.solve(K, b), or stx.logdet(K) "
-            "to stx.compute or stx.plan."
-        )
-    return tree
-
-
-def query_leaves(tree):
-    """The queries of a container in traversal order."""
-    if isinstance(tree, Mapping):
-        for child in tree.values():
-            yield from query_leaves(child)
-    elif isinstance(tree, (tuple, list)):
-        for child in tree:
-            yield from query_leaves(child)
-    else:
-        yield require_query(tree)
 
 
 def answer_call(query, backend):

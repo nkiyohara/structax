@@ -55,13 +55,13 @@ def test_reduction_choices_have_their_own_subqueries_cost_and_refusals():
         ((closure.apply_leaf,), "unit columns"),
     ):
         plan = stx.plan(query, rules=Rules((trace_by, *routes)))
-        assert f"trace_by  (K)  [{label} K]" in plan.explain()
+        assert f"trace_by  (K)  [{label}: K]" in plan.explain()
         assert plan(query) == 7
 
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(query, rules=Rules((trace_by,)))
-    assert "trace_by [unit columns K]: unmet Apply" in str(failed.value)
-    assert "trace_by [stored diagonal K]: unmet DiagonalEntries" in str(failed.value)
+    assert "trace_by [unit columns: K]: needs apply(…)" in str(failed.value)
+    assert "trace_by [stored diagonal: K]: needs diagonal(…)" in str(failed.value)
 
 
 def test_distinct_reduction_choices_share_a_diagonal_subquery_with_another_root():
@@ -115,16 +115,16 @@ def test_rewrite_choice_labels_name_the_chosen_factor_and_each_failed_choice():
     a = stx.diag(np.array([2.0, 3.0])) @ stx.diag(np.array([4.0, 5.0]))
     query = a @ np.ones(2)
     plan = stx.plan(query, rules=Rules((diagonal_product, closure.apply_leaf)))
-    assert "diagonal_product  (K)  [factor K.factors[1]]" in plan.explain()
+    assert "diagonal_product  (K)  [factor: K.factors[1]]" in plan.explain()
     np.testing.assert_array_equal(plan(query), [8, 15])
     nested = stx.block_diag(stx.identity(1), a) @ np.ones(3)
     rules = Rules((diagonal_product, closure.apply_leaf, closure.apply_block_diagonal))
     joint = stx.plan((stx.identity(1) @ np.ones(1), nested), rules=rules)
-    assert "[factor K[1].blocks[1].factors[1]]" in joint.explain()
+    assert "[factor: K[1].blocks[1].factors[1]]" in joint.explain()
     with pytest.raises(stx.PlanningError) as refused:
         stx.plan(query, rules=Rules((diagonal_product, closure.apply_sum)))
-    assert "[factor K.factors[0]]: use the second factor" in str(refused.value)
-    assert "[factor K.factors[1]]: no further rule supplies Apply" in str(refused.value)
+    assert "[factor: K.factors[0]]: use the second factor" in str(refused.value)
+    assert "[factor: K.factors[1]]: no further rule supplies apply" in str(refused.value)
 
 
 def test_a_shared_update_lists_both_paths_and_keeps_the_positive_base():
@@ -136,7 +136,7 @@ def test_a_shared_update_lists_both_paths_and_keeps_the_positive_base():
     root, _ = plan._graph.roots[0]
     step = plan._choice[root]
     assert step.rule is closure.logdet_lowrank_update
-    assert "logdet_lowrank_update  (K)  [update K.terms[2]]" in plan.explain()
+    assert "logdet_lowrank_update  (K)  [update: K.terms[2]]" in plan.explain()
     base, core = step.needs
     assert base.query is LogDet and core.query is LogDet
     assert base.operator.read().weights == (1, 2)

@@ -51,7 +51,7 @@ def test_compound_update_reuses_the_plan_when_values_change():
         unchecked = stx.results(q, verify_residuals=False, limits=stx.Limits(max_dense_entries=16))
         assert np.isnan(unchecked[0].diagnostics.backward_error)
         no_formation = stx.Limits(max_dense_entries=0)
-        with pytest.raises(stx.PlanningError, match="the limit is 0"):
+        with pytest.raises(stx.PlanningError, match="Limits.max_dense_entries is 0"):
             stx.plan(q[0], limits=no_formation)
         auto, _ = compound_update_queries(*args, solve_method=stx.Auto())
         matrix_free = stx.plan(auto, limits=no_formation)

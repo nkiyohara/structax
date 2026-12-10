@@ -1,6 +1,6 @@
 """Rules: what Structax knows, as data.
 
-    rewrites                equal expressions the planner may choose between
+    identities              equal expressions the planner may choose between
     cancellation            inverse-factor and root-factor cancellations
     factorizations          operators rewritten as products of easy parts
     closure                 how each query passes through each way of building an operator
@@ -30,6 +30,14 @@
     selection               selected rows, columns and inverse entries
     soundness               checked propagation of structural promises
     protocols               operator capability reductions
+    axis_permutation        axis reorderings
+    tensor_network          numerical queries on tensor networks
+    tensor_network_rewrites structure exposed by tensor wiring
+    tensor_network_ad       derivatives of tensor queries
+    tensor_rhs              structured right-hand sides
+    _network_facts          properties inferred from tensor wiring
+    symplectic              symplectic structure and identities
+    differentials           derivatives delegated to child queries
 
 Query records live in `structax.queries`, concrete leaves in `structax.operators`,
 and graph probing in `structax.functions.probing`. The core, forms and forwarding
@@ -39,7 +47,8 @@ modules supply declaration and matching helpers to the rule collections above.
 here and pass `rules=stx.default_rules.extend(my_rule)`. The API assembles this
 collection from `core_rules` and the structure modules. This module resolves it lazily
 and imports the IR helpers directly. A rule body computes with
-`structax.kernels` and uses `ask`, `check`, `verify` and `guard` from `structax.ir`.
+`structax.kernels` and uses `ask`, `require`, `verify_promise`, `guard`, `measure` and
+`norm_witness` from `structax.ir`.
 """
 
 from ..ir import ask, guard, measure, norm_witness, require, verify_promise

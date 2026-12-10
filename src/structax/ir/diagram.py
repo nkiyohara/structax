@@ -15,11 +15,11 @@ from pathlib import Path
 from typing import Literal
 
 from ..errors import Unsupported
-from .pretty import _Printer, _unique, _values, program_view, value_labels
+from .pretty import ProgramPrinter, _unique, _values, program_view, value_labels
 from .program import Program, Region
 
 _Format = Literal["mermaid", "dot"]
-_Checks = Literal["fold", "show"]
+_Checks = Literal["summary", "full"]
 _MERMAID_LIMIT = 200
 
 
@@ -122,17 +122,17 @@ def render_diagram(
     program: Program,
     *,
     format: _Format = "mermaid",
-    checks: _Checks = "fold",
+    checks: _Checks = "summary",
     input_names: Sequence[str] | None = None,
     output_names: Sequence[str] | None = None,
 ) -> Diagram:
     """Draw dependencies between inputs, instructions, region results and outputs."""
     if format not in ("mermaid", "dot"):
         raise ValueError('format must be "mermaid" or "dot"')
-    if checks not in ("fold", "show"):
-        raise ValueError('checks must be "fold" or "show"')
-    view = program_view(program, checks == "show")
-    printer = _Printer(program.inputs, body=program.body)
+    if checks not in ("summary", "full"):
+        raise ValueError('checks must be "summary" or "full"')
+    view = program_view(program, checks == "full")
+    printer = ProgramPrinter(program.inputs, body=program.body)
     mermaid = ["flowchart LR"]
     dot = ["digraph program {", "  rankdir=LR;", "  node [shape=box];"]
     edges = []
@@ -170,7 +170,11 @@ def render_diagram(
             for arg in ins.inputs:
                 if isinstance(arg, Region):
                     index = next(regions)
-                    title = f"{ins.op} region {index}"
+                    title = (
+                        ins.op
+                        if ins.op.endswith("-mode derivative")
+                        else f"{ins.op.replace('_', ' ')} region {index}"
+                    )
                     mermaid.append(f'{indent}subgraph region{index}["{title}"]')
                     dot.append(f'{indent}subgraph cluster_{index} {{ label="{title}";')
                     indent += "  "
@@ -196,7 +200,8 @@ def render_diagram(
                 labels.append(printer.static(dict(ins.static)["value"]))
             flops = float(ins.work.flops)
             if flops:
-                labels.append(f"{printer.polynomial(ins.work.flops)} FLOPs")
+                formula = printer.polynomial(ins.work.flops)
+                labels.append(f"{formula} {'FLOP' if formula == '1' else 'FLOPs'}")
             if not scope.verbose:
                 checks = (s for v in ins.outputs for s in scope.notes.get(v, ()))
                 summary = dict(ins.static).get("checks", ()) if ins.op == "primal" else ()
@@ -230,7 +235,7 @@ def format_diagram(
     program: Program,
     *,
     format: _Format = "mermaid",
-    checks: _Checks = "fold",
+    checks: _Checks = "summary",
     input_names: Sequence[str] | None = None,
     output_names: Sequence[str] | None = None,
 ) -> str:

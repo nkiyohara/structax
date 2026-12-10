@@ -13,7 +13,7 @@ the terms of the product rule.
 
 A region of `directional` that would factor or iterate on a varied input is not
 admissible, and the tangent is then refused, as for a derivative. A tangent rule
-declared with `holds_forms=False` recomputes its forms, as `sample` does in reverse.
+declared with `holds_forms=False` recomputes the requested primal form from the varied inputs.
 
 The tangent program is compiled the first time forward mode reaches it, so a plan
 whose queries have derivative rules and no tangent rules still differentiates in
@@ -177,15 +177,24 @@ class Forward:
         differential = _InputDifferential(d, directions, lambda a: self.saved._fixed(a, held))
         return differential
 
-    @cached_property
+    @property
     def program(self):
+        return self._compiled[0]
+
+    @property
+    def rules_used(self):
+        return self._compiled[1]
+
+    @cached_property
+    def _compiled(self):
         """The tangent program over the inputs, the held forms, the primal answers and
         the input tangents. Refused with the reason when a query has no tangent rule or
         a region of `directional` is not admissible."""
         works = trial_program(self.graph, lambda a: Forward(a, self.backend)._compile())
-        return self._compile(works)
+        rules_used = {}
+        return self._compile(works, rules_used), rules_used
 
-    def _compile(self, works=None):
+    def _compile(self, works=None, rules_used=None):
         primal = self.assembled.program
         n = len(self.graph.roots)
         held = tuple(_fresh(r.value) for r in primal.results[n:])
@@ -215,7 +224,9 @@ class Forward:
                 value = parts if multiple else parts[0]
                 d = self._differential(goal, actuals, rule, directions, held)
                 try:
-                    result = self.saved.invoke(rule, query, fixed, (value, d), held, index)
+                    result = self.saved.invoke(
+                        rule, query, fixed, (value, d), held, index, rules_used=rules_used
+                    )
                 except Unsupported as error:
                     raise derivative_error(
                         self.graph, str(error), mode="forward", root=index, works=works

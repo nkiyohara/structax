@@ -1,5 +1,6 @@
 """Explaining why there is no plan."""
 
+import re
 from collections import deque
 from dataclasses import dataclass, fields, replace
 from inspect import signature
@@ -8,12 +9,14 @@ from math import ceil, prod
 from .. import backends, properties
 from ..algebra import TensorNetwork, TensorNode
 from ..errors import PlanningError, Unsupported
-from ..fields import copy_structure, map_container, map_leaves, map_nodes
+from ..fields import copy_structure, map_container, map_nodes
 from ..ir import Builder, Value
+from ..ir.pretty import ProgramPrinter
 from ..kernels import Poly
 from ..methods import CG, GMRES, MINRES, SLQ, Auto, Method
 from ..operators import (
     AppliedFunction,
+    Dense,
     Inverse,
     Operator,
     PositiveScalar,
@@ -187,10 +190,25 @@ def _valid_declarations(declarations, operators):
     return True
 
 
+def _matrix_operands(operators):
+    """Expose the matrix interpretation of a raw rank-two einsum operand to remedy trials."""
+    locations = dict(operators)
+    for path, node in operators.items():
+        if isinstance(node, TensorNode) and isinstance(node.value, Value) and node.value.ndim == 2:
+            locations[f"stx.dense({path}.value)"] = Dense(node.value)
+    return locations
+
+
 def _declare_at(node, path, declarations):
+    if isinstance(node, TensorNode) and (props := declarations.get(f"stx.dense({path}.value)")):
+        matrix = assume(Dense(node.value), *props)
+        space = node.signature.outputs * node.signature.inputs
+        return replace(node, value=matrix, signature=space.split((0,), (1,)))
     if path in declarations:
         node = assume(node, *declarations[path])
-    if not any(p.startswith((path + ".", path + "[")) for p in declarations):
+    if not any(
+        p.removeprefix("stx.dense(").startswith((path + ".", path + "[")) for p in declarations
+    ):
         return node
     if isinstance(node, (tuple, list)):
         return map_container(node, lambda i, part: _declare_at(part, f"{path}[{i}]", declarations))
@@ -264,7 +282,9 @@ def _formations(graph):
         if not candidates and isinstance(goal, Answer) and goal.query is TensorEntries:
             tensor = goal.operator.structure.tree
             if isinstance(tensor, TensorNetwork) and (entries := prod(tensor.tensor_shape)) > limit:
-                reason = f"the tensor has {entries} entries; the formation limit is {limit}"
+                reason = (
+                    f"the tensor has {entries:,} entries; Limits.max_dense_entries is {limit:,}"
+                )
                 formations.append(Refusal(goal, None, reason, entries=entries))
     return formations
 
@@ -504,7 +524,10 @@ def _remedies(graph, index, paths, operators, questions):
         root, _ = failed.roots[index]
         if failed.candidates.get(root):
             continue
-        trial_paths = {operand(op, backend): path for path, op in report.locations(failed).items()}
+        trial_paths = {
+            operand(op, backend): path
+            for path, op in _matrix_operands(report.locations(failed)).items()
+        }
         groups = dict.fromkeys(
             _at_paths(r.missing, trial_paths, failed)
             for r in failed.refusals[root]
@@ -546,17 +569,23 @@ def planning_error(graph, *, work=None):
     """Describe the failed goal or the exceeded cost, with remedies that actually fit."""
     questions = tuple(report.questions(graph))
     outputs = report.output_keys(graph.structure.tree)
-    operators = report.locations(graph, original_questions=questions)
+    operators = _matrix_operands(report.locations(graph, original_questions=questions))
     backend = graph.structure.backend
     paths = {operand(a, backend): path for path, a in reversed(operators.items())}
     if work is not None:
         exceeded = {}
         changes = {}
-        sizes = _size_aliases(graph, operators)
+        equal_axes = []
+        for query, op, _, label in questions:
+            if label.startswith("solve(") or isinstance(query, LogDet):
+                equal_axes.append(op.shape)
+            if isinstance(query, Apply) and isinstance(query.vector, Value):
+                equal_axes.append((op.shape[1], query.vector.shape[0]))
+        printer = ProgramPrinter(graph.inputs, equal_axes=equal_axes)
         for name, field in (("flops", "max_flops"), ("stored_entries", "max_stored_entries")):
             cost, limit = Poly.constant(getattr(work, name)), getattr(graph.limits, field)
             if limit is not None and cost.value > limit:
-                formula = str(cost.substitute(sizes))
+                formula = printer.polynomial(cost)
                 amount = int(cost.value) if int(cost.value) == cost.value else float(cost.value)
                 exceeded[name] = dict(formula=formula, value=amount, limit=limit)
                 changes[field] = ceil(cost.value)
@@ -574,8 +603,19 @@ def planning_error(graph, *, work=None):
         reasons = []
         for name, details in exceeded.items():
             formula, value, limit = details["formula"], details["value"], details["limit"]
-            total = f"{formula} = {value}" if formula != str(value) else formula
-            reasons.append(f"{name} requires {total}, limit {limit}")
+            total = f"{round(value):,}"
+            if formula != str(value):
+                total = f"{formula} = {total}"
+            sizes = ", ".join(
+                f"{k} = {n}"
+                for k, n in printer.sizes.items()
+                if re.search(rf"(?<![a-zA-Z0-9_]){re.escape(k)}(?![a-zA-Z0-9_])", formula)
+            )
+            bindings = f" ({sizes})" if sizes else ""
+            reasons.append(
+                f"the plan needs {total} {name.replace('_', ' ')}{bindings}; "
+                f"Limits.max_{name} is {limit:,}"
+            )
         return PlanningError(
             ", ".join(labels),
             ", ".join(locations),
@@ -583,8 +623,8 @@ def planning_error(graph, *, work=None):
             options,
             details=dict(
                 backend=backend,
-                queries=labels,
-                paths=locations,
+                query=", ".join(labels),
+                where=", ".join(locations),
                 exceeded=exceeded,
                 required_limits=changes,
                 options=options,
@@ -627,11 +667,19 @@ def planning_error(graph, *, work=None):
         at = report.path_of(_subject(refusal.goal), paths) or where
         return report.choice_text(refusal.choice_label, originals, paths, at)
 
+    def need_reason(refusal):
+        reason = refusal.reason
+        if refusal.need and reason.startswith("needs "):
+            path = report.path_of(_subject(refusal.need), paths)
+            if path:
+                return f"{reason} of {path}"
+        return reason
+
     attempts = [
         dict(
             at=report.path_of(_subject(g), paths) or where,
             rule=r.rule.name if r.rule else None,
-            reason=r.reason,
+            reason=need_reason(r),
             **({"choice": label_of(r)} if r.choice_label is not None else {}),
             **({"entries": r.entries} if r.entries is not None else {}),
         )
@@ -643,7 +691,7 @@ def planning_error(graph, *, work=None):
         r for g in parents for r in graph.refusals.get(g, ()) if r.choice_label is not None
     )
     for refusal in (*refusals, *alternatives):
-        reason = refusal.reason
+        reason = need_reason(refusal)
         declarations = _at_paths(refusal.missing, paths, graph)
         if declarations and any(p != where for p, _ in declarations):
             reason = "requires " + " and ".join(
@@ -658,13 +706,13 @@ def planning_error(graph, *, work=None):
                     cause, _ = _causes(graph, refusal.need)
                     failures = graph.refusals.get(cause, ())
                     if failures:
-                        reason += f" ({failures[0].reason})"
+                        reason += f" ({need_reason(failures[0])})"
             reason = f"{name}: {reason}"
         if reason not in reasons:
             reasons.append(reason)
     if not reasons:
-        name = goal.shape.name + " form" if isinstance(goal, Form) else goal.query.__name__
-        reasons.append(f"no rule supplies the {name}")
+        name = goal.shape.description if isinstance(goal, Form) else report.query_name(goal.query)
+        reasons.append(f"no rule supplies {name}")
     task = dict(
         query=label,
         where=where,
@@ -696,32 +744,6 @@ def planning_error(graph, *, work=None):
         options,
         details=task,
     )
-
-
-def _size_aliases(graph, operators):
-    aliases = {}
-
-    def record(path, shape):
-        for axis, dimension in enumerate(shape):
-            if (name := report._atom(dimension)) is not None:
-                aliases.setdefault(name, f"{path}.shape[{axis}]")
-
-    for path, operator in operators.items():
-        if isinstance(operator, Operator):
-            record(path, operator.shape)
-    for path, rhs in report.right_hand_sides(graph).items():
-        record(path, rhs.shape)
-
-    def storage(path, value):
-        if isinstance(value, Value):
-            record(path, value.shape)
-        return value
-
-    for path, operator in operators.items():
-        map_leaves(operator, lambda suffix, value: storage(path + suffix, value))
-    for index, value in enumerate(graph.inputs):
-        record(f"input[{index}]", value.shape)
-    return aliases
 
 
 def _describe_location(path, part):

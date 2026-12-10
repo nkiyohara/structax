@@ -372,7 +372,9 @@ def test_lineax_materialisation_and_lu_respect_the_form_limit(monkeypatch):
                 lambda: lx.materialise(op),
                 lambda: lx.linear_solve(op, y, lx.LU()),
             ):
-                with pytest.raises(stx.PlanningError, match=f"36 entries.*limit is {cap}"):
+                with pytest.raises(
+                    stx.PlanningError, match=f"36 entries.*Limits.max_dense_entries is {cap}"
+                ):
                     form()
 
     op = to_lineax(operator, limits=stx.Limits(max_dense_entries=36))
@@ -407,7 +409,7 @@ def test_lineax_forms_through_the_shorter_side_and_transposes_without_conjugatio
     unformed = to_lineax(operator, limits=stx.Limits(max_dense_entries=0))
     adjoint = lx.conj(unformed).T
     np.testing.assert_allclose(adjoint.mv(y[:2]), matrix.conj().T @ y[:2])
-    with pytest.raises(stx.PlanningError, match="6 entries.*limit is 0"):
+    with pytest.raises(stx.PlanningError, match="6 entries.*Limits.max_dense_entries is 0"):
         adjoint.as_matrix()
 
 

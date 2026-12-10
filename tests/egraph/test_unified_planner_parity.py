@@ -617,7 +617,7 @@ def test_record_plans_reports_a_duplicate_factor_across_mixed_and_standalone_cal
     ]
 
 
-@pytest.mark.parametrize("checks", ["fold", "show"])
+@pytest.mark.parametrize("checks", ["summary", "full"])
 @pytest.mark.parametrize("derivative", [None, "forward", "reverse"])
 def test_mixed_diagrams_draw_both_queries_and_derivative_paths(
     mixed_solve_inputs, checks, derivative
@@ -632,7 +632,7 @@ def test_mixed_diagrams_draw_both_queries_and_derivative_paths(
     for source in (mermaid.source, dot.source):
         assert "matmul" in source or "einsum" in source
         assert "solution" in source and "product" in source
-        if checks == "fold":
+        if checks == "summary":
             assert "! finite" in source
             if derivative is None:
                 assert "! positive_definite" in source
@@ -643,7 +643,7 @@ def test_mixed_diagrams_draw_both_queries_and_derivative_paths(
         if derivative == "forward":
             assert "tangent solution" in source and "tangent product" in source
         elif derivative == "reverse":
-            assert "cotangent solution" in source and "cotangent product" in source
+            assert "seed for solution" in source and "seed for product" in source
 
 
 @pytest.mark.parametrize("mode", ["forward", "reverse"])

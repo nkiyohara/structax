@@ -35,7 +35,7 @@ from ..ir.layout import input_slots, layout_key, separate_storage
 from ..ir.layout import strong_arrays as strong_arrays
 from ..methods import Method
 from ..operators import Inverse, Operator
-from ..queries import Query
+from ..queries import Query, TensorEntries, query_name
 
 Array = Any
 
@@ -158,6 +158,32 @@ def _capture_methods(tree):
     return tree
 
 
+def require_query(tree):
+    """Return a query, interpreting a bare tensor network as a contraction."""
+    if isinstance(tree, TensorNetwork):
+        return TensorEntries(operator=tree)
+    if not isinstance(tree, Query):
+        array = not isinstance(tree, Operator) and hasattr(tree, "shape") and hasattr(tree, "dtype")
+        given = "an array" if array else type(tree).__name__
+        raise TypeError(
+            f"Expected a query, got {given}. Pass K @ b, stx.solve(K, b), or stx.logdet(K) "
+            "to stx.compute or stx.plan."
+        )
+    return tree
+
+
+def query_leaves(tree):
+    """The queries of a container in traversal order."""
+    if isinstance(tree, Mapping):
+        for child in tree.values():
+            yield from query_leaves(child)
+    elif isinstance(tree, (tuple, list)):
+        for child in tree:
+            yield from query_leaves(child)
+    else:
+        yield require_query(tree)
+
+
 @dataclass(frozen=True, eq=False)
 class Batch(Structured):
     """Independent queries with explicit leading axes and one scalar structure.
@@ -170,6 +196,16 @@ class Batch(Structured):
     arrays: tuple
     shape: tuple[int, ...] = static()
     ndims: tuple[int, ...] = static()
+
+    def __repr__(self):
+        labels = []
+        for q in query_leaves(self.layout.tree):
+            name = query_name(type(q))
+            if name == "apply" and isinstance(q.operator, Inverse):
+                name = "solve"
+            labels.append(f"{name}(…)")
+        query = labels[0] if len(labels) == 1 else "(" + ", ".join(labels) + ")"
+        return f"Batch(shape={self.shape}, ndims={self.ndims}, query={query})"
 
 
 def batch_queries(function, arrays, ndims):

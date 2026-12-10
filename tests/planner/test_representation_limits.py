@@ -28,11 +28,11 @@ def test_explicit_dense_readout_allows_its_output_only():
     with pytest.raises(stx.PlanningError, match="limit"):
         stx.plan(readout, limits=stx.Limits(max_dense_entries=80))
     large = stx.dense_entries(stx.kron(stx.diag(np.ones(32)), stx.diag(np.ones(32))))
-    with pytest.raises(stx.PlanningError, match="1000000"):
+    with pytest.raises(stx.PlanningError, match=r"Limits\.max_dense_entries is 1,000,000"):
         stx.plan(large)
     solve = stx.solve(stx.multiply(stx.toeplitz(d), stx.circulant(d)), d)
     for questions in ((readout, solve), (solve, readout)):
-        with pytest.raises(stx.PlanningError, match="limit is 9"):
+        with pytest.raises(stx.PlanningError, match="Limits.max_dense_entries is 9"):
             stx.plan(questions, verify_residuals=False)
 
 

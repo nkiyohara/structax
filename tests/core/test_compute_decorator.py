@@ -38,7 +38,7 @@ def test_execution_and_inspection(backend, configured):
         K = stx.diag(diagonal, stx.positive_definite)
         queries = run.build_queries(K, **kwargs)
         assert run.plan(K, **kwargs) is stx.plan(queries, **options)
-        assert run.explain(K, **kwargs) == stx.explain(queries, **options)
+        assert run.explain(K, **kwargs) == stx.explain(queries, names=[(rhs, "errors")], **options)
         assert run.cost(K, **kwargs) == stx.cost(queries, **options)
         raw = run(K, **kwargs)["terms"]
         assert isinstance(raw[0], type(rhs))
@@ -213,8 +213,9 @@ def test_bound_computed_method_and_inspection():
     model, x = Model(jnp.array([2.0, 4.0])), jnp.ones(2)
     np.testing.assert_allclose(model.f(x), [2, 4])
     np.testing.assert_allclose(model.f.results(x).unwrap(), [2, 4])
-    plan = model.f.plan(x)
-    assert model.f.explain(x) == plan.explain() and model.f.cost(x) == plan.cost()
+    query = model.f.build_queries(x)
+    assert model.f.explain(x) == stx.explain(query, names=[(x, "x")])
+    assert model.f.cost(x) == stx.cost(query, names=[(x, "x")])
 
 
 def test_values_preserves_aliases_and_result_free_subtrees():

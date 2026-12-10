@@ -91,6 +91,9 @@ class Operator(Structured):
             if len(text) <= 210 or depth == 0:
                 return text
 
+    def _display_shape(self):
+        return "×".join(str(int(size)) for size in self.shape)
+
     def _display_expression(self):
         return self
 

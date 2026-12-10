@@ -96,7 +96,8 @@ class _ComputePolicy(Generic[_P]):
         return values(self.results(*args, **kwargs), errors=self._values_errors)
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
-        return self._query_results(self.build_queries(*args, **kwargs))
+        query = self.build_queries(*args, **kwargs)
+        return self._builder_plan(query, args, kwargs).results(query)
 
     def _query_results(self, query):
         return results(
@@ -107,40 +108,59 @@ class _ComputePolicy(Generic[_P]):
         )
 
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
-        return plan(
-            self.build_queries(*args, **kwargs),
-            verify_residuals=self.verify_residuals,
-            rules=self.rules,
-            limits=self.limits,
-        )
+        query = self.build_queries(*args, **kwargs)
+        return self._builder_plan(query, args, kwargs)
+
+    def _arguments(self, args, kwargs):
+        bound = signature(self.build_queries).bind(*args, **kwargs)
+        return [(value, name) for name, value in bound.arguments.items()]
+
+    def _builder_plan(self, query, args, kwargs):
+        try:
+            return plan(
+                query, verify_residuals=self.verify_residuals, rules=self.rules, limits=self.limits
+            )
+        except PlanningError as error:
+            if (graph := getattr(error, "_graph", None)) is not None:
+                paths = _named_paths(
+                    graph, separate_inputs(query)[1], self._arguments(args, kwargs), builder=True
+                )
+                raise report.named_error(graph, error, paths) from None
+            raise
+
+    def _inspect(self, args, kwargs):
+        query = self.build_queries(*args, **kwargs)
+        planned = self._builder_plan(query, args, kwargs)
+        slots = separate_inputs(query)[1]
+        arguments = self._arguments(args, kwargs)
+        paths = _named_paths(planned._assembled.graph, slots, arguments, builder=True)
+        return query, planned, paths, slots, arguments
 
     def explain(self, /, *args: _P.args, **kwargs: _P.kwargs) -> str:
-        return explain(
-            self.build_queries(*args, **kwargs),
-            verify_residuals=self.verify_residuals,
-            rules=self.rules,
-            limits=self.limits,
-        )
+        query, planned, paths, _, _ = self._inspect(args, kwargs)
+        if isinstance(query, Batch):
+            scalar = planned._explain(paths, brief=True)
+            cost = _batch_cost(planned._cost(labels=paths), query.shape, query.layout.backend)
+            return f"Leading batch shape {query.shape}; one shared scalar plan\n{scalar}\n{cost}"
+        return planned._explain(paths)
 
     def cost(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Cost:
-        return cost(
-            self.build_queries(*args, **kwargs),
-            verify_residuals=self.verify_residuals,
-            rules=self.rules,
-            limits=self.limits,
+        query, planned, paths, _, _ = self._inspect(args, kwargs)
+        cost = planned._cost(labels=paths)
+        return (
+            _batch_cost(cost, query.shape, query.layout.backend)
+            if isinstance(query, Batch)
+            else cost
         )
 
     def diagram(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Diagram:
         """Draw the builder's plan, naming input slots from its arguments."""
-        sig = signature(self.build_queries)
-        query = self.build_queries(*args, **kwargs)
-        planned = plan(
-            query, verify_residuals=self.verify_residuals, rules=self.rules, limits=self.limits
+        _, planned, paths, slots, arguments = self._inspect(args, kwargs)
+        labels = {id(value): name for value, name in arguments}
+        defaults = report.input_labels(planned._assembled.graph, paths)
+        return planned.diagram(
+            input_names=[labels.get(id(v), name) for v, name in zip(slots, defaults, strict=True)]
         )
-        labels = {id(v): k for k, v in sig.bind(*args, **kwargs).arguments.items()}
-        slots = separate_inputs(query)[1]
-        names = [labels[id(v)] for v in slots] if all(id(v) in labels for v in slots) else None
-        return planned.diagram(input_names=names)
 
 
 def _compiling():

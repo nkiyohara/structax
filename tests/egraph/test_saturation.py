@@ -256,8 +256,8 @@ def test_checked_kronecker_logdet_keeps_analytical_derivatives():
             return stx.logdet(stx.einsum("ia,jb->ij|ab", entries, right))
 
         plan = stx.plan(query(left), limits=Limits(max_dense_entries=right.size))
-        assert "analytical_jvp" in plan.diagram(format="dot", derivative="forward").source
-        assert "analytical_vjp" in plan.diagram(format="dot", derivative="reverse").source
+        assert "forward-mode derivative" in plan.diagram(format="dot", derivative="forward").source
+        assert "reverse-mode derivative" in plan.diagram(format="dot", derivative="reverse").source
 
         def evaluate(entries):
             return plan(query(entries))

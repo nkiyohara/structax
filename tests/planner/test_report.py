@@ -146,8 +146,8 @@ def test_equal_sizes_on_distinct_inputs_keep_their_own_names():
             plan.cost(paths=names)
     with pytest.raises(ValueError, match="not part of these queries"):
         stx.cost(queries, names={stx.dense(np.eye(3)): "m"}, rules=rules)
-    assert str(named.queries["apply(K[0], y)"].flops) == "m^2"
-    assert str(named.queries["apply(K[1], y)"].flops) == "n^2"
+    assert str(named.queries["apply(K[0], y[0])"].flops) == "m^2"
+    assert str(named.queries["apply(K[1], y[1])"].flops) == "n^2"
     assert named.sizes == {"m": 3, "n": 3}
     total = sum((x for x in named.queries.values()), named.factor + named.checks)
     assert total == plan._program.work
@@ -168,7 +168,7 @@ def test_explain_places_an_unnamed_intermediate_within_its_source():
     rules = Rules((trace_via_diagonal_matrix, closure.diagonal_stored))
     tree = stx.explain(query, rules=rules).partition("\nRules")[0]
     assert "trace_via_diagonal_matrix  (K)" in tree
-    assert "diagonal_stored  (within K)" in tree
+    assert "diagonal_stored  (intermediate of K)" in tree
 
 
 def test_nested_solve_remedy_tries_gmres_and_keeps_the_estimator_and_limits():
@@ -329,9 +329,9 @@ def test_report_includes_cancelled_generators_and_extra_promises():
     )
     for path, prop in plan.relied_on:
         assert f"{path} {prop.name}" in explanation
-    assert explanation.count("cancelled generator[0] isometric") == 1
+    assert explanation.count("K (cancelled with its adjoint) isometric") == 1
     assert "isometric_cancel" in explanation
-    assert "cancelled generator[0] isometric" in report.explain(
+    assert "K (cancelled with its adjoint) isometric" in report.explain(
         plan._assembled, extra_relied_on=plan.relied_on
     )
 

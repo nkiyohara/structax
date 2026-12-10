@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import cache
+from json import dumps
 from math import prod
 from operator import index
 
@@ -28,6 +29,14 @@ class Axis:
             if any(b <= 0 for b in blocks) or sum(blocks) != size:
                 raise ValueError("positive block sizes must partition the axis")
             object.__setattr__(self, "blocks", blocks)
+
+    def __repr__(self):
+        args = [str(self.size)]
+        if self.name is not None:
+            args.append(dumps(self.name, ensure_ascii=False))
+        if self.blocks is not None:
+            args.append(f"blocks={self.blocks}")
+        return f"Axis({', '.join(args)})"
 
     @property
     def key(self):
@@ -60,6 +69,12 @@ class TensorSpace:
     @property
     def size(self):
         return prod(self.shape)
+
+    def _axes_text(self):
+        return repr(tuple(a.size if a.name is None and a.blocks is None else a for a in self.axes))
+
+    def __repr__(self):
+        return f"TensorSpace({self._axes_text()})"
 
     def __len__(self):
         return len(self.axes)
@@ -103,6 +118,9 @@ class Signature:
     @property
     def axes(self):
         return self.outputs.axes + self.inputs.axes
+
+    def __repr__(self):
+        return f"Signature({self.outputs._axes_text()} ← {self.inputs._axes_text()})"
 
     def transpose(self):
         return Signature(inputs=self.outputs.dual(), outputs=self.inputs.dual())

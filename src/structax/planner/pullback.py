@@ -7,7 +7,7 @@ and its scalar becomes a small program over the original input slots, which the 
 differentiates. So an adjoint solve reuses the factors, and nothing is ever differentiated
 through a factorization or a loop. A candidate whose program would put a factorization
 or an iteration downstream of a varied input is not admissible. A derivative rule
-declared with `holds_forms=False`, which only `sample` is, recomputes its forms from the
+declared with `holds_forms=False` recomputes its forms from the
 varied inputs, and a factorization is then admissible; an iteration never is.
 Whether an argument of a sub-query varies is not tracked through the search; the check
 of the assembled program catches a rule that would factor or iterate on one, and the
@@ -83,18 +83,27 @@ class Reverse:
         check_limits(self.graph, program)
         return program
 
-    @cached_property
+    @property
     def scalar_program(self):
-        return self._program_for((True,) * self.count)
+        return self._compiled[0]
 
-    def _program_for(self, seeded):
+    @property
+    def rules_used(self):
+        return self._compiled[1]
+
+    @cached_property
+    def _compiled(self):
+        rules_used = {}
+        return self._program_for((True,) * self.count, rules_used), rules_used
+
+    def _program_for(self, seeded, rules_used=None):
         try:
-            return self._compile(seeded)
+            return self._compile(seeded, rules_used)
         except Unsupported as error:
             works = trial_program(self.graph, lambda a: Reverse(a, self.backend)._compile(seeded))
             raise derivative_error(self.graph, str(error), mode="reverse", works=works) from error
 
-    def _compile(self, seeded):
+    def _compile(self, seeded, rules_used=None):
         original = self.program.inputs
         varied = tuple(_fresh(original[i]) for i in self.floating)
         held = tuple(_fresh(r.value) for r in self.program.results[self.count :])
@@ -135,7 +144,9 @@ class Reverse:
                 if hasattr(fixed, "vector") and not rule.structured_rhs:
                     rhs = mask_rhs_columns(fixed.vector, masks[index])
                     fixed = replace(fixed, vector=kernels.where(masks[index], rhs_entries(rhs), 0))
-                pullback = self.saved.invoke(rule, query, fixed, (result, bar), held, index)
+                pullback = self.saved.invoke(
+                    rule, query, fixed, (result, bar), held, index, rules_used=rules_used
+                )
                 terms = []
                 if pullback.scalar is not None:
                     terms.append(pullback.scalar(variable.operator))

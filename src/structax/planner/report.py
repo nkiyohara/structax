@@ -10,7 +10,8 @@ from numbers import Number
 
 from ..algebra import TensorNetwork, TensorNode
 from ..errors import PlanningError, Unsupported
-from ..ir import Builder
+from ..fields import map_leaves
+from ..ir import Builder, Value
 from ..ir.pretty import cost_symbol_bounds, validate_axis_name
 from ..ir.trace import project
 from ..kernels import Cost, Poly, Work, declaration
@@ -31,39 +32,12 @@ from ..operators import (
     inverse_operand,
 )
 from ..properties import Property, implied
-from ..queries import (
-    Apply,
-    ConditionNumber,
-    DenseEntries,
-    DetPolynomial,
-    DiagonalEntries,
-    Eigenvalues,
-    LeastSquares,
-    QuadraticForm,
-    SingularValues,
-    SqrtFactor,
-    TensorEntries,
-)
+from ..queries import Apply, LeastSquares, query_name
 from ..rules import infer
-from ..structures.sparse_direct import SelectedInverseEntries
 from .assemble import Assembled, components
 from .goals import Answer, Form, GoalGraph, concrete_method, make_query, operand, uses_auto_method
 from .internal_queries import JointQuery
 from .structure import InputSlot
-
-_QUERY_NAMES = {
-    TensorEntries: "tensor_entries",
-    QuadraticForm: "quadratic_form",
-    DenseEntries: "dense_entries",
-    SqrtFactor: "sqrt_factor",
-    SingularValues: "svdvals",
-    Eigenvalues: "eigvals",
-    ConditionNumber: "cond",
-    DetPolynomial: "det_polynomial",
-    DiagonalEntries: "diagonal",
-    LeastSquares: "lstsq",
-    SelectedInverseEntries: "selected_inverse_entries",
-}
 
 
 def _available_label(name, taken):
@@ -103,13 +77,20 @@ def output_keys(tree):
 
 def right_hand_sides(graph):
     """Display paths for distinct right-hand sides, in root order."""
-    vectors = dict.fromkeys(
-        values[slot.index]
-        for goal, values in graph.roots
-        for name, slot in goal.arguments
-        if name == "vector" and isinstance(slot, InputSlot)
-    )
-    return {"y" if len(vectors) == 1 else f"y[{i}]": vector for i, vector in enumerate(vectors)}
+    vectors = {}
+    for goal, values in graph.roots:
+        for name, slot in goal.arguments:
+            if name == "vector":
+                if isinstance(slot, InputSlot):
+                    value = values[slot.index]
+                    key = value
+                else:
+                    value = make_query(goal, values, selected=False).vector
+                    key = operand(value, graph.structure.backend)
+                vectors.setdefault(key, value)
+    return {
+        "y" if len(vectors) == 1 else f"y[{i}]": vector for i, vector in enumerate(vectors.values())
+    }
 
 
 def questions(graph, names=None):
@@ -132,16 +113,23 @@ def questions(graph, names=None):
         key = source if known.issuperset(source.values) else goal.operator
         index = indices.setdefault(key, len(indices))
         entries.append((query, root, index, original is not None))
-    vectors = {v: p for p, v in right_hand_sides(graph).items()} if names else {}
+    vectors = {
+        operand(v, graph.structure.backend) if isinstance(v, Operator) else v: p
+        for p, v in right_hand_sides(graph).items()
+    }
     named = []
     for query, root, index, solve in entries:
         path = "K" if len(indices) == 1 else f"K[{index}]"
-        name = "solve" if solve else _QUERY_NAMES.get(type(query), type(query).__name__.lower())
+        name = "solve" if solve else query_name(type(query))
         inverse = isinstance(query.operator, Inverse) and not solve
         display = _display_path(path, names)
         args = [f"inv({display})" if inverse else display]
         if hasattr(query, "vector"):
-            args.append((names or {}).get(vectors.get(query.vector), "y"))
+            vector = query.vector
+            key = (
+                operand(vector, graph.structure.backend) if isinstance(vector, Operator) else vector
+            )
+            args.append(_display_path(vectors.get(key, "y"), names))
         if query.method is not None:
             args.append(f"method={query.method.describe()}")
         named.append((query, root, path, f"{name}({', '.join(args)})"))
@@ -179,7 +167,7 @@ def locations(graph: GoalGraph, *, original_questions=None) -> dict[str, Operato
 def _display_path(path, names):
     if names:
         for prefix in sorted(names, key=len, reverse=True):
-            if path == prefix or path.startswith((prefix + ".", prefix + "[")):
+            if path == prefix or path.startswith((prefix + ".", prefix + "[", prefix + " (")):
                 return names[prefix] + path[len(prefix) :]
     return path
 
@@ -195,6 +183,9 @@ def _locations(graph, blocks=None, *, original_questions=None):
             yield from _walk(root, name, blocks)
         if query.method is not None:
             methods.setdefault(operand(query.method, graph.structure.backend), query.method)
+    for path, vector in right_hand_sides(graph).items():
+        if isinstance(vector, Operator):
+            yield from _walk(vector, path, blocks)
     for i, method in enumerate(methods.values()):
         name = "method" if len(methods) == 1 else f"method[{i}]"
         yield from _walk(method, name, blocks)
@@ -207,6 +198,25 @@ def _paths(graph, locations):
     return paths
 
 
+def input_labels(graph, names=None):
+    """Name each storage slot by its closest operator or right-hand side."""
+    labels = {}
+    for path, operator in locations(graph).items():
+        storage = {}
+
+        def collect(suffix, value):
+            if isinstance(value, Value):
+                storage.setdefault(value, suffix)
+            return value
+
+        map_leaves(operator, collect)
+        for value, suffix in storage.items():
+            label = path if len(storage) == 1 else path + suffix
+            labels[value] = _display_path(label, names)
+    labels.update((v, _display_path(p, names)) for p, v in right_hand_sides(graph).items())
+    return [labels.get(v, f"input {i}") for i, v in enumerate(graph.inputs)]
+
+
 def choice_paths(graph, places):
     paths = defaultdict(list)
     for path, part in places.items():
@@ -217,8 +227,14 @@ def choice_paths(graph, places):
 def choice_text(label, originals, paths, parent):
     role, subject = label
     names = originals.get(subject)
-    location = " or ".join(names) if names else path_of(subject, paths) or f"within {parent}"
-    return f"{role} {location}"
+    location = (
+        " or ".join(names) if names else path_of(subject, paths) or f"intermediate of {parent}"
+    )
+    if role.startswith("contraction path "):
+        return f"{role} of {location}"
+    if role.endswith(" of"):
+        return f"{role} {location}"
+    return f"{role}: {location}"
 
 
 def _plan_paths(assembled, places, blocks=None):
@@ -559,6 +575,52 @@ def warnings(assembled):
     return tuple(messages)
 
 
+def derivative_tree(assembled, program, rules_used, names):
+    """Show the invoked differential rules and the primal arrays the derivative reads."""
+    lines = []
+    graph = assembled.graph
+    by_root = tuple(questions(graph, names))
+    previous = None
+    for (root, parents), rule in rules_used.items():
+        _, _, path, label = by_root[root]
+        if root != previous:
+            lines.append(label)
+            previous = root
+        lines.append(f"{'  ' * (len(parents) + 1)}{rule.name}  ({_display_path(path, names)})")
+
+    # The derivative's input layout starts with primal inputs, then retained arrays.
+    used = set(project(program, program.results).inputs)
+    offset = len(graph.inputs) - len(graph.roots)
+    places = _plan_paths(assembled, locations(graph))
+    factors = set()
+    for form in assembled.requested_forms:
+        _, positions = assembled.forms[form]
+        if any(program.inputs[offset + i] in used for i in positions):
+            path = path_of(form.operators, places)
+            producer = assembled.choice[form].rule
+            name = (
+                "Cholesky factor"
+                if producer and producer.name == "cholesky"
+                else form.shape.description.removeprefix("a ")
+                .removeprefix("an ")
+                .removeprefix("the ")
+            )
+            factors.add(f"{name} of {_display_path(path, names)}" if path else name)
+    contractions = {
+        name
+        for group in assembled.held
+        for _, indices in group.values()
+        for name, i in indices.items()
+        if program.inputs[offset + i] in used
+    }
+    if factors:
+        lines.append("Reused from the forward plan: " + ", ".join(sorted(factors)))
+    if contractions:
+        lines.append("Reused tensor contractions: " + ", ".join(sorted(contractions)))
+
+    return lines
+
+
 def explain(
     assembled: Assembled,
     names: Mapping[str, str] | None = None,
@@ -614,7 +676,7 @@ def explain(
                     original = inverse_operand(operator)
                 if original is not None:
                     here = path_of(operand(original, graph.structure.backend), paths)
-            location = here or (parent if goal == root else f"within {parent}")
+            location = here or (parent if goal == root else f"intermediate of {parent}")
             if goal in shown:
                 rule = step.rule or step.rewrites[0].rule
                 lines.append(f"{'  ' * depth}{rule.name}  ({location})  [shared]")

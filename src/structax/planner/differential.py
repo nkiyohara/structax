@@ -137,8 +137,10 @@ class Held:
             kind, query, producer=candidate.rule if candidate else None
         )
 
-    def invoke(self, rule, query, fixed, arguments, held, root, path=()):
+    def invoke(self, rule, query, fixed, arguments, held, root, path=(), *, rules_used=None):
         """Run the selected differential with the residuals of this call on these inputs."""
+        if rules_used is not None:
+            rules_used[root, path] = rule
         parameters = signature(rule.body).parameters
         extra = {}
         if "original" in parameters:
@@ -169,7 +171,16 @@ class Held:
                 fixed_child = (
                     view if selected.via else self.query(view, held, uses_whole=uses_whole)
                 )
-                return self.invoke(selected, child, fixed_child, args, held, root, child_path)
+                return self.invoke(
+                    selected,
+                    child,
+                    fixed_child,
+                    args,
+                    held,
+                    root,
+                    child_path,
+                    rules_used=rules_used,
+                )
 
             extra["delegate"] = delegate
         return rule.body(fixed, *arguments, **extra)

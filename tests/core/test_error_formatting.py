@@ -371,7 +371,7 @@ def test_to_dense_checks_the_budget_and_uses_the_shorter_side(monkeypatch):
         return eye(n, **kwargs)
 
     monkeypatch.setattr(jnp, "eye", basis)
-    with pytest.raises(stx.PlanningError, match="6 entries.*limit is 5"):
+    with pytest.raises(stx.PlanningError, match="6 entries.*Limits.max_dense_entries is 5"):
         stx.to_dense(operator, limits=stx.Limits(max_dense_entries=5))
     assert sizes == []
     np.testing.assert_array_equal(stx.to_dense(operator), matrix)

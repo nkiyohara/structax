@@ -215,7 +215,7 @@ def test_uncompressed_ulv_root_respects_form_limit():
     basis = np.array([[1.0]])
     a = hss((block, block), (basis, basis), None, ((basis,),))
     q = stx.solve(a, np.ones(2))
-    with pytest.raises(stx.PlanningError, match="the limit is 0"):
+    with pytest.raises(stx.PlanningError, match="Limits.max_dense_entries is 0"):
         plan(q)
     result = stx.results(q, rules=RULES, limits=stx.Limits(max_dense_entries=4))
     assert result.ok

@@ -18,6 +18,7 @@ from .helpers import Array, DType, transposed_properties
 class Guarded(Operator):
     """A linear map whose query results inherit a stored numerical status."""
 
+    _display_wrapped = True
     _bound_fields = ("operator",)
 
     operator: Operator

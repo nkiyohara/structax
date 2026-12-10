@@ -696,7 +696,9 @@ def emit_contraction(network, tree, *, vector=None, allow_output=False):
     if _zero_contraction(network, vector):
         limit = _formation_limit(network, builder)
         if vector is None and not allow_output and (entries := prod(shape)) > max(limit, 1):
-            raise Unsupported(f"forming the tensor needs {entries} entries; the limit is {limit}")
+            raise Unsupported(
+                f"the tensor has {entries:,} entries; Limits.max_dense_entries is {limit:,}"
+            )
         like = vector if vector is not None else next(iter(array_leaves(network)), None)
         result = k.zeros(shape, dtype=dtype, like=like)
         if vector is not None:
@@ -704,7 +706,9 @@ def emit_contraction(network, tree, *, vector=None, allow_output=False):
         return guard(result, *statuses) if statuses else result
     if tree is None:
         limit = _formation_limit(network, builder)
-        raise Unsupported(f"no feasible contraction path with a tensor formation limit of {limit}")
+        raise Unsupported(
+            f"no feasible contraction path under Limits.max_dense_entries = {limit:,}"
+        )
 
     factors = network._generators
     columns = _action_columns(vector)

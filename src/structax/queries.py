@@ -909,6 +909,25 @@ def shifted_solves(
     return tuple(result)
 
 
+_QUERY_NAMES = {
+    TensorEntries: "tensor_entries",
+    QuadraticForm: "quadratic_form",
+    DenseEntries: "dense_entries",
+    SqrtFactor: "sqrt_factor",
+    SingularValues: "svdvals",
+    Eigenvalues: "eigvals",
+    ConditionNumber: "cond",
+    DetPolynomial: "det_polynomial",
+    DiagonalEntries: "diagonal",
+    LeastSquares: "lstsq",
+    ShiftedSolve: "shifted_solve",
+}
+
+
+def query_name(kind):
+    return _QUERY_NAMES.get(kind, getattr(kind, "_query_name", kind.__name__.lower()))
+
+
 __all__ = [
     "Apply",
     "QuadraticForm",

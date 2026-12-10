@@ -31,7 +31,7 @@ def test_plan_diagram_preserves_labels_checks_and_edges():
         assert "! positive_definite" in graph.source and "! finite" in graph.source
         assert "FLOPs" in graph.source
         assert graph == plan.diagram(input_names=["d", "y"])
-        full = plan.diagram(checks="show").source
+        full = plan.diagram(checks="full").source
         assert "verify" in full and "guard" in full and "! positive_definite" not in full
         dot = plan.diagram(format="dot", output_names=["solution", "determinant"])
         assert str(dot) == dot.to_dot()
@@ -86,7 +86,7 @@ def test_folded_woodbury_diagram_highlights_the_visible_gram_product():
     with stx.use_backend("numpy"):
         matrix = stx.diag(np.ones(10), stx.positive_definite) + stx.low_rank(np.ones((10, 3)))
         graph = stx.plan((stx.solve(matrix, np.ones(10)), stx.logdet(matrix))).diagram()
-    assert '["matmul<br/>n·m² FLOPs"]:::hot' in graph.to_mermaid()
+    assert '["matmul<br/>m²·n FLOPs"]:::hot' in graph.to_mermaid()
 
 
 def test_text_and_image_exports_use_cached_graph(tmp_path, monkeypatch):
@@ -159,3 +159,25 @@ def test_large_graph_retains_dot_export():
     with pytest.raises(ValueError, match='format="dot"'):
         ir.format_diagram(program)
     assert ir.render_diagram(program, format="dot").to_dot().count(" -> ") == 202
+
+
+def test_builder_names_and_derivative_work_are_consistent():
+    @stx.compute
+    def fit(A, *, b):
+        return stx.solve(stx.dense(A, stx.positive_definite), b)
+
+    with stx.use_backend("numpy"):
+        a, b = np.eye(3), np.ones(3)
+        plan = fit.plan(a, b=b)
+        assert fit.explain(a, b=b).startswith("solve(A, b)")
+        assert "solve(A, b)" in fit.cost(a, b=b).queries
+        assert "A: f64[n, n]" in fit.diagram(a, b=b).source
+        reverse = plan.explain(brief=True, derivative="reverse")
+        assert "Reverse mode (cost includes a 3× estimate for backend VJP work)" in reverse
+        assert "apply_pullback  (K)" in reverse
+        assert "Reused from the forward plan: Cholesky factor of K" in reverse
+        assert "logical_and" not in reverse and "isfinite" not in reverse
+        diagram = plan.diagram(derivative="reverse").source
+        assert "seed for output 0" in diagram and "∂L/∂K" in diagram and "∂L/∂y" in diagram
+        assert "1 FLOP<" in diagram or '1 FLOP"' in diagram
+        assert "1 FLOPs" not in diagram and "n·n" not in diagram

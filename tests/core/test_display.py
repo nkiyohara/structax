@@ -18,12 +18,16 @@ def test_cost_table_shows_escaped_symbolic_work_and_sizes():
     n = Poly.symbol(size, 3)
     factor, queries, checks, sizes = Work(2 * n, n), {label: Work(n**2)}, Work(1), {size: 3}
     cost = Cost(factor, queries, checks, sizes)
-    plain = (
+    rows = str(cost).splitlines()
+    assert [row.index("|") for row in rows[:-1]] == [rows[0].index("|")] * 4
+    assert rows[1].split("|")[-1].endswith("1")
+    plain = "\n".join(" | ".join(cell.strip() for cell in row.split("|")) for row in rows)
+    assert plain == (
         f"stage | flops | stored entries | depth\nfactor | 2 {size} | {size} | 1\n"
         f"{label} | {size}^2 | 0 | 1\nchecks | 1 | 0 | 1\n{size} = 3"
     )
     representation = (
-        f"Cost(factor={factor!r}, queries={queries!r}, checks={checks!r}, sizes={sizes!r})"
+        f"Cost(factor=2 {size} flops, queries={{{label!r}: {size}^2 flops}}, checks=1 flops)"
     )
 
     html = cost._repr_html_()
@@ -34,17 +38,19 @@ def test_cost_table_shows_escaped_symbolic_work_and_sizes():
         "Stored entries",
         "Depth",
     ]
-    rows = [["".join(cell.itertext()) for cell in row] for row in view.findall("table/tbody/tr")]
-    assert rows == [
+    html_rows = [
+        ["".join(cell.itertext()) for cell in row] for row in view.findall("table/tbody/tr")
+    ]
+    assert html_rows == [
         ["factor", f"2 {size}", size, "1"],
         [label, f"{size}^2", "0", "1"],
         ["checks", "1", "0", "1"],
     ]
     assert view.findtext("p/code") == f"{size} = 3"
     assert escape(label) in html and escape(size) in html
-    assert str(cost) == plain and repr(cost) == representation
+    assert repr(cost) == representation
     assert cost.dominant == (label, queries[label])
-    assert cost._repr_html_() == html and str(cost) == plain
+    assert cost._repr_html_() == html and str(cost).splitlines() == rows
 
 
 def _query():
@@ -146,3 +152,37 @@ def test_inspection_repr_counts_one_call_without_duplicates():
     with stx.record_plans() as report:
         stx.compute(_query())
     assert repr(report) == "PlanRecording(1 call)"
+
+
+def test_compact_boundaries_operators_and_policies():
+    from structax.algebra import Axis, Signature, TensorSpace
+    from structax.operators import guard_operator
+
+    with stx.use_backend("numpy"):
+        network = stx.einsum("ijk->i|jk", np.zeros((2, 3, 4)))
+        assert repr(network) == "TensorNetwork((2) ← (3, 4), float64)"
+        assert repr(network.signature) == "Signature((2,) ← (3, 4))"
+        named = Axis(3, "i")
+        assert repr(named) == 'Axis(3, "i")'
+        assert repr(Signature(inputs=TensorSpace((named,)))) == 'Signature(() ← (Axis(3, "i"),))'
+        assert repr(stx.identity(3)) == "Identity(3×3)"
+        assert repr(stx.selection(np.array([1, 2]), 6)) == "Selection(2×6)"
+        assert repr(stx.permutation(np.array([1, 0, 2]))) == "Permutation(3×3)"
+        guarded = guard_operator(stx.dense(np.eye(2)), stx.Status.OK)
+        assert "Guarded(Dense(2×2, float64))" in repr(guarded)
+        batch = stx.batch(lambda d: stx.logdet(stx.diag(d)), np.ones((5, 3)))
+        assert repr(batch) == "Batch(shape=(5,), ndims=(1,), query=logdet(…))"
+        assert repr(stx.Limits()) == "Limits()"
+        assert repr(stx.Limits(max_dense_entries=0)) == "Limits(max_dense_entries=0)"
+        cost = stx.cost(stx.trace(stx.diag(np.ones(3))))
+        assert not any(row.startswith("factor ") for row in str(cost).splitlines())
+        assert "Poly(" not in repr(cost) + repr(cost.checks)
+
+
+def test_jacobian_names_the_differentiated_function():
+    def transform(x):
+        return x * x
+
+    import jax.numpy as jnp
+
+    assert repr(stx.jacobian(transform, jnp.ones(3))) == "jacobian(transform)(3×3, float64)"

@@ -382,6 +382,9 @@ class Work:
             classes["other"] = classes.get("other", Poly.constant(0)) + remainder
         self._set_classes(classes)
 
+    def __repr__(self):
+        return f"Work(flops={self.flops}, stored_entries={self.stored_entries}, depth={self.depth})"
+
     def _set_classes(self, classes):
         # A zero measured polynomial can still have symbolic terms. Remember when
         # filtering one out leaves an incomplete partition, so addition repairs it.
@@ -491,6 +494,15 @@ class Cost:
         name, work = max(stages, key=lambda stage: (stage[1].flops, stage[1].stored_entries))
         return (name, work) if work.flops != 0 or work.stored_entries != 0 else None
 
+    def __repr__(self):
+        queries = ", ".join(
+            f"{label!r}: {work.flops} flops" for label, work in self.queries.items()
+        )
+        return (
+            f"Cost(factor={self.factor.flops} flops, queries={{{queries}}}, "
+            f"checks={self.checks.flops} flops)"
+        )
+
     def _rows(self):
         def total(value):
             poly = Poly.constant(value)
@@ -500,7 +512,13 @@ class Cost:
                     return str(round(constant))
             return str(poly)
 
-        for name, work in (("factor", self.factor), *self.queries.items(), ("checks", self.checks)):
+        stages = list(self.queries.items())
+        if any(
+            value.terms
+            for value in (self.factor.flops, self.factor.stored_entries, self.factor.depth)
+        ):
+            stages.insert(0, ("factor", self.factor))
+        for name, work in (*stages, ("checks", self.checks)):
             yield name, total(work.flops), total(work.stored_entries), total(work.depth)
 
     def _size_bindings(self) -> str:
@@ -510,11 +528,17 @@ class Cost:
         )
 
     def __str__(self) -> str:
-        table = ["stage | flops | stored entries | depth"]
-        table.extend(
-            f"{name} | {flops} | {stored_entries} | {depth}"
-            for name, flops, stored_entries, depth in self._rows()
-        )
+        rows = [("stage", "flops", "stored entries", "depth"), *self._rows()]
+        widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+        table = [
+            " | ".join(
+                (
+                    name.ljust(widths[0]),
+                    *(v.rjust(w) for v, w in zip(values, widths[1:], strict=True)),
+                )
+            )
+            for name, *values in rows
+        ]
         if self.sizes:
             table.append(self._size_bindings())
         return "\n".join(table)

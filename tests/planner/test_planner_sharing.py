@@ -107,11 +107,13 @@ def test_derivative_reports_are_symbolic_and_uniform(backend, mode, monkeypatch)
 
     monkeypatch.setattr(api, "run", numerical_execution)
     explanation = plan.explain(derivative=mode)
-    assert "Primal" in explanation and f"Derivative ({mode})" in explanation
-    assert "[shared]" in explanation
+    assert "Primal" in explanation and f"{mode.capitalize()} mode" in explanation
+    assert "Reused from the forward plan:" in explanation
     cost = plan.cost(derivative=mode)
     assert cost == stx.cost(queries, derivative=mode, limits=stx.Limits(max_column_loops=0))
-    assert "Derivative" in stx.explain(queries, derivative=mode, names={operator.terms[0]: "D"})
+    assert f"{mode.capitalize()} mode" in stx.explain(
+        queries, derivative=mode, names={operator.terms[0]: "D"}
+    )
     assert any("primal:" in label for label in cost.queries)
     assert str(
         stx.cost(queries, names={operator.terms[0]: "n"}, derivative=mode, limits=plan.limits)
@@ -451,7 +453,7 @@ def test_fixed_random_key_derivative_reports(mode):
     b = stx.diag(jnp.array([1.5, 3.0, 2.5]), stx.positive_definite)
     query = stx.logdet(stx.inv(a) + b, method=stx.SLQ(4, num_steps=2), key=jax.random.key(13))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
-    assert f"Derivative ({mode})" in plan.explain(derivative=mode)
+    assert f"{mode.capitalize()} mode" in plan.explain(derivative=mode)
     assert any(mode in label for label in plan.cost(derivative=mode).queries)
 
 

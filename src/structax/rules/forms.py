@@ -94,6 +94,11 @@ class FactoredForm:
     parts: Callable[..., tuple[Operator, ...] | None] = field(compare=False)
     element: "FactoredForm | None" = None
     part_names: tuple[str, ...] = field(default=(), compare=False, kw_only=True)
+    description: str = field(default="", compare=False, kw_only=True)
+
+    def __post_init__(self):
+        if not self.description:
+            object.__setattr__(self, "description", f"the {self.name.replace('_', ' ')} form")
 
 
 def each(shape: FactoredForm) -> FactoredForm:
@@ -106,7 +111,13 @@ def each(shape: FactoredForm) -> FactoredForm:
             return (operator,)
         return None
 
-    return FactoredForm(f"each({shape.name})", parts, element=shape, part_names=("blocks",))
+    return FactoredForm(
+        f"each({shape.name})",
+        parts,
+        element=shape,
+        part_names=("blocks",),
+        description=f"a blockwise factorization with {shape.description} on each block",
+    )
 
 
 @dataclass(frozen=True)
@@ -572,29 +583,55 @@ def _unitary_reduction(a, band):
     return None
 
 
-dense = FactoredForm("dense", _dense, part_names=("matrix",))
+dense = FactoredForm("dense", _dense, description="a dense matrix", part_names=("matrix",))
 diagonal = FactoredForm(
     "diagonal",
     lambda a: (a,) if isinstance(a, (Diagonal, Identity)) else None,
+    description="a diagonal matrix",
     part_names=("diagonal",),
 )
 leaf = FactoredForm(
-    "leaf", lambda a: (a,) if isinstance(a, Leaf) else None, part_names=("combination",)
+    "leaf",
+    lambda a: (a,) if isinstance(a, Leaf) else None,
+    description="a stored operator",
+    part_names=("combination",),
 )
-solvable = FactoredForm("solvable", _solvable, part_names=("factorization",))
-eigen = FactoredForm("eigen", _eigen, part_names=("eigenvectors", "eigenvalues"))
+solvable = FactoredForm(
+    "solvable", _solvable, description="a solvable factorization", part_names=("factorization",)
+)
+eigen = FactoredForm(
+    "eigen", _eigen, description="an eigendecomposition", part_names=("eigenvectors", "eigenvalues")
+)
 schur = FactoredForm(
-    "schur", lambda a: _unitary_reduction(a, schur_blocks), part_names=("basis", "Schur core")
+    "schur",
+    lambda a: _unitary_reduction(a, schur_blocks),
+    description="a Schur decomposition",
+    part_names=("basis", "Schur core"),
 )
 hessenberg = FactoredForm(
     "hessenberg",
     lambda a: _unitary_reduction(a, hessenberg_band),
+    description="a Hessenberg decomposition",
     part_names=("basis", "Hessenberg core"),
 )
-congruence = FactoredForm("congruence", _congruence, part_names=("basis", "diagonal factor"))
-sqrt_factor = FactoredForm("sqrt_factor", _root, part_names=("square-root factor",))
-qr_sqrt_factor = FactoredForm("QR square-root factor", _root, part_names=("square-root factor",))
-blockwise = FactoredForm("blockwise", _blockwise, part_names=("basis", "blocks"))
+congruence = FactoredForm(
+    "congruence",
+    _congruence,
+    description="a congruence factorization",
+    part_names=("basis", "diagonal factor"),
+)
+sqrt_factor = FactoredForm(
+    "sqrt_factor", _root, description="a square-root factor", part_names=("square-root factor",)
+)
+qr_sqrt_factor = FactoredForm(
+    "QR square-root factor",
+    _root,
+    description="a QR square-root factor",
+    part_names=("square-root factor",),
+)
+blockwise = FactoredForm(
+    "blockwise", _blockwise, description="a blockwise decomposition", part_names=("basis", "blocks")
+)
 
 
 def homogeneous_leaf_sum(a):
@@ -652,7 +689,12 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
     return (left, core, right) if is_basis(left) and is_basis(right) else None
 
 
-isometric = FactoredForm("isometric", _isometric, part_names=("left basis", "core", "right basis"))
+isometric = FactoredForm(
+    "isometric",
+    _isometric,
+    description="an isometric decomposition",
+    part_names=("left basis", "core", "right basis"),
+)
 
 
 def implied_by(shape: FactoredForm, a: Operator) -> tuple[FactoredForm, ...]:
@@ -689,7 +731,12 @@ def _separated(operators: tuple[Operator, ...]) -> tuple[Operator, ...] | None:
 
 
 # The last part name repeats for every diagonal in this variable-length family.
-separated = FactoredForm("separated", _separated, part_names=("common basis", "diagonal factor"))
+separated = FactoredForm(
+    "separated",
+    _separated,
+    description="a common eigenbasis",
+    part_names=("common basis", "diagonal factor"),
+)
 
 
 def _square(a):

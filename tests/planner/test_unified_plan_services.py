@@ -147,26 +147,29 @@ def test_unified_plan_reporting_and_derivative_diagrams(kind):
         assert all(f'"{label}"' in plan.diagram().source for label in labels)
 
         for mode, role, operation in (
-            ("forward", "tangent", "analytical_jvp"),
-            ("reverse", "cotangent", "analytical_vjp"),
+            ("forward", "tangent", "forward-mode derivative"),
+            ("reverse", "seed for", "reverse-mode derivative"),
         ):
             explained = plan.explain(derivative=mode)
             derivative_cost = plan.cost(derivative=mode)
             brief_derivative = plan.explain(brief=True, derivative=mode)
-            assert brief in brief_derivative and f"Derivative ({mode})" in brief_derivative
+            assert brief in brief_derivative and f"{mode.capitalize()} mode" in brief_derivative
             assert str(derivative_cost) not in brief_derivative
-            assert f"Derivative ({mode})" in explained
+            assert f"{mode.capitalize()} mode" in explained
             assert str(derivative_cost) in explained
             assert derivative_cost.factor == cost.factor
             assert f"{mode} derivative" in str(derivative_cost)
             diagram = plan.diagram(derivative=mode)
             assert operation in diagram.source
-            assert "primal input 0:" in diagram.source
-            assert f"{role} input 0" in diagram.source
+            first = report.input_labels(plan._assembled.graph)[0]
+            assert f"{first}:" in diagram.source
+            assert (
+                f"tangent for {first}" if mode == "forward" else f"∂L/∂{first}"
+            ) in diagram.source
             assert all(f"{role} {label}" in diagram.source for label in labels)
             if "solution" in question:
                 assert "retained primal factor" in diagram.source
-            shown = plan.diagram(derivative=mode, checks="show", format="dot")
+            shown = plan.diagram(derivative=mode, checks="full", format="dot")
             assert operation in shown.source and "subgraph cluster_" in shown.source
 
 
@@ -204,12 +207,13 @@ def test_unified_goal_graph_records_guarded_network_provenance():
 
         forward = plan.diagram(derivative="forward", format="dot").source
         reverse = plan.diagram(derivative="reverse", format="dot").source
-        assert "primal input" in forward and "i64" in forward
-        assert "tangent guarded" in forward and "cotangent guarded" in reverse
+        assert "i64" in forward
+        assert "tangent guarded" in forward and "seed for guarded" in reverse
         status_index = next(i for i, value in enumerate(graph.inputs) if value.dtype.kind == "i")
-        assert f"primal input {status_index}:" in forward
-        assert f"tangent input {status_index}:" not in forward
-        assert f"cotangent input {status_index}" not in reverse
+        label = report.input_labels(graph)[status_index]
+        assert f"{label}:" in forward
+        assert f"tangent for {label}:" not in forward
+        assert f"∂L/∂{label}" not in reverse
 
 
 def guarded_query():
@@ -355,9 +359,9 @@ def test_named_seeds_and_retained_factor_feed_the_unified_derivative():
         plan = stx.plan(queries("mixed"), rules=wire_rules())
         forward = plan.diagram(derivative="forward", format="dot").source
         reverse = plan.diagram(derivative="reverse", format="dot").source
-        assert _dot_edge(forward, "tangent input 0", "tangent seed")
-        assert _dot_edge(forward, "analytical_jvp", "tangent solution")
-        assert _dot_edge(reverse, "cotangent solution", "cotangent seed")
+        assert _dot_edge(forward, "tangent for K[0]", "tangent seed")
+        assert _dot_edge(forward, "forward-mode derivative", "tangent solution")
+        assert _dot_edge(reverse, "seed for solution", "cotangent seed")
         assert _dot_edge(reverse, "primal", "retained primal factor")
 
 
@@ -373,7 +377,7 @@ def test_derivative_diagram_preserves_nested_and_colliding_output_labels():
         forward = plan.diagram(derivative="forward").source
         reverse = plan.diagram(derivative="reverse").source
         assert all(f'"tangent {label}"' in forward for label in (*labels[:2], "output 2"))
-        assert all(f'"cotangent {label}:' in reverse for label in (*labels[:2], "output 2"))
+        assert all(f'"seed for {label}:' in reverse for label in (*labels[:2], "output 2"))
 
 
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
@@ -388,8 +392,8 @@ def test_guarded_precision_boundary_keeps_derivative_diagram_compact(mode):
         }
         plan = stx.plan(question, limits=stx.Limits(working_dtype=np.float64))
         diagram = plan.diagram(derivative=mode)
-        assert "primal input 0: f32" in diagram.source
+        assert "K.operator: f32" in diagram.source
         assert "retained primal factor" in diagram.source
-        assert ("tangent determinant[1]" if mode == "forward" else "cotangent determinant[1]") in (
+        assert ("tangent determinant[1]" if mode == "forward" else "seed for determinant[1]") in (
             diagram.source
         )

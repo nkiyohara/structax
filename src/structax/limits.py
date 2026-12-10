@@ -1,6 +1,6 @@
 """What a plan may spend."""
 
-from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import KW_ONLY, dataclass, fields, replace
 from fractions import Fraction
 from math import isfinite, prod
 from numbers import Integral, Real
@@ -143,6 +143,14 @@ class Limits:
     search_budget: int = 10_000
     cost_model: CostModel | None = None
     working_dtype: str | np.dtype | type | None = None
+
+    def __repr__(self):
+        options = (
+            f"{f.name}={getattr(self, f.name)!r}"
+            for f in fields(self)
+            if getattr(self, f.name) != f.default
+        )
+        return f"Limits({', '.join(options)})"
 
     def __post_init__(self):
         if self.cost_model is not None:

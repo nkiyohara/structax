@@ -47,6 +47,11 @@ class _DerivativeAction:
             key = (id(function.__self__), id(function.__func__))
         object.__setattr__(self, "function_key", key)
 
+    @property
+    def _display_name(self):
+        builder = "hessian" if self.kind == "hessian" else "jacobian"
+        return f"{builder}({getattr(self.function, '__name__', type(self.function).__name__)})"
+
     def __call__(self, vector, x, *params):
         backend = backend_of(x)
         x_dtype = canonical_dtype(x)

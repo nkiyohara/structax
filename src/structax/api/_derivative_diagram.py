@@ -74,7 +74,7 @@ def _analytical_scope(plan, program, args, records, directions, body, reverse):
     return _scope(program, bindings)
 
 
-def derivative_graph(plan, mode, names):
+def derivative_graph(plan, mode, names, input_names):
     if mode not in ("forward", "reverse"):
         raise ValueError('derivative must be "reverse", "forward", or None')
     reverse = mode == "reverse"
@@ -92,7 +92,7 @@ def derivative_graph(plan, mode, names):
         key if key is not None else name
         for key, name in zip(report.output_keys(plan._layout.tree), names, strict=True)
     ]
-    primals = [(v, f"input {i}") for i, v in enumerate(inputs) if differentiable(v)]
+    primals = [(v, n) for v, n in zip(inputs, input_names, strict=True) if differentiable(v)]
     answers = [
         (v, name if not isinstance(r.value, tuple) else f"{name}[{i}]")
         for name, r in zip(names, outputs, strict=True)
@@ -118,7 +118,7 @@ def derivative_graph(plan, mode, names):
     result = ()
     if derivative.results:
         scope = _analytical_scope(plan, derivative, inputs, records, directions, body, reverse)
-        operation = "analytical_vjp" if reverse else "analytical_jvp"
+        operation = f"{mode}-mode derivative"
         work = plan._reverse.work if reverse else derivative.work
         deltas = tuple(_fresh(v) for v, _ in images)
         code = Value((), np.dtype("int32"))
@@ -126,9 +126,9 @@ def derivative_graph(plan, mode, names):
         arguments = (scope, *(r.status for r in outputs))
         body.append(Instruction(operation, arguments, (), (*deltas, code), work))
         result = tuple(Output(delta, code) for delta in deltas)
-    role = "cotangent" if reverse else "tangent"
+    seed_role = "seed for" if reverse else "tangent for"
     return (
         Program((*inputs, *seeds), tuple(body), result),
-        [*(f"primal input {i}" for i in range(len(inputs))), *(f"{role} {n}" for _, n in domain)],
-        [f"{role} {n}" for _, n in images] if result else [],
+        [*input_names, *(f"{seed_role} {n}" for _, n in domain)],
+        [f"∂L/∂{n}" if reverse else f"tangent {n}" for _, n in images] if result else [],
     )

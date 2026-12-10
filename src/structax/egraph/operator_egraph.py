@@ -780,7 +780,13 @@ class OperatorEGraph:
                         continue
                     # Keep the first concrete witness even when it has the
                     # original enode. A later lift may obscure its inner form.
-                    representatives.setdefault(self._node_keys[k], k)
+                    # Inverse reductions inspect the factors of individual sum
+                    # terms (Woodbury and matrix pencils). Congruent sum nodes
+                    # can expose different stored factorizations to those rules.
+                    key = self._node_keys[k]
+                    if isinstance(term.operator, Inverse) and isinstance(op, Sum):
+                        key = (key, tuple(self._terms[c].head for c in self._terms[k].children))
+                    representatives.setdefault(key, k)
                 return child, *representatives.values()
 
             options = tuple(choices(child) for child in term.children)

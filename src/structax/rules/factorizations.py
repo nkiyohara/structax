@@ -1,7 +1,7 @@
 """Factorizations: an operator rewritten as a product of easy parts, from its values.
 
 Each returns an operator equal to its argument, of the shape it declares. What that
-form is good for is not said here; it follows from the reductions in `closure.py`.
+form is good for is not said here; it follows from the reductions in the `closure_*.py` modules.
 """
 
 from functools import reduce

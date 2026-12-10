@@ -360,8 +360,8 @@ def test_kronecker_determinants_share_saved_checks(tmp_path):
         stx.serialization.save_plan(plan, path)
         loaded = stx.serialization.load_plan(path)
         for fmt, prefix in (("mermaid", "flowchart"), ("dot", "digraph")):
-            folded = loaded.diagram(format=fmt, checks="fold").source
-            shown = loaded.diagram(format=fmt, checks="show").source
+            folded = loaded.diagram(format=fmt, checks="summary").source
+            shown = loaded.diagram(format=fmt, checks="full").source
             assert prefix in folded and prefix in shown
             assert "! positive_definite" in folded and "verify" in shown
         for values in (d, 2 * d):

@@ -1,4 +1,4 @@
-"""Rule declarations for the relational planner.
+"""Rule declarations for the planner.
 
 A rule is a small, general piece of numerical knowledge, written as a function whose
 docstring is its statement. The first parameter is the operator the rule is about, and
@@ -21,7 +21,7 @@ operator must have, and `where=` is a further test on structure.
 
 The bodies of factorizations, reductions, derivatives and tangents are run once, on symbolic
 values, to build the program (see `structax.ir`). They compute with kernels, ask for
-smaller queries with `ask`, and report conditions with `check` and `verify`.
+smaller queries with `ask`, and report conditions with `require` and `verify_promise`.
 
 Nothing here is registered globally. Decorators return `Rule`s, and a `Rules` value
 collects them.

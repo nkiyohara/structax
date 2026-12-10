@@ -47,6 +47,7 @@ from ..queries import (
     action_signature,
     diagonal,
     promoted_working_dtype,
+    query_name,
     working_precision,
 )
 from ..rules import Rules, forms
@@ -794,7 +795,9 @@ class _Search:
                 failure = refusals[start]
                 refusals.append(replace(failure, rule=rule, choice_label=label))
             else:
-                target = goal.shape.name if isinstance(goal, Form) else goal.query.__name__
+                target = (
+                    goal.shape.description if isinstance(goal, Form) else query_name(goal.query)
+                )
                 reason = f"no further rule supplies {target} on the rewritten expression"
                 refusals.append(Refusal(goal, rule, reason, choice_label=label))
 
@@ -1016,7 +1019,7 @@ class _Search:
             dependency = Form(goal.operators, stronger)
             producers = self.expand(dependency)
             if not producers:
-                reason = f"no producer for the stronger {stronger.name} form"
+                reason = f"needs {stronger.description}"
                 self.refusals[goal].append(Refusal(goal, None, reason, need=dependency))
             for pair in self._form_options(dependency, producers):
                 result = self._form_template(pair)
@@ -1054,7 +1057,9 @@ class _Search:
         need = Form(operand(block, self.backend), goal.shape.element)
         producers = self.expand(need)
         if not producers:
-            self.refusals[goal].append(Refusal(goal, None, "requires the block's form", need=need))
+            self.refusals[goal].append(
+                Refusal(goal, None, f"needs {need.shape.description} for the block", need=need)
+            )
         for pair in self._form_options(need, producers):
             structure, values = separate_inputs(self._form_template(pair), backend=self.backend)
             outputs = []
@@ -1151,7 +1156,7 @@ class _Search:
                         "solve(K, b)",
                         "b",
                         ("cannot contract the original right-hand side for the backward error",),
-                        ("increase the formation limit or pass verify_residuals=False",),
+                        ("increase Limits.max_dense_entries or pass verify_residuals=False",),
                     )
                 checks[index, "rhs"] = goal
             if not any(
@@ -1513,7 +1518,10 @@ class _Search:
         n = prod(map(int, a.shape))
         if n <= self.dense_entry_limit:
             return False
-        why = f"forming the matrix needs {n} entries; the limit is {self.dense_entry_limit}"
+        why = (
+            f"forming the matrix needs {n:,} entries; "
+            f"Limits.max_dense_entries is {self.dense_entry_limit:,}"
+        )
         self.refusals[owner].append(Refusal(owner, rule, why, entries=n))
         return True
 
@@ -1531,7 +1539,7 @@ class _Search:
         goal = Form(source, request.shape)
         producers = self.expand(goal)
         if not producers:
-            reason = f"requires the {request.shape.name} form"
+            reason = f"needs {request.shape.description}"
             self.refusals[owner].append(Refusal(owner, rule, reason, need=goal))
             return
         for pair in self._form_options(goal, producers):
@@ -1706,7 +1714,7 @@ class _Search:
             for need, *_ in holes:
                 if not self.expand(need):
                     self.refusals[goal].append(
-                        Refusal(goal, rule, f"unmet {need.query.__name__}", need=need)
+                        Refusal(goal, rule, f"needs {query_name(need.query)}(…)", need=need)
                     )
                     break
             else:

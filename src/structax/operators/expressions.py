@@ -743,6 +743,7 @@ class Factored(Operator):
     even one that its stored values do not affect.
     """
 
+    _display_wrapped = True
     _bound_fields = ("operator",)
 
     operator: Operator

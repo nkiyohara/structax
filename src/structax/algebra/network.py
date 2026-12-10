@@ -78,6 +78,10 @@ class TensorNetwork(Operator):
 
     _coefficients: tuple[_Coefficient, ...] = field(default=(), kw_only=True, repr=False)
 
+    def _display_shape(self):
+        outputs, inputs = self.outputs.shape, self.inputs.shape
+        return f"({', '.join(map(str, outputs))}) ← ({', '.join(map(str, inputs))})"
+
     @property
     def _stored_statuses(self):
         return tuple(code for f in self._coefficients for code in f._statuses)

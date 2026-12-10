@@ -303,14 +303,14 @@ def test_degenerate_eigenpairs_preserve_independent_trace_derivatives(analytical
 
 def _analytical_report(plan, mode):
     explanation = plan.explain(derivative=mode)
-    assert f"Derivative ({mode})" in explanation
+    assert f"{mode.capitalize()} mode" in explanation
     cost = plan.cost(derivative=mode)
     derivative = "reverse derivative (estimate)" if mode == "reverse" else "forward derivative"
     assert cost.queries[derivative].flops > 0
     assert "backend-dependent" not in str(cost)
     diagram = plan.diagram(format="dot", derivative=mode).source
     op = "jvp" if mode == "forward" else "vjp"
-    assert f"analytical_{op}" in diagram
+    assert f"{mode}-mode derivative" in diagram
     assert f"backend_{op}" not in diagram
     return explanation, diagram
 
@@ -341,14 +341,15 @@ def test_torch_degenerate_eigenpairs_with_contraction(analytical_plan):
 
 
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
-def test_analytical_network_reports_derivative_ssa(analytical_plan, mode):
+def test_analytical_network_reports_derivative_rule_and_diagram(analytical_plan, mode):
     a = np.arange(6.0).reshape(2, 3)
     b = np.arange(12.0).reshape(3, 4)
     c = np.arange(20.0).reshape(4, 5)
     with stx.use_backend("numpy"):
         plan = analytical_plan(_contract("ij,jk,kl->ijl", a, b, c))
         explanation, diagram = _analytical_report(plan, mode)
-    assert "einsum" in explanation
+    rule = "network_contract_tangent" if mode == "forward" else "contract_pullback"
+    assert f"{rule}  (K)" in explanation
     assert "einsum" in diagram
     if mode == "forward":
         assert "directional" not in explanation

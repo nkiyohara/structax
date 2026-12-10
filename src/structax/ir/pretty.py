@@ -210,7 +210,7 @@ class _View:
         self.notes[x] = _unique((*self.notes.get(x, ()), *self.notes.pop(v, ()), *labels))
 
 
-def _dimension_groups(body):
+def _dimension_groups(body, equal_axes=()):
     """Slot axes constrained to agree in this shape specialization."""
     parent = {}
 
@@ -231,7 +231,7 @@ def _dimension_groups(body):
             if ins.op == "matmul":
                 left, right = ins.inputs
                 match(left.shape[-1], right.shape[-2 if right.ndim > 1 else -1])
-            elif ins.op in ("cholesky", "solve_triangular", "lu", "eigh", "eigvalsh", "qr", "svd"):
+            elif ins.op in ("cholesky", "solve_triangular", "lu", "eigh", "eigvalsh"):
                 matrix = ins.inputs[0]
                 match(matrix.shape[0], matrix.shape[1])
                 if ins.op == "solve_triangular":
@@ -245,12 +245,14 @@ def _dimension_groups(body):
                 if not isinstance(arg, SymbolicValue):
                     visit(arg.body)
 
+    for left, right in equal_axes:
+        match(left, right)
     visit(body)
     return {name: root(name) for name in parent}
 
 
-class _Printer:
-    def __init__(self, inputs, names=None, body=()):
+class ProgramPrinter:
+    def __init__(self, inputs, names=None, body=(), *, equal_axes=()):
         self.variables = {v: f"x{i}" for i, v in enumerate(inputs)}
         self.ids = count()
         self.params = count()
@@ -259,7 +261,7 @@ class _Printer:
         for name in names or ():
             validate_axis_name(name)
         custom = iter(names or ())
-        groups = _dimension_groups(body)
+        groups = _dimension_groups(body, equal_axes)
         aliases = {}
         defaults = (name for name in _DIMS if name not in (names or ()))
         for v in inputs:
@@ -277,6 +279,8 @@ class _Printer:
                             self.sizes[aliases[group]] = int(dim)
 
     def polynomial(self, poly):
+        if isinstance(poly, Poly):
+            poly = poly.substitute(self.dims)
         text = _SLOT.sub(lambda m: self.dims.get(m[0], m[0]), str(poly))
         text = re.sub(r"\^(\d+)", lambda m: m[1].translate(_SUPER), text)
         return re.sub(r"(?<=\w) (?=\w)", "·", text)
@@ -298,7 +302,9 @@ class _Printer:
             return "(" + ", ".join(items) + ("," if len(v) == 1 else "") + ")"
         if isinstance(v, np.generic):
             v = v.item()
-        if isinstance(v, (bool, int, float, complex, str)) or v is None or v is Ellipsis:
+        if isinstance(v, (float, complex)):
+            return format(v, ".3g")
+        if isinstance(v, (bool, int, str)) or v is None or v is Ellipsis:
             text = repr(v)
             return text if len(text) <= 100 else text[:97] + "…"
         if hasattr(v, "dtype") and hasattr(v, "shape"):
@@ -396,7 +402,7 @@ def format_program(
     Optional names label symbolic input dimensions in order of first appearance.
     Axes tied by a contraction or a non-broadcast elementwise operation share a name.
     """
-    printer = _Printer(program.inputs, names, program.body)
+    printer = ProgramPrinter(program.inputs, names, program.body)
     view = program_view(program, show_checks)
     if input_names is not None:
         printer.variables.update(
@@ -426,7 +432,7 @@ def format_program(
 
 
 def format_region(region: Region) -> str:
-    printer = _Printer((*region.captures, *region.params), body=region.body)
+    printer = ProgramPrinter((*region.captures, *region.params), body=region.body)
     view = _View(region.body, [(v, region.status) for v in region.results], {}, False)
     return printer.region(region, view)
 
@@ -435,5 +441,5 @@ def format_instruction(ins: Instruction) -> str:
     inputs = _unique(
         v for a in ins.inputs for v in ((a,) if isinstance(a, SymbolicValue) else a.captures)
     )
-    printer = _Printer(inputs)
+    printer = ProgramPrinter(inputs)
     return "\n".join(printer.body(_View((ins,), [(v, None) for v in ins.outputs], {}, True), ""))
