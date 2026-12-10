@@ -405,10 +405,9 @@ def tucker_unfold(
     Args:
         core: An array with one axis per mode.
         factors: One factor per mode, of shape ``(mode_size, core_size)``, as an
-            array or an operator; pass ``stx.orthonormal(U)`` to promise an
-            isometric.
-        mode: The row mode, defaulting to the first mode.
-        row_modes: An ordered group of row modes, overriding `mode`.
+            array or an operator; pass ``stx.orthonormal(U)`` to promise
+            orthonormal columns.
+        row_modes: One mode index or an ordered tuple of row mode indices.
 
     Returns:
         The product operator L G Cᵀ.
