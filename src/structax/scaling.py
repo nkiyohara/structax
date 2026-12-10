@@ -27,7 +27,7 @@ from .checks import tolerance
 from .fields import Structured, array_leaves, map_leaves, static
 from .limits import Limits
 from .methods import CG, Method
-from .operators import Circulant, Dense, Operator, block, dense, diag, low_rank, selection
+from .operators import Circulant, Dense, Operator, Selection, block, dense, diag, low_rank
 from .properties import assume, positive_definite
 from .queries import apply, solve
 from .result import Diagnostics, Result, Status
@@ -363,10 +363,14 @@ def _anchored_jacobian(plan, row, col):
     # The quadratic form is sum_ij P_ij (df_i + dg_j)^2 with dg[0]=0.
     # The JVP and VJP rules use Structax.MatrixScaling.anchored_posDef
     # and Structax.MatrixScaling.anchored_injective.
-    if len(col) == 1:
+    count = len(col)
+    if count == 1:
         coefficient = diag(row)
     else:
-        cross = plan @ selection(slice(1, None), len(col)).T
+        # A static slice would index on the default backend. Keep the indices on
+        # the backend and device of the marginals, and the interval for planning.
+        free = Selection(_indices(col, count)[1:], count, distinct=True, interval=(1, count))
+        cross = plan @ free.T
         coefficient = block([[diag(row), cross], [cross.T, diag(col[1:])]])
     return assume(coefficient, positive_definite)
 

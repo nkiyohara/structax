@@ -197,6 +197,50 @@ def test_implicit_potential_and_plan_derivatives(backend, kind):
         np.testing.assert_allclose(reverse, fd, atol=5e-7)
 
 
+def test_torch_derivatives_need_no_backend_context():
+    """The anchored Jacobian indexes on the marginals' backend, not the default one."""
+    torch = pytest.importorskip("torch")
+    rng = np.random.default_rng(4)
+    kernel = rng.uniform(0.5, 1.5, size=(3, 4))
+    rows, cols = np.array([0.2, 0.3, 0.5]), np.array([0.1, 0.2, 0.3, 0.4])
+    weight, probe = np.array([0.2, 1.5, -0.4]), np.array([0.3, -0.1, 0.7, 0.5])
+    dk = rng.normal(size=kernel.shape)
+    dr, dc = np.array([0.3, -0.2, -0.1]), np.array([0.2, -0.3, 0.1, 0.0])
+
+    def reference(k, r, c):
+        v = np.ones(4)
+        for _ in range(400):
+            u = r / (k @ v)
+            v = c / (k.T @ u)
+        return weight @ np.log(u * v[0]) + probe @ np.log(v / v[0])
+
+    h = 1e-6
+    fd = (
+        reference(kernel + h * dk, rows + h * dr, cols + h * dc)
+        - reference(kernel - h * dk, rows - h * dr, cols - h * dc)
+    ) / (2 * h)
+
+    def tensor(x):
+        return torch.as_tensor(x, dtype=torch.float64)
+
+    def objective(k, r, c):
+        solution = matrix_scaling(
+            kernel=stx.dense(k), row_sums=r, col_sums=c, rtol=3e-13, derivative_rtol=1e-12
+        )
+        return tensor(weight) @ solution.log_u + tensor(probe) @ solution.log_v
+
+    inputs = tuple(map(tensor, (kernel, rows, cols)))
+    directions = tuple(map(tensor, (dk, dr, dc)))
+    primal, tangent = torch.func.jvp(objective, inputs, directions)
+    for x in inputs:
+        x.requires_grad_()
+    grads = torch.autograd.grad(objective(*inputs), inputs)
+    reverse = sum((a * b).sum() for a, b in zip(grads, directions, strict=True))
+    np.testing.assert_allclose(primal, reference(kernel, rows, cols), atol=1e-9)
+    np.testing.assert_allclose(tangent, fd, atol=5e-7)
+    np.testing.assert_allclose(reverse.detach(), fd, atol=5e-7)
+
+
 def test_jit_vmap_result_and_one_column_derivative():
     with arrays("jax") as (_, array):
 
