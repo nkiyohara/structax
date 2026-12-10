@@ -23,7 +23,7 @@
 </style>
 <rect class="surface" x="0.5" y="0.5" width="759" height="379" rx="8"/>
 <text class="title" x="24" y="32">Matrix-free Gauss–Newton against Adam</text>
-<text class="subtitle" x="24" y="52">Same tanh network and start; CG on JᵀJ + I under stx.Limits(form=0)</text>
+<text class="subtitle" x="24" y="52">Same tanh network and start; CG on JᵀJ + I under Limits(max_dense_entries=0)</text>
 <text class="legend" x="72.0" y="84.0">Loss against steps</text>
 <line class="grid" x1="72.0" x2="367.0" y1="328.0" y2="328.0"/>
 <text class="tick" x="64.0" y="332.0" text-anchor="end">10⁻²</text>

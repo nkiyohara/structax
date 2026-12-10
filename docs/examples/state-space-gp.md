@@ -32,9 +32,11 @@ without it the same code runs eagerly, one operation at a time.
 
 **Hardware:** CPU. A GPU is optional, for longer series.
 
-**You'll use:** `stx.van_loan_step` and `structax.state_space.LinearGaussianSSM`
-with its `filter`, `smooth`, `log_likelihood`, `sample` and `bridge`
-([State-space models](../reference/state_space.md)).
+**You'll use:** `van_loan_step` and `LinearGaussianStateSpace` from
+`stx.state_space`, with its `filter`, `smooth`, `log_likelihood`, `sample` and
+`bridge` ([State-space models](../reference/state_space.md)). Each returns plain
+arrays; its `.results` returns them with a status, for the one cell below that
+inspects it.
 
 ```python
 import jax
@@ -43,7 +45,7 @@ import numpy as np
 from scipy.linalg import expm
 
 import structax as stx
-from structax.state_space import LinearGaussianSSM
+from structax.state_space import LinearGaussianStateSpace, van_loan_step
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(7)
@@ -71,7 +73,7 @@ times = np.cumsum(rng.uniform(0.02, 0.12, 160))
 steps = np.diff(times)
 drift, diffusion, stationary = matern32(length=0.6)
 
-step = stx.van_loan_step(drift, diffusion, jnp.asarray(steps))
+step = van_loan_step.results(drift, diffusion, jnp.asarray(steps))
 transitions, noise = step.value
 print("every interval OK:", bool(np.all(np.asarray(step.status) == stx.Status.OK)))
 print("shapes:", transitions.shape, noise.shape)
@@ -92,7 +94,7 @@ process noise error < 1e-12: True
 
 ## A model, a sample and a gap in the data
 
-`LinearGaussianSSM.from_continuous` discretizes the SDE at the given times, here 160
+`LinearGaussianStateSpace.from_continuous` discretizes the SDE at the given times, here 160
 of them, irregular, and adds a noisy observation $y_t = f(t_t) + \varepsilon_t$ with
 $\varepsilon_t \sim \mathcal{N}(0, 0.15^2)$. Draw one path from the model as the
 truth, then hide every observation in a window, as a sensor outage would.
@@ -103,7 +105,7 @@ noise_sd = 0.15
 
 def model(length, variance=1.0, grid=times):
     drift, diffusion, stationary = matern32(length, variance)
-    return LinearGaussianSSM.from_continuous(
+    return LinearGaussianStateSpace.from_continuous(
         drift,
         diffusion,
         jnp.asarray(grid),
@@ -114,7 +116,7 @@ def model(length, variance=1.0, grid=times):
 
 
 ssm = jax.jit(model)(0.6)
-states, y = jax.jit(ssm.sample)(jax.random.key(3)).value
+states, y = jax.jit(ssm.sample)(jax.random.key(3))
 observed = ~((times > 5.0) & (times < 6.5))
 print("states:", states.shape, "| observations:", y.shape, "| observed:", int(observed.sum()))
 ```
@@ -136,15 +138,13 @@ unchanged and lets the parallel filter take much longer series than these 160 ti
 mask = jnp.asarray(observed)
 sequential = jax.jit(lambda y: ssm.filter(y, mask=mask))(y)
 parallel = jax.jit(lambda y: ssm.filter(y, mask=mask, parallel=True))(y)
-print("statuses:", sequential.status_name, parallel.status_name)
-gap = jnp.abs(sequential.value.mean - parallel.value.mean).max()
+gap = jnp.abs(sequential.means - parallel.means).max()
 print("filtered means agree to 1e-10:", bool(gap < 1e-10))
-difference = abs(sequential.value.log_likelihood - parallel.value.log_likelihood)
+difference = abs(sequential.log_likelihood - parallel.log_likelihood)
 print("log-likelihoods agree to 1e-10:", bool(difference < 1e-10))
 ```
 
 ```text
-statuses: OK OK
 filtered means agree to 1e-10: True
 log-likelihoods agree to 1e-10: True
 ```
@@ -157,9 +157,8 @@ the likelihood. The dense Gaussian process gives the same posterior from the
 $T \times T$ kernel matrix: $\mu = K_{*o}(K_{oo} + \sigma_n^2 I)^{-1} y_o$.
 
 ```python
-smoothed = jax.jit(lambda y: ssm.smooth(y, mask=mask))(y)
-posterior = smoothed.value
-mean, variance = posterior.mean[:, 0], posterior.covariances[:, 0, 0]
+posterior = jax.jit(lambda y: ssm.smooth(y, mask=mask))(y)
+mean, variance = posterior.means[:, 0], posterior.covariances[:, 0, 0]
 
 
 def kernel(t, s, length=0.6, variance=1.0):
@@ -175,14 +174,12 @@ dense_variance = 1.0 - np.einsum("ij,ji->i", cross, np.linalg.solve(K, cross.T))
 sign, logdet = np.linalg.slogdet(K)
 dense_ll = -0.5 * (y_obs @ np.linalg.solve(K, y_obs) + logdet + len(y_obs) * np.log(2 * np.pi))
 
-print("status:", smoothed.status_name)
 print("posterior mean error < 1e-9:", bool(np.abs(mean - dense_mean).max() < 1e-9))
 print("posterior variance error < 1e-9:", bool(np.abs(variance - dense_variance).max() < 1e-9))
 print("log-likelihood error < 1e-9:", bool(abs(posterior.log_likelihood - dense_ll) < 1e-9))
 ```
 
 ```text
-status: OK
 posterior mean error < 1e-9: True
 posterior variance error < 1e-9: True
 log-likelihood error < 1e-9: True
@@ -198,7 +195,7 @@ $O(T^3)$.
 ```python
 def log_likelihood(params):
     length, variance = jnp.exp(params)
-    return model(length, variance).log_likelihood(y, mask=mask).value
+    return model(length, variance).log_likelihood(y, mask=mask)
 
 
 def dense_log_likelihood(params):
@@ -259,9 +256,9 @@ for $t_i \ge t_j$, on the two end states.
 start, end = jnp.array([-1.0, 0.0]), jnp.array([1.5, 0.0])
 short = times[:50]
 pinned = model(length=0.6, grid=short)
-bridged = jax.jit(lambda a, b: pinned.bridge(a, b, key=jax.random.key(11), count=4))(start, end)
-bridge = bridged.value
-print("status:", bridged.status_name, "| draws:", bridge.samples.shape)
+draw = jax.jit(lambda a, b: pinned.bridge(a, b, key=jax.random.key(11), num_samples=4))
+bridge = draw(start, end)
+print("draws:", bridge.samples.shape)
 
 
 def covariance(i, j):
@@ -279,7 +276,7 @@ expected = np.stack(
         for i in range(len(short))
     ]
 )
-print("bridge mean error < 1e-9:", bool(np.abs(bridge.mean - expected).max() < 1e-9))
+print("bridge mean error < 1e-9:", bool(np.abs(bridge.means - expected).max() < 1e-9))
 print(
     "draws start and end where pinned:",
     bool(
@@ -290,7 +287,7 @@ print(
 ```
 
 ```text
-status: OK | draws: (4, 50, 2)
+draws: (4, 50, 2)
 bridge mean error < 1e-9: True
 draws start and end where pinned: True
 ```

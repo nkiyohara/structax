@@ -18,8 +18,8 @@ operator, and each is checked here against a dense computation.
 
 **You'll use:** `stx.polar` and `stx.singular_value_function`
 ([Matrix functions](../reference/functions.md)), `stx.rowwise_kron` and `stx.kron`
-([Operators](../reference/operators.md)), and `stx.causal_ssm` with
-`stx.state_response` ([Structured families](../reference/structures.md)).
+([Operators](../reference/operators.md)), and `causal_state_space` with
+`state_response` from [`stx.state_space`](../reference/state_space.md).
 
 **Hardware:** CPU. A GPU is optional: the sizes are kept small so that the notebook
 runs quickly on a CPU, and in Colab a GPU runtime runs the same cells unchanged with
@@ -31,6 +31,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
+from structax.state_space import causal_state_space, state_response
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
@@ -50,7 +51,7 @@ right = np.linalg.qr(rng.standard_normal((n, n)))[0]
 sigma = np.geomspace(1.0, 1e-3, n)
 G = left @ np.diag(sigma) @ right.T
 
-polar = stx.compute(stx.matrix(stx.polar(stx.dense(jnp.asarray(G))))).unwrap()
+polar = stx.to_dense(stx.polar(stx.dense(jnp.asarray(G))))
 U, s, Vt = np.linalg.svd(G, full_matrices=False)
 print("max |polar - U Vᵀ| < 1e-12:", bool(np.abs(polar - U @ Vt).max() < 1e-12))
 print("max |Qᵀ Q - I| < 1e-12:", bool(np.abs(polar.T @ polar - np.eye(n)).max() < 1e-12))
@@ -94,7 +95,7 @@ the large ones at $\tau$.
 ```python
 tau = 0.05
 shaped = stx.singular_value_function(stx.dense(jnp.asarray(G)), lambda x: x * tau / (x + tau))
-clipped = stx.compute(stx.matrix(shaped)).unwrap()
+clipped = stx.to_dense(shaped)
 expected = U @ np.diag(s * tau / (s + tau)) @ Vt
 print("max |U f(Σ) Vᵀ - reference| < 1e-12:", bool(np.abs(clipped - expected).max() < 1e-12))
 ```
@@ -121,7 +122,7 @@ E = rng.standard_normal((m, n))
 
 
 def alignment(g):
-    q = stx.compute(stx.matrix(stx.polar(stx.dense(g)))).value
+    q = stx.compute(stx.dense_entries(stx.polar(stx.dense(g))))
     return jnp.sum(jnp.asarray(C) * q)
 
 
@@ -184,7 +185,7 @@ def natural_step(w):
     g = (A.T @ e).reshape(-1) / N
     J = stx.rowwise_kron(jnp.asarray(A), e)
     fisher = J.H @ J / N + damping * stx.identity(d * c)
-    return stx.compute(stx.solve(fisher, g)).value.reshape(d, c)
+    return stx.compute(stx.inv(fisher) @ g).reshape(d, c)
 
 
 def kronecker_step(w):
@@ -193,7 +194,7 @@ def kronecker_step(w):
     root = np.sqrt(damping)
     left = stx.dense(jnp.asarray(A.T @ A / N + root * np.eye(d)))
     right = stx.dense(e.T @ e / N + root * jnp.eye(c))
-    return stx.compute(stx.solve(stx.kron(left, right), g)).value.reshape(d, c)
+    return stx.compute(stx.inv(stx.kron(left, right)) @ g).reshape(d, c)
 
 
 w0 = jnp.zeros((d, c))
@@ -250,7 +251,7 @@ natural < kronecker < gradient: True
 ## A long recurrence in chunks
 
 A gated linear recurrence $h_t = \operatorname{diag}(\alpha_t)\, h_{t-1} + k_t u_t$,
-$y_t = q_t^\top h_t$, is a causal state-space map. `stx.state_response` returns its
+$y_t = q_t^\top h_t$, is a causal state-space map. `state_response` returns its
 outputs together with the final state, and accepts an initial state, so a sequence
 can be processed in chunks with the state carried across. The chunked outputs equal
 those of one pass, and so does the gradient with respect to the gates, which flows
@@ -268,8 +269,8 @@ def run(gates, chunk):
     state, outputs = jnp.zeros((k, 3)), []
     for lo in range(0, T, chunk):
         part = slice(lo, lo + chunk)
-        op = stx.causal_ssm(gates[part], keys[part], queries[part])
-        y, state = stx.compute(stx.state_response(op, inputs[part], initial_state=state)).value
+        op = causal_state_space(gates[part], keys[part], queries[part])
+        y, state = stx.compute(state_response(op, inputs[part], initial_state=state))
         outputs.append(y)
     return jnp.concatenate(outputs), state
 

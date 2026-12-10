@@ -33,9 +33,10 @@ by $Q$.
 
 **Hardware:** CPU. A GPU is optional, for longer sequences or larger meshes.
 
-**You will use:** `stx.static_sparse` with a fixed pattern, or
-[`from_scipy`](../reference/interop.md#structax.interop.scipy.from_scipy); three
-queries in one `stx.compute`; `jax.grad` of a log determinant; `stx.analyze_sparse`
+**You will use:** `static_sparse` from `stx.sparsity` with a fixed pattern, or
+[`from_scipy_sparse`](../reference/interop.md#structax.interop.scipy.from_scipy_sparse);
+three queries in one `stx.compute`, written as $Q^{-1} y$, $\log\det Q$ and
+$\operatorname{diag}(Q^{-1})$; `jax.grad` of a log determinant; `analyze_sparse`
 and `stx.CG`.
 
 ## The precision of a field on a 20 × 20 grid
@@ -49,7 +50,9 @@ import numpy as np
 import scipy.sparse as sp
 
 import structax as stx
+from structax.sparsity import analyze_sparse, static_sparse
 
+MATRIX_FREE = stx.Limits(max_dense_entries=0)
 k = 20  # a k × k grid
 path = sp.diags_array([-np.ones(k - 1), 2 * np.ones(k), -np.ones(k - 1)], offsets=[-1, 0, 1])
 laplacian = sp.kronsum(path, path, format="csr").tocoo()
@@ -64,10 +67,12 @@ Q is 400 × 400 with 1,920 nonzeros
 ## Three answers from one factor
 
 Both tabs ask for the solve, the log determinant and the diagonal of the inverse in a
-single `stx.compute`, under `stx.Limits(form=0)`, which forbids forming any dense
-matrix. The JAX tab also differentiates the log determinant in $\kappa^2$: since
-$\partial_{\kappa^2} \log\det Q = \operatorname{tr}(Q^{-1})$, the derivative must equal
-the sum of the variances.
+single `stx.compute`, under `stx.Limits(max_dense_entries=0)`, which forbids forming
+any dense matrix. With `Q_inv = stx.inv(Q)`, they read as the mathematics does:
+`Q_inv @ y`, `stx.logdet(Q)` and `stx.diagonal(Q_inv)`. The JAX tab also
+differentiates the log determinant in $\kappa^2$: since
+$\partial_{\kappa^2} \log\det Q = \operatorname{tr}(Q^{-1})$, the derivative must
+equal the sum of the variances.
 
 === "JAX"
 
@@ -80,17 +85,20 @@ the sum of the variances.
     def precision(kappa2):
         L = laplacian
         values = L.data + kappa2 * (L.row == L.col)
-        return stx.static_sparse(values, L.row, L.col, L.shape, stx.positive_definite)
+        return static_sparse(values, L.row, L.col, L.shape, stx.positive_definite)
 
 
     Q = precision(0.1)
-    queries = (stx.solve(Q, y), stx.logdet(Q), stx.diagonal(stx.inv(Q)))
-    mean, logdet, variances = stx.unwrap(stx.compute(queries, limits=stx.Limits(form=0)))
+    Q_inv = stx.inv(Q)
+    mean, logdet, variances = stx.compute(
+        (Q_inv @ y, stx.logdet(Q), stx.diagonal(Q_inv)), limits=MATRIX_FREE, errors="raise"
+    )
 
 
     # d log det Q / dκ² = tr(Q⁻¹), the sum of the variances.
+    @stx.compute(limits=MATRIX_FREE)
     def logdet_of(kappa2):
-        return stx.compute(stx.logdet(precision(kappa2)), limits=stx.Limits(form=0)).value
+        return stx.logdet(precision(kappa2))
 
 
     derivative = jax.jit(jax.grad(logdet_of))(0.1)
@@ -119,9 +127,9 @@ the sum of the variances.
 
     ```python
     @jax.jit
+    @stx.compute(limits=MATRIX_FREE)
     def variances_of(kappa2):
-        query = stx.diagonal(stx.inv(precision(kappa2)))
-        return stx.compute(query, limits=stx.Limits(form=0)).value
+        return stx.diagonal(stx.inv(precision(kappa2)))
 
 
     scales = (0.01, 0.1, 1.0)
@@ -139,14 +147,15 @@ the sum of the variances.
 === "NumPy / SciPy"
 
     ```python
-    from structax.interop.scipy import from_scipy
+    from structax.interop.scipy import from_scipy_sparse
 
     matrix = (laplacian + 0.1 * sp.eye_array(k * k)).tocsr()
 
     with stx.use_backend("numpy"):
-        Q = from_scipy(matrix, stx.positive_definite, static_pattern=True, asarray=np.asarray)
-        queries = (stx.solve(Q, y), stx.logdet(Q), stx.diagonal(stx.inv(Q)))
-        mean, logdet, variances = stx.unwrap(stx.compute(queries, limits=stx.Limits(form=0)))
+        Q = from_scipy_sparse(matrix, stx.positive_definite, static_pattern=True, asarray=np.asarray)
+        Q_inv = stx.inv(Q)
+        queries = (Q_inv @ y, stx.logdet(Q), stx.diagonal(Q_inv))
+        mean, logdet, variances = stx.compute(queries, limits=MATRIX_FREE, errors="raise")
     print(f"log det {logdet:.4f}, sum of variances {variances.sum():.4f}")
     print(type(variances).__name__)
     ```
@@ -185,13 +194,14 @@ with no neighbours at all.
 ```python
 import jax
 
-from structax.interop.scipy import from_scipy
+from structax.interop.scipy import from_scipy_sparse
 
 jax.config.update("jax_enable_x64", True)
 matrix = laplacian + 0.1 * sp.eye_array(k * k)
-Q = from_scipy(matrix, stx.positive_definite, static_pattern=True)
-queries = (stx.solve(Q, np.ones(k * k)), stx.logdet(Q), stx.diagonal(stx.inv(Q)))
-print(stx.explain(queries, limits=stx.Limits(form=0), names={Q: "Q"}, brief=True))
+Q = from_scipy_sparse(matrix, stx.positive_definite, static_pattern=True)
+Q_inv = stx.inv(Q)
+queries = (Q_inv @ np.ones(k * k), stx.logdet(Q), stx.diagonal(Q_inv))
+print(stx.explain(queries, limits=MATRIX_FREE, names={Q: "Q"}, brief=True))
 ```
 
 ```text
@@ -199,36 +209,37 @@ solve(Q, y)
   through_a_form  (Q)
     sparse_cholesky  (Q)  [shared by solve(Q, y), logdet(Q), diagonal(inv(Q))]
     apply_product  (Q)
-      apply_leaf  (factor 0 of the root of Q, adjoint)
-      solve_sparse_triangular  (factor 1 of the root of Q)
-      solve_sparse_triangular  (factor 1 of the root of Q, adjoint)
-      apply_leaf  (factor 0 of the root of Q)
+      apply_leaf  (factor 0 of the square-root factor of Q, adjoint)
+      solve_sparse_triangular  (factor 1 of the square-root factor of Q)
+      solve_sparse_triangular  (factor 1 of the square-root factor of Q, adjoint)
+      apply_leaf  (factor 0 of the square-root factor of Q)
 logdet(Q)
   through_a_form  (Q)
     sparse_cholesky  (Q)  [shared]
     logdet_congruent  (Q)
-      logabsdet_product  (the root of Q)
-        logabsdet_leaf  (factor 0 of the root of Q)
-        logabsdet_from_slogdet  (factor 1 of the root of Q)
-          slogdet_sparse_triangular  (factor 1 of the root of Q)
-            diagonal_static_sparse  (factor 1 of the root of Q)
+      logabsdet_product  (the square-root factor of Q)
+        logabsdet_leaf  (factor 0 of the square-root factor of Q)
+        logabsdet_from_slogdet  (factor 1 of the square-root factor of Q)
+          slogdet_sparse_triangular  (factor 1 of the square-root factor of Q)
+            diagonal_static_sparse  (factor 1 of the square-root factor of Q)
 diagonal(inv(Q))
-  selected_inverse_diagonal  (inv(Q))
-    sparse_factors_with_selected_inverse  (Q)
-      sparse_cholesky  (Q)  [shared]
+  through_a_form  (inv(Q))
+    sparse_cholesky  (Q)  [shared]
+    selected_inverse_diagonal  (Q)
+      sparse_factors_with_selected_inverse  (Q)
 ```
 
 `sparse_cholesky` runs once, `[shared by ...]` all three queries. Its factor is a
 permutation (factor 0) times a sparse triangular matrix (factor 1). The solve is two
 sparse triangular solves, the log determinant reads the diagonal of the factor, and
 the variances come from the selected inverse on the factor's pattern. Under
-`stx.Limits(form=0)` nothing dense is formed.
+`stx.Limits(max_dense_entries=0)` nothing dense is formed.
 
 ## When the factor is too large: conjugate gradients
 
 Eliminating a node connects all its remaining neighbours, so the Cholesky factor has
 entries where $Q$ has none. A fill-reducing ordering keeps this in check, but on a
-two-dimensional grid the factor still grows faster than $Q$. `stx.analyze_sparse`
+two-dimensional grid the factor still grows faster than $Q$. `analyze_sparse`
 computes the ordering and the factor's pattern without any arithmetic, so the growth
 can be measured before anything is factored.
 
@@ -239,10 +250,10 @@ for side in (10, 20, 40, 60, 80, 100):
         [-np.ones(side - 1), 2 * np.ones(side), -np.ones(side - 1)], offsets=[-1, 0, 1]
     )
     grid = (sp.kronsum(line, line) + 0.1 * sp.eye_array(side * side)).tocoo()
-    pattern = stx.static_sparse(grid.data, grid.row, grid.col, grid.shape, stx.positive_definite)
+    pattern = static_sparse(grid.data, grid.row, grid.col, grid.shape, stx.positive_definite)
     sizes.append(side * side)
     stored.append((grid.nnz + side * side) // 2)  # the lower triangle of Q
-    factor.append(stx.analyze_sparse(pattern).nnz)
+    factor.append(analyze_sparse(pattern).nnz)
 for n, q, f in zip(sizes, stored, factor):
     print(f"{n:>6,} unknowns: Q {q:>7,} nonzeros, factor {f:>9,} ({f / q:4.1f} times Q)")
 ```
@@ -267,18 +278,18 @@ line = sp.diags_array(
     [-np.ones(side - 1), 2 * np.ones(side), -np.ones(side - 1)], offsets=[-1, 0, 1]
 )
 fine = (sp.kronsum(line, line) + 0.1 * sp.eye_array(side * side)).tocsr()
-Q = from_scipy(fine, stx.positive_definite)
+Q = from_scipy_sparse(fine, stx.positive_definite)
 rhs = np.random.default_rng(0).standard_normal(side * side)
 
 cg = stx.CG(rtol=1e-10, max_iterations=1000)
-solution = stx.compute(stx.solve(Q, rhs, method=cg), limits=stx.Limits(form=0))
+solution = stx.results(stx.solve(Q, rhs, method=cg), limits=MATRIX_FREE)
 print(solution.status_name)
 
 tolerances = [10.0**-e for e in range(1, 11)]
 cg_iterations, cg_residuals = [], []
 for rtol in tolerances:
     method = stx.CG(rtol=rtol, max_iterations=1000)
-    result = stx.compute(stx.solve(Q, rhs, method=method), limits=stx.Limits(form=0))
+    result = stx.results(stx.solve(Q, rhs, method=method), limits=MATRIX_FREE)
     cg_iterations.append(int(result.diagnostics.iterations))
     cg_residuals.append(np.linalg.norm(fine @ result.value - rhs) / np.linalg.norm(rhs))
 print("iterations for rtol 1e-1 ... 1e-10:", cg_iterations)

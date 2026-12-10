@@ -48,8 +48,8 @@
 # **Hardware:** CPU. A GPU is optional, for larger problem sizes.
 #
 # **You will use:** `stx.tridiagonal_toeplitz`, `stx.kron_sum`, `stx.banded`,
-# `stx.static_sparse`, `stx.analyze_sparse`, `stx.solve`, `stx.logdet` and
-# `stx.diagonal` of `stx.inv`, with `stx.CG` and `stx.Limits`
+# `static_sparse` and `analyze_sparse` from `stx.sparsity`, `stx.inv`, `stx.logdet`
+# and `stx.diagonal`, with `stx.CG`, `stx.Limits` and the `@stx.compute` decorator
 # ([Operators](../reference/operators.md), [Structures](../reference/structures.md),
 # [Queries](../reference/queries.md), [Methods](../reference/methods.md),
 # [Planning](../reference/planning.md)).
@@ -64,6 +64,7 @@ import scipy.sparse as sp
 from scipy.fft import dstn, idstn
 
 import structax as stx
+from structax.sparsity import analyze_sparse, static_sparse
 
 jax.config.update("jax_enable_x64", True)
 
@@ -110,8 +111,9 @@ n = 255
 X, Y = grid(n)
 f = jnp.asarray(source(X, Y).ravel())
 K = laplacian(n)
-queries = stx.solve(K, f), stx.logdet(K)
-plan = stx.plan(queries, limits=stx.Limits(form=0))
+MATRIX_FREE = stx.Limits(max_dense_entries=0)
+queries = stx.inv(K) @ f, stx.logdet(K)
+plan = stx.plan(queries, limits=MATRIX_FREE)
 print("unknowns:", K.shape[0])
 print(plan.explain(brief=True))
 print(plan.verified)
@@ -123,23 +125,24 @@ print(plan.verified)
 # is a transform, a division and an inverse transform, $O(n^2 \log n)$; the log
 # determinant is $\sum_{ij} \log(\lambda_i + \lambda_j)$. The eigenvalues are all
 # positive, which also proves $K$ positive definite: `plan.verified` reports it, so no
-# promise was needed. `Limits(form=0)` forbade forming any matrix, so nothing of size
-# $n \times n$, let alone $n^2 \times n^2$, was built.
+# promise was needed. `Limits(max_dense_entries=0)` forbade forming any matrix, so
+# nothing of size $n \times n$, let alone $n^2 \times n^2$, was built.
 #
-# Wrapped in `jax.jit`, the same queries compile once into a single program; a new
+# A function decorated with `@stx.compute` builds the queries and returns their
+# values. Stacked under `jax.jit`, it compiles once into a single program; a new
 # source of the same size reuses it.
 
 
 # %%
 @jax.jit
+@stx.compute(limits=MATRIX_FREE)
 def poisson(f):
     K = laplacian(int(round(f.shape[0] ** 0.5)))
-    return stx.compute((stx.solve(K, f), stx.logdet(K)), limits=stx.Limits(form=0))
+    return stx.inv(K) @ f, stx.logdet(K)
 
 
 u, logdet = poisson(f)
-error = np.abs(np.asarray(u.value) - exact(X, Y).ravel()).max()
-print("status:", u.status_name, logdet.status_name)
+error = np.abs(np.asarray(u) - exact(X, Y).ravel()).max()
 print(f"largest error against the exact temperature: {error:.1e}")
 
 # %% check="The same by hand, with SciPy's DST-I"
@@ -148,9 +151,8 @@ h = 1.0 / (n + 1)
 eigenvalues = (2 - 2 * np.cos(np.arange(1, n + 1) * np.pi * h)) / h**2
 both = eigenvalues[:, None] + eigenvalues[None, :]
 expected = idstn(dstn(np.asarray(f).reshape(n, n), type=1) / both, type=1)
-assert u.ok and logdet.ok
-np.testing.assert_allclose(u.value, expected.ravel(), rtol=1e-10, atol=1e-15)
-np.testing.assert_allclose(logdet.value, np.log(both).sum(), rtol=1e-12)
+np.testing.assert_allclose(u, expected.ravel(), rtol=1e-10, atol=1e-15)
+np.testing.assert_allclose(logdet, np.log(both).sum(), rtol=1e-12)
 print("solve and log determinant match SciPy's DST-I: True")
 
 # %% [markdown]
@@ -166,7 +168,7 @@ errors, midlines = [], {}
 for size in sizes:
     Xs, Ys = grid(size)
     solution, _ = poisson(jnp.asarray(source(Xs, Ys).ravel()))
-    temperature = np.asarray(solution.value).reshape(size, size)
+    temperature = np.asarray(solution).reshape(size, size)
     errors.append(np.abs(temperature - exact(Xs, Ys)).max())
     midlines[size] = Xs[:, 0], temperature[:, size // 2]  # the line y = 1/2
 
@@ -220,7 +222,8 @@ show(figure)
 #
 # CG needs the promise that $K$ is positive definite, given with `stx.assume`. Run it
 # to a range of tolerances: each `rtol` is a static setting, so it compiles a new
-# program, and the iteration count comes back in the diagnostics. The residual
+# program. The iteration count is a diagnostic, so this cell calls `stx.results`,
+# which returns each answer with its status and diagnostics. The residual
 # $\|f - Ku\|/\|f\|$ is measured independently, with the stencil written out in NumPy.
 
 
@@ -235,7 +238,7 @@ def stencil(u, size):
 @functools.partial(jax.jit, static_argnames="rtol")
 def conjugate_gradients(f, rtol):
     K = stx.assume(laplacian(int(round(f.shape[0] ** 0.5))), stx.positive_definite)
-    return stx.compute(stx.solve(K, f, method=stx.CG(rtol=rtol)), limits=stx.Limits(form=0))
+    return stx.results(stx.solve(K, f, method=stx.CG(rtol=rtol)), limits=MATRIX_FREE)
 
 
 tolerances = [1e-2, 1e-4, 1e-6, 1e-8, 1e-10]
@@ -251,7 +254,7 @@ for size in cg_sizes:
         runs.append((int(result.diagnostics.iterations), residual / np.linalg.norm(rhs)))
     cg_runs[size] = runs
     direct, _ = poisson(jnp.asarray(rhs))
-    direct_residual[size] = np.linalg.norm(rhs - stencil(np.asarray(direct.value), size))
+    direct_residual[size] = np.linalg.norm(rhs - stencil(np.asarray(direct), size))
     direct_residual[size] /= np.linalg.norm(rhs)
 
 to_1e8 = np.array([cg_runs[size][3][0] for size in cg_sizes])
@@ -313,7 +316,7 @@ show(figure)
 # The fast route depends on how $T$ is stored, not on its values. Stored as a general
 # band, $T$ carries no promise that a sine transform diagonalizes it. An eigenbasis is
 # still possible, but only after forming the $n \times n$ factor, and
-# `Limits(form=0)` forbids that. The planner refuses, and says what would work. A
+# `Limits(max_dense_entries=0)` forbids that. The planner refuses, and says what would work. A
 # $63 \times 63$ grid keeps the search short.
 
 # %%
@@ -325,25 +328,29 @@ T_band = stx.banded((off, main, off), (-1, 0, 1), stx.positive_definite)
 K_band = stx.kron_sum(T_band, T_band)
 
 try:
-    stx.plan(stx.solve(K_band, f_band), limits=stx.Limits(form=0))
+    stx.plan(stx.inv(K_band) @ f_band, limits=MATRIX_FREE)
 except stx.PlanningError as planning_error:
     print(planning_error)
 
-banded_solve = jax.jit(lambda f: stx.compute(stx.solve(K_band, f), limits=stx.Limits(form=k * k)))
-u_band = banded_solve(f_band)
-print("status with Limits(form=k * k):", u_band.status_name)
+
+@stx.compute(limits=stx.Limits(max_dense_entries=k * k))
+def banded_solve(f):
+    return stx.inv(K_band) @ f
+
+
+u_band = banded_solve.results(f_band)
+print("status with Limits(max_dense_entries=k * k):", u_band.status_name)
 
 # %% [markdown]
 # **What Structax did.** With room to form one $k \times k$ factor
-# (`Limits(form=k * k)`), it forms $T$ once, takes its symmetric eigendecomposition and
+# (`Limits(max_dense_entries=k * k)`), it forms $T$ once, takes its symmetric eigendecomposition and
 # separates both axes with it: $O(k^3)$ once, then $O(k^3)$ per solve through two
 # dense $k \times k$ products, still far from the $O(k^6)$ of a dense solve. Storing
 # $T$ with `stx.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
 
 # %% check="The same as the sine-transform solve"
-assert u_band.ok
 u_sine, _ = poisson(f_band)
-np.testing.assert_allclose(u_band.value, u_sine.value, rtol=1e-9, atol=1e-12)
+np.testing.assert_allclose(banded_solve(f_band), u_sine, rtol=1e-9, atol=1e-12)
 print("banded eigenbasis solve matches the sine-transform solve: True")
 
 # %% [markdown]
@@ -363,27 +370,26 @@ g = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
 
 
 def sparse_laplacian(values, ordering="nested_dissection"):
-    return stx.static_sparse(
-        values, L.row, L.col, L.shape, stx.positive_definite, ordering=ordering
-    )
+    return static_sparse(values, L.row, L.col, L.shape, stx.positive_definite, ordering=ordering)
 
 
 for ordering in ("natural", "amd", "nested_dissection"):
     print(
         f"{ordering:>17}: factor nonzeros",
-        stx.analyze_sparse(sparse_laplacian(L.data, ordering)).nnz,
+        analyze_sparse(sparse_laplacian(L.data, ordering)).nnz,
     )
 
 
 @jax.jit
+@stx.compute(limits=MATRIX_FREE)
 def sparse_queries(values):
     K = sparse_laplacian(values)
-    queries = stx.solve(K, g), stx.logdet(K), stx.diagonal(stx.inv(K))
-    return stx.compute(queries, limits=stx.Limits(form=0))
+    K_inv = stx.inv(K)
+    return K_inv @ g, stx.logdet(K), stx.diagonal(K_inv)
 
 
 u_sparse, logdet_sparse, variances = sparse_queries(jnp.asarray(L.data))
-print("status:", u_sparse.status_name, logdet_sparse.status_name, variances.status_name)
+print("solve, log determinant and variances:", u_sparse.shape, logdet_sparse.shape, variances.shape)
 
 # %% [markdown]
 # **What Structax did.** The orderings trade fill-in: the natural row-by-row order
@@ -395,10 +401,9 @@ print("status:", u_sparse.status_name, logdet_sparse.status_name, variances.stat
 
 # %% check="Checked against a dense computation"
 dense = L.toarray()
-assert u_sparse.ok and logdet_sparse.ok and variances.ok
-np.testing.assert_allclose(u_sparse.value, np.linalg.solve(dense, g), rtol=1e-10, atol=1e-13)
-np.testing.assert_allclose(logdet_sparse.value, np.linalg.slogdet(dense)[1], rtol=1e-12)
-np.testing.assert_allclose(variances.value, np.diag(np.linalg.inv(dense)), rtol=1e-10)
+np.testing.assert_allclose(u_sparse, np.linalg.solve(dense, g), rtol=1e-10, atol=1e-13)
+np.testing.assert_allclose(logdet_sparse, np.linalg.slogdet(dense)[1], rtol=1e-12)
+np.testing.assert_allclose(variances, np.diag(np.linalg.inv(dense)), rtol=1e-10)
 print("solve, log determinant and diagonal of the inverse match NumPy: True")
 
 # %% [markdown]

@@ -27,7 +27,7 @@ operator of an advection–diffusion–reaction problem on the unit square, eval
 those actions, and checks every step against dense SciPy.
 
 **You will use:** `stx.tridiagonal_toeplitz`, `stx.banded`, `stx.kron_sum`,
-`stx.exp`, `stx.inv`, `stx.phi_action` with `stx.TaylorExp`, and
+`stx.expm`, `stx.inv`, `stx.phi_action` with `stx.TaylorExp`, and
 `stx.LanczosFunction` and `stx.ArnoldiFunction`.
 
 The problem sizes are chosen to run in seconds on a CPU. A GPU is optional: on a
@@ -105,7 +105,7 @@ u0 = jnp.asarray(np.exp(-((X - 0.3) ** 2 + (Y - 0.3) ** 2) / 0.01).ravel())
 print("unknowns:", A.shape[0])
 print("cell Péclet number b h / (2ν):", bx * h / (2 * nu))
 for name, op, dense in [("A", A, A_dense), ("D", D, D_dense)]:
-    product = stx.compute(stx.apply(op, u0)).value
+    product = stx.compute(op @ u0)
     print(f"{name} u0 matches the dense matrix:", bool(np.allclose(product, dense @ u0)))
 ```
 
@@ -151,18 +151,25 @@ by $e^{t(\lambda_i + \lambda_j)}$ and an inverse transform. The plan states it.
 
 ```python
 t = 0.2
-flow = stx.apply(stx.exp(t * D), u0)
-print(stx.explain(flow, brief=True))
-diffused = jax.jit(lambda u: stx.compute(stx.apply(stx.exp(t * D), u)))(u0)
+print(stx.explain(stx.expm(t * D) @ u0, brief=True))
+
+
+@jax.jit
+@stx.compute
+def diffuse(u):
+    return stx.expm(t * D) @ u
+
+
+diffused = diffuse(u0)
 reference = expm(t * D_dense) @ np.asarray(u0)
-error = np.abs(diffused.value - reference).max() / np.abs(reference).max()
+error = np.abs(diffused - reference).max() / np.abs(reference).max()
 print("e^{tD} u0 matches SciPy expm to 1e-12:", bool(error < 1e-12))
 ```
 
 ```text
 apply(K, y)
   through_a_form  (K)
-    scalar_function_of_eigen  (K)
+    matrix_function_of_eigen  (K)
       separate_eigen_axes  (K.operand)
         separate_with_identity  (K.operand.terms[0].factors[1], K.operand.terms[0].factors[0])
           diagonalize_tridiagonal_toeplitz  (K.operand.terms[0].factors[0])
@@ -180,13 +187,18 @@ as the inverse of an exponential, and the planner solves with it in the same
 eigenbasis, dividing by $e^{t(\lambda_i + \lambda_j)}$ instead of multiplying. The
 forward data here are exact, so the original bump comes back. With noisy data the
 division by factors as small as $e^{-8\nu t / h^2}$ is what makes the backward
-problem ill-posed.
+problem ill-posed. The plan still checks the answer: it applies $e^{tD}$ to the
+result and compares with the data it was given.
 
 ```python
-backward = jax.jit(lambda u: stx.compute(stx.apply(stx.inv(stx.exp(t * D)), u), check=False))(
-    diffused.value
-)
-print("e^{-tD} e^{tD} u0 recovers u0 to 1e-10:", bool(np.abs(backward.value - u0).max() < 1e-10))
+@jax.jit
+@stx.compute
+def undiffuse(u):
+    return stx.inv(stx.expm(t * D)) @ u
+
+
+backward = undiffuse(diffused)
+print("e^{-tD} e^{tD} u0 recovers u0 to 1e-10:", bool(np.abs(backward - u0).max() < 1e-10))
 print(f"amplification of the backward flow below e^(8νt/h²) ≈ {np.exp(8 * nu * t / h**2):.0f}")
 ```
 
@@ -204,16 +216,22 @@ series that touches $M$ only through products with vectors. With a single right-
 side it is the exponential action $e^{tA}u_0$.
 
 ```python
-taylor = stx.TaylorExp(rtol=1e-12, max_terms=40, scale=16)
-advected = jax.jit(lambda u: stx.compute(stx.phi_action(t * A, u, method=taylor)))(u0)
+taylor = stx.TaylorExp(rtol=1e-12, max_terms=40, num_substeps=16)
+
+
+@jax.jit
+@stx.compute
+def advect(u):
+    return stx.phi_action(t * A, u, method=taylor)
+
+
+advected = advect(u0)
 reference = expm(t * A_dense) @ np.asarray(u0)
-error = np.abs(advected.value - reference).max() / np.abs(reference).max()
-print("status:", advected.status_name)
+error = np.abs(advected - reference).max() / np.abs(reference).max()
 print("e^{tA} u0 matches SciPy expm to 1e-12:", bool(error < 1e-12))
 ```
 
 ```text
-status: OK
 e^{tA} u0 matches SciPy expm to 1e-12: True
 ```
 
@@ -249,7 +267,7 @@ with stx.use_backend("numpy"):
         exact = expm(span * dense) @ start
         krylov[label] = [
             np.linalg.norm(
-                stx.compute(stx.apply(stx.exp(span * op), start, method=Method(m, rtol=1e3))).value
+                stx.compute(stx.apply(stx.expm(span * op), start, method=Method(m, rtol=1e3)))
                 - exact
             )
             / np.linalg.norm(exact)
@@ -301,7 +319,7 @@ started here with one ETD1 step.
 
 ```python
 rate, final = 10.0, 0.4
-stepper = stx.TaylorExp(rtol=1e-12, max_terms=30, scale=8)
+stepper = stx.TaylorExp(rtol=1e-12, max_terms=30, num_substeps=8)
 
 
 def etd(op, rate, u, count, order):
@@ -316,12 +334,11 @@ def etd(op, rate, u, count, order):
         u, previous = carry
         now = reaction(u)
         sides = (u, tau * now) if order == 1 else (u, tau * now, tau * (now - previous))
-        return stx.compute(stx.phi_action(M, *sides, method=stepper)).value, now
+        return stx.compute(stx.phi_action(M, *sides, method=stepper)), now
 
     previous = reaction(u)
     if order == 2:  # one ETD1 step supplies N_{k-1}
-        first = stx.phi_action(M, u, tau * previous, method=stepper)
-        u = stx.compute(first).value
+        u = stx.compute(stx.phi_action(M, u, tau * previous, method=stepper))
     return jax.lax.fori_loop(order - 1, count, step, (u, previous))[0]
 
 
@@ -387,7 +404,7 @@ guess = jnp.array([0.008, 0.8, 0.7])
 
 def misfit(params):
     op = advection_diffusion(*params)
-    u = stx.compute(stx.phi_action(t * op, u0, method=taylor)).value
+    u = stx.compute(stx.phi_action(t * op, u0, method=taylor))
     return 0.5 * jnp.sum((u - observed) ** 2)
 
 

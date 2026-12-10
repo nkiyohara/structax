@@ -36,8 +36,9 @@
 #
 # **You'll use:** `stx.toeplitz`, `stx.hankel` and `stx.assume`
 # ([Operators](../reference/operators.md)), `stx.RandomizedSVD`
-# ([Methods](../reference/methods.md)), and `stx.solve`, `stx.singular_triplets` and
-# `stx.explain` ([Queries](../reference/queries.md)).
+# ([Methods](../reference/methods.md)), `stx.inv` and `stx.singular_triplets`
+# ([Queries](../reference/queries.md)), and `@stx.compute` and `stx.explain`
+# ([Planning](../reference/planning.md)).
 
 # %%
 import jax
@@ -47,7 +48,7 @@ import numpy as np
 import structax as stx
 
 jax.config.update("jax_enable_x64", True)
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 rng = np.random.default_rng(0)
 
 # %% [markdown]
@@ -120,7 +121,7 @@ def normal_operator(lam):
     return stx.assume(gram + lam * stx.identity(n), stx.positive_definite)
 
 
-print(stx.explain(stx.solve(normal_operator(1e-2), jnp.asarray(rhs)), limits=NO_FORM, brief=True))
+print(stx.explain(stx.inv(normal_operator(1e-2)) @ jnp.asarray(rhs), limits=NO_FORM, brief=True))
 
 # %% [markdown]
 # **What Structax did.** It combined the Toeplitz Gram and $\lambda I$ into one
@@ -130,21 +131,24 @@ print(stx.explain(stx.solve(normal_operator(1e-2), jnp.asarray(rhs)), limits=NO_
 #
 # ## How much to regularize
 #
-# $\lambda$ enters the plan as an array, so `jax.jit` compiles the superfast solve
-# once and `jax.vmap` runs it for a grid of values.
+# $\lambda$ enters the plan as an array. Decorated with `@stx.compute`, the solve is
+# an ordinary function of $\lambda$: `jax.jit` compiles the superfast solve once and
+# `jax.vmap` runs it for a grid of values. Had any solve failed its checks, its
+# answer would be NaN, never a plausible wrong number.
 
 
 # %%
 @jax.jit
 @jax.vmap
+@stx.compute(limits=NO_FORM)
 def reconstruct(lam):
-    return stx.compute(stx.solve(normal_operator(lam), jnp.asarray(rhs)), limits=NO_FORM)
+    return stx.inv(normal_operator(lam)) @ jnp.asarray(rhs)
 
 
 lams = jnp.asarray([1e-6, 1e-4, 1e-3, 1e-2, 1e-1])
 answers = reconstruct(lams)
-errors = np.linalg.norm(np.asarray(answers.value) - profile, axis=1) / np.linalg.norm(profile)
-print("statuses:", sorted({stx.Status(int(s)).name for s in np.asarray(answers.status)}))
+errors = np.linalg.norm(np.asarray(answers) - profile, axis=1) / np.linalg.norm(profile)
+print("every answer finite:", bool(np.isfinite(np.asarray(answers)).all()))
 for value, error in zip(np.asarray(lams), errors):
     print(f"λ = {value:.0e}: relative error {error:.3f}")
 best = int(np.argmin(errors))
@@ -156,7 +160,7 @@ gram = F.conj().T @ (weights[:, None] * F)
 print("moments match the dense Gram:", bool(np.allclose(gram[:, 0], moments, atol=1e-12)))
 for k, lam in enumerate(np.asarray(lams)):
     dense = np.linalg.solve(gram + lam * np.eye(n), F.conj().T @ (weights * samples))
-    close = np.allclose(answers.value[k], dense, rtol=0, atol=1e-8 * abs(dense).max())
+    close = np.allclose(answers[k], dense, rtol=0, atol=1e-8 * abs(dense).max())
     print(f"λ = {lam:.0e} matches a dense solve:", close)
 eigenvalues = np.linalg.eigvalsh(gram)
 
@@ -181,9 +185,9 @@ figure = Figure(
     width=900,
 )
 panel = figure.panel(xlabel="position j / n", ylabel="value", ylim=(-0.5, 1.75))
-panel.line(t, np.asarray(answers.value[0]).real, color="muted", label="λ = 10⁻⁶", thin=True)
+panel.line(t, np.asarray(answers[0]).real, color="muted", label="λ = 10⁻⁶", thin=True)
 panel.line(t, profile, color="fg", label="true profile", dashed=True, thin=True)
-panel.line(t, np.asarray(answers.value[best]).real, color="blue", label=best_label)
+panel.line(t, np.asarray(answers[best]).real, color="blue", label=best_label)
 panel = figure.panel(
     xlabel="eigenvalue index",
     xlim=(0, n),
@@ -226,9 +230,9 @@ H = stx.hankel(jnp.asarray(h[:m]), row=jnp.asarray(h[m - 1 :]))
 
 
 @jax.jit
+@stx.compute(limits=NO_FORM)
 def top_triplets(key):
-    svd = stx.singular_triplets(H, k=2, method=stx.RandomizedSVD(oversampling=8), key=key)
-    return stx.compute(svd, limits=NO_FORM).unwrap()
+    return stx.singular_triplets(H, k=2, method=stx.RandomizedSVD(oversampling=8), key=key)
 
 
 left, values, right = top_triplets(jax.random.key(2))

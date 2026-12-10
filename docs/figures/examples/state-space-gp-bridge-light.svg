@@ -23,7 +23,7 @@
 </style>
 <rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
 <text class="title" x="24" y="32">Matérn-3/2 bridges pinned at both ends</text>
-<text class="subtitle" x="24" y="52">The first 50 times; conditional mean ± 2 sd from LinearGaussianSSM.bridge, and four draws</text>
+<text class="subtitle" x="24" y="52">The first 50 times; conditional mean ± 2 sd from LinearGaussianStateSpace.bridge, and four draws</text>
 <line class="grid" x1="72.0" x2="740.0" y1="270.0" y2="270.0"/>
 <text class="tick" x="64.0" y="274.0" text-anchor="end">-2</text>
 <line class="grid" x1="72.0" x2="740.0" y1="194.0" y2="194.0"/>

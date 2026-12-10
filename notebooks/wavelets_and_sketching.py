@@ -21,10 +21,11 @@
 # randomized trace estimator reads the trace of an operator from a handful of products
 # with it. Each is an operator here, and each is checked against an exact answer.
 #
-# **You'll use:** `stx.wavelet`, `stx.sparse_sketch`, `stx.kron_sum` and `stx.Limits`
-# ([Operators](../reference/operators.md)), `stx.Hutchinson`, `stx.HutchPP` and
-# `stx.XTrace` ([Methods](../reference/methods.md)), and `stx.trace`, `stx.lstsq` and
-# `stx.explain` ([Queries](../reference/queries.md)).
+# **You'll use:** `stx.wavelet`, `sparse_sketch` from `stx.randomized`, `stx.kron_sum`
+# and `stx.Limits` ([Operators](../reference/operators.md)), `stx.Hutchinson`,
+# `stx.HutchPP` and `stx.XTrace` ([Methods](../reference/methods.md)), `stx.inv`,
+# `stx.trace` and `stx.lstsq` ([Queries](../reference/queries.md)), and the
+# `@stx.compute` decorator with `stx.explain` ([Planning](../reference/planning.md)).
 #
 # **Hardware: GPU optional, recommended only for larger sizes.** Every cell runs on a
 # CPU, and the sizes are kept small so that the notebook finishes quickly. A Colab GPU
@@ -36,9 +37,10 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
+from structax.randomized import sparse_sketch
 
 jax.config.update("jax_enable_x64", True)
-NO_FORM = stx.Limits(form=0)
+NO_FORM = stx.Limits(max_dense_entries=0)
 rng = np.random.default_rng(0)
 
 # %% [markdown]
@@ -51,7 +53,7 @@ rng = np.random.default_rng(0)
 # filters are orthonormal, so $W^\mathsf{H} W = I$: the inverse is the adjoint and
 # $\log\lvert\det W\rvert = 0$.
 #
-# `NO_FORM = stx.Limits(form=0)` forbids every plan from forming matrix entries. Each
+# `NO_FORM = stx.Limits(max_dense_entries=0)` forbids every plan from forming matrix entries. Each
 # query below runs on the filter bank alone. Wrapping the queries in `jax.jit` compiles
 # the whole plan into one program.
 
@@ -70,9 +72,9 @@ f = jnp.asarray(signal)
 
 @jax.jit
 def analyze(x):
-    coefficients, logabsdet = stx.compute((stx.apply(W, x), stx.logabsdet(W)), limits=NO_FORM)
-    restored = stx.compute(stx.apply(W.H, coefficients.value), limits=NO_FORM)
-    return coefficients.value, logabsdet.value, restored.value
+    coefficients, logabsdet = stx.compute((W @ x, stx.logabsdet(W)), limits=NO_FORM)
+    restored = stx.compute(W.H @ coefficients, limits=NO_FORM)
+    return coefficients, logabsdet, restored
 
 
 c, logabsdet, restored = analyze(f)
@@ -134,7 +136,7 @@ def regularized(lam):
     return stx.identity(n) + lam * penalty
 
 
-print(stx.explain(stx.solve(regularized(jnp.asarray(1e-2)), y), limits=NO_FORM, brief=True))
+print(stx.explain(stx.inv(regularized(jnp.asarray(1e-2))) @ y, limits=NO_FORM, brief=True))
 
 # %% [markdown]
 # The estimate $x_\lambda = H_\lambda y$, with $H_\lambda = (I + \lambda
@@ -151,10 +153,10 @@ print(stx.explain(stx.solve(regularized(jnp.asarray(1e-2)), y), limits=NO_FORM, 
 
 
 # %%
+@stx.compute(limits=NO_FORM)
 def fit(lam):
-    K = regularized(lam)
-    x, dof = stx.compute((stx.solve(K, y), stx.trace(stx.inv(K))), limits=NO_FORM)
-    return x.value, dof.value
+    H = stx.inv(regularized(lam))
+    return H @ y, stx.trace(H)
 
 
 lams = jnp.geomspace(1e-4, 1e-1, 13)
@@ -206,11 +208,11 @@ show(figure)
 #
 # ## A sparse embedding for tall least squares
 #
-# `stx.sparse_sketch((m, N), key=...)` draws an $m \times N$ matrix $S$ with
-# `sparsity` nonzeros per column, each $\pm 1/\sqrt{\text{sparsity}}$ in a random row.
+# `sparse_sketch((m, N), key=..., num_nonzeros_per_column=s)` draws an $m \times N$
+# matrix $S$ with $s$ nonzeros per column, each $\pm 1/\sqrt{s}$ in a random row.
 # With one nonzero per column it is CountSketch; with a few it is an OSNAP embedding.
 # The draw happens once, from the key, and only the row indices and signs are stored,
-# so $SA$ costs $O(\text{sparsity} \cdot \operatorname{nnz}(A))$.
+# so $SA$ costs $O(s \cdot \operatorname{nnz}(A))$.
 #
 # If $S$ nearly preserves the norm of every vector in the span of $[A \;\; b]$, that
 # is, the singular values of $SU$ lie in $[1 - \varepsilon, 1 + \varepsilon]$ for an
@@ -222,10 +224,10 @@ show(figure)
 N, d, m = 20_000, 30, 600
 A = rng.standard_normal((N, d)) * np.geomspace(1, 1e-2, d)
 b = A @ rng.standard_normal(d) + 0.5 * rng.standard_normal(N)
-S = stx.sparse_sketch((m, N), key=0, sparsity=4)
+S = sparse_sketch((m, N), key=0, num_nonzeros_per_column=4)
 
 U = np.linalg.qr(np.column_stack([A, b]))[0]
-SU = stx.compute(stx.apply(S, jnp.asarray(U)), limits=NO_FORM).unwrap()
+SU = stx.compute(S @ jnp.asarray(U), limits=NO_FORM)
 singular_values = np.linalg.svd(np.asarray(SU), compute_uv=False)
 print(S, "stores", S.buckets.shape, "row indices and as many signs")
 print(f"singular values of S U in [{singular_values.min():.2f}, {singular_values.max():.2f}]")
@@ -235,11 +237,11 @@ print(f"singular values of S U in [{singular_values.min():.2f}, {singular_values
 # matrix, by applying $S$ to the columns of $A$, and never forms $S$.
 
 # %%
-Sb = stx.compute(stx.apply(S, jnp.asarray(b)), limits=NO_FORM).unwrap()
+Sb = stx.compute(S @ jnp.asarray(b), limits=NO_FORM)
 sketched = stx.lstsq(S @ stx.dense(jnp.asarray(A)), Sb)
 print(stx.explain(sketched, brief=True))
 
-x_sketch = np.asarray(stx.compute(sketched).unwrap())
+x_sketch = np.asarray(stx.compute(sketched))
 x_exact = np.linalg.lstsq(A, b, rcond=None)[0]
 ratio = np.linalg.norm(A @ x_sketch - b) / np.linalg.norm(A @ x_exact - b)
 print(f"‖A x̃ - b‖ / ‖A x* - b‖ = {ratio:.4f}")
@@ -269,7 +271,7 @@ p, kappa2 = 32, 0.01
 grid = p * p
 precision = stx.kron_sum(stx.tridiagonal_toeplitz(p), stx.tridiagonal_toeplitz(p))
 precision = precision + kappa2 * stx.identity(grid)
-exact = float(stx.compute(stx.trace(stx.inv(precision)), limits=NO_FORM).unwrap())
+exact = float(stx.compute(stx.trace(stx.inv(precision)), limits=NO_FORM))
 
 mu = 2 - 2 * np.cos(np.pi * np.arange(1, p + 1) / (p + 1))
 reference = np.sum(1 / (mu[:, None] + mu[None, :] + kappa2))
@@ -299,9 +301,9 @@ with stx.use_backend("numpy"):
         for probes in budgets:
             draws = [
                 stx.compute(
-                    stx.trace(covariance, method=method(probes), key=np.int64(seed)),
+                    stx.trace(covariance, method=method(num_probes=probes), key=np.int64(seed)),
                     limits=NO_FORM,
-                ).unwrap()
+                )
                 for seed in range(seeds)
             ]
             errors[name].append(np.sqrt(np.mean((np.array(draws) - exact) ** 2)) / exact)

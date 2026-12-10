@@ -122,24 +122,24 @@
 <clipPath id="structured-layers-scaling-clip-1"><rect x="515.0" y="94.0" width="365.0" height="254.0"/></clipPath>
 <g clip-path="url(#structured-layers-scaling-clip-1)">
 <polyline class="line s-muted dashed" points="549.5,237.1 622.7,201.9 696.0,166.6 769.2,131.3 842.5,96.0"/>
-<polyline class="line s-blue" points="549.5,313.3 622.7,301.8 696.0,290.1 769.2,278.3 842.5,266.5"/>
-<circle class="dot f-blue" cx="549.5" cy="313.3" r="3.5"/>
-<circle class="dot f-blue" cx="622.7" cy="301.8" r="3.5"/>
-<circle class="dot f-blue" cx="696.0" cy="290.1" r="3.5"/>
-<circle class="dot f-blue" cx="769.2" cy="278.3" r="3.5"/>
-<circle class="dot f-blue" cx="842.5" cy="266.5" r="3.5"/>
-<polyline class="line s-orange" points="549.5,269.6 622.7,258.1 696.0,246.4 769.2,234.7 842.5,222.9"/>
-<circle class="dot f-orange" cx="549.5" cy="269.6" r="3.5"/>
+<polyline class="line s-blue" points="549.5,322.2 622.7,311.0 696.0,299.4 769.2,287.6 842.5,275.9"/>
+<circle class="dot f-blue" cx="549.5" cy="322.2" r="3.5"/>
+<circle class="dot f-blue" cx="622.7" cy="311.0" r="3.5"/>
+<circle class="dot f-blue" cx="696.0" cy="299.4" r="3.5"/>
+<circle class="dot f-blue" cx="769.2" cy="287.6" r="3.5"/>
+<circle class="dot f-blue" cx="842.5" cy="275.9" r="3.5"/>
+<polyline class="line s-orange" points="549.5,269.7 622.7,258.1 696.0,246.4 769.2,234.7 842.5,222.9"/>
+<circle class="dot f-orange" cx="549.5" cy="269.7" r="3.5"/>
 <circle class="dot f-orange" cx="622.7" cy="258.1" r="3.5"/>
 <circle class="dot f-orange" cx="696.0" cy="246.4" r="3.5"/>
 <circle class="dot f-orange" cx="769.2" cy="234.7" r="3.5"/>
 <circle class="dot f-orange" cx="842.5" cy="222.9" r="3.5"/>
-<polyline class="line s-green" points="549.5,332.4 622.7,332.4 696.0,332.4 769.2,332.4 842.5,332.4"/>
-<circle class="dot f-green" cx="549.5" cy="332.4" r="3.5"/>
-<circle class="dot f-green" cx="622.7" cy="332.4" r="3.5"/>
-<circle class="dot f-green" cx="696.0" cy="332.4" r="3.5"/>
-<circle class="dot f-green" cx="769.2" cy="332.4" r="3.5"/>
-<circle class="dot f-green" cx="842.5" cy="332.4" r="3.5"/>
+<polyline class="line s-green" points="549.5,332.8 622.7,332.8 696.0,332.8 769.2,332.8 842.5,332.8"/>
+<circle class="dot f-green" cx="549.5" cy="332.8" r="3.5"/>
+<circle class="dot f-green" cx="622.7" cy="332.8" r="3.5"/>
+<circle class="dot f-green" cx="696.0" cy="332.8" r="3.5"/>
+<circle class="dot f-green" cx="769.2" cy="332.8" r="3.5"/>
+<circle class="dot f-green" cx="842.5" cy="332.8" r="3.5"/>
 </g>
 <rect class="legend-box" x="521.0" y="100.0" width="163.0" height="76.0" rx="4"/>
 <text class="legend" x="555.0" y="116.0">dense LU</text>
