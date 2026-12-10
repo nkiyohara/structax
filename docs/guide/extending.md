@@ -14,33 +14,36 @@ A rule is a function whose docstring states the mathematics. The decorators in
 
 | Decorator | What the rule does | Example |
 |---|---|---|
-| [`rewrite`][structax.rules.rewrite] | Offers an equal expression to choose from | Woodbury, block elimination |
-| [`factorization`][structax.rules.factorization] | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
-| [`reduction`][structax.rules.reduction] | Answers a query from smaller queries | $(A B) x = A (B x)$ |
-| [`fact`][structax.rules.fact] | Infers a property | $X X^{\mathsf H}$ is positive semidefinite |
-| [`derivative`][structax.rules.derivative] | Gives the cotangent of a query | The adjoint solve for a solve |
-| [`tangent`][structax.rules.tangent] | Gives the tangent of a query | $\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ |
+| `rewrite` | Offers an equal expression to choose from | Woodbury, block elimination |
+| `factorization` | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
+| `reduction` | Answers a query from smaller queries | $(A B) x = A (B x)$ |
+| `fact` | Infers a property | $X X^{\mathsf H}$ is positive semidefinite |
+| `equivalence` | States an equality between tensor-network representations, used in both directions | $(A \otimes B)^{-1} = A^{-1} \otimes B^{-1}$ |
+| `derivative` | Gives the cotangent of a query | The adjoint solve for a solve |
+| `tangent` | Gives the tangent of a query | $\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ |
 
 `when=` lists every property the rule assumes, and `proof=` names the Lean theorem for
-its identity. Rules are values: a [`Rules`][structax.Rules] set is passed to [`stx.plan`][structax.api.entry.plan] or [`stx.compute`][structax.compute],
-and nothing is registered globally. [`rules.default_rules.extend(rule)`][structax.rules.core.Rules.extend] adds a rule, and
-[`.without("name")`][structax.rules.core.Rules.without] removes one.
+its identity. Rules are values: a `Rules` set is passed to `stx.plan` or `stx.compute`,
+and nothing is registered globally. `stx.default_rules.extend(rule)` adds a rule, and
+`.without("name")` removes one. `Rules.of_kind(...)`, `Rules.equivalences` and
+`Rules.fusion_rules` list the rules of a set by kind.
 
 | Tool | Where | What it is for |
 |---|---|---|
 | `ask(query)` | `structax.ir` | Asks the plan for the answer to a smaller query |
 | `measure(name, value)` | `structax.ir` | Records a diagnostic, such as `iterations`, on the answer |
-| [`@fusion(groups, producers=...)`][structax.rules.fusion] | `structax.rules` | Answers several queries with one computation |
-| [`@reduction(..., batchable=True)`][structax.rules.reduction] | `structax.rules` | Lets independent vector actions be packed into one |
-| [`@reduction(..., offer=...)`][structax.rules.reduction] | `structax.rules` | Proposes a named method to [`stx.Approx`][structax.Approx] |
+| `@fusion(groups, producers=...)` | `structax.rules` | Answers several queries with one computation |
+| `@reduction(..., batchable=True)` | `structax.rules` | Lets independent vector actions be packed into one |
+| `@reduction(..., offer=...)` | `structax.rules` | Proposes a named method to `stx.Auto` |
 | `hold(name, value)`, `held` | `structax.ir`, derivative bodies | Keeps forward values for a derivative or tangent |
 | `producers=`, `via=`, `delegate` | `@derivative`, `@tangent` | Reuses what a specific reduction saved |
+| `FactoredForm(name, parts)` | `structax.rules.forms` | Names the form a `factorization` produces, so that queries can be answered from its parts |
 | `norm_witness(v)` | `structax.rules` | Supplies directions for an independent least-squares check |
-| `estimate(flops, operand_bytes, instructions)` | A [`Limits(target=...)`][structax.Limits] object | Ranks plans by your own cost model |
+| `estimate(flops, operand_bytes, instructions)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
 
 ## A fact
 
-A [`fact`][structax.rules.fact] infers a property of an operator from properties of the parts its body
+A `fact` infers a property of an operator from properties of the parts its body
 returns. This minimal example has no `proof=`; a rule contributed to Structax must
 name a proved Lean theorem, as the reduction below does.
 
@@ -67,9 +70,56 @@ True
 False
 ```
 
+## An equivalence
+
+An `equivalence` states that two representations of the same tensor network are equal.
+Its body takes one annotated operator and yields equal operators built from its
+storage. The planner adds every yielded form to the same e-graph class as the
+original and may use the equality in either direction, so the queries asked of one
+representation can be answered through the other; see
+[Tensors and networks](tensors-and-networks.md). The default set holds the built-in
+ones in `stx.default_rules.equivalences`. This one restates the built-in
+`inverse_kronecker`:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+from structax import rules
+from structax.operators import Inverse, Kronecker
+
+jax.config.update("jax_enable_x64", True)
+
+
+@rules.equivalence(
+    statement="(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹ for square factors.",
+    proof="Structax.Hypergraph.network_kronecker",
+)
+def inverse_of_kron(a: Inverse):
+    source = a.operand
+    if isinstance(source, Kronecker) and all(m == n for m, n in (f.shape for f in source.factors)):
+        yield stx.kron(*(stx.inv(f) for f in source.factors))
+
+
+own = stx.default_rules.without("inverse_kronecker").extend(inverse_of_kron)
+rng = np.random.default_rng(0)
+a = rng.standard_normal((3, 3)) + 3 * np.eye(3)
+b = rng.standard_normal((4, 4)) + 3 * np.eye(4)
+K_inv = stx.inv(stx.kron(stx.dense(jnp.asarray(a)), stx.dense(jnp.asarray(b))))
+diagonal = stx.compute(stx.diagonal(K_inv), rules=own, limits=stx.Limits(max_dense_entries=16))
+np.testing.assert_allclose(diagonal, np.diag(np.linalg.inv(np.kron(a, b))), rtol=1e-10)
+print(len(own.equivalences), own.equivalences[-1].name)
+```
+
+```text
+17 inverse_of_kron
+```
+
 ## A reduction
 
-A [`reduction`][structax.rules.reduction] answers a query from smaller queries. Its body takes the operator, matched
+A `reduction` answers a query from smaller queries. Its body takes the operator, matched
 by the type annotation, asks for sub-answers with `ask`, and combines them through array
 operations that are recorded, not run. This one restates
 $\operatorname{tr}(A \otimes B) = \operatorname{tr} A \cdot \operatorname{tr} B$ in place
@@ -95,13 +145,13 @@ def trace_of_kron(a: Kronecker):
     return reduce(mul, (ask(stx.trace(factor)) for factor in a.factors))
 
 
-own = rules.default_rules.without("trace_kron").extend(trace_of_kron)
+own = stx.default_rules.without("trace_kron").extend(trace_of_kron)
 rng = np.random.default_rng(3)
 a, b = rng.standard_normal((3, 3)), rng.standard_normal((4, 4))
 query = stx.trace(stx.kron(stx.dense(jnp.asarray(a)), stx.dense(jnp.asarray(b))))
 
 t = stx.compute(query, rules=own)
-np.testing.assert_allclose(t.value, np.trace(np.kron(a, b)), rtol=1e-6)
+np.testing.assert_allclose(t, np.trace(np.kron(a, b)), rtol=1e-6)
 print(stx.plan(query, rules=own).explain(brief=True))
 ```
 
@@ -115,13 +165,13 @@ trace(K)
 ```
 
 The body runs once, on symbolic values, when the plan is built. What it does is recorded
-as a program, so the rule runs on every backend, its cost is counted, and [`explain`][structax.explain] names
+as a program, so the rule runs on every backend, its cost is counted, and `explain` names
 it. A body may not branch on array values, and does numerical work only through
 `structax.kernels`.
 
 ## Several queries in one computation
 
-A [`fusion`][structax.rules.fusion] rule answers a group of queries together. Its matcher,
+A `fusion` rule answers a group of queries together. Its matcher,
 `groups(queries, identify)`, reads only structure and yields pairs of a common operator
 and the queries it can answer; `identify(operator)` tells operators that share their
 inputs apart. The body receives the operator and the group and returns one answer per
@@ -130,7 +180,7 @@ charges the shared work once and compares it with answering the queries one by o
 
 This rule stacks several products with one dense matrix into a single matrix product.
 Whether that wins depends on the cost model, so the example also gives the planner
-[a custom target](#a-custom-target) that counts only memory traffic, under which reading
+[a custom cost model](#a-custom-cost-model) that counts only memory traffic, under which reading
 the matrix once beats reading it twice.
 
 ```python
@@ -181,25 +231,25 @@ jax.config.update("jax_enable_x64", True)
 matrix = jnp.asarray(np.random.default_rng(0).standard_normal((300, 400)))
 A = stx.dense(matrix)
 queries = (A @ jnp.ones(400), A @ jnp.arange(400.0))
-rules = stx.rules.default_rules.extend(stacked_products)
-limits = stx.Limits(target=MemoryBound(1e10))
+rules = stx.default_rules.extend(stacked_products)
+limits = stx.Limits(cost_model=MemoryBound(1e10))
 
 first, second = stx.compute(queries, rules=rules, limits=limits)
-np.testing.assert_allclose(first.value, matrix @ jnp.ones(400))
-np.testing.assert_allclose(second.value, matrix @ jnp.arange(400.0))
+np.testing.assert_allclose(first, matrix @ jnp.ones(400))
+np.testing.assert_allclose(second, matrix @ jnp.arange(400.0))
 print(stx.explain(queries, names={A: "A"}, rules=rules, limits=limits, brief=True))
 ```
 
 ```text
-apply(A, y) [1]
-  stacked_products  (A)  [shared by apply(A, y) [1], apply(A, y) [2]]
-apply(A, y) [2]
+apply(A, y[0])
+  stacked_products  (A)  [shared by apply(A, y[0]), apply(A, y[1])]
+apply(A, y[1])
   stacked_products  (A)  [shared]
 ```
 
 By default the matcher sees only the queries you asked. With
 `producers=(rule1, rule2)`, it also sees the calls those reductions make inside other
-queries. For example, [`quad(inv(K), b, method=cg)`][structax.quad] asks for a solve and then takes an
+queries. For example, `stx.quadratic_form(stx.inv(K), b, method=cg)` asks for a solve and then takes an
 inner product with `b`; naming the solve's reduction as a producer lets that solve share
 a CG recurrence with another right-hand side, while the quadratic form still computes
 its own inner product. A query can belong to several proposed groups; the planner
@@ -207,7 +257,7 @@ compares them with the independent reductions and keeps the cheapest.
 
 ### Packing independent actions
 
-A reduction declared with [`@reduction(Apply, batchable=True)`][structax.rules.reduction] promises that applying it
+A reduction declared with `@reduction(Apply, batchable=True)` promises that applying it
 to a matrix of columns gives the same values as applying it to each column, with checks
 that depend only on the coefficient. The planner may then pack the products of several
 solves and estimates, as the built-in shared Krylov reduction does for CG and SLQ. The
@@ -216,9 +266,9 @@ including in their subqueries. When several producers can implement an action, t
 planner compares the shared plans with the independent ones, and only the calls that
 run count toward the cost.
 
-## Offering a method to `stx.Approx`
+## Offering a method to `stx.Auto`
 
-A reduction for a named method can declare `offer=f`. When a caller uses [`stx.Approx`][structax.Approx],
+A reduction for a named method can declare `offer=f`. When a caller uses `stx.Auto()`,
 the planner calls `f(query)`, which reads only shapes, promises and policy settings and
 returns a method with settings for this query, or `None` outside its domain. A reduction
 that forwards its method to a child query can return that child query instead, to offer
@@ -234,7 +284,7 @@ needs. To reuse a value the forward computation already has:
 - A derivative or tangent body with a keyword parameter `held` receives an immutable
   mapping of those values, such as `held["nodes"]`; it is empty when the reduction kept
   nothing.
-- `producers=(reduction,)` on the [`@derivative`][structax.rules.derivative] or [`@tangent`][structax.rules.tangent] limits it to calls
+- `producers=(reduction,)` on the `@derivative` or `@tangent` limits it to calls
   answered by that reduction, so `held` has what it expects. The polar derivative, for
   instance, uses the singular vectors saved by the polar action.
 - With `via=child_query`, the body can call `delegate(value, cotangent)` (or
@@ -248,23 +298,24 @@ custom least-squares reduction calls `stx.rules.norm_witness(v)` with one direct
 right-hand side; the check applies the original coefficient to those directions to
 bound its norm from below. Renaming or replacing a reduction keeps that check.
 
-## A custom target
+## A custom cost model
 
-[`stx.TargetProfile`][structax.TargetProfile] estimates seconds from arithmetic rates, bandwidth and latency (see
+`stx.api.HardwareProfile` estimates seconds from arithmetic rates, bandwidth and
+latency, and `stx.calibrate_hardware()` measures one (see
 [ranking by estimated time](planning-and-limits.md#ranking-by-estimated-time)). Any
 object with a `name` and a method `estimate(flops, operand_bytes, instructions)` that
-returns a nonnegative duration can take its place in [`stx.Limits(target=...)`][structax.Limits], as
+returns a nonnegative duration can take its place in `stx.Limits(cost_model=...)`, as
 `MemoryBound` does above. The planner calls it for each fragment of a candidate plan and
-adds the estimates. Make the target immutable and hashable, since plans are cached on
-their limits; a frozen dataclass with serializable fields also lets [`stx.serialization.plan_summary`][structax.serialization.plan_summary]
+adds the estimates. Make the cost model immutable and hashable, since plans are cached on
+their limits; a frozen dataclass with serializable fields also lets `stx.serialization.plan_summary`
 record it.
 
 ## Updating a sparse factor step by step
 
 Some building blocks work on factors directly rather than on operators. When a
-rank-one change arrives at each step, as in a sequential filter, [`stx.sparse_cholesky_update`][structax.sparse_cholesky_update]
-updates the lower-triangular factor of a fixed sparsity pattern, given as a
-[`structax.structures.sparse_direct.SparseTriangular`][structax.structures.sparse_direct.SparseTriangular], instead of factoring again. Its plan depends
+rank-one change arrives at each step, as in a sequential filter,
+`stx.sparsity.update_sparse_cholesky` updates the lower-triangular factor of a fixed sparsity pattern, given as a
+`structax.structures.sparse_direct.SparseTriangular`, instead of factoring again. Its plan depends
 only on the pattern, so it runs inside `lax.scan`, carrying the factor's values.
 
 ```python
@@ -283,7 +334,8 @@ updates = jnp.array([[0.0, 1.0, 0.5], [0.0, -0.5, 1.0], [0.0, 0.25, 1.0]])
 
 def step(values, vector):
     lower = SparseTriangular(values, rows, cols, (3, 3))
-    update = stx.compute(stx.sparse_cholesky_update(lower, vector), limits=stx.Limits(form=0))
+    query = stx.sparsity.update_sparse_cholesky(lower, vector)
+    update = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     return update.value, update.status
 
 

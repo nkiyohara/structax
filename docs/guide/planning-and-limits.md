@@ -1,15 +1,97 @@
 # Planning and limits
 
 A plan is chosen from the structure of the queries and the promises on their operators,
-before any number is read. This page shows how to read a plan, what it will cost, how
-limits refuse one, what to do when there is no plan, and how to find work that runs
-twice. [How it works](../concepts/how-it-works.md) explains how the planner searches.
+before any number is read. This page covers what a plan guarantees about memory, when
+planning happens, how to read a plan and its cost, how to tighten the limits, and how
+to find work that runs twice. [How it works](../concepts/how-it-works.md) explains how
+the planner searches.
+
+## What the default limit guarantees
+
+With the default [`stx.Limits()`](../reference/planning.md), a plan forms no matrix
+larger than your largest input array. It never falls back to a dense factorization
+because a structured route is missing, and it never switches to an iterative method on
+its own. A query that has no plan within the limits is refused before anything runs,
+with a list of changes that would give one.
+
+A coordinate-sparse matrix with no promises can be applied, but not factored without
+forming it, and forming this one needs 160,000 entries against an input of 1,920:
+
+```python
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+m = 20
+T = 2 * np.eye(m) - np.eye(m, k=1) - np.eye(m, k=-1)
+L = np.kron(T, np.eye(m)) + np.kron(np.eye(m), T)
+rows, cols = np.nonzero(L)
+A = stx.sparse(L[rows, cols], rows, cols, L.shape)
+b = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
+try:
+    stx.plan(stx.solve(A, b), names={A: "A"})
+except stx.PlanningError as error:
+    print(error)
+```
+
+```text
+cannot answer  solve(A, y)
+  at       A
+  missing  lu: forming the matrix needs 160,000 entries; Limits.max_dense_entries is 1,920
+  options  stx.solve(A, y, method=stx.Auto())
+           limits=stx.Limits(max_dense_entries=160000)
+           stx.solve(A, y, method=stx.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
+           stx.assume(A, stx.positive_definite) with method=stx.CG() (also Chebyshev, FlexibleCG, BlockCG)
+           stx.assume(A, stx.hermitian) with method=stx.MINRES()
+```
+
+Each option has been tried by the planner. The fourth promises that $A$ is positive
+definite, which a graph Laplacian with a Dirichlet boundary is, and names conjugate
+gradients:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+m = 20
+T = 2 * np.eye(m) - np.eye(m, k=1) - np.eye(m, k=-1)
+L = np.kron(T, np.eye(m)) + np.kron(np.eye(m), T)
+rows, cols = np.nonzero(L)
+A = stx.assume(stx.sparse(L[rows, cols], rows, cols, L.shape), stx.positive_definite)
+b = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
+x = stx.results(stx.solve(A, b, method=stx.CG(rtol=1e-10)))
+print(x.status_name, int(x.diagnostics.iterations))
+```
+
+```text
+OK 73
+```
+
+??? success "Checked against a dense solve"
+
+    ```python
+    np.testing.assert_allclose(x.value, np.linalg.solve(L, b), rtol=1e-7)
+    ```
+
+`method=stx.Auto()` would let the planner choose an exact rule where one fits and an
+iterative method otherwise. For a fixed sparsity pattern,
+[`stx.sparsity.static_sparse`](../reference/structures.md) gives a sparse Cholesky
+factorization instead; see the [sparse matrices example](../examples/sparse-matrices.md)
+and [SciPy sparse matrices](frameworks-and-backends.md#scipy-sparse-matrices).
+
+`stx.Limits(max_dense_entries=0)` is stricter than the default: it forbids forming any
+matrix, even a small core such as the $k \times k$ capacitance matrix of a Woodbury
+solve. Use it to insist on a matrix-free plan.
 
 ## Structure, not values
 
 Two operators with the same structure and promises get the same plan, whatever their
-entries. A different promise is a different structure. The plan is cached, so
-[`stx.compute`][structax.compute] inside `jax.jit` or a loop plans once.
+entries. A different promise is a different structure.
 
 ```python
 import jax.numpy as jnp
@@ -40,8 +122,8 @@ solve(K, y)
   through_a_form  (K)
     cholesky  (K)
     apply_product  (K)
-      solve_triangular  (the root of K)
-      solve_triangular  (the root of K, adjoint)
+      solve_triangular  (the square-root factor of K)
+      solve_triangular  (the square-root factor of K, adjoint)
 solve(K, y)
   through_a_form  (K)
     lu  (K)
@@ -54,60 +136,59 @@ solve(K, y)
 Without the promise, the planner cannot use a Cholesky factorization and chooses LU.
 It never inspects the matrix to find out that it is positive definite.
 
-### Starting from an array
+## Planning happens at trace time
 
-The planner never reads entries, so it cannot discover structure in a matrix you
-already have. [`stx.diagnose_structure(array)`][structax.diagnose_structure] can: it inspects a concrete 2D array once,
-reports the properties it observes, and suggests builders and promises. It is a hint for
-you to check, not an input to the planner.
+Plans are cached by structure, so planning runs once per structure, not once per call.
+Under `jax.jit` it runs while JAX traces the function. The compiled program holds the
+chosen factorizations and checks and nothing else: a warm call runs no Python and no
+planner.
 
 ```python
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
 
-n = 6
-a = 4 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
-print(stx.diagnose_structure(a))
+jax.config.update("jax_enable_x64", True)
+
+
+@jax.jit
+@stx.compute
+def gaussian_terms(K, y):
+    K_inv = stx.inv(K)
+    return K_inv @ y, stx.logdet(K)
+
+
+rng = np.random.default_rng(0)
+n, k = 1000, 10
+with stx.record_plans() as recording:
+    for step in range(5):
+        d = jnp.asarray(rng.uniform(1.0, 2.0, n))
+        U = jnp.asarray(rng.standard_normal((n, k)))
+        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+        x, logdet = gaussian_terms(K, jnp.ones(n))
+print(len(recording.plans), len(recording.calls))
 ```
 
 ```text
-StructureReport(shape=(6, 6), dtype=float64, density=44.4%, bandwidth=(1, 1))
-Observed: symmetric, hermitian, positive_definite
-Suggestions (check before promising):
-  stx.toeplitz(..., stx.positive_definite)
-  stx.banded(..., ..., stx.positive_definite)
-  stx.dense(..., stx.positive_definite)
+1 1
 ```
 
-Comparisons are relative to the largest entry (`rtol=1e-8` by default), and
-[`positive_definite`][structax.positive_definite] is tested only for nonempty Hermitian inputs of order at most 512;
-otherwise it is `None`. The [`StructureReport`](../reference/planning.md#structax.diagnostics.StructureReport) fields hold each
-observation.
-
-## Derivative plans and column loops
-
-Pass `derivative="reverse"` or `derivative="forward"` to [`stx.explain`][structax.explain], [`stx.cost`][structax.cost],
-[`Plan.explain`][structax.api.Plan.explain], or [`Plan.cost`][structax.api.Plan.cost] to compile and inspect derivative work before running
-any arrays. Reports separate primal and derivative work and identify retained factors
-and contractions. Reverse arithmetic uses a conservative three-times estimate for
-the scalar contraction regions differentiated by the backend, matching the convention
-used for forward directional regions; backend fusion can reduce that work.
-
-[`Limits(column_loops=0)`][structax.Limits] excludes plans that traverse matrix columns in maps, including
-derivative column maps. The default, `None`, leaves the count unrestricted. A selected
-column loop is reported by `explain` and [`InspectionReport.warnings`][structax.api.InspectionReport.warnings]: column-by-column
-actions can require quadratic work or more. Ordinary batch maps do not count.
-
-Automatic preconditioning orders sum terms by structure and keeps structurally tied
-terms together. Reordering a sum therefore does not change which subset is chosen.
+Five calls made one plan, and only the first, which traced the function, reached
+Python. The same holds for `@torch.compile` over `@stx.compute`, and for
+[`Plan.compile()`](../reference/planning.md), which returns a plan whose numerical
+calls run through `jax.jit` or `torch.compile`. Operators pass through the `jax.jit`
+boundary like any pytree, so a function can take `K` as an argument, as above, or build
+it inside from arrays.
 
 ## Reading `explain`
 
-[`plan.explain()`][structax.api.Plan.explain] prints the rule tree, then each rule's statement and source, then the
-promises: those the plan verifies as a side effect of its own work, and those it relies
-on unverified. The cost table comes last. [`stx.explain(queries, names={...})`][structax.explain] labels
-operands by your names instead of their paths.
+[`plan.explain()`](../reference/planning.md) prints the rule tree, then each rule's
+statement and source, then the promises: those the plan verifies as a side effect of
+its own work, and those it relies on unverified. The cost table comes last.
+`stx.explain(queries, names={...})` labels operands by your names instead of their
+paths.
 
 ```python
 import jax.numpy as jnp
@@ -127,40 +208,145 @@ solve(K, y)
   through_a_form  (K)
     cholesky  (K)  [shared by solve(K, y), logdet(K)]
     apply_product  (K)
-      solve_triangular  (the root of K)
-      solve_triangular  (the root of K, adjoint)
+      solve_triangular  (the square-root factor of K)
+      solve_triangular  (the square-root factor of K, adjoint)
 logdet(K)
   through_a_form  (K)
     cholesky  (K)  [shared]
     logdet_congruent  (K)
-      logabsdet_leaf  (the root of K)
+      logabsdet_leaf  (the square-root factor of K)
 
 Rules
 through_a_form  A query on A is the same query on any operator equal to A. For a product with an operator that has no action of its own (an inverse or a matrix function), a determinant or a diagonal, this asks for A in a form that can be solved with or that shows its spectrum, and answers on that. A real query answered through a complex form takes the real part, which is exact. A log determinant is answered on the form only by a rule that shows the form's definiteness.  [Structax.Closure.through_a_form]
-cholesky  A = L Lᴴ with L lower triangular. A breakdown refutes positive definiteness, given that A is Hermitian: only its lower triangle is read.  [Golub & Van Loan, Matrix Computations, 4th ed., §4.2 · Structax.Dense.cholesky]
+cholesky  A = L Lᴴ with L lower triangular. For finite input, a breakdown refutes positive definiteness given that A is Hermitian. The factorization uses the lower triangle.  [Golub & Van Loan, Matrix Computations, 4th ed., §4.2 · Structax.Dense.cholesky]
 apply_product  (A B) x = A (B x).  [Structax.Closure.mul_mulVec]
 solve_triangular  T⁻¹ x by substitution, in the orientation of T. A diagonal entry that is zero relative to its row is reported as `UNRESOLVED`.  [Golub & Van Loan, §3.1 · Structax.Closure.solve_triangular]
 logdet_congruent  log det(X M Xᴴ) = log det M + 2 log |det X| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia.  [Structax.Closure.inertia]
 logabsdet_leaf  The log |det| of a diagonal or triangular matrix is the sum of the logs of the magnitudes of its diagonal; that of a permutation is zero.  [Structax.Closure.logabsdet_leaf]
 verified  K positive_definite
 relied on  K hermitian
-stage | flops | stored entries | depth
-factor | 353334 | 20002 | 4
-solve(K, y) | 51304 | 21607 | 24
-logdet(K) | 506 | 310 | 12
-checks | 42260 | 11580 | 86
+stage       |  flops | stored entries | depth
+factor      | 373335 |          30005 |     7
+solve(K, y) |  51204 |          21507 |    23
+logdet(K)   |    508 |            312 |    13
+checks      |  42260 |          11580 |    86
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
 applies to. `[shared by ...]` marks a node that several queries use and that runs once.
 The Cholesky factorization verifies positive definiteness, since a breakdown would
-refute it; the plan reads only the lower triangle, so Hermitian symmetry is relied on.
-`brief=True` prints the tree alone.
+refute it; it reads only the lower triangle, so Hermitian symmetry is relied on.
+`brief=True` prints the tree alone. For a picture of the same plan, see
+[diagrams](#diagrams).
+
+## Diagrams
+
+`Plan.diagram()` draws the plan's program as a data-flow graph, and a function
+decorated with `@stx.compute` has a `.diagram(...)` method that names the inputs after
+its arguments. The result renders to Mermaid or Graphviz DOT, and to SVG, PNG or PDF
+when Graphviz is installed. The hottest instructions are highlighted, and the checks
+each instruction carries are shown as `!` badges.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+
+
+@stx.compute
+def gaussian_terms(K, y):
+    return stx.inv(K) @ y, stx.logdet(K)
+
+
+G = np.random.default_rng(0).standard_normal((4, 4))
+K = stx.dense(G @ G.T + 4 * np.eye(4), stx.positive_definite)
+print(gaussian_terms.diagram(K, jnp.ones(4)).to_mermaid())
+```
+
+```text
+flowchart LR
+  v0["K: f64[n, n]"]
+  v1["y: f64[n]"]
+  v2["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite"]:::hot
+  v3["solve_triangular<br/>n² FLOPs<br/>! unresolved"]
+  v4["diagonal<br/>! finite"]
+  v5["solve_triangular<br/>n² FLOPs<br/>! positive_definite<br/>! finite<br/>! unresolved<br/>! residual"]
+  v6["constant<br/>2"]
+  v7["abs<br/>n FLOPs"]
+  v8["log<br/>n FLOPs"]
+  v9["sum<br/>n FLOPs"]
+  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved"]
+  v11["output 0"]
+  v12["output 1"]
+  v0 --> v2
+  v2 --> v3
+  v1 --> v3
+  v2 --> v4
+  v2 --> v5
+  v3 --> v5
+  v4 --> v7
+  v7 --> v8
+  v8 --> v9
+  v6 --> v10
+  v9 --> v10
+  v5 --> v11
+  v10 --> v12
+  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+```
+
+The same diagram, rendered:
+
+```mermaid
+flowchart LR
+  v0["K: f64[n, n]"]
+  v1["y: f64[n]"]
+  v2["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite"]:::hot
+  v3["solve_triangular<br/>n² FLOPs<br/>! unresolved"]
+  v4["diagonal<br/>! finite"]
+  v5["solve_triangular<br/>n² FLOPs<br/>! positive_definite<br/>! finite<br/>! unresolved<br/>! residual"]
+  v6["constant<br/>2"]
+  v7["abs<br/>n FLOPs"]
+  v8["log<br/>n FLOPs"]
+  v9["sum<br/>n FLOPs"]
+  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved"]
+  v11["output 0"]
+  v12["output 1"]
+  v0 --> v2
+  v2 --> v3
+  v1 --> v3
+  v2 --> v4
+  v2 --> v5
+  v3 --> v5
+  v4 --> v7
+  v7 --> v8
+  v8 --> v9
+  v6 --> v10
+  v9 --> v10
+  v5 --> v11
+  v10 --> v12
+  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+```
+
+One Cholesky factorization, highlighted as the most expensive instruction, feeds both
+outputs: the two triangular solves of `inv(K) @ y` and the log-diagonal sum of
+`logdet(K)`. The badges name the checks each instruction carries, such as the
+positive-definiteness verified by the factorization and the residual of the solve.
+
+`diagram.to_dot()` gives the Graphviz source, and `diagram.save("plan.svg")` writes a
+file in the format its suffix names. `Plan.diagram(derivative="reverse")` draws the
+reverse-mode program instead, and `checks="full"` expands every check into its own
+instruction. [How it works](../concepts/how-it-works.md#4-one-program) shows the
+diagram of a larger plan.
 
 ## Cost before it runs
 
-[`stx.cost`][structax.cost] evaluates the plan's program symbolically. Name the sizes of stored operands
-to get a formula in those names; [`plan.cost()`][structax.api.Plan.cost] gives the same table in numbers.
+[`stx.cost`](../reference/planning.md) evaluates the plan's program symbolically. Name
+the sizes of stored operands to get a formula in those names; `plan.cost()` gives the
+same table in numbers.
 
 ```python
 import jax.numpy as jnp
@@ -182,109 +368,39 @@ print(stx.plan(queries).cost())
 ```
 
 ```text
-stage | flops | stored entries | depth
-factor | 1/3 m^3 + 2 m^2 + n log₂(n) + 4 n + 322 | 2 m^2 + 4 n + 327 | 21
-solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 13 m + 4 n + 7 | 6 m n + 2 m^2 + 14 m + 3 n + 14 | 35
-logdet(K) | 5 m + 8 n + 23 | 3 m + 6 n + 35 | 40
-checks | 2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + n + 62 | 17 m n + m^2 + 2 m + 81 | 93
+stage       |                                                    flops |                  stored entries | depth
+factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
+solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 4 n + 7 | 6 m n + 2 m^2 + 13 m + 3 n + 14 |    34
+logdet(K)   |                                           5 m + 8 n + 30 |                  3 m + 5 n + 41 |    43
+checks      |    2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + n + 62 |         17 m n + m^2 + 2 m + 81 |    93
 m = 40, n = 64
-stage | flops | stored entries | depth
-factor | 25495 | 3783 | 21
-solve(K, y) | 246223 | 19326 | 35
-logdet(K) | 735 | 539 | 40
-checks | 194446 | 45281 | 93
+stage       |  flops | stored entries | depth
+factor      |  28633 |           5323 |    23
+solve(K, y) | 246183 |          19286 |    34
+logdet(K)   |    742 |            481 |    43
+checks      | 194446 |          45281 |    93
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
-of $C$, and their application along each axis of $y$. The `checks` row includes the
-backward-error measurement of the solve and finiteness checks on both answers.
-`plan.cost().dominant` returns the `(stage, Work)`
-pair with the highest flop count (breaking ties by stored entries), or `None` for an
-empty plan.
+of $C$, and their application along each axis of $y$. The dense equivalent would
+factor an $mn \times mn$ matrix at $\tfrac13 (mn)^3$ flops. The `checks` row includes
+the backward-error measurement of the solve and finiteness checks on both answers.
+`plan.cost().dominant` returns the `(stage, Work)` pair with the highest flop count.
 
-Some convenience builders compute their representation when you call them, before
-any plan exists: [`stx.convolve`][structax.convolve], for example, transforms its kernel once. That work is
+Some builders compute their representation when you call them, before any plan exists:
+`stx.structures.convolution`, for example, transforms its kernel once. That work is
 not part of the plan's cost.
-
-### Ranking by estimated time
-
-Among the plans within the limits, the planner chooses the cheapest. By default,
-cheapest means the fewest coefficient-operator passes when shared and independent
-iterations compete, then the fewest flops, then the fewest stored entries, then the
-fewest instructions. Work shared between queries is counted once.
-
-A [`TargetProfile`][structax.TargetProfile] replaces that order with one objective: estimated seconds on a target.
-The estimate adds arithmetic time, the time to read and write each operand, and an
-optional latency per instruction and sequential step. `Work.depth` adds across
-sequential instructions, grows linearly for scans and logarithmically for associative
-scans, and preserves the body depth for independent maps and batches. Empty work and
-views have zero depth. Arithmetic is partitioned into immutable `kernel_flops` pairs;
-`TargetProfile.kernel_rates` supplies rates for GEMM, GEMV, FFT, TRSM and elementwise
-work, falling back to `flops_per_second` for other classes.
-
-[`stx.calibrate_target(device="cpu")`][structax.calibrate_target] measures deterministic GEMM, GEMV, FFT, triangular
-solve, memory-copy and dispatch workloads. It warms up and synchronizes each operation
-and returns immutable device/dtype metadata. An omitted device uses the backend's
-active default. PyTorch also accepts `"cuda:0"` or `torch.device(...)`; JAX accepts a
-device object or platform string. NumPy accepts `"cpu"`. Calibration is explicit and
-never changes the backend, its device, or a global planner setting.
-
-```python
-import jax.numpy as jnp
-
-import structax as stx
-
-K = stx.diag(jnp.arange(1.0, 9.0, dtype=jnp.float32), stx.positive_definite)
-query = stx.solve(K, jnp.ones(8, dtype=jnp.float32))
-
-measured = stx.plan(query, limits=stx.Limits(target=stx.calibrate_target()))
-target = stx.TargetProfile("gpu", flops_per_second=1e13, bytes_per_second=1e12)
-plan = stx.plan(query, limits=stx.Limits(target=target))
-print([line for line in plan.explain().splitlines() if line.startswith("objective")])
-```
-
-```text
-['objective  gpu: estimated 9.68e-11 s for numerical work before assembly']
-```
-
-The estimate counts logical reads and writes, so backend fusion and cache hits can make
-the real time lower. The limits on formed matrices, flops and stored entries apply as
-before. To rank with a cost model of your own, see
-[a custom target](extending.md#a-custom-target).
-
-### Explicit measurement-based tuning
-
-[`stx.plan(query, tune=True)`][structax.api.entry.plan] measures the top feasible candidate policies on the input
-arrays' active backend and device, then selects the smallest synchronized median.
-`tune_candidates` bounds the number of policies tried (default 5), and `tune_repeats`
-controls repetitions after warmup (default 5). Every candidate must satisfy [`Limits`][structax.Limits]
-before it executes. Candidates returning a failure status are excluded; if none return
-`OK`, tuning raises an error. Tuning with no target first calibrates one on that device.
-
-Tuning reads values and clocks, so use it outside `jax.jit` and differentiation. The
-returned plan can be reused inside JAX transformations. Measurements describe eager
-execution and can rank differently from a fused, compiled application. With
-`tune=False`, planning remains static, deterministic and cached by structure.
-
-`plan.tuning` records immutable candidate times, predictions, the selected index,
-profile, device and dtype. [`plan.telemetry`][structax.api.Plan.telemetry] reports work for factorization, each query
-and checking. Tuned plans additionally report planning/tuning wall time and median
-whole-program execution time; individual stage timings are left unspecified rather
-than inferred from the whole-program measurement. Neither record retains input arrays.
 
 ## Limits
 
-[`stx.Limits`][structax.Limits] caps what a plan may use.
+[`stx.Limits`](../reference/planning.md) caps what a plan may use. Three fields cover
+almost every need:
 
 | Field | Meaning |
 |---|---|
-| `form` | The largest matrix, in entries, that a plan may form from an operator that does not store one. The default is the largest input array ([`stx.to_dense`][structax.to_dense] defaults to 1,000,000 entries when `limits` is omitted). |
-| `flops` | The plan's flop count, evaluated at the input sizes |
-| `memory` | The plan's stored entries, evaluated at the input sizes |
-| `budget` | Maximum count in each search stage: expanded goals, proposed fusions, extraction assignments and candidate policies checked against work limits |
-| `target` | Optional cost model for ranking candidates that meet the limits |
-| `column_loops` | The number of matrix-column maps a plan may use, derivative maps included; `0` forbids them, `None` leaves them unrestricted |
-| `working_dtype` | A wider precision for intermediate work, such as `"float64"`; query values and input derivatives keep their own dtypes |
+| `max_dense_entries` | The largest matrix, in entries, that a plan may form from an operator that does not store one. `None`, the default, allows the largest input array; `0` forbids forming any. `stx.to_dense` allows 1,000,000 entries when `limits` is omitted. |
+| `max_flops` | The plan's flop count, evaluated at the input sizes |
+| `max_stored_entries` | The plan's stored entries, evaluated at the input sizes |
 
 A plan over a limit is refused before it runs. It is never replaced by a cheaper
 approximation; the error states the limit that was exceeded and the limit that would
@@ -301,7 +417,7 @@ G = np.random.default_rng(0).standard_normal((n, n))
 K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
 queries = (stx.solve(K, jnp.ones(n)), stx.logdet(K))
 try:
-    stx.plan(queries, limits=stx.Limits(flops=100_000), names={K: "K"})
+    stx.plan(queries, limits=stx.Limits(max_flops=100_000), names={K: "K"})
 except stx.PlanningError as error:
     print(error)
 ```
@@ -309,98 +425,31 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  flops requires 1/3 input[0].shape[0]^3 + 9 input[0].shape[0] input[0].shape[1] + 2 input[0].shape[0]^2 + 20 input[0].shape[0] + 3 input[0].shape[1] + 17 input[1].shape[0] + 71 = 447404.3333333333, limit 100000
-  options  limits=stx.Limits(flops=447405)
+  missing  the plan needs 1/3·n³ + 13·n² + 39·n + 74 = 467,307 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=467308)
 ```
 
-The `missing` line gives the cost as a formula and its value. `input[i]` is the `i`-th
-array the queries read, in order of appearance: here `input[0]` is the matrix of `K` and
-`input[1]` is the right-hand side. [`stx.cost`][structax.cost] with `names=` gives the same formula in your
-own names.
+??? note "Advanced limits"
 
-## When there is no plan
-
-A coordinate-sparse matrix with no promises can be applied, but not factored without
-forming it, and forming it exceeds the default `form` limit. Structax does not form it
-anyway. It lists what is missing and the changes that would give a plan, and each
-option it lists has been tried.
-
-```python
-import jax.numpy as jnp
-import numpy as np
-
-import structax as stx
-
-m = 20
-T = 2 * np.eye(m) - np.eye(m, k=1) - np.eye(m, k=-1)
-L = np.kron(T, np.eye(m)) + np.kron(np.eye(m), T)
-rows, cols = np.nonzero(L)
-A = stx.sparse(L[rows, cols], rows, cols, L.shape)
-b = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
-try:
-    stx.plan(stx.solve(A, b), names={A: "A"})
-except stx.PlanningError as error:
-    print(error)
-```
-
-```text
-cannot answer  solve(A, y)
-  at       A
-  missing  lu: forming the matrix needs 160000 entries; the limit is 1920
-  options  limits=stx.Limits(form=160000)
-           stx.solve(A, y, method=stx.BiCGSTAB())
-           stx.assume(A, stx.positive_definite) with method=stx.Chebyshev()
-           stx.assume(A, stx.positive_definite) with method=stx.FlexibleCG()
-           stx.solve(A, y, method=stx.FlexibleGMRES())
-           stx.assume(A, stx.positive_definite) with method=stx.BlockCG()
-           stx.solve(A, y, method=stx.BlockGMRES())
-           stx.assume(A, stx.positive_definite) with method=stx.CG()
-           stx.assume(A, stx.hermitian) with method=stx.MINRES()
-           stx.solve(A, y, method=stx.GMRES())
-```
-
-The second option promises that $A$ is positive definite, which a graph Laplacian plus
-a Dirichlet boundary is, and names conjugate gradients.
-
-```python
-import jax
-import jax.numpy as jnp
-import numpy as np
-
-import structax as stx
-
-jax.config.update("jax_enable_x64", True)
-m = 20
-T = 2 * np.eye(m) - np.eye(m, k=1) - np.eye(m, k=-1)
-L = np.kron(T, np.eye(m)) + np.kron(np.eye(m), T)
-rows, cols = np.nonzero(L)
-A = stx.assume(stx.sparse(L[rows, cols], rows, cols, L.shape), stx.positive_definite)
-b = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
-x = stx.compute(stx.solve(A, b, method=stx.CG(rtol=1e-10)))
-
-np.testing.assert_allclose(x.value, np.linalg.solve(L, b), rtol=1e-7)
-print(x.status_name)
-```
-
-```text
-OK
-```
-
-For a fixed sparsity pattern, [`stx.static_sparse`][structax.static_sparse] gives a sparse Cholesky factorization
-instead; see the [sparse matrices example](../examples/sparse-matrices.md) and
-[SciPy sparse matrices](frameworks-and-backends.md#scipy-sparse-matrices).
+    | Field | Meaning |
+    |---|---|
+    | `max_column_loops` | The number of matrix-column maps a plan may use, derivative maps included; `0` forbids them, `None` leaves them unrestricted |
+    | `working_dtype` | A wider precision for intermediate work, such as `"float64"`; query values and input derivatives keep their own dtypes |
+    | `cost_model` | An explicit cost model for ranking the plans that meet the limits; see [ranking by estimated time](#ranking-by-estimated-time) |
+    | `search_budget` | The maximum count in each search stage: saturation, goal expansion, fusion proposals, extraction and candidate policies. Exhaustion raises `SearchBudgetExceeded`. |
 
 ## Finding and reusing repeated work
 
-A plan shares work only among the queries passed to one [`stx.compute`][structax.compute]. Queries made
+A plan shares work only among the queries passed to one `stx.compute`. Queries made
 later on the same values factor again unless you keep the factorization. Two tools
 help:
 
-- [`with stx.inspect() as report:`][structax.inspect] records every plan that runs inside the block.
-  [`report.duplicate_factorizations`][structax.api.InspectionReport.duplicate_factorizations] lists the factorizations of the same arrays that ran
-  more than once, each with a remedy, and `print(report)` lists every call with its
-  location, its cost and the promises it relied on.
-- [`stx.factor(K, serve=...)`][structax.api.factor.factor] factors once and returns an operator that holds the factors.
+- `with stx.record_plans() as recording:` records every plan that runs inside the
+  block. `recording.duplicate_factorizations` lists the factorizations of the same
+  arrays that ran more than once, each with a remedy, and `print(recording)` lists
+  every call with its location, its cost and the promises it relied on.
+- [`stx.factor(K, for_queries=...)`](../reference/planning.md) factors once and returns
+  an operator that holds the factors.
 
 ```python
 import jax
@@ -416,27 +465,22 @@ G = rng.standard_normal((n, n))
 K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
 y1, y2 = jnp.asarray(rng.standard_normal((2, n)))
 
-with stx.inspect() as report:
-    stx.compute(stx.solve(K, y1))
-    stx.compute(stx.solve(K, y2))
-for repeat in report.duplicate_factorizations:
-    print(repeat.form, len(repeat.locations), repeat.remedy)
+with stx.record_plans() as recording:
+    stx.compute(stx.inv(K) @ y1)
+    stx.compute(stx.inv(K) @ y2)
+for repeat in recording.duplicate_factorizations:
+    print(repeat.remedy)
 
-F = stx.factor(K, serve=(stx.solve, stx.logdet))
-with stx.inspect() as report:
-    x1 = stx.compute(stx.solve(F, y1))
-    x2, logdet = stx.compute((stx.solve(F, y2), stx.logdet(F)))
-print(len(report.duplicate_factorizations))
-print(stx.plan(stx.solve(F, y1)).explain(brief=True))
+F = stx.factor(K, for_queries=(stx.solve, stx.logdet))
+with stx.record_plans() as recording:
+    x1 = stx.compute(stx.inv(F) @ y1)
+    x2, logdet = stx.compute((stx.inv(F) @ y2, stx.logdet(F)))
+print(len(recording.duplicate_factorizations))
 ```
 
 ```text
-root 2 Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, serve=...).
+Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, for_queries=...).
 0
-solve(K, y)
-  apply_product  (K)
-    solve_triangular  (within K)
-    solve_triangular  (within K)
 ```
 
 `F` is an operator like any other. `F + stx.low_rank(U)` is solved by the Woodbury
@@ -445,10 +489,10 @@ against `K` as written.
 
 ## Choosing a CG budget from spectral bounds
 
-If every eigenvalue of a positive definite operator lies in a known interval, CG has an a
-priori bound on its relative residual. [`CG.from_spectrum`][structax.methods.CG.from_spectrum] turns that bound into a maximum
-iteration count. The bound holds in exact arithmetic; the run still checks convergence
-on the operator as written.
+If every eigenvalue of a positive definite operator lies in a known interval, CG has an
+a priori bound on its relative residual. `stx.CG.from_spectrum` turns that bound into a
+maximum iteration count. The bound holds in exact arithmetic; the run still checks
+convergence on the operator as written.
 
 ```python
 import jax
@@ -462,9 +506,9 @@ b = jnp.ones_like(d)
 cg = stx.CG.from_spectrum(K, (2.0, 3.0), rtol=1e-5)
 queries = (
     stx.solve(K, b, method=cg),
-    stx.logdet(K, method=stx.SLQ(probes=8, steps=12), key=jax.random.key(0)),
+    stx.logdet(K, method=stx.SLQ(num_probes=8, num_steps=12), key=jax.random.key(0)),
 )
-solution, logdet = stx.compute(queries, limits=stx.Limits(form=0))
+solution, logdet = stx.results(queries, limits=stx.Limits(max_dense_entries=0))
 residual = jnp.linalg.norm(b - d * solution.value) / jnp.linalg.norm(b)
 print(solution.status_name, logdet.status_name, bool(residual <= cg.rtol))
 ```
@@ -473,13 +517,97 @@ print(solution.status_name, logdet.status_name, bool(residual <= cg.rtol))
 OK OK True
 ```
 
-CG solves and SLQ estimates on the same operator in one [`stx.compute`][structax.compute] share their products
-with the operator. Each keeps its own preconditioner, stopping test and probes, and when
-their budgets differ the longer recurrence finishes on its own. Sharing stores several
-Lanczos bases at once; a `memory` limit makes the planner choose independent calls that
-stream one probe at a time instead. The solve meets its tolerance; the log determinant
-reports the standard error across probes, and finite Lanczos quadrature can add error
-even when every probe agrees.
+CG solves and SLQ estimates on the same operator in one `stx.compute` share their
+products with the operator. Each keeps its own preconditioner, stopping test and
+probes, and when their budgets differ the longer recurrence finishes on its own.
+Sharing stores several Lanczos bases at once; a `max_stored_entries` limit makes the
+planner choose independent calls that stream one probe at a time instead. The solve
+meets its tolerance; the log determinant reports the standard error across probes.
+
+## Derivative plans and column loops
+
+Pass `derivative="reverse"` or `derivative="forward"` to `stx.explain`, `stx.cost`,
+`Plan.explain`, `Plan.cost` or `Plan.diagram` to compile and inspect derivative work
+before running any arrays. Reports separate primal and derivative work and list the
+factors reused from the primal plan. Reverse arithmetic uses a conservative
+three-times estimate for the scalar regions differentiated by the backend.
+
+`stx.Limits(max_column_loops=0)` excludes plans that traverse matrix columns in maps,
+including derivative column maps. A selected column loop is reported by `explain` and
+by `recording.warnings`, since column-by-column actions can require quadratic work.
+Ordinary batch maps do not count.
+
+## Ranking by estimated time
+
+Among the plans within the limits, the planner chooses the cheapest. By default,
+cheapest means the fewest coefficient-operator passes when shared and independent
+iterations compete, then the fewest flops, then the fewest stored entries, then the
+fewest instructions. Work shared between queries is counted once.
+
+A `stx.api.HardwareProfile` passed as `Limits(cost_model=...)` replaces that order with
+one objective: estimated seconds on a device. The estimate adds arithmetic time, the
+time to read and write each operand, and an optional latency per instruction and
+sequential step. `stx.calibrate_hardware()` measures GEMM, GEMV, FFT, triangular
+solve, memory-copy and dispatch rates on the active device and returns a profile.
+Calibration is explicit and never changes a global setting.
+
+```python
+import jax.numpy as jnp
+
+import structax as stx
+
+K = stx.diag(jnp.arange(1.0, 9.0, dtype=jnp.float32), stx.positive_definite)
+query = stx.solve(K, jnp.ones(8, dtype=jnp.float32))
+profile = stx.api.HardwareProfile("gpu", flops_per_second=1e13, bytes_per_second=1e12)
+plan = stx.plan(query, limits=stx.Limits(cost_model=profile))
+print([line for line in plan.explain().splitlines() if line.startswith("objective")])
+```
+
+```text
+['objective  gpu: estimated 9.68e-11 s for numerical work before assembly']
+```
+
+The estimate counts logical reads and writes, so backend fusion and cache hits can make
+the real time lower. To rank with a cost model of your own, see
+[a custom cost model](extending.md#a-custom-cost-model).
+
+`stx.plan(query, tune=True)` measures the top feasible candidate policies on the input
+arrays' backend and device, then selects the smallest synchronized median.
+`tune_candidates` bounds the number of policies tried (default 5), and `tune_repeats`
+the repetitions after warmup (default 5). Every candidate must satisfy the limits
+before it executes, and candidates returning a failure status are excluded. Tuning
+reads values and clocks, so use it outside `jax.jit` and differentiation; the returned
+plan can then be closed over by compiled functions. `plan.tuning` records the
+candidate times, and `plan.telemetry` the work of each stage.
+
+## Starting from an array
+
+The planner never reads entries, so it cannot discover structure in a matrix you
+already have. [`stx.suggest_structure(array)`](../reference/planning.md) can: it
+inspects a concrete 2D array once, reports the properties it observes, and suggests
+builders and promises. It is a hint for you to check, not an input to the planner.
+
+```python
+import numpy as np
+
+import structax as stx
+
+n = 6
+a = 4 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
+print(stx.suggest_structure(a))
+```
+
+```text
+StructureSuggestion(shape=(6, 6), dtype=float64, density=44.4%, bandwidth=(1, 1))
+Observed: symmetric, hermitian, positive_definite
+Suggestions (check before promising):
+  stx.toeplitz(..., stx.positive_definite)
+  stx.banded(..., ..., stx.positive_definite)
+  stx.dense(..., stx.positive_definite)
+```
+
+Comparisons are relative to the largest entry (`rtol=1e-8` by default), and
+`positive_definite` is tested only for nonempty Hermitian inputs of order at most 512.
 
 Rule authors can declare their own shared computations and offer methods to
-[`stx.Approx`][structax.Approx]; see [Extending Structax](extending.md).
+`stx.Auto`; see [Extending Structax](extending.md).

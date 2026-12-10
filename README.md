@@ -5,14 +5,15 @@
   <img alt="Structax" height="56" src="https://nkiyohara.github.io/structax/latest/assets/logo-light.svg">
 </picture>
 
-**Structured linear algebra for JAX, planned from the structure of the problem.**
+**Write the matrix you mean. Get its solves, log determinants, variances and gradients
+at the cost its structure allows, planned once at trace time and never by a silent
+dense fallback.**
 
 [![CI](https://github.com/nkiyohara/structax/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nkiyohara/structax/actions/workflows/ci.yml)
 [![Docs](https://github.com/nkiyohara/structax/actions/workflows/docs.yml/badge.svg?branch=main)](https://nkiyohara.github.io/structax/)
 [![PyPI](https://img.shields.io/pypi/v/structax)](https://pypi.org/project/structax/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-257de0)](https://pypi.org/project/structax/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-257de0)](https://github.com/nkiyohara/structax/blob/main/LICENSE)
-[![Lean 4: 797/797 rules, 529 theorems](https://img.shields.io/badge/Lean%204-797%2F797%20rules%2C%20529%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
 
 **[Documentation](https://nkiyohara.github.io/structax/)** ·
 [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) ·
@@ -21,14 +22,16 @@
 
 </div>
 
-Structax is in active pre-1.0 development. APIs may change cleanly between minor versions.
+- **One model, any structure.** Your likelihood code stays the same when the covariance
+  changes from a diagonal plus low rank to a Kronecker product to a block-tridiagonal
+  matrix; Structax chooses the algorithm for each.
+- **No planning cost in the loop.** Under `jax.jit` or `torch.compile`, the plan is made
+  once while the function is traced. The compiled program holds the factorizations,
+  shared by every quantity you asked for, and nothing else.
+- **Gradients you would otherwise derive by hand**, and answers that report a failure
+  instead of returning a plausible wrong number.
 
-
-Write a matrix the way you think of it, as a diagonal plus a low-rank term, a Kronecker
-product, a sparse pattern or a state-space layer, and ask for what you need: solves, log
-determinants, variances, samples. Structax chooses the algorithm from the structure,
-shares work between the quantities you ask for together, checks every answer, and
-differentiates the mathematics rather than the factorization.
+Structax runs on JAX, PyTorch, and NumPy.
 
 ```sh
 pip install structax
@@ -36,7 +39,13 @@ pip install structax
 pip install "jax[cuda12]" structax
 ```
 
-## A first example
+Structax is in pre-1.0 development: APIs may change between minor versions.
+
+## One model, three structures
+
+The function below asks for K⁻¹y, log det K and the variances diag(K⁻¹) of a Gaussian
+model, written as you would write them on paper. The same function then runs on three
+covariance matrices that would each take tens of gigabytes to store.
 
 ```python
 import jax
@@ -46,172 +55,179 @@ import numpy as np
 import structax as stx
 
 jax.config.update("jax_enable_x64", True)
-rng = np.random.default_rng(0)
-n, k = 100_000, 50
-d = rng.uniform(1, 2, n)
-U = rng.standard_normal((n, k))
-y = jnp.asarray(rng.standard_normal(n))
 
 
 @jax.jit
-def solve_and_logdet(d, U, y):
-    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)  # diag(d) + U Uᵀ
-    return stx.compute((stx.solve(K, y), stx.logdet(K)))
+@stx.compute
+def gaussian_terms(K, y):
+    K_inv = stx.inv(K)
+    return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
 
 
-x, logdet = solve_and_logdet(d, U, y)
-print(x.status_name, logdet.status_name)
+def negative_log_likelihood(K, y):
+    alpha, logdet, variances = gaussian_terms(K, y)
+    return 0.5 * (y @ alpha + logdet + y.size * np.log(2 * np.pi)), variances
+
+
+rng = np.random.default_rng(0)
+
+
+def spd(n):
+    g = rng.standard_normal((n, n))
+    return stx.dense(g @ g.T / n + np.eye(n), stx.positive_definite)
+
+
+n = 100_000
+low_rank = stx.diag(rng.uniform(1, 2, n), stx.positive_definite) + stx.low_rank(
+    rng.standard_normal((n, 20))
+)  # diag(d) + U Uᵀ
+kronecker = stx.kron(spd(300), spd(400))  # A ⊗ B on a 300 × 400 grid
+blocks = rng.standard_normal((10_000, 4, 4))
+markov = stx.structures.block_tridiagonal(
+    blocks @ blocks.transpose(0, 2, 1) + 4 * np.eye(4),
+    0.5 * rng.standard_normal((9_999, 4, 4)),
+    None,  # upper blocks: the transposes of the lower ones
+    stx.positive_definite,
+)  # 10,000 time steps of a 4-dimensional state
+
+structures = {"diag + rank 20": low_rank, "300 ⊗ 400": kronecker, "block tridiagonal": markov}
+for name, K in structures.items():
+    n = K.shape[0]
+    y = jnp.asarray(rng.standard_normal(n))
+    value, variances = negative_log_likelihood(K, y)
+    print(f"{name:18} n = {n:>7,}   dense K = {8e-9 * n**2:>3.0f} GB   nll = {value:.6g}")
 ```
 
 ```text
-OK OK
+diag + rank 20     n = 100,000   dense K =  80 GB   nll = 145921
+300 ⊗ 400          n = 120,000   dense K = 115 GB   nll = 202735
+block tridiagonal  n =  40,000   dense K =  13 GB   nll = 78582.6
 ```
 
-<details>
-<summary>The same by hand, with the Woodbury identity and the matrix determinant lemma</summary>
+None of the three matrices is formed. For the diagonal plus low rank, Structax applies
+the Woodbury identity and the matrix determinant lemma around one 20 × 20 Cholesky
+factor; for the Kronecker product, it factors the 300 × 300 and 400 × 400 factors; for
+the block-tridiagonal matrix, it runs one block Cholesky and reads the variances by
+selected inversion. The three answers share each factorization, and every solve is
+checked against K as written.
 
-```python
-W = U / d[:, None]
-L = np.linalg.cholesky(np.eye(k) + U.T @ W)
-z = np.linalg.solve(L.T, np.linalg.solve(L, W.T @ y))
-np.testing.assert_allclose(x.value, y / d - W @ z, rtol=1e-10, atol=1e-12)
-np.testing.assert_allclose(logdet.value, np.log(d).sum() + 2 * np.log(np.diag(L)).sum())
-```
+| | By hand | With Structax |
+|---|---|---|
+| Diagonal plus low rank | Woodbury, the determinant lemma, and a separate formula for diag(K⁻¹) | `negative_log_likelihood(K, y)` |
+| Kronecker product | An eigendecomposition per factor, and diagonals in the Kronecker basis | The same function |
+| Block tridiagonal | A block Cholesky factorization and the selected-inversion recurrence | The same function |
+| `jax.grad` | A derivative per structure, derived and tested by hand | `jax.grad`, which reuses the factorizations and never differentiates them |
+| A failure | NaN, or a plausible wrong number | A status that says what failed |
 
-</details>
-
-K is 100,000 × 100,000 and would take 80 GB stored densely. Structax plans once when
-`jax.jit` traces `solve_and_logdet`, applies the Woodbury identity and the matrix
-determinant lemma, factors one 50 × 50 matrix that both answers share, and checks the
-solve against K as written. Change the expression for K, and Structax chooses different
-rules while the `stx.compute` call stays the same.
+`jax.jit` traces `gaussian_terms` once per structure, and Structax plans during the
+trace; later calls with new numbers run only the compiled program. The same decorators
+stack under `torch.compile` for PyTorch tensors, and a bare `@stx.compute` runs
+eagerly on NumPy arrays.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
   <img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="https://nkiyohara.github.io/structax/latest/figures/plan-light.svg">
 </picture>
 
-## Why Structax
+## How far it scales
 
-- **Plans from structure.** A plan is assembled from 797 small rules, such as
-  `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹`, Woodbury's identity and a Cholesky
-  factorization. `stx.explain` prints the plan and `stx.cost` its work before anything runs.
-- **Shared work.** Quantities asked for together share their factorizations.
-- **Checked answers.** Every result has a status. A failure is NaN with a reason, never a
-  plausible wrong number.
-- **Bounded memory.** No matrix is formed beyond your limits. A plan over a limit is
-  refused before it runs, with the options that would work.
-- **Real derivatives.** `stx.compute` works inside `jax.jit`, `jax.grad`, `jax.jvp` and
-  `jax.vmap`, and the derivative of a solve is another solve with the same factors.
-- **Proved identities.** All 797 default rules cite a Lean 4 theorem: 782 cite one of
-  the 529 theorems in `lean/`, and 15 cite Mathlib directly.
+On one NVIDIA RTX 6000 Ada (48 GB) in float64, after compilation, median of 15 calls,
+with every check included:
 
-## Works with
-
-| Library | What you get | Tested |
-|---|---|---|
-| JAX | The main backend | `jit`, `vmap`, `jvp`, `grad`; float32, float64, complex64, complex128 |
-| Flax NNX, Flax Linen, Equinox | Parameter spaces, Jacobians and Hessians of models as operators | `nnx.jit`, `nnx.value_and_grad`, `jax.jit` over Linen `apply`, `eqx.filter_jit` |
-| PyTorch | Tensors, modules and sparse tensors, with derivatives through `torch.autograd` | Eager, autograd, `torch.func.jvp`, selected plans under `torch.compile` |
-| NumPy / SciPy | An eager NumPy backend, and SciPy sparse matrices in and out | Eager |
-| Lineax | Lineax operators in and out, so a Lineax solver can use a Structax plan | `jax.grad` |
-
-CI tests every backend on CPU. CUDA has been verified on GPU for JAX and PyTorch,
-including solves, log determinants, Krylov methods, sketches, sparse and batched
-operators, sampling and derivatives, except where JAX has no CUDA lowering for `schur`
-and `hessenberg`: matrix functions of non-Hermitian operators and Bartels–Stewart
-Sylvester and Lyapunov solves. TPU is untested. Install an integration as an extra, as
-in `pip install "structax[torch]"`; the extras are `torch`, `flax`, `equinox` and
-`lineax`.
-
-## Structures
-
-| You write | The plan | Example |
-|---|---|---|
-| `diag(d) + low_rank(U)` | Woodbury and the matrix determinant lemma on one small Cholesky | [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) |
-| `kron(A, B) + low_rank(u)` | Woodbury around a Kronecker product, factoring only the factors and the core | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
-| `block_tridiagonal(diagonal, lower)` | One block Cholesky for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
-| `lti_ssm(...)`, `causal_ssm(a, b, c, d)` | Scans and FFTs for a state-space layer and its inverse | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
-| `kron_sum(A, A)` | Bartels–Stewart on one Schur form of A, or ADI | [Lyapunov equations](https://nkiyohara.github.io/structax/latest/examples/lyapunov/) |
-| `kron_sum(T, T)`, `static_sparse(...)` | A sine transform, or sparse Cholesky after a fill-reducing ordering | [Poisson equation](https://nkiyohara.github.io/structax/latest/examples/poisson/) |
-| `convolve(kernel, shape)` | FFTs around a diagonal solve, or CG preconditioned by the periodic problem | [Deblurring](https://nkiyohara.github.io/structax/latest/examples/deblurring/) |
-| `sparse(...)`, `static_sparse(...)` | Lanczos for exp(−tL) b, selected inversion, inertia from LDLᴴ | [Graphs](https://nkiyohara.github.io/structax/latest/examples/graphs/) |
-| `toeplitz(c)`, `tiled_kernel(k, X, X)`, `hodlr(...)` | Superfast Toeplitz, batched actions for CG and SLQ, hierarchical Cholesky | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
-| `tensor_train(cores)` | Core-by-core products, CG, exact products of trains | [Tensor trains](https://nkiyohara.github.io/structax/latest/examples/tensor-trains/) |
-| `cp_unfold(...)`, `tucker_unfold(...)`, `rowwise_kron(A, B)` | Products with tensor unfoldings through their factors, never forming the tensor | [Operators](https://nkiyohara.github.io/structax/latest/reference/operators/) |
-| `partial_trace(K, shape=..., axes=...)` | Partial traces that keep Kronecker, block-diagonal and tensor-train structure | [Operators](https://nkiyohara.github.io/structax/latest/reference/operators/) |
-| `wavelet(n)`, `sparse_sketch(shape, key=...)` | Orthogonal Haar and Daubechies transforms, and sparse sign embeddings | [Operators](https://nkiyohara.github.io/structax/latest/reference/operators/) |
-
-Expressions nest: sums, products, Kronecker products, blocks and inverses of these are
-operators too. The queries are `solve`, `lstsq`, `logdet`, `quad`, `diagonal`, `trace`,
-`sample`, eigenvalues and singular values. Matrix functions such as `sqrt(K)` and
-`exp(K)`, the polar factor `polar(A)` and maps of singular values
-`singular_value_function(A, f)` return operators you can query in turn. Beyond these,
-`singular_triplets` takes weighted inner products, `generalized_schur` and
-`pencil_eigenpairs` handle pencils, `principal_angles` compares subspaces,
-`compatible_solve` solves a singular Hermitian system with a known kernel, and
-`symplectic_form(m)` and the `symplectic` promise express symplectic structure.
-
-## Domains
-
-The domain packages are built on the public API, so their answers carry a status like
-any other. Each is imported on first use.
-
-| Package | What it answers |
-|---|---|
-| [`stx.distributions`](https://nkiyohara.github.io/structax/latest/reference/distributions/) | Gaussian and Student-t laws on structured covariances or precisions: densities, draws, exact conditioning with or without noise, marginals, KL divergences and Bures–Wasserstein distances |
-| [`stx.state_space`](https://nkiyohara.github.io/structax/latest/reference/state_space/) | Linear Gaussian state-space models, discrete or sampled exactly from a linear SDE: filtering by a sequential or parallel scan, smoothing, bridges, likelihoods and draws, in time linear in the length |
-| [`stx.riccati`](https://nkiyohara.github.io/structax/latest/reference/riccati/) | Continuous and discrete algebraic Riccati equations, Lyapunov factors, low-rank for structured inputs, and finite-horizon LQR |
-| [`stx.scaling`](https://nkiyohara.github.io/structax/latest/reference/scaling/) | Sinkhorn scaling of a positive kernel to given row and column sums, for stored, structured or implicit kernels |
-| [`stx.curvature`](https://nkiyohara.github.io/structax/latest/reference/curvature/) | K-FAC, EK-FAC, Gauss–Newton, Fisher and BFGS curvature as structured operators |
-| [`stx.implicit`](https://nkiyohara.github.io/structax/latest/reference/implicit/) | Roots, minima and fixed points, differentiated by the implicit function theorem |
-
-## Performance
-
-On one CPU core in float64, after compilation, measured by
-`uv run python -m benchmarks.run`:
-
-| Problem | Structax, n = 2,000 | Dense JAX, n = 2,000 | Structax, n = 10,000 |
+| Problem | Size | Structax | Without structure |
 |---|---|---|---|
-| Solve and log determinant of a sum of two Kronecker products | 1.0 ms | 102 ms | 3.3 ms |
-| Solve and log determinant of two circulant ⊗ tridiagonal terms | 0.45 ms | 100 ms | 2.8 ms |
-| Solve and log determinant of a damped weighted Gram matrix with a rank-8 update | 0.42 ms | 124 ms | 2.2 ms |
-| One Gaussian draw with a diagonal plus rank-8 covariance | 0.11 ms | 134 ms | 0.27 ms |
-| Conjugate gradients on a sparse five-point Laplacian plus the identity | 0.80 ms | 129 ms | 4.2 ms |
+| Diagonal + rank-50 solve and log determinant | n = 1,000,000 | 36 ms | Out of memory: the dense matrix needs 8 TB |
+| Sum of two Kronecker products, solve and log determinant | n = 16,384 | 11 ms | 1,351 ms, dense JAX |
+| 2D five-point Laplacian solve | n = 1,000,000 | 3.5 ms, exact, by sine transforms | 141 ms by matrix-free CG |
+| Kalman filter, 4 states, `parallel=True` | T = 32,768 | 9.0 ms | 3,891 ms by a sequential scan |
 
-Dense JAX forms the n × n matrix and factors it; the benchmark does not run it at
-n = 10,000. The backward-error check of every direct solve is included in these times.
-Planning and compiling happen on the first call and take from a second to a few seconds.
+On one CPU core in float64, measured by `uv run python -m benchmarks.run`:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/scaling-dark.svg">
   <img alt="Time per call against matrix size for Structax and dense JAX" src="https://nkiyohara.github.io/structax/latest/figures/scaling-light.svg">
 </picture>
 
-On one NVIDIA RTX 6000 Ada (48 GB) in float64, after JIT compilation (median of 15 calls, with backward-error checks enabled):
+## When it pays off
 
-| Problem | Size | Structax | Baseline on GPU |
-|---|---|---|---|
-| Diagonal + rank-50 solve and log determinant | n = 16,384 | 1.1 ms | 1,482 ms (dense JAX, 2.1 GB) |
-| Diagonal + rank-50 solve and log determinant | n = 100,000 | 2.1 ms | OOM (dense needs 80 GB) |
-| Diagonal + rank-50 solve and log determinant | n = 1,000,000 | 36 ms | OOM (dense needs 8 TB) |
-| Sum of two Kronecker products, solve and logdet | n = 16,384 (128²) | 11 ms | 1,351 ms (dense JAX, 2.1 GB) |
-| Sum of two Kronecker products, solve and logdet | n = 65,536 (256²) | 32 ms | 34 GB dense matrix |
-| 2D 5-point Laplacian solve (`Limits(form=0)`) | n = 1,000,000 (1000²) | 3.5 ms (exact DST) | 141 ms (matrix-free CG) |
-| `LinearGaussianSSM.filter` (d = 4, `parallel=True`) | T = 32,768 | 9.0 ms | 3,891 ms (sequential scan, 430×) |
+| Structax helps when | Plain `jnp.linalg` is enough when |
+|---|---|
+| n is large enough that an n × n matrix hurts, and you know its structure | the matrix is dense and unstructured, or small |
+| you need several quantities of one matrix: solves, log determinants, variances, draws | you need one solve, once |
+| you differentiate through log determinants or solves | you never differentiate it |
+| the structure changes between experiments | the structure is fixed and you have a tuned routine for it |
+| a silent dense fallback or a NaN in a training loop is expensive | an occasional NaN is acceptable |
 
-## What a plan guarantees
+Structax does not find structure in a dense array; you write it. `stx.suggest_structure`
+can suggest some for an array you already have.
 
-- It solves the problem you wrote: no jitter, truncation or silent approximation.
-- Properties such as `stx.positive_definite` are your promises; a false one is reported
-  when the plan's work checks it.
-- Every answer has a status, and a direct solve is checked against K as written.
-- No matrix is formed beyond your limits, and the cost is known before the plan runs.
-- Derivatives are those of the mathematics; no factorization or iteration is
-  differentiated, except the chosen root of a sample.
+## Structures
 
-The [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/) state these
-precisely.
+| You write | The plan | Example |
+|---|---|---|
+| `diag(d) + low_rank(U)` | Woodbury and the determinant lemma on one small Cholesky factor | [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) |
+| `kron(A, B) + low_rank(u)` | Woodbury around a Kronecker product, factoring only the factors and the core | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
+| `structures.block_tridiagonal(diagonal, lower)` | One block Cholesky for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
+| `einsum("ij,kl->ik\|jl", A, B)`, any contraction | The same plans as the structured builders, through one e-graph | [Tensors and networks](https://nkiyohara.github.io/structax/latest/guide/tensors-and-networks/) |
+| `sparsity.static_sparse(...)`, `toeplitz(c)`, `structures.hodlr(...)` | Sparse Cholesky, superfast Toeplitz, hierarchical factorizations | [Operators and queries](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/) |
+| `state_space.lti_state_space(...)`, `structures.tensor_train(cores)` | Scans and FFTs for state-space layers; core-by-core tensor-train products | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
+
+Expressions nest: sums, products, Kronecker products, blocks and inverses of these are
+operators too. The [operators guide](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/) lists every
+builder and query.
+
+## Works with
+
+| Library | What you get | Tested |
+|---|---|---|
+| JAX | The main backend | `jit`, `vmap`, `jvp`, `grad`; float32, float64, complex64, complex128 |
+| Flax NNX, Flax Linen, Equinox | Parameter coordinates, Jacobians and Hessians of models as operators | `nnx.jit`, `nnx.value_and_grad`, `jax.jit` over Linen `apply`, `eqx.filter_jit` |
+| PyTorch | Tensors, modules and sparse tensors, with derivatives through `torch.autograd` | Eager, autograd, `torch.func.jvp`, `torch.compile` over `@stx.compute` and `Plan.compile()` |
+| NumPy / SciPy | An eager NumPy backend, and SciPy sparse matrices in and out | Eager |
+| Lineax | Lineax operators in and out, so a Lineax solver can use a Structax plan | `jax.grad` |
+
+CI tests every backend on CPU. CUDA has been verified on GPU for JAX and PyTorch,
+except where JAX has no CUDA lowering for `schur` and `hessenberg`: matrix functions of
+non-Hermitian operators and Bartels–Stewart Sylvester and Lyapunov solves. TPU is
+untested. Install an integration as an extra, as in `pip install "structax[torch]"`;
+the extras are `torch`, `flax`, `equinox` and `lineax`. See
+[frameworks and backends](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/).
+
+## Domains
+
+| Package | What it answers |
+|---|---|
+| [`stx.distributions`](https://nkiyohara.github.io/structax/latest/guide/distributions/) | Gaussian and Student-t laws on structured covariances or precisions: densities, draws, conditioning, marginals, KL divergences and Bures–Wasserstein distances |
+| [`stx.state_space`](https://nkiyohara.github.io/structax/latest/guide/state-space-and-control/) | Linear-Gaussian state-space models: filtering by a sequential or parallel scan, smoothing, bridges, likelihoods and draws |
+| [`stx.riccati`](https://nkiyohara.github.io/structax/latest/guide/state-space-and-control/) | Algebraic Riccati equations, Lyapunov factors and finite-horizon LQR |
+| [`stx.curvature`](https://nkiyohara.github.io/structax/latest/guide/curvature/) | K-FAC, EK-FAC, Gauss–Newton, Fisher and BFGS curvature as structured operators |
+| [`stx.implicit`](https://nkiyohara.github.io/structax/latest/guide/derivatives/) | Roots, minima and fixed points, differentiated by the implicit function theorem |
+
+## Correctness
+
+- **Plans from rules.** A plan is assembled from 910 small rules, such as
+  `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹`, Woodbury's identity and a Cholesky factorization.
+  `plan.explain()` prints the plan, `plan.cost` its work and `plan.diagram()` its
+  program before anything runs.
+- **Checked answers.** Every result has a status, and a direct solve is checked against
+  K as written. Properties such as `stx.positive_definite` are your promises; a false
+  one is reported when the plan's work checks it.
+- **Bounded memory.** No matrix larger than your inputs is formed unless you allow it,
+  and a plan over your limits is refused before it runs, with the options that would
+  work. Structax adds no jitter, truncates nothing, and never switches to an iteration
+  on its own.
+- **Derivatives of the mathematics.** No factorization or iteration is differentiated,
+  except the chosen square-root factor of a sample.
+- **Proved identities.** All 910 default rules cite a Lean 4 theorem: 902 cite one of
+  the 610 theorems in `lean/`, and 8 cite Mathlib directly. The library has no `sorry`
+  and no axioms of its own. For a plan, `interop.lean.prove(plan, root)` writes Lean
+  certificates for its exact steps, lists the premises they assume, and reports the
+  iterative and randomized steps it leaves to run-time checks.
+
+[![Lean 4: 910/910 rules, 610 theorems](https://img.shields.io/badge/Lean%204-910%2F910%20rules%2C%20610%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
+
+The [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/) state these precisely, and
+[Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) says what is proved and what is not.
 
 ## Inspired by
 
@@ -231,7 +247,7 @@ precisely.
   Bientinesi, *Linnea: Automatic Generation of Efficient Linear Algebra Programs*, ACM
   TOMS 2021. [doi:10.1145/3446632](https://doi.org/10.1145/3446632)
 
-Each rule that implements a published method cites it, and `stx.explain` prints the
+Each rule that implements a published method cites it, and `plan.explain()` prints the
 sources of the rules in a plan.
 
 ## Contributing

@@ -1,31 +1,16 @@
 # Results and failures
 
-Every query returns a [`Result`][structax.Result]: the `value`, a `status`, and `diagnostics` such as the
-backward error of a solve or the iteration count of a named method. A failure never
-raises inside a computation and never returns a plausible wrong number: its value is
-NaN, and its status says what went wrong.
+Every answer is checked. A failure never returns a plausible wrong number: by default
+its value is NaN, and [`stx.results`](../reference/planning.md) tells you why, with a
+status and diagnostics such as the backward error of a solve or the iteration count of
+a named method.
 
-## Status
+## Two ways to read an answer
 
-[`stx.Status`][structax.Status] has four values, ordered by severity. An answer built from several parts
-takes the worst status of its parts.
-
-| Status | Meaning | What to do |
-|---|---|---|
-| `OK` | Computed, and passed its checks | |
-| `NOT_CONVERGED` | A method you named missed its tolerance | Iterate longer, precondition, or check the precision of your inputs |
-| `UNRESOLVED` | Not confirmable in this precision: near-singular, cancelled or non-finite | More precision, or reformulate |
-| `VIOLATED` | A promise, or a requirement of the query, is false for these values | Fix the model or the promise |
-
-A value that is not `OK` is NaN for floating-point and complex results, zero for
-integers and false for booleans. The same holds for its derivatives.
-
-## Reading a result
-
-[`result.ok`][structax.answers.Result.ok] is true when every entry of the status is `OK`, and [`result.status_name`][structax.answers.Result.status_name]
-gives the name of a scalar status. [`result.unwrap()`][structax.answers.Result.unwrap] returns the value, or raises with
-the status, the diagnostics and a remedy. [`stx.unwrap`][structax.unwrap] does the same for a tuple, list or
-mapping of results.
+`stx.compute` returns the arrays, shaped like the queries you passed: a tuple for a
+tuple, a dict for a dict. `stx.results` takes the same queries and returns a
+[`Result`](../reference/planning.md) for each, holding the `value`, the `status` and
+the `diagnostics`.
 
 ```python
 import jax
@@ -38,33 +23,95 @@ jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)
 d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
 K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+K_inv = stx.inv(K)
 y = jnp.asarray(rng.standard_normal(200))
 
-x, logdet = stx.compute((stx.solve(K, y), stx.logdet(K)))
+x, logdet = stx.compute((K_inv @ y, stx.logdet(K)))
+print(x.shape, logdet.shape)
+
+x, logdet = stx.results((K_inv @ y, stx.logdet(K)))
 print(x.status_name, x.ok, bool(x.diagnostics.backward_error < 1e-15))
-x_value, logdet_value = stx.unwrap((x, logdet))
-print(x_value.shape, float(logdet_value) == float(logdet.value))
+print(x)
 ```
 
 ```text
+(200,) ()
 OK True True
-(200,) True
+Result(value=(200,) float64, status=OK, backward_error=8.39e-18, residual_norm=1e-13, rhs_norm=15.1)
 ```
+
+`result.ok` is true when every entry of the status is `OK`, and `result.status_name`
+gives the name of a concrete scalar status. `result.unwrap()` returns the value, or
+raises `stx.NumericalError` with the status, the diagnostics and a remedy.
+`stx.values(results)` turns a tree of results into the tree of arrays that
+`stx.compute` would have returned.
 
 By default a direct solve checks that its backward error
 $\lVert b - K x \rVert / (\lVert K \rVert \lVert x \rVert + \lVert b \rVert)$ is at the
-level of rounding, with $K$ applied as you wrote it. Pass `check=False` to [`stx.compute`][structax.compute]
-or [`stx.plan`][structax.api.entry.plan] to skip that independent check; the status then reports the checks the
-kernels make anyway, such as a Cholesky breakdown.
+level of rounding, with $K$ applied as you wrote it, not through the factors the plan
+used. Pass `verify_residuals=False` to `stx.compute`, `stx.results` or `stx.plan` to
+skip that independent check. Every other check stays on, including the one that an
+answer marked `OK` is finite.
+
+## Status
+
+[`stx.Status`](../reference/planning.md) has four values, ordered by severity. An
+answer built from several parts takes the worst status of its parts.
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `OK` | Computed, finite, and passed its checks | |
+| `NOT_CONVERGED` | A method you named missed its tolerance | Iterate longer, precondition, or check the precision of your inputs |
+| `UNRESOLVED` | Not confirmable in this precision: near-singular, cancelled or non-finite | More precision, or reformulate |
+| `VIOLATED` | A promise, or a requirement of the query, is false for these values | Fix the model or the promise |
+
+## Failing loudly or quietly
+
+`errors=` chooses what `stx.compute` does with a failed answer.
+
+| `errors=` | A failed floating-point or complex answer | A failed integer or boolean answer |
+|---|---|---|
+| not given | NaN | Raises `stx.NumericalError` |
+| `"nan"` | NaN | Refused before running: NaN cannot be represented |
+| `"raise"` | Raises `stx.NumericalError` | Raises `stx.NumericalError` |
+
+The same keyword works on `@stx.compute(errors=...)`, on `Plan.__call__` and on the
+domain functions, such as `Gaussian.log_prob`. Derivatives of a NaN answer are NaN.
+
+```python
+import jax.numpy as jnp
+
+import structax as stx
+
+D = stx.diag(jnp.array([1.0, 0.0, 2.0]))
+print(stx.compute(stx.inv(D) @ jnp.ones(3)))
+try:
+    stx.compute(stx.inv(D) @ jnp.ones(3), errors="raise")
+except stx.NumericalError as error:
+    print(error)
+
+H = stx.dense(jnp.array([[2.0, 0.0], [0.0, -1.0]]), stx.hermitian)
+try:
+    stx.compute(stx.inertia(H), errors="nan")
+except ValueError as error:
+    print(error)
+```
+
+```text
+[nan nan nan]
+Structax result failed at output with UNRESOLVED, rhs_norm=1.73. Use higher precision or reformulate the operator.
+output has dtype int32, which cannot represent errors="nan". Use stx.results(...) or errors="raise".
+```
+
+`stx.inertia` counts eigenvalues, so its answer is integral. An explicit
+`errors="nan"` on it is refused before anything runs, since an integer cannot be NaN.
 
 ## Inside `jit`, `vmap` and `grad`
 
-Inside `jax.jit` the status is an array, so read `result.status` and `result.value` and
-decide on the device, or return both. [`unwrap()`][structax.answers.Result.unwrap] still works under JAX transformations:
-the check runs when the program executes. Under `vmap` over a `lax.cond`, carry the
-result through the conditional and call `unwrap()` on the batch, so JAX checks only the
-lanes that ran. PyTorch's eager `torch.func.grad` and `torch.func.jvp` also check the
-status.
+Inside `jax.jit` a status is an array. Return it from the compiled function, or decide
+on the device. With `errors="raise"`, the check runs when the compiled program
+executes, and a failure surfaces as a runtime error from JAX. Under `vmap`, each lane
+keeps its own status.
 
 ```python
 import jax
@@ -75,17 +122,21 @@ import structax as stx
 
 @jax.jit
 def solve(d, b):
-    x = stx.compute(stx.solve(stx.diag(d), b))
+    x = stx.results(stx.inv(stx.diag(d)) @ b)
     return x.value, x.status
 
 
 value, status = solve(jnp.array([1.0, 0.0, 2.0]), jnp.ones(3))
-print(int(status) == stx.Status.UNRESOLVED, bool(jnp.isnan(value).all()))
+print(stx.Status(int(status)).name, bool(jnp.isnan(value).all()))
 ```
 
 ```text
-True True
+UNRESOLVED True
 ```
+
+`result.unwrap(mode="checkify")` works with `jax.experimental.checkify`, and
+`mode="assert"` uses PyTorch assertions or a JAX debug callback. PyTorch's eager
+`torch.func.grad` and `torch.func.jvp` also check the status.
 
 ## Each failure in one example
 
@@ -101,7 +152,7 @@ import jax.numpy as jnp
 import structax as stx
 
 K = stx.dense(jnp.array([[1.0, 2.0], [2.0, 1.0]]), stx.positive_definite)
-x = stx.compute(stx.solve(K, jnp.ones(2)))
+x = stx.results(stx.inv(K) @ jnp.ones(2))
 print(x.status_name, x.value)
 ```
 
@@ -121,7 +172,7 @@ import jax.numpy as jnp
 import structax as stx
 
 D = stx.diag(jnp.array([1.0, 0.0, 2.0]))
-x = stx.compute(stx.solve(D, jnp.ones(3)))
+x = stx.results(stx.inv(D) @ jnp.ones(3))
 print(x.status_name, x.value)
 ```
 
@@ -146,7 +197,7 @@ rng = np.random.default_rng(0)
 a = rng.standard_normal((20, 20))
 A = stx.dense(jnp.asarray(a @ a.T + np.eye(20)), stx.positive_definite)
 
-x = stx.compute(stx.solve(A, jnp.ones(20), method=stx.CG(max_iterations=1)))
+x = stx.results(stx.solve(A, jnp.ones(20), method=stx.CG(max_iterations=1)))
 print(x.status_name, int(x.diagnostics.iterations))
 ```
 
@@ -154,12 +205,15 @@ print(x.status_name, int(x.diagnostics.iterations))
 NOT_CONVERGED 1
 ```
 
+In a training loop, this is the difference between a step that is skipped and weights
+that silently fill with NaN or with a half-converged update.
+
 ## Promises
 
-A property such as [`stx.positive_definite`][structax.positive_definite] is a promise about values the planner never
-reads. Pass it when you build a leaf, as in [`stx.dense(M, stx.positive_definite)`][structax.dense], or add
-it to any expression with [`stx.assume(K, ...)`][structax.assume]. A plan reports which promises it checks
-and which it uses unchecked: [`plan.verified`][structax.api.Plan.verified] and [`plan.relied_on`][structax.api.Plan.relied_on] are tuples of
+A property such as `stx.positive_definite` is a promise about values the planner never
+reads. Pass it when you build a leaf, as in `stx.dense(M, stx.positive_definite)`, or
+add it to any expression with `stx.assume(K, ...)`. A plan reports which promises it
+checks and which it uses unchecked: `plan.verified` and `plan.relied_on` are tuples of
 `(path, property)` pairs.
 
 ```python
@@ -174,7 +228,7 @@ rng = np.random.default_rng(1)
 a = rng.standard_normal((5, 5))
 K = stx.assume(stx.dense(jnp.asarray(a @ a.T + np.eye(5))), stx.positive_definite)
 
-plan = stx.plan(stx.solve(K, jnp.ones(5)))
+plan = stx.plan(stx.inv(K) @ jnp.ones(5))
 print(plan.explain(brief=True))
 print("verified ", plan.verified)
 print("relied on", plan.relied_on)
@@ -185,45 +239,46 @@ solve(K, y)
   through_a_form  (K)
     cholesky  (K)
     apply_product  (K)
-      solve_triangular  (the root of K)
-      solve_triangular  (the root of K, adjoint)
+      solve_triangular  (the square-root factor of K)
+      solve_triangular  (the square-root factor of K, adjoint)
 verified  (('K', positive_definite),)
 relied on (('K', hermitian),)
 ```
 
 The Cholesky factorization confirms definiteness given that the matrix is Hermitian, so
-`positive_definite` is verified and [`hermitian`][structax.hermitian] stays relied on. [`stx.explain`][structax.explain] prints the
-same two lists below the rule tree, and [`stx.inspect()`][structax.inspect] collects [`relied_on`][structax.api.InspectionReport.relied_on] across every
-plan run inside its block.
+`positive_definite` is verified and `hermitian` stays relied on. `stx.explain` prints
+the same two lists below the rule tree, and `stx.record_plans()` collects `relied_on`
+across every plan run inside its block.
 
-The properties are `hermitian`, [`skew_hermitian`][structax.skew_hermitian], [`symmetric`][structax.symmetric], [`normal`][structax.normal], [`invertible`][structax.invertible],
-[`diagonally_dominant`][structax.diagonally_dominant], [`positive_diagonal`][structax.positive_diagonal], [`full_column_rank`][structax.full_column_rank], [`full_row_rank`][structax.full_row_rank],
-[`isometry`][structax.isometry], [`unitary`][structax.unitary], [`symplectic`][structax.symplectic], [`positive_semidefinite`][structax.positive_semidefinite] and `positive_definite`;
+The properties are `hermitian`, `skew_hermitian`, `symmetric`, `normal`, `invertible`,
+`diagonally_dominant`, `positive_diagonal`, `full_column_rank`, `full_row_rank`,
+`isometric`, `unitary`, `symplectic`, `positive_semidefinite` and `positive_definite`;
 the [properties reference](../reference/properties.md) states each one and what it
 implies.
 
 A promise belongs to the operator it is attached to. A weight that is a traced array,
-as in `s * stx.identity(n)` inside `jax.grad`, carries no sign, so the sum it sits in is
-not known to be positive definite. Write such a term as
-[`stx.diag(jnp.full(n, s), stx.positive_definite)`][structax.diag] to promise it.
+as in `s * stx.identity(n)` inside `jax.grad`, carries no sign, so the sum it sits in
+is not known to be positive definite. Write such a term as
+`stx.positive_scalar(s) * stx.identity(n)`, or as
+`stx.diag(jnp.full(n, s), stx.positive_definite)`, to promise it.
 [Damping you differentiate](curvature.md#damping-you-differentiate) shows the refusal
 this avoids.
 
 If you start from a concrete dense array and want to know which structure and promises
-fit it, [`stx.diagnose_structure(array)`][structax.diagnose_structure] inspects its entries and suggests builders for you
-to check; see [starting from an array](planning-and-limits.md#starting-from-an-array).
+fit it, `stx.suggest_structure(array)` inspects its entries and suggests builders for
+you to check; see [starting from an array](planning-and-limits.md#starting-from-an-array).
 The planner itself never inspects entries.
 
 ## Types
 
 ### Static result types
 
-[`stx.compute`][structax.compute] and `Plan.__call__` are typed by the shape of the queries, so a type
+`stx.results` and `Plan.results` are typed by the shape of the queries, so a type
 checker knows how many results come back and in what container:
 
 | Queries | Result type |
 |---|---|
-| One query | [`Result`][structax.Result] |
+| One query | `Result` |
 | A tuple of up to four queries | A tuple of the same length |
 | A longer or variable-length tuple | `tuple[Result, ...]` |
 | A list | A list of results |
@@ -241,12 +296,10 @@ import structax as stx
 
 K = stx.diag(jnp.array([2.0, 3.0]), stx.positive_definite)
 b = jnp.ones(2)
-x, logdet = stx.compute((stx.solve(K, b), stx.logdet(K)))
+x, logdet = stx.results((stx.inv(K) @ b, stx.logdet(K)))
 assert_type(x, stx.Result[Any])
-named = stx.compute({"x": stx.solve(K, b), "logdet": stx.logdet(K)})
+named = stx.results({"x": stx.inv(K) @ b, "logdet": stx.logdet(K)})
 assert_type(named, dict[str, stx.Result[Any]])
-plan = stx.plan(stx.solve(K, b))
-assert_type(plan(stx.solve(K, b)), stx.Result[Any])
 ```
 
 `assert_type` does nothing at run time; mypy and pyright check it. A misspelled
@@ -254,7 +307,7 @@ attribute such as `x.stauts` is reported by the checker before the code runs.
 
 ### Shapes at run time
 
-An operator has a [`shape`][structax.operators.Operator.shape] and a [`dtype`][structax.operators.Operator.dtype], so `jaxtyping` annotations such as
+An operator has a `shape` and a `dtype`, so `jaxtyping` annotations such as
 `Shaped[stx.Operator, "n n"]` describe it as they describe an array. Inside a function
 decorated with `jaxtyped`, dimension names are bound once per call, and `isinstance`
 tests check them. See the
@@ -274,7 +327,7 @@ def posterior_mean(K: Shaped[stx.Operator, "n n"], y: Float[Array, "n"]) -> Floa
         raise TypeError("K must be square")
     if not isinstance(y, Float[Array, "n"]):
         raise TypeError("y must be a float vector as long as K")
-    return stx.compute(stx.solve(K, y)).unwrap()
+    return stx.compute(stx.inv(K) @ y, errors="raise")
 
 
 A = stx.dense(2 * jnp.eye(3), stx.positive_definite)

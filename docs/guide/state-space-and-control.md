@@ -10,18 +10,18 @@ domain modules are imported on their own; core Structax never imports them.
 
 ## Causal recurrences as operators
 
-[`stx.causal_ssm(a, b, c, d)`][structax.causal_ssm] is the linear map $u \mapsto y$ defined by
+`stx.state_space.causal_state_space(a, b, c, d)` is the linear map $u \mapsto y$ defined by
 
 $$
 h_{t+1} = A_t h_t + B_t u_t, \qquad y_t = C_t h_{t+1} + D_t u_t, \qquad h_0 = 0,
 $$
 
 with diagonal transitions given as a `(T, r)` array. Every causal builder uses this
-convention: the state is updated, then read. [`stx.block_causal_ssm`][structax.block_causal_ssm] takes vector
+convention: the state is updated, then read. `block_causal_state_space` takes vector
 inputs and outputs and transitions given as operators, such as
-[`stx.diagonal_low_rank`][structax.diagonal_low_rank], [`stx.householder_transitions`][structax.householder_transitions] or
-[`stx.compact_wy_transitions`][structax.compact_wy_transitions], and [`stx.lti_ssm(transition, b, c, length=L)`][structax.lti_ssm] is the
-time-invariant case, a causal convolution. As a matrix, the map is lower triangular and
+`diagonal_low_rank_transitions`, `householder_transitions` or
+`compact_wy_transitions`, and `lti_state_space(transition, b, c, length=L)` is the
+time-invariant case, a causal convolution. All of them live in `stx.state_space`. As a matrix, the map is lower triangular and
 semiseparable: entry $(t, s)$ is $C_t A_t \cdots A_{s+1} B_s$ for $s < t$. A product
 costs one scan, and a solve with an invertible direct term is a substitution, never a
 dense factorization. The [state-space layers example](../examples/state-space-layers.md)
@@ -29,7 +29,7 @@ trains such layers with each framework.
 
 ## Streaming a recurrence in chunks
 
-[`stx.state_response(op, u, initial_state=h0)`][structax.state_response] asks for the outputs and the terminal
+`stx.state_space.state_response(op, u, initial_state=h0)` asks for the outputs and the terminal
 state together, from one scan. Passing the terminal state of one chunk as the initial
 state of the next processes a long sequence piece by piece, with the same result as one
 pass:
@@ -51,12 +51,16 @@ h0 = jnp.asarray(rng.standard_normal(r))
 
 
 def chunk(lo, hi):
-    return stx.causal_ssm(a[lo:hi], b[lo:hi], c[lo:hi])
+    return stx.state_space.causal_state_space(a[lo:hi], b[lo:hi], c[lo:hi])
 
 
-y1, h_mid = stx.compute(stx.state_response(chunk(0, 120), u[:120], initial_state=h0)).value
-y2, h_end = stx.compute(stx.state_response(chunk(120, T), u[120:], initial_state=h_mid)).value
-y, h_all = stx.compute(stx.state_response(chunk(0, T), u, initial_state=h0)).value
+def response(op, u, h):
+    return stx.compute(stx.state_space.state_response(op, u, initial_state=h))
+
+
+y1, h_mid = response(chunk(0, 120), u[:120], h0)
+y2, h_end = response(chunk(120, T), u[120:], h_mid)
+y, h_all = response(chunk(0, T), u, h0)
 
 h, ys = np.asarray(h0), []  # the recurrence, step by step
 for t in range(T):
@@ -73,7 +77,8 @@ print(y.shape, h_end.shape, bool(np.allclose(h_all, h_end, rtol=1e-12)))
 
 Each chunk must hold all of its transitions; empty chunks return the incoming state,
 and with several right-hand-side columns the state has shape `(state_size, columns)`.
-The query supports [`compute`][structax.compute], [`plan`][structax.api.entry.plan], [`explain`][structax.explain] and [`cost`][structax.cost] under [`Limits(form=0)`][structax.Limits], and
+The query supports `compute`, `plan`, `explain` and `cost` under
+`Limits(max_dense_entries=0)`, and
 initial and terminal states take part in forward and reverse differentiation.
 
 ## Discretizing a linear SDE
@@ -87,9 +92,9 @@ F = e^{A \Delta t}, \qquad
 Q_{\Delta t} = \int_0^{\Delta t} e^{A s} Q e^{A^{\mathsf H} s}\, \mathrm{d}s .
 $$
 
-[`stx.van_loan_step(A, Q, dt)`][structax.van_loan_step] computes both from one block exponential
-([Van Loan, 1978](https://doi.org/10.1109/TAC.1978.1101743)) and returns a [`Result`][structax.Result]
-holding `(F, Q_dt)`. $Q$ is the instantaneous covariance, not its square root, and must
+`stx.state_space.van_loan_step(A, Q, dt)` computes both from one block exponential
+([Van Loan, 1978](https://doi.org/10.1109/TAC.1978.1101743)) and returns `(F, Q_dt)`;
+`van_loan_step.results(...)` returns them with their status. $Q$ is the instantaneous covariance, not its square root, and must
 be Hermitian positive semidefinite. A vector of intervals gives a leading axis and one
 status per interval. Stiff steps are evaluated on a shorter interval and composed by
 covariance doubling; pass `scaling="none"` for the literal block exponential.
@@ -105,25 +110,29 @@ import structax as stx
 jax.config.update("jax_enable_x64", True)
 A = jnp.array([[0.0, 1.0], [-4.0, -0.4]])  # a damped oscillator
 Q = jnp.array([[0.0, 0.0], [0.0, 0.5]])  # white noise on the velocity
-step = stx.van_loan_step(A, Q, jnp.array([0.1, 0.5]))
-F, Qd = step.value
-
-M = expm(np.block([[-np.asarray(A), np.asarray(Q)], [np.zeros((2, 2)), np.asarray(A).T]]) * 0.5)
-np.testing.assert_allclose(F[1], M[2:, 2:].T, rtol=1e-12)
-np.testing.assert_allclose(Qd[1], M[2:, 2:].T @ M[:2, 2:], rtol=1e-10, atol=1e-14)
-print(bool(step.ok), F.shape, Qd.shape)
+F, Qd = stx.state_space.van_loan_step(A, Q, jnp.array([0.1, 0.5]))
+print(F.shape, Qd.shape)
 ```
 
 ```text
-True (2, 2, 2) (2, 2, 2)
+(2, 2, 2) (2, 2, 2)
 ```
 
-[`stx.bilinear_step`][structax.bilinear_step] and [`stx.zoh_step`][structax.zoh_step] discretize $\dot h = A h + B u$ for a
+??? success "Checked against SciPy's block exponential"
+
+    ```python
+    M = expm(np.block([[-np.asarray(A), np.asarray(Q)], [np.zeros((2, 2)), np.asarray(A).T]]) * 0.5)
+    np.testing.assert_allclose(F[1], M[2:, 2:].T, rtol=1e-12)
+    np.testing.assert_allclose(Qd[1], M[2:, 2:].T @ M[:2, 2:], rtol=1e-10, atol=1e-14)
+    ```
+
+`stx.state_space.bilinear_step` and `stx.state_space.zoh_step` discretize $\dot h = A h + B u$ for a
 deterministic input, by the bilinear transform and by zero-order hold.
 
 ## Linear-Gaussian state-space models
 
-[`LinearGaussianSSM(F, Q, H, R, initial_mean, initial_covariance)`][structax.state_space.LinearGaussianSSM] is the model
+`LinearGaussianStateSpace(F, Q, H, R, initial_mean, initial_covariance)` is the
+model
 
 $$
 x_0 \sim \mathcal N(m_0, P_0), \qquad
@@ -143,13 +152,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from structax.state_space import LinearGaussianSSM
+from structax.state_space import LinearGaussianStateSpace
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(1)
 T = 50
 y = jnp.asarray(np.cumsum(rng.standard_normal(T))[:, None] + rng.standard_normal((T, 1)))
-model = LinearGaussianSSM(
+model = LinearGaussianStateSpace(
     jnp.eye(1),  # F: a random walk
     0.5 * jnp.eye(1),  # Q
     jnp.eye(1),  # H
@@ -163,54 +172,55 @@ steps = np.arange(T)  # the same model as one dense Gaussian over y
 cov = 2.0 + 0.5 * np.minimum.outer(steps, steps) + np.eye(T)
 sign, logdet = np.linalg.slogdet(cov)
 reference = -0.5 * (y[:, 0] @ np.linalg.solve(cov, y[:, 0]) + logdet + T * np.log(2 * np.pi))
-np.testing.assert_allclose(model.log_likelihood(y).value, reference, rtol=1e-10)
-print(filtered.status_name, smoothed.status_name)
-print(smoothed.value.mean.shape, smoothed.value.covariances.shape)
+np.testing.assert_allclose(model.log_likelihood(y), reference, rtol=1e-10)
+print(model.smooth.results(y).status_name)
+print(smoothed.means.shape, smoothed.covariances.shape)
 ```
 
 ```text
-OK OK
+OK
 (50, 1) (50, 1, 1)
 ```
 
-[`filter(y)`][structax.state_space.LinearGaussianSSM.filter] returns a [`FilteringState`][structax.state_space.FilteringState] with the filtered moments and $\log p(y)$;
+`filter(y)` returns a `FilteringState` with the filtered moments and $\log p(y)$;
 `filter(y, parallel=True)` runs the same filter as an associative scan of depth
-$O(\log T)$. [`smooth(y)`][structax.state_space.LinearGaussianSSM.smooth] returns a [`SmoothingState`][structax.state_space.SmoothingState] whose `cross_covariances[t]` is
+$O(\log T)$. `smooth(y)` returns a `SmoothingState` whose `cross_covariances[t]` is
 $\operatorname{Cov}(x_t, x_{t+1} \mid y)$. A boolean `mask` of shape `(T,)` or
 `(T, m)` marks observed entries with `True`; missing entries, NaNs included, are
-marginalized. [`sample(key, count=None)`][structax.state_space.LinearGaussianSSM.sample] draws `(states, observations)`, and
-[`bridge(start, end, length=...)`][structax.state_space.LinearGaussianSSM.bridge] conditions a trajectory on both of its endpoints.
-[`LinearGaussianSSM.from_continuous(A, Q, times, H, R)`][structax.state_space.LinearGaussianSSM.from_continuous] discretizes a linear SDE at
-strictly increasing sample times with [`van_loan_step`][structax.van_loan_step]. Every plan inside honors the
+marginalized. `sample(key, num_samples=None)` draws `(states, observations)`, and
+`bridge(start, end, length=...)` conditions a trajectory on both of its endpoints.
+`LinearGaussianStateSpace.from_continuous(A, Q, times, H, R)` discretizes a linear SDE
+at strictly increasing sample times with `van_loan_step`. Every plan inside honors the
 model's `limits` and `rules`. The [Kalman smoothing example](../examples/kalman-smoothing.md)
 works through a larger model.
 
 ## Lyapunov and Riccati equations
 
-`structax.riccati` solves the matrix equations of linear control. Each answer is a
-checked [`Result`][structax.Result], its residual is measured against the equation as written, and first
+`structax.riccati` solves the matrix equations of linear control. Each answer is
+checked, its residual is measured against the equation as written, and first
 derivatives come from one more linear matrix equation at the solution, not from the
-iteration.
+iteration. Each function returns the solution, NaN on failure, and its `.results(...)`
+returns it with a status.
 
 | Function | Equation |
 |---|---|
-| [`lyapunov_factor(A, B)`][structax.riccati.lyapunov_factor] | $A P + P A^{\mathsf H} + B B^{\mathsf H} = 0$, returning $Z$ with $P = Z Z^{\mathsf H}$; `continuous=False` for $P - A P A^{\mathsf H} = B B^{\mathsf H}$ |
-| [`care(A, B, Q, R)`][structax.riccati.care] | $A^{\mathsf H} X + X A - X B R^{-1} B^{\mathsf H} X + Q = 0$ |
-| [`dare(A, B, Q, R)`][structax.riccati.dare] | $X = A^{\mathsf H} X A - A^{\mathsf H} X B (R + B^{\mathsf H} X B)^{-1} B^{\mathsf H} X A + Q$ |
+| `solve_lyapunov_factor(A, B)` | $A P + P A^{\mathsf H} + B B^{\mathsf H} = 0$, returning $Z$ with $P = Z Z^{\mathsf H}$; `continuous=False` for $P - A P A^{\mathsf H} = B B^{\mathsf H}$ |
+| `solve_continuous_are(A, B, Q, R)` | $A^{\mathsf H} X + X A - X B R^{-1} B^{\mathsf H} X + Q = 0$ |
+| `solve_discrete_are(A, B, Q, R)` | $X = A^{\mathsf H} X A - A^{\mathsf H} X B (R + B^{\mathsf H} X B)^{-1} B^{\mathsf H} X A + Q$ |
 
-`lyapunov_factor` uses a Schur–Hammarling square-root solve for a stored dense $A$ and
-low-rank ADI or Smith iteration, with only shifted solves and products, for a
-structured one. `care` and `dare` run Newton iterations in which every step is
+`solve_lyapunov_factor` uses a Schur–Hammarling square-root solve for a stored dense
+$A$ and low-rank ADI or Smith iteration, with only shifted solves and products, for a
+structured one. The two Riccati solvers run Newton iterations in which every step is
 a Lyapunov or Stein solve; an unstable $A$ needs a stabilizing `x0`.
 
 ```python
 import jax
 import jax.numpy as jnp
 import numpy as np
-from scipy.linalg import solve_continuous_are, solve_continuous_lyapunov, solve_discrete_are
+import scipy.linalg
 
 import structax as stx
-from structax.riccati import care, dare, lyapunov_factor
+from structax.riccati import solve_continuous_are, solve_discrete_are, solve_lyapunov_factor
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(2)
@@ -219,23 +229,28 @@ A = rng.standard_normal((n, n)) - 3 * np.eye(n)  # stable
 B = rng.standard_normal((n, m))
 Q, R = np.eye(n), np.eye(m)
 
-Z = lyapunov_factor(stx.dense(jnp.asarray(A)), jnp.asarray(B))  # A P + P Aᴴ + B Bᴴ = 0
-X = care(*map(jnp.asarray, (A, B, Q, R)))
+Z = solve_lyapunov_factor(stx.dense(jnp.asarray(A)), jnp.asarray(B))  # A P + P Aᴴ + B Bᴴ = 0
+X = solve_continuous_are(*map(jnp.asarray, (A, B, Q, R)))
 Ad = A / 4 + 0.5 * np.eye(n)  # a discrete-time system
-Xd = dare(*map(jnp.asarray, (Ad, B, Q, R)))
-
-P = Z.value @ Z.value.T
-np.testing.assert_allclose(P, solve_continuous_lyapunov(A, -B @ B.T), rtol=1e-9, atol=1e-12)
-np.testing.assert_allclose(X.value, solve_continuous_are(A, B, Q, R), rtol=1e-9)
-np.testing.assert_allclose(Xd.value, solve_discrete_are(Ad, B, Q, R), rtol=1e-9)
-print(Z.status_name, X.status_name, Xd.status_name, Z.value.shape)
+Xd = solve_discrete_are(*map(jnp.asarray, (Ad, B, Q, R)))
+print(Z.shape, X.shape, Xd.shape)
 ```
 
 ```text
-OK OK OK (6, 6)
+(6, 6) (6, 6) (6, 6)
 ```
 
-[`finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)`][structax.riccati.finite_horizon_lqr] minimizes
+??? success "Checked against SciPy"
+
+    ```python
+    P = Z @ Z.T
+    expected = scipy.linalg.solve_continuous_lyapunov(A, -B @ B.T)
+    np.testing.assert_allclose(P, expected, rtol=1e-9, atol=1e-12)
+    np.testing.assert_allclose(X, scipy.linalg.solve_continuous_are(A, B, Q, R), rtol=1e-9)
+    np.testing.assert_allclose(Xd, scipy.linalg.solve_discrete_are(Ad, B, Q, R), rtol=1e-9)
+    ```
+
+`finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)` minimizes
 $\sum_t x_t^{\mathsf H} Q x_t + u_t^{\mathsf H} R u_t$ plus a terminal cost, subject
 to $x_{t+1} = A_t x_t + B_t u_t$, by the backward Riccati recursion. Cross, linear and
 offset terms are optional keywords. The result holds the value matrices, the feedback
@@ -253,18 +268,17 @@ jax.config.update("jax_enable_x64", True)
 A = jnp.array([[1.0, 0.1], [0.0, 1.0]])  # position and velocity, time step 0.1
 B = jnp.array([[0.0], [0.1]])
 Q, R = jnp.eye(2), 0.1 * jnp.eye(1)
-lqr = finite_horizon_lqr(A, B, Q, R, x0=jnp.array([1.0, 0.0]), horizon=50)
-policy = lqr.value
+policy = finite_horizon_lqr(A, B, Q, R, x0=jnp.array([1.0, 0.0]), horizon=50)
 
 x = np.array([1.0, 0.0])  # roll the policy out by hand
 for gain in policy.gains:
     x = A @ x - B @ (gain @ x)
 np.testing.assert_allclose(policy.states[-1], x, atol=1e-12)
-print(lqr.status_name, policy.gains.shape, policy.states.shape, round(float(policy.cost), 6))
+print(policy.gains.shape, policy.states.shape, round(float(policy.cost), 6))
 ```
 
 ```text
-OK (50, 1, 2) (51, 2) 13.825982
+(50, 1, 2) (51, 2) 13.825982
 ```
 
 The [Lyapunov and Gramians example](../examples/lyapunov.md) computes controllability
@@ -273,12 +287,12 @@ Gramians of large structured systems without forming the $n^2 \times n^2$ equati
 ## Matrix scaling
 
 Given a positive kernel $K$ and positive marginals $r$ and $c$ of equal total mass,
-[`structax.scaling.matrix_scaling`][structax.scaling.matrix_scaling] finds $u, v > 0$ such that
+`structax.scaling.matrix_scaling` finds $u, v > 0$ such that
 $P = \operatorname{diag}(u)\, K \operatorname{diag}(v)$ has row sums $r$ and column
 sums $c$, by alternating normalization in the log domain (Sinkhorn–Knopp). With a Gibbs
 kernel $K_{ij} = e^{-\lVert x_i - y_j \rVert^2 / \varepsilon}$, $P$ is the entropic
 optimal transport plan between the two point clouds. The kernel may be any operator
-with an action, such as a [`tiled_kernel`][structax.tiled_kernel] that is never stored, stored log entries, or a
+with an action, such as a `stx.structures.tiled_kernel` that is never stored, stored log entries, or a
 callable that evaluates blocks of log entries:
 
 ```python
@@ -299,14 +313,10 @@ def gibbs(a, b):  # exp(-|a - b|² / ε), evaluated tile by tile
     return jnp.exp(-jnp.sum((a[:, None] - b[None]) ** 2, axis=-1) / epsilon)
 
 
-K = stx.tiled_kernel(gibbs, x, y)
+K = stx.structures.tiled_kernel(gibbs, x, y)
 r, c = jnp.full(n, 1.0 / n), jnp.full(m, 1.0 / m)
-answer = matrix_scaling(r, c, kernel=K, rtol=1e-10)
+answer = matrix_scaling.results(r, c, kernel=K, rtol=1e-10)
 solution = answer.value
-
-P = np.exp(solution.log_u)[:, None] * np.asarray(gibbs(x, y)) * np.exp(solution.log_v)
-np.testing.assert_allclose(P.sum(axis=1), r, rtol=1e-8)
-np.testing.assert_allclose(P.sum(axis=0), c, rtol=1e-8)
 print(answer.status_name, bool(solution.row_residual <= 1e-10))
 ```
 
@@ -314,7 +324,15 @@ print(answer.status_name, bool(solution.row_residual <= 1e-10))
 OK True
 ```
 
-The [`ScalingSolution`][structax.scaling.ScalingSolution] holds the log potentials, normalized so that $\log v_0 = 0$, and
-the balanced kernel's action; [`entropic_cost(epsilon)`][structax.scaling.ScalingSolution.entropic_cost] evaluates the transport cost.
+??? success "Checked against the scaled kernel"
+
+    ```python
+    P = np.exp(solution.log_u)[:, None] * np.asarray(gibbs(x, y)) * np.exp(solution.log_v)
+    np.testing.assert_allclose(P.sum(axis=1), r, rtol=1e-8)
+    np.testing.assert_allclose(P.sum(axis=0), c, rtol=1e-8)
+    ```
+
+The `ScalingSolution` holds the log potentials, normalized so that $\log v_0 = 0$, and
+the balanced kernel's action; `entropic_cost(epsilon)` evaluates the transport cost.
 Derivatives with respect to the marginals and the kernel parameters solve one linear
 system at the solution, with CG by default.

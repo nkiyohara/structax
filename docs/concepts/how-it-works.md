@@ -36,7 +36,7 @@ rng = np.random.default_rng(0)
 d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
 K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
 print(K)
-print(stx.solve(K, jnp.ones(200)))
+print(stx.inv(K) @ jnp.ones(200))
 ```
 
 ```text
@@ -45,8 +45,9 @@ Apply(inv((Diagonal(200×200, float64, positive_definite) + (Dense(200×5, float
 ```
 
 `K` is a sum of a diagonal and a product of a 200 × 5 matrix with its adjoint.
-[`solve(K, y)`][structax.solve] is the product of [`inv(K)`][structax.inv] with a vector. The diagonal carries the
-promise [`positive_definite`][structax.positive_definite], which you made and Structax takes on trust.
+`stx.inv(K) @ y` is a query: the product of `inv(K)` with a vector, which Structax
+answers by a solve, never by forming the inverse. The diagonal carries the
+promise `positive_definite`, which you made and Structax takes on trust.
 
 Expressions use a common normal form for simplifications that always apply: nested
 products are flattened, weights sit on sum terms, and adjoints move to leaves. Other
@@ -54,7 +55,7 @@ equal expressions remain choices for rewrite rules.
 
 ## 2. Rules that could apply
 
-A rule is one fact of numerical linear algebra, written as a function. There are 797
+A rule is one fact of numerical linear algebra, written as a function. There are 910
 of them. This is the rule for solving with a diagonal:
 
 ```py
@@ -90,22 +91,23 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
 
 It applies to the inverse of a sum, once for each term that could be the low-rank
 update, and returns another expression for the same matrix. It does not compute
-anything. The new expression contains [`inv(base)`][structax.inv] and the inverse of a small matrix,
+anything. The new expression contains `inv(base)` and the inverse of a small matrix,
 and other rules answer those.
 
-Rules come in six kinds.
+Rules come in seven kinds.
 
 | Kind | What it does | Example |
 |---|---|---|
-| [`rewrite`][structax.rules.rewrite] | Offers an equal expression | Woodbury, block elimination |
-| [`factorization`][structax.rules.factorization] | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
-| [`reduction`][structax.rules.reduction] | Answers a query from smaller queries | `(A B) x = A (B x)`, `diag(d)⁻¹ x = x / d` |
-| [`fact`][structax.rules.fact] | Infers a property | `X Xᴴ` is positive semidefinite |
-| [`derivative`][structax.rules.derivative] | Gives the cotangent of a query | The adjoint solve for a solve |
-| [`tangent`][structax.rules.tangent] | Gives the tangent of a query | `d log det K = tr(K⁻¹ dK)` |
+| `rewrite` | Offers an equal expression | Woodbury, block elimination |
+| `factorization` | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
+| `reduction` | Answers a query from smaller queries | `(A B) x = A (B x)`, `diag(d)⁻¹ x = x / d` |
+| `fact` | Infers a property | `X Xᴴ` is positive semidefinite |
+| `equivalence` | States an equality between tensor-network representations | `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹` |
+| `derivative` | Gives the cotangent of a query | The adjoint solve for a solve |
+| `tangent` | Gives the tangent of a query | `d log det K = tr(K⁻¹ dK)` |
 
-The planner starts from two goals, one per query: answer [`solve`][structax.solve] on K, and answer
-[`logdet`][structax.logdet] on K. For each goal it collects every rule whose conditions hold. A rule that
+The planner starts from two goals, one per query: answer `solve` on K, and answer
+`logdet` on K. For each goal it collects every rule whose conditions hold. A rule that
 applies usually needs something else: Woodbury needs a solve with the diagonal and a
 solve with the small matrix; a solve with the small matrix needs it factored. Each need
 is a new goal of one of two kinds:
@@ -114,9 +116,14 @@ is a new goal of one of two kinds:
 - give this operator in this form, such as a Cholesky factorization.
 
 The search continues until every goal has been expanded, and records the result as a
-graph of goals and the rules that could meet them. `Limits.budget` bounds its size; an
-expression with too many alternatives is refused with [`SearchBudgetExceeded`][structax.SearchBudgetExceeded] and is
-never silently given a worse plan.
+graph of goals and the rules that could meet them. Equal expressions share one goal:
+the planner keeps them in an e-graph, where each class holds every form of one operator
+that a rewrite or an equivalence has produced, so a query asked of one form can be
+answered through any other. A Kronecker product, the same product written with
+`stx.einsum`, and a tensor network with the same cut are one class; see
+[Tensors and networks](../guide/tensors-and-networks.md). `Limits.search_budget` bounds
+the search; an expression with too many alternatives is refused with
+`SearchBudgetExceeded` and is never silently given a worse plan.
 
 ## 3. One rule per goal
 
@@ -127,15 +134,15 @@ flops and memory that is known from the shapes alone.
 
 The planner minimizes the declared candidate cost, counting explicit shared work once.
 When shared and independent iterations compete, coefficient-action calls come first;
-ties use FLOPs, stored entries and instruction count. A [`TargetProfile`][structax.TargetProfile] passed through
-[`Limits(target=...)`][structax.Limits] instead ranks by estimated seconds. Because a factorization shared
+ties use FLOPs, stored entries and instruction count. A `stx.api.HardwareProfile` passed
+through `Limits(cost_model=...)` instead ranks by estimated seconds. Because a factorization shared
 by several goals is counted once, the solve and log determinant below share the same
 5 × 5 Cholesky factorization, where planning each query alone could have chosen
 differently. Choosing a program by searching over rewrites and kernels with a cost
 follows [Barthels, Psarras and Bientinesi, *Linnea: Automatic Generation of Efficient
 Linear Algebra Programs*, ACM TOMS 2021](https://doi.org/10.1145/3446632).
 
-[`stx.explain`][structax.explain] prints the choice as a tree. Each line is a rule and, in parentheses, the
+`stx.explain` prints the choice as a tree. Each line is a rule and, in parentheses, the
 part of the expression it applies to.
 
 ```python
@@ -150,41 +157,38 @@ rng = np.random.default_rng(0)
 d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
 D = stx.diag(d, stx.positive_definite)
 K = D + stx.low_rank(U)
-queries = (stx.solve(K, jnp.ones(200)), stx.logdet(K))
+queries = (stx.inv(K) @ jnp.ones(200), stx.logdet(K))
 print(stx.explain(queries, names={K: "K", D: "D"}, brief=True))
 ```
 
 ```text
 solve(K, y)
-  woodbury  (K)  [update K.terms[1]]
+  woodbury  (K)  [update: K.terms[1]]
     apply_sum  (K)
       solve_diagonal  (D)
-      apply_product  (within K)
+      apply_product  (intermediate of K)
         apply_leaf  (K.terms[1].factors[1])
-        through_a_form  (within K)
-          cholesky  (within K)  [shared by solve(K, y), logdet(K)]
-            form_matrix  (within K)  [shared by solve(K, y), logdet(K)]
-              apply_sum  (within K)
-                apply_leaf  (within K)
-                apply_product  (within K)
-                  apply_leaf  (K.terms[1].factors[0])
-                  solve_diagonal  (D)
-                  apply_leaf  (K.terms[1].factors[1])
-          apply_product  (within K)
-            solve_triangular  (within K)
-            solve_triangular  (within K)
+        through_a_form  (intermediate of K)
+          cholesky  (intermediate of K)  [shared by solve(K, y), logdet(K)]
+            materialize_dense  (intermediate of K)  [shared by solve(K, y), logdet(K)]
+              apply_product  (intermediate of K)
+                solve_diagonal  (D)
+                apply_leaf  (K.terms[1].factors[1])
+          apply_product  (intermediate of K)
+            solve_triangular  (intermediate of K)
+            solve_triangular  (intermediate of K)
         apply_leaf  (K.terms[1].factors[0])
 logdet(K)
-  logdet_lowrank_update  (K)  [update K.terms[1]]
+  logdet_lowrank_update  (K)  [update: K.terms[1]]
     logdet_congruent  (D)
       logabsdet_unitary  (the basis of D)
-    through_a_form  (within K)
-      cholesky  (within K)  [shared]
-      logdet_congruent  (within K)
-        logabsdet_leaf  (within K)
+    through_a_form  (intermediate of K)
+      cholesky  (intermediate of K)  [shared]
+      logdet_congruent  (intermediate of K)
+        logabsdet_leaf  (intermediate of K)
 ```
 
-Read the first tree from the top: [`solve(K, y)`][structax.solve] is answered by `woodbury`, which turns
+Read the first tree from the top: `solve(K, y)` is answered by `woodbury`, which turns
 the inverse into a sum (`apply_sum`) of a diagonal solve and a correction. The
 correction is a product (`apply_product`) that contains the inverse of the small
 matrix, and that inverse is answered through a Cholesky factorization. The line marked
@@ -199,12 +203,12 @@ These names recur in every plan:
 `apply_sum`, `apply_product`, `apply_leaf`
 :   $(A + B)x = Ax + Bx$, $(AB)x = A(Bx)$, and a product with a stored matrix.
 
-`form_matrix`
-:   Form a small matrix from its action, within `Limits.form`.
+`materialize_dense`
+:   Form a small matrix from its action, within `Limits.max_dense_entries`.
 
-`(within K)`, `(K.terms[1])`, `(the root of K)`
+`(intermediate of K)`, `(K.terms[1])`, `(the square-root factor of K)`
 :   Where in the expression a rule applies: inside an intermediate expression, a term of
-    a sum, or the square root a factorization produced.
+    a sum, or the square-root factor a factorization produced.
 
 `[shared by ...]`, `[shared]`
 :   Work that several queries use and that runs once.
@@ -228,20 +232,201 @@ Everything Structax reports is read from this program.
 | Use | What it reads |
 |---|---|
 | Running | The program is executed with the kernels of the backend: JAX, NumPy or PyTorch |
-| [`stx.cost`][structax.cost] | The sum of the costs the kernels declare, as a formula in the input sizes |
-| [`stx.explain`][structax.explain] | The rules whose calls are in the program |
-| Limits | A program that forms a matrix over `Limits.form`, or costs more than `Limits.flops`, is refused |
-| Lean export | The identities of the rewrites in the program, stated for its shapes |
+| `stx.cost` | The sum of the costs the kernels declare, as a formula in the input sizes |
+| `stx.explain` | The rules whose calls are in the program |
+| `Plan.diagram()` | The instructions of the program, their costs and their checks |
+| Limits | A program that forms a matrix over `Limits.max_dense_entries`, or costs more than `Limits.max_flops`, is refused |
+| `interop.lean.prove` | The exact steps of the program, stated and proved for its shapes |
 
 A plan depends only on the structure of the queries, so it is cached. Calling
-[`stx.compute`][structax.compute] again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
+`stx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
+
+`plan.diagram()` draws the program. Here it is for the running example, with the inputs
+and outputs named:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(0)
+d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+plan = stx.plan((stx.inv(K) @ jnp.ones(200), stx.logdet(K)))
+diagram = plan.diagram(input_names=("d", "U", "y"), output_names=("solve", "logdet"))
+print(diagram.to_mermaid())
+```
+
+```text
+flowchart LR
+  v0["d: f64[n]"]
+  v1["U: f64[n, m]"]
+  v2["y: f64[n]"]
+  v3["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v4["constant<br/>-1"]
+  v5["transpose"]
+  v6["matmul<br/>m·n FLOPs"]
+  v7["eye"]
+  v8["getitem"]
+  v9["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v10["matmul<br/>m²·n FLOPs"]:::hot
+  v11["add<br/>m² FLOPs"]
+  v12["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+  v13["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v14["diagonal<br/>! finite"]
+  v15["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v16["matmul<br/>m·n FLOPs"]
+  v17["div<br/>n FLOPs"]
+  v18["mul<br/>n FLOPs"]
+  v19["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
+  v20["constant<br/>2"]
+  v21["constant<br/>0"]
+  v22["log<br/>n FLOPs"]
+  v23["sum<br/>n FLOPs"]
+  v24["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v25["abs<br/>m FLOPs"]
+  v26["log<br/>m FLOPs"]
+  v27["sum<br/>m FLOPs"]
+  v28["mul<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v29["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved<br/>! finite"]
+  v30["solve"]
+  v31["logdet"]
+  v2 --> v3
+  v0 --> v3
+  v1 --> v5
+  v5 --> v6
+  v3 --> v6
+  v0 --> v8
+  v1 --> v9
+  v8 --> v9
+  v5 --> v10
+  v9 --> v10
+  v7 --> v11
+  v10 --> v11
+  v11 --> v12
+  v12 --> v13
+  v6 --> v13
+  v12 --> v14
+  v12 --> v15
+  v13 --> v15
+  v1 --> v16
+  v15 --> v16
+  v16 --> v17
+  v0 --> v17
+  v4 --> v18
+  v17 --> v18
+  v3 --> v19
+  v18 --> v19
+  v0 --> v22
+  v22 --> v23
+  v21 --> v24
+  v23 --> v24
+  v14 --> v25
+  v25 --> v26
+  v26 --> v27
+  v20 --> v28
+  v27 --> v28
+  v24 --> v29
+  v28 --> v29
+  v19 --> v30
+  v29 --> v31
+  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+```
+
+Rendered:
+
+```mermaid
+flowchart LR
+  v0["d: f64[n]"]
+  v1["U: f64[n, m]"]
+  v2["y: f64[n]"]
+  v3["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v4["constant<br/>-1"]
+  v5["transpose"]
+  v6["matmul<br/>m·n FLOPs"]
+  v7["eye"]
+  v8["getitem"]
+  v9["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v10["matmul<br/>m²·n FLOPs"]:::hot
+  v11["add<br/>m² FLOPs"]
+  v12["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+  v13["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v14["diagonal<br/>! finite"]
+  v15["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v16["matmul<br/>m·n FLOPs"]
+  v17["div<br/>n FLOPs"]
+  v18["mul<br/>n FLOPs"]
+  v19["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
+  v20["constant<br/>2"]
+  v21["constant<br/>0"]
+  v22["log<br/>n FLOPs"]
+  v23["sum<br/>n FLOPs"]
+  v24["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v25["abs<br/>m FLOPs"]
+  v26["log<br/>m FLOPs"]
+  v27["sum<br/>m FLOPs"]
+  v28["mul<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v29["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved<br/>! finite"]
+  v30["solve"]
+  v31["logdet"]
+  v2 --> v3
+  v0 --> v3
+  v1 --> v5
+  v5 --> v6
+  v3 --> v6
+  v0 --> v8
+  v1 --> v9
+  v8 --> v9
+  v5 --> v10
+  v9 --> v10
+  v7 --> v11
+  v10 --> v11
+  v11 --> v12
+  v12 --> v13
+  v6 --> v13
+  v12 --> v14
+  v12 --> v15
+  v13 --> v15
+  v1 --> v16
+  v15 --> v16
+  v16 --> v17
+  v0 --> v17
+  v4 --> v18
+  v17 --> v18
+  v3 --> v19
+  v18 --> v19
+  v0 --> v22
+  v22 --> v23
+  v21 --> v24
+  v23 --> v24
+  v14 --> v25
+  v25 --> v26
+  v26 --> v27
+  v20 --> v28
+  v27 --> v28
+  v24 --> v29
+  v28 --> v29
+  v19 --> v30
+  v29 --> v31
+  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+```
+
+Nothing in the program is 200 × 200. The most expensive instruction, highlighted, is the
+$m^2 n$ product that forms the 5 × 5 core $I + U^{\mathsf T} D^{-1} U$; one Cholesky
+factorization of the core feeds both outputs. Each `!` badge is a check that
+instruction carries: `positive_definite` from the factorization that verifies the
+promise, `unresolved` for a zero pivot, and `residual` for the backward error of the
+solve against K as written.
 
 ## 5. Run and check
 
 By default, a direct solve applies the original K to the answer and compares the
 product with the right-hand side. The solve is `OK` only when this backward error
-is at the level of rounding. With `check=False`, the independent residual check
-is skipped. A Cholesky factorization that breaks down still returns `VIOLATED`.
+is at the level of rounding. With `verify_residuals=False`, the independent residual
+check is skipped. A Cholesky factorization that breaks down still returns `VIOLATED`.
 Failed floating-point and complex values are NaN. Failed integers are zero and
 failed booleans are false. [Results and failures](../guide/results-and-failures.md)
 shows how to read and handle each status.
@@ -259,11 +444,11 @@ d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
 y = jnp.ones(200)
 
 K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
-x = stx.compute(stx.solve(K, y))
+x = stx.results(stx.inv(K) @ y)
 print(x.status_name, bool(x.diagnostics.backward_error < 1e-15))
 
 broken = stx.diag(-d, stx.positive_definite) + stx.low_rank(U)  # the promise is false
-x = stx.compute(stx.solve(broken, y))
+x = stx.results(stx.inv(broken) @ y)
 print(x.status_name, bool(jnp.all(jnp.isnan(x.value))))
 ```
 
@@ -275,11 +460,12 @@ VIOLATED True
 ## Derivatives
 
 Derivatives are rules too. The derivative of a query is written as further queries on
-the same operator: the cotangent of [`solve(K, b)`][structax.solve] is a solve with the adjoint of K, and
-the tangent of [`logdet(K)`][structax.logdet] is [`trace(inv(K) @ dK)`][structax.trace]. These queries are planned like any
+the same operator: the cotangent of `solve(K, b)` is a solve with the adjoint of K, and
+the tangent of `logdet(K)` is `trace(inv(K) @ dK)`. These queries are planned like any
 others and reuse the factorizations the plan already holds, so `jax.grad` never
 differentiates through a Cholesky factorization or the iterations of CG. The one
-exception is [`sample`][structax.sample], whose derivative differentiates the root the plan chose.
+exception is `sample`, whose derivative differentiates the square-root factor the plan
+chose.
 [Derivatives](../guide/derivatives.md) has examples.
 
 ## Your own rules
