@@ -149,7 +149,18 @@ def test_outlined_variation_follows_only_moving_operands_and_outputs():
         assert active in moving and fixed not in moving
 
 
-@pytest.mark.parametrize("implementation", ["direct", "outlined", "broadcast", "identity_action"])
+@pytest.mark.parametrize(
+    "implementation",
+    [
+        "direct",
+        "outlined",
+        "broadcast",
+        "identity_action",
+        "returned_basis",
+        "passed_basis",
+        "other_result",
+    ],
+)
 def test_formation_limit_detects_undeclared_matrix_construction(implementation):
     import structax as stx
     from structax.ir import ask
@@ -161,6 +172,18 @@ def test_formation_limit_detects_undeclared_matrix_construction(implementation):
     def from_diagonal(d):
         return k.sum(k.diagonal(k.diag(d)))
 
+    @k.subprogram
+    def coordinates(d):
+        return k.eye(n=d.shape[0], dtype=d.dtype)
+
+    @k.subprogram
+    def apply_basis(d, x):
+        return d[:, None] * x
+
+    @k.subprogram
+    def identity_pair(d):
+        return coordinates(d), d
+
     @reduction(Trace)
     def hidden(a: Diagonal):
         d = a.values
@@ -169,7 +192,13 @@ def test_formation_limit_detects_undeclared_matrix_construction(implementation):
         if implementation == "outlined":
             return from_diagonal(d)
         basis = k.eye(n=d.shape[0], dtype=d.dtype)
-        if implementation == "identity_action":
+        if implementation == "returned_basis":
+            basis = coordinates(d)
+        if implementation == "other_result":
+            basis, _ = identity_pair(d)
+        if implementation == "passed_basis":
+            matrix = apply_basis(d, basis)
+        elif implementation == "identity_action":
             matrix = ask(stx.apply(a, basis))
         else:
             matrix = basis * d[:, None]
@@ -185,3 +214,57 @@ def test_formation_limit_detects_undeclared_matrix_construction(implementation):
         assert stx.compute(query, rules=rules, limits=stx.Limits(max_dense_entries=16)) == 10
         with pytest.raises(stx.PlanningError, match="max_dense_entries"):
             stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=15))
+
+
+def test_outlined_sibling_basis_does_not_taint_a_supplied_rhs():
+    import structax as stx
+    from structax.operators import Diagonal
+    from structax.queries import Apply
+    from structax.rules import Rules, reduction
+
+    @k.subprogram
+    def pair(x):
+        return k.eye(n=x.shape[0], dtype=x.dtype), x
+
+    @k.subprogram
+    def scale(d, rhs):
+        return d[:, None] * rhs
+
+    @reduction(Apply)
+    def apply_diagonal(a: Diagonal, vector):
+        _, rhs = pair(vector)
+        return scale(a.values, rhs)
+
+    with use_backend("numpy"):
+        d = np.arange(1.0, 5.0)
+        rhs = np.arange(16.0).reshape(4, 4)
+        y = stx.compute(
+            stx.apply(stx.diag(d), rhs),
+            rules=Rules((apply_diagonal,)),
+            limits=stx.Limits(max_dense_entries=0),
+        )
+        np.testing.assert_array_equal(y, d[:, None] * rhs)
+
+
+@pytest.mark.parametrize("basis_first", (False, True))
+def test_one_outline_preserves_the_distinct_origins_of_two_calls(basis_first):
+    import structax as stx
+    from structax.planner.formation import forms_coefficient
+
+    @k.subprogram
+    def transposed(x):
+        return k.transpose(x)
+
+    d = Value((4,), np.dtype("float64"))
+    rhs = Value((4, 4), d.dtype)
+    with use_backend("numpy"), Builder((d, rhs)) as builder:
+        op = stx.diag(d)
+        basis = k.eye(n=4, dtype=d.dtype)
+        inputs = (basis, rhs) if basis_first else (rhs, basis)
+        x, y = map(transposed, inputs)
+        assert len(builder.outlines) == 1
+        # Keep both calls live. Only the second result is multiplied by the diagonal.
+        program = builder.raw_program((x, d[:, None] * y))
+        calls = [ins.outlined for ins in program.body if ins.outlined is not None]
+        assert len(calls) == 2 and calls[0] is calls[1]
+        assert forms_coefficient(op, program.body, (), 15) is (not basis_first)

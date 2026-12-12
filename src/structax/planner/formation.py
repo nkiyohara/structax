@@ -1,11 +1,11 @@
 """Identify new dense coefficients from the live array operations of a candidate."""
 
+from enum import Flag, auto
 from math import prod
 
 from ..fields import array_leaves
 from ..ir import Region, Value
-from ..ir.program import instructions
-from ..kernels import Poly
+from ..kernels import Poly, declaration
 from ..operators import Operator, operators_in, same
 from ..queries import Apply
 from .goals import make_query
@@ -26,63 +26,101 @@ def _matrix(shape, target):
     )
 
 
+class _Origin(Flag):
+    OTHER = 0
+    COEFFICIENT = auto()
+    BASIS = auto()
+    COORDINATES = auto()
+
+
+def _forms_matrix(ins, inputs, origins, target, source):
+    if not any(_matrix(v.shape, target) for v in ins.outputs):
+        return False
+    if ins.op == "diag":
+        return True
+    if not source & _Origin.COEFFICIENT:
+        return False
+    if source & _Origin.BASIS and ins.op in {"matmul", "mul", "einsum", "where", "broadcast_to"}:
+        return True
+    # A Gram contraction on rank axes is not a new coefficient merely
+    # because rank and a fixed output dimension coincide.
+    return (
+        ins.op in {"matmul", "mul", "einsum"}
+        and len(inputs) >= 2
+        and all(
+            origin & _Origin.COEFFICIENT and not _matrix(v.shape, target)
+            for v, origin in zip(inputs, origins, strict=True)
+        )
+        and (
+            all(
+                Poly.constant(x).terms == Poly.constant(y).terms
+                for x, y in zip(ins.outputs[0].shape, target, strict=True)
+            )
+            or all(prod(map(int, v.shape)) < prod(map(int, target)) for v in inputs)
+        )
+    )
+
+
+def _output_origin(ins, source):
+    if ins.op == "arange":
+        return _Origin.COORDINATES
+    if ins.op == "eye" or (ins.op == "one_hot" and source & _Origin.COORDINATES):
+        return _Origin.BASIS
+    # A change of representation preserves a basis. A computed
+    # eigenvector matrix that happened to start at an identity need not.
+    if ins.op in {"astype", "transpose", "conj", "guard", "reshape"}:
+        return source
+    return source & _Origin.COEFFICIENT
+
+
 def _assembles(body, target, coefficients):
-    """Track thin factors and coordinate bases separately from supplied right-hand sides."""
-    # A static time horizon and a rank axis can have equal lengths without
-    # sharing an index. Only stored coefficient axes seed this data flow.
+    """Propagate origins through a call's actual arguments and individual outputs."""
     axes = {Poly.constant(x).terms for x in target}
-    derived = {
-        value
+    outer = {
+        value: _Origin.COEFFICIENT
         for value in coefficients
         if any(Poly.constant(dim).terms in axes for dim in value.shape)
     }
-    bases = set()
-    coordinates = set()
-    for ins in body:
-        inputs = tuple(v for v in ins.inputs if isinstance(v, Value))
-        depends = not derived.isdisjoint(inputs)
-        if ins.op == "arange":
-            coordinates.update(ins.outputs)
-        basis = (
-            ins.op == "eye"
-            or (ins.op == "one_hot" and not coordinates.isdisjoint(inputs))
-            or not bases.isdisjoint(inputs)
-        )
-        if depends:
-            derived.update(ins.outputs)
-        # Only representation-preserving operations pass a coordinate
-        # basis through. Eigenvector actions can start from an identity too.
-        if basis and ins.op in {
-            "eye",
-            "one_hot",
-            "astype",
-            "transpose",
-            "conj",
-            "guard",
-            "reshape",
-        }:
-            bases.update(ins.outputs)
-        if not any(_matrix(v.shape, target) for v in ins.outputs):
-            continue
-        if ins.op == "diag":
-            return True, bases
-        if depends and ins.op in {"matmul", "mul", "einsum", "where", "broadcast_to"}:
-            if basis or (
-                ins.op in {"matmul", "mul", "einsum"}
-                and len(inputs) >= 2
-                and all(v in derived and not _matrix(v.shape, target) for v in inputs)
-                # A Gram contraction on rank axes is not a new coefficient
-                # merely because rank and a fixed output dimension coincide.
-                and (
-                    all(
-                        Poly.constant(x).terms == Poly.constant(y).terms
-                        for x, y in zip(ins.outputs[0].shape, target, strict=True)
-                    )
-                    or all(prod(map(int, v.shape)) < prod(map(int, target)) for v in inputs)
-                )
-            ):
-                return True, bases
-    return False, bases
+    summaries = {}
+
+    def visit(body, scope):
+        for ins in body:
+            inputs = tuple(v for v in ins.inputs if isinstance(v, Value))
+            origins = tuple(scope.get(v, _Origin.OTHER) for v in inputs)
+            if (program := ins.outlined) is not None:
+                # The same definition can be called on a basis and on a RHS.
+                key = id(program), origins
+                if key not in summaries:
+                    child = dict(zip(program.inputs, origins, strict=True))
+                    if visit(program.body, child):
+                        return True
+                    (record,) = program.results
+                    summaries[key] = tuple(child.get(v, _Origin.OTHER) for v in record.leaves())
+                scope.update(zip(ins.outputs, summaries[key], strict=True))
+                continue
+
+            source = _Origin.OTHER
+            for origin in origins:
+                source |= origin
+            if any(isinstance(v, Region) for v in ins.inputs):
+                for spec in declaration(ins.op).regions(*ins.inputs, **dict(ins.static)):
+                    if spec.position >= len(ins.inputs):
+                        continue
+                    region = ins.inputs[spec.position]
+                    child = {v: scope.get(v, _Origin.OTHER) for v in region.captures}
+                    for param, (actual, _) in zip(region.params, spec.parameters, strict=True):
+                        child[param] = scope.get(actual, _Origin.OTHER)
+                    if visit(region.body, child):
+                        return True
+                    for v in region.results:
+                        source |= child.get(v, _Origin.OTHER) & _Origin.COEFFICIENT
+            if _forms_matrix(ins, inputs, origins, target, source):
+                return True
+            scope.update(dict.fromkeys(ins.outputs, _output_origin(ins, source)))
+        return False
+
+    formed = visit(body, outer)
+    return formed, {v for v, origin in outer.items() if origin & _Origin.BASIS}
 
 
 def forms_coefficient(operator, body, holes, limit, *, result=None):
@@ -118,12 +156,5 @@ def forms_coefficient(operator, body, holes, limit, *, result=None):
                 and len(action.vector.shape) == 2
                 and action.vector.shape[1] == action.operator.shape[1]
             ):
-                return True
-    for ins in instructions(body):
-        for block in ins.blocks():
-            sources = (
-                (*block.params, *block.captures) if isinstance(block, Region) else block.inputs
-            )
-            if _assembles(block.body, shape, sources)[0]:
                 return True
     return False
