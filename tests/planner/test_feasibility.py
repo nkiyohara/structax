@@ -1,4 +1,4 @@
-"""Experiments confined to the planning and backend boundaries for v0.3.2."""
+"""Experiments at the planning and backend boundaries."""
 
 import numpy as np
 import pytest
@@ -58,17 +58,10 @@ def test_transforms_aliases_and_unknowns_are_distinct_from_deduplication():
         assert alias.objective.origins[0].arguments == {0, 1}
 
 
-def test_symbolic_zeros_at_builder_boundary():
-    jax = pytest.importorskip("jax")
-    jnp = jax.numpy
-    d = jnp.arange(1.0, 5.0)
-    b = jnp.ones_like(d)
-    seen = []
-
+def _symbolic_solve(jax, seen):
+    @jax.custom_jvp
     def solve(d, b):
         return stx.compute(query(d, b), limits=LIMITS)
-
-    wrapped = jax.custom_jvp(solve)
 
     def derivative(args, directions):
         active = tuple(
@@ -76,24 +69,70 @@ def test_symbolic_zeros_at_builder_boundary():
             for i, v in enumerate(directions)
             if not isinstance(v, jax.custom_derivatives.SymbolicZero)
         )
-        trial = plan(query(*args), arguments=args, optimize="joint", wrt=active, limits=LIMITS)
-        seen.append(trial.objective.selected)
-        tangents = tuple(
-            v if i in active else jnp.zeros_like(args[i]) for i, v in enumerate(directions)
-        )
-        return jax.jvp(lambda a, b: trial.plan(query(a, b)), args, tangents)
 
-    wrapped.defjvp(derivative, symbolic_zeros=True)
+        # Bind inside jvp. Repeated concrete inputs can acquire different tangents.
+        def evaluate(*inputs):
+            q = query(*inputs)
+            trial = plan(q, arguments=inputs, optimize="joint", wrt=active, limits=LIMITS)
+            seen.append(trial.objective.selected)
+            return trial.plan(q)
+
+        tangents = tuple(
+            v if i in active else jax.numpy.zeros_like(args[i]) for i, v in enumerate(directions)
+        )
+        return jax.jvp(evaluate, args, tangents)
+
+    solve.defjvp(derivative, symbolic_zeros=True)
+    return solve
+
+
+@pytest.mark.parametrize("order", ["grad", "jit-grad", "grad-jit", "vmap-grad", "grad-vmap"])
+@pytest.mark.parametrize("shared", [False, True])
+def test_symbolic_zeros_at_builder_boundary(order, shared):
+    jax = pytest.importorskip("jax")
+    jnp = jax.numpy
+    d = jnp.arange(1.0, 5.0)
+    if "vmap" in order:
+        d = jnp.stack((d, 2 * d))
+    # The same array can fill two independently differentiable argument positions.
+    b = d if shared else jnp.ones_like(d)
+    seen = []
+    solve = _symbolic_solve(jax, seen)
+
+    def loss(d, b):
+        return solve(d, b).sum()
+
     with stx.use_backend("jax"):
         for indices in ((0,), (1,), (0, 1)):
-            grad = jax.grad(lambda a, b: wrapped(a, b).sum(), argnums=indices)
+            seen.clear()
+            grad = jax.grad(loss, argnums=indices)
+            if order == "jit-grad":
+                grad = jax.jit(grad)
+            elif order == "grad-jit":
+                grad = jax.grad(jax.jit(loss), argnums=indices)
+            elif order == "vmap-grad":
+                grad = jax.vmap(grad)
+            elif order == "grad-vmap":
+                grad = jax.grad(lambda d, b: jax.vmap(loss)(d, b).sum(), argnums=indices)
             actual = grad(d, b)
-            assert seen[-1] == indices
+            assert set(seen) == {indices}
             for value, i in zip(actual, indices, strict=True):
                 np.testing.assert_allclose(value, (-b / d**2, 1 / d)[i], rtol=1e-5)
-        # A supplied numerical zero is still a live tangent.
-        jax.jvp(wrapped, (d, b), (jnp.zeros_like(d), b))
+
+
+def test_symbolic_zeros_preserve_live_zero_tangents_and_shared_gradients():
+    jax = pytest.importorskip("jax")
+    jnp = jax.numpy
+    d = jnp.arange(1.0, 5.0)
+    seen = []
+    solve = _symbolic_solve(jax, seen)
+    with stx.use_backend("jax"):
+        _, tangent = jax.jvp(solve, (d, d), (jnp.zeros_like(d), d))
         assert seen[-1] == (0, 1)
+        np.testing.assert_allclose(tangent, 1, rtol=1e-5)
+        # Differentiating one variable used in both positions must sum both contributions.
+        grad = jax.grad(lambda x: solve(x, x).sum())(d)
+        np.testing.assert_allclose(grad, 0, atol=1e-6)
 
 
 def test_positive_diagonal_logdet_hvp_crosses_the_plan_primitive():
