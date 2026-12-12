@@ -1,166 +1,31 @@
-"""Linear Gaussian trajectories, built above the structured linear algebra API.
-
-`LinearGaussianStateSpace` describes a discrete or continuous-discrete linear Gaussian
-state-space model. Its methods filter (`filter`, returning `FilteringState`),
-smooth (`smooth`, returning `SmoothingState`), condition on two endpoints
-(`bridge`, returning `BridgeState`), evaluate the exact marginal log likelihood,
-and sample. Each is a planned structured computation with linear work in the
-number of time steps.
-
-A transition at index t maps x[t] to x[t+1]. Observation matrices map x[t]
-to y[t]. A boolean mask uses True for observed coordinates. Missing coordinates
-are marginalized, including when the observation noise has correlations.
-"""
+"""Linear Gaussian model construction, observation preparation and sampling."""
 
 from dataclasses import dataclass
-from math import log, pi
 from operator import index
 from typing import Any, Literal, Self
 
 from array_api_compat import array_namespace
 
-from . import kernels as k
-from ._domain import adjoint as _adjoint
-from ._domain import equation_operator, eye_like, pd_status, sample_key, stability_status
-from ._domain import stop_gradient as _stop
-from .api import batch
-from .api import results as execute_results
-from .api.defaults import default_rules
-from .api.domain_functions import domain_function, validate_errors
-from .backends import backend_of, canonical_dtype, native_backend_of, register_kinds
-from .families.block_banded import block_tridiagonal, inverse_blocks
-from .families.lti_state_space.algorithms import (
-    bilinear_step,
-    time_scan,
-    zoh_step,
-)
-from .families.lti_state_space.algorithms import (
-    van_loan_step as checked_van_loan_step,
-)
-from .families.lti_state_space.operators import lti_state_space
-from .families.semiseparable.operators import (
-    block_causal_state_space,
-    causal_state_space,
-    compact_wy_transitions,
-    diagonal_low_rank_transitions,
-    householder_transitions,
-    semiseparable,
-    semiseparable_triangular,
-    state_response,
-)
-from .fields import PyTreeNode, array_leaves, map_leaves, static
-from .limits import Limits
-from .operators import Operator, block_diag, dense, inv
-from .properties import positive_definite
-from .queries import dense_entries, logdet, sample, solve
-from .result import Diagnostics, Result, Status
-
-van_loan_step = domain_function(checked_van_loan_step)
-
-__all__ = [
-    "LinearGaussianStateSpace",
-    "FilteringState",
-    "SmoothingState",
-    "BridgeState",
-    "lti_state_space",
-    "causal_state_space",
-    "block_causal_state_space",
-    "semiseparable",
-    "semiseparable_triangular",
-    "diagonal_low_rank_transitions",
-    "compact_wy_transitions",
-    "householder_transitions",
-    "state_response",
-    "bilinear_step",
-    "zoh_step",
-    "van_loan_step",
-]
-
-
-@dataclass(frozen=True)
-class SmoothingState(PyTreeNode):
-    """Smoothed posterior moments of the states given all observations.
-
-    Attributes:
-        means: E[x[t] | y], of shape ``(T, d)``.
-        covariances: Cov(x[t] | y), of shape ``(T, d, d)``.
-        cross_covariances: Cov(x[t], x[t+1] | y), of shape ``(T − 1, d, d)``.
-        log_likelihood: The exact marginal log density log p(y).
-    """
-
-    means: Any
-    covariances: Any
-    cross_covariances: Any
-    log_likelihood: Any
-
-
-@dataclass(frozen=True)
-class BridgeState(PyTreeNode):
-    """State moments conditioned on the two endpoint measurements, and optional draws.
-
-    Attributes:
-        means: The conditional means, of shape ``(T, d)``.
-        covariances: The conditional covariances, of shape ``(T, d, d)``.
-        cross_covariances: The lag-one covariances, of shape ``(T − 1, d, d)``.
-        samples: Draws of shape ``(num_samples, T, d)`` when a key was given, else None.
-    """
-
-    means: Any
-    covariances: Any
-    cross_covariances: Any
-    samples: Any
-
-
-@dataclass(frozen=True)
-class FilteringState(PyTreeNode):
-    """Filtered moments of each state given the observations up to its time.
-
-    Attributes:
-        means: E[x[t] | y[0..t]], of shape ``(T, d)``.
-        covariances: Cov(x[t] | y[0..t]), of shape ``(T, d, d)``.
-        log_likelihood: The exact marginal log density log p(y) of all observations.
-    """
-
-    means: Any
-    covariances: Any
-    log_likelihood: Any
-
-
-def _mv(a, b):
-    return (a @ b[..., None])[..., 0]
-
-
-def _eye(a):
-    return eye_like(a.shape[-1], a)
-
-
-def _field_array(xp, value, like):
-    value = native_backend_of(like).asarray(value, like=like)
-    if canonical_dtype(value).kind == "c" and canonical_dtype(like).kind != "c":
-        raise TypeError("complex data requires a complex model")
-    return xp.astype(value, like.dtype)
-
-
-def _discretize(drift, diffusion, intervals):
-    step = van_loan_step.results(drift, diffusion, intervals)
-    xp = array_namespace(drift)
-    backend = native_backend_of(drift)
-    if isinstance(step, Result):
-        codes = backend.asarray(step.status, like=drift, dtype=xp.int32)
-        if 0 not in codes.shape:
-            return step.value, xp.max(codes)
-        step = step.value
-    return step, backend.asarray(int(Status.OK), like=drift, dtype=xp.int32)
-
-
-def _result(value, status, *, diagnostics=None):
-    leaves = array_leaves(value)
-    xp = array_namespace(leaves[0])
-    finite = xp.all(xp.stack(tuple(xp.all(xp.isfinite(x)) for x in leaves)))
-    status = xp.astype(status, xp.int32)
-    status = xp.where((status == 0) & ~finite, int(Status.UNRESOLVED), status)
-    value = map_leaves(value, lambda _, x: xp.where(status == 0, x, float("nan")))
-    return Result(value, status, Diagnostics() if diagnostics is None else diagnostics)
+from .. import kernels as k
+from .._domain import adjoint as _adjoint
+from .._domain import equation_operator, pd_status, sample_key, stability_status
+from .._domain import stop_gradient as _stop
+from ..api import results as execute_results
+from ..api.defaults import default_rules
+from ..api.domain_functions import domain_function, validate_errors
+from ..backends import backend_of, canonical_dtype, native_backend_of, register_kinds
+from ..families.lti_state_space.algorithms import time_scan
+from ..fields import PyTreeNode, array_leaves, static
+from ..limits import Limits
+from ..operators import Operator, block_diag, dense
+from ..properties import positive_definite
+from ..queries import dense_entries, sample, solve
+from ..result import Diagnostics, Result, Status
+from ._numerics import Observations, _eye, _field_array, _result
+from .bridging import BridgeState, condition_endpoints
+from .discretize import _discretize
+from .filtering import FilteringState, filter_observations
+from .smoothing import SmoothingState, smooth_observations
 
 
 def _stationary_covariance(a, q, discrete, limits, rules, verify_residuals):
@@ -182,157 +47,6 @@ def _stationary_covariance(a, q, discrete, limits, rules, verify_residuals):
     p = answer.value.reshape(a.shape)
     code = xp.maximum(code, answer.status)
     return xp.where(code == 0, (p + _adjoint(p)) / 2, float("nan")), code
-
-
-def _pd(a, rhs, limits, rules, verify_residuals):
-    """One checked Cholesky plan for a solve and log determinant, optionally batched."""
-
-    def queries(a, rhs):
-        op = dense(a, positive_definite)
-        return solve(op, rhs), logdet(op)
-
-    query = batch(queries, a, rhs) if a.ndim == 3 else queries(a, rhs)
-    solved, determinant = execute_results(
-        query, limits=limits, rules=rules, verify_residuals=verify_residuals
-    )
-    xp = array_namespace(a)
-    status = xp.maximum(xp.max(solved.status), xp.max(determinant.status))
-    return solved.value, determinant.value, status
-
-
-def _posterior_tangent(args, directions, result):
-    """Differentiate block inverse identities in O(T d^3), never a factorization.
-
-    E[t] is the inverse forward Schur complement and G[t] its conditional
-    transfer. Recover them from selected covariance blocks. Differentiate
-    E = S^-1 by dE = -E dS E, then the backward covariance recurrence.
-    The transpose of these two recurrences also has linear work and storage.
-    """
-    diagonal, lower, linear = args
-    dd, dl, db = directions
-    mean, cov, cross = result[:3]
-    xp = array_namespace(diagonal)
-    n = diagonal.shape[0]
-    if n == 1:
-        dc = -cov @ dd @ cov
-        dm = _mv(cov, db - _mv(dd, mean))
-        return dm, dc, cross, xp.real(xp.sum(cov * dd.swapaxes(-1, -2)))
-    gain = _adjoint(xp.linalg.solve(cov[1:], _adjoint(cross)))
-    conditional = xp.concat((cov[:-1] - gain @ _adjoint(cross), cov[-1:]), axis=0)
-
-    def forward(previous, row):
-        e, ep, below, de, dli = row
-        change = (
-            de
-            - dli @ ep @ _adjoint(below)
-            - below @ previous @ _adjoint(below)
-            - below @ ep @ _adjoint(dli)
-        )
-        value = -e @ change @ e
-        return value, value
-
-    first = -conditional[0] @ dd[0] @ conditional[0]
-    _, tail = time_scan(forward, first, (conditional[1:], conditional[:-1], lower, dd[1:], dl))
-    de = xp.concat((first[None], tail), axis=0)
-    dg = -de[:-1] @ _adjoint(lower) - conditional[:-1] @ _adjoint(dl)
-
-    def backward(next_change, row):
-        e, g, dgi, c = row
-        value = e + dgi @ c @ _adjoint(g) + g @ next_change @ _adjoint(g) + g @ c @ _adjoint(dgi)
-        return value, value
-
-    _, head = time_scan(backward, de[-1], (de[:-1], gain, dg, cov[1:]), reverse=True)
-    dc = xp.concat((head, de[-1:]), axis=0)
-    dx = dg @ cov[1:] + gain @ dc[1:]
-    zero = xp.zeros_like(linear[:1])
-    rhs = db - _mv(dd, mean)
-    rhs = rhs - xp.concat((zero, _mv(dl, mean[:-1])), axis=0)
-    rhs = rhs - xp.concat((_mv(_adjoint(dl), mean[1:]), zero), axis=0)
-
-    def eliminate(previous, row):
-        e, below, b = row
-        value = _mv(e, b - _mv(below, previous))
-        return value, value
-
-    first = _mv(conditional[0], rhs[0])
-    _, tail = time_scan(eliminate, first, (conditional[1:], lower, rhs[1:]))
-    load = xp.concat((first[None], tail), axis=0)
-
-    def substitute(next_value, row):
-        b, g = row
-        value = b + _mv(g, next_value)
-        return value, value
-
-    _, head = time_scan(substitute, load[-1], (load[:-1], gain), reverse=True)
-    dm = xp.concat((head, load[-1:]), axis=0)
-    dlog = xp.real(xp.sum(cov * dd.swapaxes(-1, -2)) + 2 * xp.sum(cross * dl.swapaxes(-1, -2)))
-    return dm, dc, dx, dlog
-
-
-def _posterior(diagonal, lower, linear, limits, rules, verify_residuals):
-    backend = backend_of(diagonal)
-    xp = array_namespace(diagonal)
-
-    def value(diagonal, lower, linear):
-        precision = block_tridiagonal(diagonal, lower, None, positive_definite)
-        queries = (
-            solve(precision, linear.reshape(-1)),
-            inverse_blocks(precision),
-            logdet(precision),
-        )
-        if diagonal.shape[0] > 1:
-            queries += (inverse_blocks(precision, 1),)
-        parts = execute_results(
-            queries, limits=limits, rules=rules, verify_residuals=verify_residuals
-        )
-        mean, covariance, determinant = parts[:3]
-        cross = parts[3].value if len(parts) > 3 else lower
-        status = xp.max(xp.stack(tuple(xp.max(p.status) for p in parts)))
-        return (
-            mean.value.reshape(linear.shape),
-            covariance.value,
-            cross,
-            determinant.value,
-            status,
-            xp.max(mean.diagnostics.backward_error),
-        )
-
-    def jvp(args, tangents, result):
-        tangents = tuple(
-            xp.zeros_like(a) if t is None else t for a, t in zip(args, tangents, strict=True)
-        )
-        return (*_posterior_tangent(args, tangents, result), None, xp.zeros_like(result[-1]))
-
-    def vjp(args, result, cotangents):
-        zeros = tuple(xp.zeros_like(a) for a in args)
-        seeds = tuple(
-            xp.zeros_like(a) if c is None else c
-            for a, c in zip(result[:4], cotangents[:4], strict=True)
-        )
-        return backend.vjp(lambda ds: _posterior_tangent(args, ds, result), zeros, seeds)
-
-    return backend.implicit(value, jvp=jvp, vjp=vjp)(diagonal, lower, linear)
-
-
-def _combine(left, right):
-    """Särkkä–García-Fernández's five-element Gaussian filtering operator.
-
-    Temporal Parallelization of Bayesian Smoothers, IEEE TAC 66 (2021),
-    https://doi.org/10.1109/TAC.2020.2976316, equations (15)–(16).
-    """
-    ai, bi, ci, ei, ji = left
-    aj, bj, cj, ej, jj = right
-    xp = array_namespace(ai)
-    unit = _eye(ai)
-    transfer = _adjoint(xp.linalg.solve(_adjoint(unit + ci @ jj), _adjoint(aj)))
-    information = _adjoint(xp.linalg.solve(_adjoint(unit + jj @ ci), ai))
-    return (
-        transfer @ ai,
-        _mv(transfer, bi + _mv(ci, ej)) + bj,
-        transfer @ ci @ _adjoint(aj) + cj,
-        _mv(information, ej - _mv(jj, bi)) + ei,
-        information @ jj @ ai + ji,
-    )
 
 
 @dataclass(frozen=True, eq=False, init=False)
@@ -677,7 +391,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         f, h, y = (xp.where(good, a, xp.zeros_like(a)) for a in (f, h, y))
         q, r, p = (xp.where(good, a, _eye(a)) for a in (q, r, self.initial_covariance))
         mean = xp.where(good, self.initial_mean, xp.zeros_like(self.initial_mean))
-        return f, q, h, r, mean, p, y, mask, status
+        return Observations(f, q, h, r, mean, p, y, mask, status)
 
     @domain_function
     def smooth(self, y, *, mask=None) -> Result[SmoothingState]:
@@ -697,64 +411,11 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             A `SmoothingState`. Use `smooth.results(...)` for status and diagnostics.
         """
-        f, q, h, r, mean, p, y, mask, status = self._prepare(y, mask)
-        xp = array_namespace(f)
-        n, d = y.shape[0], mean.shape[0]
-        pinv, lp, sp = _pd(
-            p, _eye(p), self.limits, self.rules, verify_residuals=self.verify_residuals
-        )
-        rinv_hy, lr, sr = _pd(
-            r,
-            xp.concat((h, y[..., None]), axis=-1),
-            self.limits,
-            self.rules,
+        return smooth_observations(
+            self._prepare(y, mask),
+            limits=self.limits,
+            rules=self.rules,
             verify_residuals=self.verify_residuals,
-        )
-        diagonal = _adjoint(h) @ rinv_hy[..., :d]
-        linear = _mv(_adjoint(h), rinv_hy[..., d])
-        first = pinv[None]
-        diagonal = diagonal + xp.concat((first, xp.zeros_like(diagonal[1:])), axis=0)
-        linear = linear + xp.concat((_mv(pinv, mean)[None], xp.zeros_like(linear[1:])), axis=0)
-        constant = xp.real(
-            xp.sum(mean.conj() * _mv(pinv, mean)) + xp.sum(y.conj() * rinv_hy[..., d])
-        )
-        normalization = lp + xp.sum(lr)
-        status = xp.maximum(status, xp.maximum(sp, sr))
-        if n > 1:
-            qinv, lq, sq = _pd(
-                q,
-                xp.broadcast_to(_eye(q), q.shape),
-                self.limits,
-                self.rules,
-                verify_residuals=self.verify_residuals,
-            )
-            lower = -qinv @ f
-            zero = xp.zeros_like(diagonal[:1])
-            diagonal = (
-                diagonal
-                + xp.concat((_adjoint(f) @ qinv @ f, zero), axis=0)
-                + xp.concat((zero, qinv), axis=0)
-            )
-            normalization = normalization + xp.sum(lq)
-            status = xp.maximum(status, sq)
-        else:
-            lower = q
-        mu, cov, cross, ld, ps, error = _posterior(
-            diagonal, lower, linear, self.limits, self.rules, verify_residuals=self.verify_residuals
-        )
-        complex = canonical_dtype(f).kind == "c"
-        scale, logbase = (1, log(pi)) if complex else (0.5, log(2 * pi))
-        likelihood = -scale * (
-            constant
-            - xp.real(xp.sum(linear.conj() * mu))
-            + normalization
-            + ld
-            + xp.sum(mask) * logbase
-        )
-        return _result(
-            SmoothingState(mu, cov, cross, likelihood),
-            xp.maximum(status, ps),
-            diagnostics=Diagnostics(backward_error=error),
         )
 
     @domain_function
@@ -790,70 +451,13 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             A `FilteringState`. Use `filter.results(...)` for status and diagnostics.
         """
-        f, q, h, r, mean, p, y, mask, status = self._prepare(y, mask)
-        xp = array_namespace(f)
-        unit = _eye(p)
-        complex = canonical_dtype(f).kind == "c"
-        scale, logbase = (1, log(pi)) if complex else (0.5, log(2 * pi))
-
-        def update(mean, p, h, r, y):
-            innovation = h @ p @ _adjoint(h) + r
-            residual = y - _mv(h, mean)
-            rhs = xp.concat((h @ p, residual[..., None]), axis=-1)
-            solved, determinant, code = _pd(
-                innovation, rhs, self.limits, self.rules, verify_residuals=self.verify_residuals
-            )
-            gain = _adjoint(solved[..., :-1])
-            correction = unit - gain @ h
-            mu = mean + _mv(gain, residual)
-            cov = correction @ p @ _adjoint(correction) + gain @ r @ _adjoint(gain)
-            quadratic = xp.real(xp.sum(residual.conj() * solved[..., -1], axis=-1))
-            return mu, cov, determinant + quadratic, code
-
-        if parallel:
-            means = xp.concat((mean[None], xp.zeros_like(y[1:, :1]) * mean[None]), axis=0)
-            priors = xp.concat((p[None], q), axis=0)
-            mu, cov, _, code = update(means, priors, h, r, y)
-            status = xp.maximum(status, code)
-            transitions = xp.concat((xp.zeros_like(p[None]), f), axis=0)
-            innovation = h @ priors @ _adjoint(h) + r
-            # Local likelihood information about the preceding state.
-            hf = h @ transitions
-            solved, _, code = _pd(
-                innovation,
-                xp.concat((hf, y[..., None]), axis=-1),
-                self.limits,
-                self.rules,
-                verify_residuals=self.verify_residuals,
-            )
-            eta = _mv(_adjoint(hf), solved[..., -1])
-            information = _adjoint(hf) @ solved[..., :-1]
-            gain_hf = priors @ _adjoint(h) @ solved[..., :-1]
-            elements = (transitions - gain_hf, mu, cov, eta, information)
-            _, filtered, covariances, _, _ = native_backend_of(y).associative_scan(
-                _combine, elements
-            )
-            status = xp.maximum(status, code)
-            predicted_mean = xp.concat((mean[None], _mv(f, filtered[:-1])), axis=0)
-            predicted_cov = xp.concat((p[None], f @ covariances[:-1] @ _adjoint(f) + q), axis=0)
-            _, _, terms, code = update(predicted_mean, predicted_cov, h, r, y)
-            status = xp.maximum(status, code)
-        else:
-            transitions = xp.concat((unit[None], f), axis=0)
-            noises = xp.concat((xp.zeros_like(p[None]), q), axis=0)
-
-            def step(carry, row):
-                m, c = carry
-                a, noise, hi, ri, yi = row
-                mu, cov, term, code = update(_mv(a, m), a @ c @ _adjoint(a) + noise, hi, ri, yi)
-                return (mu, cov), (mu, cov, term, code)
-
-            _, (filtered, covariances, terms, codes) = time_scan(
-                step, (mean, p), (transitions, noises, h, r, y)
-            )
-            status = xp.maximum(status, xp.max(codes))
-        likelihood = -scale * (xp.sum(terms) + xp.sum(mask) * logbase)
-        return _result(FilteringState(filtered, covariances, likelihood), status)
+        return filter_observations(
+            self._prepare(y, mask),
+            parallel=parallel,
+            limits=self.limits,
+            rules=self.rules,
+            verify_residuals=self.verify_residuals,
+        )
 
     @domain_function
     def bridge(
@@ -890,115 +494,22 @@ class LinearGaussianStateSpace(PyTreeNode):
         ):
             raise ValueError("num_samples requires a key and must be a nonnegative integer")
         f, q, _, _ = self._arrays(length)
-        xp = array_namespace(f)
-        d = f.shape[-1]
-        start, end = (_field_array(xp, x, f) for x in (start, end))
-        if start.shape != (d,) or end.shape != (d,):
-            raise ValueError("endpoints must be state vectors")
-        status = xp.maximum(self._time_status, xp.max(pd_status(q)))
-        status = xp.maximum(status, pd_status(self.initial_covariance))
-        finite = (
-            xp.all(xp.isfinite(f))
-            & xp.all(xp.isfinite(self.initial_mean))
-            & xp.all(xp.isfinite(start))
-            & xp.all(xp.isfinite(end))
-        )
-        status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
-        q = xp.where(status == 0, q, _eye(q))
-        f = xp.where(status == 0, f, 0)
-        qinv, _, code = _pd(
+        return condition_endpoints(
+            f,
             q,
-            xp.broadcast_to(_eye(q), q.shape),
-            self.limits,
-            self.rules,
+            self.initial_mean,
+            self.initial_covariance,
+            start,
+            end,
+            start_noise=start_noise,
+            end_noise=end_noise,
+            key=key,
+            num_samples=num_samples,
+            time_status=self._time_status,
+            limits=self.limits,
+            rules=self.rules,
             verify_residuals=self.verify_residuals,
         )
-        status = xp.maximum(status, code)
-        lower = -qinv @ f
-        zero = xp.zeros_like(q[:1])
-        diagonal = xp.concat((zero, qinv)) + xp.concat((-_adjoint(f) @ lower, zero))
-        first, stop = int(start_noise is None), length - int(end_noise is None)
-        diagonal = diagonal[first:stop]
-        linear = xp.zeros_like(diagonal[:, :, 0])
-        lower_free = lower[first : stop - 1]
-
-        if first < stop:
-
-            def boundary(cov, x):
-                cov = _field_array(xp, cov, f)
-                if cov.shape != (d, d):
-                    raise ValueError("boundary covariances must be square state matrices")
-                code = pd_status(cov)
-                prec, _, solve_status = _pd(
-                    xp.where(code == 0, cov, _eye(cov)),
-                    _eye(cov),
-                    self.limits,
-                    self.rules,
-                    verify_residuals=self.verify_residuals,
-                )
-                return prec, prec @ x, xp.maximum(code, solve_status)
-
-            if start_noise is None:
-                load = -lower[0] @ start
-            else:
-                prior, prior_load, code = boundary(self.initial_covariance, self.initial_mean)
-                prec, load, noise_code = boundary(start_noise, start)
-                status = xp.maximum(status, xp.maximum(code, noise_code))
-                diagonal = diagonal + xp.concat(((prior + prec)[None], xp.zeros_like(diagonal[1:])))
-                load = load + prior_load
-            linear = linear + xp.concat((load[None], xp.zeros_like(linear[1:])))
-            if end_noise is None:
-                load = -_adjoint(lower[-1]) @ end
-            else:
-                prec, load, code = boundary(end_noise, end)
-                status = xp.maximum(status, code)
-                diagonal = diagonal + xp.concat((xp.zeros_like(diagonal[:-1]), prec[None]))
-            linear = linear + xp.concat((xp.zeros_like(linear[:-1]), load[None]))
-            mean, cov, cross, _, code, _ = _posterior(
-                diagonal,
-                lower_free,
-                linear,
-                self.limits,
-                self.rules,
-                verify_residuals=self.verify_residuals,
-            )
-            status = xp.maximum(status, code)
-        else:
-            mean, cov, cross = linear, diagonal, lower_free
-
-        draws = None
-        if key is not None:
-            key = sample_key(key, f)
-            columns = index(num_samples)
-            if first < stop and columns:
-                precision = block_tridiagonal(diagonal, lower_free, None, positive_definite)
-                result = execute_results(
-                    sample(inv(precision), key, num_samples=columns),
-                    limits=self.limits,
-                    rules=self.rules,
-                    verify_residuals=self.verify_residuals,
-                )
-                draws = mean[..., None] + result.value.reshape(stop - first, d, columns)
-                status = xp.maximum(status, xp.max(result.status))
-            else:
-                draws = xp.broadcast_to(mean[..., None], (stop - first, d, columns))
-
-        # Reinsert deterministic variables. Covariances across their edges vanish.
-        for head, fixed in ((True, start), (False, end)):
-            if (head and first == 0) or (not head and stop == length):
-                continue
-
-            def attach(body, block):
-                return xp.concat((block, body) if head else (body, block))
-
-            if mean.shape[0]:
-                cross = attach(cross, zero)
-            mean, cov = attach(mean, fixed[None]), attach(cov, zero)
-            if draws is not None:
-                draws = attach(draws, xp.broadcast_to(fixed[None, :, None], (1, d, columns)))
-        if draws is not None:
-            draws = xp.moveaxis(draws, -1, 0)
-        return _result(BridgeState(mean, cov, cross, draws), status)
 
     @domain_function
     def sample(self, key, *, num_samples=None) -> Result[tuple[Any, Any]]:
@@ -1061,4 +572,4 @@ class LinearGaussianStateSpace(PyTreeNode):
         return _result(values, status)
 
 
-register_kinds(SmoothingState, FilteringState, BridgeState, LinearGaussianStateSpace)
+register_kinds(LinearGaussianStateSpace)

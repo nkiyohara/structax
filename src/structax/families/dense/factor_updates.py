@@ -231,7 +231,10 @@ def update_qr(
 ) -> Factored:
     """Factor ``A + U V.H`` from a saved square or tall thin QR form.
 
-    A banded R retains its envelope, or the explicitly enlarged ``bandwidth``.
+    Only the upper triangle of R contributes to the update and its derivatives.
+    The differential uses the updated factors, including when U vanishes or
+    lies in the span of Q. A banded R retains its envelope, or the explicitly
+    enlarged ``bandwidth``.
     The orthonormal Q remains dense, so this path costs O(m n k), including the
     rotations of Q. The temporary n-by-n R is subject to Limits.max_dense_entries; fill
     outside the requested envelope fails with VIOLATED instead of being dropped.

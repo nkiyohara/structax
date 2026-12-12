@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from array_api_compat import array_namespace
 
+from . import kernels as k
 from ._domain import stop_gradient
 from .api import compute
 from .api import results as execute_results
@@ -277,7 +278,7 @@ def _balanced_operator(kernel, logs, f, g):
     return diag(xp.where(u > 0, u, float("nan"))) @ kernel @ diag(xp.where(v > 0, v, float("nan")))
 
 
-def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend, evaluate):
+def _iterate(kernel, logs, rows, cols, rtol, limit, valid, evaluate):
     xp = array_namespace(rows)
     lr, lc = xp.log(xp.where(valid, rows, 1)), xp.log(xp.where(valid, cols, 1))
     one_r, one_c = xp.ones_like(rows), xp.ones_like(cols)
@@ -329,7 +330,7 @@ def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend, evaluate):
     if limit == 0:
         state = count, f, g, *errors(f, g)
     else:
-        state = backend.while_loop(more, advance, state)
+        state = k.while_loop(more, advance, state)
     count, f, g, er, ec, action_status = state
     err = xp.maximum(er, ec)
     if logs is None:
@@ -563,11 +564,9 @@ def matrix_scaling(
                 )
                 return positive, xp.maximum(status, column.status)
 
-            valid, input_status = backend.fori_loop(
-                0, len(cols), check_column, (valid, input_status)
-            )
+            valid, input_status = k.fori_loop(0, len(cols), check_column, (valid, input_status))
         count, f, g, er, ec, status = _iterate(
-            *primal, rtol, max_iterations, valid & (input_status == 0), backend, evaluate
+            *primal, rtol, max_iterations, valid & (input_status == 0), evaluate
         )
         status = xp.where(valid & (input_status != 0), input_status, status)
     if backend.supports_implicit_ad:
