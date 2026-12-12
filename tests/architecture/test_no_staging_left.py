@@ -9,8 +9,11 @@ ROOT = Path(__file__).resolve().parents[2] / "src" / "structax"
 
 
 def _catalog_imports(root):
-    if (root / "structures").exists():
-        raise ValueError("structures must be a single file")
+    # Switching branches leaves ignored bytecode below the former package.
+    # A legacy .pyc outside __pycache__ can still be imported.
+    for path in (root / "structures").rglob("*"):
+        if path.is_file() and not (path.parent.name == "__pycache__" and path.suffix == ".pyc"):
+            raise ValueError(f"structures must be a single file, found {path}")
     for node in ast.parse((root / "structures.py").read_text()).body:
         match node:
             case ast.Expr(value=ast.Constant(value=str())):
@@ -40,9 +43,16 @@ def test_catalog_rejects_forwarders_and_implementations(tmp_path):
     with pytest.raises(ValueError, match="Implementation"):
         list(_catalog_imports(tmp_path))
     path.write_text(valid)
-    (tmp_path / "structures").mkdir()
-    with pytest.raises(ValueError, match="single file"):
-        list(_catalog_imports(tmp_path))
+    old = tmp_path / "structures"
+    cache = old / "sparse" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "__init__.cpython-313.pyc").touch()
+    assert list(_catalog_imports(tmp_path)) == ["tiled_kernel"]
+    for leftover in (old / "__init__.pyc", old / "sparse" / "direct.py"):
+        leftover.touch()
+        with pytest.raises(ValueError, match="single file"):
+            list(_catalog_imports(tmp_path))
+        leftover.unlink()
 
 
 def _staging_files(root):

@@ -18,6 +18,7 @@ SMOKE = (
     "tests/architecture/test_operator_laws.py",
     "tests/core/test_factor.py",
     "tests/core/test_compute_decorator.py::test_cache_under_jit_and_grad",
+    "tests/core/test_selection_operator.py::test_selection_reference_preserves_coordinate_identity_and_interval",
     "tests/core/test_serialization.py::test_unsafe_or_unknown_checkpoints_are_refused",
     "tests/planner/test_extension_contracts.py",
     "tests/rules/test_extract.py::test_cost_matches_exhaustive_policies_on_gram_chains_and_ordinary_workloads",
