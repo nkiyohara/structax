@@ -756,6 +756,49 @@ def _tangent(jvp, inputs, outputs, count, *flat):
     return tuple(tangents)
 
 
+class _Linearized(torch.autograd.Function):
+    """Transpose the kernel's tangent with its saved inputs and outputs held fixed."""
+
+    @staticmethod
+    def forward(value, tangent, *args):
+        return value(*args)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        _, ctx.tangent, *args = inputs
+        ctx.count = len(args)
+        ctx.mark_non_differentiable(*(x for x in output if not _differentiable(x)))
+        ctx.save_for_backward(*args, *output)
+
+    @staticmethod
+    def backward(ctx, *bars):
+        saved = ctx.saved_tensors
+        args, outputs = saved[: ctx.count], saved[ctx.count :]
+
+        def linear(*directions):
+            changes = ctx.tangent(args, directions, outputs)
+            return tuple(dx for dx in changes if dx is not None)
+
+        _, transpose = torch.func.vjp(linear, *(torch.zeros_like(x) for x in args))
+        active = tuple(g for x, g in zip(outputs, bars, strict=True) if _differentiable(x))
+        return None, None, *transpose(active)
+
+
+class _EagerLinearized(_Linearized):
+    # Dynamo does not trace custom Functions with a jvp.
+    generate_vmap_rule = True
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        _Linearized.setup_context(ctx, inputs, output)
+        ctx.save_for_forward(*inputs[2:], *output)
+
+    @staticmethod
+    def jvp(ctx, _value, _tangent, *directions):
+        saved = ctx.saved_tensors
+        return ctx.tangent(saved[: ctx.count], directions, saved[ctx.count :])
+
+
 class _FirstDerivative(torch.autograd.Function):
     # jacrev batches cotangents of first derivatives through this boundary.
     generate_vmap_rule = True
@@ -1130,6 +1173,14 @@ class Torch(Backend):
         "check": _check,
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }
+
+    def promote_inexact(self, *arrays):
+        dtype = _working_dtype(tuple(x.dtype for x in arrays), torch.get_default_dtype())
+        return tuple(x.to(dtype) for x in arrays)
+
+    def apply_jvp(self, value, tangent, *inputs):
+        operation = _Linearized if torch.compiler.is_compiling() else _EagerLinearized
+        return operation.apply(value, tangent, *inputs)
 
     def implicit(self, value, *, vjp, jvp=None):
         # The pullback may build its static program on the first call. Trace

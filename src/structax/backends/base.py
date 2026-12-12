@@ -239,6 +239,22 @@ class Backend(Protocol):
         """
         return NotImplemented
 
+    def promote_inexact(self, *arrays: Array) -> tuple[Array, ...]:
+        """Cast the operands of a composite to its declared inexact result type."""
+        dtype = working_dtype(*(x.dtype for x in arrays))
+        if dtype == "real":
+            dtype = self.default_dtype
+        return tuple(self.kernels["astype"](x, dtype=dtype) for x in arrays)
+
+    def apply_jvp(self, value: Callable, tangent: Callable, *inputs: Array) -> tuple[Array, ...]:
+        """Apply an array kernel with a differentiable linearization.
+
+        Inputs are inexact arrays. The tangent takes (inputs, directions, outputs)
+        and returns one direction per output, with None for exact outputs. AD
+        backends transpose this linear map for reverse mode.
+        """
+        return value(*inputs)
+
     def implicit(self, value: Callable, *, vjp: Callable, jvp: Callable | None = None) -> Callable:
         """A function computed by `value` whose derivatives are given, not traced.
 

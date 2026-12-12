@@ -706,6 +706,18 @@ class JAX(Backend):
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }
 
+    def apply_jvp(self, value, tangent, *inputs):
+        wrapped = jax.custom_jvp(value)
+
+        @wrapped.defjvp
+        def derivative(args, directions):
+            result = wrapped(*args)
+            _, outputs = _TangentTree.from_primals(result)
+            changes = tangent(args, directions, result)
+            return result, outputs.unpack(outputs.pack(changes))
+
+        return wrapped(*inputs)
+
     def implicit(self, value, *, vjp, jvp=None, linearize_pullback=False):
         wrapped = jax.custom_jvp(value)
 

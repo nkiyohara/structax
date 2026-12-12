@@ -1,6 +1,6 @@
 """Streaming Cholesky and QR modifications with shape-only resource models."""
 
-from functools import cache
+from math import isfinite
 
 import numpy as np
 
@@ -17,18 +17,12 @@ def _status(k, like):
     return k.zeros((), dtype=np.int32, like=like)
 
 
-def _common(k, *arrays):
-    dtype = np.result_type(*(k.dtype_of(a.dtype) for a in arrays))
-    if dtype.kind not in "fc":
-        dtype = np.dtype("float64")
-    return tuple(k.astype(a, dtype=dtype) for a in arrays)
-
-
 def _cholesky_work(lower, u, weights, *, bandwidth=None, **_):
     return 16 * u.shape[0] * (u.shape[0] if bandwidth is None else bandwidth + 1) * u.shape[1]
 
 
 @composite_kernel(
+    version=2,
     result=lambda lower, u, weights, **_: (
         (lower.shape, inexact(lower, u, weights)),
         ((), "index"),
@@ -49,7 +43,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
     scan = k.scan
     if k.dtype_of(weights.dtype).kind == "c":
         raise TypeError("Cholesky weights must be real")
-    lower, u, weights = _common(k, lower, u, weights)
+    lower, u, weights = backend.promote_inexact(lower, u, weights)
     weights = k.real(weights)
     n, rank = u.shape
     band = bandwidth is not None
@@ -61,7 +55,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
         raise ValueError("The bandwidth must lie between zero and n - 1")
     eps = np.finfo(k.dtype_of(k.real(lower).dtype)).eps
     cutoff = 8 * eps if rtol is None else rtol
-    if not np.isfinite(cutoff) or cutoff < 0:
+    if not isfinite(cutoff) or cutoff < 0:
         raise ValueError("rtol must be finite and nonnegative")
     indices = k.arange(u, n=n)
     if band:
@@ -140,6 +134,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
 
 
 @composite_kernel(
+    version=2,
     result=lambda q, r, u, v, **_: (
         (q.shape, inexact(q, r, u, v)),
         (r.shape, inexact(q, r, u, v)),
@@ -156,11 +151,31 @@ def qr_update(q, r, u, v, *, rtol=None, backend):
     Tall factors use an orthogonal residual column. An unresolved rank returns
     UNRESOLVED and NaNs. No dense refactorization is performed.
     """
-    if backend.name == "jax":
-        return _jax_qr_autodiff()(q, r, u, v, rtol, backend)
-    if backend.name == "torch":
-        return _torch_qr_autodiff().apply(q, r, u, v, rtol, backend)
-    return _qr(q, r, u, v, rtol, backend)
+    k = Operations(backend.kernels)
+    q, r, u, v = backend.promote_inexact(q, r, u, v)
+    if not all(x.ndim == 2 for x in (q, r, u, v)):
+        raise ValueError("QR updates need matrix operands")
+    m, n = q.shape
+    if m < n or r.shape != (n, n) or u.shape[0] != m or v.shape != (n, u.shape[1]):
+        raise ValueError("QR updates need thin Q, square R, and compatible U and V")
+
+    def value(q, r, u, v):
+        return _qr(q, r, u, v, rtol, k)
+
+    def tangent(inputs, directions, result):
+        q, r, u, v = inputs
+        dq, dr, du, dv = directions
+        new_q, new_r, _ = result
+        da = (
+            k.matmul(dq, r)
+            + k.matmul(q, dr)
+            + k.matmul(du, _adjoint(k, v))
+            + k.matmul(u, _adjoint(k, dv))
+        )
+        return (*_qr_tangent(new_q, new_r, da, k), None)
+
+    # Inactive storage must be invisible to the value, tangent and pullback.
+    return backend.apply_jvp(value, tangent, q, k.triu(r), u, v)
 
 
 def _norm(k, a):
@@ -184,19 +199,14 @@ def _givens(k, f, g):
     return c, s, k.where(scale > 0, alpha * length, 0)
 
 
-def _qr(q, r, u, v, rtol, backend):
-    k = Operations(backend.kernels)
-    scan = k.scan
-    q, r, u, v = _common(k, q, r, u, v)
+def _qr(q, r, u, v, rtol, k):
     m, n = q.shape
-    if m < n or r.shape != (n, n) or u.shape[0] != m or v.shape != (n, u.shape[1]):
-        raise ValueError("QR updates need thin Q, square R, and compatible U and V")
+    scan = k.scan
     eps = np.finfo(k.dtype_of(k.real(q).dtype)).eps
     cutoff = 8 * max(m, n, 1) * eps if rtol is None else rtol
-    if not np.isfinite(cutoff) or cutoff < 0:
+    if not isfinite(cutoff) or cutoff < 0:
         raise ValueError("rtol must be finite and nonnegative")
     code = _status(k, q)
-    r = k.triu(r)
 
     def rank_one(state, data):
         q, r, code = state
@@ -284,88 +294,13 @@ def _qr_tangent(q, r, da, k):
     omega = below - _adjoint(k, below)
     if k.dtype_of(q.dtype).kind == "c":
         diagonal = k.diagonal(m)
-        omega = omega + k.eye(n=q.shape[1], dtype=q.dtype) * (1j * k.imag(diagonal))[None, :]
+        omega = omega + k.eye(q, n=q.shape[1], dtype=q.dtype) * (1j * k.imag(diagonal))[None, :]
     perpendicular = da - k.matmul(q, projected)
     dq = k.transpose(
         k.solve_triangular(k.transpose(r), k.transpose(perpendicular), lower=True)
     ) + k.matmul(q, omega)
     dr = projected - k.matmul(omega, r)
     return dq, k.triu(dr)
-
-
-@cache
-def _jax_qr_autodiff():
-    import jax
-
-    differentiated = jax.custom_jvp(_qr, nondiff_argnums=(4, 5))
-    differentiated.defjvp(_qr_jvp)
-    return differentiated
-
-
-def _qr_jvp(rtol, backend, primals, tangents):
-    import jax
-    import jax.numpy as jnp
-
-    q, r, u, v = primals
-    dq, dr, du, dv = tangents
-    k = Operations(backend.kernels)
-    new_q, new_r, code = _jax_qr_autodiff()(*primals, rtol, backend)
-    da = (
-        k.matmul(dq, r)
-        + k.matmul(q, dr)
-        + k.matmul(du, _adjoint(k, v))
-        + k.matmul(u, _adjoint(k, dv))
-    )
-    out_q, out_r = _qr_tangent(new_q, new_r, da, k)
-    return (new_q, new_r, code), (
-        out_q,
-        out_r,
-        jnp.zeros(code.shape, dtype=jax.dtypes.float0),
-    )
-
-
-@cache
-def _torch_qr_autodiff():
-    import torch
-
-    class QRUpdate(torch.autograd.Function):
-        forward = staticmethod(_torch_qr_forward)
-        backward = staticmethod(_torch_qr_backward)
-
-    return QRUpdate
-
-
-def _torch_qr_forward(ctx, q, r, u, v, rtol, backend):
-    new_q, new_r, code = _qr(q, r, u, v, rtol, backend)
-    ctx.backend = backend
-    ctx.save_for_backward(q, r, u, v, new_q, new_r)
-    ctx.mark_non_differentiable(code)
-    return new_q, new_r, code
-
-
-def _torch_qr_backward(ctx, grad_q, grad_r, grad_code):
-    import torch
-
-    q, r, u, v, new_q, new_r = ctx.saved_tensors
-    higher_order = torch.is_grad_enabled()
-    with torch.enable_grad():
-        da = torch.zeros_like(new_q, requires_grad=True)
-        dq, dr = _qr_tangent(new_q, new_r, da, Operations(ctx.backend.kernels))
-        (gradient,) = torch.autograd.grad((dq, dr), da, (grad_q, grad_r), create_graph=higher_order)
-    gradients = (
-        gradient @ r.to(new_q.dtype).mH,
-        q.to(new_q.dtype).mH @ gradient,
-        gradient @ v.to(new_q.dtype),
-        gradient.mH @ u.to(new_q.dtype),
-    )
-    return (
-        *(
-            (g if a.is_complex() else g.real).to(a.dtype)
-            for g, a in zip(gradients, (q, r, u, v), strict=True)
-        ),
-        None,
-        None,
-    )
 
 
 KERNELS = Kernels(
