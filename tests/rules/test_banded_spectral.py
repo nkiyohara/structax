@@ -12,6 +12,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import by_name, use_backend
+from structax.families.block_banded import block_banded, block_tridiagonal, inverse_blocks
 from structax.kernels import describe
 from structax.kernels.banded_spectral import (
     block_cyclic_selected,
@@ -20,7 +21,6 @@ from structax.kernels.banded_spectral import (
     hermitian_banded_eigh,
     secular_eigh,
 )
-from structax.structures.block_bands import block_banded, block_tridiagonal, inverse_blocks
 
 RULES = stx.default_rules
 
@@ -448,7 +448,7 @@ def test_band_eigh_kernel_reports_nonfinite_bands(backend):
 
 def test_band_kernels_sit_below_rules_on_every_backend():
     assert find_spec("structax.rules.banded_spectral_algorithms") is None
-    from structax.structures.block_bands import algorithms
+    from structax.families.block_banded import algorithms
 
     assert "rules.banded_spectral" not in Path(algorithms.__file__).read_text()
     for name in ("numpy", "jax", "torch"):

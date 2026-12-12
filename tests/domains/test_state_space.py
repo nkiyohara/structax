@@ -507,7 +507,7 @@ def test_linear_primal_forward_and_reverse_work():
 
 def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
     import structax.state_space as module
-    from structax.structures.block_bands import InverseBlocks
+    from structax.families.block_banded import InverseBlocks
 
     original, seen = module.execute_results, []
     global_rules = stx.default_rules

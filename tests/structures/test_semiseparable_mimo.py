@@ -10,8 +10,8 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import use_backend
-from structax.structures._semiseparable import BlockSemiseparable, causal_state_space, semiseparable
-from structax.structures.lti_state_space import lti_state_space, zoh_step
+from structax.families.lti_state_space import lti_state_space, zoh_step
+from structax.families.semiseparable import BlockSemiseparable, causal_state_space, semiseparable
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -387,7 +387,7 @@ def test_saved_general_factor_reuses_rotations(arrays):
 
 
 def test_parallel_triangular_solve(arrays):
-    from structax.structures._semiseparable import semiseparable_triangular
+    from structax.families.semiseparable import semiseparable_triangular
 
     _, array = arrays
     rng = np.random.default_rng(65)

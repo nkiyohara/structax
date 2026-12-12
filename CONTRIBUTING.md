@@ -65,7 +65,7 @@ page explains the design for users. This is the map of the code, under `src/stru
 | Queries | `queries.py` | Quantities of an operator: `inv(K) @ b`, `log det K`, `diag(inv(K))`. |
 | Properties | `properties.py` | The user's promises, such as `positive_definite`. |
 | Tensor networks | `algebra/` | Typed tensor spaces, `einsum` and the NumPy-style builders, as canonical contractions of stored arrays, with their forward and reverse derivatives. |
-| Rules | `rules/`, `structures/` and `functions/` | Small general facts, of seven kinds: rewrite, factorization, reduction, fact, equivalence, derivative and tangent. `structures/` holds the structured families, such as block-banded, semiseparable and tensor operators, with their rules; `functions/` holds spectral, polar, pencil and matrix-function queries. |
+| Rules | `rules/`, `generic/`, `families/` and `functions/` | Rules declare identities and numerical methods. Each family provides its own operators, rules, kernels and codecs. `structures.py` lists the public builders. |
 | Programs | `ir/` | A rule body runs once on symbolic values, and what it does is recorded as a list of kernel instructions. Running, costing, explaining and proving a plan all read the program. |
 | Kernels | `kernels/`, `backends/` | The numerical instructions, and their implementations for JAX, NumPy and PyTorch. |
 | E-graph | `egraph/` | Classes of equal operators: every form a rewrite or an equivalence produces joins the class of the original, so a query on one representation can be answered through another. |
@@ -122,9 +122,10 @@ theorem counts in the README and on the Lean proofs page if they change;
 
 ## Adding an operator
 
-A new kind of operator is one class and its rules, in one place: a leaf class in
-`operators/` for a general kind, or its own module under `structures/`, as
-`structures/tensor_trains.py` does for tensor trains. Give it a builder in the public API, an entry on the matching page of the API
+Keep the operator class and its rules together under `families/<name>/`.
+For example, see `families/tensor_train/tensor_trains.py`. Declare direct
+prerequisites in `families/families.toml`. Give it a builder in the public API,
+an entry on the matching page of the API
 reference under `docs/reference/`, and an example if it is the reason someone would use
 Structax. Every name in `stx.__all__` must appear in the reference;
 `tests/architecture/test_readme.py` checks this.

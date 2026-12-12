@@ -10,14 +10,14 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import use_backend
-from structax.operators import Diagonal, Sum, bounded, operators_in
-from structax.structures._semiseparable import causal_state_space
-from structax.structures.lti_state_space import (
+from structax.families.lti_state_space import (
     LTIStateSpace,
     bilinear_step,
     lti_state_space,
     zoh_step,
 )
+from structax.families.semiseparable import causal_state_space
+from structax.operators import Diagonal, Sum, bounded, operators_in
 
 RULES = stx.default_rules
 

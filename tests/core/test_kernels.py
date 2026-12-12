@@ -404,7 +404,7 @@ def test_schema_preserves_dimensions_and_promotes_types():
 
 def test_kernel_kinds_identify_factorizations_and_iterations():
     from structax import default_rules
-    from structax.structures._semiseparable.mimo import semisep_banded_qr
+    from structax.families.semiseparable.mimo import semisep_banded_qr
 
     marked = {
         name: spec.declaration.kind

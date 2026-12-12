@@ -35,6 +35,7 @@ def check():
     subprocess.run(["uv", "run", "--inexact", "lint-imports"], cwd=ROOT, check=True)
     modules = [
         "layers",
+        "no_staging_left",
         "detectors_fire",
         "cold_imports",
         "kernel_tables",

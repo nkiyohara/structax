@@ -9,10 +9,10 @@ import pytest
 from support.arrays import assert_close, to_host_array
 
 import structax as stx
+from structax.families.tensor_train import TensorTrain
 from structax.fields import array_leaves
 from structax.operators import BlockDiagonal, Sum
 from structax.rules import infer
-from structax.structures.tensor_trains import TensorTrain
 
 MATRIX_FREE = stx.Limits(max_dense_entries=0, max_column_loops=0)
 TENSOR_RULES = stx.default_rules

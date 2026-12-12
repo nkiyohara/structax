@@ -11,10 +11,10 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import kernels
+from structax.families import tiled
+from structax.families.sparse.direct import StaticSparse
+from structax.families.tiled import TiledKernel, convolution, tiled_kernel
 from structax.operators import bounded
-from structax.structures import tiled
-from structax.structures.sparse_direct import StaticSparse
-from structax.structures.tiled import TiledKernel, convolution, tiled_kernel
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 

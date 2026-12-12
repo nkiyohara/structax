@@ -62,7 +62,7 @@ def concrete_types(modules):
     bases = {"Leaf", "Operator", "Entrywise"}
     parents = {}
     for module, (path, _) in modules.items():
-        if module.split(".")[1:2] not in (["operators"], ["structures"], ["families"]):
+        if module.split(".")[1:2] not in (["operators"], ["families"]):
             continue
         for node in ast.parse(path.read_text()).body:
             if isinstance(node, ast.ClassDef):
@@ -182,8 +182,7 @@ def violations(modules):
         {
             n: rec
             for n, rec in modules.items()
-            if n.startswith(("structax.families.", "structax.structures."))
-            or n == "structax.operators.leaves"
+            if n.startswith("structax.families.") or n == "structax.operators.leaves"
         }
     ) - {"Dense", "Diagonal", "Identity", "Zero", "Linear"}
     result = Counter()
@@ -213,7 +212,7 @@ def provider_graph(modules, edges):
             if origin and (
                 target == "structax.structures" or target.startswith("structax.structures.")
             ):
-                raise ValueError(f"Prohibited compatibility import from {source}")
+                raise ValueError(f"Prohibited catalog import from {source}")
             dependency = owner(target)
             if not dependency or origin == dependency:
                 continue

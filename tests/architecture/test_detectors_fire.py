@@ -45,7 +45,7 @@ def test_paired_controls(allowed, forbidden, kind):
 
 def test_relative_dynamic_edge_and_parent_initializer():
     call = ast.parse("load('.rules', __name__)").body[0].value
-    owner = "structax.structures.displacement"
+    owner = "structax.families.displacement"
     assert (
         dynamic_import(call, {"load": "importlib.import_module"}, owner, owner) == owner + ".rules"
     )
@@ -102,7 +102,7 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
         "generic/__init__",
         "calculus/__init__",
         "rules/__init__",
-        "structures/__init__",
+        "structures",
         "integrations/__init__",
         "api/__init__",
         "api/defaults",
@@ -207,8 +207,8 @@ def test_exact_integration_edges_and_implementation_ownership():
     ]:
         with pytest.raises(ValueError, match="Prohibited integration"):
             provider_graph(modules, {origin: {joint}})
-    with pytest.raises(ValueError, match="Prohibited compatibility"):
-        provider_graph(modules, {impl: {"structax.structures.first"}})
+    with pytest.raises(ValueError, match="Prohibited catalog"):
+        provider_graph(modules, {impl: {"structax.structures"}})
     for targets in (["families.b"] * 2, ["families.missing"]):
         bad = {**declared, "families.a": targets}
         with pytest.raises(ValueError):

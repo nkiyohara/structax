@@ -10,20 +10,20 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels as k
 from structax.backends import backend_of, use_backend
-from structax.ir import Builder
-from structax.structures._semiseparable.rules import sum_semiseparable_diagonal
-from structax.structures.block_bands.rules import (
+from structax.families.block_banded.rules import (
     combine_block_banded_terms,
     combine_block_diagonal_terms,
     combine_mapped_direct_sum_diagonal,
     multiply_aligned_block_diagonal,
     multiply_block_banded,
 )
-from structax.structures.hierarchical.rules import sum_hodlr_diagonal, sum_hss_diagonal
-from structax.structures.tensor_trains import (
+from structax.families.hierarchical.rules import sum_hodlr_diagonal, sum_hss_diagonal
+from structax.families.semiseparable.rules import sum_semiseparable_diagonal
+from structax.families.tensor_train.tensor_trains import (
     combine_tensor_train_terms,
     multiply_tensor_train_terms,
 )
+from structax.ir import Builder
 
 LIMITS = stx.Limits(max_dense_entries=0)
 

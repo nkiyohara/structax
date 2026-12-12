@@ -12,9 +12,8 @@ from support.arrays import to_backend_array, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
-from structax.sparsity import update_sparse_cholesky
-from structax.structures import sparse_direct
-from structax.structures.sparse_direct import (
+from structax.families.sparse import direct as sparse_direct
+from structax.families.sparse.direct import (
     SparseOrdering,
     SparseTriangular,
     analyze_sparse,
@@ -23,6 +22,7 @@ from structax.structures.sparse_direct import (
     selected_inverse_entries,
     static_sparse,
 )
+from structax.sparsity import update_sparse_cholesky
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -120,7 +120,11 @@ def test_nested_dissection_diagonal_pattern(n, monkeypatch):
         return min(*args, **kwargs)
 
     # Count the repeated minimum searches directly to avoid a wall-clock threshold.
-    monkeypatch.setattr(sparse_direct, "min", count_minimum, raising=False)
+    monkeypatch.setattr(sparse_direct.analysis, "min", count_minimum, raising=False)
+    # A repeated search in the actual recursive routine must reach this counter.
+    assert sparse_direct.analysis.min({1, 2}) == 1
+    assert scanned == 2
+    scanned = 0
     a = stx.sparsity.static_sparse(
         np.ones(n), range(n), range(n), (n, n), ordering="nested_dissection"
     )
@@ -844,35 +848,34 @@ def test_dense_update_columns_have_one_factor_status():
 
 
 MODULES = (
-    "sparse_direct",
-    "sparse_direct.analysis",
-    "sparse_direct.kernels",
-    "sparse_direct.factor",
-    "sparse_direct.selected_inverse",
-    "sparse_direct.updates",
+    "sparse.direct",
+    "sparse.direct.analysis",
+    "sparse.direct.kernels",
+    "sparse.direct.factor",
+    "sparse.direct.selected_inverse",
+    "sparse.direct.updates",
     "tiled",
-    "tensor_trains",
+    "tensor_train.tensor_trains",
 )
 
 
 @pytest.mark.parametrize("suffix", MODULES)
 def test_direct_structure_imports(suffix):
-    relocated = import_module(f"structax.structures.{suffix}")
-    assert relocated.__name__ == f"structax.structures.{suffix}"
+    relocated = import_module(f"structax.families.{suffix}")
+    assert relocated.__name__ == f"structax.families.{suffix}"
 
 
 def test_sparse_direct_explicit_imports_preserve_internal_identity():
-    from structax.families.sparse import direct
+    from structax.families.sparse.direct.analysis import StaticSparse, stored_values
     from structax.families.sparse.direct.factor import _SparsePermutation
     from structax.families.sparse.direct.kernels import _sparse_eliminate
     from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
-    from structax.structures.sparse_direct.analysis import StaticSparse, stored_values
 
     assert StaticSparse is sparse_direct.StaticSparse
-    assert stored_values is sparse_direct.analysis.stored_values is direct.analysis.stored_values
-    assert _SparsePermutation is direct.factor._SparsePermutation
-    assert _sparse_eliminate is direct.kernels._sparse_eliminate
-    assert _SelectedSparseTriangular is direct.selected_inverse._SelectedSparseTriangular
+    assert stored_values is sparse_direct.analysis.stored_values
+    assert _SparsePermutation is sparse_direct.factor._SparsePermutation
+    assert _sparse_eliminate is sparse_direct.kernels._sparse_eliminate
+    assert _SelectedSparseTriangular is sparse_direct.selected_inverse._SelectedSparseTriangular
 
 
 def test_sparse_direct_solve_and_selected_inverse():

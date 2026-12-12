@@ -14,9 +14,9 @@ from support.hierarchical import LIMITS, RULES, make_hodlr, make_hss, random_arr
 
 import structax as stx
 from structax import kernels
-from structax.structures import hierarchical
-from structax.structures.hierarchical import HODLR, HSS, HSSULV, HODLRFactor, hodlr, hss
-from structax.structures.hierarchical.rules import rules as hierarchical_rules
+from structax.families import hierarchical
+from structax.families.hierarchical import HODLR, HSS, HSSULV, HODLRFactor, hodlr, hss
+from structax.families.hierarchical.rules import rules as hierarchical_rules
 
 ORIENTATIONS = (
     (lambda a: a, lambda a: a),
@@ -429,7 +429,7 @@ def test_general_hss_selected(general, backend):
 )
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])
 def test_arbitrary_leaves_and_compression(count, kind):
-    from structax.structures.hierarchical import hodlr_compress, hss_compress
+    from structax.families.hierarchical import hodlr_compress, hss_compress
 
     n = count * 3
     x = np.arange(n, dtype=float)
@@ -577,7 +577,7 @@ def test_hss_false_pd_promise(backend):
 @pytest.mark.parametrize("kind", ["hodlr", "hss"])
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 def test_matrix_free_compression_determinism(kind, backend):
-    from structax.structures.hierarchical import hodlr_compress, hss_compress
+    from structax.families.hierarchical import hodlr_compress, hss_compress
 
     if backend == "torch":
         pytest.importorskip("torch")
@@ -644,7 +644,7 @@ def test_shared_factor_and_cost_scaling(kind):
     "count", [3, pytest.param(5, marks=pytest.mark.slow), pytest.param(10, marks=pytest.mark.slow)]
 )
 def test_general_unbalanced_hss(count):
-    from structax.structures.hierarchical import hss_compress
+    from structax.families.hierarchical import hss_compress
 
     rng = np.random.default_rng(84)
     n = 6 * count
@@ -665,7 +665,7 @@ def test_general_unbalanced_hss(count):
             np.testing.assert_allclose(solve.value, inverse @ np.ones(n), atol=1e-11)
 
 
-PACKAGE = "structax.structures.hierarchical"
+PACKAGE = "structax.families.hierarchical"
 
 
 def test_public_exports():
@@ -682,9 +682,10 @@ def test_public_exports():
         "hss",
         "hss_compress",
     }
-    assert set(hierarchical.__all__) == exports - set(stx.structures.__all__) - set(
-        stx.randomized.__all__
-    )
+    for catalog in (stx.structures, stx.randomized):
+        for name in exports.intersection(catalog.__all__):
+            assert getattr(catalog, name) is getattr(hierarchical, name)
+    assert hierarchical.RULES is hierarchical_rules
     for name in exports:
         value = getattr(hierarchical, name)
         assert value is getattr(operators, name)

@@ -10,9 +10,9 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
+from structax.families.semiseparable import SemiseparableTriangular
 from structax.fields import array_leaves
 from structax.operators import Banded
-from structax.structures._semiseparable import SemiseparableTriangular
 
 
 # Each case builds a public query and an independent NumPy reference on a 2-by-3 array.

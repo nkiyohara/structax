@@ -24,7 +24,7 @@ assert result.Result(2., result.Status.OK, result.Diagnostics()).unwrap() == 2.
     )
 
 
-@pytest.mark.parametrize("first", ["operators", "structures", "structures.displacement.operators"])
+@pytest.mark.parametrize("first", ["operators", "structures", "families.displacement.operators"])
 def test_provider_identity_and_repeatable_registration(first):
     subprocess.run(
         [
@@ -35,10 +35,10 @@ import sys, importlib
 import structax as s
 importlib.import_module("structax.{first}")
 assert "structax.api.defaults" not in sys.modules
-assert "structax.structures.sparse_direct" not in sys.modules
+assert not any(name.startswith("structax.structures.") for name in sys.modules)
 assert "structax.families.sparse" not in sys.modules
 from structax import structures, operators
-from structax.structures.displacement.operators import CauchyLike
+from structax.families.displacement.operators import CauchyLike
 from structax.backends import register_kinds
 from concurrent.futures import ThreadPoolExecutor
 import jax
@@ -57,20 +57,20 @@ assert jax.tree.leaves(op)[0] is op.values
     )
 
 
-def test_sparse_compatibility_exports_in_a_clean_process():
+def test_sparse_provider_owns_its_types_in_a_clean_process():
     subprocess.run(
         [
             sys.executable,
             "-c",
             """
 import sys
-from structax.structures import sparse_direct as old
 from structax.families.sparse import direct
-assert old.analysis.StaticSparse is old.StaticSparse is direct.StaticSparse
-assert old.factor.Inertia is direct.Inertia
-assert old.kernels.KERNELS is direct.kernels.KERNELS
-assert old.selected_inverse.SelectedInverseEntries is direct.SelectedInverseEntries
-assert old.updates.SparseCholeskyUpdate is direct.SparseCholeskyUpdate
+from structax.families import sparse
+assert direct.analysis.StaticSparse is direct.StaticSparse is sparse.StaticSparse
+assert direct.factor.Inertia is direct.Inertia
+assert direct.selected_inverse.SelectedInverseEntries is direct.SelectedInverseEntries
+assert direct.updates.SparseCholeskyUpdate is direct.SparseCholeskyUpdate
+assert "structax.structures" not in sys.modules
 assert "structax.api.defaults" not in sys.modules
 """,
         ],

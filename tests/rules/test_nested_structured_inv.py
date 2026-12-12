@@ -8,12 +8,12 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import kernels
+from structax.families.block_banded import BlockBidiagonal, block_banded
+from structax.families.hierarchical import hodlr
+from structax.families.lti_state_space import lti_state_space
+from structax.families.semiseparable import semiseparable, semiseparable_triangular
 from structax.ir import Region
 from structax.ir.trace import variation
-from structax.structures._semiseparable import semiseparable, semiseparable_triangular
-from structax.structures.block_bands import BlockBidiagonal, block_banded
-from structax.structures.hierarchical import hodlr
-from structax.structures.lti_state_space import lti_state_space
 
 KINDS = (
     "diagonal",

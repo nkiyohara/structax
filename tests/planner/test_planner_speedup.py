@@ -11,6 +11,7 @@ import pytest
 
 import structax as stx
 from structax import default_rules
+from structax.families.hierarchical import hss
 from structax.fields import LiteralFields, dataclass_fields
 from structax.kernels import Poly, Work
 from structax.operators import Dense, Operator, Sum
@@ -21,7 +22,6 @@ from structax.queries import Apply, LogDet, Query
 from structax.rules import Rules
 from structax.rules.core import Rule, _subject, fact, infer
 from structax.rules.forms import dense, separated, solvable
-from structax.structures.hierarchical import hss
 
 
 def subject_matches(rule, operator_type):

@@ -82,13 +82,13 @@ def test_cancellation_preserves_a_guard_on_an_operator_with_no_arrays():
 
 
 def test_guarded_capabilities_follow_the_wrapped_structure():
+    from structax.families.block_banded import block_banded
     from structax.operators.capabilities import (
         is_directly_solvable,
         principal_slice,
         stored_frobenius_parts,
         supports,
     )
-    from structax.structures.block_bands import block_banded
 
     band = np.ones((3, 1, 1))
     with stx.use_backend("numpy"):

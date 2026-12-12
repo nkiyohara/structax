@@ -8,6 +8,7 @@ import structax as stx
 from structax import kernels
 from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 from structax.calculus import facts
+from structax.families.sparse.direct import selected_inverse_entries, static_sparse
 from structax.generic import closure, factorizations, named
 from structax.ir import ask
 from structax.methods import Method
@@ -16,7 +17,6 @@ from structax.planner import report
 from structax.queries import Apply, Trace
 from structax.rules import Rules, reduction, rewrite
 from structax.rules import forms as factored_forms
-from structax.structures.sparse_direct import selected_inverse_entries, static_sparse
 
 
 def test_brief_explain_labels_shared_krylov_and_right_hand_sides():

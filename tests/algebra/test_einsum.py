@@ -17,7 +17,7 @@ from structax.algebra import (
 from structax.algebra import (
     sum as tensor_sum,
 )
-from structax.structures.lti_state_space import lti_state_space
+from structax.families.lti_state_space import lti_state_space
 
 # Each result is in codomain-first order, including when the cut is explicit.
 CASES = [

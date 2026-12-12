@@ -418,7 +418,7 @@ def test_registry_exports_and_registration():
 
 @pytest.mark.parametrize(
     "first",
-    ["structax.structures.hierarchical", "structax.generic.closure", "structax.generic.norms"],
+    ["structax.families.hierarchical", "structax.generic.closure", "structax.generic.norms"],
 )
 def test_fresh_imports_resolve_lazy_rule_registry(first):
     code = f"""

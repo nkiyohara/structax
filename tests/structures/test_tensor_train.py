@@ -9,6 +9,7 @@ from support.arrays import assert_close, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
+from structax.families.tensor_train import TensorTrain
 from structax.ir import Builder, Value
 from structax.ir.program import column_loops
 from structax.operators import Product, Sum
@@ -18,7 +19,6 @@ from structax.structures import (
     tensor_train_matmul,
     tensor_train_round,
 )
-from structax.structures.tensor_trains import TensorTrain
 
 RULES = stx.default_rules
 

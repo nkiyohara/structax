@@ -63,7 +63,6 @@
 "structax.scaling:matrix_scaling:framework:torch" = 1
 "structax.serialization.operators:_converter:framework:jax.numpy" = 1
 "structax.serialization.operators:_converter:framework:torch" = 1
-"structax.structures:__getattr__:dynamic:_import_module(module)" = 1
 "structax:__getattr__:dynamic:_import_module(f'{__name__}.{name}')" = 1
 
 [cycles]

@@ -24,7 +24,6 @@ LAYERS = (
     (
         (
             "rules",
-            "structures",
             "families",
             "functions",
             "preconditioning",
@@ -36,7 +35,7 @@ LAYERS = (
     ),
     (("egraph",), ("rules", "egraph.contraction")),
     (("planner",), ("rules", "egraph")),
-    (("api", "structure_suggestion", "serialization", "facade", "structax"), ("planner",)),
+    (("api", "structure_suggestion", "serialization"), ("planner",)),
     (
         (
             "sparsity",
@@ -53,6 +52,7 @@ LAYERS = (
         ),
         ("api",),
     ),
+    (("structures", "facade", "structax"), ("api",)),
 )
 
 LEDGER = tomllib.loads(Path(__file__).with_name("legacy_ledger.toml").read_text())
@@ -138,9 +138,7 @@ def test_structax_imports_follow_the_layers():
 def _owner(module):
     parts = module.split(".")
     # Structure families have independent internal boundaries.
-    return ".".join(
-        parts[:3] if parts[1:2] in (["structures"], ["families"], ["integrations"]) else parts[:2]
-    )
+    return ".".join(parts[:3] if parts[1:2] in (["families"], ["integrations"]) else parts[:2])
 
 
 def _private_layer_peer(source, target):
@@ -200,13 +198,7 @@ def _import_model():
                     # module. Private symbols still belong to the declaring module.
                     if (
                         _owner(target) != _owner(module)
-                        and any(
-                            _private(part)
-                            for part in target.removeprefix(
-                                "structax.structures._semiseparable."
-                            ).split(".")
-                        )
-                        and target != "structax.structures._semiseparable"
+                        and any(_private(part) for part in target.split("."))
                         and not _private_layer_peer(module, target)
                     ):
                         private.add((module, target, symbol or "<module>"))
@@ -353,9 +345,9 @@ def _concrete_dependency(source, target):
 
 def test_generic_reader_dependency_controls():
     assert _concrete_dependency("structax.planner.search", "structax.families.dense")
-    assert _concrete_dependency("structax.rules.forms", "structax.structures.toeplitz")
+    assert _concrete_dependency("structax.rules.forms", "structax.structures")
     assert _concrete_dependency("structax.generic.structured", "structax.families.diagonal")
-    assert _concrete_dependency("structax.functions.spectral", "structax.structures.toeplitz")
+    assert _concrete_dependency("structax.functions.spectral", "structax.structures")
     assert not _concrete_dependency("structax.rules.forms", "structax.operators")
     assert not _concrete_dependency("structax.families.dense", "structax.families.triangular")
 
@@ -644,35 +636,3 @@ def test_semiseparable_family_dependencies_are_explicit():
 def test_no_new_or_stale_exceptions():
     allowed = LEDGER["sites"]
     assert violations(_structax_modules()) == allowed
-
-
-def _forwarding_module(source):
-    for node in ast.parse(source).body:
-        if isinstance(node, ast.ImportFrom):
-            continue
-        if (
-            isinstance(node, ast.Expr)
-            and isinstance(node.value, ast.Constant)
-            and isinstance(node.value.value, str)
-        ):
-            continue
-        if (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id == "__all__"
-        ):
-            names = ast.literal_eval(node.value)
-            if isinstance(names, (list, tuple)) and all(isinstance(name, str) for name in names):
-                continue
-        return False
-    return True
-
-
-def test_legacy_structure_imports_only_forward_names():
-    assert _forwarding_module("from .operators import CauchyLike as CauchyLike")
-    assert not _forwarding_module("class CauchyLike: pass")
-    assert not _forwarding_module("register_kinds()")
-    for name, (path, _) in _structax_modules().items():
-        if name.startswith("structax.structures."):
-            assert _forwarding_module(path.read_text()), name

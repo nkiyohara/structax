@@ -6,9 +6,9 @@ from support.arrays import to_host_array
 
 import structax as stx
 from structax import kernels
+from structax.families.sketch import SparseSketch
+from structax.families.wavelet import Wavelet
 from structax.properties import implied
-from structax.structures.sketch import SparseSketch
-from structax.structures.wavelet import Wavelet
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 

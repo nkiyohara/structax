@@ -18,7 +18,7 @@ from structax.algebra import (
     Wire,
     evaluate_dense,
 )
-from structax.structures.lti_state_space import lti_state_space
+from structax.families.lti_state_space import lti_state_space
 
 atom = TensorNetwork.from_array
 

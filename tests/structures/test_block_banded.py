@@ -15,23 +15,23 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels as k
 from structax.backends import use_backend
-from structax.generic import closure
-from structax.ir import Region, ask
-from structax.operators import Dense
-from structax.queries import Trace
-from structax.rules import Rules, reduction
-from structax.structures.block_bands import (
+from structax.families.block_banded import (
     BandedQ,
     BlockBanded,
     BlockBidiagonal,
-    CyclicReduction,
     block_banded,
     block_bidiagonal,
     block_tridiagonal,
     bordered_block_banded,
     periodic_block_tridiagonal,
 )
-from structax.structures.block_bands.rules import rules
+from structax.families.block_banded.rules import rules
+from structax.generic import closure
+from structax.ir import Region, ask
+from structax.operators import Dense
+from structax.queries import Trace
+from structax.rules import Rules, reduction
+from structax.structures import CyclicReduction
 
 RULES = stx.default_rules.extend(*(rule for rule in rules if rule not in stx.default_rules))
 
@@ -685,7 +685,7 @@ def test_pytorch_cpu_block_routes():
     torch.testing.assert_close(ok(plan(query).results(query)), torch.linalg.solve(matrix, rhs))
 
 
-PACKAGE = "structax.structures.block_bands"
+PACKAGE = "structax.families.block_banded"
 
 RULE_NAMES = (
     "selected_inverse_entries",
@@ -740,7 +740,6 @@ def test_exports_and_rule_inventory_are_preserved():
         BandedQ,
         BlockBanded,
         BlockBidiagonal,
-        CyclicReduction,
         block_banded,
         block_bidiagonal,
         block_tridiagonal,
@@ -749,7 +748,12 @@ def test_exports_and_rule_inventory_are_preserved():
     )
     for value in exported:
         assert getattr(package, value.__name__) is value
-        assert (value.__name__ in package.__all__) == (value.__name__ not in stx.structures.__all__)
+        if value.__name__ in stx.structures.__all__:
+            assert getattr(stx.structures, value.__name__) is value
+        else:
+            assert value in package.CODECS.builtin
+    assert stx.structures.CyclicReduction is stx.methods.CyclicReduction
+    assert package.RULES is rules
     assert rules is import_module(f"{PACKAGE}.rules").rules
     assert tuple(rule.name for rule in rules) == RULE_NAMES
     assert Counter(rule.kind for rule in rules) == {

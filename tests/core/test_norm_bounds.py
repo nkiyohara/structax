@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.structures.displacement import cauchy_like
-from structax.structures.tensor_ops import cp_unfold
-from structax.structures.tensor_trains import TensorTrain
+from structax.families.displacement import cauchy_like
+from structax.families.tensor_network.tensor_ops import cp_unfold
+from structax.families.tensor_train import TensorTrain
 
 
 def _operators(scale, vector):

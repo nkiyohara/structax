@@ -14,8 +14,6 @@ from support.cases import representative_cases
 import structax as stx
 from structax.backends import jax_parallel, use_backend
 
-ss = importlib.import_module("structax.structures._semiseparable")
-
 scans_backend = importlib.import_module("structax.backends.scans")
 
 LIMITS = stx.Limits(max_dense_entries=0)
@@ -282,7 +280,9 @@ def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans
 
 def test_proof_is_attached_to_diagonal_apply():
     tolerance = 32 * np.finfo(np.float64).eps
-    rule = ss.apply_semiseparable_diagonal
+    from structax.families.semiseparable.rules import apply_semiseparable_diagonal
+
+    rule = apply_semiseparable_diagonal
     assert rule in stx.default_rules
     assert rule.proof == "Structax.Semiseparable.affine_scan_assoc"
     entries = _entries(5, 2, np.float64)

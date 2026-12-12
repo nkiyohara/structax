@@ -901,7 +901,8 @@ def test_public_namespaces_do_not_share_names():
 
 
 def test_extension_modules_do_not_list_documented_names():
-    families = [m.name for m in pkgutil.iter_modules(stx.structures.__path__)]
+    from structax.families.graph import manifest
+
     names = set(TOP_LEVEL).union(*(v for k, v in CURATED.items() if "." not in k))
     for name in (
         "operators",
@@ -914,7 +915,7 @@ def test_extension_modules_do_not_list_documented_names():
         "kernels",
         "functions",
         "functions.spectral",
-        *("structures." + family for family in families),
+        *("families." + family for family in manifest()["families"]),
     ):
         exported = set(getattr(namespace(name), "__all__", ()))
         if name == "functions":

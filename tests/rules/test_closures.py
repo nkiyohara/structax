@@ -9,9 +9,9 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
+from structax.families.sparse.direct.analysis import SparseTriangular
 from structax.operators import Inverse
 from structax.rules.core import infer
-from structax.structures.sparse_direct.analysis import SparseTriangular
 
 
 def value(query, expected, *, limits=0):

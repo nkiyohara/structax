@@ -14,8 +14,6 @@ import structax as stx
 from structax.backends import by_name, use_backend
 from structax.ir import Region
 
-ss = importlib.import_module("structax.structures._semiseparable")
-
 scans_backend = importlib.import_module("structax.backends.scans")
 
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
