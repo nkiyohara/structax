@@ -931,6 +931,37 @@ class Torch(Backend):
 
         return self.implicit(value, vjp=vjp, jvp=jvp)(rhs - matvec(solution.detach()))
 
+    tree_flatten = staticmethod(tree_flatten)
+    tree_map = staticmethod(tree_map)
+
+    @staticmethod
+    def is_differentiated(value):
+        return value.requires_grad or forward_ad.unpack_dual(value).tangent is not None
+
+    @staticmethod
+    def state_array(value):
+        if not isinstance(value, torch.Tensor):
+            raise TypeError("State leaves must use the same array backend")
+        return value
+
+    def map_leading(self, function, arguments, axes, *, count, like):
+        # Independent data-dependent loops can stop at different iterations.
+        # Keep each call's derivative context and failure status local to its lane.
+        def lane(i):
+            return function(
+                *(
+                    tree_map(lambda x: x[i], arg) if axis == 0 else arg
+                    for arg, axis in zip(arguments, axes, strict=True)
+                )
+            )
+
+        def stack(*values):
+            if values[0] is None:
+                return None
+            return torch.stack([self.asarray(x, like=like) for x in values])
+
+        return tree_map(stack, *(lane(i) for i in range(count)))
+
     grad = staticmethod(torch.func.grad)
     split_args = staticmethod(split_args)
 

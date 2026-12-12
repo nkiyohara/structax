@@ -117,6 +117,30 @@ class Backend(Protocol):
         """Evaluate one branch of a conditional on an array scalar."""
         return yes() if predicate else no()
 
+    @staticmethod
+    def is_differentiated(value: Any) -> bool:
+        """Whether capturing a value would lose a derivative at a custom AD boundary."""
+        return False
+
+    @staticmethod
+    def tree_flatten(tree: Any):
+        """Return native leaves and a structure with an unflatten method."""
+        raise NotImplementedError
+
+    @staticmethod
+    def tree_map(function: Callable, tree: Any, *rest: Any):
+        """Transform corresponding leaves in the native registry's order."""
+        raise NotImplementedError
+
+    @staticmethod
+    def state_array(value: Any):
+        """Accept one state leaf without converting arrays from a different backend."""
+        raise NotImplementedError
+
+    def map_leading(self, function, arguments, axes, *, count, like):
+        """Map independent calls over specified leading axes, preserving shared arguments."""
+        raise NotImplementedError
+
     def split_args(self, tree: Any) -> tuple[Callable, tuple[Any, ...]]:
         """Return a restorer and the dynamic leaves of an argument tree."""
         raise NotImplementedError(f"Cannot split differentiable arguments on {self.name}")

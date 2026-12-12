@@ -1,6 +1,5 @@
 """Roots, stationary points and accelerated fixed points with implicit derivatives."""
 
-import sys
 from dataclasses import dataclass, field, replace
 from functools import partial
 from math import isfinite
@@ -8,12 +7,12 @@ from operator import index
 from types import FunctionType, MethodType
 from typing import Any, Literal, NamedTuple
 
-from array_api_compat import array_namespace, device, is_torch_array
+from array_api_compat import array_namespace, device
 
 from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
-from ..backends import backend_of, canonical_dtype, register_kinds
+from ..backends import backend_of, canonical_dtype, native_backend_of, register_kinds
 from ..curvature import bfgs_inverse
 from ..errors import PlanningError
 from ..fields import static
@@ -24,23 +23,10 @@ from ..properties import assume, hermitian
 from ..queries import apply, eigvals, inertia
 from ..queries import solve as linear_solve
 from ..result import Diagnostics, Result, Status
-from ._coords import Trees
 
 _CLOSED_OVER = (
     "implicit solvers differentiate only through *args; pass closed-over parameters as arguments"
 )
-
-
-def _differentiated(value):
-    """Whether an array is being traced or differentiated by its library."""
-    if is_torch_array(value):
-        if value.requires_grad:
-            return True
-        from torch.autograd.forward_ad import unpack_dual
-
-        return unpack_dual(value).tangent is not None
-    jax = sys.modules.get("jax")
-    return jax is not None and isinstance(value, jax.core.Tracer)
 
 
 def require_explicit_parameters(function):
@@ -58,7 +44,7 @@ def require_explicit_parameters(function):
         if id(value) in seen:
             continue
         seen.add(id(value))
-        if _differentiated(value):
+        if hasattr(value, "dtype") and native_backend_of(value).is_differentiated(value):
             raise ValueError(_CLOSED_OVER)
         if isinstance(value, (tuple, list)):
             pending.extend(value)
@@ -112,12 +98,10 @@ class _LinearState:
     arrays: tuple
     structure: object = field(metadata={"static": True})
     indices: tuple[int, ...] = field(metadata={"static": True})
-    torch: bool = field(default=False, metadata={"static": True})
 
     @property
     def operator(self):
-        leaves = tuple(self.arrays[i] for i in self.indices)
-        return Trees(self.torch).unflatten(self.structure, leaves)
+        return self.structure.unflatten([self.arrays[i] for i in self.indices])
 
 
 register_kinds(_LinearState, BFGS, LBFGS)
@@ -140,7 +124,7 @@ def _derivative_method(method, derivative_method, derivative_rtol):
     return selected
 
 
-def _save_linear(operator, method, limits, rules, torch):
+def _save_linear(operator, method, limits, rules, backend):
     # Newton's last step used the Jacobian at the PREVIOUS point. Factor at the
     # returned point once, in the primal, and retain it for every derivative solve.
     # Iterative methods retain the operator without forcing a dense factorization.
@@ -149,7 +133,7 @@ def _save_linear(operator, method, limits, rules, torch):
         if method is None
         else operator
     )
-    arrays, structure = Trees(torch).flatten(saved)
+    arrays, structure = backend.tree_flatten(saved)
     # AD transforms each pytree leaf independently. Store a shared array only
     # once so reconstruction preserves Gram and adjoint identities after AD.
     positions, unique, indices = {}, [], []
@@ -158,7 +142,7 @@ def _save_linear(operator, method, limits, rules, torch):
             positions[id(array)] = len(unique)
             unique.append(array)
         indices.append(positions[id(array)])
-    return _LinearState(tuple(unique), structure, tuple(indices), torch)
+    return _LinearState(tuple(unique), structure, tuple(indices))
 
 
 def _default_limits(n, coefficient, method, limits):
@@ -319,7 +303,6 @@ def _vector_root(
     limits = _default_limits(x0.shape[0], jacobian, method, limits)
     rules = default_rules if rules is None else rules
     backend = backend_of(x0)
-    trees = Trees(backend.name == "torch")
     restore, params = backend.split_args(args)
     initial = backend.stop_gradient(x0)
     n = initial.shape[0]
@@ -402,7 +385,7 @@ def _vector_root(
                 status == int(Status.OK), lambda: certify(x, restore(arrays)), lambda: status
             )
         saved = (
-            _save_linear(operator_at(x, *arrays), derivative_method, limits, rules, trees.torch)
+            _save_linear(operator_at(x, *arrays), derivative_method, limits, rules, backend)
             if n
             else ()
         )
@@ -423,7 +406,7 @@ def _vector_root(
         dx = backend.cond(
             status == int(Status.OK), differentiate, lambda: xp.full_like(x, float("nan"))
         )
-        return dx, None, None, None, trees.map(lambda _: None, saved)
+        return dx, None, None, None, backend.tree_map(lambda _: None, saved)
 
     def pullback(inputs, result, cotangents):
         _, arrays = inputs

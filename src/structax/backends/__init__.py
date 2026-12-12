@@ -8,6 +8,7 @@ when installed, and NumPy can be selected explicitly.
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import fields
+from sys import modules
 from threading import RLock
 from typing import Any
 
@@ -235,6 +236,20 @@ def native_backend_of(x) -> type[Backend]:
     from .numpy import NumPy
 
     return NumPy
+
+
+def tree_backend(tree):
+    """Choose a native PyTree registry before interpreting user-defined containers.
+
+    PyTorch can register containers unknown to JAX and preserves dictionary order.
+    Probe its registry only when the caller has loaded PyTorch.
+    """
+    if modules.get("torch") is not None:
+        from torch.utils._pytree import tree_leaves
+
+        if any(is_torch_array(x) for x in tree_leaves(tree)):
+            return by_name("torch")
+    return by_name("jax")
 
 
 def storage_backend(array):

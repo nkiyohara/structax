@@ -1,17 +1,5 @@
 # Remaining framework, backend and dynamic import exceptions.
 [sites]
-"structax.implicit._coords:Coordinates.__init__:framework:jax.numpy" = 1
-"structax.implicit._coords:Coordinates.pack:framework:jax.numpy" = 1
-"structax.implicit._coords:Coordinates.pack:framework:torch" = 1
-"structax.implicit._coords:Trees.flatten:framework:jax" = 1
-"structax.implicit._coords:Trees.flatten:framework:torch.utils._pytree.tree_flatten" = 1
-"structax.implicit._coords:Trees.map:framework:jax" = 1
-"structax.implicit._coords:Trees.map:framework:torch.utils._pytree.tree_map" = 1
-"structax.implicit._coords:Trees.unflatten:framework:torch.utils._pytree.tree_unflatten" = 1
-"structax.implicit._coords:batch_solve:framework:jax" = 1
-"structax.implicit._coords:batch_solve:framework:torch" = 1
-"structax.implicit._coords:holds_torch:framework:torch.utils._pytree.tree_leaves" = 1
-"structax.implicit._solvers:_differentiated:framework:torch.autograd.forward_ad.unpack_dual" = 1
 "structax.kernels.factor_updates:_jax_qr_autodiff:framework:jax" = 1
 "structax.kernels.factor_updates:_qr_jvp:framework:jax" = 1
 "structax.kernels.factor_updates:_qr_jvp:framework:jax.numpy" = 1

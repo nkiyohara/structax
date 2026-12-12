@@ -23,7 +23,7 @@ from jax.experimental import io_callback
 from ..errors import Unsupported
 from ..fields import is_structure, literal_key, shared_leaves
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, sum_squares
+from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
 from .jax_linear import linear
 from .jax_loops import conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
@@ -546,6 +546,22 @@ class JAX(Backend):
     @staticmethod
     def random_gamma(key, concentration, shape, dtype):
         return jax.random.gamma(key, concentration, shape=shape, dtype=dtype)
+
+    tree_flatten = staticmethod(jax.tree.flatten)
+    tree_map = staticmethod(jax.tree.map)
+
+    @staticmethod
+    def is_differentiated(value):
+        return isinstance(value, jax.core.Tracer)
+
+    @staticmethod
+    def state_array(value):
+        if is_torch_array(value):
+            raise TypeError("State leaves must use the same array backend")
+        return jnp.asarray(value)
+
+    def map_leading(self, function, arguments, axes, *, count, like):
+        return jax.vmap(function, in_axes=axes)(*arguments)
 
     @staticmethod
     def split_args(tree):
