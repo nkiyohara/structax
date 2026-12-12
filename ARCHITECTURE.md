@@ -11,11 +11,13 @@ interface. New structure-specific decisions belong in rules or providers.
 
 `tests/architecture/test_layers.py` checks imports inside functions, package
 initializers, type-only imports, private names and runtime cycles. The same
-graph resolves literal dynamic imports. Computed loaders, native framework
-imports and concrete dispatch in generic modules are tracked by module,
-lexical scope, symbol and count in `legacy_ledger.toml`. Remove a resolved entry
-in the same change. The PR check refuses additions, moves and count increases.
-The runtime import graph must be acyclic, including literal dynamic imports.
+graph resolves literal dynamic imports. Computed loaders, cross-package
+private imports and runtime cycles fail the check. Framework imports belong in
+the backend, interop or the PyTorch capture adapter. Keep concrete dispatch out
+of the generic core. The numerical domains use backend operations and
+capabilities. Kernel binding may record a backend name for identity and
+diagnostics. The backend table owns execution support. Each violation is
+reported with its module and site. There is no exception ledger.
 
 Each current family declares direct prerequisites once in
 `src/structax/families/families.toml`. Include empty lists. Derive the order
@@ -42,6 +44,14 @@ The catalog is a leaf of the import graph and has no implementation submodules.
   the declaration. Only explicit composition adds it to a library.
   `api/defaults.py` assembles the installed library. The combined table
   belongs to a particular library, backend and requested mode.
+* Use `promote_inexact` for arrays whose declaration uses `inexact`. This
+  keeps integer inputs from widening a float32 computation at execution.
+  For a kernel with a differentiable linearization, `apply_jvp` accepts
+  inexact array inputs and a tangent function of inputs, directions and
+  outputs. Return one direction per output and `None` for exact statuses.
+  The backend transposes the same map in reverse mode. Apply storage
+  projections such as the active triangle of R before this boundary.
+  The separate `implicit` contract handles solver-specific pullbacks.
 * Recursive numerical functions use `@k.subprogram`. Pass arrays positionally
   and hashable options by keyword. Share bodies of equal static signature,
   charge the work on every invocation and preserve status propagation.
@@ -189,6 +199,11 @@ The development version uses a single representation for each extension contract
   sums. Use `selection(indices, n, like=x)` to place coordinates with a
   reference array. `place_indices` preserves identity when placement matches
   and leaves host coordinates intact for backends that check bounds on binding.
+* Flatten solver states with the native tree registry. Store the tree
+  definition and shared-leaf indices to reconstruct a saved operator after
+  differentiation. Keep per-call status and device placement through
+  `map_leading`. The PyTorch implementation executes independent lanes
+  sequentially when their stopping conditions can differ.
 * A cost model implements `price(cost)`, taking one `ExecutionCost` record.
   Every planning pass rejects negative, nonnumeric and nonfinite prices.
 * Regenerate saved operators and plans from the original inputs. Both formats
@@ -217,9 +232,10 @@ isolation (#41) and joint optimization (#42). The ordinary objective is forward.
 
 During edits, run `uv run --inexact python scripts/run_tests.py smoke` and the
 tests for the changed behavior. Run `python3 scripts/check_architecture.py` for
-the local gate. Use
-`uv run --inexact python scripts/check_ledger.py origin/main` to compare against a local base
-ref. Run `uv run --inexact pytest -n auto --dist worksteal -q` for the default
+the local gate. It also rejects a project version before `0.4.0.dev0`,
+the retired ledger and staged code. Publication runs the gate before building
+and checks the metadata, catalog and theorem index in both archives.
+Run `uv run --inexact pytest -n auto --dist worksteal -q` for the default
 suite. The optional local edit hook reads the literal paths in CODEOWNERS.
 The CI workflow checks the merged PR contents independently.
 

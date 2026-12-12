@@ -131,17 +131,20 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
             assert target in process.stdout
 
 
-def test_ledger_allows_removal_only():
-    import runpy
-
-    compare = runpy.run_path(str(Path(__file__).parents[2] / "scripts/check_ledger.py"))[
-        "additions"
-    ]
-    base = {"sites": {"owner:site:symbol": 2}}
-    assert not compare(base, {"sites": {"owner:site:symbol": 1}})
-    assert compare(base, {"sites": {"owner:site:symbol": 3}})
-    assert compare(base, {"sites": {"owner:other:symbol": 1}})
-    assert compare(base, {"sites": {"other:site:symbol": 1}})
+@pytest.mark.parametrize("module", ["structax.implicit.roots", "structax.kernels.factor_updates"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "if backend.name == 'torch': pass",
+        "from ..backends import backend_of as pick\nif pick(x).name == 'jax': pass",
+        "from ..backends import backend_of\nb = backend_of(x)\nif b.name == 'numpy': pass",
+        "from array_api_compat import is_torch_array as detect\nif detect(x): pass",
+    ],
+)
+def test_numerical_code_uses_capabilities(module, source):
+    assert not inspect_source("if backend.supports_implicit_ad: pass", module)
+    assert not inspect_source("if value.dtype.name == 'float64': pass", module)
+    assert any(":backend:" in site for site in inspect_source(source, module))
 
 
 def test_executable_needs_a_descriptor_and_capabilities():

@@ -12,6 +12,25 @@ BOUNDARIES = {"backends", "interop"}
 FOUNDATION = {"fields", "errors", "limits", "result"}
 
 
+# The root loads each public domain lazily. Neither the structure catalog nor
+# the shared facade may pull those optional modules into a cold import.
+DOMAINS = (
+    "sparsity",
+    "randomized",
+    "factor_updates",
+    "_domain",
+    "distributions",
+    "curvature",
+    "implicit",
+    "riccati",
+    "state_space",
+    "scaling",
+    "interop",
+)
+
+NUMERICAL = (set(DOMAINS) | {"kernels"}) - BOUNDARIES
+
+
 def qualified(node, bindings):
     if isinstance(node, ast.Name):
         return bindings.get(node.id, node.id)
@@ -129,7 +148,24 @@ class Inspection(ast.NodeVisitor):
             self.bindings[alias.asname or alias.name] = target
             self.dependency(target)
 
+    def is_backend(self, node):
+        if isinstance(node, ast.Call):
+            factory = qualified(node.func, self.bindings).split(".")[-1]
+            return factory in {"backend_of", "native_backend_of", "tree_backend", "by_name"}
+        return qualified(node, self.bindings).endswith("backend")
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        for target in node.targets:
+            if isinstance(target, ast.Name) and self.is_backend(node.value):
+                self.bindings[target.id] = "backend"
+
     def visit_Call(self, node):
+        if self.owner in NUMERICAL and qualified(node.func, self.bindings).split(".")[-1] in {
+            "is_torch_array",
+            "is_jax_array",
+        }:
+            self.record("backend", ast.unparse(node))
         target = dynamic_import(node, self.bindings, self.package, self.module)
         if target is not None:
             if target == "<computed>":
@@ -153,6 +189,15 @@ class Inspection(ast.NodeVisitor):
                 self.record("dispatch", symbol)
 
     def visit_Compare(self, node):
+        # The kernel registry uses backend names in fingerprints and diagnostics.
+        if self.owner == "kernels":
+            for part in ast.walk(node):
+                if (
+                    isinstance(part, ast.Attribute)
+                    and part.attr == "name"
+                    and self.is_backend(part.value)
+                ):
+                    self.record("backend", ast.unparse(part))
         if self.owner in CORE | LANGUAGE:
             self.dispatch(node)
         self.generic_visit(node)
@@ -163,14 +208,12 @@ class Inspection(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Attribute(self, node):
-        if self.owner in CORE and node.attr == "name":
-            base = qualified(node.value, self.bindings)
-            if (
-                base.endswith("backend")
-                or isinstance(node.value, ast.Call)
-                and qualified(node.value.func, self.bindings).endswith("backend_of")
-            ):
-                self.record("backend", ast.unparse(node))
+        if (
+            (self.owner in CORE or self.owner in NUMERICAL - {"kernels"})
+            and node.attr == "name"
+            and self.is_backend(node.value)
+        ):
+            self.record("backend", ast.unparse(node))
         self.generic_visit(node)
 
 

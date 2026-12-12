@@ -4,7 +4,7 @@
 /AGENTS.md @nkiyohara
 /ARCHITECTURE.md @nkiyohara
 /pyproject.toml @nkiyohara
-/scripts/check_ledger.py @nkiyohara
+/scripts/check_distribution.py @nkiyohara
 /scripts/check_architecture.py @nkiyohara
 /tests/architecture/ @nkiyohara
 /tests/support/architecture.py @nkiyohara

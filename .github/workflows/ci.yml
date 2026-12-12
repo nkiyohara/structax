@@ -23,17 +23,11 @@ jobs:
       UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - run: uv sync --locked
       - run: python3 scripts/check_architecture.py
-      - if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: uv run --no-sync python scripts/check_ledger.py "$BASE_SHA"
 
   py311:
     runs-on: ubuntu-latest

@@ -1,11 +1,41 @@
 """Retired implementation paths must stay out of the source distribution."""
 
 import ast
+import tomllib
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
-ROOT = Path(__file__).resolve().parents[2] / "src" / "structax"
+PROJECT = Path(__file__).resolve().parents[2]
+ROOT = PROJECT / "src" / "structax"
+
+
+def _check_cutover(project):
+    metadata = tomllib.loads((project / "pyproject.toml").read_text())["project"]
+    if Version(metadata["version"]) < Version("0.4.0.dev0"):
+        raise ValueError("The project version predates the 0.4 cutover")
+    if (project / "tests/architecture/legacy_ledger.toml").exists():
+        raise ValueError("The architecture exception ledger has been retired")
+
+
+def test_project_cutover():
+    _check_cutover(PROJECT)
+
+
+def test_cutover_controls(tmp_path):
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text('[project]\nversion = "0.3.3"')
+    with pytest.raises(ValueError, match="version"):
+        _check_cutover(tmp_path)
+    for version in ("0.4.0.dev0", "0.4.0", "0.5.0"):
+        manifest.write_text(f'[project]\nversion = "{version}"')
+        _check_cutover(tmp_path)
+    ledger = tmp_path / "tests/architecture/legacy_ledger.toml"
+    ledger.parent.mkdir(parents=True)
+    ledger.touch()
+    with pytest.raises(ValueError, match="ledger"):
+        _check_cutover(tmp_path)
 
 
 def _catalog_imports(root):

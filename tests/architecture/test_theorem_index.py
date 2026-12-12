@@ -83,6 +83,12 @@ def test_distribution_requires_the_catalog_version_and_index():
         check(files, data, metadata, "0.3.3")
     with pytest.raises(ValueError, match="index"):
         check(files, b"{}", metadata, "0.4.0")
-    for invalid in ([], [*files, "structures/legacy.py"], [*files, "_next_operators.py"]):
+    for invalid in (
+        [],
+        [*files, "structures/legacy.py"],
+        [*files, "_next_operators.py"],
+        [*files, "implicit/_staging.py"],
+        [*files, "legacy_ledger.toml"],
+    ):
         with pytest.raises(ValueError):
             check(invalid, data, metadata, "0.4.0")

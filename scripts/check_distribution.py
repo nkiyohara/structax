@@ -24,7 +24,7 @@ def check_package(names, index, metadata, version):
         raise ValueError("Expected one theorem index and one structures catalog")
     for name in names:
         if (
-            name == "_staging.py"
+            Path(name).name in {"_staging.py", "legacy_ledger.toml"}
             or name.startswith("structures/")
             or any(part.startswith("_next_") for part in name.split("/"))
         ):

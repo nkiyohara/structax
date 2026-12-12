@@ -4,6 +4,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+EXECUTION_MODES = ("eager", "compiled", "batched", "differentiated")
+
 
 @dataclass(frozen=True, slots=True)
 class Capability:
@@ -17,6 +19,25 @@ class Capability:
     devices: frozenset[str] | None = None
     tf32: bool | None = None
     combinations: frozenset[tuple[str, ...]] = frozenset()
+
+    @classmethod
+    def composite(cls, backend, *, kind, modes, combinations, requirements):
+        """Intersect the declaration, native execution limits and direct dependencies."""
+        host = backend == "numpy"
+
+        def supported(mode):
+            if mode not in modes or (host and mode in ("compiled", "differentiated")):
+                return False
+            answers = [getattr(c, mode) for c in requirements]
+            return False if False in answers else None if None in answers else True
+
+        return cls(
+            kind,
+            *(supported(mode) for mode in EXECUTION_MODES),
+            devices=frozenset({"cpu"}) if host else None,
+            tf32=False if host else None,
+            combinations=frozenset(combinations),
+        )
 
 
 def _capability(backend, name):
@@ -153,7 +174,7 @@ class KernelTable(Mapping):
                 for n in self._requires.get(name, ())
             ]
             return False if False in children else None if None in children else True
-        if mode not in {"eager", "compiled", "batched", "differentiated"}:
+        if mode not in EXECUTION_MODES:
             raise ValueError(f"Unknown execution mode {mode!r}")
         capability = self.capabilities.get(name)
         if capability is None or getattr(capability, mode) is False:

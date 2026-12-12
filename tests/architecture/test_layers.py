@@ -1,8 +1,6 @@
-"""The layers of Structax, from lowest to highest, and ratchet checks that prevent
-upward imports, new intra-layer cycles, and new cross-package private imports."""
+"""Reject upward imports, runtime cycles and cross-package private imports."""
 
 import ast
-import tomllib
 from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -10,23 +8,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
-from support.architecture import dynamic_import, family_order, violations
-
-# The root loads each public domain lazily. Neither the structure catalog nor
-# the shared facade may pull those optional modules into a cold import.
-DOMAINS = (
-    "sparsity",
-    "randomized",
-    "factor_updates",
-    "_domain",
-    "distributions",
-    "curvature",
-    "implicit",
-    "riccati",
-    "state_space",
-    "scaling",
-    "interop",
-)
+from support.architecture import DOMAINS, dynamic_import, family_order, violations
 
 LAYERS = (
     (("fields", "errors", "limits"), ()),
@@ -56,11 +38,6 @@ LAYERS = (
     (("structures", "facade"), ("api",)),
     (("structax",), ("structures", "facade", *DOMAINS)),
 )
-
-LEDGER = tomllib.loads(Path(__file__).with_name("legacy_ledger.toml").read_text())
-ALLOWED_CYCLE_EDGES = frozenset(tuple(edge.split(" -> ")) for edge in LEDGER["cycles"])
-
-ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def _is_type_checking_guard(node: ast.AST) -> bool:
@@ -289,38 +266,14 @@ def _strongly_connected_components(nodes, edges):
     return sccs
 
 
-def test_no_new_intra_layer_import_cycles():
+def test_no_runtime_import_cycles():
     modules, edges, _ = _runtime_graph_and_private_imports()
-    sccs = _strongly_connected_components(modules, edges)
-    cycle_edges = {
-        (u, v) for scc in sccs for u in scc for v in edges.get(u, ()) if v in frozenset(scc)
-    }
-    new_edges = sorted(cycle_edges - ALLOWED_CYCLE_EDGES)
-    assert not new_edges, (
-        "New intra-layer import cycle edge(s) introduced (break the cycle instead of expanding "
-        "ALLOWED_CYCLE_EDGES):\n" + "\n".join(f"  {u} -> {v}" for u, v in new_edges)
-    )
-    stale_edges = sorted(ALLOWED_CYCLE_EDGES - cycle_edges)
-    assert not stale_edges, (
-        "Resolved intra-layer cycle edge(s) still listed in ALLOWED_CYCLE_EDGES (remove them to "
-        "tighten the ratchet):\n" + "\n".join(f"  {u} -> {v}" for u, v in stale_edges)
-    )
+    assert not _strongly_connected_components(modules, edges)
 
 
-def test_no_new_cross_package_private_imports():
-    _, _, cross_pkg_private = _runtime_graph_and_private_imports()
-    new_private = sorted(cross_pkg_private - ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS)
-    assert not new_private, (
-        "New cross-package `_private` import(s) introduced (promote shared helpers to public "
-        "internal names instead):\n"
-        + "\n".join(f"  {mod} imports {src}.{sym}" for mod, src, sym in new_private)
-    )
-    stale_private = sorted(ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS - cross_pkg_private)
-    assert not stale_private, (
-        "Resolved cross-package `_private` import(s) still listed in "
-        "ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS (remove them to tighten the ratchet):\n"
-        + "\n".join(f"  {mod} imports {src}.{sym}" for mod, src, sym in stale_private)
-    )
+def test_no_cross_package_private_imports():
+    _, _, imports = _runtime_graph_and_private_imports()
+    assert not imports, "\n".join(f"{mod} imports {src}.{sym}" for mod, src, sym in sorted(imports))
 
 
 def _concrete_dependency(source, target):
@@ -635,6 +588,6 @@ def test_semiseparable_family_dependencies_are_explicit():
     }
 
 
-def test_no_new_or_stale_exceptions():
-    allowed = LEDGER["sites"]
-    assert violations(_structax_modules()) == allowed
+def test_architecture_has_no_exceptions():
+    sites = violations(_structax_modules())
+    assert not sites, "\n".join(f"{site} ({n})" for site, n in sorted(sites.items()))
