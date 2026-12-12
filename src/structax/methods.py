@@ -520,6 +520,9 @@ class HutchPP(Method):
 class XTrace(Method):
     """Exchangeable trace estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
+    When the sketch width reaches the dimension, a complete coordinate sweep
+    has zero sampling error. Otherwise the spread of the correlated samples
+    is a heuristic. Dependent probe directions give an unknown error (NaN).
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
@@ -538,6 +541,9 @@ class XTrace(Method):
 class XDiag(Method):
     """Exchangeable main-diagonal estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
+    When the sketch width reaches the dimension, a complete coordinate sweep
+    has zero sampling error. Otherwise the spread of the correlated samples
+    is a heuristic. Dependent probe directions give an unknown error (NaN).
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).

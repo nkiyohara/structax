@@ -4,7 +4,7 @@ from .. import kernels
 from . import measure
 
 
-def sample_mean(samples):
+def sample_mean(samples, *, resolved=None):
     """The mean of the samples along the last axis, with its standard error measured."""
     count = int(samples.shape[-1])
     mean = kernels.sum(samples / count, axis=-1)
@@ -17,5 +17,7 @@ def sample_mean(samples):
         deviations = kernels.abs(centered)
         squares = kernels.sum(deviations * deviations, axis=-1)
         error = scale * kernels.sqrt(squares / count / (count - 1))
+    if resolved is not None:
+        error = kernels.where(resolved, error, float("nan"))
     measure("standard_error", error)
     return mean

@@ -87,7 +87,9 @@ from . import differentials, spectral
 from .factorizations import matrix_action, matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
+    complete_sketch,
     diagonal_xdiag,
+    on_coordinates,
     operator_product,
     sign_probes,
     trace_hutchpp,
@@ -748,8 +750,8 @@ def _pair_variation(query, cotangent):
 
 def sketch_pairs(query, held, cotangent):
     """Fixed bilinear factors for a held-sketch trace or diagonal variation."""
-    basis = held["basis"]
     method = query.method
+    basis = held["basis"]
     if isinstance(method, HutchPP):
         count = method.num_probes // 3
         _, key = kernels.split_key(query.key, count=2)
@@ -779,10 +781,25 @@ def sketch_pairs(query, held, cotangent):
 
 
 def sketch_pullback(query, cotangent, held):
-    pairs = sketch_pairs(query, held, cotangent)
-
     def action(operator, vector):
         return operator_product(operator, query.method)(vector)
+
+    if complete_sketch(query.operator, query.method):
+
+        def contraction(operator):
+            def entry(i, unit):
+                seed = (
+                    kernels.gather(cotangent, i)
+                    if isinstance(query, DiagonalEntries)
+                    else cotangent
+                )
+                return bilinear_variation(query.operator, operator, seed * unit, unit, action)
+
+            return kernels.real(kernels.sum(on_coordinates(query.operator, entry)))
+
+        return Pullback({}, contraction)
+
+    pairs = sketch_pairs(query, held, cotangent)
 
     def scalar(operator):
         return sum(

@@ -205,6 +205,61 @@ def test_exchangeable_low_rank_and_empty(factory, query, n, rank, probes):
     assert np.isfinite(result.diagnostics.standard_error).all()
 
 
+@pytest.mark.parametrize("count", [6, 8])
+def test_complete_sketch_uses_the_coordinate_basis(backend, count):
+    data = np.array([[2, 1j, 2], [0, 3 - 1j, -1], [1, 1, 0.5]])
+    op = stx.dense(backend.array(data))
+    key = backend.key(2)
+    queries = (
+        stx.diagonal(op, method=stx.XDiag(count), key=key),
+        stx.trace(op, method=stx.XTrace(count), key=key),
+    )
+    limits = stx.Limits(max_dense_entries=0)
+    for query, shared, expected in zip(
+        queries, stx.results(queries, limits=limits), (data.diagonal(), data.trace()), strict=True
+    ):
+        for result in (shared, stx.results(query, limits=limits)):
+            np.testing.assert_allclose(result.unwrap(), expected, rtol=1e-12, atol=1e-12)
+            np.testing.assert_array_equal(
+                result.diagnostics.standard_error, np.zeros_like(expected)
+            )
+
+
+def test_dependent_signs_cannot_certify_a_sampling_error():
+    with stx.use_backend("numpy"):
+        key = np.array(8)
+        probes = stx.kernels.rademacher(key, shape=(4, 2), dtype=np.dtype("float64"))
+        np.testing.assert_array_equal(probes[:, 0], -probes[:, 1])
+        d = np.arange(1.0, 5.0)
+        a = stx.diag(d)
+        queries = (
+            stx.diagonal(a, method=stx.XDiag(4), key=key),
+            stx.trace(a, method=stx.XTrace(4), key=key),
+        )
+        diagonal, trace = stx.results(queries)
+        assert np.max(abs(diagonal.unwrap() - d)) > 0.5
+        for result in (diagonal, trace, *map(stx.results, queries)):
+            assert result.ok
+            assert np.isnan(result.diagnostics.standard_error).all()
+
+
+def test_complete_sketch_inverse_derivatives_use_the_inner_solver():
+    def estimate(d):
+        op = stx.inv(stx.diag(d, stx.positive_definite))
+        method = stx.XDiag(8, inner_method=stx.CG(preconditioner=None))
+        return stx.compute(
+            stx.diagonal(op, method=method, key=jax.random.key(3)),
+            limits=stx.Limits(max_dense_entries=0),
+        )
+
+    d = jnp.array([1.0, 2.0, 3.0])
+    v = jnp.array([0.5, -1.0, 2.0])
+    value, tangent = jax.jit(lambda d: jax.jvp(estimate, (d,), (v,)))(d)
+    np.testing.assert_allclose(value, 1 / d, rtol=1e-12)
+    np.testing.assert_allclose(tangent, -v / d**2, rtol=1e-12)
+    np.testing.assert_allclose(jax.grad(lambda d: v @ estimate(d))(d), -v / d**2, rtol=1e-12)
+
+
 def test_xdiag_inverse_cg_without_forming():
     d = jnp.arange(1.0, 21.0)
     result = stx.results(

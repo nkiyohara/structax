@@ -60,6 +60,8 @@ from .derivatives import (
 from .factorizations import matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
+    complete_sketch,
+    coordinate_diagonal,
     diagonal_probe_samples,
     diagonal_xdiag,
     exchangeable_samples,
@@ -241,6 +243,9 @@ def sketch_action_tangent(fixed, get_operator, d, vector, method):
 def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -> Array:
     """Estimate tr dA on the same fixed sketch bases as the reverse mode."""
 
+    if complete_sketch(query.operator, query.method):
+        return kernels.sum(_complete_tangent(query, d))
+
     def contraction(seed):
         pairs = sketch_pairs(query, held, seed)
         return d(
@@ -260,6 +265,13 @@ def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -
     return real + 1j * contraction(1j) if value.dtype.kind == "c" else real
 
 
+def _complete_tangent(query, d):
+    return coordinate_diagonal(
+        query.operator,
+        lambda v: sketch_action_tangent(query.operator, lambda q: q.operator, d, v, query.method),
+    )
+
+
 @tangent(
     DiagonalEntries,
     producers=(diagonal_xdiag,),
@@ -272,6 +284,8 @@ def sketch_diagonal_tangent(
 ) -> Array:
     """Estimate diag dA with fixed leave-one-out projectors and inverse actions."""
     a, method = query.operator, query.method
+    if complete_sketch(a, method):
+        return _complete_tangent(query, d)
     basis = held["basis"]
     probes = sign_probes(a, query.key, method.num_probes // 2)
     images = sketch_action_tangent(a, lambda q: q.operator, d, probes, method)

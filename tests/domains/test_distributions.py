@@ -908,9 +908,10 @@ def test_method_configuration_precision_and_statuses(backend):
         rtol=2e-9,
         atol=1e-7,
     )
-    estimate = model.variance.results(key=0)
-    assert np.isfinite(to_host_array(estimate.diagnostics.standard_error)).all()
-    assert_close(estimate.unwrap(), [1.0, 2.0, 3.0], rtol=2e-9, atol=1.0)
+    for key in (0, 2, 3):
+        estimate = model.variance.results(key=key)
+        assert_close(estimate.unwrap(), [1.0, 2.0, 3.0], rtol=2e-9, atol=2e-9)
+        np.testing.assert_array_equal(to_host_array(estimate.diagnostics.standard_error), 0)
     cg = Gaussian.from_precision(
         stx.diag(a([1.0, 2.0, 3.0])), a([1.0, 1.0, 1.0]), method=stx.CG(rtol=1e-10)
     )
