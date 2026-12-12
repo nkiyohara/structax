@@ -22,7 +22,7 @@ from ...methods import Method
 from ...planner.goals import Answer, concrete_method, uses_auto_method
 from ...planner.report import selected_steps
 from ...rules import Rule
-from ._certificates import _certificates
+from ._certificates import emit_certificates
 from ._index import theorems
 from ._manifest import (
     Certificate,
@@ -285,7 +285,7 @@ def prove(
         for o in obligations
         if o.rule not in rewrite_rules
     )
-    certificates, certificate_sources, gaps, differential_rules = _certificates(
+    certificates, certificate_sources, gaps, differential_rules = emit_certificates(
         plan, assembled, declared, numerical, derivative
     )
     covered = {obligation.rule for obligation in obligations}

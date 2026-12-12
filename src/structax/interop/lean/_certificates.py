@@ -213,7 +213,7 @@ class _CertificateContext:
         return pairing, reverse
 
 
-def _certificates(plan, assembled, declared, numerical, mode):
+def emit_certificates(plan, assembled, declared, numerical, mode):
     certificates, sources, gaps, derivative_rules = [], [], [], {}
     promises = _PlanPremises(plan)
     paths = output_keys(plan._layout.tree)
