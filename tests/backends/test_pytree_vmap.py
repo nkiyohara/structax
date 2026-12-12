@@ -86,6 +86,7 @@ def test_factored_leaf_replacements_and_edits_preserve_their_own_sharing(backend
         assert result.factorization.matrix is result.cached_factorizations[0][1].matrix
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", ["dense", "factored", "gaussian", "student_t", "ssm"])
 def test_torch_vmap_outputs_match_eager_model_roundtrips(kind):
     torch = pytest.importorskip("torch")

@@ -414,6 +414,7 @@ def test_square_solve_dimensions_without_residual_matmul():
     assert str(plan._program).startswith("program(x0: f64[n, n], x1: f64[n]) {  # n=6\n")
 
 
+@pytest.mark.torch
 @pytest.mark.filterwarnings("error:.*functools.lru_cache.*")
 def test_fullgraph_compute_specializes_distinct_matrix_shapes():
     torch = pytest.importorskip("torch")
@@ -429,6 +430,7 @@ def test_fullgraph_compute_specializes_distinct_matrix_shapes():
         torch.testing.assert_close(spd_system(a, rhs), torch.linalg.solve(a, rhs))
 
 
+@pytest.mark.torch
 @pytest.mark.filterwarnings("error:.*functools.lru_cache.*")
 def test_fullgraph_plan_runs_with_changed_tensor_values():
     torch = pytest.importorskip("torch")

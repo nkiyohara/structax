@@ -339,6 +339,7 @@ def test_jax_jit_grad_jvp(feature):
         )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("feature", ["spectral", "push", "rowwise_kron"])
 def test_torch_autograd(feature):
     torch = pytest.importorskip("torch")
@@ -443,6 +444,7 @@ def test_rowwise_kron_complex_basis_change_jax_grad():
         )
 
 
+@pytest.mark.torch
 def test_shifted_thin_torch_sample_autograd():
     torch = pytest.importorskip("torch")
     t = torch.tensor(0.8, dtype=torch.float64, requires_grad=True)

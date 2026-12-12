@@ -104,6 +104,7 @@ def test_complex_jax_parameter_derivatives():
     np.testing.assert_allclose(tangent, finite, atol=2e-11)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dt", [0.0, 1e-20, 0.3])
 def test_torch_autograd(dt):
     torch = pytest.importorskip("torch")

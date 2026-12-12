@@ -372,7 +372,6 @@ def _factor_columns(a, *, cholesky):
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(hermitian, positive_definite),
     proof="Structax.Sparse.cholesky",
     reference=f"{_CHOL}. Orderings: {_AMD}; {_ND}",
 )
@@ -392,7 +391,6 @@ _ldlt_form = factored_forms.FactoredForm(
     (_ldlt_form, factored_forms.congruence),
     when=hermitian,
     where=lambda a: positive_definite not in properties_of(a),
-    verifies=(hermitian,),
     proof="Structax.Sparse.ldlt",
     reference=f"{_SQD}. Orderings: {_AMD}; {_ND}",
 )
@@ -408,7 +406,6 @@ def sparse_ldlt(a: StaticSparse) -> Operator:
     when=hermitian,
     where=lambda a: positive_definite not in properties_of(a),
     forms=lambda a: (factored_forms.FormRequest(a, _ldlt_form),),
-    verifies=(positive_definite,),
     proof="Structax.Sparse.ldlt_root",
 )
 def sparse_ldlt_sqrt_factor(a: StaticSparse, forms: Any) -> Operator:

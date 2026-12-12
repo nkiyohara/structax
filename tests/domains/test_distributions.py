@@ -281,6 +281,7 @@ def test_whitening_preserves_row_batches_and_failure_lanes():
         np.testing.assert_allclose(model.unwhiten(checked.value), rows)
 
 
+@pytest.mark.torch
 @pytest.mark.filterwarnings("error:Dynamo detected a call")
 def test_compiled_torch_gaussian_density():
     torch = pytest.importorskip("torch")
@@ -943,6 +944,7 @@ def test_jit_promises_and_student_condition_gradient():
     assert np.isfinite(derivative)
 
 
+@pytest.mark.torch
 def test_torch_autograd():
     torch = pytest.importorskip("torch")
 
@@ -1479,6 +1481,7 @@ def test_nested_vmap_student_condition_and_factor():
     )
 
 
+@pytest.mark.torch
 def test_torch_nested_vmap_factored_gaussian_tree():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):

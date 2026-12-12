@@ -13,7 +13,7 @@ from structax.families.fourier import periodic_circulant
 from structax.families.low_rank import lowrank_complement
 from structax.functions import kronecker_exponential
 from structax.generic import least_squares, sampling, shifted_spectral, unitary_algebra
-from structax.rules import core_rules
+from structax.generic.catalog import core_rules
 
 rules = stx.default_rules
 

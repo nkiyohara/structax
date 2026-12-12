@@ -87,7 +87,6 @@ from . import differentials, spectral
 from .factorizations import matrix_action, matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
-    complete_sketch,
     diagonal_xdiag,
     on_coordinates,
     operator_product,
@@ -758,7 +757,7 @@ def sketch_pairs(query, held, cotangent):
         probes = sign_probes(query.operator, key, count)
         residual = probes - basis @ (kernels.conj(basis).T @ probes)
         return ((cotangent * basis, basis), (cotangent * residual / count, residual))
-    count = method.num_probes // 2
+    count = int(basis.shape[1])
     probes = sign_probes(query.operator, query.key, count)
     projectors = held["leave_one_out"]
     average = kernels.sum(projectors / count, axis=0)
@@ -784,7 +783,7 @@ def sketch_pullback(query, cotangent, held):
     def action(operator, vector):
         return operator_product(operator, query.method)(vector)
 
-    if complete_sketch(query.operator, query.method):
+    if "basis" not in held:
 
         def contraction(operator):
             def entry(i, unit):
@@ -1231,4 +1230,3 @@ rules = (
     svdvals_pullback,
     eigvals_pullback,
 )
-pending = ()

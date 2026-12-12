@@ -140,6 +140,7 @@ def test_unrepresentable_complex_factor_norms_cancel(backend):
         np.testing.assert_allclose(operator.norm_bound(), expected, rtol=2e-6)
 
 
+@pytest.mark.torch
 def test_compiled_torch_checked_factor_bounds():
     from structax.planner.structure import bind_inputs, separate_inputs
 

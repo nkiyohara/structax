@@ -24,6 +24,14 @@ def stencil(kind, n, shift):
     return stx.dense(shift * jnp.eye(n) + 0.1, stx.hermitian)
 
 
+def check_axis_separation(query, expected):
+    # Isolate the congruence reduction from the transform and eigenbasis routes.
+    rules = stx.default_rules.without("factor_transform_algebra", "separate_eigen_axes")
+    plan = stx.plan(query, rules=rules, limits=LIMITS)
+    assert "separate_axes" in {r.name for r in plan.rules_used}
+    assert_close(plan.results(query).unwrap(), expected, rtol=3e-11, atol=3e-11)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("kind", ("dst", "dct", "circulant", "dense"))
 @pytest.mark.parametrize(
@@ -47,8 +55,8 @@ def test_shifted_kronecker_sum_queries(kind, sizes):
         stx.eigvals(a),
     )
     plan = stx.plan(queries, limits=LIMITS)
-    explained = plan.explain()
-    assert "separate_axes" in explained or "factor_transform_algebra" in explained
+    assert "materialize_dense" not in {rule.name for rule in plan.rules_used}
+    check_axis_separation(queries[0], jnp.linalg.solve(matrix, rhs))
     results = plan.results(queries)
     assert all(result.ok for result in results)
     expected = (
@@ -207,14 +215,10 @@ def test_distinct_stencils_share_one_family(kind):
     operator = stx.kron(a, c) + 0.4 * stx.kron(b, d) + 0.7 * stx.identity(12)
     query = stx.solve(operator, jnp.arange(12.0))
     plan = stx.plan(query, limits=LIMITS)
-    explained = plan.explain()
-    assert "separate_axes" in explained or "factor_transform_algebra" in explained
-    assert_close(
-        plan(query),
-        jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0)),
-        rtol=3e-11,
-        atol=3e-11,
-    )
+    assert "factor_transform_algebra" in {rule.name for rule in plan.rules_used}
+    expected = jnp.linalg.solve(operator.matvec(jnp.eye(12)), jnp.arange(12.0))
+    assert_close(plan.results(query).unwrap(), expected, rtol=3e-11, atol=3e-11)
+    check_axis_separation(query, expected)
 
 
 @pytest.mark.slow

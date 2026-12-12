@@ -477,6 +477,7 @@ def test_numpy_reduced_precision(numpy_cpu):
         stx.diag(d.astype(bfloat16))
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_jax_and_torch_transform_matrix(dtype, request):
     jax_cpu = request.getfixturevalue("jax_cpu")

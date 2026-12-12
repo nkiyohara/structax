@@ -60,6 +60,7 @@ def test_calibration_rejects_integer_dtype_and_implicit_jax_narrowing():
         stx.calibrate_hardware(backend="jax", dtype=np.float64, size=8)
 
 
+@pytest.mark.torch
 def test_calibration_accepts_torch_dtype():
     torch = pytest.importorskip("torch")
     profile = stx.calibrate_hardware(backend="torch", dtype=torch.float64, size=8, repeats=1)

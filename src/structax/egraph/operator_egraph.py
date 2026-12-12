@@ -37,7 +37,7 @@ from ..operators import (
 )
 from ..operators.leaves import matrix_view, zero_map
 from ..properties import Property, assume
-from ..rules import Rule, Rules, core_rules, infer
+from ..rules import Rule, Rules, infer
 from ..rules.core import RewriteStep
 from ..tensors.topology import Meter, active_meter
 
@@ -101,7 +101,7 @@ def _check_equivalence(left, right, *, matrix_cut=False):
 class OperatorEGraph:
     """Hash-consed constructor applications over e-classes, with concrete proof witnesses."""
 
-    def __init__(self, rules: Rules = core_rules, *, backend: str | None = None):
+    def __init__(self, rules: Rules, *, backend: str | None = None):
         self.rules = rules
         self.backend = backend if backend is not None else backend_key()
         self.complete = True
@@ -809,7 +809,7 @@ class OperatorEGraph:
                 raw = term.operator.with_operands(candidates)
                 other = self._canonical_constructor(raw, term, opaque=opaque)
                 same_type = (other.shape, other.dtype) == (term.operator.shape, term.operator.dtype)
-        except (AttributeError, TypeError, Unsupported, ValueError):
+        except (TypeError, Unsupported, ValueError):
             return None
         if (
             not trace.body

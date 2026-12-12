@@ -363,6 +363,7 @@ def test_jax_jit_grad_vmap():
     )
 
 
+@pytest.mark.torch
 def test_torch_autograd():
     torch = pytest.importorskip("torch")
 

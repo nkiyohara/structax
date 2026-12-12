@@ -138,7 +138,10 @@ def _private(name):
 @lru_cache(maxsize=1)
 def _import_model():
     """Parse each module once for layering, cycles, and qualified private access."""
-    modules = _structax_modules()
+    return _parse_imports(_structax_modules())
+
+
+def _parse_imports(modules):
     edges = defaultdict(set)
     private = set()
     imports = defaultdict(list)
@@ -274,6 +277,48 @@ def test_no_runtime_import_cycles():
 def test_no_cross_package_private_imports():
     _, _, imports = _runtime_graph_and_private_imports()
     assert not imports, "\n".join(f"{mod} imports {src}.{sym}" for mod, src, sym in sorted(imports))
+
+
+@pytest.mark.parametrize(
+    "check,source,target,allowed,forbidden",
+    [
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.operators.leaf",
+            "structax.ir.program",
+            "import structax.kernels",
+            "from structax.ir import program",
+        ),
+        (
+            test_no_runtime_import_cycles,
+            "structax.ir.first",
+            "structax.ir.second",
+            "if TYPE_CHECKING: from . import second",
+            "def load(): from . import second",
+        ),
+        (
+            test_no_cross_package_private_imports,
+            "structax.ir.reader",
+            "structax.operators.leaf",
+            "from structax.operators.leaf import public",
+            "from structax.operators.leaf import _internal",
+        ),
+    ],
+)
+def test_import_guards_reject_mutated_packages(
+    tmp_path, monkeypatch, check, source, target, allowed, forbidden
+):
+    modules = {
+        name: (tmp_path / (name + ".py"), name.rpartition(".")[0]) for name in (source, target)
+    }
+    modules[target][0].write_text("import structax.ir.first" if source.endswith(".first") else "")
+    # Exercise the same parser and final assertion used on the checkout.
+    monkeypatch.setitem(globals(), "_import_model", lambda: _parse_imports(modules))
+    modules[source][0].write_text(allowed)
+    check()
+    modules[source][0].write_text(forbidden)
+    with pytest.raises(AssertionError, match=source):
+        check()
 
 
 def _concrete_dependency(source, target):

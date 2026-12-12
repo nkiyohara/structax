@@ -471,6 +471,7 @@ def test_selected_inverse_and_sample_derivatives():
     )
 
 
+@pytest.mark.torch
 @pytest.mark.usefixtures("sparse_solvable_shape")
 def test_torch_cpu():
     torch = pytest.importorskip("torch")

@@ -82,9 +82,68 @@ def test_custom_linear_solve_differentiates_the_equation():
     np.testing.assert_allclose(gradients, [-1.5, 0.5])
 
 
+@pytest.mark.torch
 def test_torch_linear_solve_differentiates_the_equation():
     torch = pytest.importorskip("torch")
     a = torch.tensor(2.0, requires_grad=True)
     b = torch.tensor(6.0, requires_grad=True)
     x = k.linear_solve(lambda x: a * x, b, lambda f, rhs: (rhs / a).detach(), symmetric=True)
     np.testing.assert_allclose(torch.autograd.grad(x, (a, b)), [-1.5, 0.5])
+
+
+def _sweep(x):
+    return k.map(lambda row: k.sum(row), x, count=x.shape[0], column_loop=True)
+
+
+@k.subprogram
+def _outlined_sweep(x):
+    return _sweep(x)
+
+
+@k.subprogram
+def _again(x):
+    return _outlined_sweep(x)
+
+
+@pytest.mark.parametrize("algorithm", [_sweep, _outlined_sweep, _again])
+def test_column_limit_sees_every_call_boundary(algorithm):
+    import structax as stx
+    from structax.ir.program import column_loops
+    from structax.operators import Dense
+    from structax.queries import Apply
+    from structax.rules import Rules, reduction
+
+    @reduction(Apply)
+    def action(a: Dense, vector):
+        return algorithm(a.matrix * vector[None, :])
+
+    with use_backend("numpy"):
+        query = stx.apply(stx.dense(np.eye(3)), np.arange(3.0))
+        rules = Rules((action,))
+        plan = stx.plan(query, rules=rules)
+        assert column_loops(plan._program) == 1
+        np.testing.assert_array_equal(plan.results(query).unwrap(), np.arange(3.0))
+        with pytest.raises(stx.PlanningError):
+            stx.plan(query, rules=rules, limits=stx.Limits(max_column_loops=0))
+
+
+def test_outlined_variation_follows_only_moving_operands_and_outputs():
+    from structax.ir.trace import variation
+
+    @k.subprogram
+    def pair(a, x):
+        return k.cholesky(a), 2 * x
+
+    @k.subprogram
+    def nested(a, x):
+        return pair(a, x)
+
+    a = Value((2, 2), np.dtype("float64"))
+    x = Value((2,), a.dtype)
+    with Builder((a, x)) as builder:
+        chol, vector = nested(a, x)
+        program = builder.finish((chol, vector))
+    for arg, active, fixed, expected in ((a, chol, vector, {"cholesky"}), (x, vector, chol, set())):
+        moving, forbidden = variation(program.body, (arg,))
+        assert forbidden == expected
+        assert active in moving and fixed not in moving

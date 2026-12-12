@@ -202,7 +202,10 @@ def test_exchangeable_low_rank_and_empty(factory, query, n, rank, probes):
     expected = np.trace(a) if query is stx.trace else np.diag(a)
     assert result.ok
     np.testing.assert_allclose(result.value, expected, atol=1e-10)
-    assert np.isfinite(result.diagnostics.standard_error).all()
+    if probes // 2 >= n:
+        np.testing.assert_array_equal(result.diagnostics.standard_error, np.zeros_like(expected))
+    else:
+        assert np.isnan(result.diagnostics.standard_error).all()
 
 
 @pytest.mark.parametrize("count", [6, 8])
@@ -218,7 +221,14 @@ def test_complete_sketch_uses_the_coordinate_basis(backend, count):
     for query, shared, expected in zip(
         queries, stx.results(queries, limits=limits), (data.diagonal(), data.trace()), strict=True
     ):
-        for result in (shared, stx.results(query, limits=limits)):
+        from structax.ir.program import column_loops
+
+        plan = stx.plan(query, limits=limits)
+        assert column_loops(plan._program) == 1
+        assert ("trace_xtrace" if expected.ndim == 0 else "diagonal_xdiag") in {
+            rule.name for rule in plan.rules_used
+        }
+        for result in (shared, plan.results(query)):
             np.testing.assert_allclose(result.unwrap(), expected, rtol=1e-12, atol=1e-12)
             np.testing.assert_array_equal(
                 result.diagnostics.standard_error, np.zeros_like(expected)
@@ -309,6 +319,7 @@ def test_held_sketch_derivatives_are_unbiased():
         assert np.all(np.abs(jnp.mean(samples, axis=0) - expected) < 5 * error + 1e-12)
 
 
+@pytest.mark.torch
 def test_torch_minres_autograd_and_compile():
     torch = pytest.importorskip("torch")
     a = torch.tensor(matrix(4), requires_grad=True)
@@ -338,6 +349,7 @@ def test_torch_minres_autograd_and_compile():
     assert stx.compute(stx.trace(stx.dense(a.detach())), errors="raise").shape == ()
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize(
     "factory,query", [(stx.HutchPP, stx.trace), (stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)]
 )
@@ -508,3 +520,45 @@ def test_sketch_inverse_exact_and_cg_derivatives_smoke(factory, query, solver):
 @pytest.mark.parametrize(*representative_cases(("preconditioned", [False, True])))
 def test_minres_jax_transformations_smoke(preconditioned):
     test_minres_jax_transformations(preconditioned)
+
+
+def test_equal_correlated_samples_do_not_establish_zero_error():
+    with stx.use_backend("numpy"):
+        key = np.array(0)
+        a = stx.dense(np.eye(4))
+        probes = stx.kernels.rademacher(key, shape=(4, 2), dtype=np.dtype("float64"))
+        assert np.linalg.matrix_rank(probes) == 2
+        qs = (
+            stx.trace(a, method=stx.XTrace(4), key=key),
+            stx.diagonal(a, method=stx.XDiag(4), key=key),
+        )
+        for results in (stx.results(qs), tuple(map(stx.results, qs))):
+            for result, truth in zip(results, (4.0, np.ones(4)), strict=True):
+                assert np.all(abs(result.unwrap() - truth) > 0.1)
+                assert np.isnan(result.diagnostics.standard_error).all()
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_no_column_loops_preserves_the_randomized_route(n):
+    from structax.ir.program import column_loops
+
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.eye(n))
+        key = np.array(3)
+        limits = stx.Limits(max_dense_entries=0, max_column_loops=0)
+        for count in [4, 8]:
+            q = stx.diagonal(a, method=stx.XDiag(count), key=key)
+            plan = stx.plan(q, limits=limits)
+            assert column_loops(plan._program) == 0
+            assert "diagonal_xdiag" in {rule.name for rule in plan.rules_used}
+            result = plan.results(q)
+            # For I, each leave-one-out sample is diag(P) + z * (z - Pz).
+            width = min(count // 2, max(1, n - 1))
+            z = stx.kernels.rademacher(key, shape=(n, width), dtype=np.dtype("float64"))
+            samples = []
+            for i, column in enumerate(z.T):
+                other = np.delete(z, i, axis=1)
+                projector = other @ np.linalg.pinv(other)
+                samples.append(np.diag(projector) + column * (column - projector @ column))
+            np.testing.assert_allclose(result.unwrap(), np.mean(samples, axis=0), atol=2e-14)
+            assert np.isnan(result.diagnostics.standard_error).all()

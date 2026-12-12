@@ -111,6 +111,7 @@ def test_network_iterative_solve_differentiates_the_equation(method):
         np.testing.assert_allclose(actual, reference, rtol=2e-5, atol=2e-6)
 
 
+@pytest.mark.torch
 def test_network_torch_fullgraph():
     torch = pytest.importorskip("torch")
     a, b = map(torch.as_tensor, data())

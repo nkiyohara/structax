@@ -54,7 +54,7 @@ def _get_item(a, index, shape):
 
 
 def _protected_divisor(ins, instructions):
-    """Recognize only where(isfinite(x) & (x != 0), x, 1) on the same SSA value."""
+    """Recognize a finite, nonzero test of the exact same SSA divisor in either order."""
     if ins.op != "where":
         return None
     predicate, x, fallback = ins.inputs
@@ -63,11 +63,16 @@ def _protected_divisor(ins, instructions):
     if mask is None or mask.op != "logical_and":
         return None
     finite, different = map(instructions.get, mask.inputs)
+    if finite is not None and finite.op == "ne":
+        finite, different = different, finite
     if finite is None or finite.op != "isfinite" or finite.inputs[0] is not x:
         return None
-    if different is None or different.op != "ne" or different.inputs[0] is not x:
+    if different is None or different.op != "ne":
         return None
-    zero = instructions.get(different.inputs[1])
+    left, right = different.inputs
+    if left is not x and right is not x:
+        return None
+    zero = instructions.get(right if left is x else left)
     if zero is None or zero.op != "constant" or dict(zero.static)["value"] != 0:
         return None
     if unit is None or unit.op != "constant" or dict(unit.static)["value"] != 1:

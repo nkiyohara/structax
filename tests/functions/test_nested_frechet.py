@@ -138,6 +138,7 @@ def test_nested_function_chain_quantities(normal, kind):
     )
 
 
+@pytest.mark.torch
 @pytest.mark.slow
 @pytest.mark.parametrize("name,function,reference", FUNCTIONS, ids=[x[0] for x in FUNCTIONS])
 @pytest.mark.parametrize("complex_input", [False, True])
@@ -229,6 +230,7 @@ def test_nested_frechet_jax_smoke(name, function, reference, complex_input, norm
     test_nested_block_frechet_jax(name, function, reference, complex_input, normal)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize(
     *representative_cases(
         ("name,function,reference", FUNCTIONS),

@@ -285,13 +285,15 @@ def test_wavelet_and_sketch_input_derivatives(backend, kind):
         np.testing.assert_allclose(to_host_array(gradient), reference.T @ to_host_array(bar))
 
 
-def test_sparse_sketch_composite_derivatives(backend):
-    s = stx.randomized.sparse_sketch((7, 12), key=backend.key(4), num_nonzeros_per_column=4)
+def test_sparse_sketch_composite_derivatives(autodiff_backend):
+    s = stx.randomized.sparse_sketch(
+        (7, 12), key=autodiff_backend.key(4), num_nonzeros_per_column=4
+    )
     matrix = _sketch_matrix(s)
     rng = np.random.default_rng(14)
     x, y = rng.normal(size=(2, 7))
-    b, bar = backend.array(x), backend.array(y)
-    variable, direction = [backend.array(v) for v in rng.normal(size=(2, 12, 12))]
+    b, bar = autodiff_backend.array(x), autodiff_backend.array(y)
+    variable, direction = [autodiff_backend.array(v) for v in rng.normal(size=(2, 12, 12))]
 
     def loss(a):
         op = s @ stx.dense(a) @ s.H
@@ -304,17 +306,15 @@ def test_sparse_sketch_composite_derivatives(backend):
         2 * eps
     )
     np.testing.assert_allclose(to_host_array(finite_difference), expected_tangent, atol=3e-10)
-    if backend.name == "jax":
+    if autodiff_backend.name == "jax":
         tangent = jax.jvp(loss, (variable,), (direction,))[1]
         gradient = jax.jit(jax.grad(loss))(variable)
-    elif backend.name == "torch":
+    elif autodiff_backend.name == "torch":
         import torch
 
         tangent = torch.func.jvp(loss, (variable,), (direction,))[1]
         variable = variable.requires_grad_()
         gradient = torch.autograd.grad(loss(variable), variable)[0]
-    else:
-        return
     np.testing.assert_allclose(to_host_array(tangent), expected_tangent)
     np.testing.assert_allclose(to_host_array(gradient), expected_gradient, atol=3e-15)
 

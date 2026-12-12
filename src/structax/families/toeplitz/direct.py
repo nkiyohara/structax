@@ -66,7 +66,6 @@ def diagonal_structured(a: Circulant | Toeplitz | Banded, offset: int) -> Array:
 @factorization(
     factored_forms.solvable,
     when=(hermitian, positive_definite),
-    verifies=(hermitian, positive_definite),
     proof="Structax.Structured.levinson",
     reference="N. Levinson, J. Math. Phys. 25 (1946); J. Durbin, Rev. Inst. Int. Stat. 28 (1960)",
 )

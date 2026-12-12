@@ -28,11 +28,9 @@ from torch.compiler import assume_constant_result, disable, is_compiling
 from torch.nn import Module
 from torch.utils._pytree import tree_flatten
 
-from ..backends import by_name
-from ..backends.torch import nonstrict, numpy_dtype, own_code
-from ..ir.layout import input_slots
-from ..planner.structure import bind_factory
 from ..result import values
+from . import by_name
+from .torch import nonstrict, numpy_dtype, own_code
 
 # Functions of these packages are not followed as helpers of a builder, nor their objects.
 _LIBRARIES = frozenset({"structax", "torch", "numpy", *stdlib_module_names})
@@ -72,10 +70,9 @@ def plan_outside_dynamo(make_runner, *args):
     return make_runner(*args)
 
 
-def bind_tensors(layout):
+def bind_tensors(layout, count):
     """Prepare the static PyTree matcher used when Dynamo traces a prebuilt plan."""
-    slots, tree = tree_flatten(layout.tree)
-    count = len(input_slots(layout))
+    slots, tree = tree_flatten(layout)
 
     def bind(queries):
         arrays = [None] * count
@@ -143,7 +140,7 @@ class _Captures:
         handed = [_hand(computed, self._get(*slot)) for slot in self.slots]
         return handed, tuple(helper.read(computed) for _, _, helper in self.helpers)
 
-    def bind(self, objects, state):
+    def bind(self, objects, state, bind_factory):
         """The function, reading the traced values in place of the ones it captured."""
         handed, nested = state
         fn = self.function
@@ -158,7 +155,7 @@ class _Captures:
             else:
                 bindings.append((kind, key, value))
         for (kind, key, helper), inner in zip(self.helpers, nested, strict=True):
-            bindings.append((kind, key, helper.bind(objects, inner)))
+            bindings.append((kind, key, helper.bind(objects, inner, bind_factory)))
         if fn.__defaults__:
             bindings.append(("defaults", None, tuple(defaults)))
         if fn.__kwdefaults__:
@@ -200,7 +197,7 @@ def prepare_compute(computed):
 
     def evaluate(args, kwargs, state):
         try:
-            build = captures.bind(objects, state)
+            build = captures.bind(objects, state, computed.bind_factory)
             args = tuple(_received(objects, *arg) for arg in args)
             kwargs = {name: _received(objects, *arg) for name, arg in kwargs.items()}
             return values(

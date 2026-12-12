@@ -88,6 +88,18 @@ class _MINRES(NamedTuple):
     status: Any
 
 
+class _ShiftedGMRES(NamedTuple):
+    step: Any
+    basis: Any
+    rotations: Any
+    directions: Any
+    tail: Any
+    value: Any
+    iterations: Any
+    active: Any
+    status: Any
+
+
 class Solvers(Recurrence):
     def code(self, mask, ok, bad):
         """A status code chosen by `mask`, in the dtype every status carries.
@@ -547,6 +559,26 @@ class Solvers(Recurrence):
 
         return self.columns(solve, b, b.shape[0])
 
+    def _gmres_rotation(self, h, rotations, j):
+        """Update the projected QR for one system or a vector of shifts."""
+        xp = self.xp
+        zero = self.zeros((), h, xp.int32)
+
+        def rotate(state):
+            i, column = state
+            c, s = self.row(rotations, i)
+            a, b = self.row(column, i), self.row(column, i + 1)
+            column = self.set_at(column, i, c * a + s * b)
+            column = self.set_at(column, i + 1, -xp.conj(s) * a + xp.conj(c) * b)
+            return i + 1, column
+
+        _, h = self.while_loop(lambda state: state[0] < j, rotate, (zero, h))
+        head, sub = self.row(h, j), self.row(h, j + 1)
+        pivot = xp.hypot(xp.abs(head), xp.abs(sub))
+        divisor = self.unit(pivot)
+        c, s = xp.conj(head) / divisor, xp.conj(sub) / divisor
+        return h, self.set_at(rotations, j, xp.stack((c, s))), pivot, c, s
+
     def gmres(self, action, b, precondition=None, *, rtol, atol, max_iterations, restart, x0=None):
         if x0 is not None:
             return self.iterative_solve(
@@ -615,20 +647,8 @@ class Solvers(Recurrence):
                     v = w / self.unit(length)
                     basis = self.set_at(basis, j + 1, v)
 
-                    def rotate(state):
-                        i, column = state
-                        c, s = self.row(rotations, i)
-                        a, b = self.row(column, i), self.row(column, i + 1)
-                        column = self.set_at(column, i, c * a + s * b)
-                        column = self.set_at(column, i + 1, -xp.conj(s) * a + xp.conj(c) * b)
-                        return i + 1, column
-
-                    _, h = self.while_loop(lambda state: state[0] < j, rotate, (ok, h))
-                    head = self.row(h, j)
-                    pivot = xp.hypot(xp.abs(head), length)
+                    h, rotations, pivot, c, s = self._gmres_rotation(h, rotations, j)
                     divisor = self.unit(pivot)
-                    c, s = xp.conj(head) / divisor, xp.conj(self.row(h, j + 1)) / divisor
-                    rotations = self.set_at(rotations, j, xp.stack((c, s)))
                     direction = (z - h[:width] @ directions) / divisor
                     directions = self.set_at(directions, j, direction)
                     x = x + (c * tail) * direction
@@ -1005,13 +1025,32 @@ class Solvers(Recurrence):
         values, *info = mapper(column, b.T, x0.T, count=b.shape[1])
         return values.T, *info
 
+    def _column_input(self, rhs, rtol, atol):
+        xp = self.xp
+        finite = xp.all(xp.isfinite(rhs))
+        rhs = xp.where(finite, rhs, 0)
+        threshold = rtol * self.norm(rhs) + atol
+        return rhs, threshold, self.code(finite & xp.isfinite(threshold), 0, 2)
+
+    def _finish_iterate(self, x, error, threshold, steps, status):
+        finite = self.xp.isfinite(error) & self.xp.isfinite(threshold)
+        status = self.xp.maximum(status, self.code(finite, 0, 2))
+        return x, (error <= threshold) & (status == 0), steps, status
+
+    def _checked_iterate(self, action, rhs, x, threshold, steps, status):
+        """Use the recurrence to stop and the original equation to accept."""
+        ax, failure = action(x)
+        return self._finish_iterate(
+            x, self.norm(rhs - ax), threshold, steps, self.xp.maximum(status, failure)
+        )
+
     def bicgstab(self, action, b, precondition=None, *, rtol, atol, max_iterations):
         """Van der Vorst's right-preconditioned recurrence with true residual checks."""
         xp = self.xp
 
         def column(rhs):
             zero = self.zeros((), rhs, xp.int32)
-            threshold = rtol * self.norm(rhs) + atol
+            rhs, threshold, initial_status = self._column_input(rhs, rtol, atol)
             shadow = rhs
             one = xp.ones_like(xp.sum(rhs))
 
@@ -1029,30 +1068,28 @@ class Solvers(Recurrence):
                 alpha = rho / self.unit(denominator)
                 small = r - alpha * v
                 half = x + alpha * z
-                half_image, hs = action(half)
-                half_done = self.norm(rhs - half_image) <= threshold
+                half_done = self.norm(small) <= threshold
 
                 def finish():
-                    return half, rhs - half_image, one, zero
+                    return half, small, one, zero
 
                 def stabilize():
                     q, qs = precondition(small) if precondition else (small, zero)
                     t, ts = action(q)
                     omega = dot(t, small) / self.unit(dot(t, t))
                     x = half + omega * q
-                    ax, xs = action(x)
                     failure = self.code((xp.abs(omega) > 0) & xp.isfinite(xp.abs(omega)), 0, 2)
                     return (
                         x,
-                        rhs - ax,
+                        small - omega * t,
                         omega,
-                        xp.maximum(failure, xp.maximum(qs, xp.maximum(ts, xs))),
+                        xp.maximum(failure, xp.maximum(qs, ts)),
                     )
 
                 x, r, omega, extra = self.cond(half_done, finish, stabilize)
                 usable = (xp.abs(rho) > 0) & (xp.abs(denominator) > 0)
                 usable = usable & xp.isfinite(xp.abs(rho)) & xp.isfinite(xp.abs(denominator))
-                status = xp.maximum(status, xp.maximum(ms, xp.maximum(vs, hs)))
+                status = xp.maximum(status, xp.maximum(ms, vs))
                 status = xp.maximum(status, xp.maximum(extra, self.code(usable, 0, 2)))
                 error = self.norm(r)
                 return k + 1, x, r, p, v, rho, alpha, omega, error, status
@@ -1067,15 +1104,14 @@ class Solvers(Recurrence):
                 one,
                 one,
                 self.norm(rhs),
-                zero,
+                initial_status,
             )
             s = self.while_loop(
                 lambda s: (s[0] < max_iterations) & (s[-2] > threshold) & (s[-1] == 0),
                 step,
                 initial,
             )
-            done = (s[-2] <= threshold) & xp.isfinite(s[-2]) & (s[-1] == 0)
-            return s[1], done, s[0], s[-1]
+            return self._checked_iterate(action, rhs, s[1], threshold, s[0], s[-1])
 
         return self.columns(column, b, b.shape[0])
 
@@ -1086,9 +1122,10 @@ class Solvers(Recurrence):
             zero = self.zeros((), rhs, xp.int32)
             valid = (low > 0) & (high >= low) & xp.isfinite(low) & xp.isfinite(high)
             status = xp.astype(xp.where(valid, 0, 3), xp.int32)
-            center, radius = (high + low) / 2, (high - low) / 2
+            radius = (high - low) / 2
+            center = low + radius
             center = xp.where(valid, center, 1)
-            threshold = rtol * self.norm(rhs) + atol
+            rhs, threshold, initial_status = self._column_input(rhs, rtol, atol)
 
             def step(s):
                 k, x, r, p, alpha, _, status = s
@@ -1118,7 +1155,7 @@ class Solvers(Recurrence):
                 xp.zeros_like(rhs),
                 xp.ones_like(self.norm(rhs)) / center,
                 self.norm(rhs),
-                status,
+                xp.maximum(status, initial_status),
             )
             s = self.while_loop(
                 lambda s: (
@@ -1130,7 +1167,7 @@ class Solvers(Recurrence):
                 step,
                 initial,
             )
-            return s[1], (s[-2] <= threshold) & (s[-1] == 0), s[0], s[-1]
+            return self._finish_iterate(s[1], s[-2], threshold, s[0], s[-1])
 
         return self.columns(column, b, b.shape[0])
 
@@ -1143,7 +1180,7 @@ class Solvers(Recurrence):
 
         def column(rhs):
             zero = self.zeros((), rhs, xp.int32)
-            threshold = rtol * self.norm(rhs) + atol
+            rhs, threshold, initial_status = self._column_input(rhs, rtol, atol)
             storage = self.zeros((width, rhs.shape[0]), rhs)
 
             def step(s):
@@ -1159,11 +1196,10 @@ class Solvers(Recurrence):
                 p, ap = p / divisor, ap / divisor
                 alpha = xp.sum(xp.conj(p) * r)
                 x = x + alpha * p
-                ax, xs = action(x)
-                r = rhs - ax
+                r = r - alpha * ap
                 directions = self.set_at(directions, k % width, p)
                 images = self.set_at(images, k % width, ap)
-                status = xp.maximum(status, xp.maximum(ms, xp.maximum(ast, xs)))
+                status = xp.maximum(status, xp.maximum(ms, ast))
                 status = xp.maximum(status, self.code(valid, 0, 2))
                 return k + 1, x, r, directions, images, self.norm(r), status
 
@@ -1174,14 +1210,14 @@ class Solvers(Recurrence):
                 storage,
                 xp.zeros_like(storage),
                 self.norm(rhs),
-                zero,
+                initial_status,
             )
             s = self.while_loop(
                 lambda s: (s[0] < max_iterations) & (s[-2] > threshold) & (s[-1] == 0),
                 step,
                 initial,
             )
-            return s[1], (s[-2] <= threshold) & (s[-1] == 0), s[0], s[-1]
+            return self._checked_iterate(action, rhs, s[1], threshold, s[0], s[-1])
 
         return self.columns(column, b, b.shape[0])
 
@@ -1353,77 +1389,78 @@ class Solvers(Recurrence):
         return xp.where(done[None, :], s[1], float("nan")), done, s[7], statuses
 
     def shifted_gmres(self, action, b, shifts, *, limits, tolerances, absolute, max_iterations):
+        """One Arnoldi basis, one incremental Givens QR per shifted system.
+
+        A shift only changes the diagonal of the projected Hessenberg matrix.
+        Keep the transformed directions so the solution and residual estimate
+        update without a fresh least-squares factorization at every step.
+        """
         xp = self.xp
         b, shifts = self.asarray(b), self.asarray(shifts)
         n, count = b.shape[0], shifts.shape[0]
         width = min(n, max_iterations)
         zero = self.zeros((), b, xp.int32)
         beta = self.norm(b)
-        basis = self.zeros((width + 1, n), b)
-        basis = self.set_at(basis, 0, b / self.unit(beta))
-        hessenberg = self.zeros((width + 1, width), b)
-        images = self.zeros((width, n), b)
-        x = self.zeros((n, count), b)
-        steps = self.zeros((count,), b, xp.int32)
-        statuses = self.zeros((count,), b, xp.int32)
+        basis = self.set_at(self.zeros((width + 1, n), b), 0, b / self.unit(beta))
         thresholds = xp.stack(
             tuple(r * beta + a for r, a in zip(tolerances, absolute, strict=True))
         )
-        done = beta <= thresholds
+        budgets = xp.stack(tuple(zero + limit for limit in limits))
         eps = xp.finfo(xp.real(b).dtype).eps
-        diagonal = xp.eye(width + 1, width, dtype=b.dtype, device=getattr(b, "device", None))
+        initial = _ShiftedGMRES(
+            zero,
+            basis,
+            self.zeros((width, 2, count), b),
+            self.zeros((width, count, n), b),
+            self.zeros((count,), b) + beta,
+            self.zeros((n, count), b),
+            self.zeros((count,), b, xp.int32),
+            (beta > thresholds) & (budgets > 0) & xp.isfinite(thresholds),
+            self.zeros((count,), b, xp.int32),
+        )
 
-        def step(s):
-            k, basis, h, images, x, steps, done, statuses, status, _ = s
-            image, ast = action(self.row(basis, k))
-            images = self.set_at(images, k, image)
-            overlaps = xp.conj(basis) @ image
-            w = image - overlaps @ basis
-            correction = xp.conj(basis) @ w
-            w = w - correction @ basis
+        def step(state):
+            k = state.step
+            vector = self.row(state.basis, k)
+            image, status = action(vector)
+            h = xp.conj(state.basis) @ image
+            w = image - h @ state.basis
+            correction = xp.conj(state.basis) @ w
+            w = w - correction @ state.basis
             length = self.norm(w)
-            overlaps = self.set_at(overlaps + correction, k + 1, length)
-            h = self.set_at(h.T, k, overlaps).T
-            basis = self.set_at(basis, k + 1, w / self.unit(length))
-            active_columns = xp.arange(width, device=getattr(b, "device", None)) <= k
-            targets = self.set_at(self.zeros((width + 1,), b), zero, xp.astype(beta, b.dtype))
-            new_x, new_steps, new_done, failures = [], [], [], []
-            for j in range(count):
-                projected = (h + shifts[j] * diagonal) * active_columns[None, :]
-                u, singular, vh = xp.linalg.svd(projected, full_matrices=False)
-                usable = singular > eps * (width + 1) * xp.max(singular)
-                inv_s = xp.where(usable, 1 / self.unit(singular), 0)
-                coords = xp.conj(vh.T) @ (inv_s * (xp.conj(u.T) @ targets))
-                candidate = basis[:width].T @ coords
-                ax, cs = images.T @ coords, zero
-                error = self.norm(b - ax - shifts[j] * candidate)
-                eligible = ~done[j] & (k < limits[j])
-                passed = (error <= thresholds[j]) & xp.isfinite(error) & (cs == 0)
-                new_x.append(xp.where(eligible, candidate, x[:, j]))
-                new_steps.append(xp.where(eligible, k + 1, steps[j]))
-                new_done.append(done[j] | (eligible & passed))
-                failures.append(xp.maximum(statuses[j], xp.where(eligible, cs, 0)))
-            return (
+            basis = self.set_at(state.basis, k + 1, w / self.unit(length))
+            h = self.set_at(h + correction, k + 1, length)
+            columns = h[:, None] + xp.zeros_like(shifts)
+            columns = self.set_at(columns, k, self.row(h, k) + shifts)
+            columns, rotations, pivot, c, s = self._gmres_rotation(columns, state.rotations, k)
+            previous = xp.sum(columns[:width, :, None] * state.directions, axis=0)
+            direction = (vector - previous) / self.unit(pivot)[:, None]
+            valid = (pivot > 0) & xp.isfinite(pivot) & (status == 0)
+            update = state.active & valid
+            direction = xp.where(update[:, None], direction, 0)
+            tail = -xp.conj(s) * state.tail
+            candidate = state.value + direction.T * (c * state.tail)
+            active = update & (k + 1 < budgets) & (xp.abs(tail) > thresholds)
+            return _ShiftedGMRES(
                 k + 1,
                 basis,
-                h,
-                images,
-                xp.stack(new_x, axis=1),
-                xp.stack(new_steps),
-                xp.stack(new_done),
-                xp.stack(failures),
-                xp.maximum(status, ast),
-                length > eps * n * self.norm(image),
+                rotations,
+                self.set_at(state.directions, k, direction),
+                xp.where(update, tail, state.tail),
+                xp.where(update, candidate, state.value),
+                xp.where(state.active, k + 1, state.iterations),
+                active & (length > eps * n * self.norm(image)),
+                xp.where(state.active, status, state.status),
             )
 
-        initial = (zero, basis, hessenberg, images, x, steps, done, statuses, zero, beta > 0)
-        s = self.while_loop(
-            lambda s: (s[0] < width) & ~xp.all(s[6]) & (s[8] == 0) & s[9], step, initial
-        )
-        final_statuses = []
+        state = self.while_loop(lambda s: xp.any(s.active), step, initial) if width else initial
+        statuses = []
         for j in range(count):
-            ax, status = action(s[4][:, j])
-            error = self.norm(b - ax - shifts[j] * s[4][:, j])
-            done = (error <= thresholds[j]) & xp.isfinite(error)
-            final_statuses.append(xp.maximum(s[7][j], xp.maximum(status, self.code(done, 0, 1))))
-        return s[4], s[5], xp.stack(final_statuses), s[8]
+            x = state.value[:, j]
+            ax, status = action(x)
+            error = self.norm(b - ax - shifts[j] * x)
+            finite = xp.isfinite(error) & xp.isfinite(thresholds[j])
+            outcome = self.code(error <= thresholds[j], 0, 1)
+            outcome = xp.where(finite, outcome, self.code(finite, 0, 2))
+            statuses.append(xp.maximum(state.status[j], xp.maximum(status, outcome)))
+        return state.value, state.iterations, xp.stack(statuses), zero

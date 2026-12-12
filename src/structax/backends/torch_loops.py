@@ -1,3 +1,5 @@
+from contextvars import ContextVar
+
 import torch
 from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
 
@@ -236,7 +238,7 @@ def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iteratio
     return x, converged, count, status
 
 
-_capturing = False
+_capturing = ContextVar("structax_capturing_loop", default=False)
 
 
 def while_loop(condition, body, state):
@@ -246,7 +248,7 @@ def while_loop(condition, body, state):
             return (tree_map(torch.clone, body(state)),)
 
         initial = (tree_map(torch.clone, state),)
-        if _capturing or torch.compiler.is_dynamo_compiling():
+        if torch.compiler.is_dynamo_compiling() or _capturing.get():
             # A loop inside a loop body, or one Dynamo is already tracing.
             (result,) = torch.while_loop(condition, step, initial)
         else:
@@ -264,13 +266,12 @@ def _capture_loop(condition, step, initial):
     code with states of two shapes, as it does for a second plan, it would make
     the sizes symbolic, and Inductor cannot lower a loop that carries them.
     """
-    global _capturing
-    _capturing = True
+    token = _capturing.set(True)
     try:
         with torch._dynamo.config.patch(automatic_dynamic_shapes=False):
             return torch.while_loop(condition, step, initial)
     finally:
-        _capturing = False
+        _capturing.reset(token)
 
 
 def conditional(test, yes, no):

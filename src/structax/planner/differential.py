@@ -21,7 +21,14 @@ from .. import kernels
 from ..algebra import TensorNetwork, TensorNode
 from ..calculus.derivatives import has_nested_action, operator_variation
 from ..errors import SearchBudgetExceeded, Unsupported
-from ..fields import PyTreeNode, array_leaves, dataclass_fields, map_container, map_nodes
+from ..fields import (
+    PyTreeNode,
+    array_leaves,
+    dataclass_fields,
+    map_container,
+    map_leaves,
+    map_nodes,
+)
 from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (
@@ -425,6 +432,26 @@ class _Bindings:
 def primal_query(goal, args):
     """The differentiable map. Its enclosing primal result supplies the status mask."""
     return split_guards(make_query(goal, args))[0]
+
+
+def linearize_nested(query, primal_slots, rules):
+    """Substitute registered first variations while retaining the root derivative."""
+    hooks = rules.nested_linearizations
+    if (
+        not hooks
+        or type(query.operator) in hooks
+        or not any(type(part) in hooks for part in operators_in(query.operator))
+    ):
+        return query
+
+    def linearize(node):
+        hook = hooks.get(type(node))
+        if hook is None or all(slot not in primal_slots for slot in array_leaves(node)):
+            return node
+        fixed = map_leaves(node, lambda _, slot: primal_slots.get(slot, slot))
+        return hook(node, fixed)
+
+    return replace(query, operator=map_nodes(query.operator, linearize))
 
 
 def varied_query(goal, args):

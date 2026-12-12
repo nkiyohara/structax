@@ -156,7 +156,7 @@ def _source_fingerprint():
 
 @lru_cache(maxsize=512)
 def _code_signature(code):
-    """Describe code without marshal's reference-count-dependent sharing flags."""
+    """Describe executable code independently of source location and debug metadata."""
     from types import CodeType
 
     def encode(value):
@@ -172,11 +172,8 @@ def _code_signature(code):
                 "co_consts",
                 "co_names",
                 "co_varnames",
-                "co_filename",
                 "co_name",
                 "co_qualname",
-                "co_firstlineno",
-                "co_linetable",
                 "co_exceptiontable",
                 "co_freevars",
                 "co_cellvars",

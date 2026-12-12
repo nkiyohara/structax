@@ -336,6 +336,7 @@ def test_jax_solve_forward_reverse_and_jit():
     )
 
 
+@pytest.mark.torch
 def test_torch_mimo_solve_forward_reverse():
     torch = pytest.importorskip("torch")
 
@@ -458,6 +459,7 @@ def test_jax_mimo_parameter_derivatives():
         assert_close(actual_bar, expected_bar, rtol=2e-11, atol=2e-11)
 
 
+@pytest.mark.torch
 def test_torch_general_equation_derivatives():
     torch = pytest.importorskip("torch")
 

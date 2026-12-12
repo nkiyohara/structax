@@ -2,11 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'v*']
   pull_request:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A branch push can also synchronize a PR. Share the run for that branch.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -110,7 +111,29 @@ jobs:
           enable-cache: true
       - run: uv sync
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
-      - run: uv run --no-sync pytest -n auto --dist worksteal -q -k torch --ignore=tests/architecture/test_docs.py
+      - run: uv run --no-sync pytest -n auto --dist worksteal -q -m "torch and not slow" --ignore=tests/architecture/test_docs.py
+
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked --extra lineax --extra equinox --extra flax
+      - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
+      # Dedicated jobs execute every docs, Lean and Lineax case.
+      - run: >-
+          uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
+          -n auto --dist worksteal --durations=10 -m slow
+          --ignore=tests/architecture/test_readme.py
+          --ignore=tests/architecture/test_lean.py
+          --ignore=tests/architecture/test_symbolic_solve.py
+          --ignore=tests/backends/test_lineax.py
 
   docs:
     name: docs (every example, with every integration)

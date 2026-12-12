@@ -263,6 +263,7 @@ def test_jax_export_after_loading_operator(tmp_path):
     assert status == stx.Status.UNRESOLVED and np.isnan(value).all()
 
 
+@pytest.mark.torch
 def test_torch_weights_only_operator_arrays_and_plan_output(tmp_path):
     torch = pytest.importorskip("torch")
     checkpoint, weights_path = tmp_path / "operator.npz", tmp_path / "weights.pt"
@@ -526,3 +527,17 @@ def test_sparse_ordering_uses_provider_identity(tmp_path):
         manifest = json.loads(archive["manifest"].tobytes())
     assert manifest["operator"]["record"][1]["ordering"] == {"enum": [wire_name, "natural"]}
     assert load_operator(path, backend="numpy").ordering is SparseOrdering.NATURAL
+
+
+def test_rule_signatures_ignore_install_location_and_debug_lines():
+    from structax.serialization.plans import _code_signature
+
+    def signature(source, location):
+        namespace = {}
+        exec(compile(source, location, "exec"), namespace)
+        return _code_signature(namespace["f"].__code__)
+
+    body = "def f(x):\n    return lambda y: x + 3 * y"
+    original = signature(body, "/a/site-packages/example.py")
+    assert signature("\n\n" + body, "/b/example.py") == original
+    assert signature(body.replace("3", "4"), "/a/site-packages/example.py") != original

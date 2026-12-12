@@ -160,6 +160,7 @@ def test_jax_implicit_derivatives(pinv, complex_values):
     )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_torch_implicit_backward(complex_values):
     torch = pytest.importorskip("torch")

@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from inspect import signature
+from types import MappingProxyType
 from typing import Any, Literal, get_origin, get_type_hints
 
 from ..errors import RuleDefinitionError, RuleError, Unsupported
@@ -190,7 +191,7 @@ class Rule:
     offer: Callable[[Query], Method | Query | None] | None = None
     specializes: "Rule | None" = None
     producers: tuple["Rule", ...] = ()
-    verifies: tuple[Property, ...] = ()
+    linearize: Callable[[Operator, Operator], Operator] | None = None
     implies: tuple[Property, ...] = ()
     preserves: bool = False
     proof: str | None = None
@@ -380,11 +381,16 @@ def recognition(subject, *, gives, theorem=None, where=None):
     )
 
 
-def preconditioner(subject, *, inherits=(), reference=None, where=None):
-    """Offer a scoped automatic preconditioner factory for matching operators."""
+def preconditioner(subject, *, inherits=(), reference=None, where=None, choices=None):
+    """Offer an approximation whose inverse must have a feasible exact plan.
+
+    The body may accept `source_properties` to read proved premises. As for
+    reductions, each structural choice is traced independently with `choice=`.
+    """
     return _declare(
         "preconditioner",
         pattern=subject,
+        choices=choices,
         when=inherits,
         reference=reference,
         where=where,
@@ -403,7 +409,6 @@ def factorization(
     where: Callable[..., bool] | None = None,
     forms: Callable[..., Any] | None = None,
     fallback_for: Rule | None = None,
-    verifies: tuple[Property, ...] = (),
     materializes_dense: bool = False,
     shares=False,
     proof: str | None = None,
@@ -428,7 +433,7 @@ def factorization(
     bracketings when roots have disjoint inputs and the default objective
     applies. Repeated inputs inside the operator still need a local check.
 
-    `verifies` lists the promises the body confirms with `verify`.
+    A call to `verify_promise` in the body records its actual runtime evidence.
     """
     return _declare(
         "factorization",
@@ -440,7 +445,6 @@ def factorization(
         where=where,
         forms=forms,
         fallback_for=fallback_for,
-        verifies=verifies,
         materializes_dense=materializes_dense,
         shares=shares,
         proof=theorem or proof,
@@ -462,6 +466,7 @@ def reduction(
     method: type[Method] | None = None,
     batchable: bool = False,
     structured_rhs: bool = False,
+    linearize: Callable[[Operator, Operator], Operator] | None = None,
     offer: Callable[[Query], Method | Query | None] | None = None,
     proof: str | None = None,
     reference: str | None = None,
@@ -489,6 +494,10 @@ def reduction(
     where the operator is a part of `a`. The body receives the value as `choice`, and
     explanations and refusals name the role and the part's paths, e.g. `update
     K.terms[2]`. Any arithmetic on the choice belongs in the body.
+
+    `linearize(varied, fixed)` supplies a common first-order expression for this
+    operator type when nested inside a differentiated query. Its bases must
+    depend only on the fixed inputs. The root uses its own derivative rules.
     """
     return _declare(
         "reduction",
@@ -500,6 +509,7 @@ def reduction(
         method=method,
         batchable=batchable,
         structured_rhs=structured_rhs,
+        linearize=linearize,
         offer=offer,
         proof=theorem or proof,
         guarantee=guarantee or ("numerical" if method is not None else "exact"),
@@ -738,6 +748,7 @@ class Rules:
     def finalize(self):
         """Validate once per immutable collection, preserving rule identity."""
         self._validated
+        self.nested_linearizations
         return self
 
     def stronger_forms(self, form):
@@ -812,6 +823,24 @@ class Rules:
                 )
             )
         return self._dispatch[key]
+
+    @property
+    def nested_linearizations(self):
+        """One provider-owned linearization per operator class in this rule set."""
+        return MappingProxyType(self._linearizations)
+
+    @cached_property
+    def _linearizations(self):
+        hooks = {}
+        for rule in self.of_kind("reduction"):
+            if rule.linearize is None:
+                continue
+            subject = _subject(rule.body)
+            if not isinstance(subject, type) or not issubclass(subject, Operator):
+                raise RuleDefinitionError(f"{rule.name} needs a single operator type to linearize")
+            if hooks.setdefault(subject, rule.linearize) is not rule.linearize:
+                raise RuleDefinitionError(f"Conflicting linearizations for {subject.__name__}")
+        return hooks
 
     def reductions_for(self, query_type, operator_type=None):
         """Reductions matching a query and, optionally, an operator's MRO.

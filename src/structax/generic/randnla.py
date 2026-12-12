@@ -92,7 +92,6 @@ def shared_probes(a: Operator, queries):
         for q in queries:
             diagonal = isinstance(q, DiagonalEntries)
             yield exchangeable_mean(
-                probes,
                 exchangeable_samples(
                     probes,
                     images,

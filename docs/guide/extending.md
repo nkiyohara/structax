@@ -480,3 +480,22 @@ The [rules and theorems](../concepts/rules-and-theorems.md) table lists every bu
 rule, the [planning reference](../reference/planning.md#rules) documents the decorators, and
 [contributing](https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md) explains
 how to propose a rule for the library.
+
+
+## Migrating extensions to v0.4
+
+The top-level API now lists `stx.Library`, `stx.Provider`, `stx.default_library`
+and `stx.default_codecs` in `__all__` and in the reference. They used to be
+available only by attribute lookup.
+
+| Earlier code | v0.4 |
+|---|---|
+| `stx.serialization.default_codecs` | Use `stx.default_codecs` or `library.codecs`. |
+| `structax.rules.core_rules` | Use `stx.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.Library.compose` and use the resulting `.rules`. |
+| `EGraph()` or `OperatorEGraph()` | Pass `rules=library.rules` explicitly so the graph sees the same providers as planning. |
+| `@factorization(..., verifies=...)` | Call `verify_promise` with the measured predicate in the rule body. An unused declaration never checked a promise. |
+| Previously saved plans | Rebuild with the new rule and provider contracts. Source locations are excluded from executable fingerprints. |
+
+Choosing a library explicitly keeps the planner independent of installed
+provider implementations. A reduced library can refuse queries that need an
+omitted provider.

@@ -170,6 +170,7 @@ def test_streaming_jax_jit_jvp_grad_vmap(kind, complex_):
     )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("complex_", [False, True])
 def test_streaming_torch_grad_and_jvp(kind, complex_):

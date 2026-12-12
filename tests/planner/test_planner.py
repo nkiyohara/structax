@@ -372,6 +372,7 @@ def test_a_missing_backend_kernel_inside_a_region_is_refused_during_planning():
         stx.plan(query, rules=Rules((mapped_trace,)))
 
 
+@pytest.mark.torch
 def test_directional_rule_runs_on_torch_and_respects_limits():
     torch = pytest.importorskip("torch")
 
@@ -418,6 +419,7 @@ def test_nested_mapped_subqueries_keep_their_parameters_out_of_the_outer_capture
     np.testing.assert_allclose(plan(query), np.trace(matrix))
 
 
+@pytest.mark.torch
 def test_factor_and_its_status_use_the_operator_backend_with_or_without_a_factorization():
     torch = pytest.importorskip("torch")
     diagonal = torch.tensor([2.0, 3.0], dtype=torch.float64)
@@ -523,6 +525,7 @@ def test_factor_pytrees_preserve_shared_arrays_and_differentiate_the_original():
     np.testing.assert_allclose(gradient[1], expected_rhs)
 
 
+@pytest.mark.torch
 def test_torch_factor_pytree_keeps_shared_storage_when_leaves_are_transformed():
     torch = pytest.importorskip("torch")
     from torch.utils._pytree import tree_flatten, tree_unflatten
@@ -1104,6 +1107,7 @@ def test_factory_array_namespace_is_static():
     np.testing.assert_allclose(stx.compute(query), 1 / np.asarray(entries), rtol=1e-12)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", ["operator", "array", "default", "coefficient"])
 def test_torch_captured_preconditioners(kind):
     torch = pytest.importorskip("torch")

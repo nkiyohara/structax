@@ -374,3 +374,21 @@ def test_weighted_rectangular_sylvester_smoke(autodiff_backend, dtype, shape, ru
 @pytest.mark.parametrize(*representative_cases(("dtype", ("float64", "complex128"))))
 def test_stein_implicit_derivatives_smoke(dtype):
     test_stein_implicit_derivatives(dtype)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("block", [False, True])
+def test_schur_substitution_uses_only_upper_hessenberg_storage(block):
+    torch = pytest.importorskip("torch")
+    from structax.backends.torch import _sylvester_triangular
+
+    left = torch.diag(torch.tensor([2.0, 3.0], dtype=torch.float64))
+    right = torch.tensor(
+        [[1.0, -1.0, 2.0], [float(block), 1.0, 1.0], [0.0, 0.0, 4.0]], dtype=left.dtype
+    )
+    expected = torch.arange(6, dtype=left.dtype).reshape(2, 3)
+    rhs = left @ expected + expected @ right
+    right[2, 0] = float("nan")
+    solution, status = _sylvester_triangular(left, right, rhs, left_triangular=True)
+    assert int(status) == 0
+    torch.testing.assert_close(solution, expected, atol=1e-12, rtol=1e-12)

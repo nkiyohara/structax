@@ -223,6 +223,7 @@ def test_jax_transforms(jax_cpu, dtype, case):
     assert_within_roundoff(tangent, transpose, dtype)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("case", TRANSFORM_CASES)
 def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
     request, plan, inputs, weight, expected_bars = _transform_problem(torch_cpu, dtype, case)
@@ -246,6 +247,7 @@ def test_torch_autograd_and_fullgraph(torch_cpu, torch_compile, dtype, case):
         assert_within_roundoff(torch_cpu.host(actual), exact, dtype)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("transform", ["vmap", "double_backward"])
 def test_torch_whole_plan_transforms(torch_cpu, transform):
     torch = torch_cpu.torch

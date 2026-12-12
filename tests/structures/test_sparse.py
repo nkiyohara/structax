@@ -322,6 +322,7 @@ def test_derivatives_in_the_values_and_the_vector(mode):
             np.testing.assert_allclose(got, want)
 
 
+@pytest.mark.torch
 def test_torch_sparse_action_jvp_and_plan_pullback_in_values_and_vector():
     torch = pytest.importorskip("torch")
     r, c = (torch.tensor(np.asarray(z)) for z in (rows, cols))
@@ -357,6 +358,7 @@ def test_a_direct_solve_forms_through_the_limit():
     np.testing.assert_allclose(x.value, np.linalg.solve(dense(v, r, c, shape), y))
 
 
+@pytest.mark.torch
 def test_torch():
     torch = pytest.importorskip("torch")
     v = torch.tensor(np.asarray(values), requires_grad=True)

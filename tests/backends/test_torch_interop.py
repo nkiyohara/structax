@@ -9,6 +9,7 @@ import pytest
 
 import structax as stx
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 sxt = pytest.importorskip("structax.interop.torch")

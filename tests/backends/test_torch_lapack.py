@@ -20,6 +20,7 @@ from structax.backends import by_name
 from structax.planner.structure import separate_inputs
 from structax.queries import logabsdet
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 lapack = pytest.importorskip("scipy.linalg.lapack")

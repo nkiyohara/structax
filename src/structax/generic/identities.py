@@ -354,5 +354,3 @@ rules = (
     eliminate_block,
     invert_unit_block,
 )
-
-pending = ()

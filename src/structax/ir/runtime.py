@@ -23,11 +23,8 @@ def validate_execution(program: Program, binding, *, mode: str, symbolic=False):
         seen.add(id(block))
         for ins in block.body:
             here = (*path, str(ins.op))
-            for arg in ins.inputs:
-                if isinstance(arg, Region):
-                    visit(arg, here)
-            if ins.op == "subprogram":
-                visit(dict(ins.static)["body"].program, here)
+            for child in ins.blocks():
+                visit(child, here)
             dtypes = tuple(v.dtype for v in ins.inputs if hasattr(v, "dtype"))
             support = binding.supports(ins.op, dtypes=dtypes, mode=mode)
             if symbolic and getattr(ins.op, "deferred", False):
@@ -105,13 +102,9 @@ def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[
     differentiate.
     """
     values = dict(zip(program.inputs, arrays, strict=True))
-    if getattr(backend, "name", None) == "jax":
-        # An identity fold may pass a host array straight to a device-aware
-        # kernel or return it directly. Bind it to the same backend as computed SSA.
-        for slot, array in values.items():
-            if isinstance(array, (np.ndarray, np.generic)):
-                dtype = array.dtype if slot.dtype == "key" else slot.dtype
-                values[slot] = backend.kernels["astype"](array, dtype=dtype)
+    for slot, array in values.items():
+        if isinstance(array, (np.ndarray, np.generic)):
+            values[slot] = backend.bind_host_input(array, slot.dtype)
     _execute(program.body, values, backend, program.releases)
 
     def read(result):

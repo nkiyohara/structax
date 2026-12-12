@@ -113,7 +113,6 @@ def separate_repeated(operators: tuple[Operator, ...], forms: Any) -> tuple[Oper
     where=_pencil,
     when=((hermitian, positive_definite), (hermitian,)),
     forms=lambda pair: (tuple(factored_forms.stored_matrix(a)[0] for a in pair),),
-    verifies=(positive_definite,),
     proof="Structax.Dense.pencil",
     reference="Golub & Van Loan, §8.7",
 )
@@ -408,8 +407,6 @@ joint = (
     merge_diagonals,
     multiply_entrywise,
 )
-
-pending = ()
 
 
 rules = roots + materializations + joint

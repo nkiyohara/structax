@@ -16,10 +16,9 @@ from structax import kernels as k
 from structax import preconditioning as pc
 from structax import randomized
 from structax.backends import canonical_dtype
-from structax.ir import Builder, Value
+from structax.calculus import preconditioners as planned
 from structax.methods import Method
 from structax.operators import BlockDiagonal, Leaf, Orthonormal, Product
-from structax.planner import preconditioners as planned
 from structax.preconditioning import policy
 
 
@@ -242,27 +241,30 @@ def test_randomized_builders_decaying_spectrum(backend, builder):
     assert np.linalg.norm(actual - full) / np.linalg.norm(full) < 0.025
 
 
-def test_cost_aware_selection_and_term_order(backend):
-    value = Value((8,), np.dtype("float64"))
-    with Builder((value,)):
-        a = stx.toeplitz(value, stx.positive_definite)
-        factory, _ = planned.choose(
-            a, lambda f, m: True, limits=stx.Limits(max_dense_entries=0), iterations=20
-        )
-        assert factory is planned.chan
-        terms = (stx.diag(value, stx.positive_definite), a, stx.identity(8))
-        choices = []
-        for order in permutations(terms):
-            op = sum(order[1:], order[0])
-            factory, _ = planned.choose(
-                op, lambda f, m: True, limits=stx.Limits(max_dense_entries=0), iterations=20
-            )
-            choices.append(factory)
-        assert len(set(choices)) == 1
-        assert choices[0] is planned.leading_terms
-    target = stx.api.HardwareProfile("test", flops_per_second=100.0, bytes_per_second=1000.0)
-    score = planned.estimated_work(a, planned.chan, 20, stx.Limits(cost_model=target))
-    assert score[0] > 0
+@dataclass(frozen=True)
+class FastFourier:
+    name: str = "accelerated transforms"
+
+    def price(self, cost):
+        return cost.flops / (1e3 if "fft" in dict(cost.kernel_flops) else 1)
+
+
+@pytest.mark.parametrize("model, expected", [(None, "jacobi"), (FastFourier(), "chan")])
+def test_cost_aware_selection_and_term_order(backend, model, expected):
+    value = backend.array(np.exp(-np.arange(8.0)))
+    a = stx.toeplitz(value, stx.positive_definite)
+    rhs = backend.array(np.ones(8))
+    limits = stx.Limits(max_dense_entries=0, cost_model=model)
+    query = stx.solve(a, rhs, method=stx.CG(max_iterations=20))
+    plan = stx.plan(query, limits=limits)
+    assert f"({expected})" in plan.explain()
+    assert plan.results(query).ok
+    terms = (stx.diag(value, stx.positive_definite), a, stx.identity(8))
+    for order in permutations(terms):
+        op = sum(order[1:], order[0])
+        query = stx.solve(op, rhs, method=stx.CG(max_iterations=20))
+        plan = stx.plan(query, limits=limits, rules=stx.default_rules.without("jacobi"))
+        assert "(leading_terms)" in plan.explain()
 
 
 @pytest.mark.slow
@@ -332,6 +334,7 @@ def test_slq_logdet_jax_derivative_matches_fixed_key_difference(mode):
         np.testing.assert_allclose(actual, finite, rtol=3e-5, atol=3e-5)
 
 
+@pytest.mark.torch
 def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
     torch = pytest.importorskip("torch")
 
@@ -465,32 +468,33 @@ def test_probe_fusion_does_not_merge_different_keys_or_counts(backend):
 
 
 def test_cost_ranks_all_prefix_candidates_and_forwards_target():
-    value = Value((8,), np.dtype("float64"))
-    with Builder((value,)):
-        a = (
-            stx.diag(value, stx.positive_definite)
-            + stx.toeplitz(value, stx.positive_definite)
-            + stx.identity(8)
-        )
-        tried = []
+    from structax.planner.preconditioners import repeated_cost
 
-        def accept(factory, candidate):
-            tried.append((factory.__name__, candidate))
-            return factory is planned.leading_terms
-
-        factory, chosen = planned.choose(
-            a, accept, limits=stx.Limits(max_dense_entries=0), iterations=20
-        )
-        assert factory is planned.leading_terms
-        prefixes = tuple(policy.prefixes(a))
-        expected = min(
-            prefixes,
-            key=lambda p: policy.price_work(policy.inverse_work(p), a, 20, stx.Limits()),
-        )
-        assert type(chosen) is type(expected)
-        target = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
-        for f in (planned.jacobi, planned.leading_terms):
-            assert planned.estimated_work(a, f, 20, stx.Limits(cost_model=target))[0] > 0
+    value = np.exp(-np.arange(8.0))
+    a = (
+        stx.diag(value, stx.positive_definite)
+        + stx.toeplitz(value, stx.positive_definite)
+        + stx.identity(8)
+    )
+    target = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
+    limits = stx.Limits(max_dense_entries=0, cost_model=target)
+    rhs = np.ones(8)
+    candidates = tuple(policy.prefixes(a))
+    assert len(candidates) == 2
+    prices = []
+    for candidate in candidates:
+        q = stx.solve(candidate, rhs)
+        program = stx.plan(q, verify_residuals=False, limits=limits)._program
+        price = repeated_cost((), program, program.inputs[-1], 20, target)
+        assert price > 0
+        prices.append(price)
+    assert prices[0] > prices[1]
+    plan = stx.plan(
+        stx.solve(a, rhs, method=stx.CG(max_iterations=20)),
+        limits=limits,
+        rules=stx.default_rules.without("jacobi"),
+    )
+    assert f"preconditioner: {type(candidates[1]).__name__} (leading_terms)" in plan.explain()
 
 
 def test_joint_slq_logdet_derivatives_match_separate():
@@ -589,22 +593,14 @@ def test_id_interpolates_selected_columns_even_when_rank_deficient(backend):
     )
 
 
-def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
-    from functools import partial
-
-    from structax.planner import trials as compilation
-
+def test_cost_ranked_auto_plan_obeys_target_and_limits(backend):
     array = backend.array
     target = stx.api.HardwareProfile("cpu-model", flops_per_second=1e9, bytes_per_second=1e10)
     limits = stx.Limits(max_dense_entries=0, cost_model=target)
-    # Supply the coordinator-owned compile hook on the isolated lane branch.
-    monkeypatch.setattr(
-        compilation, "choose", partial(planned.choose, limits=limits, iterations=20)
-    )
     a = stx.toeplitz(array(np.exp(-np.arange(9.0))), stx.positive_definite)
     query = stx.solve(a, array(np.ones(9)), method=stx.CG(rtol=1e-9, max_iterations=20))
     plan = stx.plan(query, limits=limits)
-    assert "chan" in plan.explain()
+    assert "preconditioner: Diagonal (jacobi)" in plan.explain()
     assert plan.results(query).ok
     with pytest.raises(stx.PlanningError):
         stx.plan(
@@ -612,6 +608,7 @@ def test_cost_ranked_auto_plan_obeys_target_and_limits(backend, monkeypatch):
         )
 
 
+@pytest.mark.torch
 def test_torch_factories_infer_backend_without_context():
     torch = pytest.importorskip("torch")
 

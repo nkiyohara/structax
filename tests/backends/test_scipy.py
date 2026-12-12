@@ -76,6 +76,7 @@ def test_empty_coordinates(shape):
     np.testing.assert_array_equal(answer.value, np.zeros(shape[0]))
 
 
+@pytest.mark.torch
 @pytest.mark.usefixtures("jax_x64_disabled")
 def test_explicit_converter_selects_torch_and_preserves_precision():
     torch = pytest.importorskip("torch")
@@ -118,8 +119,11 @@ def test_export_round_trip_without_dense_conversion(
     def denied(*args, **kwargs):
         pytest.fail("Sparse export must not form a dense matrix")
 
-    monkeypatch.setattr(stx, "to_dense", denied)
-    exported = to_scipy_sparse(operator, format=format)
+    with monkeypatch.context() as guard:
+        guard.setattr(type(operator), "matvec", denied)
+        guard.setattr(interop, "plan", denied)
+        guard.setattr(sp.coo_array, "toarray", denied)
+        exported = to_scipy_sparse(operator, format=format)
     assert isinstance(exported, getattr(sp, f"{format}_array"))
     assert exported.dtype == np.complex64 and exported.shape == expected.shape
     np.testing.assert_array_equal(exported.toarray(), expected)
@@ -152,6 +156,7 @@ def test_export_rejects_nonsparse_and_unknown_format():
         to_scipy_sparse(operator, format="lil")
 
 
+@pytest.mark.torch
 def test_export_torch_values_with_gradients_and_conjugation():
     torch = pytest.importorskip("torch")
     values = torch.tensor([2 + 1j, 3 - 2j], dtype=torch.complex128, requires_grad=True)
@@ -360,8 +365,7 @@ def test_sparse_structure_export(monkeypatch, kind, orientation, format):
     def denied(*args, **kwargs):
         pytest.fail("Sparse conversion must not form a dense matrix or run a plan")
 
-    monkeypatch.setattr(stx, "to_dense", denied)
-    monkeypatch.setattr(stx, "compute", denied)
+    monkeypatch.setattr(type(a), "matvec", denied)
     monkeypatch.setattr(interop, "plan", denied)
     monkeypatch.setattr(sp.coo_array, "toarray", denied)
     result = interop.to_scipy_sparse(a, format=format)
@@ -557,6 +561,7 @@ def test_jax_host_export_and_explicit_precision_check():
             interop.from_scipy_sparse(sp.eye_array(2), asarray=jnp.asarray)
 
 
+@pytest.mark.torch
 @pytest.mark.usefixtures("numpy_backend")
 def test_torch_host_export_and_converter():
     torch = pytest.importorskip("torch")

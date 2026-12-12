@@ -36,7 +36,7 @@ _NUMERICAL_RULES = frozenset(
 
 
 def _numerical(rule):
-    if rule in _NUMERICAL_RULES:
+    if rule.kind == "preconditioner" or rule in _NUMERICAL_RULES:
         return True
     # Direct coloring recovers entries under a sparsity promise. Odd-even block
     # elimination runs to completion. Both rules have exact algebraic contracts.

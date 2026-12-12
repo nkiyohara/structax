@@ -163,6 +163,12 @@ def arithmetic_dtype(value):
     return dtype
 
 
+def capturing_graph() -> bool:
+    """Detect Dynamo before a query has inputs, without importing an optional runtime."""
+    compiler = modules.get("torch.compiler")
+    return compiler is not None and compiler.is_compiling()
+
+
 def by_name(name: str) -> Backend:
     """The named backend. Load optional backends on first use."""
     if name in _backends:

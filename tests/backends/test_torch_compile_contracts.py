@@ -24,6 +24,7 @@ from structax.backends import by_name, canonical_dtype
 from structax.distributions import Gaussian
 from structax.state_space import LinearGaussianStateSpace
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 _scale = 2.0
@@ -616,7 +617,7 @@ def test_nested_and_concurrent_capture_errors_stay_local():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from structax.api import torch_capture as capture
+    from structax.backends import torch_capture as capture
 
     rendezvous = Barrier(2, timeout=20)
 
@@ -635,3 +636,22 @@ def test_nested_and_concurrent_capture_errors_stay_local():
 
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(trial, ("first", "second")))
+
+
+def test_loop_capture_is_local_and_resets_on_failure(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from structax.backends import torch_loops
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert not pool.submit(torch_loops._capturing.get).result()
+
+        def fail(*args):
+            assert torch_loops._capturing.get()
+            assert not pool.submit(torch_loops._capturing.get).result()
+            raise RuntimeError("loop capture failed")
+
+        monkeypatch.setattr(torch, "while_loop", fail)
+        with pytest.raises(RuntimeError, match="loop capture failed"):
+            torch_loops._capture_loop(None, None, ())
+        assert not torch_loops._capturing.get()

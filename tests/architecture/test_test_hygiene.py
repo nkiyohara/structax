@@ -4,6 +4,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 
 def test_no_ticket_identifiers_in_test_modules():
     root = Path(__file__).resolve().parents[1]
@@ -51,3 +53,22 @@ def test_python_ci_partitions_the_suite_exactly_once():
     assert all((root / p).is_dir() for p in includes)
     assert all(p.parent == Path("tests") for p in includes)
     assert (root / docs).is_file()
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [("torch", True), ("numpy", False), ("jax", False), ("torch_like", False)],
+)
+def test_backend_selection_ignores_test_names(value, expected):
+    from types import SimpleNamespace
+
+    from support.backends import pytest_collection_modifyitems
+
+    marks = []
+    item = SimpleNamespace(
+        nodeid="test_ordinary" if expected else "test_torch_in_name",
+        callspec=SimpleNamespace(params={"backend": value}),
+        add_marker=marks.append,
+    )
+    pytest_collection_modifyitems([item])
+    assert [mark.name for mark in marks] == (["torch"] if expected else [])

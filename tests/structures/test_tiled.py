@@ -594,6 +594,7 @@ def test_jax_kernel_weights_and_points_jit_grad_and_jvp(boundary):
         np.testing.assert_allclose(observed, expected, rtol=2e-5, atol=2e-6)
 
 
+@pytest.mark.torch
 def test_torch_cpu_actions_and_autograd():
     torch = pytest.importorskip("torch")
     left = torch.linspace(-1, 1, 5, dtype=torch.float64).requires_grad_()

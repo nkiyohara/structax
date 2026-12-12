@@ -257,6 +257,7 @@ def _check_grouped_jit_grad_and_jvp(n, rank):
     )
 
 
+@pytest.mark.torch
 def test_grouped_torch_cpu():
     torch = pytest.importorskip("torch")
     diagonal, factors, rhs = low_rank_problem(12, 4)

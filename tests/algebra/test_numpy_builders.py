@@ -149,6 +149,7 @@ def test_builder_pullback_matches_numpy_finite_differences(backend, name):
     np.testing.assert_allclose(to_host_array(derivative), np.reshape(gradient, x.shape), atol=1e-7)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("name", ["cumsum", "reversal", "multiply"], ids=str)
 def test_compiled_torch_builder_rebinds_inputs(name):
     torch = pytest.importorskip("torch")

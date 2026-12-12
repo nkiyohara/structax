@@ -183,6 +183,7 @@ def test_jax_equation_derivatives(transition, monkeypatch):
                 assert_close(actual, expected, rtol=tolerance, atol=tolerance)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("transition", ["identity", "diagonal", "matrix"])
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
 def test_torch_equation_derivatives(transition, dtype):

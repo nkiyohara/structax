@@ -145,6 +145,7 @@ def test_jax_quasi_newton_exact_implicit_derivatives(method):
     )
 
 
+@pytest.mark.torch
 def test_torch_quasi_newton_autograd():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):
@@ -245,6 +246,7 @@ def test_structured_hessian_needs_no_dense_formation():
     np.testing.assert_allclose(gradient, 1 / (d + 3 * target**2), atol=1e-10)
 
 
+@pytest.mark.torch
 def test_torch_history_autograd():
     torch = pytest.importorskip("torch")
     s = np.array([[1.0, 0.3], [0.2, 1.0], [0.4, -0.2]])
@@ -309,7 +311,9 @@ def test_structured_minimum_certificate_avoids_spectrum(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("a diagonal Hessian has direct inertia")
 
-    monkeypatch.setattr(stx, "eigvals", forbidden)
+    from structax.implicit import minimization
+
+    monkeypatch.setattr(minimization, "eigvals", forbidden)
     answer = minimize.results(
         lambda x: (x**2).sum(),
         jnp.zeros(2),

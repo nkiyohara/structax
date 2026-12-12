@@ -27,14 +27,18 @@ jobs:
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: false
+      - name: Install elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Verify source layout and the pinned Lean index
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends elan
           (cd lean && lake exe cache get)
           uv run --locked python scripts/theorem_index.py --check
           python3 scripts/check_architecture.py
-          uv run --locked pytest -q tests/architecture/test_theorem_index.py
+          uv run --locked pytest -q -m "" tests/architecture/test_lean.py \
+            tests/architecture/test_symbolic_solve.py tests/architecture/test_theorem_index.py
       - run: uv build
       - run: python3 scripts/check_distribution.py dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

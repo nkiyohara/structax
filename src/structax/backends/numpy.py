@@ -17,6 +17,7 @@ from .numpy_batching import batch_kernel
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
+from .table import Capability, native_kind
 
 _REAL = np.dtype("float64")
 _AD = "The NumPy backend is eager-only and has no automatic differentiation"
@@ -427,6 +428,14 @@ class NumPy(Backend):
         initialize_kernels(self, _krylov, np.dtype, scan=_scan)
 
     name = "numpy"
+    execution = Capability("native", True, False, True, False, frozenset({"cpu"}), False)
+
+    @staticmethod
+    def native_capability(name):
+        available = name != "directional"
+        return Capability(
+            native_kind(name), available, False, available, False, frozenset({"cpu"}), False
+        )
 
     @staticmethod
     def put_on_device(value, device):

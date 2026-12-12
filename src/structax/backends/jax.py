@@ -31,6 +31,7 @@ from .krylov import Krylov
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
+from .table import Capability, array_capability
 
 
 def physical_dtype(dtype):
@@ -229,11 +230,20 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
     rows = jnp.arange(n)
     distances = jnp.arange(1, width + 1)
     eps = jnp.finfo(ab.real.dtype).eps
+    if width == 0 or n == 0:
+        order = jnp.argsort(ab[0].real, stable=True)
+        values = ab[0].real[order]
+        return (values, jnp.eye(n, dtype=ab.dtype)[:, order]) if vectors else values
+    # Work at unit scale so a Sturm pole has a representable replacement
+    # and inverse iteration can safely normalize even at extreme exponents.
+    ab = jnp.where(jnp.arange(width + 1)[:, None] + rows < n, ab, 0)
+    peak = jnp.max(jnp.abs(ab))
+    ab = ab / jnp.where(peak > 0, peak, 1)
     radius = jnp.zeros(n, dtype=ab.real.dtype)
     for offset in range(1, width + 1):
         edge = jnp.abs(ab[offset, : n - offset])
         radius = radius.at[: n - offset].add(edge).at[offset:].add(edge)
-    scale = jnp.maximum(jnp.max(jnp.abs(ab[0].real) + radius), jnp.finfo(ab.real.dtype).tiny)
+    scale = jnp.maximum(jnp.max(jnp.abs(ab[0].real) + radius), 1)
 
     def factor(shift):
         def step(j, packed):
@@ -256,10 +266,7 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
 
         return jax.lax.fori_loop(0, n, step, jnp.zeros_like(ab))
 
-    if width == 0:
-        order = jnp.argsort(ab[0].real, stable=True)
-        values = ab[0].real[order]
-    elif width == 1:
+    if width == 1:
         values = la.eigh_tridiagonal(ab[0].real, jnp.abs(ab[1, :-1]), eigvals_only=True)
     else:
         lo = jnp.full(n, jnp.min(ab[0].real - radius) - eps * scale * n)
@@ -273,10 +280,9 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
 
         low, high = jax.lax.fori_loop(0, 80, bisect, (lo, hi))
         values = low + (high - low) / 2
+    values = jnp.where(peak == 0, 0, values)
     if not vectors:
-        return values
-    if width == 0:
-        return values, jnp.eye(n, dtype=ab.dtype)[:, order]
+        return values * peak
 
     def substitute(packed, rhs):
         def forward(j, value):
@@ -319,7 +325,7 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
         return basis.at[:, j].set(vector)
 
     basis = jax.lax.fori_loop(0, n, eigenvector, jnp.zeros((n, n), dtype=ab.dtype))
-    return values, basis
+    return values * peak, jnp.where(peak == 0, jnp.eye(n, dtype=ab.dtype), basis)
 
 
 def _fft(a, *, axis=0, inverse=False):
@@ -485,7 +491,14 @@ class JAX(Backend):
         initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
 
     name = "jax"
+    execution = Capability("native", True, True, True, True)
+    native_capability = staticmethod(partial(array_capability, ordered_transforms=True))
+
     compiler = staticmethod(jax.jit)
+
+    @staticmethod
+    def bind_host_input(value, dtype):
+        return jnp.asarray(value, dtype=value.dtype if dtype == "key" else dtype)
 
     @staticmethod
     def require_storage_dtype(dtype):

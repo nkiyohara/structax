@@ -25,7 +25,6 @@ from . import updates
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(positive_definite,),
     proof="Structax.Dense.cholesky",
     gauge="lower-positive-diagonal",
     forms=factored_forms.stored_matrix,

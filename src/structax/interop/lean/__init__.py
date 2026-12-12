@@ -69,13 +69,23 @@ class Coverage:
 
     `end_to_end` identifies complete root certificates and their selected steps.
     `algebraic` and `definitional` classify resolved rule references, including
-    those on certified roots. `numerical` identifies runtime specifications.
+    those on certified roots. Neither class measures proofs of rule implementations.
+    `validations` and `unvalidated` describe selected applications. `numerical`
+    identifies runtime specifications. Count complete roots against `roots`.
     """
 
     end_to_end: tuple[Certificate, ...]
     algebraic: tuple[Obligation, ...]
     definitional: tuple[Obligation, ...]
     numerical: tuple[NumericalSpec, ...]
+    validations: tuple[Validation, ...]
+    unvalidated: tuple[UnvalidatedStep, ...]
+    roots: int
+
+    @property
+    def certified_roots(self) -> int:
+        """Distinct roots with complete emitted certificates, pending Lean compilation."""
+        return len({certificate.root for certificate in self.end_to_end})
 
 
 # Coordinate definitions and rules that forward equality through a query/form.
@@ -86,6 +96,11 @@ _DEFINITIONAL = frozenset(
         "Matrix.hadamard_apply",
         "Matrix.kronecker_apply",
         "Matrix.mul_apply",
+        "Structax.Algebra.factored_properties",
+        "Structax.Algebra.matrix_cut_invariant",
+        "Structax.Algebra.matrix_cut_property",
+        "Structax.AxisPerm.retained_sandwich",
+        "Structax.RandNLA.ic0_entry",
         "Structax.AxisPerm.select_entries",
         "Structax.AxisPerm.select_kronecker",
         "Structax.BlockToeplitz.hadamard_lags",
@@ -169,6 +184,9 @@ class Proof:
             tuple(o for o in self.obligations if o.theorem and o.theorem not in _DEFINITIONAL),
             tuple(o for o in self.obligations if o.theorem in _DEFINITIONAL),
             self.numerical_specs,
+            self.validations,
+            self.unvalidated,
+            len(open_roots.union(c.root for c in self.certificates)),
         )
 
     @property

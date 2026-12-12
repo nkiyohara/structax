@@ -151,6 +151,19 @@ class Instruction:
     safety_mask: bool = field(default=False, repr=False, compare=False)
 
     @property
+    def outlined(self):
+        """The closed program called by this instruction, if any."""
+        if self.op == "subprogram":
+            return dict(self.static)["body"].program
+        return None
+
+    def blocks(self):
+        """Every nested block executed at this call site."""
+        yield from (arg for arg in self.inputs if isinstance(arg, Region))
+        if (program := self.outlined) is not None:
+            yield program
+
+    @property
     def guarded_value(self) -> Value | None:
         """Operand passed through on success, for ranking a rule's numerical work."""
         if self.op == "guard":
@@ -239,6 +252,14 @@ class Program:
         return Work.sum(instruction.work for instruction in self.body)
 
 
+def instructions(body):
+    """Walk live instructions including regions and shared bodies at each call site."""
+    for instruction in body:
+        yield instruction
+        for block in instruction.blocks():
+            yield from instructions(block.body)
+
+
 def column_loops(program: Program | Region) -> int:
     """Count column maps, including those nested in derivative regions.
 
@@ -248,8 +269,7 @@ def column_loops(program: Program | Region) -> int:
 
     return sum(
         int(ins.op == "map" and dict(ins.static).get("column_loop", False))
-        + sum(column_loops(v) for v in ins.inputs if isinstance(v, Region))
-        for ins in program.body
+        for ins in instructions(program.body)
     )
 
 

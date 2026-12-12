@@ -40,6 +40,7 @@ from .lapack import shifted_solve
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
+from .table import Capability, array_capability
 from .torch_loops import (
     conditional,
     conjugate_gradient,
@@ -334,7 +335,9 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
             if j + 1 < n and right[j + 1, j] != 0:
                 block = slice(j, j + 2)
                 upper, basis = linalg.schur(right[block, block], output="complex")
-                residual = values[:, block] - np.einsum("ink,nj->ijk", solution, right[:, block])
+                residual = values[:, block] - np.einsum(
+                    "ink,nj->ijk", solution[:, :j], right[:j, block]
+                )
                 rotated = np.einsum("imk,mn->ink", residual, basis)
                 first = solve(upper[0, 0], rotated[:, 0])
                 if first is None:
@@ -346,7 +349,7 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
                 solution[:, block] = pair if np.iscomplexobj(solution) else pair.real
                 j += 2
             else:
-                residual = values[:, j] - np.einsum("ink,n->ik", solution, right[:, j])
+                residual = values[:, j] - np.einsum("ink,n->ik", solution[:, :j], right[:j, j])
                 column = solve(right[j, j], residual)
                 if column is None:
                     return False
@@ -355,7 +358,9 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
         return True
 
     try:
-        separated = np.isfinite(left).all() and np.isfinite(right).all() and substitute()
+        separated = (
+            np.isfinite(left).all() and np.isfinite(np.triu(right, -1)).all() and substitute()
+        )
     except np.linalg.LinAlgError:
         separated = False
     ok = separated & np.isfinite(solution).all(axis=(0, 1))
@@ -593,6 +598,33 @@ def _split_key(key, *, count):
     return xor_shift(words, 31).unbind()
 
 
+class _RequiresScalarMap(Exception):
+    """An operation that needs one scalar lane rejected a batched tensor."""
+
+
+class _ScalarOperations(torch.overrides.TorchFunctionMode):
+    """Distinguish unsupported tensor operations from errors in the region itself."""
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        # Reading the imaginary component of a conjugate view can request an
+        # unbatchable negative view in the native finite check.
+        if func is torch.isfinite and args and args[0].is_complex():
+            return func(args[0].resolve_conj(), **(kwargs or {}))
+        if func not in (
+            torch.Tensor.__bool__,
+            torch.Tensor.item,
+            torch.Tensor.__int__,
+            torch.Tensor.__float__,
+            torch.is_nonzero,
+            torch._unpack_dual,
+        ):
+            return func(*args, **(kwargs or {}))
+        try:
+            return func(*args, **(kwargs or {}))
+        except RuntimeError as exc:
+            raise _RequiresScalarMap from exc
+
+
 def _map(function, *arrays, count, column_loop=False, sequential=False):
     """Map a region natively, or explicitly serialize a leading-batch JVP.
 
@@ -616,31 +648,19 @@ def _map(function, *arrays, count, column_loop=False, sequential=False):
     # those columns streamed, so diagonal queries do not form the operator.
     indexed = any(x.ndim == 1 and not _differentiable(x) for x in arrays)
     chunk = 1 if count and (indexed or column_loop) else None
-    if torch.compiler.is_compiling():
-        return torch.func.vmap(function, chunk_size=chunk)(*arrays)
+    mapped = torch.func.vmap(function, chunk_size=chunk)
+    if torch.compiler.is_compiling() or not count:
+        return mapped(*arrays)
     try:
-        return torch.func.vmap(function, chunk_size=chunk)(*arrays)
-    except RuntimeError as error:
-        # A region may use data-dependent control flow or an op with no batching
-        # rule. Keep real errors visible and let vmap infer empty output shapes.
-        if not count or not any(
-            message in str(error)
-            for message in (
-                "vmap: It looks like you're either",
-                "vmap: It looks like you're attempting to use a Tensor",
-                "vmap: It looks like you're calling .item()",
-                "vmap: We do not support batching",
-                "vmap: Cannot access data pointer",
-                "Batching rule not implemented",
-            )
-        ):
-            raise
-    warn(
-        "The mapped region has no PyTorch batching rule; executing sequentially. "
-        "Use tensor control flow to enable vmap and full-graph compilation.",
-        RuntimeWarning,
-        stacklevel=2,
-    )
+        with _ScalarOperations():
+            return mapped(*arrays)
+    except _RequiresScalarMap:
+        warn(
+            "The mapped region needs scalar tensor operations; executing sequentially. "
+            "Use tensor control flow to enable vmap and full-graph compilation.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return _map_rows(function, *arrays, count=count)
 
 
@@ -927,6 +947,14 @@ class Torch(Backend):
         initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
 
     name = "torch"
+    execution = Capability("native", True, True, True, True)
+
+    @staticmethod
+    def native_capability(name):
+        if name in {"schur", "hessenberg"}:
+            return Capability("primitive", True, False, False, False, frozenset({"cpu"}), False)
+        return array_capability(name, ordered_transforms=False)
+
     compiler = staticmethod(torch.compile)
 
     @staticmethod

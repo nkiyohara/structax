@@ -373,6 +373,7 @@ def test_jax_solve_and_determinant_differentials(kind):
     )
 
 
+@pytest.mark.torch
 def test_torch_cpu_schur_and_gko():
     torch = pytest.importorskip("torch")
     column = torch.tensor([3.0, 0.2, -0.3, 0.1, 0.05], dtype=torch.float64)

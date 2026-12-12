@@ -8,6 +8,7 @@ from support.matrices import random_spd
 
 import structax as stx
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 

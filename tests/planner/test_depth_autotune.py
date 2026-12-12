@@ -105,6 +105,7 @@ def test_explicit_cpu_calibration(backend):
     assert hash(profile)
 
 
+@pytest.mark.torch
 def test_calibration_device_objects_and_active_default():
     torch = pytest.importorskip("torch")
 
@@ -123,6 +124,7 @@ def test_calibration_device_objects_and_active_default():
         stx.calibrate_hardware(backend="numpy", device="cuda", size=8)
 
 
+@pytest.mark.torch
 def test_torch_cuda_calibration_and_tuning():
     torch = pytest.importorskip("torch")
 
@@ -199,6 +201,7 @@ def test_automatic_calibration_and_tracing_rejection():
         )(jnp.ones(2))
 
 
+@pytest.mark.torch
 def test_torch_meta_inputs_are_rejected_before_timing(monkeypatch):
     torch = pytest.importorskip("torch")
     from structax.planner import autotune

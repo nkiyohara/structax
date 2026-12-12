@@ -189,6 +189,7 @@ def test_jax_jit_vmap_and_derivatives(method):
     np.testing.assert_allclose(batched.value.means[0], value.value.means, atol=2e-14)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("method", ["smooth", "filter", "parallel"])
 def test_torch_autograd(method):
     torch = pytest.importorskip("torch")

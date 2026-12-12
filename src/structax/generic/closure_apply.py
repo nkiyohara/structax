@@ -8,11 +8,10 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..calculus.closure_parts import Array, weighted_dense_parts
 from ..calculus.lowrank import push_through_choices, thin_parts
-from ..checks import backward_error, resolved, tolerance
-from ..errors import Unsupported
+from ..checks import resolved
 from ..fields import literal_one
 from ..ir import ask, guard, hold, require, verify_promise
-from ..ir.trace import checked_input, current
+from ..ir.trace import checked_input
 from ..methods import Method
 from ..operators import (
     Block,
@@ -30,48 +29,12 @@ from ..operators import (
 )
 from ..operators.capabilities import has_specialized_apply
 from ..operators.helpers import weight_value
-from ..planner.internal_queries import ResidualAction
 from ..properties import positive_definite
 from ..queries import Apply, QuadraticForm, apply, diagonal, solve, working_precision
 from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original
-
-
-@reduction(ResidualAction, proof="Structax.Closure.apply_leaf")
-def original_action(a: Operator, vector: Array) -> Array:
-    """Apply the original expression by definition, solving its inverse parts separately."""
-
-    def image(part, x):
-        if isinstance(part, TensorNetwork) and not part._entrywise_operands:
-            if part is a:
-                raise Unsupported("the original tensor coefficient needs a wire contraction")
-            return ask(
-                ResidualAction(operator=part, vector=x), per_column=x.shape[1:] == vector.shape[1:]
-            )
-        if part.composite_action:
-            return part.action(x, image)
-        try:
-            return part.matvec(x)
-        except Unsupported:
-            pass
-
-        aligned = x.shape[1:] == vector.shape[1:]
-        value = ask(apply(part, x), per_column=aligned)
-        if isinstance(part, Inverse) and current().verify_residuals:
-            inner = part.operand
-            restored = image(inner, value)
-            error = backward_error(restored, value, x, inner.norm_bounds().lower)
-            holds = error <= tolerance(max(inner.shape, key=int), value.dtype)
-            status = require(holds if aligned else kernels.all(holds), per_column=aligned)
-            value = guard(value, status)
-        return value
-
-    # The complete coefficient must be evaluated independently of its factorization.
-    if isinstance(a, Inverse) or isinstance(a, TensorNetwork) or a.composite_action:
-        return image(a, vector)
-    return a.matvec(vector)
 
 
 @reduction(

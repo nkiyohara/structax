@@ -76,7 +76,10 @@ exclude = ["lean/.lake"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
-markers = ["slow: the full fuzzer and benchmark checks; run them with -m slow"]
+markers = [
+    "slow: the full fuzzer and benchmark checks; run them with -m slow",
+    "torch: requires PyTorch, including backend parameter cases",
+]
 addopts = "--import-mode=importlib -m 'not slow'"
 
 [tool.ruff]
@@ -114,6 +117,12 @@ source_modules = [
 ]
 forbidden_modules = ["jax", "jaxlib", "torch", "scipy"]
 allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Generic planning depends on contracts and shared calculus"
+type = "forbidden"
+source_modules = ["structax.planner", "structax.egraph", "structax.ir"]
+forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.integrations"]
 
 [[tool.importlinter.contracts]]
 name = "Optional integrations sit above their providers"

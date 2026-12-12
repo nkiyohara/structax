@@ -303,6 +303,7 @@ def torch():
     return pytest.importorskip("torch")
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dtype,atol", [("float32", 1e-6), ("float64", 1e-13)])
 def test_torch_scalar_root_and_pytree_gradient(torch, dtype, atol):
     theta = torch.tensor(4.0, dtype=getattr(torch, dtype), requires_grad=True)
@@ -336,6 +337,7 @@ def _torch_tridiagonal_action(torch, x, diagonal, lower, upper):
     )
 
 
+@pytest.mark.torch
 def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
     target = torch.linspace(-0.7, 1.1, 6, dtype=torch.float64)
     diagonal = torch.linspace(2.0, 3.0, target.numel(), dtype=target.dtype)
@@ -380,6 +382,7 @@ def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
     torch.testing.assert_close(cubic_bar, -dual @ target**3)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize(
     "method",
     [stx.CG(rtol=1e-13, preconditioner=None), stx.GMRES(rtol=1e-13, preconditioner=None)],
@@ -423,6 +426,7 @@ def test_torch_sparse_root_uses_named_iteration_under_form_limit(torch, method):
     torch.testing.assert_close(gradient, torch.linalg.solve(matrix, seed), atol=1e-12, rtol=0)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("structured", [True, False], ids=["banded", "default"])
 def test_torch_minimize_hyperparameter_gradient(torch, structured):
     target = torch.linspace(-0.4, 0.9, 5, dtype=torch.float64)
@@ -459,6 +463,7 @@ def test_torch_minimize_hyperparameter_gradient(torch, structured):
     torch.testing.assert_close(gradient, expected)
 
 
+@pytest.mark.torch
 def test_torch_complex_root_uses_conjugate_adjoint(torch):
     target = torch.tensor(1.5 + 0.4j, dtype=torch.complex128)
     theta = target.square().requires_grad_()
@@ -476,6 +481,7 @@ def test_torch_complex_root_uses_conjugate_adjoint(torch):
     torch.testing.assert_close(gradient, seed[0] / (2 * target.conj()))
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize(
     "initial,max_iterations,status,iterations,norm",
     [
@@ -563,6 +569,7 @@ def test_equinox_space_minimize_and_data_gradients():
         np.testing.assert_allclose(actual, exact, atol=1e-12, rtol=0)
 
 
+@pytest.mark.torch
 def test_torch_space_minimize_and_data_gradients(torch):
     from structax.interop import torch as sxt
 
@@ -602,6 +609,7 @@ def test_torch_space_minimize_and_data_gradients(torch):
     torch.testing.assert_close(parameters.ravel(model), parameters.vector)
 
 
+@pytest.mark.torch
 def test_torch_root_forward_mode_jvp_and_transpose(torch):
     target = torch.linspace(-0.7, 1.1, 6, dtype=torch.float64)
     diagonal = torch.linspace(2.0, 3.0, target.numel(), dtype=torch.float64)
@@ -679,6 +687,7 @@ def test_default_vector_root_jax(n, complex_values):
     np.testing.assert_allclose(gradient, 1 / (2 * target), atol=1e-10)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("n", [0, 1, 2, 3, 8, 16])
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_default_vector_root_torch(torch, n, complex_values):
@@ -718,6 +727,7 @@ def test_default_vector_minimize_jax(n):
     )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("n", [0, 1, 2, 3, 8, 16])
 def test_default_vector_minimize_torch(torch, n):
     target = torch.linspace(-1.0, 2.0, n, dtype=torch.float64).requires_grad_()

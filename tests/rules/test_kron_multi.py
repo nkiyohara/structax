@@ -223,6 +223,7 @@ def test_jax_exponential_derivatives():
         np.testing.assert_allclose(x, y, atol=2e-12, rtol=2e-12)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("product", (False, True))
 def test_torch_implicit_derivative(product):
     torch = pytest.importorskip("torch")
@@ -256,6 +257,7 @@ def test_triangular_mixed_shift_dtype(backend, product):
     np.testing.assert_allclose(result, 1 / (1.7 if product else 2.7), rtol=1e-6)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("product", (False, True))
 @pytest.mark.parametrize("dtype", ("float32", "float64", "complex64", "complex128"))
 @pytest.mark.parametrize("matrix_rhs", (False, True))

@@ -28,7 +28,6 @@ from ..algebra import TensorNetwork
 from ..calculus.derivatives import has_nested_action
 from ..calculus.network import network_entries_tangent
 from ..errors import Unsupported
-from ..functions.polar_wy import linearize_nested_singular_maps
 from ..ir import Builder, Value, guard, run
 from ..ir.runtime import validate_execution
 from ..ir.trace import current, live, variation
@@ -42,6 +41,7 @@ from .differential import (
     Held,
     differentiable,
     finish_derivatives,
+    linearize_nested,
     plan_asked,
     primal_query,
     rhs_entries,
@@ -136,8 +136,8 @@ class Forward:
                 trace = self._builder(params)
                 with trace:
                     query = varied_query(subject, args)
-                    query = linearize_nested_singular_maps(
-                        query, dict(zip(params, points, strict=True))
+                    query = linearize_nested(
+                        query, dict(zip(params, points, strict=True)), self.graph.rules
                     )
                     if vector is not None:
                         query = replace(query, vector=moving.get(vector, vector))

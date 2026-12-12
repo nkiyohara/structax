@@ -377,6 +377,7 @@ def test_iterative_vector_derivatives_are_refused(method):
             jax.grad(lambda a: jnp.real(work(a)[-1]).sum())(matrix)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize(
     "query",
     (

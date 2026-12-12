@@ -408,7 +408,7 @@ __all__ = [
     "XDiag",
     "SLQ",
     "HagerHigham",
-    # 7. Entry points (19)
+    # 7. Entry points (23)
     "compute",
     "results",
     "values",
@@ -427,6 +427,10 @@ __all__ = [
     "Diagnostics",
     "Rules",
     "default_rules",
+    "Library",
+    "Provider",
+    "default_library",
+    "default_codecs",
     "use_backend",
     # 8. Errors (5)
     "StructaxError",
@@ -456,8 +460,6 @@ __all__ = [
 def __getattr__(name: str):
     if name in _NAMESPACES:
         return _NAMESPACES[name]()
-    if name in {"default_library", "default_codecs", "Library", "Provider"}:
-        return getattr(_import_module(".api", __name__), name)
     if name in __all__:
         public = _import_module(".facade", __name__)
         globals().update({k: v for k, v in vars(public).items() if k in __all__})

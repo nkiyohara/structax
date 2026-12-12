@@ -60,7 +60,6 @@ from .derivatives import (
 from .factorizations import matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
-    complete_sketch,
     coordinate_diagonal,
     diagonal_probe_samples,
     diagonal_xdiag,
@@ -243,7 +242,7 @@ def sketch_action_tangent(fixed, get_operator, d, vector, method):
 def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -> Array:
     """Estimate tr dA on the same fixed sketch bases as the reverse mode."""
 
-    if complete_sketch(query.operator, query.method):
+    if "basis" not in held:
         return kernels.sum(_complete_tangent(query, d))
 
     def contraction(seed):
@@ -284,16 +283,17 @@ def sketch_diagonal_tangent(
 ) -> Array:
     """Estimate diag dA with fixed leave-one-out projectors and inverse actions."""
     a, method = query.operator, query.method
-    if complete_sketch(a, method):
+    if "basis" not in held:
         return _complete_tangent(query, d)
     basis = held["basis"]
-    probes = sign_probes(a, query.key, method.num_probes // 2)
+    count = int(basis.shape[1])
+    probes = sign_probes(a, query.key, count)
     images = sketch_action_tangent(a, lambda q: q.operator, d, probes, method)
     adjoint = sketch_action_tangent(a.H, lambda q: q.operator.H, d, basis, method)
     samples = exchangeable_samples(
         probes, images, basis, held["leave_one_out"], adjoint, diagonal=True
     )
-    return kernels.sum(samples / (method.num_probes // 2), axis=-1)
+    return kernels.sum(samples / count, axis=-1)
 
 
 @tangent(
@@ -528,4 +528,3 @@ rules = (
     svdvals_tangent,
     eigvals_tangent,
 )
-pending = ()

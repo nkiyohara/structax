@@ -353,6 +353,7 @@ def test_lanczos_column_statuses_and_zero_start(false_promise):
     np.testing.assert_allclose(result.value[:, 1], np.array([0.0, np.log(2.0)]))
 
 
+@pytest.mark.torch
 def test_torch_cpu():
     torch = pytest.importorskip("torch")
     a = triangular((1.0, 1.0, 2.0))
@@ -468,12 +469,16 @@ def test_direct_exports_and_rule_identity():
     assert cosm.__module__ == f"{PACKAGE}.matrix_functions.scalar"
     assert spectral.Eigenpairs.__module__ == f"{PACKAGE}.spectral.queries"
     assert mf.LanczosFunction.__module__ == "structax.methods"
-    assert set(mf.rules) <= set(functions.rules)
-    assert set(spectral.rules) <= set(functions.rules)
+    assert functions.rules == (
+        *spectral.rules,
+        *functions.subspaces.rules,
+        *mf.rules,
+        *functions.compatible.rules,
+        *functions.pencils.rules,
+    )
     assert len(mf.rules) == 64
     assert len(spectral.rules) == 23
     assert set(functions.subspaces.rules).isdisjoint(spectral.rules)
-    assert set(functions.subspaces.rules) <= set(functions.rules)
     assert len(functions.rules) == 104
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.default_rules) == 1
@@ -532,21 +537,58 @@ def test_direct_matrix_function_schur_parlett():
 
 
 EXPECTED_RULES = (
+    ("inverse_exponential_apply_tangent", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_apply_tangent", "Structax.ExpClosures.exp_block_diag_differential"),
+    ("exponential_low_rank_apply_tangent", "Structax.ExpClosures.exp_low_rank_action_differential"),
+    ("inverse_exponential_apply_pullback", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_apply_pullback", "Structax.ExpClosures.exp_block_diag_differential"),
+    (
+        "exponential_low_rank_apply_pullback",
+        "Structax.ExpClosures.exp_low_rank_action_differential",
+    ),
+    ("inverse_exponential_diagonal_tangent", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_diagonal_tangent", "Structax.ExpClosures.exp_block_diag_differential"),
+    ("inverse_exponential_diagonal_pullback", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_diagonal_pullback", "Structax.ExpClosures.exp_block_diag_differential"),
+    ("inverse_exponential_trace_tangent", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_trace_tangent", "Structax.ExpClosures.exp_block_diag_differential"),
+    ("inverse_exponential_trace_pullback", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_trace_pullback", "Structax.ExpClosures.exp_block_diag_differential"),
+    ("inverse_exponential_quadratic_form_tangent", "Structax.ExpClosures.inv_exp_differential"),
+    (
+        "exponential_blocks_quadratic_form_tangent",
+        "Structax.ExpClosures.exp_block_diag_differential",
+    ),
+    ("inverse_exponential_quadratic_form_pullback", "Structax.ExpClosures.inv_exp_differential"),
+    (
+        "exponential_blocks_quadratic_form_pullback",
+        "Structax.ExpClosures.exp_block_diag_differential",
+    ),
+    ("inverse_exponential_entries_tangent", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_entries_tangent", "Structax.ExpClosures.exp_block_diag_differential"),
+    ("inverse_exponential_entries_pullback", "Structax.ExpClosures.inv_exp_differential"),
+    ("exponential_blocks_entries_pullback", "Structax.ExpClosures.exp_block_diag_differential"),
+    ("apply_function_arnoldi", "Structax.ExpClosures.arnoldi_function_exact"),
+    ("arnoldi_function_tangent", "Structax.PhiDeriv.projected_frechet"),
+    ("arnoldi_function_pullback", "Structax.PhiDeriv.projected_frechet"),
+    ("exponential_invertible", "Structax.ExpClosures.exp_invertible"),
+    ("exponential_residual", "Structax.ExpClosures.inv_exp"),
+    ("inverse_exponential", "Structax.ExpClosures.inv_exp"),
+    ("exponential_blocks", "Structax.ExpClosures.exp_block_diag"),
+    ("exponential_low_rank", "Structax.ExpClosures.exp_low_rank_action"),
+    ("logabsdet_exp_tangent", "Structax.ExpClosures.logabsdet_exp_differential"),
+    ("logabsdet_exp_pullback", "Structax.ExpClosures.logabsdet_exp_differential"),
     ("power_kronecker", "Structax.SpectralDeriv.power_kronecker"),
     ("power_kronecker_pullback", "Structax.SpectralDeriv.power_kronecker"),
     ("power_kronecker_tangent", "Structax.SpectralDeriv.power_kronecker"),
-    ("sparse_logdet_pullback", "Structax.Derivatives.logdet"),
-    ("sparse_logdet_tangent", "Structax.Derivatives.logdet"),
-    ("sparse_logabsdet_pullback", "Structax.Derivatives.slogdet"),
-    ("sparse_logabsdet_tangent", "Structax.Derivatives.slogdet"),
-    ("sparse_slogdet_pullback", "Structax.Derivatives.slogdet"),
-    ("sparse_slogdet_tangent", "Structax.Derivatives.slogdet"),
     ("shared_chebyshev", "Structax.SpectralExtra.chebyshev"),
     ("read_chebyshev", "Structax.SpectralExtra.chebyshev"),
     ("chebyshev_tangent", "Structax.SpectralExtra.chebyshev"),
     ("chebyshev_pullback", "Structax.SpectralExtra.chebyshev"),
     ("apply_taylor_exp", "Structax.SpectralExtra.exp_action"),
     ("augmented_phi_action", "Structax.SpectralExtra.phi_power"),
+    ("phi_action_pullback", "Structax.PhiDeriv.phi_frechet"),
+    ("phi_action_tangent", "Structax.PhiDeriv.phi_frechet"),
     ("matrix_function_of_eigen", "Structax.Functions.of_eigen"),
     ("matrix_function_eigen", "Structax.Functions.of_eigen"),
     ("normal_schur_eigen", "Structax.Functions.normal_schur"),
@@ -566,6 +608,14 @@ EXPECTED_RULES = (
     ("lanczos_nonzero_domain", "Structax.Functions.lanczos_nonzero_domain"),
     ("trace_function_slq", "Structax.Functions.slq_trace"),
     ("apply_function_lanczos", "Structax.Functions.lanczos_action"),
+    ("lanczos_function_pullback", "Structax.PhiDeriv.projected_frechet"),
+    ("lanczos_function_tangent", "Structax.PhiDeriv.projected_frechet"),
+    ("sparse_logdet_pullback", "Structax.Derivatives.logdet"),
+    ("sparse_logdet_tangent", "Structax.Derivatives.logdet"),
+    ("sparse_logabsdet_pullback", "Structax.Derivatives.slogdet"),
+    ("sparse_logabsdet_tangent", "Structax.Derivatives.slogdet"),
+    ("sparse_slogdet_pullback", "Structax.Derivatives.slogdet"),
+    ("sparse_slogdet_tangent", "Structax.Derivatives.slogdet"),
 )
 
 EXPORT_MODULES = {
@@ -607,7 +657,7 @@ def test_matrix_function_rules_preserved():
     assert len(contractions.rules) == 6
     assert set(contractions.rules).isdisjoint(mf.rules)
     assert set(contractions.rules) <= set(default_rules)
-    assert set(EXPECTED_RULES) <= {(r.name, r.proof) for r in mf.rules + contractions.rules}
+    assert tuple((r.name, r.proof) for r in mf.rules + contractions.rules) == EXPECTED_RULES
     for rule in mf.rules:
         assert sum(candidate is rule for candidate in default_rules) == 1
 
@@ -743,6 +793,7 @@ def test_cold_submodule_import_preserves_registry_smoke(module):
     test_cold_submodule_import_preserves_registry(module)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dtype", ("float32", "complex64"))
 @pytest.mark.parametrize("columns", (False, True))
 def test_phi_action_eager_torch_rhs(dtype, columns):

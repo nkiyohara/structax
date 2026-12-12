@@ -515,6 +515,10 @@ TOP_LEVEL = [
     "Diagnostics",
     "Rules",
     "default_rules",
+    "Library",
+    "Provider",
+    "default_library",
+    "default_codecs",
     "use_backend",
     # 8. Errors (5)
     "StructaxError",
@@ -570,7 +574,6 @@ CURATED = {
         "preconditioner",
         "Factorization",
         "FactoredForm",
-        "core_rules",
         "fact",
         "factorization",
         "reduction",
@@ -677,7 +680,6 @@ CURATED = {
         "Codec",
         "Codecs",
         "codec",
-        "default_codecs",
         "save_operator",
         "load_operator",
         "save_plan",
@@ -855,7 +857,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 205
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 209
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
@@ -986,7 +988,7 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
 
 def test_no_submodule_shares_a_name_with_its_package_attribute():
     optional = {
-        "structax.api.torch_capture": "torch",
+        "structax.backends.torch_capture": "torch",
         "structax.backends.torch": "torch",
         "structax.backends.torch_banded": "torch",
         "structax.backends.torch_lapack": "torch",
@@ -1170,6 +1172,7 @@ def test_operator_has_no_capability_flags():
         pending.extend(cls.__subclasses__())
 
 
+@pytest.mark.torch
 def test_backends_keep_one_pytree_layout_per_backend():
     import jax
 

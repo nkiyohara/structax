@@ -102,9 +102,13 @@ def test_automatic_preconditioner_for_a_toeplitz_system():
     query = stx.solve(T, y, method=stx.CG(rtol=1e-12))
     x = stx.results(query)
     assert x.ok and np.allclose(x.value, np.linalg.solve(sla.toeplitz(column), y))
-    assert "chan" in stx.explain(query)
+    assert "preconditioner: Diagonal (jacobi)" in stx.explain(query)
+    chan = stx.plan(query, rules=stx.default_rules.without("jacobi"))
+    assert "preconditioner: Circulant (chan)" in chan.explain()
+    accelerated = chan.results(query)
+    np.testing.assert_allclose(accelerated.unwrap(), np.linalg.solve(sla.toeplitz(column), y))
     unpreconditioned = stx.results(stx.solve(T, y, method=stx.CG(rtol=1e-12, preconditioner=None)))
-    assert x.diagnostics.iterations.max() < unpreconditioned.diagnostics.iterations.max()
+    assert accelerated.diagnostics.iterations.max() < unpreconditioned.diagnostics.iterations.max()
 
 
 def test_gradient_through_gmres():

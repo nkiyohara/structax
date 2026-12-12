@@ -23,8 +23,11 @@ def inspect_source(source, module="structax.planner.helper", concrete=None):
         ("from .. import kernels", "from .. import structures", "provider"),
         ("from .. import kernels", "from ..families import banded", "provider"),
         ("from .. import kernels", "from .. import integrations", "provider"),
+        ("from .. import calculus", "from ..functions.polar_wy import linearize", "provider"),
+        ("from .. import calculus", "from ..generic.closure import action", "provider"),
         ("import numpy", "def local(): import torch as t", "framework"),
         ("x = op.shape", "if backend.name == 'torch': pass", "backend"),
+        ("x = op.shape", "if getattr(backend, 'name', None) == 'jax': pass", "backend"),
         ("isinstance(op, Value)", "isinstance(op, Kronecker)", "dispatch"),
         ("match x:\n case Value(): pass", "match x:\n case Kronecker(): pass", "dispatch"),
         ("type(x).__name__ == 'Value'", "type(x).__name__ == 'Kronecker'", "dispatch"),
@@ -41,6 +44,21 @@ def inspect_source(source, module="structax.planner.helper", concrete=None):
 def test_paired_controls(allowed, forbidden, kind):
     assert not inspect_source(allowed)
     assert any(f":{kind}:" in site for site in inspect_source(forbidden))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from torch import Tensor",
+        "import sys as s; s.modules.get('torch.compiler')",
+        "from sys import modules as loaded; loaded['torch']",
+    ],
+)
+def test_framework_boundary_covers_compiler_adapters(source):
+    for module in ("structax.api.entry", "structax.api.torch_capture"):
+        assert not inspect_source("import sys; sys.modules.get(__name__)", module)
+        assert any(":framework:" in site for site in inspect_source(source, module))
+    assert not inspect_source(source, "structax.backends.torch_capture")
 
 
 def test_relative_dynamic_edge_and_parent_initializer():
@@ -69,6 +87,13 @@ def test_family_manifest_needs_complete_acyclic_direct_edges():
     ("module", "allowed", "forbidden", "target"),
     [
         ("planner/search", "from .. import kernels", "import torch", "torch"),
+        ("planner/search", "from .. import calculus", "from .. import generic", "structax.generic"),
+        (
+            "planner/forward",
+            "from .. import calculus",
+            "from .. import functions",
+            "structax.functions",
+        ),
         ("families/leaf", "from .. import calculus", "from .. import generic", "structax.generic"),
         (
             "calculus/law",

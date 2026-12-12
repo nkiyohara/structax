@@ -13,8 +13,8 @@ import structax as stx
 from structax.ir import Region
 from structax.ir.program import column_loops
 from structax.planner.diagnose import method_probes
-from structax.planner.preconditioners import choose
 from structax.planner.pullback import Reverse
+from structax.preconditioning.policy import prefixes
 from structax.queries import Apply, DiagonalEntries, Eigenvalues, LogDet, Trace
 
 
@@ -198,7 +198,13 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
     assert cached["matmul"] < repeated["matmul"]
     prelude, residual, _ = plan._reverse._partition((True, True))
     prelude_counts = counts(prelude)
-    assert prelude_counts["matmul"] + prelude_counts["solve_triangular"] > 0
+    assert prelude_counts["matmul"] == 1
+    assert prelude_counts["solve_triangular"] == 2
+    assert [
+        tuple(map(int, ins.outputs[0].shape)) for ins in prelude.body if ins.op == "matmul"
+    ] == [(12, 3)]
+    repeated_prelude, _, _ = uncached._partition((True, True))
+    assert counts(repeated_prelude)["matmul"] == 3
     assert set(prelude.body).isdisjoint(residual.body)
     for actual, expected in zip(
         built.structured(*built.arrays), built.dense(*built.arrays), strict=True
@@ -206,6 +212,7 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
         np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-5)
 
 
+@pytest.mark.torch
 def test_torch_woodbury_gradient_matches_dense():
     torch = pytest.importorskip("torch")
 
@@ -241,8 +248,9 @@ def test_auto_preconditioning_is_term_order_independent():
     with Builder((d, t)):
         for order in permutations(terms):
             operator = order[0] + order[1] + order[2]
-            factory, approximation = choose(operator, lambda factory, candidate: True)
-            results.append((factory, repr(approximation)))
+            candidates = tuple(prefixes(operator))
+            assert len(candidates) == 2
+            results.append(tuple(map(repr, candidates)))
     assert all(item == results[0] for item in results)
 
 

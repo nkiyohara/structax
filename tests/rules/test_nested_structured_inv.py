@@ -450,6 +450,7 @@ def test_jit_vmap_and_grad_of_a_shared_plan():
     )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize(
     "kind", ["diagonal", "banded", "semiseparable", "semiseparable_triangular", "hodlr", "low_rank"]
 )

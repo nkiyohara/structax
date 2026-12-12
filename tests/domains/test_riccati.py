@@ -62,6 +62,7 @@ def test_jax_implicit_derivatives(discrete, complex):
     np.testing.assert_allclose(actual, jnp.real(jnp.vdot(bar, dx)), atol=2e-9, rtol=2e-9)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("discrete", [False, True])
 @pytest.mark.parametrize("complex", [False, True])
 def test_torch_reference_autograd(discrete, complex):
@@ -166,6 +167,7 @@ def test_nonhermitian_input_is_not_silently_changed():
     assert np.isnan(result.value).all()
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("solver", [solve_continuous_are, solve_discrete_are])
 def test_torch_invalid_input(solver):
     torch = pytest.importorskip("torch")

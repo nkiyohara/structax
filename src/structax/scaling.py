@@ -268,11 +268,15 @@ def _operator_action(kernel, weights, transpose, evaluate):
 
 
 def _balanced_operator(kernel, logs, f, g):
+    """Construct the same operator after balancing its log factors.
+
+    Opposite shifts cancel in every entry (Structax.MatrixScaling.gauge).
+    A canonical factor can overflow even when both shifted factors are finite.
+    """
     if logs is not None:
         return logs.operator(f, g)
     xp = array_namespace(f)
-    # Gauge invariance permits balanced exponents in the operator even when
-    # the user-facing canonical u or v overflows (Structax.MatrixScaling.gauge).
+    # Shift the log factors in opposite directions before exponentiating.
     shift = 0.5 * xp.max(f) - 0.5 * xp.max(g)
     u, v = xp.exp(f - shift), xp.exp(g + shift)
     return diag(xp.where(u > 0, u, float("nan"))) @ kernel @ diag(xp.where(v > 0, v, float("nan")))
@@ -357,9 +361,12 @@ def _iterate(kernel, logs, rows, cols, rtol, limit, valid, evaluate):
 
 
 def _anchored_jacobian(plan, row, col):
-    # The quadratic form is sum_ij P_ij (df_i + dg_j)^2 with dg[0]=0.
-    # The JVP and VJP rules use Structax.MatrixScaling.anchored_posDef
-    # and Structax.MatrixScaling.anchored_injective.
+    """Fix dg[0] to remove the gauge freedom from the JVP and VJP systems.
+
+    For strictly positive weights the quadratic form is the sum of
+    P_ij (df_i + dg_j)^2. See Structax.MatrixScaling.anchored_posDef
+    and Structax.MatrixScaling.anchored_injective.
+    """
     count = len(col)
     if count == 1:
         coefficient = diag(row)
@@ -386,9 +393,11 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
     """Differentiate the marginal equations at fixed potentials, then solve for df,dg."""
     xp = array_namespace(f)
     plan = _balanced_operator(kernel, logs, f, g)
-    ar, ac = compute(
+    row, column = execute_results(
         (apply(plan, xp.ones_like(g)), apply(plan.T, xp.ones_like(f))), limits=limits, rules=rules
     )
+    ar, ac = row.value, column.value
+    status = xp.maximum(status, xp.maximum(row.status, column.status))
     rhs = xp.concat((rows - ar, (cols - ac)[1:]))
     point = xp.where(status == int(Status.OK), xp.concat((f, g[1:])), float("nan"))
     system = _anchored_jacobian(plan, ar, ac)
@@ -409,7 +418,7 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
     attach = backend.implicit(lambda point, rhs, status, *arrays: point, jvp=tangent, vjp=pullback)
     point = attach(point, rhs, status, *leaves)
     anchor = xp.where(status == int(Status.OK), xp.zeros_like(g[:1]), float("nan"))
-    return point[: len(f)], xp.concat((anchor, point[len(f) :]))
+    return point[: len(f)], xp.concat((anchor, point[len(f) :])), status
 
 
 @domain_function
@@ -570,7 +579,7 @@ def matrix_scaling(
         )
         status = xp.where(valid & (input_status != 0), input_status, status)
     if backend.supports_implicit_ad:
-        f, g = _attach_derivative(
+        f, g, status = _attach_derivative(
             kernel, logs, f, g, rows, cols, status, method, backend, limits, rules
         )
     else:

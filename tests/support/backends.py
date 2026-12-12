@@ -13,6 +13,18 @@ from support.arrays import to_backend_array
 import structax as stx
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    """Select backend cases by parameter value, independently of pytest IDs."""
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        if callspec and any(
+            isinstance(value, str) and value in {"torch", "torch32", "interop.torch"}
+            for value in callspec.params.values()
+        ):
+            item.add_marker(pytest.mark.torch)
+
+
 @dataclass(frozen=True)
 class BackendCase:
     name: str

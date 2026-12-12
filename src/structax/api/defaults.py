@@ -31,6 +31,7 @@ from ..families import (
 from ..families.graph import family_providers, integration
 from ..generic import catalog
 from ..integrations import selected_diagonal
+from ..preconditioning import policy
 from ..rules.codecs import Codecs
 from ..rules.library import Library, Provider
 
@@ -72,7 +73,11 @@ default_library = Library.compose(
     integration(selected_diagonal),
     function_provider,
     Provider(
-        "structax.preconditioning", 1, preconditioning.rules, preconditioning.KERNELS, Codecs()
+        "structax.preconditioning",
+        2,
+        (*preconditioning.rules, *policy.AUTOMATIC),
+        preconditioning.KERNELS,
+        Codecs(),
     ),
 )
 default_rules = default_library.rules

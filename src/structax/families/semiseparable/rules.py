@@ -235,7 +235,6 @@ def mirrored_semiseparable_is_hermitian(a: Semiseparable) -> tuple[Operator, ...
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(positive_definite,),
     proof="Structax.Semiseparable.cholesky",
     reference=_CELERITE,
 )

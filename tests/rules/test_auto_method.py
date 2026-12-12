@@ -85,7 +85,8 @@ def test_opt_in_cg_uses_automatic_preconditioner_and_reports_it(tail_property, f
 
     method = stx.Auto(rtol=1e-6)
     query = stx.solve(operator, rhs, method=method)
-    plan = stx.plan(query, limits=no_form)
+    rules = stx.default_rules.without("jacobi")
+    plan = stx.plan(query, rules=rules, limits=no_form)
     assert plan.exact is False
     assert plan.methods == (stx.CG,)
     explained = plan.explain()
@@ -93,7 +94,7 @@ def test_opt_in_cg_uses_automatic_preconditioner_and_reports_it(tail_property, f
     assert "stx.CG(rtol=1e-06)" in explained
     assert f"preconditioner: Kronecker ({factory})" in explained
     with stx.record_plans() as report:
-        answer = stx.results(query, limits=no_form)
+        answer = stx.results(query, rules=rules, limits=no_form)
     assert report.plans == (plan,)
     assert answer.ok
     assert np.isfinite(answer.diagnostics.iterations)
@@ -298,6 +299,7 @@ def test_slq_derivatives_estimate_the_exact_derivative_on_the_same_probes():
     np.testing.assert_allclose(cotangent, expected, atol=1e-11)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("extra", [False, True])
 def test_pytorch_executes_exact_and_approximate_choices(extra):
     torch = pytest.importorskip("torch")

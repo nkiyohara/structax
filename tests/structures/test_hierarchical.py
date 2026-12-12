@@ -302,6 +302,7 @@ def test_uniform_hodlr_action_batches_each_level():
     assert any(len(ins.outputs[0].shape) == 3 for ins in products)
 
 
+@pytest.mark.torch
 @pytest.mark.usefixtures("solvable_shapes")
 def test_torch_cpu():
     torch = pytest.importorskip("torch")

@@ -117,11 +117,7 @@ class Inspection(ast.NodeVisitor):
 
     def dependency(self, target):
         root, _, path = target.partition(".")
-        if (
-            root in FRAMEWORKS
-            and self.owner not in BOUNDARIES
-            and self.module != "structax.api.torch_capture"
-        ):
+        if root in FRAMEWORKS and self.owner not in BOUNDARIES:
             self.record("framework", target)
         if root != "structax":
             return
@@ -129,7 +125,7 @@ class Inspection(ast.NodeVisitor):
         if self.owner in FOUNDATION and package not in FOUNDATION:
             self.record("upward", target)
         if self.owner in CORE and (
-            package in {"structures", "families", "integrations"}
+            package in {"structures", "families", "integrations", "generic", "functions"}
             or package == "operators"
             and path.split(".")[-1] in self.concrete
         ):
@@ -160,7 +156,28 @@ class Inspection(ast.NodeVisitor):
             if isinstance(target, ast.Name) and self.is_backend(node.value):
                 self.bindings[target.id] = "backend"
 
+    def framework_lookup(self, key):
+        if isinstance(key, ast.Constant) and isinstance(key.value, str):
+            self.dependency(key.value)
+
+    def visit_Subscript(self, node):
+        if qualified(node.value, self.bindings) == "sys.modules":
+            self.framework_lookup(node.slice)
+        self.generic_visit(node)
+
     def visit_Call(self, node):
+        function = qualified(node.func, self.bindings)
+        if function == "sys.modules.get" and node.args:
+            self.framework_lookup(node.args[0])
+        if (
+            self.owner in CORE | NUMERICAL
+            and function in {"getattr", "builtins.getattr"}
+            and len(node.args) >= 2
+            and self.is_backend(node.args[0])
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "name"
+        ):
+            self.record("backend", ast.unparse(node))
         if self.owner in NUMERICAL and qualified(node.func, self.bindings).split(".")[-1] in {
             "is_torch_array",
             "is_jax_array",

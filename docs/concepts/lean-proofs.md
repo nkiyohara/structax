@@ -1,7 +1,7 @@
 # Lean proofs
 
-Every rule in Structax states one identity of linear algebra, and every one of the 915
-default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 907 cite one of
+The six automatic preconditioner proposals are numerical heuristics. The other
+915 default rules cite [Lean 4](https://lean-lang.org) theorems. Of these, 907 cite one of
 the 610 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
 directly. The library is built on Mathlib and covers real and complex matrices. It has
 no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
@@ -73,8 +73,21 @@ logdet_congruent   Structax.Closure.inertia
 logabsdet_leaf     Structax.Closure.logabsdet_leaf
 ```
 
-A theorem per rule says that each step, on its own, is a true identity. It does not say
-that the steps of a plan fit together. That is what a plan certificate adds.
+## How to read the evidence
+
+| Question | Evidence | Scope |
+|---|---|---|
+| Does a reference resolve? | 915 of 921 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
+| Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
+| How many roots have complete certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Count a root once and check the generated Lean source. |
+
+For example, 28 rules cite `Structax.Algebra.matrix_cut_invariant`. It transports
+a property through an equality **assuming** the transformation preserves it.
+A proof about a concrete transformation still has to discharge that assumption.
+The exporter groups these references with definitional steps. A recurrence
+identity such as `Structax.RandNLA.ic0_entry` alone cannot establish the accuracy
+of incomplete Cholesky.
 
 ## A certificate for a plan
 
@@ -167,7 +180,7 @@ reverse program against the derivative of the query, and each certificate carrie
 
 **Proved**, once Lean accepts the source:
 
-- the identity each of the 915 default rules states, in the library, for all sizes;
+- each Lean declaration under its own hypotheses, including any preservation premise,
 - for each certified query, that the recorded exact program computes the query's
   value, for your shapes, given the premises.
 

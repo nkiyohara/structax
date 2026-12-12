@@ -129,11 +129,13 @@ def rules_page():
     lines = [
         "# Rules and theorems",
         "",
-        f"Structax has {len(rules)} default rules, each one fact of numerical linear algebra,",
-        "and the planner combines them. Every name in a plan tree printed by `stx.explain` is a",
-        f"row of this page. Each rule cites a Lean 4 theorem: {local} cite one of the",
+        f"Structax has {len(rules)} default rules. The {kinds['preconditioner']} automatic",
+        "preconditioner proposals are numerical heuristics. The remaining rules cite",
+        f"Lean 4 theorems. Of these, {local} cite one of the",
         f"{len(theorems)} theorems in the Structax library under `lean/`, and {mathlib} cite",
-        "Mathlib directly. The library has no `sorry` and no new axioms; see",
+        "Mathlib directly. These are reference counts. A lemma may assume the",
+        "property the implementation needs. The library has no `sorry` and",
+        "no new axioms. See",
         "[Lean proofs](lean-proofs.md).",
         "",
         "This page is generated from `structax.default_rules` and the Lean library.",
@@ -142,6 +144,8 @@ def rules_page():
         "|---|---|---|",
     ]
     meaning = {
+        "equivalence": "Equates two storage-preserving operator representations",
+        "preconditioner": "Proposes an approximation whose inverse must have an exact plan",
         "rewrite": "Offers an equal expression to choose from",
         "factorization": "Computes an equal operator of a named form",
         "reduction": "Answers a query from smaller queries",
@@ -149,6 +153,7 @@ def rules_page():
         "derivative": "Gives the cotangent of a query",
         "tangent": "Gives the tangent of a query",
     }
+    assert kinds.keys() == meaning.keys()
     for kind in meaning:
         lines.append(f"| `{kind}` | {kinds[kind]} | {meaning[kind]} |")
     lines += ["", "## Lean modules", "", "| Module | Theorems |", "|---|---|"]

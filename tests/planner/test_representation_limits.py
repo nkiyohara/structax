@@ -105,7 +105,7 @@ def test_block_pivot_created_during_search_is_independent_of_other_roots():
 
 @pytest.mark.parametrize("rule", [norm_star_wires, norm_tensor_network])
 @pytest.mark.parametrize("extreme", [True, False])
-def test_nonzero_wire_norm_is_resolved_or_flagged(rule, extreme):
+def test_wire_norm_extreme_scale_and_cancellation(rule, extreme):
     if extreme:
         left = np.array([[1e200, 1e-200], [1e200, 1e-200]])
         right = np.array([[1e-200, 1e200], [1e-200, 1e200]])
@@ -114,10 +114,20 @@ def test_nonzero_wire_norm_is_resolved_or_flagged(rule, extreme):
         right = np.array([[1.0, -1.0], [1.0, -1.0]])
     query = stx.norm(stx.einsum("ir,jr->i|j", left, right))
     result = stx.results(query, rules=Rules((rule,)))
-    if result.ok:
-        np.testing.assert_allclose(result.value, np.linalg.norm(left @ right.T), rtol=1e-8, atol=0)
+    if extreme and rule is norm_star_wires:
+        np.testing.assert_allclose(result.unwrap(), 4.0, rtol=1e-14, atol=0)
     else:
         assert result.status == stx.Status.UNRESOLVED
+        assert np.isnan(result.value)
+
+
+@pytest.mark.parametrize("rule", [norm_star_wires, norm_tensor_network])
+def test_wire_norm_resolves_well_conditioned_contraction(rule):
+    left = np.array([[2.0, 1.0], [1.0, 4.0]])
+    right = np.array([[1.0, -1.0], [2.0, 0.0]])
+    query = stx.norm(stx.einsum("ir,jr->i|j", left, right))
+    result = stx.results(query, rules=Rules((rule,)))
+    np.testing.assert_allclose(result.unwrap(), np.linalg.norm(left @ right.T), rtol=1e-14)
 
 
 def test_structured_and_tensor_norms_can_stream_columns():

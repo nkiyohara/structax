@@ -242,10 +242,7 @@ def test_planner_rule(registered_backend):
     assert any(i.op == "cholesky_update" for i in plan._program.body)
 
 
-def test_jax_jit_vmap_and_derivatives(registered_backend):
-    name = registered_backend.name
-    if name != "jax":
-        return
+def test_jax_jit_vmap_and_derivatives():
     lower_array = jnp.linalg.cholesky(jnp.eye(4) * 2 + jnp.ones((4, 4)))
     u = jnp.arange(8.0, dtype=jnp.float64).reshape(4, 2) / 30
     weights = jnp.array([1.0, -0.5])
@@ -278,10 +275,9 @@ def test_jax_jit_vmap_and_derivatives(registered_backend):
     assert batched[0].shape == (2, 6, 4)
 
 
+@pytest.mark.parametrize("backend", ["torch"], indirect=True)
 def test_torch_autograd(registered_backend):
-    name, convert = registered_backend.name, registered_backend.array
-    if name != "torch":
-        return
+    convert = registered_backend.array
     torch = pytest.importorskip("torch")
 
     _, lower_array, u, _ = lower_case(convert)
@@ -344,9 +340,8 @@ def test_qr_planner_and_banded_fit(registered_backend):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("backend", ["jax"], indirect=True)
 def test_jax_complex_and_weight_derivatives(registered_backend, complex_):
-    if registered_backend.name != "jax":
-        return
     _, lower, u, _ = lower_case(jnp.asarray, complex_)
     lower, u = jnp.asarray(lower), jnp.asarray(u)
     weights = jnp.array([0.3, -0.2, 0.0])
@@ -377,9 +372,8 @@ def test_jax_complex_and_weight_derivatives(registered_backend, complex_):
     )
 
 
+@pytest.mark.parametrize("backend", ["jax"], indirect=True)
 def test_banded_jax_transformations(registered_backend):
-    if registered_backend.name != "jax":
-        return
     bands = jnp.stack((jnp.full(7, 2.0), jnp.full(7, 0.1)))
     u = jnp.zeros((7, 2)).at[1:3, 0].set(0.1).at[4:6, 1].set(0.2)
     weights = jnp.array([1.0, -0.5])
@@ -407,10 +401,8 @@ def test_mixed_precision_and_zero_weight(registered_backend):
 
 @pytest.mark.parametrize("complex_", [False, True])
 @pytest.mark.parametrize("in_span", [False, True])
-def test_qr_derivative_at_zero_residual(registered_backend, complex_, in_span):
-    name, convert = registered_backend.name, registered_backend.array
-    if name == "numpy":
-        return
+def test_qr_derivative_at_zero_residual(autodiff_backend, complex_, in_span):
+    name, convert = autodiff_backend.name, autodiff_backend.array
     rng = np.random.default_rng(42)
     q, r = np.linalg.qr(random_matrix(rng, (6, 3), complex_))
     u = q[:, :1] * 0.2 if in_span else np.zeros((6, 1), dtype=q.dtype)
@@ -462,6 +454,7 @@ def test_cholesky_signed_rank_k_smoke(registered_backend, complex_):
 
 
 @pytest.mark.parametrize(*representative_cases(("complex_", [False, True])))
+@pytest.mark.parametrize("backend", ["jax"], indirect=True)
 def test_jax_complex_and_weight_derivatives_smoke(registered_backend, complex_):
     test_jax_complex_and_weight_derivatives(registered_backend, complex_)
 
@@ -534,6 +527,7 @@ def test_update_promotion_agrees_with_inexact_kernel_signature(registered_backen
     np.testing.assert_allclose(to_host_array(lower @ lower.T), np.eye(2) + 1, atol=1e-6)
 
 
+@pytest.mark.torch
 def test_torch_bound_qr_and_pullback_compile_in_one_graph():
     torch = pytest.importorskip("torch")
     from structax.backends import by_name

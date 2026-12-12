@@ -381,6 +381,7 @@ def test_metric_contracts():
             assert answer.status == stx.Status.VIOLATED
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", ["compact", "scalar", "metric"])
 def test_torch_real_pairing(kind):
     torch = pytest.importorskip("torch")

@@ -160,7 +160,10 @@ def _trace_train(a, axes):
 
 
 def _trace_kron(a, shape, axes, keep):
-    # Structax.TensorOps.partialTrace_kronecker
+    """Retain untraced modes and multiply by the trace of each removed factor.
+
+    The factorization uses Structax.TensorOps.partialTrace_kronecker.
+    """
     kept = [a.factors[i] for i in keep]
     scalars = []
     for axis in axes:
@@ -236,6 +239,9 @@ def partial_trace(
 ) -> Operator:
     """The partial trace of a over some subsystems of a row-major tensor product space.
 
+    Linearity allows each weighted summand to be traced independently. See
+    Structax.TensorOps.partialTrace_add and Structax.TensorOps.partialTrace_smul.
+
     With ``shape = (n₁, …, n_d)``, `a` acts on 𝔽^(n₁⋯n_d), and the result sums the
     diagonal over the traced modes. For a Kronecker product,
     ``partial_trace(kron(A, B), shape=(m, n), axes=1)`` is ``trace(B) · A``. Sums,
@@ -280,7 +286,6 @@ def partial_trace(
     elif isinstance(a, Identity):
         result = identity(out, dtype=a.dtype) * prod(_at_modes(shape, axes))
     elif isinstance(a, Sum):
-        # Structax.TensorOps.partialTrace_add and partialTrace_smul
         result = Sum(
             a.weights, tuple(partial_trace(part, shape=shape, axes=axes) for part in a.terms)
         )

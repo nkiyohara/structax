@@ -270,6 +270,7 @@ def test_traced_initial_leaf_can_share_a_state_with_a_constant():
     np.testing.assert_allclose(solve(jnp.array(1.0)), (3.0, 4.0))
 
 
+@pytest.mark.torch
 def test_mixed_state_backends_rejected_before_conversion():
     torch = pytest.importorskip("torch")
     x, y = jnp.array(1.0), torch.tensor(2.0)

@@ -13,6 +13,7 @@ from structax.families.lti_state_space import lti_state_space
 from structax.families.semiseparable import semiseparable
 from structax.planner.structure import separate_inputs
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 from structax.backends.torch import (  # noqa: E402

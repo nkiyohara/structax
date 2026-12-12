@@ -418,7 +418,7 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
     if errors not in (None, "nan", "raise"):
         raise ValueError('errors must be "nan" or "raise"')
     if errors == "nan":
-        _reject_exact_for_explicit_nan(results)
+        validate_nan_outputs(results)
     return _map_results(results, errors or "nan")
 
 
@@ -456,7 +456,7 @@ def _unchecked_values(tree):
     return _map_results(tree, None)
 
 
-def _reject_exact_for_explicit_nan(tree):
+def validate_nan_outputs(tree):
     """Check that every checked output can represent the requested NaN mask."""
     _map_results(tree, "validate_nan")
 

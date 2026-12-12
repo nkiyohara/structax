@@ -116,7 +116,9 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
     where that is not `OK`. The program is then checked against the limits; a plan
     over a limit is refused, with its cost.
     """
+    boundary = None
     if graph.limits.working_dtype is not None:
+        boundary = _precision_inputs(graph)
         elevated = tuple(
             Value(v.shape, promoted_working_dtype(v.dtype, graph.limits.working_dtype))
             if getattr(v.dtype, "kind", None) in ("f", "c")
@@ -133,9 +135,9 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
         verify_residuals=graph.verify_residuals,
     )
     with builder:
-        assembled = Fragments(builder, graph, choice).finish()
-    if graph.limits.working_dtype is not None:
-        assembled = precision_boundary(assembled)
+        assembled = Fragments(builder, graph, choice).finish(boundary)
+    if boundary is not None:
+        assembled = precision_boundary(assembled, boundary)
     validate_execution(assembled.program, builder.binding, mode=graph.rules.mode)
     check_limits(graph, assembled.program)
     return assembled
@@ -163,13 +165,9 @@ def cast_precision(value, dtype, table=kernels):
     return value
 
 
-def precision_boundary(assembled):
-    """Wrap an elevated program with input casts and checked output casts.
+def _precision_inputs(graph):
+    """Resolve public dtypes before promoting the working slots."""
 
-    Retain the unrounded answers alongside the factors for both AD directions.
-    Search and all residual checks operate exclusively on the working program.
-    """
-    graph = assembled.graph
     original = tuple(
         Value(v.shape, slot.dtype)
         for v, slot in zip(graph.inputs, input_slots(graph.structure), strict=True)
@@ -182,6 +180,15 @@ def precision_boundary(assembled):
         verify_residuals=graph.verify_residuals,
     )
     queries = tuple(query_leaves(bind_inputs(graph.structure, original)))
+    with builder:
+        return builder, tuple(builder.descriptions(q) for q in queries)
+
+
+def precision_boundary(assembled, boundary):
+    """Retain unrounded answers for AD and return the checked public casts."""
+    graph = assembled.graph
+    builder, descriptions = boundary
+    original = builder.inputs
     with builder:
         bound = {
             v: kernels.astype(source, dtype=v.dtype) if v.dtype != source.dtype else source
@@ -206,11 +213,10 @@ def precision_boundary(assembled):
         )
         start_checks = len(builder.body)
         results = []
-        for query, record in zip(queries, records):
-            descriptions = builder.descriptions(query)
+        for specs, record in zip(descriptions, records):
             parts = tuple(
                 cast_precision(v, dtype)
-                for v, (_, dtype) in zip(components(record.value), descriptions, strict=True)
+                for v, (_, dtype) in zip(components(record.value), specs, strict=True)
             )
             finite = kernels.constant(value=True, dtype=bool)
             columns = record.status.shape
@@ -241,8 +247,8 @@ def precision_boundary(assembled):
             results.append(
                 replace(result, value=parts if isinstance(record.value, tuple) else parts[0])
             )
-        results.extend(records[len(queries) :])
-        for record in records[: len(queries)]:
+        results.extend(records[len(descriptions) :])
+        for record in records[: len(descriptions)]:
             results.extend(Output(v, record.status) for v in components(record.value))
         program = builder.finish(results)
     check_ids = {id(ins) for ins in (*internal_checks, *builder.body[start_checks:])}
@@ -355,7 +361,7 @@ class Fragments:
         self.norm_directions = {}
         self.held = {}
 
-    def finish(self):
+    def finish(self, boundary=None):
         """Assemble root answers and retained factor arrays into this builder."""
         roots = self.graph.roots
         answers = [self.instantiate(self.choice[g], args) for g, args in roots]
@@ -373,7 +379,8 @@ class Fragments:
                 result = self.builder.result(value, result.diagnostics, columns=result.status.shape)
             if self.graph.verify_residuals:
                 start = len(self.builder.body)
-                result = self.checked(query, result, index)
+                dtype = boundary[1][index][0][1] if boundary is not None else None
+                result = self.checked(query, result, index, dtype)
                 checked.extend(self.builder.body[start:])
             start = len(self.builder.body)
             values = components(result.value)
@@ -482,7 +489,7 @@ class Fragments:
             held.append(records)
         return tuple(held)
 
-    def checked(self, query, result, index):
+    def checked(self, query, result, index, output_dtype):
         """Measure a root solve against its original coefficient, column by column."""
         least_squares = isinstance(query, LeastSquares)
         if not isinstance(query, (Apply, LeastSquares)):
@@ -538,7 +545,13 @@ class Fragments:
             goal = self.graph.residuals[index, "rhs"]
             _, args = answer_call(RightHandSideEntries(operator=b), backend)
             b = self.instantiate(self.choice[goal], args).value
+        # Measure the value the caller will receive, with the residual arithmetic
+        # still in working precision. Keep the unrounded value for AD and reuse.
         solution = result.value
+        if output_dtype is None:
+            output_dtype = solution.dtype
+        elif output_dtype != solution.dtype:
+            solution = cast_precision(cast_precision(solution, output_dtype), solution.dtype)
         if isinstance(query, Apply):
             columns = action_shape(query.operator, query.vector)[1]
             # Residual norms use one flat vector per RHS, even when the result is
@@ -554,12 +567,10 @@ class Fragments:
             mask = keep if len(projected.shape) == 1 else keep[:, None]
             projected = kernels.where(mask, projected, 0)
             maximum = kernels.max(magnitudes) if int(magnitudes.shape[0]) else 0
-            error = checks.projected_error(projected, result.value, b, maximum)
+            error = checks.projected_error(projected, solution, b, maximum)
         elif least_squares:
             normal_residual = action(a.H, b - ax, adjoint=True)
-            error = checks.least_squares_error(
-                ax, normal_residual, result.value, b, coefficient_norm()
-            )
+            error = checks.least_squares_error(ax, normal_residual, solution, b, coefficient_norm())
         else:
             error, residual_norm, rhs_norm = checks.backward_error_metrics(
                 ax, solution, b, coefficient_norm()
@@ -572,11 +583,11 @@ class Fragments:
                 ("rhs_norm", rhs_norm),
             )
         if query.method is None:
-            cutoff = checks.tolerance(max(a.shape, key=int), result.value.dtype)
+            cutoff = checks.tolerance(max(a.shape, key=int), output_dtype)
             valid = require(error <= cutoff, per_column=True)
         else:
             method = query.method
-            rtol = methods.tolerance(method, result.value.dtype)
+            rtol = methods.tolerance(method, output_dtype)
             if least_squares:
                 goal, args = self.graph.roots[index]
                 direction = self.norm_directions.get((self.choice[goal], args))

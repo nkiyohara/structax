@@ -176,6 +176,7 @@ def test_jit_plan_reuse_and_implicit_gradients(kind):
     assert not next(f for f in fields(m) if f.name == "x0").metadata.get("static")
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", [CG, MINRES, GMRES, LSMR, BiCGSTAB, Chebyshev])
 def test_torch_autograd(kind):
     torch = pytest.importorskip("torch")
@@ -397,3 +398,72 @@ def test_jit_plan_reuse_and_implicit_gradients_smoke(kind):
 @pytest.mark.parametrize(*representative_cases(("kind", [BlockCG, BlockGMRES])))
 def test_block_nonfinite_column_isolation_smoke(backend, kind):
     test_block_nonfinite_column_isolation(backend, kind)
+
+
+@pytest.mark.parametrize("solver", ["chebyshev", "flexible_cg", "bicgstab"])
+@pytest.mark.parametrize("invalid", [np.inf, np.nan])
+def test_invalid_rhs_cannot_converge_at_step_zero(backend, solver, invalid):
+    impl, array = by_name(backend.name), backend.array
+    rhs = array(np.array([[invalid, 0.0], [0.0, 1.0]]))
+    ok = impl.kernels["constant"](value=0, dtype=np.int32)
+    options = {}
+    if solver == "chebyshev":
+        options.update(low=array(np.array(1.0)), high=array(np.array(1.0)))
+    if solver == "flexible_cg":
+        options.update(history_size=2)
+    value, converged, steps, status = impl.kernels[solver](
+        lambda x: (x, ok), rhs, rtol=1e-6, atol=0.0, max_iterations=3, **options
+    )
+    np.testing.assert_array_equal(np.asarray(status), [2, 0])
+    np.testing.assert_array_equal(np.asarray(converged), [False, True])
+    np.testing.assert_array_equal(np.asarray(steps), [0, 1])
+    np.testing.assert_array_equal(np.asarray(value)[:, 1], [0, 1])
+
+
+@pytest.mark.parametrize("solver,per_step", [("bicgstab", 2), ("flexible_cg", 1)])
+def test_krylov_actions_per_iteration(solver, per_step):
+    calls = []
+
+    def action(x):
+        calls.append(x)
+        return np.arange(1.0, 5.0) * x, np.int32(0)
+
+    options = dict(history_size=2) if solver == "flexible_cg" else {}
+    x, done, steps, status = by_name("numpy").kernels[solver](
+        action, np.ones(4), rtol=0.0, atol=0.0, max_iterations=2, **options
+    )
+    assert steps == 2 and not done and status == 0
+    assert len(calls) == steps * per_step + 1
+    np.testing.assert_array_equal(calls[-1], x)
+
+
+def test_shifted_arnoldi_updates_complex_systems_without_refactoring(monkeypatch):
+    a, b = system(True)
+    a[0, 3] = 0.5j
+    shifts = np.array([1j, -0.5 + 0.1j, 2.0], dtype=b.dtype)
+    calls = []
+
+    def action(x):
+        calls.append(x)
+        return a @ x, np.int32(0)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("an incremental Givens step must not compute an SVD")
+
+    monkeypatch.setattr(np.linalg, "svd", forbidden)
+    values, steps, statuses, shared = by_name("numpy").kernels["shifted_gmres"](
+        action,
+        b,
+        shifts,
+        limits=(4, 1, 4),
+        tolerances=(1e-11,) * 3,
+        absolute=(0.0,) * 3,
+        max_iterations=4,
+    )
+    assert shared == 0 and len(calls) == 4 + len(shifts)
+    np.testing.assert_array_equal(steps, [4, 1, 4])
+    np.testing.assert_array_equal(statuses, [0, 1, 0])
+    for j in (0, 2):
+        np.testing.assert_allclose(
+            (a + shifts[j] * np.eye(4)) @ values[:, j], b, atol=1e-12, rtol=1e-12
+        )

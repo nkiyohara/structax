@@ -18,6 +18,7 @@ from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import map_container
 from ..ir import Diagram, Program, Value, run
+from ..ir.layout import input_slots
 from ..ir.runtime import run_batch, validate_execution
 from ..kernels.cost import Cost
 from ..limits import Limits
@@ -46,7 +47,7 @@ from ..planner.structure import (
 )
 from ..properties import Property, hermitian, symmetric
 from ..queries import Query
-from ..result import Diagnostics, Result, values
+from ..result import Diagnostics, Result, validate_nan_outputs, values
 from ..rules import Rule, Rules
 from ._batch_cost import _batch_work
 from ._derivative_diagram import derivative_graph
@@ -288,6 +289,8 @@ class Plan:
             policy = errors
         else:
             raise ValueError('errors must be "nan" or "raise"')
+        if policy == "nan":
+            self._validate_nan_outputs(queries)
         return values(self.results(queries), errors=policy)
 
     @overload
@@ -384,9 +387,13 @@ class Plan:
 
     def _prepare_binding(self):
         if self._layout.backend == "torch":
-            from .torch_capture import bind_tensors, trace_flat_call
+            from ..backends.torch_capture import bind_tensors, trace_flat_call
 
-            object.__setattr__(self, "_bind_tensors", bind_tensors(self._layout))
+            object.__setattr__(
+                self,
+                "_bind_tensors",
+                bind_tensors(self._layout.tree, len(input_slots(self._layout))),
+            )
             object.__setattr__(self, "_call", trace_flat_call(self._call))
 
     def _bind_queries(self, queries):
@@ -397,6 +404,14 @@ class Plan:
         ):
             return self._layout, self._bind_tensors(queries)
         return separate_inputs(queries)
+
+    def _validate_nan_outputs(self, queries):
+        """Reject unmaskable values from their static schemas before any numerical call."""
+        template = self._layout.tree if isinstance(queries, Batch) else queries
+        outputs = self._program.results[: self._root_count]
+        validate_nan_outputs(
+            _pack(template, (Result(record.value, 0, Diagnostics()) for record in outputs))
+        )
 
     def _answer_queries(self, queries, *, call, batch_call):
         structure, arrays = self._bind_queries(queries)
@@ -623,7 +638,9 @@ class Plan:
     @property
     def exact(self) -> bool:
         """Whether every selected rule is exact."""
-        return all(method.exact for method in self.methods)
+        return all(method.exact for method in self.methods) and all(
+            rule.guarantee in {"exact", "definitional"} for rule in self.rules_used
+        )
 
     @property
     def methods(self) -> tuple[type[Method], ...]:
@@ -723,6 +740,8 @@ class CompiledPlan:
             policy = errors
         else:
             raise ValueError('errors must be "nan" or "raise"')
+        if policy == "nan":
+            self.plan._validate_nan_outputs(queries)
         return values(self.results(queries), errors=policy)
 
     def results(self, queries, /) -> ResultTree:

@@ -61,6 +61,7 @@ def test_jax_transforms_refuse_captured_parameters(capture):
     np.testing.assert_allclose(solve(jnp.asarray(4.0)), 2.0)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("capture", CAPTURES)
 def test_torch_autograd_refuses_captured_parameters(capture):
     torch = pytest.importorskip("torch")
@@ -113,6 +114,7 @@ def test_every_solver_refuses_captured_parameters_and_differentiates_arguments()
         np.testing.assert_allclose(gradient, 1 / (2 * root), rtol=1e-6)
 
 
+@pytest.mark.torch
 def test_torch_arguments_carry_the_implicit_gradient():
     torch = pytest.importorskip("torch")
     x0 = torch.tensor(1.0, dtype=torch.float64)
@@ -125,6 +127,7 @@ def test_torch_arguments_carry_the_implicit_gradient():
         np.testing.assert_allclose(to_host_array(gradient), 0.25, rtol=1e-8)
 
 
+@pytest.mark.torch
 def test_torch_states_flatten_with_the_torch_registry(monkeypatch):
     torch = pytest.importorskip("torch")
     from torch.utils import _pytree
@@ -170,6 +173,7 @@ def test_torch_states_flatten_with_the_torch_registry(monkeypatch):
     assert to_host_array(batched.status).shape == (2,)
 
 
+@pytest.mark.torch
 def test_torch_dict_coordinates_keep_insertion_order():
     torch = pytest.importorskip("torch")
 
@@ -297,6 +301,7 @@ def test_empty_roots_report_the_checked_residual_status(code):
         assert int(answer.diagnostics.iterations) == 0
 
 
+@pytest.mark.torch
 def test_empty_torch_roots_report_the_checked_residual_status():
     torch = pytest.importorskip("torch")
     empty = torch.zeros((0,), dtype=torch.float64)

@@ -239,7 +239,7 @@ def test_most_samples_plan():
         for seed in seeds:
             sample, limits = _case(stratum, seed)
             checked.update(_sampled_compositions(sample, limits))
-    print(f"Sampled compositions: {dict(checked)}")
+    assert checked["congruence"] and checked["sum"], checked
 
 
 def _sampled_compositions(sample, limits):
@@ -284,6 +284,8 @@ def _plan_counts(stratum, cases):
         f"{stratum}: {passed}/{total} queries planned, {formed} used materialize_dense.",
         refusals.most_common(),
     )
+    if stratum == "structural":
+        assert formed == 0
     return passed, total
 
 
@@ -299,7 +301,11 @@ def _case(stratum, seed):
 @pytest.mark.parametrize("stratum", ["structural", "deep"])
 def test_structural_plan_coverage(stratum):
     seeds = SEEDS if stratum == "structural" else SEEDS[:12]
-    _plan_counts(stratum, (_case(stratum, seed) for seed in seeds))
+    passed, total = _plan_counts(stratum, (_case(stratum, seed) for seed in seeds))
+    # Deep compositions include unsupported subproblems. Keep the default
+    # three-quarter coverage floor there and require 90% for shallow trees.
+    minimum = 0.90 if stratum == "structural" else 0.75
+    assert total and passed >= minimum * total, (stratum, passed, total)
 
 
 @pytest.mark.slow

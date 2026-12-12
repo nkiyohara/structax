@@ -139,7 +139,14 @@ class Builder:
         key = (function, function.algorithm_id, signature, literal_key(options))
         if key not in self.outlines:
             params = tuple(Value(shape, dtype) for dtype, shape in signature)
-            child = Builder(params, default_dtype=self.default_dtype, limits=self.limits)
+            child = Builder(
+                params,
+                default_dtype=self.default_dtype,
+                limits=self.limits,
+                binding=self.binding,
+                dense_entry_limit=self.dense_entry_limit,
+                verify_residuals=self.verify_residuals,
+            )
             child.outlines = self.outlines
             with child:
                 value = function.__wrapped__(*params, **options)
@@ -525,6 +532,22 @@ def variation(body, inputs, *, recomputed=frozenset()):
     allowed = set(live(body, recomputed)[0]) if recomputed else set()
     moving, forbidden = set(inputs), set()
     for ins in body:
+        if (program := ins.outlined) is not None:
+            varied = {
+                slot
+                for slot, actual in zip(program.inputs, ins.inputs, strict=True)
+                if actual in moving
+            }
+            if varied:
+                (record,) = program.results
+                results = tuple(record.leaves())
+                permitted = results if ins in allowed else ()
+                local, unsafe = variation(program.body, varied, recomputed=permitted)
+                forbidden.update(unsafe)
+                moving.update(
+                    out for out, value in zip(ins.outputs, results, strict=True) if value in local
+                )
+            continue
         declaration = kernels.declaration(ins.op)
         if declaration.kind == "iteration":
             depends = not moving.isdisjoint(dependencies(ins.inputs))

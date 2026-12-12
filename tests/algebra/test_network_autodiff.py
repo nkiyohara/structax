@@ -225,6 +225,7 @@ def test_eclass_sharing_of_primal_subcontraction():
         assert shared in contractions[1].inputs
 
 
+@pytest.mark.torch
 def test_torch_autograd():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):

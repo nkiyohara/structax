@@ -266,6 +266,7 @@ def test_conditional_sample_derivative_keeps_the_same_draws(inverse):
     )
 
 
+@pytest.mark.torch
 def test_torch_weighted_update_gradients():
     torch = pytest.importorskip("torch")
     d, r, c = map(torch.from_numpy, weighted_selection(True))

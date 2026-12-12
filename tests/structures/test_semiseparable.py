@@ -374,6 +374,7 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
     )
 
 
+@pytest.mark.torch
 def test_torch_cpu(root_shapes):
     torch = pytest.importorskip("torch")
     d, u, v, a = entries(np.complex128)

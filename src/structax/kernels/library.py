@@ -306,7 +306,7 @@ def _bind(library, backend, identity, mode, device, tf32):
             partial(fn, backend=backend) if "backend" in signature(fn).parameters else fn
         )
         capabilities[name] = Capability.composite(
-            backend.name,
+            backend.execution,
             kind="region" if spec.region else "composite",
             modes=spec.modes,
             combinations=spec.combinations,

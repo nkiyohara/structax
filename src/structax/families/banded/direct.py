@@ -58,7 +58,6 @@ def _one_sided(a):
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(positive_definite,),
     proof="Structax.Structured.banded_cholesky",
     reference="Golub & Van Loan, §4.3",
 )

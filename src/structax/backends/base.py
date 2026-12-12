@@ -12,6 +12,7 @@ from .array_api import component_abs as component_abs
 from .array_api import inexact_routine as inexact_routine
 from .array_api import sum_squares as sum_squares
 from .array_api import working_dtype as working_dtype
+from .table import Capability
 
 Array = Any
 
@@ -35,10 +36,22 @@ class Backend(Protocol):
     """Numerical routines for the kernels, and how to define a derivative."""
 
     name: str
+    execution: Capability
+
+    @staticmethod
+    def native_capability(name: str) -> Capability:
+        """Modes and devices verified by the owner of a native routine."""
+        raise NotImplementedError
+
     # The backend can attach custom derivatives to a converged solution.
     # Individual kernel and transform capabilities are checked separately.
     supports_implicit_ad: bool = False
     compiler: Callable | None = None
+
+    @staticmethod
+    def bind_host_input(value, dtype):
+        """Bind host storage even when an identity fold leaves no kernel to do so."""
+        return value
 
     @staticmethod
     def require_storage_dtype(dtype):

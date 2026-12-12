@@ -102,6 +102,7 @@ def test_tolerance_scale_empty_and_large_matrices():
     assert stx.suggest_structure(np.eye(513)).positive_definite is None
 
 
+@pytest.mark.torch
 def test_jax_and_torch_arrays_are_concrete_and_not_modified():
     array = jnp.diag(jnp.array([2.0, 3.0]))
     assert stx.suggest_structure(array).positive_definite
@@ -154,13 +155,13 @@ def test_implicit_uses_unified_diagnostics():
 def test_residual_metrics_reuse_reductions(backend, monkeypatch, norm):
     array = backend.array
     calls = []
-    original = checks._scaled_residual
+    original = checks._accuracy._scaled_residual
 
     def counted(*args):
         calls.append(1)
         return original(*args)
 
-    monkeypatch.setattr(checks, "_scaled_residual", counted)
+    monkeypatch.setattr(checks._accuracy, "_scaled_residual", counted)
     b = array(np.array([[3.0, 2.0], [4.0, -1.0]]))
     ax = array(np.array([[2.0, 1.0], [4.0, -3.0]]))
     x = array(np.array([[1.0, 1.0], [2.0, 3.0]]))
@@ -321,6 +322,7 @@ def test_unwrap_checkify_jit_and_export():
     assert "query/guard" in error.get()
 
 
+@pytest.mark.torch
 def test_torch_assert_compile():
     torch = pytest.importorskip("torch")
 
@@ -496,6 +498,7 @@ def test_lean_condition_proofs_exist():
     assert not any(word in source.split() for word in ("sorry", "admit", "axiom"))
 
 
+@pytest.mark.torch
 def test_status_torch_compile():
     torch = pytest.importorskip("torch")
 

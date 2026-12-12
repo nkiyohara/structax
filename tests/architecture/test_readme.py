@@ -42,10 +42,12 @@ def test_the_rule_and_theorem_counts_are_current():
     cited = local + mathlib
     assert f"assembled from {len(rules)} small rules" in README
     assert (
-        f"All {cited} default rules cite a Lean 4 theorem: {local} cite one of\n"
+        f"{cited} rules cite a Lean 4 theorem. Of these, {local} cite one of\n"
         f"  the {len(theorems)} theorems in `lean/`, and {mathlib} cite Mathlib directly."
     ) in README
-    assert f"Lean%204-{cited}%2F{len(rules)}%20rules%2C%20{len(theorems)}%20theorems" in README
+    assert f"Lean%204%20library-{len(theorems)}%20theorems" in README
+    assert "The counts measure references only." in README
+    assert cited == len(rules) - 6 and "915/921" not in README
     lean_page = (DOCS / "concepts" / "lean-proofs.md").read_text(encoding="utf-8")
     assert " ".join(lean_page.split()).count(
         f"{local} cite one of the {len(theorems)} theorems in the Structax library under "

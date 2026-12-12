@@ -23,7 +23,6 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..calculus.network import mask_rhs_columns, network_entries_pairing
 from ..errors import Unsupported
-from ..functions.polar_wy import linearize_nested_singular_maps
 from ..ir import Builder, Output, Program, Value, run
 from ..ir.runtime import validate_execution
 from ..ir.trace import project, variation
@@ -35,6 +34,7 @@ from .differential import (
     Held,
     differentiable,
     finish_derivatives,
+    linearize_nested,
     plan_asked,
     primal_query,
     rhs_entries,
@@ -142,7 +142,7 @@ class Reverse:
                 query = primal_query(goal, actuals)
                 rule = self.saved.differential("derivative", query, index)
                 variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
-                variable = linearize_nested_singular_maps(variable, primal_slots)
+                variable = linearize_nested(variable, primal_slots, self.graph.rules)
                 if rule.kind == "variation":
                     # The direction slots are independent variables here. Taking
                     # the gradient of this real scalar transposes the one linear map.

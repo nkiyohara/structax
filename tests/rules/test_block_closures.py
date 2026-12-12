@@ -412,6 +412,7 @@ def test_tensor_train_jax_fixed_rank_round_jit():
     assert np.all(np.isfinite(action(jnp.asarray(0.2))))
 
 
+@pytest.mark.torch
 def test_torch_forward_reverse_ad():
     torch = pytest.importorskip("torch")
 

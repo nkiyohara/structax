@@ -682,21 +682,22 @@ OK True
 ### The diagonal of a matrix-free operator with XDiag
 
 XDiag estimates the main diagonal from products alone, with an exchangeable
-leave-one-out sketch of width `num_probes // 2`. If the width covers every
-coordinate, XDiag and XTrace use one action per coordinate. This sweep
-respects the column-loop limit and reports zero sampling error. An inner
-solver still has its own numerical checks.
+leave-one-out sketch of up to `num_probes // 2` columns. When the budget
+covers every coordinate and column loops are allowed, XDiag and XTrace use
+one action per coordinate and report zero sampling error. An inner solver
+still has its own numerical checks.
 
-With a smaller sketch the samples share data. The reported standard error
-describes their spread and can underestimate the actual error. Dependent
-probe directions give `NaN` for this diagnostic. The status `OK` means
-that the actions and numerical checks succeeded.
+When a sweep is unavailable the randomized sketch uses at most
+`max(1, n - 1)` columns. Leave-one-out samples share data. Even linearly
+independent probes can give identical samples with a common error.
+The sampling standard error is therefore unavailable (`NaN`). The status
+`OK` means that the actions and numerical checks succeeded.
 
 Here the operator is a Gauss–Newton
 matrix $J^{\mathsf H} J$ whose Jacobian is known only by its products, as when the
 diagonal preconditions an optimizer. In this example every leave-one-out
 sketch spans the rank-10 image, giving the diagonal to rounding accuracy. For an operator of higher rank, XDiag also estimates the
-remainder and reports a `standard_error` for each entry.
+remainder. Use independent keys to study variation across runs.
 
 ```python
 import jax

@@ -639,6 +639,7 @@ def test_block_scans_across_backends(backend, n, dtype):
                 np.testing.assert_allclose(ok(result), reference, rtol=rtol, atol=rtol)
 
 
+@pytest.mark.torch
 def test_pytorch_cpu_block_routes():
     torch = pytest.importorskip("torch")
     n, b = 5, 2

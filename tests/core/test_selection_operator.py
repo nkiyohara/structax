@@ -311,6 +311,7 @@ def test_failed_exact_selection_does_not_affect_a_floating_selections_derivative
     np.testing.assert_allclose(grad, [1.0, 0.0, 2.0])
 
 
+@pytest.mark.torch
 def test_torch_selection_and_its_gradient():
     torch = pytest.importorskip("torch")
     idx = torch.tensor(np.asarray(indices))

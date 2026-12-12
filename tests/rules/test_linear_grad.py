@@ -194,10 +194,8 @@ def test_kron_diagonal_cost_is_linear():
 
 @pytest.mark.slow
 @pytest.mark.parametrize("complex_data", (False, True))
-def test_kron_diagonal_ad(backend, complex_data):
-    name, convert = backend.name, backend.array
-    if name == "numpy":
-        return
+def test_kron_diagonal_ad(autodiff_backend, complex_data):
+    name, convert = autodiff_backend.name, autodiff_backend.array
     _, raw = small_axis(np.asarray, complex_data)
     x = convert(raw)
     weights = convert(np.arange(6.0) / 6)
@@ -348,5 +346,5 @@ def test_three_axes_smoke(backend, complex_data):
 
 
 @pytest.mark.parametrize(*representative_cases(("complex_data", (False, True))))
-def test_kron_diagonal_ad_smoke(backend, complex_data):
-    test_kron_diagonal_ad(backend, complex_data)
+def test_kron_diagonal_ad_smoke(autodiff_backend, complex_data):
+    test_kron_diagonal_ad(autodiff_backend, complex_data)

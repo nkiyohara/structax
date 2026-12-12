@@ -156,6 +156,7 @@ def test_filter_jit_on_module():
     np.testing.assert_allclose(apply(Model(jnp.array([2.0, 4.0])), jnp.ones(2)), [2, 4])
 
 
+@pytest.mark.torch
 def test_torch_compile():
     torch = pytest.importorskip("torch")
 
@@ -171,6 +172,7 @@ def test_torch_compile():
     torch.testing.assert_close(torch.autograd.grad(result.sum(), d)[0], x)
 
 
+@pytest.mark.torch
 def test_fullgraph_raise_checks_each_invocation():
     torch = pytest.importorskip("torch")
 
@@ -231,6 +233,7 @@ def test_values_preserves_aliases_and_result_free_subtrees():
     assert a is b is operator
 
 
+@pytest.mark.torch
 def test_torch_compile_contraction_and_fixed_plan():
     torch = pytest.importorskip("torch")
 
@@ -410,6 +413,7 @@ def _positive_diagonal(d):
     return stx.diag(d, stx.positive_definite)
 
 
+@pytest.mark.torch
 def test_torch_fullgraph_compute_entry_points():
     import warnings
 

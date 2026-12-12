@@ -21,6 +21,7 @@ from structax.interop import lean
 from structax.operators import Guarded, guard_operator
 
 
+@pytest.mark.torch
 def test_torch_fullgraph_many_compute_functions_and_bound_methods(caplog):
     torch = pytest.importorskip("torch")
     shapes = (3, 5)
@@ -250,6 +251,7 @@ def test_mixed_plan_linearizes_shared_inputs_analytically(autodiff_backend, monk
     assert_close(gradient, expected_gradient, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("compiler", ["eager", pytest.param("inductor", marks=pytest.mark.slow)])
 @pytest.mark.parametrize("network", [False, True], ids=["rule", "network"])
 def test_torch_fullgraph_rebinds_operands(network, compiler):

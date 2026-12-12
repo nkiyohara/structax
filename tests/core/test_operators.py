@@ -76,6 +76,7 @@ def test_combining_oriented_leaf_terms_preserves_their_stored_coordinates(kind):
     np.testing.assert_allclose(answer.value, (a_dense.T + weight * b_dense.conj().T) @ rhs)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("weight", [0.25, 0.25 + 0.5j])
 def test_combined_toeplitz_reads_the_dtype_of_a_torch_scalar_weight(weight):
     torch = pytest.importorskip("torch")
@@ -189,6 +190,7 @@ def test_sample_of_integer_covariance_uses_working_precision(count):
     np.testing.assert_allclose(draw.value, scale * jax.random.normal(key, shape, draw.value.dtype))
 
 
+@pytest.mark.torch
 def test_weak_weights_and_mixed_integer_least_squares_keep_the_answer_precision():
     torch = pytest.importorskip("torch")
     assert (2 * stx.identity(2)).dtype is None
@@ -212,6 +214,7 @@ def test_weak_weights_and_mixed_integer_least_squares_keep_the_answer_precision(
             np.testing.assert_allclose(product.value, weight * rhs)
 
 
+@pytest.mark.torch
 def test_torch_inverse_diagonal_uses_the_precision_of_its_stored_entries():
     torch = pytest.importorskip("torch")
     inverse = stx.inv(stx.diag(torch.tensor([2, 4], dtype=torch.int64), stx.positive_definite))

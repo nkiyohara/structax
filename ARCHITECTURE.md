@@ -13,10 +13,11 @@ interface. New structure-specific decisions belong in rules or providers.
 initializers, type-only imports, private names and runtime cycles. The same
 graph resolves literal dynamic imports. Computed loaders, cross-package
 private imports and runtime cycles fail the check. Framework imports belong in
-the backend, interop or the PyTorch capture adapter. Keep concrete dispatch out
-of the generic core. The numerical domains use backend operations and
+the backend and interop packages, including compiler capture. The planner,
+e-graph and IR must have no import path to a concrete provider. Provider-owned
+rules supply structure-specific behavior through the selected library. The numerical domains use backend operations and
 capabilities. Kernel binding may record a backend name for identity and
-diagnostics. The backend table owns execution support. Each violation is
+diagnostics. Each backend declares its own native capabilities. Each violation is
 reported with its module and site. There is no exception ledger.
 
 Each current family declares direct prerequisites once in
@@ -90,7 +91,7 @@ The catalog is a leaf of the import graph and has no implementation submodules.
   Cache the plan by effective slots and render each request separately.
   The standard API still prices forward work. Argument names, automatic
   provenance and persistent objective metadata remain part of #42.
-* Preserve the 205 root exports and their order in `test_public_api.py` until
+* Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
@@ -137,6 +138,23 @@ is part of the plan policy. An unsupported mode returns `False`, and an
 unverified capability returns `None`. Require a positive answer for a requested
 mode. A symbolic derivative cost can still be inspected on an eager backend.
 This does not enable execution of the derivative there.
+
+## Provider changes for v0.4
+
+A reduction may supply `linearize(varied, fixed)` for a nested operator.
+Every reduction for that class must agree on the callback. The selected
+rule set validates this at composition time. A rule records the promise it
+actually checks with `verify_promise`. Remove stale `verifies=` declarations.
+Use the active library explicitly when building an operator e-graph.
+
+Automatic preconditioners are numerical proposals in version 2 of the
+preconditioning provider. Use `@preconditioner` for one approximation or
+supply `choices=` for structural alternatives. Each accepted candidate must
+prove the method's requirements and compile an exact inverse. Price the
+factory and invariant instructions once, then charge the RHS-dependent
+instructions at the requested iteration budget. This estimates work for a
+fixed budget, without predicting convergence. Use a named factory to insist on
+a specific approximation. Stored plans must be rebuilt for the new provider.
 
 ## Extension contracts for v0.3.3
 

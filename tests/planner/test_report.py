@@ -486,7 +486,10 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
     a, b = (part(n, stx.positive_definite) for n in (3, 2))
     c, d, e, f = (part(n, stx.positive_semidefinite) for n in (3, 2, 3, 2))
     m = stx.kron(a, b)
-    plan = stx.plan(stx.solve(m + stx.kron(c, d) + stx.kron(e, f), np.ones(6), method=stx.CG()))
+    plan = stx.plan(
+        stx.solve(m + stx.kron(c, d) + stx.kron(e, f), np.ones(6), method=stx.CG()),
+        rules=stx.default_rules.without("jacobi"),
+    )
     tree = plan.explain().split("Rules")[0]
     assert "preconditioner: Kronecker (leading_terms)" in tree
     assert "cholesky  (K.terms[0].factors[0])" in tree
@@ -505,12 +508,12 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
 def test_chan_factor_cost_includes_its_column_and_hermitian_verification(factor_programs):
     from structax.ir import Builder, Value
     from structax.ir.trace import live
-    from structax.planner.preconditioners import chan
+    from structax.preconditioning.policy import chan
 
     column = 0.5 ** np.arange(32)
     a = stx.toeplitz(column, stx.positive_definite)
     rhs = np.ones(32)
-    cg = stx.plan(stx.solve(a, rhs, method=stx.CG()))
+    cg = stx.plan(stx.solve(a, rhs, method=stx.CG()), rules=stx.default_rules.without("jacobi"))
     approximation = chan(a)
     stx.factor(approximation, for_queries=(stx.solve,))
     stx.factor(stx.assume(approximation, stx.positive_definite), for_queries=(stx.solve,))

@@ -23,10 +23,9 @@ class Capability:
     @classmethod
     def composite(cls, backend, *, kind, modes, combinations, requirements):
         """Intersect the declaration, native execution limits and direct dependencies."""
-        host = backend == "numpy"
 
         def supported(mode):
-            if mode not in modes or (host and mode in ("compiled", "differentiated")):
+            if mode not in modes or not getattr(backend, mode):
                 return False
             answers = [getattr(c, mode) for c in requirements]
             return False if False in answers else None if None in answers else True
@@ -34,22 +33,19 @@ class Capability:
         return cls(
             kind,
             *(supported(mode) for mode in EXECUTION_MODES),
-            devices=frozenset({"cpu"}) if host else None,
-            tf32=False if host else None,
+            devices=backend.devices,
+            tf32=backend.tf32,
             combinations=frozenset(combinations),
         )
 
 
-def _capability(backend, name):
-    kind = "primitive"
-    if name in {"call", "call_adjoint", "call_if"}:
-        kind = "callback"
-    cpu = frozenset({"cpu"})
-    if backend == "numpy":
-        available = name != "directional"
-        return Capability(kind, available, False, available, False, cpu, False)
-    if backend == "torch" and name in {"schur", "hessenberg"}:
-        return Capability(kind, True, False, False, False, cpu, False)
+def native_kind(name):
+    return "callback" if name in {"call", "call_adjoint", "call_if"} else "primitive"
+
+
+def array_capability(name, *, ordered_transforms):
+    """Common native array operations with separately verified transform orders."""
+    kind = native_kind(name)
     if name in {
         "add",
         "mul",
@@ -69,7 +65,7 @@ def _capability(backend, name):
         "check",
         "guard",
         "max",
-    } or (backend == "jax" and name == "sum"):
+    } or (ordered_transforms and name == "sum"):
         return Capability(
             kind,
             True,
@@ -77,12 +73,12 @@ def _capability(backend, name):
             True,
             True,
             combinations=frozenset({("compiled", "batched", "differentiated")})
-            if backend == "jax"
+            if ordered_transforms
             else frozenset(),
         )
     # Native operations exercised by compiled programs. Keep batching and
     # differentiation independent of the compiler contract.
-    if backend in ("jax", "torch") and name in {
+    if name in {
         "abs",
         "astype",
         "broadcast_to",
@@ -141,7 +137,7 @@ class KernelTable(Mapping):
         object.__setattr__(self, "_requires", MappingProxyType(dict(requires or {})))
         owned = dict(routines)
         if capabilities is None:
-            capabilities = {name: _capability(backend.name, name) for name in owned}
+            capabilities = {name: backend.native_capability(name) for name in owned}
         if capabilities.keys() != owned.keys() or not all(
             callable(fn) and isinstance(capabilities[name], Capability)
             for name, fn in owned.items()

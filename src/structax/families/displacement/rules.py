@@ -78,7 +78,6 @@ def slogdet_fourier(a: DFT) -> tuple[Array, Array]:
 @factorization(
     forms.solvable,
     when=(hermitian, positive_definite),
-    verifies=(hermitian, positive_definite),
     proof="Structax.Displacement.generalized_schur",
     reference=_AMMAR_GRAGG,
 )

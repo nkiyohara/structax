@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
-from ..backends import by_name, storage_backend
+from ..backends import by_name, capturing_graph, storage_backend
 from ..errors import PlanningError
 from ..ir import Diagram
 from ..kernels.cost import Cost
@@ -22,10 +22,11 @@ from ..planner.autotune import tune_plan
 from ..planner.structure import (
     Batch,
     batch_queries,
+    bind_factory,
     separate_inputs,
 )
 from ..queries import Query, dense_entries
-from ..result import Result, values
+from ..result import Result
 from ..rules import Rules
 from ..rules.library import Library, select
 from ._batch_cost import _batch_cost
@@ -63,6 +64,7 @@ _P = ParamSpec("_P")
 class _ComputePolicy(Generic[_P]):
     """A query builder with a reusable execution policy."""
 
+    bind_factory = staticmethod(bind_factory)
     build_queries: Callable[_P, Any]
     errors: Literal["nan", "raise"]
     _values_errors: Literal["nan", "raise"] | None
@@ -89,11 +91,15 @@ class _ComputePolicy(Generic[_P]):
         return f"<compute function {self.__name__}{signature(self.build_queries)}>"
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
-        if _compiling():
-            from .torch_capture import compiled_compute
+        if capturing_graph():
+            from ..backends.torch_capture import compiled_compute
 
             return compiled_compute(self, None, args, kwargs)
-        return values(self.results(*args, **kwargs), errors=self._values_errors)
+        query = self.build_queries(*args, **kwargs)
+        planned = self._builder_plan(query, args, kwargs)
+        return planned(
+            query, errors=self._values_errors if self._values_errors is not None else ...
+        )
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
         query = self.build_queries(*args, **kwargs)
@@ -163,11 +169,6 @@ class _ComputePolicy(Generic[_P]):
         )
 
 
-def _compiling():
-    compiler = sys.modules.get("torch.compiler")
-    return compiler is not None and compiler.is_compiling()
-
-
 def _restore(function, options):
     return ComputeFunction(function, **options)
 
@@ -202,13 +203,13 @@ class ComputeFunction(_ComputePolicy[_P]):
         return self._execute(*args, **kwargs)
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
-        if self._method is not None and _compiling():
+        if self._method is not None and capturing_graph():
             definition, instance = self._method
             return definition._bound(instance, *args, **kwargs)
         return super()._execute(*args, **kwargs)
 
     def _bound(self, instance, /, *args, **kwargs):
-        from .torch_capture import compiled_compute
+        from ..backends.torch_capture import compiled_compute
 
         return compiled_compute(self, instance, args, kwargs)
 
@@ -218,7 +219,7 @@ class ComputeFunction(_ComputePolicy[_P]):
     def __get__(self, instance, owner=None):
         if instance is None or self._method is not None:
             return self
-        if _compiling():
+        if capturing_graph():
             return partial(self._bound, instance)
         return ComputeFunction(
             self.build_queries.__get__(instance, owner),
@@ -369,10 +370,8 @@ def compute(
             limits=limits,
         )
         return decorate if queries is ... else decorate(queries)
-    return values(
-        results(queries, verify_residuals=verify_residuals, rules=rules, limits=limits),
-        errors=policy,
-    )
+    planned = plan(queries, verify_residuals=verify_residuals, rules=rules, limits=limits)
+    return planned(queries, errors=errors)
 
 
 def _is_builder(queries):
@@ -613,7 +612,7 @@ def plan(
 
 def _static_plan(structure, rules, limits, verify_residuals):
     if structure.backend == "torch":
-        from .torch_capture import plan_outside_dynamo
+        from ..backends.torch_capture import plan_outside_dynamo
 
         return plan_outside_dynamo(_bound_plan, structure, rules, limits, verify_residuals)
     return _bound_plan(structure, rules, limits, verify_residuals)

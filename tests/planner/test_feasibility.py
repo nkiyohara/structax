@@ -160,6 +160,7 @@ def test_positive_diagonal_logdet_hvp_crosses_the_plan_primitive():
         assert 12 < sizes[1] / sizes[0] < 18
 
 
+@pytest.mark.torch
 def test_torch_higher_order_boundary():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):

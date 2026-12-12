@@ -792,4 +792,3 @@ rules = (
     diagonal_xdiag,
     logdet_slq,
 )
-pending = ()

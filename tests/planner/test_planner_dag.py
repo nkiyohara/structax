@@ -9,9 +9,9 @@ from structax import default_rules, kernels
 from structax.generic import closure, factorizations
 from structax.planner.assemble import assemble
 from structax.planner.extract import extract
-from structax.planner.preconditioners import chan, strang
 from structax.planner.search import search
 from structax.planner.structure import separate_inputs
+from structax.preconditioning.policy import chan, strang
 from structax.queries import Trace
 from structax.rules import Rules, reduction
 from structax.rules import forms as factored_forms
@@ -88,7 +88,8 @@ def test_diagnostics_only_suggest_alternatives_that_compile():
 @pytest.mark.parametrize(
     ("excluded", "factory"),
     [
-        ((), "chan"),
+        ((), "jacobi"),
+        (("diagonal_structured",), "chan"),
         (("diagonalize_circulant",), "jacobi"),
         (("diagonalize_circulant", "diagonal_structured"), None),
     ],
@@ -159,7 +160,7 @@ def test_auto_chan_matches_explicit_factory_solve():
     answers = []
     for preconditioner in ("auto", stx.preconditioning.chan_preconditioner):
         query = stx.solve(a, rhs, method=stx.CG(preconditioner=preconditioner, rtol=1e-12))
-        answers.append(stx.results(query))
+        answers.append(stx.results(query, rules=default_rules.without("jacobi")))
     assert all(answer.ok for answer in answers)
     assert answers[0].diagnostics.iterations == answers[1].diagnostics.iterations
     np.testing.assert_allclose(answers[0].value, answers[1].value, rtol=1e-12)

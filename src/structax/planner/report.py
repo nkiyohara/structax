@@ -783,9 +783,9 @@ def promises(
     runs, and the ones they use without confirming, each with the path of the operator
     it is about.
 
-    A promise is verified only by a rule that lists it in `verifies`, and only as far as
-    that rule's statement goes: a Cholesky factorization verifies definiteness given
-    that the matrix is Hermitian, so `hermitian` stays relied on.
+    The selected program's `verify_promise` calls supply the verification
+    evidence. A Cholesky factorization checks definiteness given Hermitian
+    input, so `hermitian` stays relied on unless independently verified.
     """
     verified, relied, _, _ = _promise_report(assembled)
     return verified, relied

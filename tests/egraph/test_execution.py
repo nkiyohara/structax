@@ -109,6 +109,7 @@ def test_compound_jit_vmap_grad(compound):
     )
 
 
+@pytest.mark.torch
 def test_compound_torch_vmap(compound):
     torch = pytest.importorskip("torch")
     args = compound

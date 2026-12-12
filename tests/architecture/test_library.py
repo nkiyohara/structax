@@ -80,7 +80,8 @@ def test_composition_rejects_collisions_and_unmet_contracts():
     with pytest.raises(ValueError):
         Library.compose(first, Provider("demo.gamma", 1, requires=(("demo.alpha", 1),) * 2))
     assert s.default_rules is s.default_library.rules
-    assert s.default_codecs is s.serialization.default_codecs is s.default_library.codecs
+    assert s.default_codecs is s.default_library.codecs
+    assert not hasattr(s.serialization, "default_codecs")
 
 
 def test_combined_transform_checks_reach_primitive_dependencies():

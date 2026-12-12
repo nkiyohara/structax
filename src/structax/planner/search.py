@@ -19,13 +19,14 @@ from typing import get_args, get_origin, get_type_hints
 from .. import kernels, operators
 from ..algebra import TensorNetwork
 from ..backends import by_name
+from ..calculus.preconditioners import nystrom, pivoted_cholesky
+from ..calculus.residual import original_action
 from ..calculus.soundness import verify_promises
 from ..egraph.operator_egraph import OperatorEGraph
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
-from ..generic.closure import original_action
 from ..ir import Builder, Output, Region, Value, ask, guard
-from ..ir.program import deepest_repeats
+from ..ir.program import deepest_repeats, instructions
 from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variation
 from ..kernels import Poly, Work, astype
 from ..limits import Limits
@@ -70,11 +71,7 @@ from .goals import (
     uses_auto_method,
 )
 from .internal_queries import ResidualAction, RightHandSideEntries
-from .preconditioners import (
-    PreconditionerChoice,
-    nystrom,
-    pivoted_cholesky,
-)
+from .preconditioners import PreconditionerChoice
 from .saturate import saturate
 from .share import discover
 from .structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
@@ -249,14 +246,6 @@ def _gives(rule):
     return rule.gives if isinstance(rule.gives, tuple) else (rule.gives,)
 
 
-def _instructions(body):
-    for instruction in body:
-        yield instruction
-        for argument in instruction.inputs:
-            if isinstance(argument, Region):
-                yield from _instructions(argument.body)
-
-
 def _numeric_holes(body, values, holes):
     """Exclude diagnostic-only calls from the numerical work used to rank a candidate."""
     inputs = {}
@@ -286,7 +275,7 @@ def _numeric_holes(body, values, holes):
 
 def _kernel_requirement(body, binding):
     backend = binding.backend
-    for instruction in body:
+    for instruction in instructions(body):
         reason = backend.kernel_requirement(
             instruction.op, tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
         )
@@ -296,11 +285,6 @@ def _kernel_requirement(body, binding):
             dtypes = tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
             if binding.supports(instruction.op, dtypes=dtypes) is not True:
                 return f"{instruction.op} is unavailable for {binding.mode}"
-        for argument in instruction.inputs:
-            if isinstance(argument, Region):
-                reason = _kernel_requirement(argument.body, binding)
-                if reason:
-                    return reason
     return None
 
 
@@ -474,7 +458,7 @@ class _Search:
             self.default_dtype,
             self.limits.cost_model,
         )
-        if any(ins.op not in self.available for ins in _instructions(body)):
+        if any(ins.op not in self.available for ins in instructions(body)):
             raise Unsupported(f"{rule.name} has an unavailable kernel")
         if reason := _kernel_requirement(body, self.binding):
             raise Unsupported(reason)
@@ -1649,14 +1633,14 @@ class _Search:
             traced = (*prefix, *builder.body)
             if self.prune_column_loops and any(
                 ins.op == "map" and dict(ins.static).get("column_loop", False)
-                for ins in _instructions(traced)
+                for ins in instructions(traced)
             ):
                 body, *_ = fragment(
                     traced, values, args, checks, self.default_dtype, self.limits.cost_model
                 )
                 if any(
                     ins.op == "map" and dict(ins.static).get("column_loop", False)
-                    for ins in _instructions(body)
+                    for ins in instructions(body)
                 ):
                     self.skipped_column_loops = True
                     continue
@@ -1671,7 +1655,7 @@ class _Search:
                     traced, values, args, checks, self.default_dtype, self.limits.cost_model
                 )
                 unavailable = next(
-                    (ins.op for ins in _instructions(body) if ins.op not in self.available), None
+                    (ins.op for ins in instructions(body) if ins.op not in self.available), None
                 )
                 if unavailable:
                     reason = f"missing kernel {unavailable} on the {self.backend} backend"
@@ -1762,7 +1746,7 @@ class _Search:
         if not certificates and not any(step.certificates for step in rewrites):
             return ()
         live_statuses = {
-            out for ins in _instructions(body) if ins.op == "verify" for out in ins.outputs
+            out for ins in instructions(body) if ins.op == "verify" for out in ins.outputs
         }
         prior = chain.from_iterable(step.certificates for step in rewrites)
         return tuple(

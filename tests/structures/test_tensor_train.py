@@ -432,6 +432,7 @@ def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
     assert_same_dtype_and_values(action(a, rhs), rhs @ dense_reference(cores).T)
 
 
+@pytest.mark.torch
 def test_torch_execution_and_autograd():
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(63)
@@ -701,6 +702,7 @@ def test_round_rejects_operands_that_are_not_aligned_trains():
             tensor_train_round(operand, rtol=1e-8)
 
 
+@pytest.mark.torch
 def test_round_chooses_torch_ranks_without_host_copies(monkeypatch):
     torch = pytest.importorskip("torch")
 

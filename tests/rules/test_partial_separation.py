@@ -123,6 +123,7 @@ def test_derivatives_in_both_modes():
     np.testing.assert_allclose(jitted, expected[1], rtol=1e-10)
 
 
+@pytest.mark.torch
 def test_torch_reverse_mode():
     torch = pytest.importorskip("torch")
     tensors = tuple(torch.tensor(np.asarray(a), requires_grad=True) for a in arrays)

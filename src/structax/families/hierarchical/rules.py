@@ -52,7 +52,6 @@ def trace_hierarchical(a: HODLR | HSS) -> Array:
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(hermitian, positive_definite),
     proof="Structax.Hierarchical.hodlr_cholesky",
     reference=_HODLR,
 )
@@ -81,7 +80,6 @@ def slogdet_hodlr_sqrt_factor(a: HODLRFactor) -> tuple[Array, Array]:
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(hermitian, positive_definite),
     where=lambda a: positive_definite in properties_of(a),
     proof="Structax.HierarchicalSelected.hss_root",
     reference=_ULV,

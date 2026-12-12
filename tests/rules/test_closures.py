@@ -246,6 +246,7 @@ def test_gp_nll_has_no_column_maps_and_exact_ad():
     )
 
 
+@pytest.mark.torch
 def test_torch_gp_nll_forward_and_reverse():
     torch = pytest.importorskip("torch")
     d = torch.arange(1.0, 9.0, dtype=torch.float64, requires_grad=True)

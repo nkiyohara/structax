@@ -328,6 +328,7 @@ def test_dirichlet_fisher_numpy():
     )
 
 
+@pytest.mark.torch
 def test_dirichlet_fisher_torch():
     torch = pytest.importorskip("torch")
     alpha = torch.tensor([0.7, 1.3, 2.0], dtype=torch.float64)

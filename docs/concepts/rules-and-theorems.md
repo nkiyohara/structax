@@ -1,16 +1,20 @@
 # Rules and theorems
 
-Structax has 915 default rules, each one fact of numerical linear algebra,
-and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 907 cite one of the
+Structax has 921 default rules. The 6 automatic
+preconditioner proposals are numerical heuristics. The remaining rules cite
+Lean 4 theorems. Of these, 907 cite one of the
 610 theorems in the Structax library under `lean/`, and 8 cite
-Mathlib directly. The library has no `sorry` and no new axioms; see
+Mathlib directly. These are reference counts. A lemma may assume the
+property the implementation needs. The library has no `sorry` and
+no new axioms. See
 [Lean proofs](lean-proofs.md).
 
 This page is generated from `structax.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
+| `equivalence` | 17 | Equates two storage-preserving operator representations |
+| `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 113 | Computes an equal operator of a named form |
 | `reduction` | 434 | Answers a query from smaller queries |
@@ -1470,3 +1474,14 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `adi_pullback` | derivative | Solve the adjoint equation using conjugated shifts. | `Structax.Derivatives.apply` |
 | `solve_adi` | reduction | Solve a weighted Kronecker sum by alternating shifted axis solves. | `Structax.Preconditioning.adi_step` |
+
+## `structax.preconditioning.policy`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `block_jacobi` | preconditioner | Stored diagonal blocks, with inherited positive-definite promises. |  |
+| `chan` | preconditioner | For a Toeplitz matrix, the circulant nearest in the Frobenius norm (T. |  |
+| `incomplete_cholesky` | preconditioner | Zero-fill factorization on a declared positive-definite sparse pattern. |  |
+| `jacobi` | preconditioner | The diagonal of the coefficient, when it has a structured exact plan. |  |
+| `leading_terms` | preconditioner | A proper structural prefix of a sum, preserving weights and tied groups. |  |
+| `nearest_kronecker` | preconditioner | Thin nearest-product approximation for compatible Kronecker summands. |  |

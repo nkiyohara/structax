@@ -1,12 +1,10 @@
 """Lean theorem references and validation of selected rewrites."""
 
 import ast
-import io
 import json
 import re
 import shutil
 import subprocess
-import tokenize
 from dataclasses import replace
 from pathlib import Path
 
@@ -367,7 +365,7 @@ def test_the_library_declares_krylov_and_separable_theorems():
     } <= lean().theorems(LEAN)
 
 
-def test_default_rules_cite_specific_lean_theorems():
+def test_default_rule_theorem_references_resolve():
     rules = tuple(default_rules)
     assert len(rules) >= 750
     assert set(tensor_network_rewrites.rules) <= set(rules)
@@ -453,13 +451,10 @@ def _source_documentation(path):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             if docstring := ast.get_docstring(node):
                 yield docstring
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type == tokenize.COMMENT:
-            yield token.string
 
 
 def _source_theorem_citations(root, declared):
-    """Find Lean names in algorithm docstrings and source comments."""
+    """Find Lean names in algorithm docstrings."""
     names = re.compile(
         r"(?<![\w.])(?P<qualified>(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*)"
         r"(?:`*[ \t]+and[ \t]+`*(?P<sibling>[A-Za-z_]\w*)(?!\w|\.[A-Za-z_]))?"
@@ -481,7 +476,8 @@ def _source_theorem_citations(root, declared):
     return citations
 
 
-def test_every_theorem_is_cited_by_a_rule_or_a_public_kernel():
+def test_the_library_has_no_orphaned_documentation_links():
+    """A discoverability check only. Source notes do not contribute to rule coverage."""
     declared = lean().theorems(LEAN)
     assert len(declared) >= 500
     rules = {rule.proof for rule in default_rules if rule.proof}
@@ -1608,3 +1604,57 @@ def test_lean_checks_guarded_diagonal_solve(lean_library, tmp_path, mode, dtype,
     result = check_lean(proof, tmp_path / "Guarded.lean")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "warning:" not in result.stdout + result.stderr
+
+
+def test_transport_lemmas_are_not_algebraic_rule_evidence():
+    transport = {
+        "Structax.Algebra.matrix_cut_invariant",
+        "Structax.Algebra.matrix_cut_property",
+        "Structax.Algebra.factored_properties",
+        "Structax.AxisPerm.retained_sandwich",
+        "Structax.RandNLA.ic0_entry",
+    }
+    assert transport <= lean()._DEFINITIONAL
+    obligations = tuple(
+        lean().Obligation(r, r.proof) for r in default_rules if r.proof in transport
+    )
+    assert sum(o.theorem.endswith("matrix_cut_invariant") for o in obligations) == 28
+    coverage = lean().Proof((), (), "", obligations=obligations).coverage
+    assert coverage.definitional == obligations and not coverage.algebraic
+    assert coverage.validations == ()
+    assert coverage.certified_roots == coverage.roots == 0
+
+
+def test_documentation_comments_are_not_rule_or_kernel_references(tmp_path):
+    theorem = "Structax.Algebra.matrix_cut_invariant"
+    (tmp_path / "model.py").write_text(f"# {theorem}\n")
+    assert not _source_theorem_citations(tmp_path, {theorem})
+
+
+def test_root_coverage_counts_partial_export_and_unvalidated_steps():
+    with stx.use_backend("numpy"):
+        a = stx.diag(np.arange(1.0, 4.0))
+        queries = stx.solve(a, np.ones(3)), stx.trace(a, method=stx.Hutchinson(5), key=np.array(2))
+        proof = lean().prove(stx.plan(queries))
+    assert (proof.coverage.certified_roots, proof.coverage.roots) == (1, 2)
+    assert proof.coverage.unvalidated == proof.unvalidated
+    assert proof.coverage.validations == proof.validations
+    assert proof.gaps and proof.numerical_specs and not proof.full_plan
+
+
+@pytest.mark.parametrize("flip_mask,flip_test", [(False, True), (True, False), (True, True)])
+def test_guarded_divisor_accepts_commutative_reorderings(flip_mask, flip_test):
+    from structax.generic.closure_apply import solve_diagonal
+
+    def changed(a, vector):
+        d = a.operand.values
+        finite = kernels.isfinite(d)
+        nonzero = kernels.ne(0, d) if flip_test else kernels.ne(d, 0)
+        valid = nonzero & finite if flip_mask else finite & nonzero
+        return vector / kernels.where(valid, d, 1)
+
+    rules = default_rules.without(solve_diagonal.name).extend(replace(solve_diagonal, body=changed))
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
+        proof = lean().prove(stx.plan(query, rules=rules))
+    assert proof.full_plan, proof.gaps

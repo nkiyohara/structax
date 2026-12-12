@@ -10,6 +10,7 @@ from structax.calculus import facts
 from structax.egraph import OperatorEGraph, saturate_operators
 from structax.egraph.operator_egraph import collect_literal_sum
 from structax.families.lti_state_space import LTIStateSpace
+from structax.generic.catalog import core_rules
 from structax.ir import Value, ask, guard, verify_promise
 from structax.operators import (
     Dense,
@@ -335,7 +336,7 @@ def test_finite_sum_congruence_uses_exact_binary_rationals():
     overflowed_sum = Sum((1e308, 1e308), (a, a))
     overflowed_product = Sum((2,), (Sum((1e308,), (a,)),))
     nonfinite = Sum((float("inf"), -float("inf")), (a, a))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
 
     assert graph.add(real) == graph.add(Sum((tiny,), (a,)))
     assert graph.add(imaginary) == graph.add(Sum((tiny * 1j,), (a,)))
@@ -376,7 +377,7 @@ def test_sum_cancellation_retains_the_child_equality_in_both_directions():
     a = stx.diag(np.array([2.0, 3.0]))
     b = stx.dense(np.diag(a.values))
     difference = Sum((1, -1), (a, b))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(difference)
     child_step = RewriteStep(diagonal_as_dense, None, None, a, b)
     graph.union(graph.add(a), graph.add(b), child_step)
@@ -511,7 +512,7 @@ def test_lazy_constructor_lifting_reaches_structured_operator_fields():
     parent = LTIStateSpace(dense, np.ones(2), np.ones(2), 4)
     multiplier = stx.dense(np.eye(4))
     outer = Product((parent, multiplier))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     root = graph.add(parent)
     graph.add(outer)
     child_step = RewriteStep(diagonal_as_dense, None, None, diagonal, dense)
@@ -552,7 +553,7 @@ def test_constructor_lifting_flattens_newly_exposed_factors(constructor):
     decomposed = constructor((middle, right))
     original = stx.dense(np.eye(decomposed.shape[0]))
     parent = constructor((left, original))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(parent)
     graph.union(graph.add(original), graph.add(decomposed))
     assert any(op.factors == (left, middle, right) for op, _ in graph.equivalents(parent))
@@ -563,7 +564,7 @@ def test_pseudoinverse_lifting_preserves_the_singular_value_cutoff():
     identity = stx.identity(2, dtype=a.dtype)
     inverse = Pseudoinverse(a, rtol=0.5)
     discarded = Pseudoinverse(a, rtol=1.0)
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(inverse)
     graph.add(discarded)
     graph.union(graph.add(a), graph.add(identity))
@@ -575,7 +576,7 @@ def test_sum_lifting_coalesces_only_exactly_representable_weights():
     a, b = (stx.dense(np.eye(2)) for _ in range(2))
     total = Sum((1, 2), (a, b))
     inexact = Sum((1.0, 2.0**-100), (a, b))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(total)
     graph.add(inexact)
     graph.union(graph.add(a), graph.add(b))
@@ -718,7 +719,7 @@ def test_network_congruence_aligns_reordered_generators(late_parent):
     assert tuple(node.value for node in left.nodes) == (common, diagonal)
     assert tuple(node.value for node in right.nodes) == (dense, common)
 
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     i = graph.add(left)
     if not late_parent:
         j = graph.add(right)
@@ -753,3 +754,15 @@ def test_explicit_contract_plan_restores_tensor_axes_from_matrix_equivalent(dims
         plan = stx.plan(query, rules=Rules((stored_matrix, entries)))
         np.testing.assert_array_equal(plan(query), matrix.reshape(network.tensor_shape))
     assert tuple(step.rule for step in plan.rewrite_steps) == (stored_matrix,)
+
+
+def test_broken_constructor_propagates_its_programming_error(monkeypatch):
+    graph = OperatorEGraph(rules=stx.default_rules)
+    index = graph.add(stx.diag(np.arange(3.0)))
+
+    def broken(*args, **kwargs):
+        raise AttributeError("constructor defect")
+
+    monkeypatch.setattr(graph, "_canonical_constructor", broken)
+    with pytest.raises(AttributeError, match="constructor defect"):
+        graph._construct(graph._terms[index], ())

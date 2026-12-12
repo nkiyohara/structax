@@ -5,10 +5,11 @@ from functools import reduce
 from operator import add
 from typing import Any
 
-from .. import checks, kernels
+from .. import kernels
 from ..errors import Unsupported
 from ..ir import ask, hold, measure
 from ..ir.statistics import sample_mean
+from ..ir.trace import current
 from ..methods import (
     Hutchinson,
     HutchPP,
@@ -149,7 +150,9 @@ XTRACE_REFERENCE = "E. N. Epperly, J. A. Tropp and R. J. Webber, SIMAX 45(1), 1â
 
 def complete_sketch(a, method):
     """A sketch as wide as the domain can visit every coordinate deterministically."""
-    return isinstance(method, (XTrace, XDiag)) and method.num_probes // 2 >= int(a.shape[1])
+    n = int(a.shape[1])
+    limits = current().limits
+    return method.num_probes // 2 >= n and (not n or limits is None or limits.max_column_loops != 0)
 
 
 def on_coordinates(a, evaluate):
@@ -177,7 +180,10 @@ def complete_estimate(a, method, key, *, diagonal):
 
 
 def exchangeable_sketch(a, method, key):
-    probes = sign_probes(a, key, method.num_probes // 2)
+    # A forbidden coordinate sweep leaves the original randomized method
+    # available. Keep the thin sketch strictly narrower than the operator.
+    count = min(method.num_probes // 2, max(1, int(a.shape[1]) - 1))
+    probes = sign_probes(a, key, count)
     images = operator_product(a, method)(probes)
     basis, triangular = kernels.qr(images)
     hold("basis", basis)
@@ -187,16 +193,13 @@ def exchangeable_sketch(a, method, key):
     return probes, images, basis, projectors
 
 
-def exchangeable_mean(probes, samples):
-    """Report no sampling error estimate when the probe directions are dependent.
-
-    Identical leave-one-out ranges can give identical samples even when they
-    miss part of the operator. Test the probes themselves, since a low-rank
-    operator can legitimately have a rank-deficient image.
-    """
-    _, singular, _ = kernels.svd(probes)
-    resolved = singular[-1] > checks.tolerance(max(probes.shape), probes.dtype) * singular[0]
-    return sample_mean(samples, resolved=resolved)
+def exchangeable_mean(samples):
+    """Leave-one-out samples are correlated, even for independent probe directions."""
+    mean = kernels.sum(samples / int(samples.shape[-1]), axis=-1)
+    measure(
+        "standard_error", kernels.zeros(mean.shape, dtype=kernels.real(mean).dtype) + float("nan")
+    )
+    return mean
 
 
 def exchangeable_samples(probes, images, basis, projectors, projected, *, diagonal):
@@ -227,7 +230,6 @@ def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
         return complete_estimate(a, method, key, diagonal=False)
     probes, images, basis, projectors = exchangeable_sketch(a, method, key)
     return exchangeable_mean(
-        probes,
         exchangeable_samples(
             probes,
             images,
@@ -256,7 +258,6 @@ def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array
     probes, images, basis, projectors = exchangeable_sketch(a, method, key)
     adjoint = a if hermitian in properties_of(a) else a.H
     return exchangeable_mean(
-        probes,
         exchangeable_samples(
             probes,
             images,

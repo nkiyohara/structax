@@ -447,6 +447,10 @@ cannot answer  solve(K, y), logdet(K)
 For a poorly conditioned float32 solve, pass
 `limits=stx.Limits(working_dtype="float64")` to `stx.plan` or `@stx.compute`.
 The plan widens intermediate work and casts the answer back to its query dtype.
+With verification enabled, the residual and backward error describe the rounded
+answer. The plan evaluates the original equation in working precision and uses
+the answer dtype for default tolerances. A cast can invalidate one column while
+the other columns remain usable.
 Input derivatives retain their input dtypes. Widening cannot recover information
 lost before the call. Enable `jax_enable_x64` before planning on JAX. A request
 for unsupported double precision raises a planning error.
@@ -464,6 +468,9 @@ uses a structured diagonal query, which can be cheap for `diag + low_rank`,
 a stored $J^\mathsf{T}J+\lambda I$, banded matrices and block diagonals.
 A matrix-free Jacobian may lack an affordable diagonal. Other candidates include
 block Jacobi and Chan's circulant approximation for Toeplitz matrices.
+For each feasible inverse, the planner prices preparation once and variable
+work per iteration with the selected cost model. All candidates use the same
+iteration budget. A cheaper step can still take more iterations to converge.
 Inspect `plan.explain()` to see which candidate was selected.
 `stx.CG(preconditioner=None)` disables automatic preconditioning.
 

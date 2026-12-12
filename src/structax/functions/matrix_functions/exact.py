@@ -116,7 +116,6 @@ def _complex_schur(entries):
     when=normal,
     where=lambda a: hermitian not in properties_of(a),
     forms=_stored,
-    verifies=(normal,),
     proof="Structax.Functions.normal_schur",
     reference="N. J. Higham, Functions of Matrices, 2008",
 )

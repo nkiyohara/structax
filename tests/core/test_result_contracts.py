@@ -7,7 +7,7 @@ import pytest
 
 import structax as stx
 from structax.fields import PyTreeNode, static
-from structax.result import _reject_exact_for_explicit_nan
+from structax.result import validate_nan_outputs
 
 
 def result(value, status=stx.Status.OK):
@@ -71,13 +71,13 @@ def test_explicit_nan_requires_inexact_results_even_when_ok(dtype):
     with pytest.raises(
         ValueError, match=r"output\['answers'\]\[1\].*stx\.results.*errors=\"raise\""
     ):
-        _reject_exact_for_explicit_nan(tree)
+        validate_nan_outputs(tree)
     assert stx.values(tree, errors=None)["answers"][1] == 1
 
 
 def test_explicit_nan_allows_inexact_results_and_ignores_static_metadata():
     tree = result(Record(result(np.ones(2)), metadata=np.array(1)))
-    _reject_exact_for_explicit_nan(tree)
+    validate_nan_outputs(tree)
     np.testing.assert_array_equal(stx.values(tree, errors="nan").data, np.ones(2))
 
 
@@ -87,7 +87,7 @@ def test_explicit_nan_validator_finds_exact_query_roots_in_mixed_trees(kind):
     query = stx.inertia(a) if kind == "inertia" else stx.einsum("i->i", np.arange(3))
     answers = stx.results({"trace": stx.trace(a), "exact": query})
     with pytest.raises(ValueError, match=r"output\['exact'\].*cannot represent"):
-        _reject_exact_for_explicit_nan(answers)
+        validate_nan_outputs(answers)
     np.testing.assert_array_equal(stx.values(answers, errors=None)["exact"], answers["exact"].value)
 
 
@@ -172,3 +172,33 @@ def test_mapped_column_status_preserves_both_roles(name):
         np.asarray(stx.values(result)),
         np.where(np.asarray(codes)[:, None, :], np.nan, np.asarray(data)),
     )
+
+
+def test_reject_integer_output_before_executing_a_sibling_callback():
+    calls = []
+
+    def action(x):
+        calls.append(x)
+        return 2 * x
+
+    with stx.use_backend("numpy"):
+        matrix = stx.linear(action, (2, 2), np.float64)
+        a = stx.diag(np.array([2.0, 3.0]), stx.hermitian)
+
+        @stx.compute(errors="nan")
+        def mixed(x):
+            return {"action": matrix @ x, "counts": stx.inertia(a)}
+
+        b = np.arange(2.0)
+        queries = mixed.build_queries(b)
+        planned = mixed.plan(b)
+        for call in (
+            lambda: stx.compute(queries, errors="nan"),
+            lambda: planned(queries, errors="nan"),
+            lambda: mixed(b),
+        ):
+            with pytest.raises(ValueError, match="counts.*cannot represent"):
+                call()
+            assert not calls
+        np.testing.assert_array_equal(mixed.results(b)["action"].unwrap(), 2 * b)
+        assert len(calls) == 1

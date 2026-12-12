@@ -133,6 +133,7 @@ def test_expected_quad_jax_grad_jvp(form):
         )
 
 
+@pytest.mark.torch
 def test_expected_quad_torch_autograd():
     torch = pytest.importorskip("torch")
     t = torch.tensor(0.7, dtype=torch.float64, requires_grad=True)
