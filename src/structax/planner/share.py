@@ -22,29 +22,63 @@ def discover(roots):
     return SharedInputs(frozenset(value for value, count in users.items() if count > 1))
 
 
-def repeated_fragments(graph):
-    """Find unpriced local products of the same SSA inputs in distinct invocations.
+def _fragments(candidate, actuals, numbers):
+    """Value-number local SSA after binding a call to its actual arguments."""
+    from ..ir import Value
+    from ..ir.program import live
 
-    Calls and form requests already have dedicated graph edges. A local
-    instruction can also be common after substituting actual arguments.
-    """
-    if len(graph.roots) < 2 or len({goal for goal, _ in graph.roots}) != 1:
-        return False
-    owners = {}
-    for i, (goal, actuals) in enumerate(graph.roots):
-        group = graph.candidates.get(goal, ())
-        if len(group) < 2:
+    if not candidate.body:
+        return
+    output = candidate.result.value
+    values = output if isinstance(output, tuple) else (output,)
+    arguments = tuple(v for _, args, _, _, times in candidate.holes if times for v in args)
+    # Match the work counted by fragment(). Common status checks must not
+    # trigger a search through unrelated policies.
+    numeric, _ = live(candidate.body, (*values, *arguments), values_only=True)
+    priced = {id(ins) for ins in numeric}
+    bound = dict(zip(candidate.params, actuals))
+    dependent = set(bound)
+    for ins in candidate.body:
+        # Regions have their own binding scope. Do not equate a captured
+        # value or a result of a subgoal with an outer parameter.
+        if not all(isinstance(v, Value) and v in bound for v in ins.inputs):
             continue
+        operands = tuple(bound[v] for v in ins.inputs)
+        key = ins.op, ins.static, operands
+        number = numbers.setdefault(key, len(numbers))
+        for slot, result in enumerate(ins.outputs):
+            bound[result] = number, slot
+        if not dependent.isdisjoint(ins.inputs):
+            dependent.update(ins.outputs)
+            if (
+                id(ins) in priced
+                and ins.work.flops > 0
+                and any(v.dtype != "key" and v.dtype.kind in "iufc" for v in ins.outputs)
+            ):
+                yield number
+
+
+def repeated_fragments(graph):
+    """Can the choice of a root implementation affect cross-call sharing?
+
+    A common operation in every alternative of both calls is already
+    merged by assembly and cannot change their relative costs.
+    """
+    if len(graph.roots) < 2:
+        return False
+    numbers = {}
+    seen = set()
+    optional = set()
+    for goal, actuals in graph.roots:
+        group = graph.candidates.get(goal, ())
+        counts = Counter()
         for candidate in group:
-            bound = dict(zip(candidate.params, actuals))
-            for ins in candidate.body:
-                if ins.op != "matmul" or not all(v in bound for v in ins.inputs):
-                    continue
-                if any(len(v.shape) != 2 or v.repeats for v in ins.inputs):
-                    continue
-                key = ins.op, ins.static, tuple(bound[v] for v in ins.inputs)
-                if owners.setdefault(key, i) != i:
-                    return True
+            counts.update(set(_fragments(candidate, actuals, numbers)))
+        choices = {key for key, count in counts.items() if count < len(group)}
+        if not seen.isdisjoint(choices) or not optional.isdisjoint(counts):
+            return True
+        seen.update(counts)
+        optional.update(choices)
     return False
 
 

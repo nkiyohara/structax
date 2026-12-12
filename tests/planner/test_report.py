@@ -604,3 +604,29 @@ def test_a_stack_fact_traces_the_promise_to_its_block_template():
     query = stx.solve(stack + stx.identity(4), np.ones(4), method=stx.CG(preconditioner=None))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert plan.relied_on == (("K.terms[0].operand", stx.positive_definite),)
+
+
+def test_key_remedy_uses_structured_refusal_and_method_contract():
+    from structax.errors import MissingQueryKey
+
+    class RandomTrace(Method):
+        probe_arguments = ("key",)
+
+    @reduction(Trace, method=RandomTrace)
+    def estimate(a: Operator, key):
+        if key is None:
+            raise MissingQueryKey("A random input is required.")
+        return kernels.sum(a.values)
+
+    rules = Rules((estimate,))
+    operator = stx.diag(np.arange(1.0, 5.0))
+    method = RandomTrace()
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.trace(operator, method=method), rules=rules)
+    assert failed.value.options == (f"pass key=<backend key> and keep method={method.describe()}",)
+    with pytest.raises(stx.PlanningError) as exact:
+        stx.plan(stx.trace(operator), rules=rules)
+    assert any(f"method={method.describe()}, key=..." in s for s in exact.value.options)
+    np.testing.assert_allclose(
+        stx.compute(stx.trace(operator, method=method, key=jax.random.key(4)), rules=rules), 10
+    )

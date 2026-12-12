@@ -98,10 +98,10 @@ class _Captures:
             return fn.__globals__[key]
         return fn.__defaults__[key] if kind == "default" else fn.__kwdefaults__[key]
 
-    def read(self, computed):
+    def read(self, trace):
         """Read every capture where Dynamo traces, which guards it."""
-        handed = [_hand(computed, self._get(*slot)) for slot in self.slots]
-        return handed, tuple(helper.read(computed) for _, _, helper in self.helpers)
+        handed = [_hand(trace, self._get(*slot)) for slot in self.slots]
+        return handed, tuple(helper.read(trace) for _, _, helper in self.helpers)
 
     def bind(self, objects, state, bind_factory):
         """The function, reading the traced values in place of the ones it captured."""
@@ -148,6 +148,13 @@ def _captures(fn, seen=()):
     return _Captures(fn, tuple(slots), tuple(helpers))
 
 
+@dataclass(frozen=True)
+class _Trace:
+    captures: _Captures
+    evaluate: FunctionType
+    objects: dict
+
+
 @assume_constant_result
 def prepare_compute(computed):
     """Keep captured objects with their graph, independent of earlier compilations."""
@@ -155,13 +162,14 @@ def prepare_compute(computed):
     captures = _captures(computed.build_queries)
     # The objects a trace names stay alive for as long as its graph may run.
     objects = {}
+    execute, bind_factory = computed.execute, computed.bind_factory
 
     def evaluate(args, kwargs, state):
         try:
-            build = captures.bind(objects, state, computed.bind_factory)
+            build = captures.bind(objects, state, bind_factory)
             args = tuple(_received(objects, *arg) for arg in args)
             kwargs = {name: _received(objects, *arg) for name, arg in kwargs.items()}
-            return computed.execute(build(*args, **kwargs))
+            return execute(build(*args, **kwargs))
         except Exception as error:
             # A compiled graph that calls this function, and AOT, raise as usual.
             trial = _trial.get()
@@ -171,7 +179,7 @@ def prepare_compute(computed):
             return None
 
     evaluate.__name__ = getattr(computed.build_queries, "__name__", "compute")
-    computed.trace = captures, nonstrict(evaluate), objects
+    computed.trace = _Trace(captures, nonstrict(evaluate), objects)
     return True
 
 
@@ -187,8 +195,8 @@ def _raise_failure():
 
 
 @assume_constant_result
-def _remember(computed, value):
-    computed.trace[2][id(value)] = value
+def _remember(trace, value):
+    trace.objects[id(value)] = value
     return True
 
 
@@ -204,24 +212,24 @@ def _followed(value, nested):
     return not nested or is_dataclass(value)
 
 
-def _hand(computed, value, path=()):
+def _hand(trace, value, path=()):
     """A value as Dynamo can pass it, beside what a builder may read through it."""
     module = isinstance(value, Module)
     if not module and _graphable(value):
         return "value", value, None
     if type(value) in (list, tuple):
         kind = "list" if type(value) is list else "tuple"
-        return kind, None, [_hand(computed, item, path) for item in value]
+        return kind, None, [_hand(trace, item, path) for item in value]
     if type(value) is dict:
-        items = {name: _hand(computed, item, path) for name, item in value.items()}
+        items = {name: _hand(trace, item, path) for name, item in value.items()}
         return "dict", None, items
     if not module:
-        _remember(computed, value)
+        _remember(trace, value)
     key = value if module else id(value)
     if any(value is seen for seen in path) or not _followed(value, bool(path)):
         return "object", id(value), None
     fields = {
-        name: _hand(computed, item, (*path, value))
+        name: _hand(trace, item, (*path, value))
         for name, item in vars(value).items()
         if not (module and name in _MODULE_STATE)
     }
@@ -251,16 +259,16 @@ def _received(objects, kind, value, fields):
 def compiled_compute(computed, receiver, args, kwargs):
     """Run a compute function where Dynamo is tracing."""
     prepare_compute(computed)
-    captures, evaluate, _ = computed.trace
+    trace = computed.trace
     if receiver is not None:
         args = (receiver, *args)
     handed = (
-        tuple(_hand(computed, arg) for arg in args),
-        {name: _hand(computed, arg) for name, arg in kwargs.items()},
+        tuple(_hand(trace, arg) for arg in args),
+        {name: _hand(trace, arg) for name, arg in kwargs.items()},
     )
-    state = captures.read(computed)
+    state = trace.captures.read(trace)
     _begin_trial()
     try:
-        return evaluate(*handed, state)
+        return trace.evaluate(*handed, state)
     finally:
         _raise_failure()

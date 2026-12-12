@@ -37,8 +37,8 @@ class Backend(Protocol):
 
     name: str
     key_shape: tuple[int, ...] = ()
-    key_dtype = np.int64
-    shared_input_hint = ""
+    key_dtype: type[np.integer] = np.int64
+    shared_input_hint: str = ""
 
     @staticmethod
     def plan_static(plan, *args):
@@ -244,7 +244,7 @@ class Backend(Protocol):
         """Return an explicit reason and remedy for unavailable working precision."""
         return None
 
-    outlines = False
+    outlines: bool = False
 
     @staticmethod
     def outline(function):

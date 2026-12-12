@@ -651,3 +651,31 @@ def test_loop_capture_is_local_and_resets_on_failure():
             assert not pool.submit(torch_loops._capturing.get).result()
             raise RuntimeError("loop capture failed")
         assert not torch_loops._capturing.get()
+
+
+def test_each_compilation_owns_its_opaque_inputs():
+    import gc
+    import weakref
+
+    from structax.backends import torch_capture as capture
+    from structax.backends.capture import ComputeBoundary
+    from structax.planner.structure import bind_factory
+
+    class Argument:
+        pass
+
+    def identity(value):
+        return value
+
+    boundary = ComputeBoundary(identity, bind_factory, identity)
+    capture.prepare_compute(boundary)
+    first = boundary.trace
+    value = Argument()
+    ref = weakref.ref(value)
+    capture._remember(first, value)
+    capture.prepare_compute(boundary)
+    assert boundary.trace.objects == {}
+    assert first.objects[id(value)] is value
+    del value, first
+    gc.collect()
+    assert ref() is None

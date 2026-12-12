@@ -182,6 +182,7 @@ class Refusal:
     need: Goal | None = None
     choice_label: tuple[str, "Operand"] | None = None
     option: str | None = None
+    missing_key: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,7 +197,7 @@ class GoalGraph:
     inputs: tuple[Value, ...]
     roots: tuple[tuple[Goal, tuple[Value, ...]], ...]
     candidates: dict[Goal, tuple[Candidate, ...]]
-    refusals: dict[Goal, tuple[Refusal, ...]]
+    refusals: dict[Goal, list[Refusal]]
     complete: bool
     structure: InputLayout
     rules: Rules

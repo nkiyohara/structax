@@ -6,7 +6,7 @@ from operator import add
 from typing import Any
 
 from .. import kernels
-from ..errors import Unsupported
+from ..errors import MissingQueryKey, Unsupported
 from ..ir import ask, hold, measure
 from ..ir.statistics import sample_mean
 from ..ir.trace import current
@@ -46,7 +46,7 @@ def apply_preconditioner(method, *, columns=False):
 def start_vector(a, key, shape):
     """Draw starting vectors in the operator's working precision; require a key."""
     if key is None:
-        raise Unsupported("pass key= for the iteration's starting vectors")
+        raise MissingQueryKey("pass key= for the iteration's starting vectors")
     return kernels.normal(key, shape=shape, dtype=working_precision(a))
 
 
@@ -59,7 +59,7 @@ def ritz_count(k, dimension):
 
 def _probe_key(key):
     if key is None:
-        raise Unsupported("pass key= for the estimator's probes")
+        raise MissingQueryKey("pass key= for the estimator's probes")
     return key
 
 

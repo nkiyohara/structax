@@ -29,7 +29,7 @@ from ..calculus.named import (
     trace_hutchpp,
     trace_xtrace,
 )
-from ..errors import Unsupported
+from ..errors import MissingQueryKey, Unsupported
 from ..fields import array_leaves
 from ..ir import Builder, ask, guard, hold, measure, norm_witness, require
 from ..ir.statistics import sample_mean
@@ -450,7 +450,7 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
     if k is None or not 0 < k < dimension:
         raise Unsupported(f"RandomizedSVD needs a partial count k smaller than {dimension}")
     if key is None:
-        raise Unsupported("pass key=... to svdvals to draw the RandomizedSVD sketch")
+        raise MissingQueryKey("pass key=... to svdvals to draw the RandomizedSVD sketch")
     width = min(k + int(method.oversampling), dimension - 1)
     # Project onto the shorter side by sampling the range on the longer side.
     if a.shape[0] < a.shape[1]:

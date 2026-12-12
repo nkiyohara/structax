@@ -8,6 +8,7 @@ expansion finished within the budget.
 """
 
 from collections import deque
+from collections.abc import Callable
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import fields, replace
@@ -15,21 +16,20 @@ from functools import lru_cache
 from inspect import Parameter, signature
 from itertools import chain, product
 from math import prod
-from typing import get_args, get_origin, get_type_hints
+from typing import get_args, get_origin
 
 from .. import kernels, operators
 from ..algebra import TensorNetwork
 from ..backends import by_name
 from ..calculus.preconditioners import nystrom, pivoted_cholesky
 from ..calculus.residual import original_action
-from ..calculus.soundness import verify_promises
 from ..egraph.operator_egraph import OperatorEGraph
-from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
+from ..errors import MissingQueryKey, PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
 from ..ir import Builder, Output, Region, Value, ask, guard
 from ..ir.program import deepest_repeats, instructions
 from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variation
-from ..kernels import Poly, Work, astype
+from ..kernels import Poly, Work
 from ..limits import Limits
 from ..methods import (
     Auto,
@@ -41,10 +41,10 @@ from ..operators import Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
+    DenseEntries,
     LeastSquares,
     Norm,
     QuadraticForm,
-    Query,
     TensorEntries,
     action_shape,
     action_signature,
@@ -53,17 +53,19 @@ from ..queries import (
 )
 from ..rules import Rules, forms
 from ..rules.forms import FormRequest, in_entry_template, working_dense
-from ..rules.forwarding import as_original
 from .expand import expand
 from .extract import assemble_feasible, extract
 from .formation import forms_coefficient
 from .fuse import fuse
 from .fusion import ColumnAgreement
 from .goals import (
+    Answer,
     Candidate,
     CandidateCost,
     Form,
+    Goal,
     GoalGraph,
+    Operand,
     Refusal,
     RewriteStep,
     answer_call,
@@ -73,9 +75,10 @@ from .goals import (
     uses_auto_method,
 )
 from .internal_queries import ResidualAction, RightHandSideEntries
+from .matching import AnswerBoundary, RuleMatch, rule_signature
 from .preconditioners import PreconditionerChoice
 from .saturate import saturate
-from .share import discover
+from .share import SharedInputs, discover
 from .structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
 from .trials import automatic_preconditioner
 
@@ -211,12 +214,6 @@ def search(
 
 
 @lru_cache(maxsize=256)
-def _signature(rule):
-    params = tuple(signature(rule.body).parameters)
-    return params, get_type_hints(rule.body).get(params[0], Operator)
-
-
-@lru_cache(maxsize=256)
 def _forms_use_independence(rule):
     try:
         parameter = signature(rule.forms).parameters.get("independent")
@@ -332,23 +329,30 @@ class _Search:
         self.limits = limits
         self.varied = varied
         self.verify_residuals = verify_residuals
-        self.placeholders = {}
-        self.saved_forms = {}
-        self.saved_inputs = set()
-        self.slices = {}
-        self.mapped_values = {}
-        self.schemas = {}
+        self.shared: SharedInputs
+        self.placeholders: dict[Form, Operator] = {}
+        self.saved_forms: dict[
+            tuple[bool, tuple[int, ...]],
+            dict[
+                tuple[Operand, Value | None],
+                tuple[Operator | tuple[Operator, ...], Value | None, Callable],
+            ],
+        ] = {}
+        self.saved_inputs: set[Value] = set()
+        self.slices: dict[Operand, Operator] = {}
+        self.mapped_values: dict[tuple[Operand, Value], Value] = {}
+        self.schemas: dict[Answer, tuple[tuple[tuple[int | Poly, ...], object], ...]] = {}
         self.dense_entry_limit = dense_entry_limit
         self.default_dense_entry_limit = dense_entry_limit
-        self.readout_limits = {}
+        self.readout_limits: dict[Operand, int] = {}
         self.rewrite_budget = limits.search_budget
         self.prune_column_loops = False
         self.defer_rewrites = True
         self.skipped_column_loops = False
         self.deferred_forms = False
-        self.candidates = {}
-        self.refusals = {}
-        self.active = set()
+        self.candidates: dict[Goal, tuple[Candidate, ...]] = {}
+        self.refusals: dict[Goal, list[Refusal]] = {}
+        self.active: set[Goal] = set()
         self.complete = True
         self.egraph = OperatorEGraph(rules, backend=backend)
         self.binding = rules.bind(by_name(backend))
@@ -444,7 +448,9 @@ class _Search:
         if not set(subject.values).issubset(params):
             raise ValueError(f"{rule.name}: the group's operator must use only its inputs")
         with builder:
-            kwargs = {"precondition": precondition} if "precondition" in _signature(rule)[0] else {}
+            kwargs = (
+                {"precondition": precondition} if "precondition" in rule_signature(rule)[0] else {}
+            )
             records = _joint_answers(builder, rule, group, rule.body(operator, group, **kwargs))
             values = tuple(
                 v for r in records for v in (r.value if isinstance(r.value, tuple) else (r.value,))
@@ -808,7 +814,7 @@ class _Search:
         return replace(operator, **updates) if updates else operator
 
     def _matches(self, rule, subject):
-        _, kind = _signature(rule)
+        _, kind = rule_signature(rule)
         if get_origin(kind) is tuple:
             types = get_args(kind)
             if len(types) == 2 and types[1] is Ellipsis and isinstance(subject, tuple):
@@ -937,7 +943,7 @@ class _Search:
                         and not available(rule.fallback_for)
                     ):
                         matching[rule] = tuple(
-                            self._trials(goal, rule, operator, None, rewrites, params, prefix)
+                            self._trials(RuleMatch(goal, rule, operator, rewrites, params, prefix))
                         )
                 return matching[rule]
 
@@ -1251,32 +1257,29 @@ class _Search:
                     result_shape = (
                         (current.operator.shape[0],) if isinstance(current, Apply) else ()
                     )
-            _, domain = _signature(rule)
+            _, domain = rule_signature(rule)
             subject = current if isinstance(current, domain) else current.operator
             if rule.shares and not self.shared.values:
                 return
             if not self._matches(rule, subject):
                 return
-            args = (
+            match = RuleMatch(
                 goal,
                 rule,
                 subject,
-                current,
                 rewrites,
                 params,
                 prefix if structured_rhs else (*layout, *prefix),
-                holes if structured_rhs else (*layout_holes, *holes),
-                factory,
+                tuple(holes) if structured_rhs else (*layout_holes, *holes),
+                boundary=AnswerBoundary(
+                    current, (*statuses, *rewrite_statuses), result_shape, from_saved_form
+                ),
+                factory=factory,
+                settings=settings,
             )
             if rule.choices is None:
                 if self._promises(goal, rule, current.operator):
-                    yield from self._trials(
-                        *args,
-                        settings=settings,
-                        from_saved_form=from_saved_form,
-                        statuses=(*statuses, *rewrite_statuses),
-                        flat_shape=result_shape,
-                    )
+                    yield from self._trials(match)
                 return
             refusals = self.refusals[goal]
             for index, (label, value) in enumerate(
@@ -1285,14 +1288,7 @@ class _Search:
                 start = len(refusals)
                 if self._promises(goal, rule, current.operator):
                     yield from self._trials(
-                        *args,
-                        choice_label=label,
-                        choice_index=index,
-                        choice=value,
-                        settings=settings,
-                        from_saved_form=from_saved_form,
-                        statuses=(*statuses, *rewrite_statuses),
-                        flat_shape=result_shape,
+                        match, choice_label=label, choice_index=index, choice=value
                     )
                 refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
 
@@ -1328,7 +1324,9 @@ class _Search:
         prefix_builder = self.builder(params)
         factory_choice = None
         matrix = query.operator
-        system = isinstance(query, Apply) and getattr(query.method, "_solves_system", False)
+        system = (
+            isinstance(query, Apply) and query.method is not None and query.method._solves_system
+        )
         if system:
             with prefix_builder:
                 matrix = operators.coefficient(query.operator)
@@ -1382,7 +1380,23 @@ class _Search:
                     rewrite_statuses=codes,
                 )
             )
-            yield from self._after_rewrites(goal, rewrites, routes)
+            # A delegated readout can return to an explicitly requested
+            # operand through a rewrite. Grant its allowance only while
+            # matching this operand, never to unrelated subgoals.
+            if (
+                rewrites
+                and self.readout_limits
+                and isinstance(query, (DenseEntries, TensorEntries))
+            ):
+                previous = self.dense_entry_limit
+                allowance = self.readout_limits.get(operand(operator, self.backend), 0)
+                self.dense_entry_limit = max(previous, allowance)
+                try:
+                    yield from self._after_rewrites(goal, rewrites, routes)
+                finally:
+                    self.dense_entry_limit = previous
+            else:
+                yield from self._after_rewrites(goal, rewrites, routes)
 
     def _preconditioner(self, a, method, builder):
         setting = method.preconditioner
@@ -1509,141 +1523,51 @@ class _Search:
                 for chosen in product(*chains):
                     yield tuple(option), chosen
 
-    def _trials(
-        self,
-        goal,
-        rule,
-        subject,
-        query,
-        rewrites,
-        params,
-        prefix,
-        prefix_holes=(),
-        factory=None,
-        *,
-        choice_label=None,
-        choice_index=0,
-        choice=None,
-        settings=None,
-        from_saved_form=False,
-        statuses=(),
-        flat_shape=None,
-    ):
-        operator = query.operator if query is not None else subject
+    def _trials(self, match: RuleMatch, *, choice_label=None, choice_index=0, choice=None):
+        goal, rule, operator = match.goal, match.rule, match.operator
+        factory, prefix, rewrites = match.factory, match.prefix, match.rewrites
         source = None
-        names, _ = _signature(rule)
         for requests, chains in self._producers(goal, rule, operator):
             forms = tuple(pair for chain in chains for pair in chain)
-            inputs = [subject]
-            if rule.forms is not None:
-                inputs.append(tuple(self._form_template(chain[-1]) for chain in chains))
-            args = {}
-            if query is not None and not isinstance(subject, Query):
-                supplied = ("requests", "choice") if rule.choices is not None else ("requests",)
-                args = {
-                    n: getattr(query, n)
-                    for n in names[len(inputs) :]
-                    if n not in supplied and n != "bindings"
-                }
-            if rule.choices is not None:
-                args["choice"] = choice
-            if "requests" in names:
-                args["requests"] = requests
-            builder = self.builder(params)
+            inputs = tuple(self._form_template(chain[-1]) for chain in chains)
+            builder = self.builder(match.params)
             try:
                 with builder:
-                    result = verify_promises(operator, rule.invoke(*inputs, **args))
-                    if (template := self.placeholders.get(goal)) is not None:
-                        result = in_entry_template(result, template, rule.name)
-                    if query is not None:
-                        if goal not in self.schemas:
-                            self.schemas[goal] = builder.descriptions(make_query(goal, params))
-                        expected = self.schemas[goal]
-                        parts = result if isinstance(result, tuple) else (result,)
-                        # An exact integral answer is cast to the floating or complex
-                        # dtype its query declares; any other mismatch is a faulty rule.
-                        if from_saved_form:
-                            rewritten_expected = builder.descriptions(query)
-                            if len(parts) == len(rewritten_expected):
-                                parts = tuple(
-                                    astype(v, dtype=dtype)
-                                    if v.dtype.kind in "biu" and dtype.kind in "fc"
-                                    else v
-                                    for v, (_, dtype) in zip(parts, rewritten_expected, strict=True)
-                                )
-                            actual_rewritten = tuple((v.shape, v.dtype) for v in parts)
-                            if actual_rewritten != rewritten_expected:
-                                raise ValueError(
-                                    f"{rule.name} returned {actual_rewritten}; "
-                                    f"expected {rewritten_expected}"
-                                )
-                            if len(parts) == len(expected):
-                                parts = tuple(
-                                    as_original(v, dtype)
-                                    for v, (_, dtype) in zip(parts, expected, strict=True)
-                                )
-                                result = parts if isinstance(result, tuple) else parts[0]
-                        elif len(parts) == len(expected):
-                            parts = tuple(
-                                astype(v, dtype=dtype)
-                                if v.dtype.kind in "biu" and dtype.kind in "fc"
-                                else v
-                                for v, (_, dtype) in zip(parts, expected, strict=True)
-                            )
-                            result = parts if isinstance(result, tuple) else parts[0]
-                        source_shape = flat_shape
-                        if rewrites and isinstance(query, TensorEntries):
-                            source_shape = operator.tensor_shape
-                        elif rewrites and isinstance(query, (Apply, QuadraticForm)):
-                            source_shape = builder.descriptions(query)[0][0]
-                        if (
-                            source_shape is not None
-                            and len(parts) == 1
-                            and parts[0].shape == source_shape
-                            and parts[0].shape != expected[0][0]
-                        ):
-                            result = kernels.reshape(parts[0], shape=expected[0][0])
-                            parts = (result,)
-                        actual = tuple((v.shape, v.dtype) for v in parts)
-                        if actual != expected:
-                            raise ValueError(f"{rule.name} returned {actual}; expected {expected}")
-                        if statuses:
-                            parts = tuple(guard(v, *statuses) for v in parts)
-                            result = parts if isinstance(result, tuple) else parts[0]
-                        result = builder.result(result, tuple(builder.diagnostics.items()))
+                    result = match.trace(
+                        builder,
+                        inputs,
+                        requests,
+                        choice,
+                        self.placeholders.get(goal) if isinstance(goal, Form) else None,
+                        self.schemas,
+                    )
             except Unsupported as exc:
                 reason = str(exc)
                 option = (
-                    f"pass key=... for approximate {type(query).__name__} ({reason})"
-                    if settings is not None and reason.startswith("pass key=")
+                    f"pass key=... for approximate {match.goal.query.__name__} ({reason})"
+                    if isinstance(match.goal, Answer)
+                    and match.settings is not None
+                    and isinstance(exc, MissingQueryKey)
                     else None
                 )
-                self.refusals[goal].append(Refusal(goal, rule, option or reason, option=option))
+                self.refusals[goal].append(
+                    Refusal(
+                        goal,
+                        rule,
+                        option or reason,
+                        option=option,
+                        missing_key=isinstance(exc, MissingQueryKey),
+                    )
+                )
                 continue
-            if query is None:
+            if match.boundary is None:
                 values = operand(result, self.backend).values
                 checks = ()
             else:
-                values = result.value if isinstance(result.value, tuple) else (result.value,)
-                checks = (
-                    result.status,
-                    *(v for _, v in result.diagnostics),
-                    *builder.held.values(),
-                )
-                if builder.norm_direction is not None:
-                    direction = builder.norm_direction
-                    if not isinstance(query, LeastSquares) or (
-                        direction.shape,
-                        direction.dtype,
-                    ) != (values[0].shape, values[0].dtype):
-                        raise ValueError(
-                            f"{rule.name}: a norm witness must match the least-squares "
-                            "solution shape and dtype"
-                        )
-                    checks += (direction,)
+                values, checks = match.boundary.roots(builder, rule.name, result)
             holes = tuple(
                 (*answer_call(smaller, self.backend), output, columns, times)
-                for smaller, output, columns, times in (*prefix_holes, *builder.holes)
+                for smaller, output, columns, times in (*match.prefix_holes, *builder.holes)
             )
             args = tuple(v for _, actuals, *_ in holes for v in actuals)
             args += tuple(v for form, _ in forms for v in form.operators.values)
@@ -1676,7 +1600,7 @@ class _Search:
                     body,
                     holes,
                     self.dense_entry_limit,
-                    result=result if query is None else None,
+                    result=result if match.boundary is None else None,
                 ):
                     self._refuse_formation(goal, rule, prod(map(int, operator.shape)))
                     continue
@@ -1717,7 +1641,7 @@ class _Search:
                 # Rewritten routes can depend on checks of alternative pivots.
                 scored_holes = (
                     _numeric_holes(body, values, holes)
-                    if query is not None
+                    if isinstance(goal, Answer)
                     and self.verify_residuals
                     and result.diagnostics
                     and source == goal.operator
@@ -1729,7 +1653,7 @@ class _Search:
                     source,
                     rewrites,
                     forms,
-                    params,
+                    match.params,
                     scored_holes,
                     body,
                     result,
@@ -1746,7 +1670,7 @@ class _Search:
                     ),
                     choice_label=choice_label,
                     choice_index=choice_index,
-                    settings=settings,
+                    settings=match.settings,
                     norm_direction=builder.norm_direction,
                 )
 

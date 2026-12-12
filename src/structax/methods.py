@@ -36,6 +36,8 @@ class Method(PyTreeNode):
     """A named algorithm, usually approximate unless its class declares ``exact``."""
 
     exact: ClassVar[bool] = False
+    # Extra query arguments needed to try this method when explaining a refusal.
+    probe_arguments: ClassVar[tuple[str, ...]] = ()
     _solves_system: ClassVar[bool] = False
     _supports_preconditioner: ClassVar[bool] = False
 
@@ -432,6 +434,7 @@ class Lanczos(_Iteration):
     ‖A v − θ v‖ is at most `rtol · max |θ|`. C. Lanczos, J. Res. NBS 45 (1950).
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
     rtol: float | None = static(default=None)
     max_iterations: int | None = static(default=None)
 
@@ -444,6 +447,7 @@ class RandomizedSVD(Method):
     `k + oversampling` columns, fewer than the shorter dimension of the operator.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
     oversampling: int = static(default=10)
     power_iterations: int = static(default=2)
 
@@ -461,6 +465,7 @@ class LOBPCG(_Iteration):
     A. V. Knyazev, SIAM J. Sci. Comput. 23 (2001).
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
     preconditioner_requirement: ClassVar[Property] = positive_definite
     rtol: float | None = static(default=None)
     max_iterations: int | None = static(default=None)
@@ -491,6 +496,7 @@ class Hutchinson(Method):
     without it, such a solve is exact.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -508,6 +514,7 @@ class HutchPP(Method):
     The derivative holds the sketch basis fixed and estimates tr(dA).
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -530,6 +537,7 @@ class XTrace(Method):
     The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -552,6 +560,7 @@ class XDiag(Method):
     The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -576,6 +585,7 @@ class SLQ(Method):
     selects the derivative. Without a solve method, inverse actions are exact.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     num_steps: int = static(default=30)
     inner_method: Method | None = None

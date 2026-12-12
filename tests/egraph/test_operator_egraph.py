@@ -443,7 +443,10 @@ def test_plan_saturates_an_operand_created_by_a_delegated_query():
 
     a = stx.diag(np.array([2.0, 3.0]))
     with stx.use_backend("numpy"):
-        plan = stx.plan(TensorEntries(operator=a), rules=Rules((unwrap, delegated, entries)))
+        rules = Rules((unwrap, delegated, entries))
+        with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+            stx.plan(TensorEntries(operator=a), rules=rules, limits=stx.Limits(max_dense_entries=3))
+        plan = stx.plan(TensorEntries(operator=a), rules=rules)
         np.testing.assert_array_equal(plan(TensorEntries(operator=a)), np.diag(a.values))
     (step,) = plan.rewrite_steps
     assert step.rule is unwrap

@@ -305,7 +305,7 @@ def _key_option(graph, query, failures):
     if (
         query.method is not None
         and query.key is None
-        and any(r.reason.startswith("pass key=") for r in failures)
+        and any(r.missing_key for r in failures)
         and _trial_query(graph, query, key=Value((), "key"))
     ):
         return f"pass key=<backend key> and keep method={query.method.describe()}"
@@ -316,11 +316,23 @@ def _auto_option(graph, query, label):
     if (
         query.method is None
         and isinstance(query, Apply)
-        and label.startswith("solve(")
+        and report.solve_source(graph, query) is not None
         and _trial_query(graph, query, method=Auto())
     ):
         return f"stx.{label.rpartition(')')[0]}, method=stx.Auto())"
     return None
+
+
+def _query_options(node, method):
+    """Build a probe from the method contract, independent of its display name."""
+    options = {"method": method}
+    if method is None:
+        return options
+    if "key" in method.probe_arguments and node.key is None:
+        options["key"] = Value((), "key")
+    if "k" in method.probe_arguments and hasattr(node, "k") and node.k is None:
+        options["k"] = 1
+    return options
 
 
 def _remedies(graph, index, paths, operators, questions):
@@ -338,25 +350,6 @@ def _remedies(graph, index, paths, operators, questions):
     unchanged = object()
     prefix = label.rpartition(")")[0].split(", method=")[0]
 
-    def query_options(node, method):
-        options = dict(method=method)
-        name = type(method).__name__
-        if name in (
-            "Lanczos",
-            "LOBPCG",
-            "RandomizedSVD",
-            "SLQ",
-            "Hutchinson",
-            "HutchPP",
-            "XTrace",
-            "XDiag",
-        ):
-            if node.key is None:
-                options["key"] = Value((), "key")
-            if hasattr(node, "k") and node.k is None:
-                options["k"] = 1
-        return options
-
     def unknown_real_weight(weight):
         return (
             not isinstance(weight, PositiveScalar)
@@ -371,7 +364,7 @@ def _remedies(graph, index, paths, operators, questions):
             if isinstance(node, Query):
                 source = operand(node, backend)
                 options = (
-                    query_options(node, method)
+                    _query_options(node, method)
                     if source == original and method is not unchanged
                     else {}
                 )
@@ -470,7 +463,7 @@ def _remedies(graph, index, paths, operators, questions):
                 [r for r in failures if r.missing_kernel in candidate.kernels],
             )
 
-    if isinstance(query, Apply) and getattr(query.method, "_solves_system", False):
+    if isinstance(query, Apply) and query.method is not None and query.method._solves_system:
         with Builder(graph.inputs, default_dtype=graph.default_dtype):
             no_solve = coefficient(query.operator) is None
         if no_solve and try_plan(graph.limits, method=None) is None:
@@ -488,7 +481,7 @@ def _remedies(graph, index, paths, operators, questions):
         if method == query.method:
             continue
         name = method.describe()
-        required = query_options(query, method)
+        required = _query_options(query, method)
         arguments = ", ".join(
             f"{key}=..." if key == "key" else f"{key}={value}"
             for key, value in required.items()
@@ -569,7 +562,7 @@ def planning_error(graph, *, work=None):
         changes = {}
         equal_axes = []
         for query, op, _, label in questions:
-            if label.startswith("solve(") or isinstance(query, LogDet):
+            if isinstance(query, LogDet) or report.solve_source(graph, query) is not None:
                 equal_axes.append(op.shape)
             if isinstance(query, Apply) and isinstance(query.vector, Value):
                 equal_axes.append((op.shape[1], query.vector.shape[0]))
@@ -661,7 +654,7 @@ def planning_error(graph, *, work=None):
 
     def need_reason(refusal):
         reason = refusal.reason
-        if refusal.need and reason.startswith("needs "):
+        if refusal.need is not None:
             path = report.path_of(_subject(refusal.need), paths)
             if path:
                 return f"{reason} of {path}"

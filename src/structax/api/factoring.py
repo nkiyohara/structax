@@ -14,8 +14,9 @@ from ..ir import Region, Value, run
 from ..ir.trace import project
 from ..limits import Limits
 from ..operators import Factored, Operator
-from ..planner.goals import operand
+from ..planner.goals import Operand, operand
 from ..planner.structure import (
+    InputLayout,
     bind_inputs,
     input_slots,
     separate_inputs,
@@ -66,6 +67,7 @@ def factor(
         raise TypeError(
             f"Expected an operator, got {type(a).__name__}. Wrap arrays with stx.dense(...)."
         )
+    functions: tuple[Callable[..., Query] | SupportsFactorQuery, ...]
     if for_queries is None:
         functions = (solve, sample) if positive_definite in infer(a, rules) else (solve,)
     else:
@@ -78,10 +80,12 @@ def factor(
         raise ValueError("factor needs at least one query function in for_queries")
     structure, inputs = separate_inputs(a)
     backend = by_name(structure.backend)
-    symbols = tuple(Value(s.shape, s.dtype) for s in input_slots(structure))
+    symbols = tuple(
+        Value(tuple(map(kernels.Poly.constant, s.shape)), s.dtype) for s in input_slots(structure)
+    )
     source = bind_inputs(structure, symbols)
     dtype = kernels.resolve_dtype(a.dtype or "real", (), backend.default_dtype)
-    key = Value(backend.key_shape, "key")
+    key = Value(tuple(map(kernels.Poly.constant, backend.key_shape)), "key")
     queries = tuple(_factor_query(function, source, dtype, key) for function in functions)
     question, actuals = separate_inputs(queries, backend=structure.backend)
     try:
@@ -103,7 +107,7 @@ def factor(
     source_values = tuple(remap.get(id(v), v) for v in symbols)
     source = bind_inputs(structure, source_values)
     bindings = dict(zip(source_values, arrays, strict=True))
-    chosen = {}
+    chosen: dict[Operand, tuple[InputLayout, tuple[int, ...]]] = {}
     for goal, form in reversed(planned._assembled.forms.items()):
         chosen.setdefault(goal.operators, form)
     if for_queries is None:
@@ -117,7 +121,7 @@ def factor(
             ):
                 chosen[goal.operators] = form
 
-    positions = {}
+    positions: dict[int, Value] = {}
     retained = set()
 
     def keep(form):
@@ -245,7 +249,7 @@ class QueryFactory:
         if self.argument == "key":
             return self.function(operator, key)
         axis = 1 if self.argument == "input_vector" else 0
-        return self.function(operator, Value((operator.shape[axis],), dtype))
+        return self.function(operator, Value((kernels.Poly.constant(operator.shape[axis]),), dtype))
 
 
 def _factor_query(function, source, dtype, key):

@@ -145,6 +145,17 @@ def test_a_product_of_twelve_grams_plans_quickly():
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert perf_counter() - start < 0.5
     np.testing.assert_array_equal(plan(query), expected)
+    from structax.rules import forms
+
+    (contraction,) = (
+        c
+        for group in plan._graph.candidates.values()
+        for c in group
+        if c.rule and c.rule.name == "apply_selection_contraction"
+    )
+    assert len(contraction.forms) == 12
+    assert all(goal.shape == forms.diagonal for goal, _ in contraction.forms)
+    assert not contraction.holes
 
 
 def test_gram_chain_preserves_shared_and_constrained_splits():

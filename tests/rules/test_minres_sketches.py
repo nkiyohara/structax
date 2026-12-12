@@ -272,15 +272,29 @@ def test_complete_sketch_inverse_derivatives_use_the_inner_solver():
 
 def test_xdiag_inverse_cg_without_forming():
     d = jnp.arange(1.0, 21.0)
-    result = stx.results(
-        stx.diagonal(
-            stx.inv(stx.diag(d, stx.positive_definite)),
-            method=stx.XDiag(20, inner_method=stx.CG(preconditioner=None)),
-            key=jax.random.key(7),
-        ),
-        limits=stx.Limits(max_dense_entries=0),
+    key = jax.random.key(7)
+    query = stx.diagonal(
+        stx.inv(stx.diag(d, stx.positive_definite)),
+        method=stx.XDiag(20, inner_method=stx.CG(rtol=1e-12, preconditioner=None)),
+        key=key,
     )
-    assert result.ok
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    result = plan.results(query)
+    # Independently project each held-out inverse action using an SVD.
+    probes = np.asarray(kernels.rademacher(key, shape=(20, 10), dtype=d.dtype))
+    inverse = np.diag(1 / np.asarray(d))
+    images = inverse @ probes
+    samples = []
+    for i, probe in enumerate(probes.T):
+        other = np.delete(images, i, axis=1)
+        projected = (other @ np.linalg.pinv(other)) @ inverse
+        samples.append(np.diag(projected) + probe * ((inverse - projected) @ probe))
+    np.testing.assert_allclose(result.unwrap(), np.mean(samples, axis=0), rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(
+        result.diagnostics.sample_spread, np.std(samples, axis=0, ddof=1), rtol=1e-10, atol=1e-12
+    )
+    assert np.isnan(result.diagnostics.standard_error).all()
+    assert "diagonal_xdiag" in {rule.name for rule in plan.rules_used}
 
 
 @pytest.mark.parametrize("factory", [stx.XTrace, stx.XDiag])

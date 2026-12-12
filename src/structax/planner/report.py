@@ -86,6 +86,14 @@ def right_hand_sides(graph):
     }
 
 
+def solve_source(graph, query):
+    """Recover the coefficient of a solve even for normalized weighted sums."""
+    if not isinstance(query, Apply):
+        return None
+    with _report_builder(graph, graph.inputs):
+        return coefficient(query.operator)
+
+
 def questions(graph, names=None):
     """The user's queries with their original operator, path and display label, in order."""
     entries, indices = [], {}
@@ -94,8 +102,7 @@ def questions(graph, names=None):
         query = make_query(goal, values, selected=False)
         # Inverting a normalized weighted solve may transform a symbolic weight.
         # Its input expression still provides a stable identity for the displayed root.
-        with _report_builder(graph, values):
-            original = coefficient(query.operator) if isinstance(query, Apply) else None
+        original = solve_source(graph, query)
         if original is not None:
             root = original
         elif query.operator.inverse_source is not None:
@@ -459,25 +466,18 @@ def with_key_options(graph, error):
         if {"stored_entries", "flops"} & resources.keys()
         else set()
     )
-    keys = tuple(
-        dict.fromkeys(
-            refusal.option
-            for goal, refusals in graph.refusals.items()
-            if goal in limited_roots or not graph.candidates.get(goal)
-            for refusal in refusals
-            if refusal.option is not None
-        )
+    refusals = tuple(
+        refusal
+        for goal, group in graph.refusals.items()
+        if goal in limited_roots or not graph.candidates.get(goal)
+        for refusal in group
+        if refusal.option is not None
     )
-    if not keys and len(error.options) < 3:
+    if not refusals and len(error.options) < 3:
         return error
-    reasons = tuple(dict.fromkeys((*error.missing, *keys)))
+    reasons = tuple(dict.fromkeys((*error.missing, *(r.option for r in refusals))))
     options = tuple(
-        dict.fromkeys(
-            (
-                *error.options,
-                *(key for key in keys if not key.startswith("pass key=... for approximate")),
-            )
-        )
+        dict.fromkeys((*error.options, *(r.option for r in refusals if not r.missing_key)))
     )
     return PlanningError(
         error.query,
