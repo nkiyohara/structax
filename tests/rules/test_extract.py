@@ -358,8 +358,17 @@ def _policy_cost(graph, policy):
                 else 1
             )
         first = choice.cost.action_calls if graph.limits.cost_model is None else choice.cost.seconds
-        cost = first, choice.cost.work.flops, choice.cost.work.stored_entries, choice.cost.size
-        work.append(tuple(calls * component for component in cost))
+        # At fixed sizes the exact values add linearly. Avoid expanding the
+        # same symbolic polynomials for every policy in the exhaustive oracle.
+        amount = choice.cost.work
+        work.append(
+            (
+                calls * first,
+                calls * amount.flops.value,
+                calls * amount.stored_entries.value,
+                calls * choice.cost.size,
+            )
+        )
         if any(pin is not None and pin is not policy[form] for form, pin in choice.forms):
             return False
         return all(visit(form, 1) for form, _ in choice.forms) and all(
@@ -424,13 +433,9 @@ def test_cost_matches_exhaustive_policies_on_gram_chains_and_ordinary_workloads(
             query = stx.diagonal(reduce(matmul, factors))
             plans.append(stx.plan(query, limits=stx.Limits(max_dense_entries=0)))
     for plan in plans:
-
-        def score(policy):
-            first, flops, memory, size = _policy_cost(plan._graph, policy)
-            return first, float(flops), float(memory), size
-
-        optimum = min(map(score, _reachable_policies(plan._graph)))
-        assert score(plan._choice) == optimum
+        graph = plan._graph
+        optimum = min(_policy_cost(graph, policy) for policy in _reachable_policies(graph))
+        assert _policy_cost(graph, plan._choice) == optimum
 
 
 @pytest.mark.parametrize(

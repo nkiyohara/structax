@@ -10,18 +10,18 @@ the repository.
 
 ## Setting up
 
-Structax uses [uv](https://docs.astral.sh/uv/). Clone the repository and run the fast
-suite; uv creates the environment on the first run.
+Structax uses [uv](https://docs.astral.sh/uv/). Run the development checks after cloning.
+uv creates the environment on the first run.
 
 ```sh
 git clone https://github.com/nkiyohara/structax
 cd structax
-uv run pytest
+uv run --inexact python scripts/run_tests.py smoke
 ```
 
 | What | Command |
 |---|---|
-| The fast suite, with a smoke run of the fuzzer | `uv run pytest` |
+| The default suite, with a smoke run of the fuzzer | `uv run pytest` |
 | Lint and formatting | `uvx ruff check .` and `uvx ruff format --check .` |
 | PyTorch | `uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu`, then `uv run --no-sync pytest -k torch` |
 | Flax | `uv run --extra flax pytest tests/backends/test_flax_interop.py` |
@@ -46,9 +46,20 @@ Full column fuzzers, large size checks, complete application examples and additi
 also be dispatched manually. Preserve the original cases when adding a smaller
 representative, and check both collections with `uv run pytest --collect-only -q -m ""`.
 
-To reproduce the four-worker Python job, use
-`uv run pytest -n 4 --dist worksteal -q --durations=60` in an environment without
-PyTorch. Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
+For a short edit cycle, run the smoke command above and the affected modules
+or node IDs, for example `uv run --inexact pytest -qx tests/core/test_factor.py`.
+The smoke tests exercise operator laws, error handling, reuse, JIT and gradients,
+extension contracts and an exhaustive planner comparison. Keep the complete
+checks for integration.
+
+Each Python version runs three jobs. Use
+`uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
+in an environment without PyTorch to reproduce one. Substitute `operators`
+for the core, algebra, e-graph and structured operator tests, or `remaining`
+for everything else except the documentation job. The last group includes
+new test directories automatically. A version passes when all its groups pass.
+
+Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
 to avoid nested CPU thread pools. Worker cleanup retains reusable plans and JAX executables
 while resident memory stays below 2 GiB, then clears the caches at module boundaries.
 Workers share an ephemeral compilation cache, created empty for each pytest session

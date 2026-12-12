@@ -36,3 +36,18 @@ def test_test_filenames_describe_their_subject():
         for path in root.rglob("test_*.py")
         if opaque.intersection(path.stem.split("_"))
     ]
+
+
+def test_python_ci_partitions_the_suite_exactly_once():
+    import runpy
+
+    root = Path(__file__).resolve().parents[2]
+    targets = runpy.run_path(str(root / "scripts/run_tests.py"))["targets"]
+    includes = [Path(p) for suite in ("rules", "operators") for p in targets(suite)]
+    excludes = {Path(p.removeprefix("--ignore=")) for p in targets("remaining")}
+    docs = Path("tests/architecture/test_docs.py")
+    assert excludes == {*includes, docs}
+    assert len(includes) == len(set(includes))
+    assert all((root / p).is_dir() for p in includes)
+    assert all(p.parent == Path("tests") for p in includes)
+    assert (root / docs).is_file()

@@ -210,7 +210,9 @@ isolation (#41) and joint optimization (#42). The ordinary objective is forward.
 
 ## Running and protecting the checks
 
-Run `python3 scripts/check_architecture.py` for the local gate. Use
+During edits, run `uv run --inexact python scripts/run_tests.py smoke` and the
+tests for the changed behavior. Run `python3 scripts/check_architecture.py` for
+the local gate. Use
 `uv run --inexact python scripts/check_ledger.py origin/main` to compare against a local base
 ref. Run `uv run --inexact pytest -n auto --dist worksteal -q` for the default
 suite. The optional local edit hook reads the literal paths in CODEOWNERS.

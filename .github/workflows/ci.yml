@@ -35,23 +35,75 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: uv run --no-sync python scripts/check_ledger.py "$BASE_SHA"
 
-  python:
+  py311:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
+    timeout-minutes: 45
+    strategy: &python-matrix
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        suite: [rules, operators, remaining]
     env:
-      UV_PYTHON: ${{ matrix.python }}
-    steps:
+      UV_PYTHON: "3.11"
+    steps: &python-steps
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - run: uv run --locked ruff check .
-      - run: uv run --locked ruff format --check .
-      - run: uv run --locked pytest -n auto --dist worksteal -q --ignore=tests/architecture/test_docs.py
+      - run: uv sync --locked
+      - if: matrix.suite == 'rules'
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+      - run: uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}" -n auto --dist worksteal --durations=10
+
+  py312:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.12"
+    steps: *python-steps
+
+  py313:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.13"
+    steps: *python-steps
+
+  py314:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.14"
+    steps: *python-steps
+
+  py315:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.15"
+    steps: *python-steps
+
+  # Keep the required checks stable. A failed, skipped or cancelled suite
+  # cannot pass its version's check, even if the other versions succeed.
+  python:
+    name: python (3.${{ matrix.minor }})
+    needs: [py311, py312, py313, py314, py315]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        minor: [11, 12, 13, 14, 15]
+    steps:
+      - name: Require all three suites
+        env:
+          RESULT: ${{ needs[format('py3{0}', matrix.minor)].result }}
+        run: test "$RESULT" = success
 
   torch:
     runs-on: ubuntu-latest
