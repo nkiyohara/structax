@@ -485,6 +485,7 @@ class JAX(Backend):
         initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
 
     name = "jax"
+    supports_implicit_ad = True
     stop_gradient = staticmethod(jax.lax.stop_gradient)
     polygamma = staticmethod(special.polygamma)
     gammaln = staticmethod(special.gammaln)

@@ -76,14 +76,11 @@ def _solve(
     if max_iterations < 0 or not isfinite(stability_margin) or stability_margin < 0:
         raise ValueError("iteration count and stability_margin must be nonnegative and finite")
     backend = backend_of(a, b, q, r)
-    if backend.name == "numpy":
+    if not backend.supports_implicit_ad:
         raise Unsupported("Dense Riccati solves use JAX or PyTorch arrays")
     from .implicit import find_root
 
-    if backend.name == "jax":
-        import jax.numpy as jnp
-
-        a, b, q, r = map(jnp.asarray, (a, b, q, r))
+    a, b, q, r = map(backend.asarray, (a, b, q, r))
     xp = array_namespace(a, b, q, r)
     if any(x.ndim != 2 or canonical_dtype(x).kind not in "fc" for x in (a, b, q, r)):
         raise TypeError("a, b, q and r must be inexact matrices on one backend")
@@ -606,10 +603,7 @@ def solve_lyapunov_factor(
     """
     if not isinstance(a, Operator):
         raise TypeError("a must be a Structax operator")
-    if backend_of(a, b).name == "jax":
-        import jax.numpy as jnp
-
-        b = jnp.asarray(b)
+    b = backend_of(a, b).asarray(b)
     xp = array_namespace(b)
     n = a.shape[0]
     if len(b.shape) != 2 or not n or not b.shape[1] or a.shape != (n, n) or b.shape[0] != n:
@@ -772,10 +766,8 @@ def finite_horizon_lqr(
         offset,
         x0,
     )
-    if backend_of(*values).name == "jax":
-        import jax.numpy as jnp
-
-        values = tuple(None if v is None else jnp.asarray(v) for v in values)
+    backend = backend_of(*values)
+    values = tuple(None if v is None else backend.asarray(v) for v in values)
     (
         a,
         b,

@@ -42,18 +42,6 @@
 "structax.planner.structure:separate_inputs:backend:backend_of(*queries.arrays).name" = 1
 "structax.planner.structure:torch_input_binding:framework:torch.Tensor" = 1
 "structax.planner.structure:torch_input_binding:framework:torch.utils._pytree.tree_flatten" = 1
-"structax.riccati:_solve:framework:jax.numpy" = 1
-"structax.riccati:finite_horizon_lqr:framework:jax.numpy" = 1
-"structax.riccati:solve_lyapunov_factor:framework:jax.numpy" = 1
-"structax.scaling:_attach_derivative:framework:jax.tree.flatten" = 1
-"structax.scaling:_attach_derivative:framework:torch.utils._pytree.tree_flatten" = 1
-"structax.scaling:_iterate:framework:jax.lax" = 1
-"structax.scaling:_sensitivity:framework:jax.lax" = 1
-"structax.scaling:matrix_scaling:framework:jax.lax" = 1
-"structax.scaling:matrix_scaling:framework:jax.numpy" = 1
-"structax.scaling:matrix_scaling:framework:torch" = 1
-"structax.serialization.operators:_converter:framework:jax.numpy" = 1
-"structax.serialization.operators:_converter:framework:torch" = 1
 "structax:__getattr__:dynamic:_import_module(f'{__name__}.{name}')" = 1
 
 [cycles]

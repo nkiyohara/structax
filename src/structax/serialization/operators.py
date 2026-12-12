@@ -248,21 +248,6 @@ def save_operator(operator: Operator, path, *, codecs=None, library=None) -> Non
     _atomic_write(path, lambda stream: np.savez_compressed(stream, **arrays))
 
 
-def _converter(backend):
-    by_name(backend)
-    if backend == "numpy":
-        return np.asarray
-    if backend == "jax":
-        import jax.numpy as jnp
-
-        return jnp.asarray
-    if backend == "torch":
-        import torch
-
-        return torch.from_numpy
-    raise Unsupported(f"Cannot restore arrays for backend {backend!r}")
-
-
 def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> Operator:
     """Load an operator and preserve its array dtypes on the selected backend.
 
@@ -271,7 +256,7 @@ def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> O
     with restored NumPy operators inside `structax.backends.use_backend("numpy")`.
     """
     _, codecs = select(library, None, codecs, default_rules)
-    convert = _converter(backend)
+    convert = by_name(backend).asarray
     with open(path, "rb") as stream, use_backend(backend):
         archive = np.load(stream, allow_pickle=False)
         if isinstance(archive, np.ndarray):

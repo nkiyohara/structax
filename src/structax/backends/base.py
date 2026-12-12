@@ -1,6 +1,7 @@
 """What a backend provides."""
 
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from sys import modules
 from typing import Any, Protocol
 
@@ -34,6 +35,14 @@ class Backend(Protocol):
     """Numerical routines for the kernels, and how to define a derivative."""
 
     name: str
+    # The backend can attach custom derivatives to a converged solution.
+    # Individual kernel and transform capabilities are checked separately.
+    supports_implicit_ad: bool = False
+
+    @staticmethod
+    def no_grad():
+        """Suspend reverse recording for iterations with an implicit derivative."""
+        return nullcontext()
 
     @property
     def default_dtype(self) -> Any:

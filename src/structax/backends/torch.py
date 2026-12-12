@@ -884,6 +884,8 @@ class Torch(Backend):
         initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
 
     name = "torch"
+    supports_implicit_ad = True
+    no_grad = staticmethod(torch.no_grad)
     stop_gradient = staticmethod(torch.Tensor.detach)
     is_compiling = staticmethod(torch.compiler.is_compiling)
     polygamma = staticmethod(torch.special.polygamma)

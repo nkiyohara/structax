@@ -8,16 +8,15 @@ is a `ScalingSolution` with implicit first derivatives.
 """
 
 from collections.abc import Callable
-from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 from math import isfinite, log
 from operator import index
 from typing import Any, Literal
 
-import numpy as np
-from array_api_compat import array_namespace, is_torch_array
+from array_api_compat import array_namespace
 
+from ._domain import stop_gradient
 from .api import compute
 from .api import results as execute_results
 from .api.defaults import default_rules
@@ -42,8 +41,7 @@ Array = Any
 
 def _indices(like, n):
     xp = array_namespace(like)
-    options = {"device": like.device} if is_torch_array(like) else {}
-    return xp.arange(n, dtype=xp.int32, **options)
+    return xp.arange(n, dtype=xp.int32, device=backend_of(like).device_of(like))
 
 
 @dataclass(frozen=True)
@@ -330,13 +328,8 @@ def _iterate(kernel, logs, rows, cols, rtol, limit, valid, backend, evaluate):
     state = count, f, g, inf, inf, ok
     if limit == 0:
         state = count, f, g, *errors(f, g)
-    elif backend == "jax":
-        from jax import lax
-
-        state = lax.while_loop(more, advance, state)
     else:
-        while more(state):
-            state = advance(state)
+        state = backend.while_loop(more, advance, state)
     count, f, g, er, ec, action_status = state
     err = xp.maximum(er, ec)
     if logs is None:
@@ -385,11 +378,7 @@ def _sensitivity(system, rhs, method, valid, limits, rules):
     def failed():
         return array_namespace(rhs).full_like(rhs, float("nan"))
 
-    if backend_of(rhs).name == "jax":
-        from jax import lax
-
-        return lax.cond(valid, resolved, failed)
-    return resolved() if valid else failed()
+    return backend_of(rhs).cond(valid, resolved, failed)
 
 
 def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, limits, rules):
@@ -402,19 +391,12 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
     rhs = xp.concat((rows - ar, (cols - ac)[1:]))
     point = xp.where(status == int(Status.OK), xp.concat((f, g[1:])), float("nan"))
     system = _anchored_jacobian(plan, ar, ac)
-    if backend.name == "torch":
-        from torch.utils._pytree import tree_flatten
-
-        leaves, tree = tree_flatten(system)
-    else:
-        from jax.tree import flatten
-
-        leaves, tree = flatten(system)
+    restore, leaves = backend.split_args(system)
 
     def sensitivity(inputs, direction):
         _, _, code, *arrays = inputs
         return _sensitivity(
-            tree.unflatten(arrays), direction, method, code == int(Status.OK), limits, rules
+            restore(arrays), direction, method, code == int(Status.OK), limits, rules
         )
 
     def tangent(inputs, directions, result):
@@ -503,18 +485,8 @@ def matrix_scaling(
         method = replace(method, rtol=derivative_rtol)
     arrays = array_leaves((rows, cols, kernel, log_kernel, parameters))
     backend = backend_of(arrays)
-    if backend.name == "torch":
-        import torch
-
-        reference = next((a for a in arrays if is_torch_array(a)), None)
-        device = getattr(reference, "device", None)
-        rows, cols = (torch.as_tensor(a, device=device) for a in (rows, cols))
-    elif backend.name == "jax":
-        import jax.numpy as jnp
-
-        rows, cols = jnp.asarray(rows), jnp.asarray(cols)
-    else:
-        rows, cols = np.asarray(rows), np.asarray(cols)
+    reference = arrays[0] if arrays else None
+    rows, cols = (backend.asarray(a, like=reference) for a in (rows, cols))
     xp = array_namespace(rows, cols)
     if rows.ndim != 1 or cols.ndim != 1 or not len(rows) or not len(cols):
         raise ValueError("rows and cols must be nonempty vectors")
@@ -539,10 +511,7 @@ def matrix_scaling(
         value_dtype = sample.dtype
         logs = _LogKernel(None, log_kernel, tuple(parameters), tile_size)
     elif log_kernel is not None:
-        if backend.name == "torch":
-            entries = torch.as_tensor(log_kernel, device=rows.device)
-        else:
-            entries = xp.asarray(log_kernel)
+        entries = backend.asarray(log_kernel, like=rows)
         if entries.shape != shape or canonical_dtype(entries).kind not in "fiu":
             raise ValueError("log_kernel must be a real matrix matching the marginals")
         value_dtype = entries.dtype
@@ -566,15 +535,8 @@ def matrix_scaling(
 
     # Do not trace the iteration history, including in eager forward AD. Restore
     # parameter dependence below through the two converged marginal equations.
-    primal = (kernel, logs, rows, cols)
-    if backend.name == "jax":
-        from jax import lax
-
-        primal = map_leaves(primal, lambda _, a: lax.stop_gradient(a))
-    elif backend.name == "torch":
-        primal = map_leaves(primal, lambda _, a: a.detach() if is_torch_array(a) else a)
-    context = torch.no_grad() if backend.name == "torch" else nullcontext()
-    with context:
+    primal = map_leaves((kernel, logs, rows, cols), lambda _, a: stop_gradient(a))
+    with backend.no_grad():
         mr, mc = xp.sum(rows), xp.sum(cols)
         valid = (
             xp.all(rows > 0)
@@ -601,18 +563,14 @@ def matrix_scaling(
                 )
                 return positive, xp.maximum(status, column.status)
 
-            state = valid, input_status
-            if backend.name == "jax":
-                state = lax.fori_loop(0, len(cols), check_column, state)
-            else:
-                for j in range(len(cols)):
-                    state = check_column(j, state)
-            valid, input_status = state
+            valid, input_status = backend.fori_loop(
+                0, len(cols), check_column, (valid, input_status)
+            )
         count, f, g, er, ec, status = _iterate(
-            *primal, rtol, max_iterations, valid & (input_status == 0), backend.name, evaluate
+            *primal, rtol, max_iterations, valid & (input_status == 0), backend, evaluate
         )
         status = xp.where(valid & (input_status != 0), input_status, status)
-    if backend.name != "numpy":
+    if backend.supports_implicit_ad:
         f, g = _attach_derivative(
             kernel, logs, f, g, rows, cols, status, method, backend, limits, rules
         )
