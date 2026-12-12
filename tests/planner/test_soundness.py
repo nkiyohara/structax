@@ -444,6 +444,25 @@ def test_gram_norm_uses_the_same_input_and_accounts_for_cancellation(backend):
     np.testing.assert_allclose(op.norm_bounds().upper, np.sum(np.abs(entries) ** 2))
 
 
+def test_shifted_update_witnesses_allow_cancellation_and_nonreal_weights(backend):
+    from structax.calculus.update_parts import shifted_product_lower_bound
+
+    x = np.array([[1.0, 2.0j, 1.0], [1.0, 2.0j, 1.0]])
+    design = stx.dense(backend.array(x))
+    for weights in (np.array([2 + 1j, 0j]), np.array([2.0, -2.0])):
+        op = stx.identity(3) + design.H @ stx.diag(backend.array(weights)) @ design
+        matrix = np.eye(3) + (x.conj().T * weights) @ x
+        lower = float(op.norm_bounds().lower)
+        assert lower <= np.linalg.norm(matrix, 2) * (1 + 1e-12)
+        assert lower == pytest.approx(13 if weights[0].imag else 1)
+    u = np.array([[1.0], [0.0], [0.0]], dtype=np.complex128)
+    update = stx.low_rank(backend.array(u), backend.array(u.copy()))
+    # The first column cancels even though the update alone has norm two.
+    for scale in (-2.0, 0.5j):
+        op = 2 * stx.identity(3) + scale * update
+        assert float(shifted_product_lower_bound(op)) == pytest.approx(abs(2 + scale))
+
+
 def test_checked_woodbury_in_the_range_of_the_update():
     # Predictive Laplace solves have right-hand sides in the range of U.
     # A residual relative to ||A x|| alone can reject accurate columns.

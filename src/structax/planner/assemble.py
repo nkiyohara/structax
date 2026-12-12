@@ -520,6 +520,7 @@ class Fragments:
                     )
                     if retained is not None and (lower := retained.norm_bounds().lower) is not None:
                         return lower
+                bound = updates.shifted_product_lower_bound(a)
             goal = self.graph.residuals.get((index, None))
             if bound is None and goal is not None:
                 _, args = answer_call(Norm(operator=a), self.graph.structure.backend)

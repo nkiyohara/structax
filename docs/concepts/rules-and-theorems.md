@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 914 default rules, each one fact of numerical linear algebra,
+Structax has 915 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 906 cite one of the
+row of this page. Each rule cites a Lean 4 theorem: 907 cite one of the
 610 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
@@ -13,7 +13,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 113 | Computes an equal operator of a named form |
-| `reduction` | 433 | Answers a query from smaller queries |
+| `reduction` | 434 | Answers a query from smaller queries |
 | `fact` | 135 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
 | `tangent` | 91 | Gives the tangent of a query |
@@ -530,6 +530,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `lowrank_complement_diagonal_pullback` | derivative | Send the negated diagonal cotangent to the inverse. | `Structax.AlgebraExtra.lowrank_complement_diagonal_differential` |
 | `lowrank_complement_pullback` | derivative | Pair dA with the two inverse actions, using the complement for the RHS. | `Structax.AlgebraExtra.lowrank_complement_apply_differential` |
 | `apply_push_through` | reduction | (A + U C Uᴴ)⁻¹ U b = A⁻¹ U (I + C Uᴴ A⁻¹ U)⁻¹ b. | `Structax.PushThrough.inverse_update` |
+| `solve_projected_update` | reduction | Solve (A + U C Uᴴ) x = U b in the update range before expanding the RHS. | `Structax.PushThrough.inverse_update` |
 | `lowrank_inverse_complement` | rewrite | I − (I + V Vᴴ)⁻¹ = V (I + Vᴴ V)⁻¹ Vᴴ, using the smaller inverse. | `Structax.AlgebraExtra.lowrank_inverse_complement` |
 | `lowrank_complement_diagonal_tangent` | tangent | The identity contributes zero to the diagonal tangent. | `Structax.AlgebraExtra.lowrank_complement_diagonal_differential` |
 | `lowrank_complement_tangent` | tangent | d(C b) = C db + A⁻¹ dA A⁻¹ b, where C = I − A⁻¹. | `Structax.AlgebraExtra.lowrank_complement_apply_differential` |

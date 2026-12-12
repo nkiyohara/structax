@@ -1137,8 +1137,12 @@ class _Search:
             if isinstance(argument, InputSlot):
                 params.append(Value(argument.shape, argument.dtype, repeats=argument.repeats))
             elif isinstance(argument, InputLayout):
+                # Slots shared with the operator are already in params.
+                start = len(params)
                 params.extend(
-                    Value(s.shape, s.dtype, repeats=s.repeats) for s in input_slots(argument)
+                    Value(s.shape, s.dtype, repeats=s.repeats)
+                    for s in input_slots(argument)
+                    if s.index >= start
                 )
         params = tuple(params)
         query = make_query(goal, params)

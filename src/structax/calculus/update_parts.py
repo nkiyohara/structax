@@ -5,11 +5,14 @@ from functools import reduce
 from math import prod, sqrt
 from operator import itemgetter, matmul
 
+from .. import kernels
 from ..backends import canonical_dtype
+from ..checks import column_norm
 from ..fields import literal_one
 from ..operators import (
     Block,
     BlockDiagonal,
+    Dense,
     Diagonal,
     Identity,
     Inverse,
@@ -27,6 +30,7 @@ from ..operators import (
     operators_in,
     same,
 )
+from ..operators.helpers import weight_value
 from ..properties import assume, hermitian, implied, positive_definite, positive_semidefinite
 from ..rules.core import properties_of
 from ..rules.forms import adjoint_pair, diagonal_expression, positive_literal
@@ -292,6 +296,34 @@ def lowrank_core(base, left, right, weight, dtype):
     ):
         return assume(core, positive_definite)
     return core
+
+
+def shifted_product_lower_bound(a):
+    """Bound ‖s I + w X₁ … Xₖ‖₂ from below by the length of its first column.
+
+    Use only stored thin factors and vector intermediates. Apply the shift
+    before measuring the column, since the two terms can cancel.
+    """
+    if not isinstance(a, Sum) or len(a.terms) != 2 or not int(a.shape[0]):
+        return None
+    for i in lowrank_terms(a):
+        update = a.terms[i]
+        if not isinstance(a.terms[1 - i], Identity) or not isinstance(update, Product):
+            continue
+        dtype = a.dtype
+        if not all(
+            isinstance(p, Dense) and p.dtype.kind in "fc" and p.dtype == dtype
+            for p in update.factors
+        ):
+            continue
+        *left, right = update.factors
+        column = right.in_orientation(right.matrix)[:, 0]
+        for part in reversed(left):
+            column = part.matvec(column)
+        scaled = weight_value(a.weights[i], dtype) * column
+        shift = weight_value(a.weights[1 - i], dtype)
+        return column_norm(kernels.concatenate((scaled[:1] + shift, scaled[1:])))
+    return None
 
 
 def gram_norm_sources(a):

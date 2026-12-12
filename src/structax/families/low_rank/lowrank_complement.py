@@ -3,11 +3,13 @@
 from dataclasses import replace
 
 from ... import kernels
+from ...algebra import TensorNetwork
 from ...calculus import derivatives, tangents
 from ...calculus import update_parts as updates
 from ...calculus.lowrank import push_through_choices
 from ...calculus.schur import without_properties as _without_properties
 from ...checks import backward_error_metrics, column_norm, tolerance
+from ...errors import Unsupported
 from ...fields import literal_one
 from ...ir import ask, guard, measure, require
 from ...ir.trace import current
@@ -139,6 +141,45 @@ def lowrank_complement_diagonal_pullback(query: DiagonalEntries, value, cotangen
     return Pullback({}, lambda a: rule.scalar(_inner_inverse(a)))
 
 
+def _push_action(a, vector, choice):
+    _, stop, base, basis, middle, right, weight = choice
+    if stop < len(a.factors):
+        vector = ask(apply(multi_dot(a.factors[stop:]), vector), per_column=True)
+    small = updates.lowrank_core(base, basis, middle @ right, weight, a.dtype)
+    coordinates = ask(solve(small, vector), per_column=True)
+    value = ask(apply(inv(base) @ basis, coordinates), per_column=True)
+    return value, vector, small
+
+
+@reduction(
+    Apply,
+    where=lambda a: isinstance(a.operand, Sum),
+    structured_rhs=True,
+    proof="Structax.PushThrough.inverse_update",
+)
+def solve_projected_update(a: Inverse, vector):
+    """Solve (A + U C Uᴴ) x = U b in the update range before expanding the RHS.
+
+    The outer solve checks its residual against the original coefficient and
+    tensor RHS. Only the candidate uses the smaller system.
+    """
+    modes = vector.tucker_modes if isinstance(vector, TensorNetwork) else None
+    if modes is None:
+        raise Unsupported("RHS needs one projected array")
+    core, rows, columns = modes
+    if len(rows) != 1 or columns not in ((), ((1, None),)) or core.conjugated:
+        raise Unsupported("RHS needs independent columns and one row mode")
+    ((axis, projection),) = rows
+    if axis != 0 or projection is None:
+        raise Unsupported("RHS needs a projection on its leading axis")
+    factors = projection.factors if isinstance(projection, Product) else (projection,)
+    product = Product((a, *factors))
+    for _, choice in push_through_choices(product):
+        if choice[0] == 0:
+            return _push_action(product, core.value, choice)[0]
+    raise Unsupported("RHS does not start with an update basis")
+
+
 @reduction(
     Apply,
     batchable=True,
@@ -151,12 +192,8 @@ def apply_push_through(a: Product, vector, *, choice):
     Keep the range factor symbolic to avoid subtracting two large inverse
     actions. Check the resulting solution against the original updated matrix.
     """
-    i, stop, base, basis, middle, right, weight = choice
-    if stop < len(a.factors):
-        vector = ask(apply(multi_dot(a.factors[stop:]), vector), per_column=True)
-    small = updates.lowrank_core(base, basis, middle @ right, weight, a.dtype)
-    coordinates = ask(solve(small, vector), per_column=True)
-    value = ask(apply(inv(base) @ basis, coordinates), per_column=True)
+    i, _, base, basis, middle, _, weight = choice
+    value, vector, small = _push_action(a, vector, choice)
     if current().verify_residuals:
         coefficient = a.factors[i].operand
         rhs = ask(apply(basis, vector), per_column=True)
@@ -201,6 +238,7 @@ def apply_push_through(a: Product, vector, *, choice):
 
 
 rules = (
+    solve_projected_update,
     apply_push_through,
     lowrank_inverse_complement,
     lowrank_complement_tangent,

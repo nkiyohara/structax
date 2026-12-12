@@ -145,10 +145,15 @@ class Sum(Operator):
                     diagonal = middle.checked_values()
                     if middle.orientation in ("adjoint", "conjugate"):
                         diagonal = kernels.conj(diagonal)
-                    values = kernels.sum(
-                        kernels.conj(entries) * diagonal[:, None] * entries, axis=0
-                    )
-                    lower = kernels.max(kernels.abs(1 + values))
+                    terms = kernels.conj(entries) * diagonal[:, None] * entries
+                    lower = kernels.max(kernels.abs(1 + kernels.sum(terms, axis=0)))
+                    if int(right.shape[0]) and canonical_dtype(entries).kind in "fc":
+                        # If Re D ≥ 0, the Hermitian part dominates each
+                        # I + Re(dᵢ) xᵢᴴ xᵢ. Its largest Rayleigh quotient
+                        # bounds the original spectral norm from below.
+                        rows = kernels.max(kernels.real(kernels.sum(terms, axis=1)))
+                        positive = kernels.all(kernels.real(diagonal) >= 0)
+                        lower = kernels.maximum(lower, kernels.where(positive, 1 + rows, 0))
                     return NormBounds(lower, self.norm_bound())
             # Reverse triangle inequality for a diagonal shift. Both
             # endpoints must be on the correct side of their own norms.
