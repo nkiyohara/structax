@@ -1,6 +1,6 @@
 """Lean 4 evidence for a plan: what is proved, and what is checked at run time.
 
-`prove(plan, lean_root)` exports Lean source for the exact steps of a plan. Each exact
+`prove(plan)` exports Lean source for the exact steps of a plan. Each exact
 rule cites a theorem of the Structax Lean library or of Mathlib, and each root whose
 computation the exporter supports gets an end-to-end certificate that the recorded
 computation equals the query. Compiling the source checks those goals.
@@ -13,18 +13,18 @@ is guarded at run time by the residual and status checks that `Result.status`
 reports.
 """
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from ..api import Plan
-from ..methods import Method
-from ..planner.goals import Answer, concrete_method, uses_auto_method
-from ..planner.report import selected_steps
-from ..rules import Rule
-from ._lean_certificates import _certificates
-from ._lean_manifest import (
+from ...api import Plan
+from ...methods import Method
+from ...planner.goals import Answer, concrete_method, uses_auto_method
+from ...planner.report import selected_steps
+from ...rules import Rule
+from ._certificates import _certificates
+from ._index import theorems
+from ._manifest import (
     Certificate,
     CertificateGap,
     CertificateStep,
@@ -33,21 +33,8 @@ from ._lean_manifest import (
     UnvalidatedStep,
     Validation,
 )
-from ._lean_provenance import _NUMERICAL_RULES, _numerical
-from ._lean_rewrites import _rewrite_validations
-
-# Keep the public module path for the shared records, including in serialized references.
-for _record in (
-    Certificate,
-    CertificateGap,
-    CertificateStep,
-    Composition,
-    Premise,
-    UnvalidatedStep,
-    Validation,
-):
-    _record.__module__ = __name__
-del _record
+from ._provenance import _NUMERICAL_RULES, _numerical
+from ._rewrites import _rewrite_validations
 
 
 @dataclass(frozen=True)
@@ -190,51 +177,6 @@ class Proof:
         return bool(self.certificates) and not self.missing and not self.gaps
 
 
-_source_tokens = re.compile(
-    r'/-|--[^\n]*|"(?:\\.|[^"\\])*"'
-    r"|^[ \t]*namespace\s+([\w'.]+)"
-    r"|^[ \t]*end\s+([\w'.]+)"
-    r"|^[ \t]*(theorem|lemma)\s+([\w'.]+)",
-    re.MULTILINE,
-)
-_comment_tokens = re.compile(r"/-|-/")
-
-
-def _declared(source, *, include_lemmas):
-    depth = position = 0
-    namespaces: list[str] = []
-    while match := (_comment_tokens if depth else _source_tokens).search(source, position):
-        position = match.end()
-        if match[0] == "/-":
-            depth += 1
-        elif match[0] == "-/":
-            depth -= 1
-        elif match[1]:
-            namespaces.append(match[1])
-        elif match[2]:
-            if namespaces and namespaces[-1] == match[2]:
-                namespaces.pop()
-        elif match[3] == "theorem" or (match[3] == "lemma" and include_lemmas):
-            name = match[4]
-            full = name if name.startswith("Structax.") else ".".join((*namespaces, name))
-            if full.startswith("Structax."):
-                yield full
-
-
-def _library_declarations(root, *, include_lemmas):
-    paths = (root / "Structax.lean", *(root / "Structax").rglob("*.lean"))
-    return frozenset(
-        name
-        for path in paths
-        for name in _declared(path.read_text(encoding="utf-8"), include_lemmas=include_lemmas)
-    )
-
-
-def theorems(root: Path) -> frozenset[str]:
-    """Library contracts introduced by `theorem`. Proofs may also use auxiliary lemmas."""
-    return _library_declarations(root, include_lemmas=False)
-
-
 # Direct imports checked in Lean alongside the Structax theorems in the axiom audit.
 _MATHLIB_THEOREMS = frozenset(
     {
@@ -294,9 +236,16 @@ def _coverage(plan, declared, candidates, assembled, rewrites):
 
 
 def prove(
-    plan: Plan, lean_root: Path, *, derivative: Literal["forward", "reverse"] | None = None
+    plan: Plan,
+    lean_root: Path | None = None,
+    *,
+    derivative: Literal["forward", "reverse"] | None = None,
 ) -> Proof:
     """Export exact equalities and numerical specifications for the selected plan.
+
+    By default the installed theorem index supplies the available declarations.
+    Pass `lean_root` to discover them in a specific source tree instead.
+    Neither path compiles the generated source.
 
     With `derivative`, also compare the recorded tangent or reverse scalar
     program to the derivative of the query at the same symbolic inputs.

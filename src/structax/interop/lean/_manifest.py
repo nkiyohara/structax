@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from ..planner.goals import RewriteStep
-from ..rules import Rule
+from ...planner.goals import RewriteStep
+from ...rules import Rule
 
 
 @dataclass(frozen=True)

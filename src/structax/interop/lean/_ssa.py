@@ -3,9 +3,9 @@
 from functools import cache
 from math import isfinite
 
-from ..errors import Unsupported
-from ..ir import Value
-from ._lean_tensor import (
+from ...errors import Unsupported
+from ...ir import Value
+from ._tensor import (
     _broadcast,
     _conjugate,
     _diagonal,

@@ -2,15 +2,15 @@
 
 from functools import cache
 
-from ..errors import Unsupported
-from ..ir import Value
-from ..ir.layout import separate_storage
-from ..operators import Factored, Guarded
-from ..planner.goals import make_query
-from ..queries import Apply, DenseEntries, DiagonalEntries, LogAbsDet, LogDet, TensorEntries, Trace
-from ._lean_matrix import _Matrices, _matrix
-from ._lean_ssa import _successful_value
-from ._lean_tensor import _is_complex, _number, _shape
+from ...errors import Unsupported
+from ...ir import Value
+from ...ir.layout import separate_storage
+from ...operators import Factored, Guarded
+from ...planner.goals import make_query
+from ...queries import Apply, DenseEntries, DiagonalEntries, LogAbsDet, LogDet, TensorEntries, Trace
+from ._matrix import _Matrices, _matrix
+from ._ssa import _successful_value
+from ._tensor import _is_complex, _number, _shape
 
 
 def _symbolic_type(value):

@@ -8,7 +8,7 @@ no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs r
 on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
 `axiom` on every change.
 
-For a plan, `structax.interop.lean.prove(plan, root)` goes one step further. It writes
+For a plan, `structax.interop.lean.prove(plan)` goes one step further. It writes
 Lean source that restates the plan's exact steps for the shapes of your problem and
 proves them, and it reports which parts of the plan it could not certify and why. This
 page shows what that source proves, what it assumes, and what it leaves to run-time
@@ -21,16 +21,20 @@ checks.
 
 ## The library
 
-`structax.interop.lean.theorems(root)` lists the theorems the library declares. The
-examples on this page run from a checkout of the repository, where `lean/` is the
-library.
+`structax.interop.lean.theorems()` reads the index bundled in the wheel.
+It works offline without Lean or Lake. Each name is checked against the
+elaborated library during the build. The index records the Lean toolchain,
+the Mathlib revision and a digest of the sources and build configuration.
+
+To inspect a separate checkout, pass its Lean directory to
+`lean.theorems(root)` or `lean.prove(plan, lean_root=root)`. These calls read
+the local theorem declarations. Compile the generated source against that
+checkout to check the proof.
 
 ```python
-from pathlib import Path
-
 from structax.interop import lean
 
-print(len(lean.theorems(Path("lean"))))
+print(len(lean.theorems()))
 ```
 
 ```text
@@ -74,15 +78,13 @@ that the steps of a plan fit together. That is what a plan certificate adds.
 
 ## A certificate for a plan
 
-`lean.prove(plan, Path("lean"))` returns a `Proof`. For each query whose steps are all
+`lean.prove(plan)` returns a `Proof`. For each query whose steps are all
 exact and have a symbolic meaning, it emits one theorem, a *plan certificate*, that
 states the value the recorded program computes and the value of the query as written,
 for your shapes, and proves them equal. Queries it cannot certify are listed as gaps,
 each with its reason.
 
 ```python
-from pathlib import Path
-
 import numpy as np
 
 import structax as stx
@@ -97,7 +99,7 @@ with stx.use_backend("numpy"):
         "contracted": stx.einsum("ij,j->i", A, y),
         "estimated": stx.trace(stx.dense(A), method=stx.Hutchinson(num_probes=2), key=np.int64(7)),
     }
-    proof = lean.prove(stx.plan(queries), Path("lean"))
+    proof = lean.prove(stx.plan(queries))
 
 print(proof.full_plan)
 for certificate in proof.coverage.end_to_end:

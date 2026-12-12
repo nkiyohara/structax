@@ -145,12 +145,16 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
             | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Build the Structax Lean library
+      - name: Fetch Lean dependencies
         working-directory: lean
+        run: lake exe cache get
+      - name: Build Lean and verify the bundled theorem index
+        run: uv run --locked python scripts/theorem_index.py --check
+      - name: Check the sdist, wheel and isolated proof lookup
         run: |
-          lake exe cache get
-          lake build
+          uv build
+          python3 scripts/check_distribution.py dist
       - name: The library has no sorry, admit or new axioms
         run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
       - name: Run Lean, Lineax and layer verification
-        run: uv run --extra lineax pytest -n auto --dist worksteal -q -m "" tests/architecture/test_lean.py tests/backends/test_lineax.py tests/architecture/test_layers.py
+        run: uv run --extra lineax pytest -n auto --dist worksteal -q -m "" tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py tests/backends/test_lineax.py tests/architecture/test_layers.py

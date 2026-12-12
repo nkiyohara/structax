@@ -62,7 +62,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.sdist]
 exclude = ["lean/.lake"]
 
+[tool.hatch.build.targets.sdist.force-include]
+"src/structax/interop/lean/theorem_index.json" = "src/structax/interop/lean/theorem_index.json"
+
 [tool.hatch.build.targets.wheel.force-include]
+"src/structax/interop/lean/theorem_index.json" = "structax/interop/lean/theorem_index.json"
 "lean/Structax" = "structax/interop/_lean/Structax"
 "lean/Structax.lean" = "structax/interop/_lean/Structax.lean"
 "lean/lake-manifest.json" = "structax/interop/_lean/lake-manifest.json"

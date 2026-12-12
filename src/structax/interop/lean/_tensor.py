@@ -7,11 +7,11 @@ from math import isfinite, prod
 from numbers import Number
 from typing import Callable
 
-from ..algebra import TensorNetwork
-from ..backends import canonical_dtype
-from ..errors import Unsupported
-from ..ir import Value
-from ..operators import (
+from ...algebra import TensorNetwork
+from ...backends import canonical_dtype
+from ...errors import Unsupported
+from ...ir import Value
+from ...operators import (
     Dense,
     Diagonal,
     Factored,
@@ -23,8 +23,8 @@ from ..operators import (
     Sum,
     Zero,
 )
-from ..operators.helpers import weight_dtype
-from ..queries import (
+from ...operators.helpers import weight_dtype
+from ...queries import (
     Apply,
     DenseEntries,
     DiagonalEntries,
@@ -33,7 +33,7 @@ from ..queries import (
     Trace,
     action_shape,
 )
-from ._lean_matrix import _rational
+from ._matrix import _rational
 
 
 @dataclass(frozen=True)

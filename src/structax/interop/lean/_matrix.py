@@ -2,9 +2,9 @@
 
 from functools import reduce
 
-from ..errors import Unsupported
-from ..ir import Value
-from ..operators import (
+from ...errors import Unsupported
+from ...ir import Value
+from ...operators import (
     Block,
     BlockDiagonal,
     Dense,

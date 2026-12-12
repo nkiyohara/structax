@@ -685,6 +685,6 @@ factorizations, parallel scans, sampling and derivatives run natively on GPU.
 
 ## Lean
 
-`structax.interop.lean.prove(plan, root)` assembles a Lean 4 certificate for a plan,
+`structax.interop.lean.prove(plan)` assembles a Lean 4 certificate for a plan,
 with the theorems of its rules and the premises it rests on.
 [Lean proofs](../concepts/lean-proofs.md) shows how to check one.

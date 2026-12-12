@@ -1,0 +1,88 @@
+"""Distribution evidence and independent discovery in a custom Lean checkout."""
+
+import json
+import runpy
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.interop import lean
+from structax.interop.lean._index import _read_index
+
+ROOT = Path(__file__).resolve().parents[2]
+INDEX = ROOT / "src/structax/interop/lean/theorem_index.json"
+
+
+def test_packaged_inventory_matches_sources_and_revision():
+    script = runpy.run_path(str(ROOT / "scripts/theorem_index.py"))
+    document = json.loads(INDEX.read_bytes())
+    assert lean.theorems() == lean.theorems(ROOT / "lean")
+    assert {**document, **script["provenance"](ROOT / "lean")} == document
+
+
+def test_proof_lookup_respects_the_selected_library(tmp_path):
+    with stx.use_backend("numpy"):
+        operator = stx.diag(np.array([2.0, 4.0]), stx.positive_definite)
+        plan = stx.plan(stx.solve(operator, np.ones(2)))
+        installed = lean.prove(plan)
+        assert installed.full_plan and not installed.missing
+        assert lean.prove(plan, ROOT / "lean").source == installed.source
+
+        (tmp_path / "Structax.lean").write_text("theorem Structax.Other : True := trivial\n")
+        custom = lean.prove(plan, lean_root=tmp_path)
+        assert custom.missing == ("solve_diagonal",)
+        assert not custom.full_plan
+        assert lean.prove(plan).source == installed.source
+
+
+def test_index_requires_a_public_theorem_in_the_right_module(tmp_path):
+    script = runpy.run_path(str(ROOT / "scripts/theorem_index.py"))
+    inventory = script["inventory"]
+    (tmp_path / "Structax.lean").write_text(
+        "theorem Structax.a : True := trivial\nlemma Structax.b : True := trivial\n"
+    )
+    (tmp_path / "lakefile.toml").touch()
+    (tmp_path / "lean-toolchain").write_text("leanprover/lean4:v4.36.0")
+    (tmp_path / "lake-manifest.json").write_text(
+        json.dumps({"packages": [{"name": "mathlib", "rev": "a" * 40}]})
+    )
+    names = {"Structax.a": "Structax", "Structax.b": "Structax"}
+    assert inventory(tmp_path, names)["theorems"] == ["Structax.a"]
+    for wrong in ({}, {"Structax.a": "Elsewhere"}):
+        with pytest.raises(ValueError, match="Structax.a"):
+            inventory(tmp_path, wrong)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"schema": "unknown"},
+        {"version": True},
+        {"version": 2},
+        {"theorems": []},
+        {"theorems": ["Structax.x", "Structax.x"]},
+        {"theorems": ["Mathlib.a"]},
+    ],
+)
+def test_invalid_index_does_not_fall_back_to_sources(change):
+    document = json.loads(INDEX.read_bytes())
+    assert _read_index(INDEX.read_bytes()) == lean.theorems()
+    with pytest.raises(ValueError):
+        _read_index(json.dumps({**document, **change}).encode())
+
+
+def test_distribution_requires_the_catalog_version_and_index():
+    check = runpy.run_path(str(ROOT / "scripts/check_distribution.py"))["check_package"]
+    files = ["structures.py", "interop/lean/theorem_index.json"]
+    data = INDEX.read_bytes()
+    metadata = b"Name: structax\nVersion: 0.4.0\n"
+    check(files, data, metadata, "0.4.0")
+    with pytest.raises(ValueError, match="metadata"):
+        check(files, data, metadata, "0.3.3")
+    with pytest.raises(ValueError, match="index"):
+        check(files, b"{}", metadata, "0.4.0")
+    for invalid in ([], [*files, "structures/legacy.py"], [*files, "_next_operators.py"]):
+        with pytest.raises(ValueError):
+            check(invalid, data, metadata, "0.4.0")

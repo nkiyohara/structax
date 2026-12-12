@@ -147,17 +147,24 @@ end on one case, with its tests green, before adding rules on top of it.
 ## Lean proofs
 
 Every default rule cites a Lean 4 theorem, in the library under `lean/` or in Mathlib;
-the README and the Lean proofs page give the counts. `interop.lean.prove(plan, root)`
-emits plan certificates for the exact steps of a plan. To build the library and check
-the source a plan emits:
+the README and the Lean proofs page give the counts. `interop.lean.prove(plan)`
+uses the packaged index. To inspect changed Lean sources directly, pass
+`lean_root=Path("lean")`. After editing the library, regenerate the index and
+check the source a plan emits.
 
 ```sh
 cd lean
 lake exe cache get
-lake build
 cd ..
-uv run pytest -m slow tests/architecture/test_lean.py
+uv run --inexact python scripts/theorem_index.py
+uv run --inexact pytest -m "" tests/architecture/test_lean.py
 ```
+
+Commit the regenerated index. CI repeats the build with `--check` and compares
+the source digest, toolchain, Mathlib revision, and public theorem declarations.
+It also runs `python3 scripts/check_distribution.py dist` after `uv build` in
+a clean checkout. This checks both archives and runs a proof example using
+only the installed wheel and its dependencies.
 
 The library stays free of `sorry`, `admit` and new axioms. The
 [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) page

@@ -1,0 +1,97 @@
+"""Check the sdist and wheel, then exercise proof discovery outside the checkout."""
+
+import argparse
+import subprocess
+import tarfile
+import tempfile
+import tomllib
+from email.parser import BytesParser
+from pathlib import Path
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "src/structax"
+INDEX = "interop/lean/theorem_index.json"
+
+
+def check_package(names, index, metadata, version):
+    info = BytesParser().parsebytes(metadata)
+    if info["Name"] != "structax" or info["Version"] != version:
+        raise ValueError("Distribution metadata disagrees with pyproject.toml")
+    if index != (PACKAGE / INDEX).read_bytes():
+        raise ValueError("Distribution theorem index differs from the checked index")
+    if names.count(INDEX) != 1 or names.count("structures.py") != 1:
+        raise ValueError("Expected one theorem index and one structures catalog")
+    for name in names:
+        if (
+            name == "_staging.py"
+            or name.startswith("structures/")
+            or any(part.startswith("_next_") for part in name.split("/"))
+        ):
+            raise ValueError(f"Staging file in distribution {name}")
+
+
+def check_archives(directory):
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    (sdist,) = directory.glob("*.tar.gz")
+    (wheel,) = directory.glob("*.whl")
+    with tarfile.open(sdist) as archive:
+        root = f"structax-{version}/"
+        prefix = root + "src/structax/"
+        check_package(
+            [n.removeprefix(prefix) for n in archive.getnames() if n.startswith(prefix)],
+            archive.extractfile(prefix + INDEX).read(),
+            archive.extractfile(root + "PKG-INFO").read(),
+            version,
+        )
+    with ZipFile(wheel) as archive:
+        prefix = "structax/"
+        check_package(
+            [n.removeprefix(prefix) for n in archive.namelist() if n.startswith(prefix)],
+            archive.read(prefix + INDEX),
+            archive.read(f"structax-{version}.dist-info/METADATA"),
+            version,
+        )
+    return wheel
+
+
+OFFLINE_PROOF = """
+import os
+import shutil
+import sys
+from pathlib import Path
+
+os.environ["PATH"] = ""
+assert not shutil.which("lean") and not shutil.which("lake")
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+assert Path(stx.__file__).is_relative_to(sys.prefix)
+with stx.use_backend("numpy"):
+    operator = stx.diag(np.array([2., 4.]), stx.positive_definite)
+    plan = stx.plan(stx.solve(operator, np.ones(2)))
+    proof = lean.prove(plan)
+    assert proof.full_plan and not proof.missing
+    assert "Structax.Closure.inv_diagonal" in proof.theorems
+    assert all(name in lean.theorems() for name in proof.theorems)
+    print(stx.__version__, len(lean.theorems()), proof.theorems)
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    wheel = check_archives(parser.parse_args().directory.resolve())
+    with tempfile.TemporaryDirectory() as work:
+        env = Path(work) / "env"
+        subprocess.run(["uv", "venv", str(env)], cwd=work, check=True)
+        python = env / "bin" / "python"
+        subprocess.run(
+            ["uv", "pip", "install", "--python", str(python), str(wheel)], cwd=work, check=True
+        )
+        subprocess.run([str(python), "-I", "-c", OFFLINE_PROOF], cwd=work, check=True)
+
+
+if __name__ == "__main__":
+    main()

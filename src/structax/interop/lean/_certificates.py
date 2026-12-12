@@ -3,18 +3,18 @@
 from dataclasses import replace
 from math import prod
 
-from ..errors import PlanningError, Unsupported
-from ..operators import same
-from ..planner.differential import differentiable, primal_query
-from ..planner.goals import make_query
-from ..planner.report import output_keys
-from ._lean_manifest import Certificate, CertificateGap, Premise, Validation
-from ._lean_matrix import _theorem
-from ._lean_premises import _PlanPremises
-from ._lean_provenance import _certificate_provenance, _certificate_steps, _derivative_steps
-from ._lean_ssa import _program_terms, _scalars, _value_term
-from ._lean_symbolic import _symbolic_obligation
-from ._lean_tensor import (
+from ...errors import PlanningError, Unsupported
+from ...operators import same
+from ...planner.differential import differentiable, primal_query
+from ...planner.goals import make_query
+from ...planner.report import output_keys
+from ._manifest import Certificate, CertificateGap, Premise, Validation
+from ._matrix import _theorem
+from ._premises import _PlanPremises
+from ._provenance import _certificate_provenance, _certificate_steps, _derivative_steps
+from ._ssa import _program_terms, _scalars, _value_term
+from ._symbolic import _symbolic_obligation
+from ._tensor import (
     _conjugate,
     _coordinates,
     _matrix_entries,

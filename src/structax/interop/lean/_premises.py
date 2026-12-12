@@ -4,16 +4,16 @@ from functools import cached_property
 from itertools import islice
 from math import prod
 
-from ..algebra import TensorNetwork, TensorNode
-from ..errors import Unsupported
-from ..ir import Value
-from ..ir.layout import layout_key
-from ..operators import operators_in
-from ..planner.goals import query_leaves
-from ..planner.report import locations, questions
-from ._lean_manifest import Premise
-from ._lean_matrix import _matrix
-from ._lean_tensor import _matrix_entries
+from ...algebra import TensorNetwork, TensorNode
+from ...errors import Unsupported
+from ...ir import Value
+from ...ir.layout import layout_key
+from ...operators import operators_in
+from ...planner.goals import query_leaves
+from ...planner.report import locations, questions
+from ._manifest import Premise
+from ._matrix import _matrix
+from ._tensor import _matrix_entries
 
 
 def _property_statement(matrix, prop):

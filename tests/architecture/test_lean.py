@@ -1368,7 +1368,7 @@ def test_retained_rule_premise_binds_the_actual_matrix(lean_library, tmp_path):
 
 
 def test_symbolic_matrix_keys_distinguish_storage_and_share_rebuilt_operators():
-    from structax.interop._lean_symbolic import _SymbolicMatrices
+    from structax.interop.lean._symbolic import _SymbolicMatrices
     from structax.ir import Value
     from structax.operators import Triangular
 

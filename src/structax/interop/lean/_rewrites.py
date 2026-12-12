@@ -3,11 +3,11 @@
 import re
 from dataclasses import dataclass, replace
 
-from ..algebra import TensorNetwork
-from ..errors import Unsupported
-from ..fields import literal_one
-from ..ir import Value
-from ..operators import (
+from ...algebra import TensorNetwork
+from ...errors import Unsupported
+from ...fields import literal_one
+from ...ir import Value
+from ...operators import (
     Block,
     BlockDiagonal,
     Identity,
@@ -19,11 +19,11 @@ from ..operators import (
     inv,
     same,
 )
-from ..planner.goals import Answer
-from ..properties import unitary
-from ._lean_certificates import _tensor_rewrite_validation
-from ._lean_manifest import Composition, Premise, UnvalidatedStep, Validation
-from ._lean_matrix import _identity, _Matrices, _matrix, _product, _theorem, _zero
+from ...planner.goals import Answer
+from ...properties import unitary
+from ._certificates import _tensor_rewrite_validation
+from ._manifest import Composition, Premise, UnvalidatedStep, Validation
+from ._matrix import _identity, _Matrices, _matrix, _product, _theorem, _zero
 
 
 @dataclass(frozen=True)
