@@ -886,6 +886,7 @@ class Torch(Backend):
     name = "torch"
     stop_gradient = staticmethod(torch.Tensor.detach)
     is_compiling = staticmethod(torch.compiler.is_compiling)
+    polygamma = staticmethod(torch.special.polygamma)
     gammaln = staticmethod(torch.special.gammaln)
     while_loop = staticmethod(while_loop)
     cond = staticmethod(conditional)
@@ -924,6 +925,14 @@ class Torch(Backend):
         return torch.as_tensor(
             x, dtype=None if dtype is None else _dtype(dtype), device=Torch.device_of(like)
         )
+
+    def accumulation_dtype(self, dtype, *, like):
+        if like.device.type == "mps":
+            return dtype
+        return super().accumulation_dtype(dtype, like=like)
+
+    def place_indices(self, indices, *, like):
+        return self.asarray(indices, like=like)
 
     def sample_key(self, key, *, like):
         if isinstance(key, torch.Generator):

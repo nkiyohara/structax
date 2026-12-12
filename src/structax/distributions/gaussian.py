@@ -11,6 +11,7 @@ from typing import Any, Literal, Self
 import numpy as np
 
 from .. import kernels
+from .._domain import sample_key, stop_gradient
 from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
@@ -66,7 +67,6 @@ from ._common import (
     _columns,
     _density_result,
     _hermitian_storage,
-    _key,
     _method_kinds,
     _place_events,
     _positive_operator,
@@ -75,7 +75,6 @@ from ._common import (
     _result,
     _sample_axis,
     _shift_columns,
-    _stop_gradient,
     _validate_method,
     _vector,
     _worst,
@@ -95,7 +94,7 @@ def _checked_stored(operator, evaluate, *, semidefinite=False):
     values = operator.matrix
     # Cholesky reads just one triangle. Check storage before asking the planner
     # to verify definiteness at the model's working precision.
-    safe = _stop_gradient(values)
+    safe = stop_gradient(values)
     if semidefinite:
         # Applying the PSD square root tests its domain, including zero modes.
         zero = kernels.zeros((values.shape[0],), dtype=values.dtype, like=values)
@@ -355,7 +354,7 @@ class Gaussian(PyTreeNode):
             raise ValueError(f"{type(method).__name__} requires an explicit caller key=")
         if supplied_key is not None:
             arrays = array_leaves(self.operator)
-            supplied_key = _key(
+            supplied_key = sample_key(
                 supplied_key, arrays[0] if arrays else self._parameter_result().value
             )
         return replace(query, method=method, key=supplied_key)
@@ -679,7 +678,7 @@ class Gaussian(PyTreeNode):
         parameter = self._parameter_result()
         # Refuse an event axis the draws cannot hold before any numerical work.
         _sample_axis(parameter.value.ndim + (num_samples is not None), self.event_axis)
-        key = _key(key, parameter.value)
+        key = sample_key(key, parameter.value)
         channels = parameter.value.shape[1] if parameter.value.ndim == 2 else None
         draws = (
             num_samples

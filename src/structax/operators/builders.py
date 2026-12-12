@@ -178,7 +178,9 @@ def permutation_from_bijection(indices: Array) -> Permutation:
     return Permutation(indices, properties=frozenset({_bijective_indices}))
 
 
-def selection(indices: Array | slice | range, n: int, *, distinct: bool = False) -> Operator:
+def selection(
+    indices: Array | slice | range, n: int, *, distinct: bool = False, like: Array | None = None
+) -> Operator:
     """The selection `x ↦ x[indices]` of entries of a vector of length `n`.
 
     For k indices this is a k × n operator, and `selection(i, n).H @ y` adds y back
@@ -195,6 +197,8 @@ def selection(indices: Array | slice | range, n: int, *, distinct: bool = False)
             `distinct`.
         n: The static length of the input vector.
         distinct: Promise pairwise distinct indices. Duplicates report `VIOLATED`.
+        like: Optional reference array for index placement. Host coordinates retain
+            their original bounds when an execution backend uses narrower indices.
 
     Raises:
         ValueError: If a slice or range has a step other than 1, or a range leaves
@@ -213,9 +217,11 @@ def selection(indices: Array | slice | range, n: int, *, distinct: bool = False)
         if not 0 <= start <= stop <= n:
             raise ValueError("static selection interval must lie in [0, n]")
         interval = start, stop
-        indices = kernels.arange(n=stop - start) + start
+        indices = kernels.arange(like, n=stop - start) + start
         distinct = True
     indices = _index_array(indices, "selection indices")
+    if like is not None:
+        indices = backend_of(like).place_indices(indices, like=like)
     if n == 0 and int(indices.shape[0]) != 0:
         raise ValueError("a selection from zero entries requires empty indices")
     return Selection(indices, n, distinct=distinct, interval=interval)

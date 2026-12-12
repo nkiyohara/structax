@@ -752,3 +752,12 @@ def test_standard_callback_containers_cannot_retain_the_source(container):
 
     with pytest.raises(TypeError, match="live source closure"):
         sxt.linear(Scale(), torch.ones(2))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")
+def test_cuda_selection_places_host_indices_on_the_reference_device():
+    x = torch.arange(5.0, device="cuda")
+    for coordinates in (np.array([1, 2, 3], dtype=np.int32), slice(1, 4)):
+        selected = stx.selection(coordinates, 5, like=x)
+        assert selected.indices.device == x.device
+        torch.testing.assert_close(stx.compute(selected @ x), x[1:4])

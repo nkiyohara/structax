@@ -5,11 +5,10 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 from .. import kernels
+from .._domain import stop_gradient
 from ..algebra import einsum
-from ..backends import backend_of, canonical_dtype, working_dtype
+from ..backends import backend_of, canonical_dtype
 from ..checks import column_norm, tolerance
 from ..operators import (
     Dense,
@@ -22,6 +21,7 @@ from ..operators import (
     inv,
     null_space,
     pinv,
+    selection,
 )
 from ..queries import apply, dense_entries, solve, working_precision
 from ..result import Result, Status
@@ -33,9 +33,7 @@ from ._common import (
     _replace,
     _residual_result,
     _result,
-    _selection,
     _shift_columns,
-    _stop_gradient,
     _vector,
     _worst,
 )
@@ -135,7 +133,7 @@ def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank
     """
     # Pivoted Gram-Schmidt on the rows of H L selects independent observations.
     # Only the discrete pivot choices depend on these residuals.
-    rows = _stop_gradient(design)
+    rows = stop_gradient(design)
     scale = kernels.max(kernels.abs(rows))
     rows = rows / kernels.where(scale > 0, scale, 1)
     indices = kernels.arange(rows, n=rows.shape[0])
@@ -150,14 +148,7 @@ def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank
     dtype = working_precision(cross, prior)
     # Accumulate the affine shift with guard digits when the backend supports
     # them, then return to the model's public precision for the rank checks.
-    wider = working_dtype(dtype, np.float64)
-    backend = backend_of(prior).name
-    if backend == "jax":
-        from jax.dtypes import canonicalize_dtype
-
-        wider = canonicalize_dtype(wider)
-    elif backend == "torch" and prior.device.type == "mps":
-        wider = dtype
+    wider = backend_of(prior).accumulation_dtype(dtype, like=prior)
     prior = kernels.astype(prior, dtype=wider)
     columns = []
     parts = []
@@ -356,7 +347,9 @@ def pushforward(
 def marginal(model: Gaussian, indices, *, rank: int | None = None) -> Gaussian:
     return pushforward(
         model,
-        _selection(indices, model.operator.shape[0], model._parameter_result().value),
+        selection(
+            indices, model.operator.shape[0], distinct=True, like=model._parameter_result().value
+        ),
         rank=rank,
     )
 

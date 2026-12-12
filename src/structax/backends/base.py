@@ -66,6 +66,18 @@ class Backend(Protocol):
         """Normalize a seed or native generator into a key for the supplied array."""
         return self.asarray(key, like=like)
 
+    def accumulation_dtype(self, dtype, *, like: Array):
+        """Use double precision for cancellation-sensitive sums when available."""
+        return working_dtype(dtype, np.float64)
+
+    def place_indices(self, indices: Array, *, like: Array) -> Array:
+        """Keep host coordinates intact until bounds are checked on input binding."""
+        return indices
+
+    @staticmethod
+    def polygamma(order: int, x: Array) -> Array:
+        """Return an integer-order derivative of the digamma function."""
+
     @staticmethod
     def gammaln(x: Array) -> Array:
         """Return the log of the absolute value of gamma, elementwise."""

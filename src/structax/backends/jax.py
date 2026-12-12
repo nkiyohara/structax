@@ -486,6 +486,7 @@ class JAX(Backend):
 
     name = "jax"
     stop_gradient = staticmethod(jax.lax.stop_gradient)
+    polygamma = staticmethod(special.polygamma)
     gammaln = staticmethod(special.gammaln)
 
     @staticmethod
@@ -515,6 +516,9 @@ class JAX(Backend):
         # A concrete device on a transformed input can conflict with batch sharding.
         device = None if isinstance(x, jax.core.Tracer) else JAX.device_of(like)
         return jnp.asarray(x, dtype=dtype, device=device)
+
+    def accumulation_dtype(self, dtype, *, like):
+        return physical_dtype(super().accumulation_dtype(dtype, like=like))
 
     @staticmethod
     def sample_key(key, *, like):

@@ -184,6 +184,11 @@ The development version uses a single representation for each extension contract
   tensor network. Import contraction search from `structax.planner.contraction`.
 * Derivative and tangent rules hold forms fixed by default. Choose
   `differentiates_forms=True` for a rule that recomputes the varied form.
+* Domains use `sample_key` and `stop_gradient` from `_domain`. The backend
+  supplies `polygamma` on native arrays and `accumulation_dtype` for guarded
+  sums. Use `selection(indices, n, like=x)` to place coordinates with a
+  reference array. `place_indices` preserves identity when placement matches
+  and leaves host coordinates intact for backends that check bounds on binding.
 * A cost model implements `price(cost)`, taking one `ExecutionCost` record.
   Every planning pass rejects negative, nonnumeric and nonfinite prices.
 * Regenerate saved operators and plans from the original inputs. Both formats

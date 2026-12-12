@@ -334,3 +334,25 @@ def test_numpy_index_sharing_is_independent_of_values_when_jax_narrows_indices()
     assert stx.plan(bad, limits=limits) is plan
     np.testing.assert_allclose(plan(good), [1 / 2, 1 / 3])
     assert plan.results(bad).status == stx.Status.VIOLATED
+
+
+def test_selection_reference_preserves_coordinate_identity_and_interval(backend):
+    x = backend.array(np.arange(5.0))
+    positions = backend.array(np.array([4, 1], dtype=np.int32))
+    selected = stx.selection(positions, 5, like=x)
+    assert selected.indices is positions
+    np.testing.assert_array_equal(stx.compute(selected @ x), [4, 1])
+    interval = stx.selection(slice(1, 4), 5, like=x)
+    assert interval.interval == (1, 4)
+    np.testing.assert_array_equal(stx.compute(interval @ x), [1, 2, 3])
+    with pytest.raises(TypeError, match="integer"):
+        stx.selection([1.5], 5, like=x)
+
+
+@pytest.mark.usefixtures("jax_x64_disabled")
+def test_selection_reference_does_not_truncate_host_indices():
+    x = jnp.array([11.0, 22.0])
+    selected = stx.selection(np.array([2**32 + 1]), 2, like=x)
+    result = stx.results(selected @ x)
+    assert result.status == stx.Status.VIOLATED
+    assert np.isnan(result.value).all()

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .. import kernels
+from .._domain import stop_gradient
 from ..api import factor
 from ..backends import canonical_dtype, working_dtype
 from ..checks import column_norm, tolerance
@@ -56,7 +57,6 @@ from ._common import (
     _replace,
     _result,
     _shift_columns,
-    _stop_gradient,
     _unmeasured,
     _worst,
 )
@@ -157,7 +157,7 @@ def _polar_alignment(left, right):
         scale = kernels.max(kernels.abs(x))
         return x / kernels.where(scale > 0, scale, 1)
 
-    cross = _adjoint(normalized(_stop_gradient(right))) @ normalized(_stop_gradient(left))
+    cross = _adjoint(normalized(stop_gradient(right))) @ normalized(stop_gradient(left))
     u, sigma, vh = kernels.svd(cross)
     # Positivity is exact for SPD roots. Use the pair's working precision to
     # decide whether the polar factor is numerically resolved.
@@ -331,10 +331,10 @@ def _transport_pairs(model: Gaussian, other, left_like, right_like):
         isotropic = left_diagonal if left_scalar else right_diagonal
         general, like = (other, right_like) if left_scalar else (model, left_like)
         basis, parts = _geometry_matrix_root(general, like)
-        u, singular, vh = kernels.svd(_stop_gradient(basis))
+        u, singular, vh = kernels.svd(stop_gradient(basis))
         # The spectral loss gives equal weights to repeated singular values.
         # Attach its derivative in a fixed singular basis.
-        delta = basis - _stop_gradient(basis)
+        delta = basis - stop_gradient(basis)
         singular = singular + kernels.sum(u * (delta @ _adjoint(vh)), axis=0)
         spectrum = _result(singular)
         scalar = kernels.broadcast_to(isotropic.value, shape=spectrum.value.shape)

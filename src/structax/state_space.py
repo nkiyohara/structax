@@ -21,7 +21,7 @@ from array_api_compat import array_namespace
 
 from . import kernels as k
 from ._domain import adjoint as _adjoint
-from ._domain import equation_operator, eye_like, pd_status, stability_status
+from ._domain import equation_operator, eye_like, pd_status, sample_key, stability_status
 from ._domain import stop_gradient as _stop
 from .api import batch
 from .api import results as execute_results
@@ -139,14 +139,6 @@ def _field_array(xp, value, like):
     if canonical_dtype(value).kind == "c" and canonical_dtype(like).kind != "c":
         raise TypeError("complex data requires a complex model")
     return xp.astype(value, like.dtype)
-
-
-def _sample_key(key, like):
-    if key is None:
-        raise ValueError("sample requires an explicit random key")
-    key = backend_of(like).sample_key(key, like=like)
-    canonical_dtype(key, key=True)
-    return key
 
 
 def _discretize(drift, diffusion, intervals):
@@ -976,7 +968,7 @@ class LinearGaussianStateSpace(PyTreeNode):
 
         draws = None
         if key is not None:
-            key = _sample_key(key, f)
+            key = sample_key(key, f)
             columns = index(num_samples)
             if first < stop and columns:
                 precision = block_tridiagonal(diagonal, lower_free, None, positive_definite)
@@ -1030,7 +1022,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             device=native_backend_of(self.transitions).device_of(self.transitions),
         )
         f, q, h, r, mean, p, _, _, status = self._prepare(y, None)
-        keys = k.split_key(_sample_key(key, f), count=2)
+        keys = k.split_key(sample_key(key, f), count=2)
         # A block diagonal of independent innovations keeps every root local.
         innovations = block_diag(*(dense(a, positive_definite) for a in (p, *tuple(q))))
         noise = block_diag(*(dense(a, positive_definite) for a in tuple(r)))

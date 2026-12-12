@@ -428,6 +428,7 @@ class NumPy(Backend):
 
     name = "numpy"
     default_dtype = _REAL
+    polygamma = staticmethod(special.polygamma)
     gammaln = staticmethod(special.gammaln)
     while_loop = staticmethod(_while_loop)
 

@@ -62,9 +62,7 @@ def _axis_selection(key, n, like):
                 indices = where(indices < 0, indices + n, indices)
                 largest = int(indices.max())
     if is_torch_array(like) and isinstance(indices, np.ndarray):
-        import torch
-
-        indices = torch.as_tensor(indices, device=like.device)
+        indices = backend_of(like).place_indices(indices, like=like)
     elif like is not None:
         if not isinstance(indices, np.ndarray) and backend_of(like) is not backend_of(indices):
             raise TypeError("operator and index arrays must use the same backend")
