@@ -207,6 +207,20 @@ def test_failed_quasi_newton_has_nan_derivatives(backend, kind):
         assert np.isnan(float(gradient))
 
 
+def test_roundoff_at_a_stationary_trial_does_not_stall_lbfgs():
+    # Algebraically 1 + x²/2. The rounded starting value is just below 1.
+    def objective(x):
+        return ((1 + x) - x + x * x / 2).sum()
+
+    x = jnp.array([1.35e-9], dtype=jnp.float64)
+    answer = minimize.results(objective, x, method=LBFGS(), atol=1e-12, max_iterations=1)
+    assert answer.ok and answer.diagnostics.residual_norm <= 1e-12
+    np.testing.assert_allclose(answer.value, 0, atol=1e-12)
+    # A smaller step cannot claim convergence just because the loss is tied.
+    short = minimize.results(objective, x, method=LBFGS(scale=0.5), atol=1e-12, max_iterations=1)
+    assert short.status == stx.Status.NOT_CONVERGED
+
+
 def test_structured_hessian_needs_no_dense_formation():
     d = jnp.linspace(1.0, 2.0, 12)
     target = jnp.linspace(-0.2, 0.3, 12)

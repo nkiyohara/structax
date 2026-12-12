@@ -149,7 +149,10 @@ def minimize(
     As in `find_root`, a differentiable array captured by the objective raises
     ``ValueError``; pass it as an argument.
 
-    ``BFGS()`` and ``LBFGS(history_size=10)`` select Armijo quasi-Newton iterations;
+    ``BFGS()`` and ``LBFGS(history_size=10)`` select Armijo quasi-Newton iterations.
+    When both the predicted decrease and the observed increase fit within
+    twice machine epsilon times the objective magnitude, a finite descent
+    step may finish if its gradient norm already meets ``atol``.
     `method=None` selects Newton, with `inner_method` choosing its linear solver.
     Constraints cannot be combined
     with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
