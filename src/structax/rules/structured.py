@@ -34,7 +34,6 @@ from ..operators import (
     MappedDirectSum,
     Operator,
     Product,
-    Selection,
     Sum,
     Toeplitz,
     ToeplitzLevinson,
@@ -68,6 +67,7 @@ from .closure import diagonal_block_parts
 from .core import factorization, properties_of, reduction
 from .factorizations import separate_with_identity
 from .schur_values import magnitude_order
+from .selection_patterns import contraction_ranges, selection_sandwich
 
 Array = Any
 
@@ -721,22 +721,9 @@ def through_combined_leaf(a: Sum, forms: Any) -> Operator:
     return forms[0]
 
 
-def _selection_sandwich(factors):
-    left, *middle, right = factors
-    return (
-        isinstance(left, Selection)
-        and isinstance(right, Selection)
-        and left.orientation in ("adjoint", "transpose")
-        and right.orientation in ("plain", "conjugate")
-        and left.n == right.n
-        and left.same_picks(right)
-        and all(factored_forms.diagonal_expression(part) for part in middle)
-    )
-
-
 @factorization(
     factored_forms.diagonal,
-    where=lambda a: _selection_sandwich(a.factors),
+    where=lambda a: selection_sandwich(a.factors),
     proof="Structax.Structured.select_contraction",
     reference="M. Binois, R. B. Gramacy and M. Ludkovski, "
     "Practical heteroskedastic Gaussian process modeling for large simulation experiments, 2018",
@@ -767,29 +754,17 @@ def contract_selection(a: Product) -> Operator:
     return diag(kernels.scatter_add(weights, indices, n=selection.n), *a.properties)
 
 
-def _contraction_ranges(a):
-    for start, part in enumerate(a.factors[:-1]):
-        if not isinstance(part, Selection) or part.orientation not in ("adjoint", "transpose"):
-            continue
-        for stop in range(start + 1, len(a.factors)):
-            factors = a.factors[start : stop + 1]
-            if _selection_sandwich(factors) and len(factors) < len(a.factors):
-                yield start, stop + 1
-            if not factored_forms.diagonal_expression(a.factors[stop]):
-                break
-
-
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: next(_contraction_ranges(a), None) is not None,
+    where=lambda a: next(contraction_ranges(a), None) is not None,
     proof="Structax.Structured.apply_selection_contraction",
 )
 def apply_selection_contraction(a: Product, vector: Array) -> Array:
     """Apply the disjoint diagonal selection contractions in a product by associativity."""
     factors = a.factors
     end = len(factors)
-    for start, stop in reversed(tuple(_contraction_ranges(a))):
+    for start, stop in reversed(tuple(contraction_ranges(a))):
         if stop < end:
             vector = ask(apply(reduce(matmul, factors[stop:end]), vector), per_column=True)
         contraction = reduce(matmul, factors[start:stop])

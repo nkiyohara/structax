@@ -51,6 +51,7 @@ from . import core
 from . import forms as factored_forms
 from .core import factorization, reduction
 from .lowrank import capacitance_entries
+from .selection_patterns import contraction_ranges
 
 
 @reduction(
@@ -395,8 +396,22 @@ def _diagonal_values(part):
     )
 
 
-def _diagonal_forms(a):
+def _diagonal_forms(a, *, independent=False):
     parts = a.terms if isinstance(a, Sum) else a.factors
+    if independent and isinstance(a, Product) and len(parts) > 2:
+        # Disjoint selection sandwiches are themselves diagonal. Request
+        # each once. Rebracketing their entrywise product costs the same
+        # unless a subproduct can be reused or a target prices depth.
+        ranges = tuple(contraction_ranges(a))
+        if (
+            ranges
+            and sum(j - i for i, j in ranges) == len(parts)
+            and all(j - i == 2 for i, j in ranges)
+            and len({id(parts[j - 1].indices) for _, j in ranges}) == len(ranges)
+            and len({part.dtype for part in parts}) == 1
+        ):
+            yield tuple(factored_forms.diagonal.of(multi_dot(parts[i:j])) for i, j in ranges)
+            return
     yield tuple(factored_forms.FormRequest(part, factored_forms.diagonal) for part in parts)
     if not isinstance(a, Product) or len(parts) < 3 or a.shape[0] != a.shape[1]:
         return

@@ -159,7 +159,7 @@ def search(
         saturate(engine, queries, split_guards)
         residuals = expand(engine, roots, held, verify_residuals=verify_residuals)
     if (
-        (engine.skipped_column_loops or engine.egraph.deferred_rewrites)
+        (engine.skipped_column_loops or engine.egraph.deferred_rewrites or engine.deferred_forms)
         and engine.complete
         and engine.egraph.complete
         and any(not engine.candidates.get(goal) for goal, _ in roots)
@@ -205,6 +205,15 @@ def search(
 def _signature(rule):
     params = tuple(signature(rule.body).parameters)
     return params, get_type_hints(rule.body).get(params[0], Operator)
+
+
+@lru_cache(maxsize=256)
+def _forms_use_independence(rule):
+    try:
+        parameter = signature(rule.forms).parameters.get("independent")
+    except (TypeError, ValueError):
+        return False
+    return parameter is not None and parameter.kind == Parameter.KEYWORD_ONLY
 
 
 @lru_cache(maxsize=256)
@@ -353,6 +362,7 @@ class _Search:
         self.prune_column_loops = False
         self.defer_rewrites = True
         self.skipped_column_loops = False
+        self.deferred_forms = False
         self.candidates = {}
         self.refusals = {}
         self.active = set()
@@ -1475,6 +1485,18 @@ class _Search:
             yield (), ()
             return
         kwargs = {"shape": owner.shape} if isinstance(rule.gives, tuple) else {}
+        if _forms_use_independence(rule):
+            kwargs["independent"] = (
+                self.defer_rewrites
+                and not self.shared.values
+                and self.limits.cost_model is None
+                and self.limits.max_flops is None
+                and self.limits.max_stored_entries is None
+                and self.limits.max_column_loops is None
+            )
+            # If an extension cannot provide the grouped operands, retry
+            # ordinary splits before rejecting the root.
+            self.deferred_forms |= kwargs["independent"]
         groups = tuple(rule.forms(operator, **kwargs))
         options = (groups,) if not groups or isinstance(groups[0], FormRequest) else groups
         for option in options:

@@ -425,7 +425,10 @@ def factorization(
     body is then run once for each. Declaring forms outside the body is what lets a body
     be run a single time, with every choice already made. A body that names a
     `requests` parameter receives the tuple of requests it was run for, aligned with
-    its forms, so it knows which choice it is answering.
+    its forms, so it knows which choice it is answering. A forms callback
+    may accept the keyword-only argument `independent` to collapse equal-work
+    bracketings when roots have disjoint inputs and the default objective
+    applies. Repeated inputs inside the operator still need a local check.
 
     `verifies` lists the promises the body confirms with `verify`.
     """
