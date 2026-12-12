@@ -612,16 +612,19 @@ def plan(
 
 
 def _static_plan(structure, rules, limits, verify_residuals):
-    backend = by_name(structure.backend)
-    dtype = backend.default_dtype
-    binding = rules.bind(backend)
     if structure.backend == "torch":
         from .torch_capture import plan_outside_dynamo
 
-        return plan_outside_dynamo(
-            _compile_plan, structure, rules, limits, verify_residuals, dtype, binding
-        )
-    return _compile_plan(structure, rules, limits, verify_residuals, dtype, binding)
+        return plan_outside_dynamo(_bound_plan, structure, rules, limits, verify_residuals)
+    return _bound_plan(structure, rules, limits, verify_residuals)
+
+
+def _bound_plan(structure, rules, limits, verify_residuals):
+    # Resolve and fingerprint the binding outside Dynamo, before the cache lookup.
+    backend = by_name(structure.backend)
+    return _compile_plan(
+        structure, rules, limits, verify_residuals, backend.default_dtype, rules.bind(backend)
+    )
 
 
 def to_dense(

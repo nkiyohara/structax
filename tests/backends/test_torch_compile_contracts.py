@@ -486,8 +486,17 @@ def test_operator_built_in_a_compiled_frame_survives_a_graph_break():
         return stx.compute(stx.solve(operator, x))
 
     covariance, x = tensor([[2.0, 0.3], [0.3, 1.0]]), tensor([0.5, -1.0])
-    solution = torch.compile(solve, backend="aot_eager")(covariance, x)
-    torch.testing.assert_close(solution, torch.linalg.solve(covariance, x))
+    # Cold backend setup can end the trace before it reaches kernel selection.
+    stx.compute(stx.solve(_spd(covariance), x))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        compiled = torch.compile(solve, backend="aot_eager")
+        for rhs in (x, -x):
+            torch.testing.assert_close(
+                compiled(covariance, rhs), torch.linalg.solve(covariance, rhs)
+            )
+    messages = [str(warning.message) for warning in caught]
+    assert not [m for m in messages if "lru_cache" in m or "sha256" in m]
 
 
 def test_canonical_dtype_of_a_tensor_traces_in_one_graph():

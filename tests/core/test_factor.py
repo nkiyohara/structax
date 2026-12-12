@@ -5,6 +5,30 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
+from structax.backends import by_name
+from structax.backends.table import KernelTable
+
+
+def test_factor_cache_tracks_the_selected_kernel_table(monkeypatch):
+    backend = by_name("numpy")
+    original = backend.kernels
+    calls = []
+
+    def cholesky(*args, **kwargs):
+        calls.append("cholesky")
+        return original["cholesky"](*args, **kwargs)
+
+    with stx.use_backend("numpy"), stx.record_plans() as recorded:
+        op = stx.dense(np.array([[4.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
+        assert stx.factor(op).ok
+        updated = KernelTable(backend, {**original, "cholesky": cholesky})
+        monkeypatch.setattr(backend, "kernels", updated)
+        assert stx.factor(op).ok
+        assert stx.factor(op).ok
+    first, second, third = recorded.calls
+    assert first.plan is not second.plan
+    assert second.plan is third.plan
+    assert calls == ["cholesky", "cholesky"]
 
 
 def test_default_positive_definite_factor_serves_later_queries():

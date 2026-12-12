@@ -28,7 +28,7 @@ from ..queries import Query, lstsq, sample, solve
 from ..rules import Rules, forms, infer
 from ..rules.library import Library, select
 from .defaults import default_rules
-from .plans import _compile_plan
+from .entry import _static_plan
 from .recording import _inspection
 
 
@@ -87,7 +87,7 @@ def factor(
     queries = tuple(_factor_query(function, source, dtype, key) for function in functions)
     question, actuals = separate_inputs(queries, backend=structure.backend)
     try:
-        planned = _compile_plan(question, rules, limits, False, backend.default_dtype)
+        planned = _static_plan(question, rules, limits, False)
     except PlanningError as error:
         # A structured solve may exist without a covariance root.
         if (
