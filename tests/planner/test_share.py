@@ -94,6 +94,10 @@ def test_local_fragment_substitution_and_explicit_search_outcomes():
         assert repeated_fragments(plan._graph)
         assert int(plan._program.work.flops) == 329
         np.testing.assert_allclose(np.stack(plan(queries)), expected)
+        capped = stx.plan(queries, rules=rules, limits=stx.Limits(max_flops=329))
+        assert int(capped._program.work.flops) == 329
+        with pytest.raises(stx.PlanningError, match="max_flops"):
+            stx.plan(queries, rules=rules, limits=stx.Limits(max_flops=328))
         proved = select_dag(plan._graph)
         assert proved.proved and not proved.exhausted
         records = uses(proved.assembled)

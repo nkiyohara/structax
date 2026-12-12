@@ -59,27 +59,40 @@ def _fragments(candidate, actuals, numbers):
 
 
 def repeated_fragments(graph):
-    """Can the choice of a root implementation affect cross-call sharing?
+    """Root choices that can share one local expression after binding.
 
-    A common operation in every alternative of both calls is already
-    merged by assembly and cannot change their relative costs.
+    All users of the same goal must agree on a producer. Multiple shared
+    steps of one expression often have the same producers, so each distinct
+    restriction is considered once. Unconditional sharing needs no search.
     """
     if len(graph.roots) < 2:
-        return False
+        return ()
     numbers = {}
-    seen = set()
-    optional = set()
+    owners = {}
     for goal, actuals in graph.roots:
-        group = graph.candidates.get(goal, ())
-        counts = Counter()
-        for candidate in group:
-            counts.update(set(_fragments(candidate, actuals, numbers)))
-        choices = {key for key, count in counts.items() if count < len(group)}
-        if not seen.isdisjoint(choices) or not optional.isdisjoint(counts):
-            return True
-        seen.update(counts)
-        optional.update(choices)
-    return False
+        choices = {}
+        for index, candidate in enumerate(graph.candidates.get(goal, ())):
+            for number in _fragments(candidate, actuals, numbers):
+                choices.setdefault(number, set()).add(index)
+        for number, indices in choices.items():
+            owners.setdefault(number, []).append((goal, indices))
+
+    proposals = {}
+    for users in owners.values():
+        if len(users) < 2:
+            continue
+        allowed = {}
+        for goal, indices in users:
+            if len(indices) < len(graph.candidates[goal]):
+                allowed[goal] = allowed[goal] & indices if goal in allowed else indices
+        if not allowed or not all(allowed.values()):
+            continue
+        key = tuple((goal, tuple(sorted(indices))) for goal, indices in allowed.items())
+        if key not in proposals:
+            proposals[key] = {
+                goal: tuple(graph.candidates[goal][i] for i in indices) for goal, indices in key
+            }
+    return tuple(proposals.values())
 
 
 @dataclass(frozen=True)

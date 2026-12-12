@@ -50,21 +50,78 @@ def extract(graph: GoalGraph) -> dict[Goal, Candidate]:
     return choice
 
 
+def _unbounded(graph):
+    return replace(
+        graph,
+        limits=replace(
+            graph.limits, max_flops=None, max_stored_entries=None, max_column_loops=None
+        ),
+    )
+
+
+def _fits(limits, program):
+    return not exceeds_work_limits(limits, program.work) and (
+        limits.max_column_loops is None or column_loops(program) <= limits.max_column_loops
+    )
+
+
+def _assembled_cost(graph, trial):
+    program = trial.program
+    work = program.work
+    target = graph.limits.cost_model
+    weight = (
+        target_time(target, program.body, work) if target else choice_score(graph, trial.choice)[0]
+    )
+    return weight, _number(work.flops), _number(work.stored_entries)
+
+
+def _sharing_choices(graph, choice, proposals):
+    """Pin the users of one fragment together, leaving unrelated goals free."""
+    yield choice
+    seen = {frozenset(map(id, choice.values()))}
+    for index, options in enumerate(proposals):
+        if index >= graph.limits.search_budget:
+            raise _exhausted(graph.limits.search_budget, "pricing shared expressions")
+        region = replace(graph, candidates=graph.candidates | options)
+        alternate = select(region)
+        if alternate is not None:
+            key = frozenset(map(id, alternate.values()))
+            if key not in seen:
+                seen.add(key)
+                yield alternate
+
+
 def assemble_feasible(graph, choice):
-    """Assemble the highest-ranked policy satisfying the finished program's work limits."""
-    if repeated_fragments(graph):
-        return select_dag(graph, choice).assembled
+    """Compare the ordinary policy with one joint proposal per repeated expression.
+
+    Keep the ordinary choice on a tie. Only explicit select_dag proves
+    optimality over all reachable policies.
+    """
     limits = graph.limits
-    if (
+    proposals = repeated_fragments(graph)
+    if proposals:
+        uncapped = _unbounded(graph)
+        best = score = None
+        for alternative in _sharing_choices(graph, choice, proposals):
+            trial = assemble(with_selected_methods(uncapped, alternative), alternative)
+            if not _fits(limits, trial.program):
+                continue
+            cost = _assembled_cost(graph, trial)
+            if score is None or cost < score:
+                best = replace(trial, graph=with_selected_methods(graph, alternative))
+                score = cost
+        if best is not None:
+            return best
+    elif (
         limits.max_flops is None
         and limits.max_stored_entries is None
         and limits.max_column_loops is None
     ):
         return assemble(with_selected_methods(graph, choice), choice)
 
-    for assembled in feasible_candidates(graph, choice):
-        return assembled
-    raise _no_policy()
+    # Local proposals need not cover every feasible policy. Exhaust ordinary
+    # alternatives before reporting that an explicit resource cap cannot fit.
+    return next(feasible_candidates(graph, choice))
 
 
 def feasible_candidates(graph, choice=None):
@@ -77,10 +134,7 @@ def feasible_candidates(graph, choice=None):
     choice = extract(graph) if choice is None else choice
     # Work limits apply to the final instructions, including independent checks and
     # shared calls. Enumerate candidate policies in the same order as extraction.
-    uncapped = replace(
-        graph,
-        limits=replace(limits, max_flops=None, max_stored_entries=None, max_column_loops=None),
-    )
+    uncapped = _unbounded(graph)
     pending = [((), 0, uncapped, choice)]
     partitions = 1
     first = None
@@ -90,10 +144,7 @@ def feasible_candidates(graph, choice=None):
         assembled = assemble(with_selected_methods(uncapped, choice), choice)
         if first is None:
             first = assembled
-        if not exceeds_work_limits(limits, assembled.program.work) and (
-            limits.max_column_loops is None
-            or column_loops(assembled.program) <= limits.max_column_loops
-        ):
+        if _fits(limits, assembled.program):
             feasible = True
             yield replace(assembled, graph=with_selected_methods(graph, choice))
 
@@ -460,15 +511,7 @@ def select_dag(graph, choice=None, *, mode="proved", max_policies=None):
             if max_policies is not None and seen >= max_policies:
                 raise _exhausted(max_policies, "scoring assembled policies")
             seen += 1
-            program = trial.program
-            work = program.work
-            target = graph.limits.cost_model
-            weight = (
-                target_time(target, program.body, work)
-                if target
-                else choice_score(graph, trial.choice)[0]
-            )
-            current = (weight, _number(work.flops), _number(work.stored_entries), len(program.body))
+            current = (*_assembled_cost(graph, trial), len(trial.program.body))
             if score is None or current < score:
                 best, score = trial, current
     except SearchBudgetExceeded:

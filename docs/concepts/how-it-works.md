@@ -142,6 +142,16 @@ differently. Choosing a program by searching over rewrites and kernels with a co
 follows [Barthels, Psarras and Bientinesi, *Linnea: Automatic Generation of Efficient
 Linear Algebra Programs*, ACM TOMS 2021](https://doi.org/10.1145/3446632).
 
+Two rules can also compute the same intermediate without requesting an explicit
+factorization. For example, a trace and a diagonal can both use the entrywise
+product of a matrix and a transposed factor. The planner follows the original
+array identities through the instructions of each root and proposes a common
+implementation for the users of each repeated expression. It compares the
+assembled programs, including checks, and keeps the original choice on a tie.
+This local search can miss savings that require several simultaneous changes.
+The internal `select_dag` search can certify the optimum over all generated
+policies when it finishes within its budget.
+
 `stx.explain` prints the choice as a tree. Each line is a rule and, in parentheses, the
 part of the expression it applies to.
 
