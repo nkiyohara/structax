@@ -21,20 +21,16 @@ from .. import kernels
 from ..algebra import TensorNetwork, TensorNode
 from ..errors import SearchBudgetExceeded, Unsupported
 from ..fields import Structured, array_leaves, dataclass_fields, map_container, map_nodes
+from ..generic.derivatives import has_nested_action, operator_variation
 from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (
-    AppliedFunction,
-    Factored,
-    Guarded,
-    Inverse,
-    NullSpace,
     Operator,
-    Pseudoinverse,
     inv,
     inverse_operand,
     operators_in,
 )
+from ..operators.expressions import raw_inverse, retain_factor
 from ..queries import (
     Eigenvalues,
     LeastSquares,
@@ -43,7 +39,6 @@ from ..queries import (
     entry_dtype,
 )
 from ..rules import forms
-from ..rules.derivatives import has_nested_action, operator_variation
 from .assemble import Fragments, components
 from .extract import select
 from .goals import Form, Operand, make_query, operand
@@ -70,7 +65,9 @@ def _rebuild(node, updates):
 
 def without_promises(expression):
     """Keep the expression and its occurrence order while clearing its primal promises."""
-    if isinstance(expression, (Factored, Guarded)):
+    if isinstance(expression, Operator) and (
+        expression.retained_factor is not None or expression.guarded_source is not None
+    ):
         return without_promises(expression.operator)
     if isinstance(expression, Structured):
         updates = {
@@ -242,14 +239,18 @@ class Held:
             return tuple(self._fixed(v, held) for v in operator)
         if not isinstance(operator, Operator):
             return self._fixed_parts(operator, held)
-        if isinstance(operator, AppliedFunction) and shape is None:
+        if getattr(operator, "variation_basis", None) == "spectral" and shape is None:
             base = operator.operand
             fixed = self._fixed(base, held, forms.eigen, preserve=True)
-            source = fixed.factorization if isinstance(fixed, Factored) else fixed
+            source = (
+                fixed.factorization
+                if getattr(fixed, "retained_factor", None) is not None
+                else fixed
+            )
             if forms.eigen.parts(source) is None:
                 fixed = self._fixed(base, held, forms.schur, preserve=True)
             return replace(operator, operand=fixed)
-        if isinstance(operator, (Pseudoinverse, NullSpace)) and shape is None:
+        if operator.variation_basis == "singular" and shape is None:
             return replace(
                 operator,
                 operand=self._fixed(operator.operand, held, forms.isometric, preserve=True),
@@ -275,7 +276,7 @@ class Held:
             if preserve and has_nested_action(operator):
                 # Keep the defining expression for its variation, and its held form
                 # for solves. Replacing the whole expression loses inner coefficients.
-                return Factored(
+                return retain_factor(
                     self._fixed_parts(operator, held),
                     form,
                     kernels.constant(value=0, dtype="int32"),
@@ -302,7 +303,9 @@ class Held:
         if query.method is not None:
             # Named iterations apply the original coefficient, including in a joint plan.
             return (
-                replace(query, operator=Inverse(coefficient)) if coefficient is not None else query
+                replace(query, operator=raw_inverse(coefficient))
+                if coefficient is not None
+                else query
             )
         if isinstance(query, Eigenvalues):
             a = self._fixed(a, held, forms.eigen)
@@ -310,12 +313,12 @@ class Held:
             # The differential uses the whole inverse identity with the held coefficient.
             if not isinstance(coefficient, TensorNetwork) or has_nested_action(coefficient):
                 coefficient = self._fixed(coefficient, held)
-            a = Inverse(coefficient)
+            a = raw_inverse(coefficient)
         elif isinstance(query, (LeastSquares, SingularValues)):
             a = self._fixed(a, held, forms.isometric, preserve=isinstance(query, LeastSquares))
         elif isinstance(a, TensorNetwork):
             a = self._fixed_parts(a, held)
-        elif uses_whole or isinstance(a, AppliedFunction):
+        elif uses_whole or getattr(a, "variation_basis", None) == "spectral":
             a = self._fixed(a, held)
         else:
             a = self._fixed_parts(a, held)
@@ -336,7 +339,7 @@ class Held:
         for source, (view, coefficients) in self._inverse_representations.items():
 
             def substitute(part):
-                if isinstance(part, Inverse):
+                if getattr(part, "inverse_source", None) is not None:
                     saved = coefficients.get(operand(part.operand, backend))
                     if saved is not None:
                         structure, positions = saved
@@ -359,7 +362,7 @@ class Held:
                 source, view = step.source, step.result
                 if (
                     step.backwards
-                    or not isinstance(source, Inverse)
+                    or getattr(source, "inverse_source", None) is None
                     or not isinstance(view, Operator)
                     or not inputs.issuperset(array_leaves((source, view)))
                 ):
@@ -370,7 +373,7 @@ class Held:
                 coefficients = {
                     operand(part.operand, backend): saved
                     for part in operators_in(view)
-                    if isinstance(part, Inverse)
+                    if getattr(part, "inverse_source", None) is not None
                     and (saved := self._class_saved(part.operand)) is not None
                     and isinstance(saved[0].tree, Operator)
                 }
@@ -434,7 +437,7 @@ def varied_query(goal, args):
     a = without_promises(query.operator)
     coefficient = inverse_operand(a)
     if coefficient is not None:
-        a = Inverse(without_promises(coefficient))
+        a = raw_inverse(without_promises(coefficient))
 
     updates = {"operator": a}
     if isinstance(getattr(query, "vector", None), Operator):
@@ -485,7 +488,7 @@ def plan_asked(parent, trace, target, outputs, *, varied=(), bound=None, holes=N
 
             def substitute(part):
                 nonlocal changed
-                if isinstance(part, Inverse):
+                if getattr(part, "inverse_source", None) is not None:
                     view = held.inverses.get(operand(part, backend))
                     if view is not None:
                         changed = True

@@ -102,11 +102,62 @@ Structural patterns live in `structax.rules.patterns`. A pattern such as
 two occurrences of one operand. Use static predicates such as `u.square` as
 pattern guards. A keyword-only `bindings` argument receives the named matches.
 
-A portable provider composes its kernels with the base library through
-`Kernels.compose` and passes the result to `rules.with_kernels`. For persistence,
-pass `codecs=Codecs(codec(Stored, id="vendor.Stored", version=1))` to both
-save and load. These functions come from `structax.serialization`. Supply the
-same rules on plan restore. Checkpoint files do not import provider packages.
+A library selects rules, kernels and checkpoint codecs together. Use
+`stx.Library.compose(stx.default_library, provider)` to extend the installed
+defaults. A provider can contribute just one of these collections. Here the
+operator supplies its own action and the provider supplies its wire identity.
+
+```python
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import structax as stx
+from structax.serialization import Codecs, codec, load_plan, save_plan
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class Stored(stx.Operator):
+    entries: object
+
+    @property
+    def shape(self):
+        return self.entries.shape
+
+    @property
+    def dtype(self):
+        return self.entries.dtype
+
+    def matvec(self, x):
+        return self.entries @ x
+
+
+provider = stx.Provider(
+    "vendor.stored", 1, codecs=Codecs(codec(Stored, id="vendor.Stored", version=1))
+)
+library = stx.Library.compose(stx.default_library, provider)
+with stx.use_backend("numpy"), TemporaryDirectory() as directory:
+    path = Path(directory) / "plan.json"
+    query = Stored(np.arange(6.0).reshape(2, 3)) @ np.ones(3)
+    plan = stx.plan(query, library=library, limits=stx.Limits(max_dense_entries=0))
+    save_plan(plan, path)
+    restored = load_plan(path, library=library)
+    np.testing.assert_allclose(restored(query), [3.0, 12.0])
+```
+
+Recreate the same provider contracts before loading in a fresh process.
+Checkpoint files cannot import provider packages. Pass the same `library=`
+for saving and loading operators, and when calling `cost`, `explain`, `factor`
+or `to_dense`. The existing `rules=` and `codecs=` arguments
+still work. With an explicit library, the rules must be its rule object and the
+codecs must match its complete collection.
+
+A kernel's `config` holds immutable instance settings. Keep input arrays in
+the query tree. Version changes to external helpers, or choose `portable=False`
+to restrict reuse to the live binding. When targeting nested transformations,
+declare the whole ordered combination in `combinations` and request it through
+`rules.with_kernels(kernels, mode=...)`. Every dependency must support it.
 
 ## A fact
 

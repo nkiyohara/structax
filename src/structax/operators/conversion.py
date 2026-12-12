@@ -20,16 +20,8 @@ from .helpers import (
     _put_on_device,
 )
 from .leaves import (
-    DFT,
-    DST,
-    BandedLU,
-    Identity,
     Linear,
-    Orthonormal,
-    Permutation,
     Selection,
-    ToeplitzLevinson,
-    Zero,
 )
 
 
@@ -96,18 +88,15 @@ def _convert_operator(operator, device, dtype):
                         "Cannot cast an action-only operator. Rebuild it with a callable "
                         "and inputs for the requested dtype."
                     )
-                saved = isinstance(value, (Factored, BandedLU, ToeplitzLevinson))
+                saved = isinstance(value, Factored) or value.fixed_precision
                 if saved and value.dtype != target:
                     raise ValueError("Cast the original operator before computing a factorization")
-                if isinstance(value, (Identity, Zero, DFT, DST, Selection, Permutation)):
-                    if isinstance(value, DFT) and target.kind != "c":
-                        raise ValueError("A DFT operator needs a complex dtype")
-                    if isinstance(value, DST) and target.kind not in "fc":
-                        raise ValueError("A sine operator needs a floating or complex dtype")
+                if value.implicit_coefficients:
+                    value.validate_scalar_type(target)
                     if not isinstance(value.dtype, np.dtype) or value.dtype != target:
                         changes["scalar_type"] = target
-            promised = promised or bool(value.properties) or isinstance(value, Orthonormal)
-            opaque = isinstance(value, (Linear, Factored, BandedLU, ToeplitzLevinson))
+            promised = promised or bool(value.properties) or value.basis_matrix is not None
+            opaque = isinstance(value, (Linear, Factored)) or value.fixed_precision
             for item in fields(value):
                 if item.metadata.get("static"):
                     continue

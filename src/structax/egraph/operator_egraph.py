@@ -19,34 +19,26 @@ from ..fields import (
     literal_key,
     map_leaves,
 )
+from ..generic.facts import stack_facts
+from ..generic.literal_sums import (
+    checks_inverse_domain,
+    coalesced_sum,
+    collect_literal_sum,
+    finite_weights,
+    multiply_weight,
+)
 from ..ir import Builder, Value
 from ..ir.layout import Operand, bind_inputs, separate_storage
 from ..limits import Limits
 from ..operators import (
-    BlockDiagonal,
-    Dense,
-    Guarded,
-    Inverse,
-    Kronecker,
-    MappedDirectSum,
     Operator,
-    Product,
-    Pseudoinverse,
-    Sum,
-    Zero,
-    block_diag,
-    inv,
-    kron,
-    multi_dot,
     operators_in,
-    pinv,
     same,
 )
-from ..operators.base import canonical_sum
+from ..operators.leaves import matrix_view, zero_map
 from ..properties import Property, assume
-from ..rules import Rule, Rules, core_rules, equivalence, infer
+from ..rules import Rule, Rules, core_rules, infer
 from ..rules.core import RewriteStep
-from ..rules.facts import stack_facts
 from ..tensors.topology import Meter, active_meter
 
 
@@ -82,21 +74,6 @@ def _reverse(steps):
     return tuple(step.reverse() for step in reversed(steps))
 
 
-def _finite_weights(weights):
-    if any(w == 0 for w in weights):
-        return None  # Explicit signed zeros retain their evaluation semantics.
-    try:
-        return tuple((Fraction(w.real), Fraction(w.imag)) for w in weights)
-    except (OverflowError, ValueError):
-        return None
-
-
-def _multiply_weight(left, right):
-    ar, ai = left
-    br, bi = right
-    return ar * br - ai * bi, ar * bi + ai * br
-
-
 def _check_equivalence(left, right, *, matrix_cut=False):
     """An equality may move existing storage, never manufacture a value or shed a guard."""
     if left.dtype is not None and right.dtype is not None and left.dtype != right.dtype:
@@ -117,103 +94,8 @@ def _check_equivalence(left, right, *, matrix_cut=False):
     # A cancellation may eliminate promised generators. It cannot add storage.
     if not {id(v) for v in array_leaves(right)} <= {id(v) for v in array_leaves(left)}:
         raise ValueError("An equivalence must preserve storage")
-    if _checks_inverse_domain(left) != _checks_inverse_domain(right):
+    if checks_inverse_domain(left) != checks_inverse_domain(right):
         raise ValueError("An equivalence must preserve the inverse domain")
-
-
-def _checks_inverse_domain(operator):
-    return any(part.requires_domain_check for part in operators_in(operator))
-
-
-def _literal_weight(weight, types):
-    real, imag = weight
-    if any(abs(part) > float_info.max for part in weight):
-        return None
-    try:
-        if complex in types:
-            value = complex(real, imag)
-        elif float in types:
-            value = float(real)
-        else:
-            value = int(real)
-    except OverflowError:
-        return None
-    if not any(weight) or _finite_weights((value,)) == (weight,):
-        return value
-    return None
-
-
-def _coalesced_sum(op, weights):
-    """Construct a simplified sum only if every resulting coefficient is representable."""
-    combined = []
-
-    def add(part, kinds, weight):
-        if (
-            type(part) is Sum
-            and not part.properties
-            and all(type(w) in (int, float, complex) for w in part.weights)
-        ):
-            inner = _finite_weights(part.weights)
-            if inner is not None:
-                scaled = tuple(
-                    (nested, kinds | {type(literal)}, _multiply_weight(weight, exact))
-                    for nested, literal, exact in zip(part.terms, part.weights, inner, strict=True)
-                )
-                if all(
-                    _literal_weight(w, nested_kinds) is not None for _, nested_kinds, w in scaled
-                ):
-                    for nested, nested_kinds, inner_weight in scaled:
-                        add(nested, nested_kinds, inner_weight)
-                    return
-                if len(part.terms) == 1 and type(part.terms[0]) is Product:
-                    # Retain both literal weights while exposing the product to
-                    # thin-update rules. The first factor carries the inner scale.
-                    factor = part.terms[0]
-                    left, *right = factor.factors
-                    scaled_left = Sum(part.weights, (left,))
-                    part = replace(factor, factors=(scaled_left, *right))
-        real, imag = weight
-        for i, (previous, previous_types, (r, j)) in enumerate(combined):
-            if same(previous, part):
-                combined[i] = previous, previous_types | kinds, (r + real, j + imag)
-                break
-        else:
-            combined.append((part, kinds, weight))
-
-    for part, literal, weight in zip(op.terms, op.weights, weights, strict=True):
-        add(part, {type(literal)}, weight)
-    if len(combined) == len(op.terms) and all(
-        term is group[0] and weight == group[2]
-        for term, weight, group in zip(op.terms, weights, combined, strict=True)
-    ):
-        return op
-    parts, coefficients = [], []
-    for part, types, weight in combined:
-        if not any(weight):
-            if _checks_inverse_domain(part):
-                return op
-            continue
-        coefficient = _literal_weight(weight, types)
-        if coefficient is None:
-            return op
-        parts.append(part)
-        coefficients.append(coefficient)
-    try:
-        return canonical_sum(tuple(coefficients), tuple(parts), shape=op.shape, dtype=op.dtype)
-    except OverflowError:
-        return op
-
-
-@equivalence(
-    statement="Distribute finite scalar weights and collect like terms in a weighted sum.",
-    proof="add_smul",
-    where=lambda a: not any(part.stored_statuses for part in operators_in(a)),
-)
-def collect_literal_sum(a: Sum):
-    if all(type(w) in (int, float, complex) for w in a.weights):
-        weights = _finite_weights(a.weights)
-        if weights is not None and (result := _coalesced_sum(a, weights)) is not a:
-            yield assume(result, *a.properties) if a.properties else result
 
 
 class OperatorEGraph:
@@ -270,7 +152,7 @@ class OperatorEGraph:
             return existing
         children = []
 
-        if isinstance(op, MappedDirectSum):
+        if getattr(op, "mapped_blocks", None) is not None:
             # The template's arrays have a batch axis. Give each slice its own
             # stable structural input so it can participate in ordinary congruence.
             layout, arrays = separate_storage(op, backend=self.backend or backend_of().name)
@@ -295,18 +177,18 @@ class OperatorEGraph:
                     ):
                         # A plain matrix stored as a tensor has the same generator
                         # as a Dense wrapper around that exact storage.
-                        generators.append((position, self._intern(Dense(node.value))))
+                        generators.append((position, self._intern(matrix_view(node.value))))
             i = len(self._terms)
             props = infer(op, self.rules, memo=self._memo)
             weights, symbols = None, ()
-            is_sum = type(op) is Sum
+            is_sum = op.weighted_terms is not None
             if is_sum:
                 # Track scalar slots as formal indeterminates, including multiplicity.
                 # Do not execute a scalar multiplication when indexing a sum.
                 symbols = tuple(
                     () if type(w) in (int, float, complex) else (id(w),) for w in op.weights
                 )
-                weights = _finite_weights(
+                weights = finite_weights(
                     tuple(1 if slot else w for slot, w in zip(symbols, op.weights, strict=True))
                 )
             opaque = (
@@ -339,7 +221,7 @@ class OperatorEGraph:
     def _signature(self, i: int) -> tuple[tuple, tuple[int, ...]]:
         term = self._terms[i]
         op = term.operator
-        if isinstance(op, MappedDirectSum):
+        if getattr(op, "mapped_blocks", None) is not None:
             key = type(op), op.num_blocks, op.shape, op.dtype, op.properties
             return (key, tuple(map(self.find, term.children))), term.children
         if not isinstance(op, TensorNetwork):
@@ -399,7 +281,7 @@ class OperatorEGraph:
             for weight, child, symbol in zip(
                 term.weights, term.children, term.symbols, strict=True
             ):
-                visit(child, _multiply_weight(scale, weight), tuple(sorted(monomial + symbol)))
+                visit(child, multiply_weight(scale, weight), tuple(sorted(monomial + symbol)))
 
         def visit(j, weight, monomial):
             if weight == zero:
@@ -431,7 +313,7 @@ class OperatorEGraph:
             sorted(
                 ((root, symbols), w)
                 for (root, symbols), w in weights.items()
-                if w != zero or symbols or _checks_inverse_domain(self._terms[root].operator)
+                if w != zero or symbols or checks_inverse_domain(self._terms[root].operator)
             )
         )
         return (op.shape, op.dtype, op.properties, operands), tuple(steps), tuple(reads)
@@ -530,14 +412,14 @@ class OperatorEGraph:
 
         term = self._terms[i]
         op = term.operator
-        if term.weights is None and type(op) is not Zero:
+        if term.weights is None and not op.zero_map:
             return
 
         # Keep failure statuses, nonfinite literals, and explicit zeros in their original form.
         if term.opaque:
             return
         root = self.find(i)
-        definitions = self._zeros if type(op) is Zero else self._sum_witness
+        definitions = self._zeros if op.zero_map else self._sum_witness
         if not op.properties and i < definitions.get(root, len(self._terms)):
             definitions[root] = i
             self._dirty.update(self._sum_users.get(root, {}))
@@ -563,7 +445,7 @@ class OperatorEGraph:
         if not op.properties:
             if not operands and term.weights is not None:
                 # Keep a concrete witness for reductions that match Zero directly.
-                self._intern(Zero(op.shape, op.dtype))
+                self._intern(zero_map(op.shape, op.dtype))
             elif len(operands) == 1:
                 (((child, symbols), weight),) = operands
                 operand = self._terms[child].operator
@@ -580,7 +462,7 @@ class OperatorEGraph:
     def _analyze(self, i):
         term = self._terms[i]
         if not term.children or not (
-            isinstance(term.operator, Guarded) or self.rules.facts_for(type(term.operator))
+            term.operator.guarded_source is not None or self.rules.facts_for(type(term.operator))
         ):
             return
         known = {}
@@ -603,7 +485,7 @@ class OperatorEGraph:
                 intrinsic = infer(subject, self.rules, memo=self._memo)
             result = {p: ((subject, p, None),) for p in intrinsic}
             known[subject] = result
-            if isinstance(subject, Guarded):
+            if getattr(subject, "guarded_source", None) is not None:
                 for prop, premises in visit(subject.operator).items():
                     result.setdefault(prop, premises)
             while True:
@@ -774,8 +656,8 @@ class OperatorEGraph:
             op = term.operator
             if (
                 j not in self._lifted
-                and isinstance(op, Inverse)
-                and isinstance(op.operand, Product)
+                and getattr(op, "inverse_source", None) is not None
+                and op.operand.composition is not None
                 and all(int(m) == int(n) for m, n in (p.shape for p in op.operand.factors))
             ):
                 # Link a raw inverse to the distributed inverse before lifting
@@ -804,7 +686,10 @@ class OperatorEGraph:
                     # terms (Woodbury and matrix pencils). Congruent sum nodes
                     # can expose different stored factorizations to those rules.
                     key = self._node_keys[k]
-                    if isinstance(term.operator, Inverse) and isinstance(op, Sum):
+                    if (
+                        term.operator.inverse_source is not None
+                        and getattr(op, "weighted_terms", None) is not None
+                    ):
                         key = (key, tuple(self._terms[c].head for c in self._terms[k].children))
                     representatives.setdefault(key, k)
                 return child, *representatives.values()
@@ -892,7 +777,7 @@ class OperatorEGraph:
         return False
 
     def _construct(self, term, children):
-        if isinstance(term.operator, MappedDirectSum):
+        if term.operator.mapped_blocks is not None:
             stack = self._construct_stack(term.operator, self._terms[children[0]].operator)
             return (stack, ()) if stack is not None else None
         candidates = tuple(self._terms[j].operator for j in children)
@@ -933,27 +818,24 @@ class OperatorEGraph:
             and all(id(a) in available for a in array_leaves(other))
         ):
             collection = ()
-            if type(raw) is Sum and other is not raw and term.weights is not None:
+            if raw.weighted_terms is not None and other is not raw and term.weights is not None:
                 collection = (RewriteStep(collect_literal_sum, None, None, raw, other),)
             return other, collection
         return None
 
     @staticmethod
     def _canonical_constructor(op, term, *, opaque):
-        if type(op) is Product:
-            result = multi_dot(op.factors)
-        elif type(op) is Kronecker:
-            result = kron(*op.factors)
-        elif type(op) is BlockDiagonal:
-            result = block_diag(*op.blocks)
-        elif type(op) is Sum and term.weights is not None and not opaque and not any(term.symbols):
-            result = _coalesced_sum(op, term.weights)
-        elif type(op) is Inverse:
-            result = inv(op.operand)
-        elif type(op) is Pseudoinverse:
-            result = pinv(op.operand, rtol=op.rtol, rank=op.rank)
+        if (
+            op.weighted_terms is not None
+            and term.weights is not None
+            and not opaque
+            and not any(term.symbols)
+        ):
+            result = coalesced_sum(op, term.weights)
         else:
-            return op
+            result = op.canonical()
+            if result is op:
+                return op
         return assume(result, *op.properties) if op.properties else result
 
     def _construct_stack(self, stack, block):

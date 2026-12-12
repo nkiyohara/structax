@@ -7,14 +7,17 @@ import pytest
 
 import structax as stx
 from structax.backends import backend_of
+from structax.families import dense as dense_rules
+from structax.families.block.algebra import mapped_direct_sum_form
+from structax.generic import closure, factorizations
+from structax.generic.structured import combine_terms
 from structax.ir import Builder, Value, run
 from structax.operators import Inverse, Product, Sum, Zero, same
 from structax.planner.structure import bind_inputs, input_path, input_slots, separate_inputs
 from structax.properties import implied
 from structax.queries import LogAbsDet, SLogDet, logabsdet
-from structax.rules import closure, factorizations, infer
 from structax.rules import forms as factored_forms
-from structax.rules.structured import combine_terms, mapped_direct_sum_form
+from structax.rules import infer
 
 
 def test_product_normalizes_factors_and_checks_dimensions_before_cancellation():
@@ -415,10 +418,10 @@ def test_slots_facts_and_shapes():
     np.testing.assert_allclose(updated.matvec(b), 4 * values @ values.T @ b)
 
 
-@pytest.mark.parametrize("factorization", [factorizations.cholesky, factorizations.lu])
+@pytest.mark.parametrize("factorization", [dense_rules.cholesky, dense_rules.lu])
 def test_one_factorization_serves_all_orientations(factorization):
     matrix = np.array([[1.0, 2j, -1.0], [3.0, 0.5j, 2.0], [2j, 1.0, 2.0]])
-    if factorization is factorizations.cholesky:
+    if factorization is dense_rules.cholesky:
         matrix = matrix @ matrix.conj().T + np.eye(3)
     value = Value(matrix.shape, matrix.dtype)
     vector = Value((3,), matrix.dtype)
@@ -652,7 +655,8 @@ def test_stack_eigen_form_of_identities_has_no_array_inputs():
 
 
 def test_block_actions_and_low_rank_recognition():
-    from structax.rules.forms import lowrank_split, lowrank_terms, unit_block
+    from structax.generic.update_parts import lowrank_split, lowrank_terms
+    from structax.rules.forms import unit_block
 
     a, b = np.arange(6.0).reshape(3, 2), np.array([[2.0, -1.0], [3.0, 2.0]])
     op = stx.block(((stx.dense(a), None), (stx.dense(b), stx.dense(b))))

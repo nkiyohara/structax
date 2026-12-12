@@ -18,16 +18,8 @@ from ..ir.trace import project
 from ..kernels import Cost, Poly, Work, declaration
 from ..methods import Method
 from ..operators import (
-    BlockDiagonal,
-    Factored,
-    Inverse,
-    Kronecker,
     Leaf,
-    MappedDirectSum,
     Operator,
-    Product,
-    Sum,
-    Toeplitz,
     coefficient,
     inv,
     inverse_operand,
@@ -106,7 +98,7 @@ def questions(graph, names=None):
             original = coefficient(query.operator) if isinstance(query, Apply) else None
         if original is not None:
             root = original
-        elif isinstance(query.operator, Inverse):
+        elif query.operator.inverse_source is not None:
             root = query.operator.operand
         else:
             root = query.operator
@@ -122,7 +114,7 @@ def questions(graph, names=None):
     for query, root, index, solve in entries:
         path = "K" if len(indices) == 1 else f"K[{index}]"
         name = "solve" if solve else query_name(type(query))
-        inverse = isinstance(query.operator, Inverse) and not solve
+        inverse = query.operator.inverse_source is not None and not solve
         display = _display_path(path, names)
         args = [f"inv({display})" if inverse else display]
         if hasattr(query, "vector"):
@@ -145,10 +137,10 @@ def _walk(value, path, blocks=None):
     if isinstance(value, (Operator, Method, TensorNode)):
         if isinstance(value, (Operator, TensorNode)):
             yield path, value
-        if isinstance(value, Factored):
+        if getattr(value, "retained_factor", None) is not None:
             yield from _walk(value.operator, f"{path}.operator", blocks)
             return
-        if isinstance(value, MappedDirectSum) and blocks is not None:
+        if getattr(value, "mapped_blocks", None) is not None and blocks is not None:
             for block in blocks(value):
                 yield from _walk(block, f"{path}.operand", blocks)
             return
@@ -251,7 +243,7 @@ def _plan_paths(assembled, places, blocks=None):
         name = "M" if len(matrices) == 1 else f"M[{i}]"
         for path, part in _walk(matrix, name):
             paths.setdefault(operand(part, graph.structure.backend), path)
-    if not any(isinstance(op, MappedDirectSum) for op in places.values()):
+    if not any(getattr(op, "mapped_blocks", None) is not None for op in places.values()):
         return paths
     for path, part in _locations(graph, blocks or _block_slices(assembled.choice)):
         paths.setdefault(operand(part, graph.structure.backend), path)
@@ -261,7 +253,7 @@ def _plan_paths(assembled, places, blocks=None):
 def _block_slices(choice):
     regions = defaultdict(list)
     for step in choice.values():
-        if not isinstance(step.operator.structure.tree, MappedDirectSum):
+        if getattr(step.operator.structure.tree, "mapped_blocks", None) is None:
             continue
         for ins in step.body:
             for spec in declaration(ins.op).regions(*ins.inputs, **dict(ins.static)):
@@ -294,7 +286,7 @@ def path_of(subject, paths):
     if direct is not None:
         return direct
     operator = subject.read()
-    if isinstance(operator, Inverse):
+    if getattr(operator, "inverse_source", None) is not None:
         return paths.get(operand(operator.operand, subject.structure.backend))
     if isinstance(operator, tuple):
         members = (paths.get(operand(part, subject.structure.backend)) for part in operator)
@@ -381,7 +373,7 @@ class _FormPaths:
 
     def location(self, subject, *, solve=False):
         operator = subject.read()
-        if isinstance(operator, Inverse):
+        if getattr(operator, "inverse_source", None) is not None:
             matrix = self.names.get(operand(operator.operand, self.backend))
             if matrix is not None:
                 if solve:
@@ -403,18 +395,11 @@ class _FormPaths:
             if adjoint not in self.depths or self.depths[adjoint] > depth:
                 self.names[adjoint] = f"{name}, adjoint"
                 self.depths[adjoint] = depth
-        if isinstance(part, MappedDirectSum):
+        if getattr(part, "mapped_blocks", None) is not None:
             for block in self.blocks(part):
                 self._label(block, name, depth + 1)
             return
-        if isinstance(part, (Product, Kronecker)):
-            role, children = "factor", part.factors
-        elif isinstance(part, Sum):
-            role, children = "term", part.terms
-        elif isinstance(part, BlockDiagonal):
-            role, children = "block", part.blocks
-        else:
-            return
+        role, children = part.labelled_parts()
         for i, child in enumerate(children):
             self._label(child, f"{role} {i} of {name}", depth + 1)
 
@@ -667,7 +652,7 @@ def explain(
     lines = [
         f"{_display_path(p, names)} = {_scale(a)}"
         for p, a in places.items()
-        if isinstance(a, Sum) and len(a.terms) == 1
+        if getattr(a, "weighted_terms", None) is not None and len(a.terms) == 1
     ]
     shown = set()
     for label, path, root in roots:
@@ -863,7 +848,7 @@ def _promise_report(assembled):
                     if (part_subject, premise) in checked:
                         continue
                     part_path = path_of(part_subject, paths)
-                    if isinstance(op, MappedDirectSum) and path and not part_path:
+                    if getattr(op, "mapped_blocks", None) is not None and path and not part_path:
                         part_path = f"{path}.operand"
                         for name, node in _walk(part, part_path):
                             paths.setdefault(operand(node, backend), name)
@@ -909,14 +894,14 @@ def _tensor_dimensions(network, ports):
 def _axis_names(graph, choice, places, names):
     axes = {atom: int(n) for value in graph.inputs for n in value.shape if (atom := _atom(n))}
     sizes, named = {}, {}
-    if names and any(isinstance(op, MappedDirectSum) for op in places.values()):
+    if names and any(getattr(op, "mapped_blocks", None) is not None for op in places.values()):
         places = dict(_locations(graph, lambda stack: (stack.bind_block(),)))
     stored = {
         p
         for p, a in places.items()
         if isinstance(a, TensorNetwork)
         or isinstance(a, Leaf)
-        and (_atom(a.shape[0]) or isinstance(a, Toeplitz))
+        and (_atom(a.shape[0]) or a.stored_axis_lengths is not None)
     }
     toeplitz = {}
     for path, name in names.items():
@@ -945,13 +930,9 @@ def _axis_names(graph, choice, places, names):
                 for n in _tensor_dimensions(operator, boundary)
                 if int(n) == size
             )
-        elif isinstance(operator, Toeplitz):
+        elif operator.stored_axis_lengths is not None:
             toeplitz[operand(operator, graph.structure.backend)] = name
-            dimensions = (
-                v.shape[0]
-                for v in (operator.column, operator.row)
-                if v is not None and int(v.shape[0]) == int(rows)
-            )
+            dimensions = operator.stored_axis_lengths
         else:
             dimensions = (rows, columns) if int(rows) == int(columns) else (rows,)
         for n in dimensions:

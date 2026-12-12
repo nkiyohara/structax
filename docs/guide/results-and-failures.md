@@ -37,7 +37,7 @@ print(x)
 ```text
 (200,) ()
 OK True True
-Result(value=(200,) float64, status=OK, backward_error=3.32e-15, residual_norm=1e-13, rhs_norm=15.1)
+Result(value=(200,) float64, status=OK, backward_error=4.33e-17, residual_norm=1e-13, rhs_norm=15.1)
 ```
 
 `result.ok` is true when every entry of the status is `OK`, and `result.status_name`

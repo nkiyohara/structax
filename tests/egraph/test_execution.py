@@ -367,9 +367,9 @@ def test_checked_status_and_optional_residual(tensor):
 
 @pytest.mark.parametrize("form", ["lu", "qr", "eigh", "cholesky", "schur"])
 def test_explicit_decompositions(form):
-    from structax.rules.factorizations import cholesky, eigh, lu, qr
-    from structax.rules.protocols import contract_operator
-    from structax.rules.schur import schur_factorization
+    from structax.families.dense import cholesky, eigh, lu, qr
+    from structax.generic.protocols import contract_operator
+    from structax.generic.schur import schur_factorization
 
     decompositions = {
         "lu": (lu, factored_forms.solvable, stx.full_column_rank),

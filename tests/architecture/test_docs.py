@@ -136,7 +136,7 @@ def rules_page():
         "Mathlib directly. The library has no `sorry` and no new axioms; see",
         "[Lean proofs](lean-proofs.md).",
         "",
-        "This page is generated from `structax.rules.default_rules` and the Lean library.",
+        "This page is generated from `structax.default_rules` and the Lean library.",
         "",
         "| Kind | Rules | Meaning |",
         "|---|---|---|",

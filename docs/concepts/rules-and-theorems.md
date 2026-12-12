@@ -7,7 +7,7 @@ row of this page. Each rule cites a Lean 4 theorem: 906 cite one of the
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
 
-This page is generated from `structax.rules.default_rules` and the Lean library.
+This page is generated from `structax.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
@@ -81,6 +81,58 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Updates` | 8 |
 | `Structax.WaveletSketch` | 2 |
 
+## `structax.families.banded.algebra`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `combine_banded_expressions` | factorization | Combine banded products and shifts after their costed leaf forms are chosen. | `Structax.Structured.combine_terms` |
+| `multiply_banded` | factorization | Convolve the stored diagonals, clipping intermediate coordinates at boundaries. | `Structax.Structured.multiply_banded` |
+| `through_banded_expression` | factorization | Use a combined band only when its requested factorization is cheaper. | `Structax.Structured.through_combined_leaf` |
+
+## `structax.families.banded.direct`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `banded_cholesky` | factorization | A = L Lᴴ with L lower triangular and of the same bandwidth. | `Structax.Structured.banded_cholesky` |
+| `banded_lu` | factorization | A banded matrix as its pivoted LU factorization, of bandwidth lower + upper above the diagonal. | `Structax.Structured.banded_lu` |
+| `logabsdet_banded_lu` | reduction | log \|det A\| is the sum of the logs of the magnitudes of the diagonal of U. | `Structax.Structured.banded_lu_det` |
+| `logabsdet_banded_triangular` | reduction | The log \|det\| of a banded triangle is the sum of the logs of the magnitudes of its diagonal. | `Structax.Structured.banded_triangular_det` |
+| `selected_inversion` | reduction | diag((L Lᴴ)⁻¹) for a banded lower triangular L, from the entries of the inverse within the band alone, in O(n w²). | `Structax.Structured.selected_inversion` |
+| `slogdet_banded_lu` | reduction | det A is the product of the diagonal of U, with the sign of the row swaps. | `Structax.Structured.pivoted_banded_lu_det` |
+| `slogdet_banded_triangular` | reduction | The determinant of a banded triangle is the product of its diagonal. | `Structax.Structured.banded_triangular_det` |
+| `solve_banded_lu` | reduction | A⁻¹ x from the pivoted banded LU factorization of A, in its orientation. | `Structax.Structured.banded_lu_solve` |
+| `solve_banded_triangular` | reduction | T⁻¹ x by substitution with a banded triangular matrix, in O(n w) for bandwidth w, in the orientation of T. | `Structax.Closure.solve_triangular` |
+
+## `structax.families.banded.laws`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `banded_logdet_pullback` | derivative | Jacobi's trace pairs band directions with selected inverse entries in O(n b²). | `Structax.BandedSpectral.selected_logdet_variation` |
+| `compact_eigvals_pullback` | derivative | Recompute fixed directions and differentiate the spectral equation. | `Structax.BandedSpectral.spectral_variation` |
+| `diagonalize_hermitian_banded` | factorization | Expose the unitary eigenbasis for eigenpairs and spectral equation derivatives. | `Structax.BandedSpectral.banded_eigenbasis` |
+| `diagonalize_secular` | factorization | Retain the secular eigenbasis for equation-based spectral derivatives. | `Structax.BandedSpectral.secular_eigenbasis` |
+| `eigvals_hermitian_banded` | reduction | Read the compact Hermitian spectrum without forming the matrix. | `Structax.BandedSpectral.banded_eigenvalues` |
+| `eigvals_secular` | reduction | Update a diagonal spectrum by deflated bracketed secular equations. | `Structax.BandedSpectral.secular_eigenvalues` |
+| `logdet_banded_cyclic` | reduction | Sum positive eliminated pivot logarithms. | `Structax.BandedSpectral.scalar_cyclic_det` |
+| `slogdet_banded_cyclic` | reduction | The determinant multiplies the independent eliminated block pivots. | `Structax.BandedSpectral.scalar_cyclic_det` |
+| `solve_banded_cyclic` | reduction | Group narrow scalar bands and eliminate independent odd block rows. | `Structax.BandedSpectral.scalar_cyclic_solve` |
+| `banded_logdet_tangent` | tangent | Contract the band tangent with a fixed selected inverse. | `Structax.BandedSpectral.selected_logdet_variation` |
+| `compact_eigvals_tangent` | tangent | Use qᴴ dA q with the compact solver's eigenvectors held fixed. | `Structax.BandedSpectral.spectral_variation` |
+
+## `structax.families.block.algebra`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `mapped_direct_sum_form` | factorization | A direct sum of blocks in the same root, congruence, solvable or eigen form has that form: the block bases and factors are taken in direct sum, and diagonal entries are concatenated. | `Structax.Structured.stack_form` |
+| `blockwise` | reduction | A query on a direct sum of blocks is the same query on each block, combined: a product is a product per block, a determinant a sum of logs, a diagonal a concatenation. | `Structax.Structured.blockwise` |
+| `diagonal_mapped_direct_sum` | reduction | Read diagonals inside the stacked blocks, with zeros between them. | `Matrix.blockDiagonal_apply` |
+
+## `structax.families.block.roots`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `sqrt_factor_block_diagonal` | factorization | A₁ ⊕ … ⊕ A_k = S Sᴴ with S = S₁ ⊕ … ⊕ S_k when each Aᵢ = Sᵢ Sᵢᴴ, since the direct sum is multiplicative and commutes with the adjoint. | `Structax.Closure.root_direct_sum` |
+
 ## `structax.families.dense`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -104,6 +156,105 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `updated_qr` | factorization | A saved thin QR plus a low-rank term has a thin QR obtained by Givens rotations. | `Structax.FactorUpdates.qr_update` |
 | `banded_qr_lstsq` | reduction | An orthonormal basis times an invertible banded core is fitted by R⁻¹ Qᴴ b. | `Structax.FactorUpdates.banded_qr_lstsq_residual` |
 | `dense_entries_triangular` | reduction | Read a stored triangle, including its orientation and unit diagonal. | `Structax.FactorUpdates.matrix_triangular` |
+
+## `structax.families.diagonal.roots`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `sqrt_factor_diagonal` | factorization | diag(d) = S Sᴴ with S = diag(√d), for finite d > 0. | `Structax.Diagonal.root` |
+
+## `structax.families.fourier.algebra`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `diagonalize_circulant` | factorization | C = Fᴴ diag(√n · F c) F, with F the unitary DFT transform. | `Structax.Structured.circulant` |
+| `diagonalize_circulants` | factorization | Circulants of one order, and multiples of the identity, are diagonalized by the same DFT transform. | `Structax.Structured.circulant_family` |
+| `diagonal_inv_circulant` | reduction | Every inverse circulant diagonal entry is the mean reciprocal spectrum. | `Structax.Structured.diagonal_inv_circulant` |
+
+## `structax.families.kronecker.roots`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `sqrt_factor_kron` | factorization | kron(A₁, …, A_k) = S Sᴴ with S = kron(S₁, …, S_k) when each Aᵢ = Sᵢ Sᵢᴴ, since the Kronecker product is multiplicative and commutes with the adjoint. | `Structax.Kron.root` |
+
+## `structax.families.low_rank.algebra`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `hadamard_lowrank` | reduction | Row-wise tensor products of the two bases give rank r times s generators. | `Structax.Closure.hadamard_lowrank` |
+
+## `structax.families.selection.algebra`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `contract_selection` | factorization | Rᴴ diag(d) R = diag(Σᵢ dᵢ e_{jᵢ}) for a selection R of indices j: entry k of the diagonal adds the dᵢ of every pick of k, a scatter-add, and Rᴴ R counts the picks. | `Structax.Structured.select_contraction` |
+| `apply_selection_contraction` | reduction | Apply the disjoint diagonal selection contractions in a product by associativity. | `Structax.Structured.apply_selection_contraction` |
+
+## `structax.families.selection.laws`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `select_contiguous` | factorization | A contiguous principal submatrix retains its bands or displacement generators. | `Structax.SelectionLowRank.slice_entries` |
+| `select_diagonal` | factorization | Distinct principal selection of a diagonal is the selected diagonal. | `Structax.SelectionLowRank.select_diagonal` |
+| `select_lowrank` | factorization | R U C Vᴴ Sᴴ = (R U) C (S V)ᴴ; only thin selected factors are stored. | `Structax.SelectionLowRank.select_lowrank` |
+| `selected_dense_form` | factorization | Store only selected rows/columns; a Kronecker slice reads factor entries. | `Structax.AxisPerm.select_dense` |
+| `apply_sliced_kronecker` | reduction | Contract only selected Kronecker entries, with one row of workspace. | `Structax.AxisPerm.select_kronecker` |
+| `entries_selected` | reduction | Map requested entries through checked selections before reading the source. | `Structax.AxisPerm.select_entries` |
+| `query_selected_dense` | reduction | Use a selected dense form without applying the unsliced source. | `Structax.AxisPerm.select_dense` |
+| `query_selected_leaf` | reduction | Queries on a contiguous submatrix use the extracted structured leaf. | `Structax.SelectionLowRank.slice_entries` |
+| `query_selected_stored` | reduction | Gather stored rows and columns before applying dense or thin low-rank factors. | `Structax.AxisPerm.select_dense` |
+| `select_distributes` | rewrite | Selection distributes over weighted sums on either side. | `Structax.SelectionLowRank.select_distributes` |
+
+## `structax.families.sparse.contractions`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `sparse_logabsdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
+| `sparse_logdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.logdet` |
+| `sparse_slogdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
+| `sparse_logabsdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
+| `sparse_logdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.logdet` |
+| `sparse_slogdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
+
+## `structax.families.symplectic.laws`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `symplectic_exponential` | fact | The exponential of JH or HJ is symplectic when H is real symmetric. | `Structax.SymplecticAngles.symplectic_exp_hamiltonian` |
+| `symplectic_form_properties` | fact | J is symplectic and orthogonal, with Jᵀ = −J and J² = −I. | `Structax.SymplecticAngles.symplectic_form_properties` |
+| `symplectic_form_transpose` | fact | The transpose of the standard form is skew-symmetric and orthogonal. | `Structax.SymplecticAngles.symplectic_form_transpose` |
+| `symplectic_identity` | fact | The real identity of even order is symplectic. | `Structax.SymplecticAngles.symplectic_identity` |
+| `symplectic_inverse` | fact | The inverse of a symplectic operator preserves the form. | `Structax.SymplecticAngles.symplectic_inv` |
+| `symplectic_invertible` | fact | A real symplectic operator is square, has even order, and is invertible. | `Structax.SymplecticAngles.symplectic_invertible` |
+| `symplectic_negation` | fact | Negating a real symplectic operator preserves the form. | `Structax.SymplecticAngles.symplectic_neg` |
+| `symplectic_product` | fact | A product of real symplectic operators preserves the same form. | `Structax.SymplecticAngles.symplectic_mul` |
+| `transpose_symplectic_form` | fact | Over the reals, transposing the standard form preserves symplecticity. | `Structax.SymplecticAngles.symplectic_transpose` |
+| `apply_symplectic_form` | reduction | Apply the standard form by swapping coordinate halves and negating one half. | `Structax.SymplecticAngles.symplectic_form_apply` |
+| `logabsdet_symplectic` | reduction | The log absolute determinant of a real symplectic matrix is zero. | `Structax.SymplecticAngles.symplectic_det_abs_one` |
+| `slogdet_symplectic` | reduction | A real symplectic matrix has determinant +1. | `Structax.SymplecticAngles.symplectic_det_one` |
+| `solve_symplectic` | reduction | Apply S⁻¹ = −J Sᵀ J by one transpose action and two signed half-swaps. | `Structax.SymplecticAngles.symplectic_inv_formula` |
+
+## `structax.families.toeplitz.algebra`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `diagonalize_tridiagonal_toeplitz` | factorization | tridiag(b, a, b) = S diag(a + 2b cos(kπ/(n+1))) S, with S the sine transform. | `Structax.Structured.sine` |
+| `diagonalize_tridiagonal_toeplitzes` | factorization | Real symmetric tridiagonal Toeplitz matrices of one order, and multiples of the identity, are diagonalized by the same sine transform. | `Structax.Structured.sine_family` |
+
+## `structax.families.toeplitz.direct`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `levinson` | factorization | The Levinson–Durbin recursion gives the last column of the inverse and the prediction error variances of a Hermitian positive definite Toeplitz matrix. | `Structax.Structured.levinson` |
+| `diagonal_structured` | reduction | Read the stored band or repeat the entry of a constant diagonal. | `Structax.Structured.stored_diagonal` |
+| `logdet_toeplitz` | reduction | log det T = Σ log σₖ², the prediction error variances of the Levinson–Durbin recursion. | `Structax.Structured.toeplitz_logdet` |
+| `solve_toeplitz` | reduction | T⁻¹ x for a Hermitian positive definite Toeplitz T, by the Gohberg–Semencul formula T⁻¹ = (L₁ L₁ᴴ − L₂ L₂ᴴ) / δ with triangular Toeplitz L₁ and L₂ built from the Levinson recursion: O(n²) once, then four convolutions per right-hand side. | `Structax.Structured.gohberg_semencul` |
+
+## `structax.families.triangular.algebra`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `diagonal_inverse_triangular` | reduction | The inverse triangle has reciprocal pivots, with the solve's pivot checks. | `Structax.Closure.diagonal_inverse_triangular` |
 
 ## `structax.functions.compatible`
 
@@ -213,17 +364,6 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `apply_function_lanczos` | reduction | Use a Lanczos projection of f(A) with an indicator from successive projections. | `Structax.Functions.lanczos_action` |
 | `trace_function_slq` | reduction | Estimate tr f(A) by Gauss quadrature of independent sign probes. | `Structax.Functions.slq_trace` |
 
-## `structax.functions.matrix_functions.sparse_contractions`
-
-| Rule | Kind | Statement | Lean theorem |
-|---|---|---|---|
-| `sparse_logabsdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
-| `sparse_logdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.logdet` |
-| `sparse_slogdet_pullback` | derivative | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
-| `sparse_logabsdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
-| `sparse_logdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.logdet` |
-| `sparse_slogdet_tangent` | tangent | Contract inverse entries on the transposed sparse support with its variation. | `Structax.Derivatives.slogdet` |
-
 ## `structax.functions.matrix_functions.taylor`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -309,14 +449,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `full_space_angles` | reduction | Every column of an orthonormal frame belongs to the full space. | `Structax.SymplecticAngles.principal_angles_complement` |
 | `principal_angles_tangent` | tangent | Differentiate each selected singular value against its fixed singular vectors. | `Structax.SymplecticAngles.principal_angles_variation` |
 
-## `structax.preconditioning`
-
-| Rule | Kind | Statement | Lean theorem |
-|---|---|---|---|
-| `adi_pullback` | derivative | Solve the adjoint equation using conjugated shifts. | `Structax.Derivatives.apply` |
-| `solve_adi` | reduction | Solve a weighted Kronecker sum by alternating shifted axis solves. | `Structax.Preconditioning.adi_step` |
-
-## `structax.rules.axis_permutation`
+## `structax.generic.axis_permutation`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -324,23 +457,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `exponential_permutation_wires` | reduction | Apply the exponential in the Fourier coordinates of each permutation cycle. | `Structax.Functions.of_eigen` |
 | `slogdet_permutation_wires` | reduction | Count the parity of the flattened coordinate permutation without forming it. | `Structax.AxisPerm.determinant` |
 
-## `structax.rules.banded_spectral`
-
-| Rule | Kind | Statement | Lean theorem |
-|---|---|---|---|
-| `banded_logdet_pullback` | derivative | Jacobi's trace pairs band directions with selected inverse entries in O(n b²). | `Structax.BandedSpectral.selected_logdet_variation` |
-| `compact_eigvals_pullback` | derivative | Recompute fixed directions and differentiate the spectral equation. | `Structax.BandedSpectral.spectral_variation` |
-| `diagonalize_hermitian_banded` | factorization | Expose the unitary eigenbasis for eigenpairs and spectral equation derivatives. | `Structax.BandedSpectral.banded_eigenbasis` |
-| `diagonalize_secular` | factorization | Retain the secular eigenbasis for equation-based spectral derivatives. | `Structax.BandedSpectral.secular_eigenbasis` |
-| `eigvals_hermitian_banded` | reduction | Read the compact Hermitian spectrum without forming the matrix. | `Structax.BandedSpectral.banded_eigenvalues` |
-| `eigvals_secular` | reduction | Update a diagonal spectrum by deflated bracketed secular equations. | `Structax.BandedSpectral.secular_eigenvalues` |
-| `logdet_banded_cyclic` | reduction | Sum positive eliminated pivot logarithms. | `Structax.BandedSpectral.scalar_cyclic_det` |
-| `slogdet_banded_cyclic` | reduction | The determinant multiplies the independent eliminated block pivots. | `Structax.BandedSpectral.scalar_cyclic_det` |
-| `solve_banded_cyclic` | reduction | Group narrow scalar bands and eliminate independent odd block rows. | `Structax.BandedSpectral.scalar_cyclic_solve` |
-| `banded_logdet_tangent` | tangent | Contract the band tangent with a fixed selected inverse. | `Structax.BandedSpectral.selected_logdet_variation` |
-| `compact_eigvals_tangent` | tangent | Use qᴴ dA q with the compact solver's eigenvectors held fixed. | `Structax.BandedSpectral.spectral_variation` |
-
-## `structax.rules.cancellation`
+## `structax.generic.cancellation`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -349,7 +466,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `cancel_inverse_product` | rewrite | Cancel adjacent inverse factors, retaining a runtime invertibility certificate. | `Structax.InverseCancellation.cancel_inverse_product` |
 | `cancel_inverse_sqrt_factor` | rewrite | Cancel a root or adjoint against an inverse root product or Gram product. | `Structax.InverseCancellation.cancel_inverse_root_factor` |
 
-## `structax.rules.closure_apply`
+## `structax.generic.closure_apply`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -369,7 +486,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_triangular` | reduction | T⁻¹ x by substitution, in the orientation of T. | `Structax.Closure.solve_triangular` |
 | `solve_weighted` | reduction | A scalar multiple shares its operand's solve and factorization. | `Structax.Closure.solve_weighted` |
 
-## `structax.rules.closure_det`
+## `structax.generic.closure_det`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -404,7 +521,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `slogdet_unitary_form` | reduction | Read the phase of a storage-free unitary transform from its budgeted dense form. | `Structax.Closure.slogdet_unitary` |
 | `slogdet_weighted` | reduction | det(c A) = cⁿ det A, for a sum of one term. | `Structax.Closure.det_smul` |
 
-## `structax.rules.closure_diag`
+## `structax.generic.closure_diag`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -437,7 +554,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_sum` | reduction | tr(Σ wₜ Aₜ) = Σ wₜ tr Aₜ. | `Structax.Closure.trace_add` |
 | `trace_with_diagonal` | reduction | tr(diag(d) M) = Σ d · diag M, after rotating a diagonal factor to the front. | `Structax.Closure.trace_diagonal_mul` |
 
-## `structax.rules.closure_forms`
+## `structax.generic.closure_forms`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -445,7 +562,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `eigvals_from_eigen` | reduction | The eigenvalues of A = X Λ X⁻¹ are the entries of Λ. | `Structax.Spectral.eigvals_from_eigen` |
 | `through_a_form` | reduction | A query on A is the same query on any operator equal to A. | `Structax.Closure.through_a_form` |
 
-## `structax.rules.closure_sample`
+## `structax.generic.closure_sample`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -454,7 +571,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `sample_from_sqrt_factor` | reduction | S z is a draw from N(0, A) when A = S Sᴴ and z is standard normal. | `Structax.SamplingLsq.sample_from_root` |
 | `sample_sum` | reduction | Σᵢ √wᵢ yᵢ is a draw from N(0, Σᵢ wᵢ Aᵢ) when the yᵢ are independent draws from N(0, Aᵢ) and the weights are positive. | `Structax.Closure.sample_sum` |
 
-## `structax.rules.closure_updates`
+## `structax.generic.closure_updates`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -465,7 +582,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `sample_whitened_update` | reduction | Replace the sampled base coordinates along the whitened update by an independent draw from the small covariance. | `Structax.Updates.sample_whitened` |
 | `solve_whitened_update` | reduction | Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal. | `Structax.Closure.solve_whitened_update` |
 
-## `structax.rules.condition`
+## `structax.generic.condition`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -477,7 +594,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `cond_spectral` | reduction | The spectral condition number is the ratio of extreme singular values. | `Structax.ConditionNumber.cond_spectral` |
 | `cond_unitary` | reduction | A unitary operator has spectral condition number one. | `Structax.ConditionNumber.cond_unitary_eq_one` |
 
-## `structax.rules.derivatives`
+## `structax.generic.derivatives`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -503,7 +620,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `normal_function_chain` | reduction | A chain of scalar matrix functions maps the eigenvalues in one unitary basis. | `Structax.Derivatives.normal_function_chain` |
 | `trace_normal_product` | reduction | Contract a single matrix function in a cyclic product in its unitary eigenbasis. | `Structax.Derivatives.trace_cyclic_function_product` |
 
-## `structax.rules.factorizations`
+## `structax.generic.factorizations`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -517,13 +634,10 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `separate_one_axis` | factorization | Σₜ wₜ Mₜ ⊗ Nₜ = (X ⊗ I) (⊕ᵢ Σₜ wₜ dₜᵢ Nₜ) (X ⊗ I)ᴴ when the factors on one axis reduce jointly, Mₜ = X Dₜ Xᴴ with Dₜ = diag(dₜ). | `Structax.Separable.separate_one_axis` |
 | `separate_repeated` | factorization | Repeating members of a jointly diagonalized family keeps the same common basis. | `Structax.Separable.separate_repeated` |
 | `separate_with_identity` | factorization | A unitary eigenbasis also diagonalizes scalar identities and repeats of its operator. | `Structax.Separable.separate_with_identity` |
-| `sqrt_factor_block_diagonal` | factorization | A₁ ⊕ … ⊕ A_k = S Sᴴ with S = S₁ ⊕ … ⊕ S_k when each Aᵢ = Sᵢ Sᵢᴴ, since the direct sum is multiplicative and commutes with the adjoint. | `Structax.Closure.root_direct_sum` |
-| `sqrt_factor_diagonal` | factorization | diag(d) = S Sᴴ with S = diag(√d), for finite d > 0. | `Structax.Diagonal.root` |
 | `sqrt_factor_inverse` | factorization | A⁻¹ = S⁻ᴴ S⁻¹ when A = S Sᴴ with S square and invertible, so S⁻ᴴ is a root of A⁻¹: the root of A serves its inverse, with no factorization of A⁻¹. | `Structax.Closure.root_inverse` |
-| `sqrt_factor_kron` | factorization | kron(A₁, …, A_k) = S Sᴴ with S = kron(S₁, …, S_k) when each Aᵢ = Sᵢ Sᵢᴴ, since the Kronecker product is multiplicative and commutes with the adjoint. | `Structax.Kron.root` |
 | `sqrt_factor_stored_gram` | reduction | Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint. | `Structax.SelectionLowRank.stored_gram_root` |
 
-## `structax.rules.facts`
+## `structax.generic.facts`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -621,7 +735,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `unitary_product` | fact | A product of unitary matrices is unitary. | `Structax.Algebra.unitary_mul` |
 | `unitary_through_products` | fact | A ⊗ B and A ⊕ B are unitary when A and B are. | `Structax.Algebra.unitary_through_products` |
 
-## `structax.rules.identities`
+## `structax.generic.identities`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -634,7 +748,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `sum_of_inverses` | rewrite | Move both inverses outside a two-term sum, leaving a sum of their operands. | `Structax.Algebra.sum_of_inverses` |
 | `woodbury` | rewrite | For A + w X Y, the inverse is A⁻¹ − w A⁻¹ X (I + w Y A⁻¹ X)⁻¹ Y A⁻¹. | `Structax.Updates.woodbury` |
 
-## `structax.rules.kron_block`
+## `structax.generic.kron_block`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -649,7 +763,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_inverse_kron_sum` | reduction | Unitary similarity preserves the sum of the shifted block inverse traces. | `Structax.KronMulti.unitary_block_trace` |
 | `distribute_kron_lowrank_over_diagonal` | rewrite | Distribute one axis into a diagonal Kronecker term and explicit low-rank products. | `Structax.KronBlock.split_axis_lowrank` |
 
-## `structax.rules.kronecker_exponential`
+## `structax.generic.kronecker_exponential`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -663,7 +777,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `kronecker_exponential_tangent` | tangent | Differentiate each exponential on its own axis and apply the product rule. | `Structax.KronMulti.exponential_apply_differential` |
 | `kronecker_exponential_trace_tangent` | tangent | Contract the tensor exponential product rule with the requested entries. | `Structax.KronMulti.exponential_trace_differential` |
 
-## `structax.rules.least_squares`
+## `structax.generic.least_squares`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -673,7 +787,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `lstsq_mapped_direct_sum` | reduction | Keep the mapped full-rank solve when no truncation or global rank is requested. | `Structax.SamplingLsq.lstsq_stack` |
 | `lstsq_mapped_direct_sum_global` | reduction | Use one global singular-value threshold across every block of a stack. | `Structax.KronMulti.global_cutoff` |
 
-## `structax.rules.lowrank`
+## `structax.generic.lowrank`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -697,7 +811,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `qr_sqrt_factor_tangent` | tangent | dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA. | `Structax.SelectionLowRank.root_differential` |
 | `sqrt_factor_tangent` | tangent | Differentiate the chosen square-root factorization in forward mode. | `Structax.SelectionLowRank.root_differential` |
 
-## `structax.rules.lowrank_complement`
+## `structax.generic.lowrank_complement`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -708,7 +822,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `lowrank_complement_diagonal_tangent` | tangent | The identity contributes zero to the diagonal tangent. | `Structax.AlgebraExtra.lowrank_complement_diagonal_differential` |
 | `lowrank_complement_tangent` | tangent | d(C b) = C db + A⁻¹ dA A⁻¹ b, where C = I − A⁻¹. | `Structax.AlgebraExtra.lowrank_complement_apply_differential` |
 
-## `structax.rules.named`
+## `structax.generic.named`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -735,7 +849,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_hutchpp` | reduction | tr A = tr(Qᴴ A Q) + tr((I − Q Qᴴ) A (I − Q Qᴴ)) for Q an orthonormal basis of the range of A S, with S a third of the probes; the first term is exact and the second is Hutchinson's estimate from another third. | `Structax.Estimators.control_variate` |
 | `trace_xtrace` | reduction | Estimate tr A from exchangeable leave-one-out range projectors. | `Structax.Estimators.projected_trace` |
 
-## `structax.rules.norms`
+## `structax.generic.norms`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -753,7 +867,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `norm_tangent` | tangent | The Frobenius tangent pairs the normalized original operator with its variation. | `Structax.SelectionLowRank.frobenius_differential` |
 | `spectral_norm_tangent` | tangent | The spectral tangent uses only the leading singular direction and its gap. | `Structax.Derivatives.svals` |
 
-## `structax.rules.periodic_circulant`
+## `structax.generic.periodic_circulant`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -761,7 +875,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `slogdet_periodic_gram` | reduction | The signed determinant is the product of the independent blocks' determinants. | `Structax.AlgebraExtra.periodic_fourier_blocks` |
 | `subsample_circulant` | rewrite | Picking the same cyclic phase on both sides retains every dth column entry. | `Structax.AlgebraExtra.subsample_circulant` |
 
-## `structax.rules.polar_wy`
+## `structax.generic.polar_wy`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -794,7 +908,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `singular_value_function_tangent` | tangent | Differentiate the scalar images and paired singular subspaces. | `Structax.PolarSVD.loewner_blocks` |
 | `singular_value_function_trace_tangent` | tangent | Contract the singular-value differential with the requested scalar or entry functional. | `Structax.PolarSVD.loewner_blocks` |
 
-## `structax.rules.protocols`
+## `structax.generic.protocols`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -816,7 +930,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `inertia_spectral` | reduction | Count a Hermitian spectrum, using structured eigenforms or budgeted eigh. | `Structax.Protocols.inertia_spectral` |
 | `entries_tangent` | tangent | Differentiate the requested entries with their integer coordinates fixed. | `Structax.Protocols.entries_pairing` |
 
-## `structax.rules.randnla`
+## `structax.generic.randnla`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -826,13 +940,13 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `trace_log_slq` | reduction | Estimate tr(log A) with the same quadrature as logdet(A). | `Structax.Spectral.logdet_slq` |
 | `trace_log_slq_tangent` | tangent | Forward variation of the same fixed-key log quadrature. | `Structax.Derivatives.log_gauss_quadrature` |
 
-## `structax.rules.sampling`
+## `structax.generic.sampling`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `sample_precision` | reduction | If b has covariance P, then x = P⁻¹ b has covariance P⁻¹ for positive definite P. | `Structax.SamplingLsq.perturb_and_map` |
 
-## `structax.rules.schur`
+## `structax.generic.schur`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -848,23 +962,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_sylvester_hessenberg_schur` | reduction | Hessenberg–Schur on either choice of Hessenberg axis of a Kronecker sum. | `Structax.Schur.solve_sylvester_hessenberg_schur` |
 | `solve_sylvester_schur` | reduction | Bartels–Stewart on the Schur forms of both axes of a Kronecker sum. | `Structax.Schur.solve_sylvester_schur` |
 
-## `structax.rules.selection`
-
-| Rule | Kind | Statement | Lean theorem |
-|---|---|---|---|
-| `select_contiguous` | factorization | A contiguous principal submatrix retains its bands or displacement generators. | `Structax.SelectionLowRank.slice_entries` |
-| `select_diagonal` | factorization | Distinct principal selection of a diagonal is the selected diagonal. | `Structax.SelectionLowRank.select_diagonal` |
-| `select_lowrank` | factorization | R U C Vᴴ Sᴴ = (R U) C (S V)ᴴ; only thin selected factors are stored. | `Structax.SelectionLowRank.select_lowrank` |
-| `selected_dense_form` | factorization | Store only selected rows/columns; a Kronecker slice reads factor entries. | `Structax.AxisPerm.select_dense` |
-| `apply_sliced_kronecker` | reduction | Contract only selected Kronecker entries, with one row of workspace. | `Structax.AxisPerm.select_kronecker` |
-| `entries_selected` | reduction | Map requested entries through checked selections before reading the source. | `Structax.AxisPerm.select_entries` |
-| `query_selected_dense` | reduction | Use a selected dense form without applying the unsliced source. | `Structax.AxisPerm.select_dense` |
-| `query_selected_diagonal` | reduction | Move diagonal scaling into selection space, including repeated picks. | `Structax.AxisPerm.select_diagonal_sides` |
-| `query_selected_leaf` | reduction | Queries on a contiguous submatrix use the extracted structured leaf. | `Structax.SelectionLowRank.slice_entries` |
-| `query_selected_stored` | reduction | Gather stored rows and columns before applying dense or thin low-rank factors. | `Structax.AxisPerm.select_dense` |
-| `select_distributes` | rewrite | Selection distributes over weighted sums on either side. | `Structax.SelectionLowRank.select_distributes` |
-
-## `structax.rules.shifted_spectral`
+## `structax.generic.shifted_spectral`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -886,7 +984,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `solve_reflective` | reduction | Solve in cosine coordinates with the diagonal singularity check. | `Structax.SpectralExtra.reflective_diagonalization` |
 | `shifted_solve_tangent` | tangent | Solve the shifted system against db − dA x. | `Structax.SpectralExtra.shifted_variation` |
 
-## `structax.rules.soundness`
+## `structax.generic.soundness`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -906,7 +1004,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `complex_part_entries` | reduction | Diagonal extraction and trace commute with entrywise real or imaginary parts. | `Structax.SoundnessExtra.component_entries` |
 | `diagonal_congruence` | reduction | diag(Bᴴ M B) consists of the column quadratic forms of M on B. | `Structax.SoundnessExtra.diagonal_congruence` |
 
-## `structax.rules.spectral`
+## `structax.generic.spectral`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -926,60 +1024,14 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `svdvals_from_unitary_eigen` | reduction | The singular values in a unitary eigenbasis are the absolute eigenvalues. | `Structax.Spectral.svdvals_from_unitary_eigen` |
 | `svdvals_isometric` | reduction | The singular values of A = U C Vᴴ are those of C: its diagonal when it is diagonal, and those of a small SVD when it is triangular. | `Structax.Spectral.svals_isometric` |
 
-## `structax.rules.structured`
+## `structax.generic.structured`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `banded_cholesky` | factorization | A = L Lᴴ with L lower triangular and of the same bandwidth. | `Structax.Structured.banded_cholesky` |
-| `banded_lu` | factorization | A banded matrix as its pivoted LU factorization, of bandwidth lower + upper above the diagonal. | `Structax.Structured.banded_lu` |
-| `combine_banded_expressions` | factorization | Combine banded products and shifts after their costed leaf forms are chosen. | `Structax.Structured.combine_terms` |
 | `combine_terms` | factorization | A weighted sum of Toeplitz matrices of one order is the Toeplitz matrix of the weighted sums of their columns and rows; the same holds for circulant, diagonal and banded matrices of one shape, including diagonal and scalar identity shifts. | `Structax.Structured.combine_terms` |
-| `contract_selection` | factorization | Rᴴ diag(d) R = diag(Σᵢ dᵢ e_{jᵢ}) for a selection R of indices j: entry k of the diagonal adds the dᵢ of every pick of k, a scatter-add, and Rᴴ R counts the picks. | `Structax.Structured.select_contraction` |
-| `diagonalize_circulant` | factorization | C = Fᴴ diag(√n · F c) F, with F the unitary DFT transform. | `Structax.Structured.circulant` |
-| `diagonalize_circulants` | factorization | Circulants of one order, and multiples of the identity, are diagonalized by the same DFT transform. | `Structax.Structured.circulant_family` |
-| `diagonalize_tridiagonal_toeplitz` | factorization | tridiag(b, a, b) = S diag(a + 2b cos(kπ/(n+1))) S, with S the sine transform. | `Structax.Structured.sine` |
-| `diagonalize_tridiagonal_toeplitzes` | factorization | Real symmetric tridiagonal Toeplitz matrices of one order, and multiples of the identity, are diagonalized by the same sine transform. | `Structax.Structured.sine_family` |
-| `levinson` | factorization | The Levinson–Durbin recursion gives the last column of the inverse and the prediction error variances of a Hermitian positive definite Toeplitz matrix. | `Structax.Structured.levinson` |
-| `mapped_direct_sum_form` | factorization | A direct sum of blocks in the same root, congruence, solvable or eigen form has that form: the block bases and factors are taken in direct sum, and diagonal entries are concatenated. | `Structax.Structured.stack_form` |
-| `multiply_banded` | factorization | Convolve the stored diagonals, clipping intermediate coordinates at boundaries. | `Structax.Structured.multiply_banded` |
-| `through_banded_expression` | factorization | Use a combined band only when its requested factorization is cheaper. | `Structax.Structured.through_combined_leaf` |
 | `through_combined_leaf` | factorization | A sum that combines into one leaf has every form that leaf has. | `Structax.Structured.through_combined_leaf` |
-| `apply_selection_contraction` | reduction | Apply the disjoint diagonal selection contractions in a product by associativity. | `Structax.Structured.apply_selection_contraction` |
-| `blockwise` | reduction | A query on a direct sum of blocks is the same query on each block, combined: a product is a product per block, a determinant a sum of logs, a diagonal a concatenation. | `Structax.Structured.blockwise` |
-| `diagonal_inv_circulant` | reduction | Every inverse circulant diagonal entry is the mean reciprocal spectrum. | `Structax.Structured.diagonal_inv_circulant` |
-| `diagonal_inverse_triangular` | reduction | The inverse triangle has reciprocal pivots, with the solve's pivot checks. | `Structax.Closure.diagonal_inverse_triangular` |
-| `diagonal_mapped_direct_sum` | reduction | Read diagonals inside the stacked blocks, with zeros between them. | `Matrix.blockDiagonal_apply` |
-| `diagonal_structured` | reduction | Read the stored band or repeat the entry of a constant diagonal. | `Structax.Structured.stored_diagonal` |
-| `hadamard_lowrank` | reduction | Row-wise tensor products of the two bases give rank r times s generators. | `Structax.Closure.hadamard_lowrank` |
-| `logabsdet_banded_lu` | reduction | log \|det A\| is the sum of the logs of the magnitudes of the diagonal of U. | `Structax.Structured.banded_lu_det` |
-| `logabsdet_banded_triangular` | reduction | The log \|det\| of a banded triangle is the sum of the logs of the magnitudes of its diagonal. | `Structax.Structured.banded_triangular_det` |
-| `logdet_toeplitz` | reduction | log det T = Σ log σₖ², the prediction error variances of the Levinson–Durbin recursion. | `Structax.Structured.toeplitz_logdet` |
-| `selected_inversion` | reduction | diag((L Lᴴ)⁻¹) for a banded lower triangular L, from the entries of the inverse within the band alone, in O(n w²). | `Structax.Structured.selected_inversion` |
-| `slogdet_banded_lu` | reduction | det A is the product of the diagonal of U, with the sign of the row swaps. | `Structax.Structured.pivoted_banded_lu_det` |
-| `slogdet_banded_triangular` | reduction | The determinant of a banded triangle is the product of its diagonal. | `Structax.Structured.banded_triangular_det` |
-| `solve_banded_lu` | reduction | A⁻¹ x from the pivoted banded LU factorization of A, in its orientation. | `Structax.Structured.banded_lu_solve` |
-| `solve_banded_triangular` | reduction | T⁻¹ x by substitution with a banded triangular matrix, in O(n w) for bandwidth w, in the orientation of T. | `Structax.Closure.solve_triangular` |
-| `solve_toeplitz` | reduction | T⁻¹ x for a Hermitian positive definite Toeplitz T, by the Gohberg–Semencul formula T⁻¹ = (L₁ L₁ᴴ − L₂ L₂ᴴ) / δ with triangular Toeplitz L₁ and L₂ built from the Levinson recursion: O(n²) once, then four convolutions per right-hand side. | `Structax.Structured.gohberg_semencul` |
 
-## `structax.rules.symplectic`
-
-| Rule | Kind | Statement | Lean theorem |
-|---|---|---|---|
-| `symplectic_exponential` | fact | The exponential of JH or HJ is symplectic when H is real symmetric. | `Structax.SymplecticAngles.symplectic_exp_hamiltonian` |
-| `symplectic_form_properties` | fact | J is symplectic and orthogonal, with Jᵀ = −J and J² = −I. | `Structax.SymplecticAngles.symplectic_form_properties` |
-| `symplectic_form_transpose` | fact | The transpose of the standard form is skew-symmetric and orthogonal. | `Structax.SymplecticAngles.symplectic_form_transpose` |
-| `symplectic_identity` | fact | The real identity of even order is symplectic. | `Structax.SymplecticAngles.symplectic_identity` |
-| `symplectic_inverse` | fact | The inverse of a symplectic operator preserves the form. | `Structax.SymplecticAngles.symplectic_inv` |
-| `symplectic_invertible` | fact | A real symplectic operator is square, has even order, and is invertible. | `Structax.SymplecticAngles.symplectic_invertible` |
-| `symplectic_negation` | fact | Negating a real symplectic operator preserves the form. | `Structax.SymplecticAngles.symplectic_neg` |
-| `symplectic_product` | fact | A product of real symplectic operators preserves the same form. | `Structax.SymplecticAngles.symplectic_mul` |
-| `transpose_symplectic_form` | fact | Over the reals, transposing the standard form preserves symplecticity. | `Structax.SymplecticAngles.symplectic_transpose` |
-| `apply_symplectic_form` | reduction | Apply the standard form by swapping coordinate halves and negating one half. | `Structax.SymplecticAngles.symplectic_form_apply` |
-| `logabsdet_symplectic` | reduction | The log absolute determinant of a real symplectic matrix is zero. | `Structax.SymplecticAngles.symplectic_det_abs_one` |
-| `slogdet_symplectic` | reduction | A real symplectic matrix has determinant +1. | `Structax.SymplecticAngles.symplectic_det_one` |
-| `solve_symplectic` | reduction | Apply S⁻¹ = −J Sᵀ J by one transpose action and two signed half-swaps. | `Structax.SymplecticAngles.symplectic_inv_formula` |
-
-## `structax.rules.tangents`
+## `structax.generic.tangents`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1002,7 +1054,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `svdvals_tangent` | tangent | dσᵢ = Re(uᵢᴴ dA vᵢ) with U and V held fixed. | `Structax.Derivatives.svals` |
 | `trace_tangent` | tangent | d tr A = tr dA, with dA as for the diagonal. | `Structax.Derivatives.trace_curve` |
 
-## `structax.rules.tensor_network`
+## `structax.generic.tensor_network`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1026,7 +1078,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `norm_star_tangent` | tangent | Differentiate the same rank-space contraction in the forward direction. | `Structax.SelectionLowRank.frobenius_differential` |
 | `rowwise_gram_diagonal_tangent` | tangent | Differentiate the weighted mode contraction without forming its basis matrix. | `Structax.Derivatives.diag` |
 
-## `structax.rules.tensor_network_ad`
+## `structax.generic.tensor_network_ad`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1047,7 +1099,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `network_quadratic_form_tangent` | tangent | Vary the operator and both copies of the right-hand side in bᴴ A b. | `Structax.Derivatives.quad` |
 | `network_trace_tangent` | tangent | Close the matching row and column coordinates of each directional contraction. | `Structax.Derivatives.trace` |
 
-## `structax.rules.tensor_network_rewrites`
+## `structax.generic.tensor_network_rewrites`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1069,7 +1121,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `single_tensor_node` | equivalence | An isolated generator at its matrix cut represents its stored map times the coefficient. | `Structax.Protocols.entries_stored` |
 | `tensor_matrix_chain` | equivalence | Consecutive matrix generators contract by ordinary matrix multiplication. | `Structax.Protocols.entries_product` |
 
-## `structax.rules.tensor_rhs`
+## `structax.generic.tensor_rhs`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1077,7 +1129,7 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `apply_tucker_rhs` | reduction | Absorb each Kronecker mode into its Tucker basis before contracting the core. | `Structax.Hypergraph.network_tucker` |
 | `tensor_rhs_values` | reduction | TensorEntries RHS entries while bounding the intermediates by the formation limit. | `Structax.Hypergraph.monoidal_interchange` |
 
-## `structax.rules.unitary_algebra`
+## `structax.generic.unitary_algebra`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
@@ -1089,6 +1141,19 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `factor_transform_algebra` | factorization | Compose fixed unitary spectral diagonals, including identity shifts. | `Structax.AlgebraExtra.unitary_shift` |
 | `apply_product_with_unitary_pair` | reduction | An adjacent unitary pair in a product acts as identity. | `Structax.AlgebraExtra.unitary_cancel` |
 | `apply_unitary_cancellation` | reduction | U Uᴴ and Uᴴ U both act as identity for square unitary U. | `Structax.AlgebraExtra.unitary_cancel` |
+
+## `structax.integrations.selected_diagonal`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `query_selected_diagonal` | reduction | Move diagonal scaling into selection space, including repeated picks. | `Structax.AxisPerm.select_diagonal_sides` |
+
+## `structax.preconditioning`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `adi_pullback` | derivative | Solve the adjoint equation using conjugated shifts. | `Structax.Derivatives.apply` |
+| `solve_adi` | reduction | Solve a weighted Kronecker sum by alternating shifted axis solves. | `Structax.Preconditioning.adi_step` |
 
 ## `structax.structures._semiseparable.rules`
 

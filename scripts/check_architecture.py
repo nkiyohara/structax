@@ -38,6 +38,8 @@ def check():
         "detectors_fire",
         "cold_imports",
         "kernel_tables",
+        "library",
+        "family_libraries",
         "out_of_tree_extensions",
     ]
     return subprocess.call(

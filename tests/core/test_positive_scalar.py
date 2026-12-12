@@ -272,7 +272,7 @@ def test_unweighted_diagonal_base(backend):
 @pytest.mark.parametrize("ridge", [False, True])
 def test_lowrank_lstsq_column_status_is_independent(backend, ridge):
     convert = backend.array
-    from structax.rules.lowrank import lstsq_ridge, lstsq_right_diagonal
+    from structax.generic.lowrank import lstsq_ridge, lstsq_right_diagonal
 
     a = stx.dense(convert(U), stx.full_column_rank)
     scaling = np.array([0.7, 1.2])

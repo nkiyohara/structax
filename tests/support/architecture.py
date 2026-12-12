@@ -7,6 +7,7 @@ from importlib.util import resolve_name
 
 FRAMEWORKS = {"torch", "jax", "jaxlib", "scipy", "cupy", "tensorflow"}
 CORE = {"planner", "egraph", "ir"}
+LANGUAGE = {"operators", "queries", "methods", "tensors", "algebra", "rules", "properties"}
 BOUNDARIES = {"backends", "interop"}
 FOUNDATION = {"fields", "errors", "limits", "result"}
 
@@ -45,6 +46,8 @@ def family_order(requires, observed):
     if requires.keys() != observed.keys():
         raise ValueError(f"Missing or stale families: {requires.keys() ^ observed.keys()}")
     for name, targets in requires.items():
+        if len(set(targets)) != len(targets):
+            raise ValueError(f"Duplicate prerequisite of {name}")
         if set(targets) - requires.keys():
             raise ValueError(f"Unknown dependency of {name}")
         if set(targets) != observed[name]:
@@ -59,7 +62,7 @@ def concrete_types(modules):
     bases = {"Leaf", "Operator", "Entrywise"}
     parents = {}
     for module, (path, _) in modules.items():
-        if module.split(".")[1:2] not in (["operators"], ["structures"]):
+        if module.split(".")[1:2] not in (["operators"], ["structures"], ["families"]):
             continue
         for node in ast.parse(path.read_text()).body:
             if isinstance(node, ast.ClassDef):
@@ -107,7 +110,7 @@ class Inspection(ast.NodeVisitor):
         if self.owner in FOUNDATION and package not in FOUNDATION:
             self.record("upward", target)
         if self.owner in CORE and (
-            package == "structures"
+            package in {"structures", "families", "integrations"}
             or package == "operators"
             and path.split(".")[-1] in self.concrete
         ):
@@ -132,7 +135,7 @@ class Inspection(ast.NodeVisitor):
             if target == "<computed>":
                 self.record("dynamic", ast.unparse(node))
             self.dependency(target)
-        if self.owner in CORE and qualified(node.func, self.bindings) in {
+        if self.owner in CORE | LANGUAGE and qualified(node.func, self.bindings) in {
             "isinstance",
             "issubclass",
         }:
@@ -150,12 +153,12 @@ class Inspection(ast.NodeVisitor):
                 self.record("dispatch", symbol)
 
     def visit_Compare(self, node):
-        if self.owner in CORE:
+        if self.owner in CORE | LANGUAGE:
             self.dispatch(node)
         self.generic_visit(node)
 
     def visit_MatchClass(self, node):
-        if self.owner in CORE:
+        if self.owner in CORE | LANGUAGE:
             self.dispatch(node.cls)
         self.generic_visit(node)
 
@@ -173,9 +176,62 @@ class Inspection(ast.NodeVisitor):
 
 def violations(modules):
     concrete = concrete_types(modules)
+    # The expression language may reason about its own constructors. Structured
+    # leaf identities and provider implementations belong outside that language.
+    family_kinds = concrete_types(
+        {
+            n: rec
+            for n, rec in modules.items()
+            if n.startswith(("structax.families.", "structax.structures."))
+            or n == "structax.operators.leaves"
+        }
+    ) - {"Dense", "Diagonal", "Identity", "Zero", "Linear"}
     result = Counter()
     for module, (path, package) in modules.items():
-        visitor = Inspection(module, package, concrete)
+        layer = module.partition(".")[2].partition(".")[0]
+        visitor = Inspection(module, package, family_kinds if layer in LANGUAGE else concrete)
         visitor.visit(ast.parse(path.read_text()))
         result.update(visitor.sites)
     return result
+
+
+def provider_graph(modules, edges, declarations):
+    """Collapse implementation modules onto the exact provider that owns each."""
+    owners = {}
+    for family, definition in declarations["families"].items():
+        for part in definition.get("implements", ()):
+            if part in owners or "structax.structures." + part not in modules:
+                raise ValueError(f"Duplicate or unknown implementation {part}")
+            owners[part] = "families." + family
+
+    implementation_roots = {
+        name.split(".")[2] for name in modules if name.startswith("structax.structures.")
+    }
+    if missing := implementation_roots - owners.keys():
+        raise ValueError(f"Unowned implementation: {sorted(missing)}")
+
+    def owner(module):
+        parts = module.split(".")
+        if len(parts) < 3:
+            return None
+        if parts[1] == "structures":
+            return owners.get(parts[2])
+        if parts[1] in ("families", "integrations") and parts[1:3] != ["families", "graph"]:
+            return ".".join(parts[1:3])
+        return None
+
+    graph = {name: set() for m in modules if (name := owner(m))}
+    for source, targets in edges.items():
+        origin = owner(source)
+        for target in targets:
+            dependency = owner(target)
+            if not dependency or origin == dependency:
+                continue
+            if dependency.startswith("integrations.") and (
+                origin
+                or source.startswith(("structax.generic", "structax.functions", "structax.rules"))
+            ):
+                raise ValueError(f"Prohibited integration import from {source}")
+            if origin:
+                graph[origin].add(dependency)
+    return graph

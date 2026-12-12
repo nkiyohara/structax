@@ -9,6 +9,7 @@ from graphlib import TopologicalSorter
 from hashlib import sha256
 from inspect import Parameter, signature
 from types import CodeType, MappingProxyType
+from uuid import uuid4
 
 from ..backends import backend_of
 from ..backends.table import Capability, KernelTable
@@ -23,14 +24,12 @@ def _key(value):
     if isinstance(value, CodeType):
         return value.co_code, value.co_names, tuple(map(_key, value.co_consts))
     if hasattr(value, "__code__"):
-        cells = tuple(c.cell_contents for c in value.__closure__ or ())
         return (
             value.__module__,
             value.__qualname__,
             _key(value.__code__),
             _key(value.__defaults__),
             _key(value.__kwdefaults__),
-            tuple(_key(c) if not callable(c) else c.__qualname__ for c in cells),
         )
     if isinstance(value, dict):
         return tuple((k, _key(v)) for k, v in sorted(value.items()))
@@ -45,6 +44,17 @@ def _key(value):
     )
 
 
+def _static(value):
+    """Only explicit, immutable, portable literals are part of provider configuration."""
+    if type(value) is tuple:
+        return tuple(_static(item) for item in value)
+    if type(value) in (bool, int, str, bytes, type(None)):
+        return value
+    if type(value) is float:
+        return value
+    raise TypeError("Kernel config must contain immutable scalar literals and tuples")
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class KernelSpec:
     name: str
@@ -55,8 +65,21 @@ class KernelSpec:
     requires: tuple[str, ...]
     modes: tuple[str, ...]
     region: bool
+    config: tuple = ()
+    portable: bool = True
+    combinations: tuple[tuple[str, ...], ...] = ()
 
     def validate(self):
+        if type(self.config) is not tuple or type(self.portable) is not bool:
+            raise TypeError("Expected an immutable config tuple and boolean portable flag")
+        _static(self.config)
+        if any(
+            len(group) < 2 or len(set(group)) != len(group) or not set(group).issubset(self.modes)
+            for group in self.combinations
+        ):
+            raise ValueError(f"Invalid execution mode combination for {self.name}")
+        if len(set(self.requires)) != len(self.requires):
+            raise ValueError(f"Duplicate dependency for {self.name}")
         if not self.name or "." not in self.kernel_id or not all(self.kernel_id.split(".")):
             raise ValueError("Expected a namespaced kernel ID")
         if type(self.version) is not int or self.version < 1:
@@ -90,6 +113,8 @@ class KernelSpec:
         return (
             self.kernel_id,
             self.version,
+            _static(self.config),
+            tuple(sorted(self.combinations)),
             self.name,
             self.requires,
             self.modes,
@@ -131,6 +156,7 @@ class Kernels:
 
     specs: Mapping[str, KernelSpec]
     fingerprint: str
+    live_only: tuple[str, ...]
 
     def __init__(self, *operations):
         specs = {}
@@ -144,7 +170,22 @@ class Kernels:
                 raise ValueError(f"Duplicate kernel name or ID: {spec.kernel_id}")
             ids.add(spec.kernel_id)
             specs[spec.name] = spec
-        contracts = tuple(specs[name].contract() for name in sorted(specs))
+        # Every dependency resolves by name within this closed table. Include
+        # its wire ID and version even if the caller's own body is unchanged.
+        live = tuple(sorted(s.kernel_id for s in specs.values() if not s.portable))
+        object.__setattr__(self, "live_only", live)
+        contracts = tuple(
+            (
+                spec.contract(),
+                tuple(
+                    (specs[n].kernel_id, specs[n].version) if n in specs else (n, None)
+                    for n in spec.requires
+                ),
+            )
+            for _, spec in sorted(specs.items())
+        )
+        if live:
+            contracts += (uuid4().hex,)
         object.__setattr__(self, "specs", MappingProxyType(specs))
         object.__setattr__(self, "fingerprint", sha256(repr(contracts).encode()).hexdigest())
 
@@ -154,6 +195,10 @@ class Kernels:
     @classmethod
     def compose(cls, *groups):
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
+
+    def require_portable(self):
+        if self.live_only:
+            raise Unsupported(f"Live-only kernel has no portable identity: {self.live_only}")
 
     def entry(self, operation):
         """Give a standalone numerical entry point an explicit provider scope."""
@@ -170,7 +215,14 @@ class Kernels:
         return invoke
 
     def bind(self, backend, *, mode="eager", device=None, tf32=False):
-        if mode not in _MODES:
+        if isinstance(mode, tuple) and len(mode) == 1:
+            mode = mode[0]
+        if mode not in _MODES and not (
+            isinstance(mode, tuple)
+            and mode
+            and len(set(mode)) == len(mode)
+            and set(mode).issubset(_MODES)
+        ):
             raise ValueError(f"Unknown execution mode {mode!r}")
         native = backend.kernels
         if isinstance(native, KernelTable):
@@ -183,7 +235,7 @@ class Binding:
     library: Kernels
     backend: object
     table: KernelTable
-    mode: str
+    mode: str | tuple[str, ...]
     device: str | None
     tf32: bool
     fingerprint: str
@@ -201,7 +253,11 @@ class Binding:
 
     def supports(self, name, *, dtypes=(), mode=None):
         return self.table.supports(
-            name, mode=mode or self.mode, dtypes=dtypes, device=self.device, tf32=self.tf32
+            name,
+            mode=self.mode if mode is None else mode,
+            dtypes=dtypes,
+            device=self.device,
+            tf32=self.tf32,
         )
 
     def resolve(self, name, *, dtypes=(), symbolic=False):
@@ -265,9 +321,10 @@ def _bind(library, backend, identity, mode, device, tf32):
             *(supported(m) for m in _MODES),
             devices=frozenset({"cpu"}) if backend.name == "numpy" else None,
             tf32=False if backend.name == "numpy" else None,
+            combinations=frozenset(spec.combinations),
         )
     table = KernelTable(backend, routines, capabilities=capabilities, requires=dependencies)
-    key = library.fingerprint, backend.name, mode, device, tf32
+    key = library.fingerprint, backend.name, _key(mode), device, tf32
     return Binding(
         library, backend, table, mode, device, tf32, sha256(repr(key).encode()).hexdigest()
     )

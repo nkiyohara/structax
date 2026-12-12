@@ -437,10 +437,11 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
 
 def test_joint_samples_differentiate_the_root_chosen_by_both():
     from structax import kernels
+    from structax.families.diagonal import roots as factorizations
     from structax.ir import ask
     from structax.operators import Diagonal, Product
     from structax.queries import Sample
-    from structax.rules import factorization, factorizations, reduction
+    from structax.rules import factorization, reduction
     from structax.rules import forms as factored_forms
 
     @factorization(factored_forms.sqrt_factor, when=stx.positive_definite)
@@ -511,9 +512,10 @@ def test_sample_refuses_an_iteration_inside_its_selected_root():
 
 def test_forward_masks_only_the_failed_rhs_column():
     from structax import kernels
+    from structax.generic import tangents
     from structax.operators import Dense
     from structax.queries import Apply
-    from structax.rules import Rules, guard, reduction, require, tangents
+    from structax.rules import Rules, guard, reduction, require
 
     @reduction(Apply)
     def checked_apply(a: Dense, vector):

@@ -11,8 +11,9 @@ from typing import ClassVar
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
+from ...families.fourier import dft
 from ...fields import static
-from ...operators import Array, Leaf, dft, kron
+from ...operators import Array, Leaf, kron
 from ...operators.helpers import array_input
 from ...properties import Property, assume, hermitian, symmetric
 from .convolution import toeplitz_grid_apply, toeplitz_grid_frobenius, toeplitz_grid_spectrum

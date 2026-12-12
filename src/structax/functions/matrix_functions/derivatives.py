@@ -6,15 +6,16 @@ from typing import Any
 from ... import kernels
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
+from ...generic import derivatives, tangents
+from ...generic.closure import as_original
+from ...generic.derivatives import function_chain
+from ...generic.schur_values import schur_eigenvalues
 from ...ir import guard, require
 from ...operators import AppliedFunction, Factored, FunctionVariation, Triangular, diag
 from ...properties import unitary
 from ...queries import Apply, DiagonalEntries, QuadraticForm, Trace, diagonal
-from ...rules import derivatives, forms, tangents
-from ...rules.closure import as_original
+from ...rules import forms
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
-from ...rules.derivatives import function_chain
-from ...rules.schur_values import schur_eigenvalues
 from ._common import Array, _on_basis
 from .exact import _exact_function_query, _spectral_parts
 from .krylov import apply_function_lanczos

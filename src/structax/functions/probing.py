@@ -11,6 +11,9 @@ from .. import kernels
 from ..backends import register_kinds
 from ..errors import Unsupported
 from ..fields import array_leaves
+from ..generic.derivatives import diagonal_pullback
+from ..generic.named import operator_product
+from ..generic.tangents import diagonal_tangent
 from ..ir import ask
 from ..ir.trace import current
 from ..methods import ADI, GraphProbing
@@ -21,9 +24,6 @@ from ..operators import (
 )
 from ..queries import DiagonalEntries, apply, working_precision
 from ..rules.core import Pullback, derivative, reduction, tangent
-from ..rules.derivatives import diagonal_pullback
-from ..rules.named import operator_product
-from ..rules.tangents import diagonal_tangent
 
 
 def _builder():

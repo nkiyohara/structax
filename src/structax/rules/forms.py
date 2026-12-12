@@ -24,28 +24,21 @@ by Sylvester's law, so it decides definiteness and gives determinants. Only an `
 form gives eigenvalues and matrix functions. A unitary X makes a form both.
 
 A stronger form serves wherever a weaker one is asked for; `implied_by` says which.
-It also holds the readings of an operator that several rules share, such as its low-rank terms.
+Shared low-rank update decompositions live beside the rules in generic.update_parts.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import reduce
-from math import prod, sqrt
-from operator import itemgetter, matmul
+from operator import matmul
 from typing import Literal
 
 import numpy as np
 
-from ..backends import canonical_dtype
 from ..errors import RuleDefinitionError
-from ..fields import literal_one
 from ..operators import (
-    DFT,
-    DST,
-    Banded,
     Block,
     BlockDiagonal,
-    Circulant,
     Dense,
     Diagonal,
     Identity,
@@ -53,32 +46,21 @@ from ..operators import (
     Kronecker,
     Leaf,
     MappedDirectSum,
-    MatrixFunction,
     Operator,
-    Orthonormal,
-    Permutation,
     Product,
-    Selection,
     Sum,
-    Toeplitz,
-    Triangular,
     Zero,
-    block,
     block_diag,
     identity,
     inv,
     kron,
-    operators_in,
     same,
 )
 from ..operators.capabilities import is_directly_solvable, is_structured_block_bidiagonal
 from ..properties import (
     Property,
-    assume,
     hermitian,
     implied,
-    positive_definite,
-    positive_semidefinite,
     unitary,
 )
 from .core import properties_of
@@ -198,330 +180,8 @@ def _eigen(a: Operator) -> tuple[Operator, ...] | None:
 # Readings of an operator that several rules share.
 
 
-LowRankChoice = int | tuple[int, ...]
-
-
-def _product_cuts(a: Product) -> Iterator[tuple[int, tuple[int, ...]]]:
-    """Prefer cuts between existing factors, then look inside nested products."""
-    for i, factor in enumerate(a.factors[1:], start=1):
-        yield int(factor.shape[0]), (i,)
-    for i, factor in enumerate(a.factors):
-        if not isinstance(factor, Product):
-            continue
-        if factor.properties:
-            # A Gram retains its PSD and Hermitian facts from the paired
-            # factors. Keep groups carrying other promises intact.
-            parts = factor.factors
-            half = len(parts) // 2
-            if (
-                not factor.properties <= implied((positive_semidefinite,))
-                or len(parts) % 2
-                or not all(
-                    adjoint_update_bases(left, right)
-                    for left, right in zip(parts[:half], reversed(parts[half:]), strict=True)
-                )
-            ):
-                continue
-        for rank, cut in _product_cuts(factor):
-            yield rank, (i, *cut)
-
-
-def _lowrank_rank(a: Operator) -> int | None:
-    if isinstance(a, Product):
-        rank, _ = min(_product_cuts(a), key=itemgetter(0), default=(min(map(int, a.shape)), ()))
-        if rank < min(map(int, a.shape)):
-            return rank
-    if isinstance(a, Kronecker):
-        rank = prod(
-            rank if (rank := _lowrank_rank(part)) is not None else min(map(int, part.shape))
-            for part in a.factors
-        )
-        if rank < min(map(int, a.shape)):
-            return rank
-    return None
-
-
-def _positive_literal(w):
+def positive_literal(w):
     return type(w) in (int, float, complex) and w.imag == 0 and 0 < w.real < float("inf")
-
-
-def _update_class(term, weight):
-    if isinstance(term, Kronecker):
-        structure = tuple(_update_class(part, 1) for part in term.factors)
-    elif isinstance(term, Product):
-        structure = tuple(
-            (type(part), part.shape, part.dtype, part.properties) for part in term.factors
-        )
-        structure += (adjoint_update_bases(term.factors[0], term.factors[-1]),)
-    else:
-        structure = ()
-    return type(term), term.shape, term.dtype, term.properties, structure, _positive_literal(weight)
-
-
-def lowrank_terms(a: Sum) -> Iterator[int]:
-    """The positions of the low-rank terms of a sum with at least one other term, in order."""
-    if len(a.terms) < 2:
-        return
-    for i, term in enumerate(a.terms):
-        if _lowrank_rank(term) is not None:
-            yield i
-
-
-def lowrank_split(a: Sum, i: LowRankChoice) -> tuple[Operator, Operator, Operator, Operator]:
-    """The sum read as A + U C Vᴴ with term i's weight absorbed into C."""
-    base, left, middle, right, weight = weighted_lowrank_parts(a, i)
-    return base, left, _weighted_middle(middle, weight), right.H
-
-
-def low_rank_updates(a: Sum):
-    """Indexed witnesses in one pass over a sum, without enumerating bipartitions."""
-    for i, term in enumerate(a.terms):
-        if (rank := _lowrank_rank(term)) is not None:
-            yield i, rank
-
-
-def lowrank_choices(a: Sum) -> Iterator[tuple[tuple[str, Operator], LowRankChoice]]:
-    """Group narrow updates and peel the last term of each structural class."""
-    if len(a.terms) < 2:
-        return
-    ranks = dict(low_rank_updates(a))
-    if 1 < len(ranks) < len(a.terms) and sum(ranks.values()) < int(a.shape[0]):
-        indices = tuple(ranks)
-        positions = ", ".join(map(str, indices))
-        yield (f"grouped update (terms {positions})", a), indices
-    canonical = {(rank, _update_class(a.terms[i], a.weights[i])): i for i, rank in ranks.items()}
-    for i in sorted(canonical.values()):
-        yield ("update", a.terms[i]), i
-
-
-def update_parts(term) -> tuple[Operator, Operator, Operator]:
-    if isinstance(term, Kronecker):
-        parts = tuple(_kron_update_axis(part) for part in term.factors)
-        return tuple(kron(*axis) for axis in zip(*parts, strict=True))
-    left, *parts, last = term.factors
-    middle = reduce(matmul, parts) if parts else identity(left.shape[1], dtype=term.dtype)
-    return left, middle, last
-
-
-def _thin_update_parts(term):
-    """Use a narrower internal cut when the outer factors overstate the rank."""
-    if isinstance(term, Product):
-        # The existing decomposition already exposes both outer widths.
-        width = min(int(term.factors[0].shape[1]), int(term.factors[-1].shape[0]))
-        rank, cut = min(_product_cuts(term), key=itemgetter(0), default=(width, ()))
-        if rank < width:
-            left, right = _split_product(term, cut)
-            return left, identity(rank, dtype=term.dtype), right
-    return update_parts(term)
-
-
-def _split_product(term: Product, cut: tuple[int, ...]) -> tuple[Operator, Operator]:
-    i, *inner = cut
-    left, right = term.factors[:i], term.factors[i:]
-    if inner:
-        left_part, right_part = _split_product(right[0], tuple(inner))
-        left, right = (*left, left_part), (right_part, *right[1:])
-    return reduce(matmul, left), reduce(matmul, right)
-
-
-def _kron_update_axis(part):
-    rows, columns = part.shape
-    if _lowrank_rank(part) is not None:
-        left, middle, right = _thin_update_parts(part)
-        if middle.shape[0] != middle.shape[1]:
-            left, right = lowrank_factors(left, middle, right)
-            middle = identity(left.shape[1], dtype=part.dtype)
-        return left, middle, right
-    if rows < columns:
-        unit = identity(rows, dtype=part.dtype)
-        return unit, unit, part
-    if columns < rows:
-        unit = identity(columns, dtype=part.dtype)
-        return part, unit, unit
-    unit = identity(rows, dtype=part.dtype)
-    return unit, part, unit
-
-
-def _grouped_gram(updates):
-    """Absorb a positive diagonal center into each basis when structure supplies its sign."""
-    factors = []
-    for left, middle, right, weight in updates:
-        if not (_positive_literal(weight) and adjoint_update_bases(left, right)):
-            return None
-        if not isinstance(middle, Identity):
-            if not (
-                isinstance(middle, Diagonal) and positive_semidefinite in properties_of(middle)
-            ):
-                return None
-            left = left @ MatrixFunction("sqrtm")(middle)
-        factors.append(left if literal_one(weight) else left * sqrt(weight.real))
-    return block((factors,))
-
-
-def _weighted_middle(middle, weight):
-    if literal_one(weight):
-        return middle
-    if isinstance(middle, Sum):
-        # Put the scalar on an identity to keep the middle's weights as separate leaves.
-        return (identity(middle.shape[0], dtype=middle.dtype) * weight) @ middle
-    return middle * weight
-
-
-def lowrank_base(a: Sum, choice: LowRankChoice) -> Operator:
-    """The part of the sum used as the pivot for this update."""
-    selected = {choice} if isinstance(choice, int) else set(choice)
-    weights = tuple(w for i, w in enumerate(a.weights) if i not in selected)
-    terms = tuple(term for i, term in enumerate(a.terms) if i not in selected)
-    return terms[0] if len(terms) == 1 and literal_one(weights[0]) else Sum(weights, terms)
-
-
-def weighted_lowrank_parts(
-    a: Sum,
-    choice: LowRankChoice,
-) -> tuple[Operator, Operator, Operator, Operator, object]:
-    """Read the sum as A + w U C Y."""
-    base = lowrank_base(a, choice)
-    if isinstance(choice, int):
-        left, middle, right = _thin_update_parts(a.terms[choice])
-        # A nonnegative diagonal can be absorbed without inverting it or
-        # taking an eigensquare root of the potentially rank-deficient Gram.
-        if (
-            isinstance(middle, Diagonal)
-            and positive_semidefinite in properties_of(middle)
-            and adjoint_update_bases(left, right)
-        ):
-            left = left @ MatrixFunction("sqrtm")(middle)
-            right = left.H
-            middle = identity(left.shape[1], dtype=left.dtype)
-        return base, left, middle, right, a.weights[choice]
-
-    updates = tuple((*_thin_update_parts(a.terms[i]), a.weights[i]) for i in choice)
-    if (basis := _grouped_gram(updates)) is not None:
-        return base, basis, identity(basis.shape[1], dtype=basis.dtype), basis.H, 1
-    if all(middle.shape[0] == middle.shape[1] for _, middle, _, _ in updates):
-        basis = block((tuple(left for left, _, _, _ in updates),))
-        right = block(tuple((right,) for _, _, right, _ in updates))
-        center = block_diag(*(_weighted_middle(middle, w) for _, middle, _, w in updates))
-        return base, basis, center, right, 1
-    # Rectangular middles can be absorbed on either side to use the narrower side.
-    left, right = zip(
-        *(lowrank_factors(u, _weighted_middle(m, w), v) for u, m, v, w in updates), strict=True
-    )
-    basis = block((left,))
-    return (
-        base,
-        basis,
-        identity(basis.shape[1], dtype=basis.dtype),
-        block(tuple((p,) for p in right)),
-        1,
-    )
-
-
-def adjoint_update_bases(left, right):
-    """Whether the two update bases are adjoints, without conjugating array weights."""
-    if isinstance(left, Selection) and isinstance(right, Selection):
-        return (
-            left.same_picks(right)
-            and left.n == right.n
-            and left.shape == right.shape[::-1]
-            and (left.orientation in ("plain", "conjugate"))
-            != (right.orientation in ("plain", "conjugate"))
-        )
-    if isinstance(left, Block) and isinstance(right, Block):
-        return (
-            len(left.rows) == len(right.rows[0])
-            and len(left.rows[0]) == len(right.rows)
-            and all(
-                adjoint_update_bases(part, right.rows[j][i])
-                for i, row in enumerate(left.rows)
-                for j, part in enumerate(row)
-            )
-        )
-    if any(
-        isinstance(part, Sum) and any(hasattr(w, "dtype") for w in part.weights)
-        for part in operators_in(left)
-    ):
-        return hermitian in implied(left.properties) and same(left, right)
-    return adjoint_pair(left, right)
-
-
-def lowrank_factors(left, middle, right):
-    """Absorb C on the side that leaves the smaller inner dimension."""
-    if int(left.shape[1]) < int(right.shape[0]):
-        return left, middle @ right
-    return left @ middle, right
-
-
-def lowrank_core(base, left, right, weight, dtype):
-    """The shared Woodbury and determinant core for A + w X Y."""
-    projected = right @ lowrank_base_inverse(base) @ left
-    core = identity(right.shape[0], dtype=dtype) + projected * weight
-    if (
-        _positive_literal(weight)
-        and adjoint_update_bases(left, right)
-        and positive_definite in properties_of(base)
-    ):
-        return assume(core, positive_definite)
-    return core
-
-
-def gram_norm_sources(a):
-    """Return small matrices with the same largest eigenvalue as I + w U Uᴴ.
-
-    For positive w the two Gram spectra differ only in the multiplicity of
-    one. A retained dense core therefore supplies a lower norm endpoint.
-    """
-    if not isinstance(a, Sum) or len(a.terms) != 2:
-        return
-    for i in lowrank_terms(a):
-        base = lowrank_base(a, i)
-        if not isinstance(base, Identity) or not _positive_literal(a.weights[i]):
-            continue
-        _, left, middle, right, weight = weighted_lowrank_parts(a, i)
-        if isinstance(middle, Identity) and adjoint_update_bases(left, right):
-            left, right = lowrank_factors(left, middle, right)
-            yield lowrank_core(base, left, right, weight, a.dtype)
-
-
-def lowrank_gram_root(base, basis):
-    """The positive semidefinite square root of Uᴴ A⁻¹ U."""
-    gram = basis.H @ lowrank_base_inverse(base) @ basis
-    return MatrixFunction("sqrtm")(assume(gram, positive_semidefinite))
-
-
-def hermitian_update_core(base, basis, middle, weight, dtype, *, definite=True):
-    """A shared core I + G¹ᐟ² C G¹ᐟ², valid even for singular G and C."""
-    if (
-        isinstance(middle, Identity)
-        and canonical_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
-    ):
-        left, right = lowrank_factors(basis, middle, basis.H)
-        small = lowrank_core(base, left, right, weight, dtype)
-    else:
-        root = lowrank_gram_root(base, basis)
-        small = identity(root.shape[0], dtype=dtype) + (root @ middle @ root) * weight
-    return assume(small, positive_definite if definite else hermitian)
-
-
-def positive_capacitance(base, basis, middle, right, weight):
-    """One Hermitian capacitance expression for a positive definite middle factor."""
-    if (
-        not isinstance(middle, Identity)
-        and literal_one(weight)
-        and adjoint_update_bases(basis, right)
-        and positive_definite in properties_of(base)
-        and positive_definite in properties_of(middle)
-        and not any(isinstance(part, (Sum, Kronecker)) for part in operators_in(middle))
-    ):
-        return assume(inv(middle) + right @ lowrank_base_inverse(base) @ basis, positive_definite)
-    return None
-
-
-def lowrank_base_inverse(base):
-    # Keep composite diagonal weights symbolic when naming the core in a form request.
-    if isinstance(base, (Product, Kronecker, BlockDiagonal, Sum)) and diagonal_expression(base):
-        return Inverse(base)
-    return inv(base)
 
 
 def diagonal_expression(a):
@@ -541,7 +201,7 @@ def diagonal_expression(a):
 def positive_literal_weights(a: Sum) -> bool:
     """Whether every weight of the sum is a positive real number written in the
     expression, so that the sign is known from structure."""
-    return all(map(_positive_literal, a.weights))
+    return all(map(positive_literal, a.weights))
 
 
 def unit_block(a: Block) -> Literal["lower", "upper"] | None:
@@ -629,7 +289,7 @@ schur_blocks = Property("real Schur blocks", (hessenberg_band,))
 
 def _unitary_reduction(a, band):
     def is_core(part):
-        return isinstance(part, Triangular) or (
+        return part.triangular_storage is not None or (
             isinstance(part, Dense) and band in implied(part.properties)
         )
 
@@ -637,7 +297,7 @@ def _unitary_reduction(a, band):
         return identity(a.shape[0], dtype=a.dtype), a
     if isinstance(a, Product) and len(a.factors) == 3:
         basis, core, right = a.factors
-        if isinstance(basis, Orthonormal) and _square(basis) and is_core(core):
+        if basis.basis_storage is not None and _square(basis) and is_core(core):
             if adjoint_pair(basis, right):
                 return basis, core
     return None
@@ -713,19 +373,6 @@ blockwise = FactoredForm(
 )
 
 
-def homogeneous_leaf_sum(a):
-    if not isinstance(a, Sum):
-        return False
-    parts = tuple(part for part in a.terms if not isinstance(part, Identity))
-    if parts and all(isinstance(part, (Diagonal, Banded)) for part in parts):
-        return True
-    return (
-        bool(parts)
-        and isinstance(parts[0], (Toeplitz, Circulant, Diagonal, Banded))
-        and all(type(part) is type(parts[0]) for part in parts[1:])
-    )
-
-
 def _isometric(a: Operator) -> tuple[Operator, ...] | None:
     """`(U, C, V)` when `a` is `U C Vᴴ` with orthonormal columns in U and V and C
     triangular or diagonal. A Kronecker product or direct sum combines these parts."""
@@ -739,15 +386,14 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
             return None
         combine = kron if isinstance(a, Kronecker) else block_diag
         return tuple(combine(*parts) for parts in zip(*axes, strict=True))
-    if isinstance(a, (DFT, Permutation, DST)):
-        unit = identity(a.shape[0], dtype=a.dtype)
-        return a, unit, unit
-    if isinstance(a, Orthonormal):
+    if a.basis_storage is not None:
         unit = identity(min(a.shape, key=int), dtype=a.dtype)
         return (a, unit, unit) if int(a.shape[0]) >= int(a.shape[1]) else (unit, unit, a.H)
     factors = a.factors if isinstance(a, Product) else (a,)
     centers = [
-        (i, p) for i, p in enumerate(factors) if isinstance(p, (Diagonal, Triangular, Identity))
+        (i, p)
+        for i, p in enumerate(factors)
+        if isinstance(p, (Diagonal, Identity)) or p.triangular_storage is not None
     ]
     if len(centers) != 1:
         return None
@@ -761,8 +407,8 @@ def _isometric(a: Operator) -> tuple[Operator, ...] | None:
         return (
             isinstance(p, Identity)
             or unitary in properties_of(p)
-            or isinstance(p, Orthonormal)
-            and (p.orientation in ("plain", "conjugate") or _square(p))
+            or p.basis_storage is not None
+            and p.intrinsic_isometry
         )
 
     return (left, core, right) if is_basis(left) and is_basis(right) else None
@@ -831,3 +477,54 @@ def _sandwiches(a):
                     middle,
                     reduce(matmul, a.factors[index + 1 :]),
                 )
+
+
+CHECKPOINT_FORMS = (
+    dense,
+    working_dense,
+    diagonal,
+    leaf,
+    solvable,
+    eigen,
+    schur,
+    hessenberg,
+    congruence,
+    sqrt_factor,
+    qr_sqrt_factor,
+    blockwise,
+    isometric,
+    separated,
+)
+
+
+def entry_template(form, a, resolve_dtype, repeats):
+    """Construct a symbolic entry representation without allocating its values."""
+    from ..ir import Value
+    from ..queries import diagonal as diagonal_query
+    from ..queries import working_precision
+
+    size, dtype = diagonal_query(a).output_spec(frozenset())
+    leaf = Diagonal if form == diagonal else Dense
+    if form == working_dense:
+        dtype = working_precision(a)
+    entries = Value(a.shape if leaf is Dense else size, resolve_dtype(dtype), repeats=repeats)
+    return leaf(entries, properties=a.properties)
+
+
+def in_entry_template(result, template, producer):
+    from dataclasses import replace
+
+    from .. import kernels
+    from .forwarding import as_original
+
+    if result.shape != template.shape:
+        raise ValueError(f"{producer} returned shape {result.shape}; expected {template.shape}")
+    if isinstance(result, Identity) and isinstance(template, Diagonal):
+        return replace(template, values=kernels.ones(template.values.shape, dtype=template.dtype))
+    if not isinstance(result, type(template)):
+        raise ValueError(f"{producer} must return an operator in its declared form")
+    field_name = "matrix" if isinstance(template, Dense) else "values"
+    entries = getattr(result, field_name)
+    if result.orientation != template.orientation:
+        entries = template.oriented(result.oriented(entries))
+    return replace(template, **{field_name: as_original(entries, template.dtype)})

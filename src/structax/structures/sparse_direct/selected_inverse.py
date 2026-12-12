@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from ... import kernels as k
 from ...errors import Unsupported
 from ...fields import array_leaves, static
+from ...generic.closure import as_original
 from ...ir import ask, guard, require
 from ...kernels.declare import inexact
 from ...operators import (
@@ -32,7 +33,6 @@ from ...queries import (
 )
 from ...result import Status
 from ...rules import forms
-from ...rules.closure import as_original
 from ...rules.core import (
     Pullback,
     derivative,

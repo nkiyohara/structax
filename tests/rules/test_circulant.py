@@ -8,8 +8,8 @@ from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
+from structax.generic.structured import circulant_column
 from structax.rules.core import infer
-from structax.rules.structured import circulant_column
 
 PD = stx.positive_definite
 

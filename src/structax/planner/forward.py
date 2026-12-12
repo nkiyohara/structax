@@ -26,16 +26,16 @@ from functools import cached_property
 from .. import kernels
 from ..algebra import TensorNetwork
 from ..errors import Unsupported
+from ..generic.closure import as_original
+from ..generic.derivatives import has_nested_action
+from ..generic.polar_wy import linearize_nested_singular_maps
+from ..generic.tensor_network_ad import network_entries_tangent
 from ..ir import Builder, Value, guard, run
 from ..ir.runtime import validate_execution
 from ..ir.trace import current, live, variation
 from ..operators import Operator
 from ..queries import dense_entries
 from ..rules import infer
-from ..rules.closure import as_original
-from ..rules.derivatives import has_nested_action
-from ..rules.polar_wy import linearize_nested_singular_maps
-from ..rules.tensor_network_ad import network_entries_tangent
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import (

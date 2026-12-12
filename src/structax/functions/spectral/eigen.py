@@ -2,6 +2,9 @@
 
 from ... import checks, kernels
 from ...errors import Unsupported
+from ...generic.closure import as_original
+from ...generic.named import apply_preconditioner, ritz_count, start_vector
+from ...generic.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
 from ...ir import ask, guard, measure, require, verify_promise
 from ...methods import LOBPCG, Arnoldi, Lanczos, tolerance
 from ...operators import DFT, Array, Operator, Triangular
@@ -9,10 +12,7 @@ from ...properties import hermitian, normal
 from ...queries import complex_dtype, diagonal, real_dtype, working_precision
 from ...result import Status
 from ...rules import forms as factored_forms
-from ...rules.closure import as_original
 from ...rules.core import properties_of, reduction
-from ...rules.named import apply_preconditioner, ritz_count, start_vector
-from ...rules.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
 from ._common import (
     _GOLUB,
     _KRYLOV_SCHUR,

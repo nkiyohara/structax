@@ -48,6 +48,8 @@ if TYPE_CHECKING:
     )
     from .algebra.builders import axis_permutation, rowwise_kron
     from .algebra.numpy_ops import multiply
+    from .api import Library as Library
+    from .api import Provider as Provider
     from .api import (
         batch,
         calibrate_hardware,
@@ -61,6 +63,8 @@ if TYPE_CHECKING:
         results,
         to_dense,
     )
+    from .api import default_codecs as default_codecs
+    from .api import default_library as default_library
     from .backends import use_backend
     from .errors import (
         NumericalError,
@@ -455,6 +459,8 @@ def __getattr__(name: str):
         "structures",
     }:
         return _import_module(f"{__name__}.{name}")
+    if name in {"default_library", "default_codecs", "Library", "Provider"}:
+        return getattr(_import_module(".api", __name__), name)
     if name in __all__:
         public = _import_module(".facade", __name__)
         globals().update({k: v for k, v in vars(public).items() if k in __all__})

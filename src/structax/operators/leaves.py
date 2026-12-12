@@ -72,6 +72,10 @@ class Dense(Leaf):
     def matvec(self, x):
         return kernels.matmul(self.oriented(self.matrix), x)
 
+    @property
+    def stored_matrix(self):
+        return self.matrix
+
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Diagonal(Leaf):
@@ -124,6 +128,7 @@ class Identity(Leaf):
     """The identity on 𝔽ⁿ."""
 
     _serializable: ClassVar[bool] = True
+    implicit_coefficients = True
 
     n: int = static()
     scalar_type: DType = static(default=None)
@@ -165,6 +170,10 @@ class Triangular(Leaf):
     diagonal as ones."""
 
     _serializable: ClassVar[bool] = True
+
+    @property
+    def triangular_storage(self):
+        return self
 
     matrix: Array
     lower: bool = static(default=True)
@@ -228,6 +237,14 @@ class Orthonormal(Leaf):
 
     _serializable: ClassVar[bool] = True
 
+    @property
+    def basis_matrix(self):
+        return self.matrix
+
+    @property
+    def basis_storage(self):
+        return self
+
     matrix: Array
 
     def direct_cost(self, query):
@@ -270,6 +287,18 @@ class Permutation(Leaf):
     computes them."""
 
     _serializable: ClassVar[bool] = True
+    implicit_coefficients = True
+
+    @property
+    def index_storage(self):
+        return self.indices
+
+    def known_inverse(self):
+        return self.H
+
+    @property
+    def basis_storage(self):
+        return self
 
     indices: Array = coordinate_field(lambda op: op.indices.shape[0])
     scalar_type: DType = static(default=None, kw_only=True)
@@ -314,6 +343,15 @@ class Selection(Leaf):
     length."""
 
     _serializable: ClassVar[bool] = True
+    implicit_coefficients = True
+
+    @property
+    def axis_support(self):
+        return self
+
+    @property
+    def index_storage(self):
+        return self.indices
 
     indices: Array = coordinate_field(lambda op: op.n)
     n: int = static()
@@ -360,7 +398,7 @@ class Selection(Leaf):
     def same_picks(self, other):
         """The same stored picks and static promises, independently of orientation."""
         return (
-            isinstance(other, Selection)
+            isinstance(other, type(self))
             and self.indices is other.indices
             and self.n == other.n
             and self.distinct == other.distinct
@@ -395,6 +433,10 @@ class Sparse(Leaf):
     coordinates with the same number of entries; the shape is static."""
 
     _serializable: ClassVar[bool] = True
+
+    @property
+    def entry_support(self):
+        return self
 
     values: Array
     rows: Array = coordinate_field(lambda op: op.size[0])
@@ -494,6 +536,7 @@ class Zero(Leaf):
     """The zero map from 𝔽ⁿ to 𝔽ᵐ. It holds nothing."""
 
     _serializable: ClassVar[bool] = True
+    implicit_coefficients = True
 
     size: tuple[int, int] = static()
     scalar_type: DType = static(default=None)
@@ -523,6 +566,8 @@ class Zero(Leaf):
         return kernels.zeros(
             (self.shape[0], *x.shape[1:]), dtype=promote_dtypes(self.dtype, canonical_dtype(x))
         )
+
+    zero_map = True
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -613,6 +658,24 @@ class Toeplitz(Leaf):
         padded = kernels.pad(x, after=self.n)
         return Circulant(embedding, orientation=self.orientation).matvec(padded)[: self.n]
 
+    @property
+    def stored_axis_lengths(self):
+        return tuple(
+            v.shape[0]
+            for v in (self.column, self.row)
+            if v is not None and int(v.shape[0]) == int(self.shape[0])
+        )
+
+    def preconditioner_hint(self, path):
+        return (
+            "consider Chan circulant preconditioning with "
+            "stx.CG(preconditioner="
+            f"stx.preconditioning.chan_preconditioner({path})); "
+            f"stx.preconditioning.strang_preconditioner({path}) "
+            "is also an option when "
+            "its positive definiteness is established"
+        )
+
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Banded(Leaf):
@@ -655,6 +718,17 @@ class Banded(Leaf):
                 )
         return d, off
 
+    def norm_bounds(self):
+        """Each stored entry is a coordinate of A eⱼ, hence bounded by ‖A‖₂.
+
+        The triangle inequality over shifted diagonal matrices gives the upper
+        endpoint. A raw record with repeated offsets may cancel at a coordinate.
+        """
+        maxima = tuple(kernels.max(kernels.abs(b)) for b in self.bands)
+        distinct = len(set(self.offsets)) == len(self.offsets)
+        lower = reduce(kernels.maximum, maxima) if distinct else None
+        return NormBounds(lower=lower, upper=sum(maxima))
+
     def norm_bound(self):
         return sum(kernels.max(kernels.abs(band)) for band in self.bands)
 
@@ -696,6 +770,7 @@ class ToeplitzLevinson(Leaf):
     formula and gives its log determinant from the variances."""
 
     _serializable: ClassVar[bool] = True
+    fixed_precision = True
 
     bounded = False
     last: Array
@@ -718,6 +793,7 @@ class BandedLU(Leaf):
     banded LU factorization returns, and is solved with directly."""
 
     _serializable: ClassVar[bool] = True
+    fixed_precision = True
 
     bounded = False
 
@@ -740,6 +816,15 @@ class DFT(Leaf):
     """The unitary discrete DFT transform on 𝔽ⁿ. It holds no scalars."""
 
     _serializable: ClassVar[bool] = True
+    implicit_coefficients = True
+
+    def validate_scalar_type(self, dtype):
+        if dtype.kind != "c":
+            raise ValueError("A DFT operator needs a complex dtype")
+
+    @property
+    def basis_storage(self):
+        return self
 
     n: int = static()
     scalar_type: DType = static(default="complex", kw_only=True)
@@ -789,6 +874,15 @@ class DST(Leaf):
     symmetric tridiagonal Toeplitz matrix. It holds no scalars and is its own inverse."""
 
     _serializable: ClassVar[bool] = True
+    implicit_coefficients = True
+
+    def validate_scalar_type(self, dtype):
+        if dtype.kind not in "fc":
+            raise ValueError("A sine operator needs a floating or complex dtype")
+
+    @property
+    def basis_storage(self):
+        return self
 
     n: int = static()
     scalar_type: DType = static(default=None, kw_only=True)
@@ -946,3 +1040,12 @@ class SymplecticForm(Operator):
             return x
         q, p = x[:m], x[m:]
         return kernels.concatenate((-p, q)) if transpose else kernels.concatenate((p, -q))
+
+
+def zero_map(shape, dtype):
+    return Zero(shape, dtype)
+
+
+def matrix_view(array):
+    """Preserve an existing buffer as an operator without numerical conversion."""
+    return Dense(array)

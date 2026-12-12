@@ -11,8 +11,8 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
+from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..api.registry import default_rules
 from ..backends import backend_of, canonical_dtype, register_kinds
 from ..fields import Structured, array_leaves, static
 from ..limits import Limits

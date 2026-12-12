@@ -1,10 +1,12 @@
 """Matrix functions, spectral decompositions and their rule collections."""
 
+from ..kernels import Kernels
 from ..methods import Arnoldi as Arnoldi
 from ..methods import LanczosFunction as LanczosFunction
 from ..methods import TaylorExp as TaylorExp
 from ..operators.builders import polar as polar
-from . import compatible, matrix_functions, pencils, spectral, subspaces
+from ..rules.codecs import Codecs
+from . import compatible, matrix_functions, pencils, probing, spectral, subspaces
 from .compatible import compatible_solve as compatible_solve
 from .matrix_functions import (
     ChebyshevAction,
@@ -25,6 +27,9 @@ from .matrix_functions import sinhm as sinhm
 from .matrix_functions import sinm as sinm
 from .matrix_functions import sqrtm as sqrtm
 from .matrix_functions import tanhm as tanhm
+from .matrix_functions.chebyshev import KERNELS as chebyshev_kernels
+from .matrix_functions.taylor import KERNELS as taylor_kernels
+from .pencils import KERNELS as pencils_kernels
 from .pencils import generalized_eigenpairs as generalized_eigenpairs
 from .pencils import generalized_schur as generalized_schur
 from .singular_values import singular_value_function as singular_value_function
@@ -36,6 +41,8 @@ from .spectral import (
 from .spectral import eigenpairs as eigenpairs
 from .spectral import krylov_projection as krylov_projection
 from .spectral import singular_triplets as singular_triplets
+from .spectral.definite_pencils import KERNELS as definite_pencils_kernels
+from .spectral.krylov import KERNELS as spectral_kernels
 from .subspaces import principal_angles as principal_angles
 
 rules = (
@@ -64,3 +71,22 @@ __all__ = [
     "spectral",
     "taylor_exp_action",
 ]
+
+
+RULES = rules + probing.rules
+KERNELS = Kernels.compose(
+    chebyshev_kernels, taylor_kernels, definite_pencils_kernels, spectral_kernels, pencils_kernels
+)
+CODECS = Codecs(
+    plan_types=(
+        ChebyshevAction,
+        PhiAction,
+        Eigenpairs,
+        KrylovProjection,
+        SingularTriplets,
+        compatible.CompatibleSolve,
+        pencils.GeneralizedSchur,
+        pencils.PencilEigenpairs,
+        subspaces.PrincipalAngles,
+    )
+)

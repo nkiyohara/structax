@@ -173,6 +173,9 @@ def kernel(
     version: int = 1,
     requires: tuple[str, ...] = (),
     modes: tuple[str, ...] = ("eager",),
+    config: tuple = (),
+    portable: bool = True,
+    combinations: tuple[tuple[str, ...], ...] = (),
     _portable: bool = False,
 ) -> Callable[[Callable], Callable]:
     """Declare the function below as a kernel, using its function name by default.
@@ -269,6 +272,9 @@ def kernel(
             tuple(requires),
             tuple(modes),
             regions is not None,
+            config,
+            portable,
+            tuple(tuple(group) for group in combinations),
         )
         return call
 

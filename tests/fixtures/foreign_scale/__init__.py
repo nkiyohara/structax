@@ -4,9 +4,10 @@ from dataclasses import dataclass
 
 from structax import Operator, Rules, kernels
 from structax.backends import canonical_dtype, register_kinds
+from structax.generic import closure
 from structax.operators import Array, Diagonal
 from structax.queries import Apply
-from structax.rules import closure, reduction
+from structax.rules import reduction
 
 
 @dataclass(frozen=True, repr=False, eq=False)

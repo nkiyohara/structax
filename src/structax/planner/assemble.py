@@ -5,11 +5,13 @@ from dataclasses import dataclass, field, replace
 from .. import checks, kernels, methods
 from ..backends import by_name
 from ..errors import PlanningError, Unsupported
+from ..generic import update_parts as updates
+from ..generic.spectral import kept_singular_values, singular_parts
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution
 from ..ir.trace import current
-from ..operators import MappedDirectSum, Operator, coefficient, operators_in
+from ..operators import Operator, coefficient, operators_in
 from ..queries import (
     Apply,
     LeastSquares,
@@ -21,7 +23,6 @@ from ..queries import (
 from ..result import Status
 from ..rules import forms, infer
 from ..rules.core import Rule
-from ..rules.spectral import kept_singular_values, singular_parts
 from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
 from .internal_queries import JointQuery, RightHandSideEntries
 from .structure import InputLayout, bind_inputs, input_slots, separate_inputs
@@ -513,7 +514,7 @@ class Fragments:
             # A loose upper bound cannot validate a joint backward-error claim.
             bound = a.norm_bound() if least_squares else a.norm_bounds().lower
             if bound is None and not least_squares:
-                for source in forms.gram_norm_sources(a):
+                for source in updates.gram_norm_sources(a):
                     retained = self.forms.get(
                         Form(operand(source, self.graph.structure.backend), forms.dense)
                     )
@@ -697,7 +698,7 @@ class Fragments:
         producer = pinned or self.choice[need]
         template, leaves = separate_inputs(producer.result, backend=backend)
         if not leaves:
-            return MappedDirectSum(bind_inputs(template, ()), stack.num_blocks)
+            return stack.with_block(bind_inputs(template, ()))
 
         def factor_block(*slices):
             block = stack.bind_block(slices if arrays else ())
@@ -709,7 +710,7 @@ class Fragments:
         outputs = kernels.map(
             factor_block, arrays or (kernels.arange(n=stack.num_blocks),), count=stack.num_blocks
         )
-        return MappedDirectSum(bind_inputs(template, components(outputs)), stack.num_blocks)
+        return stack.with_block(bind_inputs(template, components(outputs)))
 
     def instantiate(self, candidate, actuals, saved=None):
         key = candidate, actuals

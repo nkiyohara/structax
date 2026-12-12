@@ -1,0 +1,189 @@
+"""Provider identity, deployment and opt-in integration contracts."""
+
+import os
+import subprocess
+import sys
+from graphlib import CycleError
+from pathlib import Path
+
+import numpy as np
+import pytest
+from support.configured import COMBINED, configured
+
+import structax as s
+from structax.api.defaults import family_library, providers
+from structax.backends import by_name
+from structax.families.graph import closure, manifest, waves
+from structax.integrations import selected_diagonal
+from structax.rules.library import Library, Provider
+
+
+def test_configured_helper_and_cache(tmp_path):
+    with s.use_backend("numpy"):
+        query = s.diag(np.arange(1.0, 4.0)) @ np.ones(3)
+        libraries = [configured(i) for i in (2, 3)]
+        for scale, lib in enumerate(libraries, 2):
+            plan = s.plan(query, library=lib, cache=tmp_path)
+            np.testing.assert_array_equal(plan(query), scale * np.arange(1.0, 4.0))
+        assert len(list(tmp_path.glob("*.json"))) == 2
+        path = tmp_path / "saved.json"
+        s.serialization.save_plan(plan, path)
+        with pytest.raises(ValueError, match="fingerprint"):
+            s.serialization.load_plan(path, library=libraries[0])
+        with pytest.raises(ValueError, match="fingerprint"):
+            s.serialization.load_plan(path, library=configured(3, dependency_version=2))
+        with pytest.raises(ValueError, match="rules and library"):
+            s.plan(query, library=libraries[0], rules=s.default_rules)
+        with pytest.raises(ValueError, match="codecs and library"):
+            s.serialization.load_plan(path, library=lib, codecs=s.default_library.codecs)
+        with pytest.raises(TypeError, match="immutable"):
+            configured(np.arange(3))
+        live = configured(2, portable=False)
+        program = s.plan(query, library=live)
+        np.testing.assert_array_equal(program(query), 2 * np.arange(1.0, 4.0))
+        with pytest.raises(s.Unsupported, match="Live-only"):
+            s.serialization.save_plan(program, path)
+        with pytest.raises(s.Unsupported, match="Live-only"):
+            s.plan(query, library=live, cache=tmp_path)
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys,numpy as np,structax as s
+from support.configured import configured
+with s.use_backend("numpy"):
+    p=s.serialization.load_plan(sys.argv[1],library=configured(3))
+    np.testing.assert_equal(p(s.diag(np.ones(3))@np.ones(3)),[3.,3.,3.])
+""",
+            str(path),
+        ],
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join((str(Path(__file__).parents[1]), *sys.path)),
+        },
+        check=True,
+    )
+
+
+def test_composition_rejects_collisions_and_unmet_contracts():
+    first = Provider("demo.alpha", 1)
+    second = Provider("demo.beta", 2, requires=(("demo.alpha", 1),))
+    assert len(Library.compose(second, first).providers) == 2
+    for providers_ in ((first, first), (second,), (Provider("demo.alpha", 2), second)):
+        with pytest.raises(ValueError):
+            Library.compose(*providers_)
+    with pytest.raises(CycleError):
+        Library.compose(Provider("demo.alpha", 1, requires=(("demo.beta", 2),)), second)
+    with pytest.raises(ValueError):
+        Provider("demo.alpha", True)
+    with pytest.raises(ValueError):
+        Library.compose(first, Provider("demo.gamma", 1, requires=(("demo.alpha", 1),) * 2))
+    assert s.default_rules is s.default_library.rules
+    assert s.default_codecs is s.serialization.default_codecs is s.default_library.codecs
+
+
+def test_combined_transform_checks_reach_primitive_dependencies():
+    import jax
+    import jax.numpy as jnp
+
+    with s.use_backend("jax"):
+        a = jnp.arange(3.0) + 1
+        q = s.diag(a) @ a
+        for verified in (False, True):
+            lib = configured(2, joint=verified)
+            target = lib.rules.with_kernels(lib.kernels, mode=COMBINED)
+            binding = target.bind(by_name("jax"))
+            assert all(binding.supports("outer_gain", mode=m) for m in COMBINED)
+            assert binding.supports("outer_gain") is (True if verified else None)
+            assert binding.supports("outer_gain", mode=COMBINED[::-1]) is None
+            if not verified:
+                with pytest.raises(s.PlanningError):
+                    s.plan(q, rules=target)
+                continue
+            p = s.plan(q, rules=target)
+
+            def apply(x):
+                return p(s.diag(x) @ x).sum()
+
+            x = jnp.stack((a, a + 1))
+            np.testing.assert_array_equal(jax.jit(jax.vmap(jax.grad(apply)))(x), 4 * x)
+            assert apply(a) == 2 * jnp.sum(a * a)
+
+
+def test_optional_integration_is_a_real_extra_candidate():
+    import jax
+    import jax.numpy as jnp
+
+    pair = ("selection", "diagonal")
+    joined = family_library(*pair, integrations=(selected_diagonal,))
+    rule = selected_diagonal.query_selected_diagonal
+    assert rule in s.default_rules
+    with s.use_backend("jax"):
+        indices = jnp.array([10, 10, 1])
+        left = s.selection(indices, 100)
+        x = jnp.arange(100.0) + 1
+        d = x / 10
+
+        def query(d):
+            return left @ s.diag(d) @ x
+
+        limits = s.Limits(max_dense_entries=0, max_column_loops=0)
+        for name, a in zip(pair, (left, s.diag(d)), strict=True):
+            solo = family_library(name)
+            assert rule not in solo.rules
+            np.testing.assert_allclose(s.compute(a @ x, library=solo), a.matvec(x))
+            with pytest.raises(ValueError, match="requires"):
+                family_library(name, integrations=(selected_diagonal,))
+        alone = family_library(*pair)
+        base = s.plan(query(d), library=alone, limits=limits)
+        fast = s.plan(query(d), library=joined, limits=limits)
+        assert rule not in base.rules_used and rule in fast.rules_used
+        assert 0 < int(fast._program.work.flops) < int(base._program.work.flops)
+        for plan in (base, fast):
+            np.testing.assert_allclose(plan(query(d)), (d * x)[indices])
+            np.testing.assert_allclose(
+                jax.grad(lambda v: plan(query(v)).sum())(d),
+                jnp.zeros_like(d).at[indices].add(x[indices]),
+            )
+
+
+def test_manifest_isolated_closures():
+    deps = {name: spec["requires"] for name, spec in manifest()["families"].items()}
+    assert set(providers) == set(deps)
+    assert tuple(providers) == tuple(n for wave in waves(deps) for n in wave)
+    for name in providers:
+        library = family_library(name)
+        assert [p.id for p in library.providers[1:]] == [
+            "families." + n for n in closure(deps, name)
+        ]
+        assert not any(p.id.startswith("integrations.") for p in library.providers)
+        assert set(library.rules) <= set(s.default_rules)
+        assert library.kernels.specs.keys() <= s.default_library.kernels.specs.keys()
+        assert library.codecs.records.keys() <= s.default_library.codecs.records.keys()
+        library.rules.bind(by_name("numpy"))
+
+
+def test_inspection_and_factoring_share_the_selected_library():
+    from structax.api.experimental import plan as trial
+
+    with s.use_backend("numpy"):
+        d, x = np.arange(1.0, 4.0), np.ones(3)
+        op = s.diag(d)
+        query = op @ x
+        custom = configured(3)
+        plan = s.plan(query, library=custom)
+        assert s.explain(query, library=custom) == plan.explain()
+        assert str(s.cost(query, library=custom)) == str(plan.cost())
+        assert "weighted" in s.explain(query, library=custom)
+        compared = trial(query, arguments=(d, x), library=custom)
+        np.testing.assert_array_equal(compared.plan(query), 3 * d)
+        diagonal = family_library("diagonal")
+        np.testing.assert_array_equal(s.to_dense(op, library=diagonal), np.diag(d))
+        factored = s.factor(op, library=diagonal)
+        np.testing.assert_allclose(s.compute(s.inv(factored) @ x, library=diagonal), x / d)
+        for call, target in ((s.explain, query), (s.cost, query), (s.factor, op), (s.to_dense, op)):
+            with pytest.raises(ValueError, match="rules and library"):
+                call(target, library=custom, rules=s.default_rules)
+        with pytest.raises(ValueError, match="rules and library"):
+            trial(query, arguments=(d, x), library=custom, rules=s.default_rules)

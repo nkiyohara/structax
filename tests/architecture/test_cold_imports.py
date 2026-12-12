@@ -34,7 +34,7 @@ def test_provider_identity_and_repeatable_registration(first):
 import sys, importlib
 import structax as s
 importlib.import_module("structax.{first}")
-assert "structax.api.registry" not in sys.modules
+assert "structax.api.defaults" not in sys.modules
 assert "structax.structures.sparse_direct" not in sys.modules
 from structax import structures, operators
 from structax.structures.displacement.operators import CauchyLike

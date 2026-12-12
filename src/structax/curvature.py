@@ -14,7 +14,7 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from . import kernels
-from .api.registry import default_rules
+from .api.defaults import default_rules
 from .backends import arithmetic_dtype, backend_of
 from .operators import (
     Dense,

@@ -28,8 +28,8 @@ LAYERS = (
             "families",
             "functions",
             "preconditioning",
-            "rule_library",
-            "provider_rules",
+            "generic",
+            "integrations",
         ),
         ("ir", "checks", "egraph.contraction"),
     ),
@@ -327,12 +327,22 @@ def test_no_new_cross_package_private_imports():
 
 
 def _concrete_dependency(source, target):
-    generic = ("rules", "operators", "tensors", "algebra", "planner", "egraph", "serialization")
+    generic = (
+        "rules",
+        "generic",
+        "functions",
+        "operators",
+        "tensors",
+        "algebra",
+        "planner",
+        "egraph",
+        "serialization",
+    )
     package = source.partition(".")[2].partition(".")[0]
     return package in generic and (
         target == "structax.families"
         or target.startswith("structax.families.")
-        or package == "rules"
+        or package in ("rules", "generic", "functions")
         and (target == "structax.structures" or target.startswith("structax.structures."))
     )
 
@@ -340,6 +350,8 @@ def _concrete_dependency(source, target):
 def test_generic_reader_dependency_controls():
     assert _concrete_dependency("structax.planner.search", "structax.families.dense")
     assert _concrete_dependency("structax.rules.forms", "structax.structures.toeplitz")
+    assert _concrete_dependency("structax.generic.structured", "structax.families.diagonal")
+    assert _concrete_dependency("structax.functions.spectral", "structax.structures.toeplitz")
     assert not _concrete_dependency("structax.rules.forms", "structax.operators")
     assert not _concrete_dependency("structax.families.dense", "structax.families.triangular")
 
@@ -366,12 +378,11 @@ def test_rules_do_not_import_structures():
 def test_builder_modules_do_not_import_their_planner_rules(module):
     _, _, _, imports = _import_model()
     # Eager randomized builders retain the same promise checks as planned actions.
-    allowed = {"structax.rules.soundness"} if module == "structures.randomized_ops" else set()
+    allowed = {"structax.generic.soundness"} if module == "structures.randomized_ops" else set()
     violations = sorted(
         (line, target)
         for line, target in imports[f"structax.{module}"]
-        if (target == "structax.rules" or target.startswith("structax.rules."))
-        and target not in allowed
+        if target.startswith(("structax.rules", "structax.generic")) and target not in allowed
     )
     assert not violations, "\n" + "\n".join(
         f"  structax.{module}:{line} imports {target}" for line, target in violations
@@ -404,40 +415,29 @@ def test_fields_has_no_backend_specific_cache_keys():
 
 
 def test_structures_form_an_acyclic_dag():
-    """D4(b): Structure families under `structax.structures.*` must form an acyclic DAG."""
+    """Require exact edges for every implementation and optional integration."""
     modules, edges, _ = _runtime_graph_and_private_imports()
 
-    def family(mod: str) -> str | None:
-        parts = mod.split(".")
-        if len(parts) >= 3 and parts[0] == "structax" and parts[1] in ("structures", "families"):
-            return parts[2]
-        return None
+    from support.architecture import provider_graph
 
-    families = {fam for mod in modules if (fam := family(mod)) is not None}
-    family_edges: dict[str, set[str]] = defaultdict(set)
-    for src, targets in edges.items():
-        sf = family(src)
-        if sf is None:
-            continue
-        for tgt in targets:
-            tf = family(tgt)
-            if tf is not None and tf != sf:
-                family_edges[sf].add(tf)
-    manifest = Path(__file__).with_name("families.toml")
-    graph = tomllib.loads(manifest.read_text())["families"]
-    requires = {name: info["requires"] for name, info in graph.items()}
-    family_order(requires, {name: family_edges[name] for name in families})
-    sccs = _strongly_connected_components(families, family_edges)
-    assert not sccs, (
-        "D4(b) violation: mutual cycle between structure families under structax.structures:\n"
-        + "\n".join(f"  {' <-> '.join(scc)}" for scc in sccs)
+    from structax.families.graph import manifest
+
+    declarations = manifest()
+    actual = provider_graph(modules, edges, declarations)
+    declared = {
+        "families." + k: ["families." + v for v in row["requires"]]
+        for k, row in declarations["families"].items()
+    }
+    declared.update(
+        {"integrations." + k: row["requires"] for k, row in declarations["integrations"].items()}
     )
+    family_order(declared, actual)
 
 
-@pytest.mark.parametrize("module", ["forms", "structured", "__init__"])
+@pytest.mark.parametrize("module", ["rules.forms", "rules.core", "rules", "generic.structured"])
 def test_rules_have_no_runtime_structure_imports(module):
     _, edges, _ = _runtime_graph_and_private_imports()
-    owner = "structax.rules" + ("" if module == "__init__" else f".{module}")
+    owner = f"structax.{module}"
     assert not {
         target
         for target in edges[owner]

@@ -131,6 +131,10 @@ class Guarded(Operator):
     def mean(self, axis=None):
         return self._with_operator(self.operator.mean(axis))
 
+    @property
+    def guarded_source(self):
+        return self.operator
+
 
 def guard_operator(operator: Operator, status: Array, *, origin: str | None = None) -> Guarded:
     """Carry `status` into queries on `operator`, with an optional source label."""

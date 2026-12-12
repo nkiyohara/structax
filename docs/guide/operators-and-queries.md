@@ -53,8 +53,16 @@ factor           | 20173 |           6662 |    25
 solve(K, y)      |  7189 |           2640 |    29
 logdet(K)        |  2549 |           1048 |    34
 diagonal(inv(K)) | 33000 |          11000 |    10
-checks           | 18551 |           9572 |    80
+checks           | 29579 |          12103 |   110
 ```
+
+The checks include a lower bound on the spectral norm used to verify each
+solution column. For $K = D + U U^{\mathsf H}$, Structax tests $U$ and
+$U^{\mathsf H}$ on coordinate vectors and $U$ on a normalized constant vector.
+The largest squared length gives a lower bound on $\lVert U U^{\mathsf H}\rVert_2$.
+The sum of squared column lengths gives an upper bound. By the reverse
+triangle inequality, the distance from $\lVert D\rVert_2$ to this interval
+bounds $\lVert K\rVert_2$ from below. These checks use the thin factor directly.
 
 ??? success "Checked against a dense computation"
 

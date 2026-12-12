@@ -11,7 +11,6 @@ of positive definite maps is positive definite.
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -74,11 +73,15 @@ positive_definite = Property("positive_definite", (positive_semidefinite, invert
 `invertible`; unlocks Cholesky factorizations, `logdet` and `sample`."""
 
 
+class OperatorValue:
+    """Nominal root for validating operands before expression constructors load."""
+
+    __slots__ = ()
+
+
 def require_operator(name: str, x: object) -> None:
     """Reject nonoperators before inspecting an operator's shape or properties."""
-    # Operators import the property definitions during initialization.
-    operator_type = import_module(".operators", __package__).Operator
-    if not isinstance(x, operator_type):
+    if not isinstance(x, OperatorValue):
         raise TypeError(
             f"{name} expects a Structax operator, got {type(x).__name__}. "
             "Wrap arrays with stx.dense(...)."

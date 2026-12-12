@@ -15,7 +15,7 @@ from scipy.sparse.linalg import LinearOperator
 
 from .. import kernels
 from ..api import factor, plan
-from ..api.registry import default_rules
+from ..api.defaults import default_rules
 from ..backends import canonical_dtype, register_kinds, use_backend
 from ..limits import Limits
 from ..operators import (

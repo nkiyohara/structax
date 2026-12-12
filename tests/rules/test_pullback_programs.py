@@ -7,14 +7,15 @@ import pytest
 from support.slicing import CASES, operators
 
 import structax as stx
-from structax import kernels
+from structax import generic, kernels
 from structax.errors import Unsupported
+from structax.generic import derivatives
 from structax.ir import Region
 from structax.operators import Dense, Identity, Sum
 from structax.planner.search import search
 from structax.planner.structure import separate_inputs
 from structax.queries import Apply, Trace, logabsdet
-from structax.rules import Rules, derivatives, guard, reduction, require
+from structax.rules import Rules, guard, reduction, require
 
 
 @pytest.mark.parametrize("failure", ("forward", "adjoint"))
@@ -248,9 +249,7 @@ def test_pullback_rejects_a_factorization_inside_a_map_and_selects_a_valid_trace
 
     a = jnp.array([[3.0, 0.5], [0.5, 2.0]])
     q = stx.trace(stx.dense(a, stx.positive_definite))
-    only_cholesky = stx.rules.Rules(
-        (trace_by_mapped_cholesky, stx.rules.derivatives.trace_pullback)
-    )
+    only_cholesky = stx.rules.Rules((trace_by_mapped_cholesky, generic.derivatives.trace_pullback))
     with pytest.raises(Unsupported, match=r"Trace\(Dense\).*cholesky"):
         stx.plan(q, rules=only_cholesky)._reverse.scalar_program
 
@@ -275,8 +274,8 @@ def test_unused_factorization_in_a_map_with_a_subquery_is_pruned():
         matrices = kernels.reshape(a.matrix, shape=(1, *a.shape))
         return kernels.sum(kernels.map(traced, matrices, count=1))
 
-    rules = stx.rules.Rules((mapped_trace, stx.rules.closure.apply_leaf))
-    rules = rules.extend(stx.rules.derivatives.trace_pullback)
+    rules = stx.rules.Rules((mapped_trace, generic.closure.apply_leaf))
+    rules = rules.extend(generic.derivatives.trace_pullback)
     matrix = jnp.array([[2.0, 0.2], [0.2, 3.0]])
     query = stx.trace(stx.dense(matrix))
     plan = stx.plan(query, rules=rules)
@@ -301,7 +300,7 @@ def test_pullback_verifier_refuses_cholesky_on_a_subquery_right_hand_side():
         return kernels.sum(kernels.diagonal(image))
 
     rules = stx.rules.Rules(
-        (identity_by_solve, trace_via_identity, stx.rules.derivatives.trace_pullback)
+        (identity_by_solve, trace_via_identity, generic.derivatives.trace_pullback)
     )
     matrix = jnp.array([[1.0, 2.0], [-0.5, 3.0]])
     query = stx.trace(stx.dense(matrix))
@@ -355,7 +354,7 @@ def test_pullback_checks_a_dense_form_reached_through_a_rewrite():
         lower = kernels.cholesky(forms[0].matrix)
         return kernels.sum(lower * lower)
 
-    rules = stx.rules.Rules((store_sum, trace_from_lower, stx.rules.derivatives.trace_pullback))
+    rules = stx.rules.Rules((store_sum, trace_from_lower, generic.derivatives.trace_pullback))
     a, b = stx.dense(np.eye(2)), stx.dense(np.diag([2.0, 3.0]))
     query = stx.trace(stx.assume(a + b, stx.positive_definite))
     graph = search(

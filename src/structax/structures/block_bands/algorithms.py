@@ -7,6 +7,8 @@ from operator import add
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
 from ...checks import resolved, tolerance
+from ...families.banded import Banded, banded
+from ...families.dense import Dense
 from ...fields import array_leaves
 from ...ir import ask, guard, require, verify_promise
 from ...kernels.banded_spectral import (
@@ -23,9 +25,7 @@ from ...kernels.scans import (
 from ...methods import CyclicReduction
 from ...operators import (
     Array,
-    Banded,
     BlockDiagonal,
-    Dense,
     Diagonal,
     Identity,
     Inverse,
@@ -33,7 +33,6 @@ from ...operators import (
     Operator,
     Product,
     Sum,
-    banded,
     diag,
     identity,
 )
@@ -649,10 +648,12 @@ def _combine_direct_sum(a, kind):
                 value = diag(_diagonal_entries(term, a.dtype, term.values)[start:end])
             terms.append(weight * value)
         combined = reduce(add, terms)
-        if isinstance(combined, Sum) and all(
-            isinstance(t, (Dense, Diagonal, Identity)) for t in combined.terms
+        if (
+            isinstance(combined, Sum)
+            and (leaves := array_leaves(combined))
+            and all(isinstance(t, (Dense, Diagonal, Identity)) for t in combined.terms)
         ):
-            like = array_leaves(combined)[0]
+            like = leaves[0]
             n = part.shape[0]
             unit = k.one_hot(k.arange(like, n=n), n=n, dtype=a.dtype)
             entries = []

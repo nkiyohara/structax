@@ -7,15 +7,19 @@ from ...algebra import TensorNetwork
 from ...checks import resolved
 from ...ir import guard, require, verify_promise
 from ...ir.trace import current
-from ...operators import Dense, Operator, Product, dense, diag
+from ...kernels import Kernels
+from ...operators import Dense, Operator, Product, dense
 from ...properties import full_column_rank, full_row_rank, hermitian, positive_definite
 from ...queries import Apply, TensorEntries
 from ...result import Status
 from ...rules import forms as factored_forms
+from ...rules.codecs import Codecs
 from ...rules.core import factorization, fusion, reduction
+from ..diagonal import diag
 from ..orthonormal import orthonormal, right_singular_vectors
 from ..permutation import pivot_permutation
 from ..triangular import packed_lu, triangular
+from . import updates
 
 
 @factorization(
@@ -268,7 +272,7 @@ def stacked_product(a: Product, queries):
         yield result[:, j]
 
 
-RULES = (
+FACTORIZATIONS = (
     qr,
     lq,
     svd,
@@ -280,3 +284,9 @@ RULES = (
     apply_shared_contraction,
     stacked_product,
 )
+
+
+RULES = FACTORIZATIONS + updates.rules
+KERNELS = Kernels()
+# Dense is a base storage record, including for low-rank factors.
+CODECS = Codecs()

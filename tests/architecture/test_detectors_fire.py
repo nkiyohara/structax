@@ -11,8 +11,8 @@ import pytest
 from support.architecture import Inspection, dynamic_import, family_order
 
 
-def inspect_source(source, module="structax.planner.helper"):
-    check = Inspection(module, module.rpartition(".")[0], {"Kronecker"})
+def inspect_source(source, module="structax.planner.helper", concrete=None):
+    check = Inspection(module, module.rpartition(".")[0], concrete or {"Kronecker"})
     check.visit(ast.parse(source))
     return check.sites
 
@@ -21,6 +21,8 @@ def inspect_source(source, module="structax.planner.helper"):
     ("allowed", "forbidden", "kind"),
     [
         ("from .. import kernels", "from .. import structures", "provider"),
+        ("from .. import kernels", "from ..families import banded", "provider"),
+        ("from .. import kernels", "from .. import integrations", "provider"),
         ("import numpy", "def local(): import torch as t", "framework"),
         ("x = op.shape", "if backend.name == 'torch': pass", "backend"),
         ("isinstance(op, Value)", "isinstance(op, Kronecker)", "dispatch"),
@@ -82,6 +84,14 @@ def test_import_linter_really_follows_external_packages(tmp_path):
         "egraph",
         "planner/__init__",
         "planner/search",
+        "families/__init__",
+        "functions/__init__",
+        "generic/__init__",
+        "rules/__init__",
+        "structures/__init__",
+        "integrations/__init__",
+        "api/__init__",
+        "api/defaults",
     ):
         file = package / (path + ".py")
         file.parent.mkdir(exist_ok=True)
@@ -148,3 +158,70 @@ def test_executable_needs_a_descriptor_and_capabilities():
     np.testing.assert_array_equal(bound.table["double"](data), [6.0])
     with pytest.raises(ValueError, match="Duplicate"):
         k.Kernels.compose(group, group)
+
+
+def test_exact_integration_edges_and_implementation_ownership():
+    from support.architecture import provider_graph
+
+    from structax.families import banded
+    from structax.families.graph import closure, family_providers, waves
+
+    a, b, c = "structax.families.a", "structax.families.b", "structax.families.c"
+    impl = "structax.structures.first"
+    joint = "structax.integrations.joint"
+    modules = {a, b, c, impl, joint}
+    graph = {"families": {"a": {"implements": ["first"]}, "b": {}, "c": {}}}
+    edges = {a: {impl}, impl: {b}, b: {c}, joint: {a, b}}
+    observed = provider_graph(modules, edges, graph)
+    declared = {
+        "families.a": ["families.b"],
+        "families.b": ["families.c"],
+        "families.c": [],
+        "integrations.joint": ["families.a", "families.b"],
+    }
+    assert family_order(declared, observed) == closure(declared, "integrations.joint")
+    assert list(waves(declared)) == [(n,) for n in family_order(declared, observed)]
+    for origin, targets in [(impl, {b, c}), (joint, {a, b, c})]:
+        with pytest.raises(ValueError, match="Wrong direct"):
+            family_order(declared, provider_graph(modules, {**edges, origin: targets}, graph))
+    for origin in [
+        a,
+        impl,
+        "structax.generic.x",
+        "structax.functions.y",
+        "structax.integrations.other",
+    ]:
+        with pytest.raises(ValueError, match="Prohibited integration"):
+            provider_graph(modules, {origin: {joint}}, graph)
+    with pytest.raises(ValueError, match="Unowned implementation"):
+        provider_graph(modules | {"structax.structures.orphan"}, edges, graph)
+    for part in ("first", "unknown"):
+        with pytest.raises(ValueError, match="Duplicate or unknown"):
+            provider_graph(
+                modules, edges, {"families": {**graph["families"], "d": {"implements": [part]}}}
+            )
+    for targets in (["families.b"] * 2, ["families.missing"]):
+        bad = {**declared, "families.a": targets}
+        with pytest.raises(ValueError):
+            family_order(bad, observed)
+        with pytest.raises(ValueError):
+            list(waves(bad))
+    with pytest.raises(CycleError):
+        list(waves({"a": ["b"], "b": ["a"]}))
+    with pytest.raises(ValueError, match="Unknown family"):
+        closure(declared, "absent")
+    for args in ((banded,), (banded, banded)):
+        with pytest.raises(ValueError, match="Missing or duplicate"):
+            family_providers(*args)
+
+
+@pytest.mark.parametrize(
+    "module", ["operators.builders", "queries", "rules.forms", "algebra.nodes", "tensors.network"]
+)
+def test_structured_dispatch_in_expression_language(module):
+    source = "structax." + module
+    assert not inspect_source("return_value = isinstance(a, Operator)", source)
+    assert any(
+        ":dispatch:" in site
+        for site in inspect_source("return_value = isinstance(a, Banded)", source, {"Banded"})
+    )

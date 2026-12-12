@@ -485,8 +485,9 @@ def test_norm_validates_index_promises(float64_backend):
 def test_lane_rules_have_declared_proofs():
     from pathlib import Path
 
+    from structax.families.selection import laws as selection
+    from structax.generic import lowrank, norms
     from structax.interop.lean import theorems
-    from structax.rules import lowrank, norms, selection
 
     declared = theorems(Path(__file__).resolve().parents[2] / "lean")
     assert all(rule.proof in declared for rule in selection.rules + lowrank.rules + norms.rules)

@@ -14,7 +14,7 @@ from ..backends import by_name
 from ..errors import Unsupported
 from ..ir.program import Region
 from ..kernels.cost import Poly
-from .codecs import default_codecs
+from ..rules.library import select
 from .operators import (
     _VERSION,
     _array_dtype,
@@ -138,7 +138,7 @@ _GOAL_GRAPH = "structax.planner.goals.GoalGraph"
 
 
 def _plan_rules(rules):
-    from ..api.registry import default_rules
+    from ..api.defaults import default_rules
 
     return default_rules if rules is None else rules
 
@@ -225,7 +225,13 @@ def _dynamic_rules_fingerprint(rules):
                 )
                 signatures.append((_json(_code_signature(code)), _json(_encode(captured))))
     if hasattr(rules, "kernels"):
-        signatures.append((rules.kernels.fingerprint, repr((rules.mode, rules.device, rules.tf32))))
+        rules.kernels.require_portable()
+        target = rules.mode
+        signatures.append(
+            (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.providers)))
+        )
+        if rules.codecs:
+            signatures.append(("codecs", _json(rules.codecs.contract)))
     return _fingerprint(tuple(rules), tuple(signatures))
 
 
@@ -241,26 +247,21 @@ def _fingerprint(rules, signatures):
     return digest.hexdigest()
 
 
-def _plan_symbols(rules):
+def _plan_symbols(rules, codecs):
     """Allow only already installed record types and explicitly supplied rule objects.
 
     A JSON document never selects a module to import or a callable to execute.
     Shapes and rules are trusted local objects, referenced by stable names.
     """
-    import sys
-
     from ..egraph.operator_egraph import collect_literal_sum
     from ..rules import forms
+    from .records import PLAN_TYPES
 
     symbols = {"rule:builtin:collect_literal_sum": collect_literal_sum}
-    for name, module in tuple(sys.modules.items()):
-        if module is None or not name.startswith("structax."):
-            continue
-        for value in tuple(vars(module).values()):
-            if isinstance(value, type) and (is_dataclass(value) or issubclass(value, Enum)):
-                symbols[_type_name(value)] = value
-            elif isinstance(value, forms.FactoredForm):
-                symbols[f"shape:{value.id}@{value.version}"] = value
+    for kind in (*PLAN_TYPES, *codecs.builtin, *codecs.plan_types):
+        symbols[_type_name(kind)] = kind
+    for form in forms.CHECKPOINT_FORMS:
+        symbols[f"shape:{form.id}@{form.version}"] = form
     for i, rule in enumerate(rules):
         symbols[f"rule:{i}:{rule.id}"] = rule
         if rule.kind in ("factorization", "recognition"):
@@ -274,9 +275,11 @@ def _plan_symbols(rules):
 class _PlanCodec:
     """Data-only object table preserving the identity of SSA values and shared goals."""
 
-    def __init__(self, rules, binding=None, codecs=default_codecs):
+    def __init__(self, rules, binding=None, *, codecs=None):
+        if codecs is None:
+            codecs = rules.codecs or _plan_rules(None).codecs
         self.binding = binding
-        self.symbols = _plan_symbols(rules)
+        self.symbols = _plan_symbols(rules, codecs)
         self.symbols.update(codecs.records)
         self.names = {id(value): name for name, value in self.symbols.items()}
         self.objects = []
@@ -429,7 +432,7 @@ class _PlanCodec:
         return result
 
 
-def save_plan(plan, path, *, codecs=default_codecs):
+def save_plan(plan, path, *, codecs=None, library=None):
     """Atomically store an executable plan and its selected policy as versioned JSON.
 
     Arrays and arbitrary Python callables are unsupported. The checkpoint retains
@@ -441,6 +444,8 @@ def save_plan(plan, path, *, codecs=default_codecs):
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
+    _, codecs = select(library, plan.rules, codecs, _plan_rules(None))
+    plan.rules.kernels.require_portable()
     codec = _PlanCodec(plan.rules, codecs=codecs)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning))
     payload = {"root": root, "objects": codec.objects}
@@ -450,20 +455,21 @@ def save_plan(plan, path, *, codecs=default_codecs):
         "library_version": _library_version(),
         "backend": plan.backend.name,
         "rules_fingerprint": _rules_fingerprint(plan.rules),
+        "codec_fingerprint": sha256(_json(codecs.contract).encode()).hexdigest(),
         "payload": payload,
         "checksum": sha256(_json(payload).encode("ascii")).hexdigest(),
     }
     _atomic_write(path, lambda stream: stream.write((_json(document) + "\n").encode("ascii")))
 
 
-def load_plan(path, *, rules=None, codecs=default_codecs):
+def load_plan(path, *, rules=None, codecs=None, library=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
     from ..api.plans import Plan
     from ..ir import Program
     from ..planner.assemble import Assembled, check_limits
     from ..planner.structure import InputLayout
 
-    rules = _plan_rules(rules)
+    rules, codecs = select(library, rules, codecs, _plan_rules(None))
     try:
         with open(path, encoding="ascii") as stream:
             document = json.load(stream)
@@ -475,11 +481,13 @@ def load_plan(path, *, rules=None, codecs=default_codecs):
             raise ValueError("Incompatible plan schema/version")
         if document.get("rules_fingerprint") != _rules_fingerprint(rules):
             raise ValueError("Incompatible plan rule-set fingerprint")
+        if document.get("codec_fingerprint") != sha256(_json(codecs.contract).encode()).hexdigest():
+            raise ValueError("Incompatible plan codec fingerprint")
         payload = document["payload"]
         if document["checksum"] != sha256(_json(payload).encode("ascii")).hexdigest():
             raise ValueError("Plan checksum mismatch")
 
-        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])), codecs)
+        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])), codecs=codecs)
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
         if not isinstance(root, tuple):
@@ -514,7 +522,13 @@ def plan_cache_key(structure, limits, verify_residuals, rules):
         verify_residuals,
         by_name(structure.backend).default_dtype,
     )
-    return sha256((_json(_encode(core)) + _rules_fingerprint(rules)).encode("ascii")).hexdigest()
+    # A callable record can carry configuration. Inspect only the records
+    # explicitly selected by this binding, leaving opaque callbacks alone.
+    codecs = rules.codecs or _plan_rules(None).codecs
+    records = dict(codecs.records)
+    records.update((kind.__name__, kind) for kind in codecs.plan_types)
+    key = _json(_encode(core, records=records)) + _rules_fingerprint(rules)
+    return sha256(key.encode("ascii")).hexdigest()
 
 
 def load_or_save_plan(cache_dir, key, build_plan, *, rules=None):

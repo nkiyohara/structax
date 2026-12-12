@@ -25,8 +25,8 @@ from ._domain import equation_operator, eye_like, pd_status, stability_status
 from ._domain import stop_gradient as _stop
 from .api import batch
 from .api import results as execute_results
+from .api.defaults import default_rules
 from .api.domain_functions import domain_function, validate_errors
-from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, native_backend_of, register_kinds
 from .fields import Structured, array_leaves, map_leaves, static
 from .limits import Limits

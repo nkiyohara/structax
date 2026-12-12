@@ -1,6 +1,6 @@
 [project]
 name = "structax"
-version = "0.3.2"
+version = "0.3.3"
 description = "Structured linear algebra, planned from the structure of the problem"
 readme = "README.md"
 license = "Apache-2.0"
@@ -42,7 +42,9 @@ flax = ["flax>=0.10"]
 dev = [
     "equinox>=0.13.8",
     "import-linter>=2.17",
+    "mypy>=2.4.1",
     "optax>=0.2.9",
+    "pyright>=1.1.414",
     "pytest>=8",
     "pytest-xdist>=3.6",
     "ruff>=0.9",
@@ -108,3 +110,9 @@ source_modules = [
 ]
 forbidden_modules = ["jax", "jaxlib", "torch", "scipy"]
 allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Optional integrations sit above their providers"
+type = "forbidden"
+source_modules = ["structax.families", "structax.generic", "structax.functions", "structax.rules", "structax.structures"]
+forbidden_modules = ["structax.integrations", "structax.api.defaults"]

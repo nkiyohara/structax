@@ -5,6 +5,10 @@ from typing import Any
 from ... import kernels as k
 from ...algebra import TensorNetwork
 from ...backends import canonical_dtype, working_dtype
+from ...generic import update_parts as updates
+from ...generic.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
+from ...generic.polar_wy import WY
+from ...generic.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
 from ...ir import ask, guard, hold, verify_promise
 from ...kernels.linalg import mimo_block_slogdet
 from ...operators import (
@@ -48,10 +52,7 @@ from ...rules.core import (
     rewrite,
     tangent,
 )
-from ...rules.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
 from ...rules.forwarding import forward_query
-from ...rules.polar_wy import WY
-from ...rules.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
 from .algorithms import (
     DiagonalLowRank,
     _cast,
@@ -607,7 +608,7 @@ def combine_semiseparable_generators(a: Sum) -> Operator:
             )
             main = main + weight * values
         else:
-            left, center, right = factored_forms.update_parts(term)
+            left, center, right = updates.update_parts(term)
             u = _cast(left.oriented(left.matrix), dtype)
             v = _cast(right.oriented(right.matrix), dtype)
             if not isinstance(center, Identity):

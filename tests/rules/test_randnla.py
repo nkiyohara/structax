@@ -20,6 +20,7 @@ from structax.ir import Builder, Value
 from structax.methods import Method
 from structax.operators import BlockDiagonal, Leaf, Orthonormal, Product
 from structax.planner import preconditioners as planned
+from structax.preconditioning import policy
 
 
 @dataclass(frozen=True)
@@ -481,10 +482,10 @@ def test_cost_ranks_all_prefix_candidates_and_forwards_target():
             a, accept, limits=stx.Limits(max_dense_entries=0), iterations=20
         )
         assert factory is planned.leading_terms
-        prefixes = tuple(planned._prefixes(a))
+        prefixes = tuple(policy.prefixes(a))
         expected = min(
             prefixes,
-            key=lambda p: planned._price_work(planned._inverse_work(p), a, 20, stx.Limits()),
+            key=lambda p: policy.price_work(policy.inverse_work(p), a, 20, stx.Limits()),
         )
         assert type(chosen) is type(expected)
         target = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)

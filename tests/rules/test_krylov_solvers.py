@@ -242,7 +242,7 @@ def test_nonlinear_preconditioner_kernel(backend, solver):
 
 def test_krylov_rules_cite_declared_theorems():
     root = Path(__file__).resolve().parents[2]
-    rules = (root / "src/structax/rules/named.py").read_text()
+    rules = (root / "src/structax/generic/named.py").read_text()
     proofs = (root / "lean/Structax/KrylovSolvers.lean").read_text()
     names = re.findall(r'proof="Structax.KrylovSolvers\.([a-z_]+)"', rules)
     assert len(names) >= 7

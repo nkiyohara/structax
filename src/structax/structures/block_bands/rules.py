@@ -5,7 +5,11 @@ from typing import Any
 
 from ... import kernels as k
 from ...errors import Unsupported
+from ...families.banded.direct import banded_lu
 from ...fields import array_leaves
+from ...generic.closure_parts import determinant_of_part
+from ...generic.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
+from ...generic.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
 from ...ir import ask, guard, require
 from ...kernels.scans import semiseparable_scan
 from ...methods import CyclicReduction
@@ -48,7 +52,6 @@ from ...queries import (
 )
 from ...result import Status
 from ...rules import forms as factored_forms
-from ...rules.closure_parts import determinant_of_part
 from ...rules.core import (
     Pullback,
     derivative,
@@ -58,10 +61,7 @@ from ...rules.core import (
     rewrite,
     tangent,
 )
-from ...rules.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
 from ...rules.forwarding import as_original, forward_query
-from ...rules.structured import banded_lu
-from ...rules.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
 from . import algorithms
 from .algorithms import (
     _aligned_product,
@@ -717,7 +717,7 @@ def diagonal_inv_block_bidiagonal(a: Inverse, offset: int) -> Array:
 
 @factorization(
     factored_forms.leaf,
-    where=lambda a: _packed_layout(a) is not None,
+    where=lambda a: _packed_layout(a) is not None and bool(array_leaves(a)),
     proof="Structax.BlockBanded.combine_bands",
 )
 def combine_block_banded_terms(a: Sum) -> Operator:
@@ -727,7 +727,7 @@ def combine_block_banded_terms(a: Sum) -> Operator:
 
 @factorization(
     factored_forms.leaf,
-    where=lambda a: _packed_layout(a) is not None,
+    where=lambda a: _packed_layout(a) is not None and bool(array_leaves(a)),
     proof="Structax.BlockBanded.multiply_bands",
 )
 def multiply_block_banded(a: Product) -> Operator:

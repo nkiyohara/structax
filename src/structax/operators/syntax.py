@@ -1,0 +1,107 @@
+"""Implement Python operator syntax using the assembled expression vocabulary."""
+
+from __future__ import annotations
+
+from numbers import Number
+
+from ..backends import arithmetic_dtype
+from ..fields import literal_one
+from .base import Operator, same
+from .builders import block_diag, inv, kron, multi_dot, pinv
+from .conversion import _axis_selection, _convert_operator
+from .display import _operator_text
+from .expressions import imag_part, is_real, real_part
+from .helpers import Array, _aligned, _same_dtype, _weight, coalesce_terms, promote_dtypes
+
+
+def _apply(a, x):
+    from ..queries import apply
+
+    return apply(a, x)
+
+
+def _add(self, other: "Operator") -> "Operator":
+    from .expressions import _summands
+    from .leaves import Zero
+
+    if not isinstance(other, Operator):
+        return NotImplemented
+    if not _aligned(self.shape, other.shape):
+        raise ValueError(f"incompatible summands {self.shape} and {other.shape}")
+    dtype = promote_dtypes(self.dtype, other.dtype)
+    if isinstance(self, Zero) and not self.properties and dtype == other.dtype:
+        return other
+    if isinstance(other, Zero) and not other.properties and dtype == self.dtype:
+        return self
+    left_weights, left_terms = _summands(self)
+    right_weights, right_terms = _summands(other)
+    return canonical_sum(
+        left_weights + right_weights, left_terms + right_terms, shape=self.shape, dtype=dtype
+    )
+
+
+def _scale(self, scalar: Array) -> "Operator":
+    from .expressions import Sum, _summands
+
+    if isinstance(scalar, Operator):
+        return NotImplemented
+    if getattr(scalar, "shape", ()) != ():
+        raise TypeError("operator scaling needs a scalar")
+    if not hasattr(scalar, "dtype") and not isinstance(scalar, Number):
+        return NotImplemented
+    arithmetic_dtype(scalar if hasattr(scalar, "dtype") else type(scalar))
+    weights, terms = _summands(self)
+    return Sum(tuple(_weight(scalar, weight) for weight in weights), terms)
+
+
+def canonical_sum(weights, terms, *, shape, dtype):
+    """Construct a sum in first-seen order without reading array values."""
+    from .expressions import Inverse, Pseudoinverse, Sum, operators_in
+    from .leaves import Zero
+
+    # A zero coefficient still has to validate the domain of an inverse.
+    weights, terms = coalesce_terms(
+        weights,
+        terms,
+        same,
+        lambda term: any(
+            isinstance(op, (Inverse, Pseudoinverse)) or op.stored_statuses
+            for op in operators_in(term)
+        ),
+    )
+    if not terms:
+        return Zero(shape, dtype)
+    result = Sum(weights, terms)
+    # A cancelled term may have contributed a wider entry dtype.
+    if not _same_dtype(result.dtype, dtype):
+        first = weights[0]
+        if getattr(dtype, "kind", None) == "c" and isinstance(first, Number):
+            promoted = Sum((complex(first), *weights[1:]), terms)
+            if _same_dtype(promoted.dtype, dtype):
+                result = promoted
+        if not _same_dtype(result.dtype, dtype):
+            result = Sum((*weights, 1), (*terms, Zero(shape, dtype)))
+    if len(result.terms) == 1 and literal_one(result.weights[0]):
+        term = result.terms[0]
+        if _same_dtype(term.dtype, dtype):
+            return term
+    return result
+
+
+class Syntax:
+    """Static expression operations shared by all operator kinds."""
+
+    add = staticmethod(_add)
+    scale = staticmethod(_scale)
+    apply = staticmethod(_apply)
+    format = staticmethod(_operator_text)
+    selection = staticmethod(_axis_selection)
+    convert = staticmethod(_convert_operator)
+    real = staticmethod(real_part)
+    imag = staticmethod(imag_part)
+    is_real = staticmethod(is_real)
+    direct_sum = staticmethod(block_diag)
+    pseudoinverse = staticmethod(pinv)
+    product = staticmethod(multi_dot)
+    inverse = staticmethod(inv)
+    kronecker = staticmethod(kron)

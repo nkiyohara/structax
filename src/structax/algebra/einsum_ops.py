@@ -13,7 +13,6 @@ from ..operators import (
     Inverse,
     Kronecker,
     Operator,
-    Orthonormal,
     Product,
     Pseudoinverse,
     RealPart,
@@ -78,7 +77,7 @@ def _operator_as_network(x):
             return TensorNetwork.from_array(x)
         g = TensorNetwork.from_diagonal(x.values)
         return g.H if x.orientation in ("adjoint", "conjugate") else g
-    if isinstance(x, Orthonormal) and x.orientation != "plain":
+    if x.basis_matrix is not None and x.orientation != "plain":
         # Keep Q and its views on the same stored generator for isometric cancellation.
         if x.orientation == "adjoint":
             return TensorNetwork.from_array(x.H).H

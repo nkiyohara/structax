@@ -48,7 +48,7 @@ from .forms import Factorization as Factorization
 
 def __getattr__(name):
     if name == "core_rules":
-        from .builtins import core_rules
+        from ..generic.catalog import core_rules
 
         globals()[name] = core_rules
         return core_rules

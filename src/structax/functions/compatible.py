@@ -5,6 +5,7 @@ from typing import ClassVar
 
 from .. import checks, kernels
 from ..backends import register_kinds, working_dtype
+from ..generic.derivatives import operator_variation
 from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..methods import CG, GMRES, MINRES, Method, tolerance
@@ -23,7 +24,6 @@ from ..queries import (
 from ..result import Status
 from ..rules import forms as factored_forms
 from ..rules.core import Pullback, derivative, fact, reduction, tangent
-from ..rules.derivatives import operator_variation
 
 _PROOF = "Structax.CompatibleQZ.compatible"
 _DERIVATIVE = "Structax.CompatibleQZ.sensitivity"

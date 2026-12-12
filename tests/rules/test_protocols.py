@@ -14,6 +14,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import default_rules, kernels
 from structax.backends import canonical_dtype, register_kinds, use_backend
+from structax.generic import protocols
 from structax.ir import guard, require
 from structax.operators import Array, Inverse, Leaf, Sum, Zero, same
 from structax.operators.capabilities import (
@@ -22,7 +23,7 @@ from structax.operators.capabilities import (
     stored_frobenius_parts,
 )
 from structax.queries import Apply
-from structax.rules import forms, protocols, reduction
+from structax.rules import forms, reduction
 
 RULES = stx.default_rules
 

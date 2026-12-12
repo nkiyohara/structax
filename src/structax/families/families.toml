@@ -1,0 +1,94 @@
+# Provider prerequisites. Paths are relative to structax.
+
+[families.banded]
+requires = []
+
+[families.block]
+requires = []
+
+[families.block_banded]
+requires = ["banded", "dense"]
+implements = ["block_bands"]
+
+[families.chain]
+requires = []
+
+[families.dense]
+requires = ["diagonal", "orthonormal", "permutation", "triangular"]
+implements = ["factor_updates"]
+
+[families.diagonal]
+requires = []
+
+[families.displacement]
+requires = []
+implements = ["displacement"]
+
+[families.fourier]
+requires = []
+
+[families.hierarchical]
+requires = []
+implements = ["hierarchical"]
+
+[families.kronecker]
+requires = []
+
+[families.low_rank]
+requires = []
+
+[families.lti_state_space]
+requires = ["displacement", "semiseparable", "toeplitz"]
+implements = ["lti_state_space"]
+
+[families.orthonormal]
+requires = []
+
+[families.permutation]
+requires = []
+
+[families.selection]
+requires = []
+
+[families.semiseparable]
+requires = []
+implements = ["_semiseparable"]
+
+[families.sketch]
+requires = []
+implements = ["sketch", "randomized_ops"]
+
+[families.sparse]
+requires = []
+implements = ["sparse_direct"]
+
+[families.symplectic]
+requires = []
+
+[families.tensor_network]
+requires = ["tensor_train"]
+implements = ["tensor_ops"]
+
+[families.tensor_train]
+requires = []
+implements = ["tensor_trains"]
+
+[families.tiled]
+requires = ["fourier"]
+implements = ["tiled", "boundary"]
+
+[families.toeplitz]
+requires = ["banded", "fourier"]
+implements = ["toeplitz"]
+
+[families.triangular]
+requires = []
+
+[families.wavelet]
+requires = []
+implements = ["wavelet"]
+
+[integrations]
+
+[integrations.selected_diagonal]
+requires = ["families.diagonal","families.selection"]

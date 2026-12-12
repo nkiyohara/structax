@@ -12,11 +12,11 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..backends import arithmetic_dtype, canonical_dtype, register_kinds, working_dtype
 from ..checks import tolerance
+from ..families.fourier import DFT, dft
 from ..fields import static
 from ..ir import ask, guard, verify_promise
 from ..kernels.callbacks import TileCallback
 from ..operators import (
-    DFT,
     Array,
     Circulant,
     Diagonal,
@@ -26,7 +26,6 @@ from ..operators import (
     Product,
     Selection,
     Sparse,
-    dft,
     diag,
     identity,
     kron,

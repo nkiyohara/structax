@@ -296,12 +296,12 @@ def _product_on_support(factors):
             if isinstance(part, Entrywise):
                 while (
                     kept
-                    and isinstance(kept[-1], Selection)
+                    and kept[-1].axis_support is not None
                     and kept[-1].orientation in ("plain", "conjugate")
                 ):
                     part = part._on_support(kept.pop())
             elif (
-                isinstance(part, Selection)
+                part.axis_support is not None
                 and part.orientation in ("transpose", "adjoint")
                 and kept
                 and isinstance(kept[-1], Entrywise)
@@ -331,7 +331,7 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
     factors = tuple(part for factor in factors for part in _factors(factor))
     if len(factors) == 1:
         return factors[0]
-    if not any(part.intrinsic_isometry or isinstance(part, Orthonormal) for part in factors):
+    if not any(part.intrinsic_isometry or part.basis_matrix is not None for part in factors):
         return _product_on_support(factors)
     suffix = [None]
     for part in reversed(factors):
@@ -342,13 +342,13 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
     for part in factors:
         rest_dtype = suffix.pop()
         # An index map stores its unit coefficients' dtype as metadata.
-        if isinstance(part, (Selection, Permutation)) and remaining:
+        if part.index_storage is not None and remaining:
             previous = remaining[-1]
             if isinstance(previous, Identity) and not previous.properties:
                 remaining.pop()
                 part = replace(part, scalar_type=promote_dtypes(previous.dtype, part.dtype))
         if isinstance(part, Identity) and not part.properties:
-            if remaining and isinstance(remaining[-1], (Selection, Permutation)):
+            if remaining and remaining[-1].index_storage is not None:
                 previous = remaining[-1]
                 remaining[-1] = replace(
                     previous, scalar_type=promote_dtypes(previous.dtype, part.dtype)
@@ -475,9 +475,9 @@ def multiply(a: Operator, b: Operator) -> Operator:
     require_operator("multiply", b)
     if not _aligned(a.shape, b.shape):
         raise ValueError("entrywise multiplication requires equal shapes")
-    if isinstance(a, Sparse) and isinstance(b, Entrywise):
+    if a.entry_support is not None and isinstance(b, Entrywise):
         return b._on_support(a)
-    if isinstance(b, Sparse) and isinstance(a, Entrywise):
+    if b.entry_support is not None and isinstance(a, Entrywise):
         return a._on_support(b)
     if (
         isinstance(a, Kronecker)
@@ -699,7 +699,7 @@ def inv(a: Operator) -> Operator:
         return a
     if isinstance(a, Inverse):
         result = a.operand
-    elif unitary in a.promises or a.intrinsic_unitary or isinstance(a, Permutation):
+    elif unitary in a.promises or a.intrinsic_unitary:
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
         result = kron(*(inv(factor) for factor in a.factors))
@@ -764,7 +764,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
             return a.T
         if min(map(int, a.shape)) == 0:
             return Zero(a.shape[::-1], a.dtype)
-        if isinstance(a, (Identity, Orthonormal, Permutation, DFT, DST)):
+        if isinstance(a, Identity) or a.basis_storage is not None:
             if rtol is None or rtol < 1:
                 return a.H
             return Zero(a.shape[::-1], _inexact_kind(a.dtype))
@@ -806,7 +806,7 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
             return identity(n, dtype=dtype)
-        if isinstance(a, Permutation) and rank in (None, n):
+        if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
             return (
                 identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
             )

@@ -12,7 +12,7 @@ from array_api_compat import array_namespace, device, is_torch_array
 
 from ..api import factor
 from ..api import results as execute_results
-from ..api.registry import default_rules
+from ..api.defaults import default_rules
 from ..backends import backend_of, canonical_dtype, register_kinds
 from ..curvature import bfgs_inverse
 from ..errors import PlanningError

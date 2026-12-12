@@ -184,7 +184,7 @@ print(tree)
 apply(M, y)
   apply_product  (M)
     through_a_form  (B)
-      through_banded_expression  (B)  [shared by apply(M, y), logdet(B)]
+      through_combined_leaf  (B)  [shared by apply(M, y), logdet(B)]
         combine_terms  (B)  [shared by apply(M, y), logdet(B)]
         banded_cholesky  (the combination of B)  [shared by apply(M, y), logdet(B)]
       apply_product  (B)
@@ -193,7 +193,7 @@ apply(M, y)
     apply_leaf  (M.factors[0])
 logdet(B)
   through_a_form  (B)
-    through_banded_expression  (B)  [shared]
+    through_combined_leaf  (B)  [shared]
     logdet_congruent  (B)
       logabsdet_banded_triangular  (the basis of B)
         diagonal_structured  (the basis of B)

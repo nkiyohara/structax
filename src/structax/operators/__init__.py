@@ -151,6 +151,7 @@ from .leaves import (
 )
 from .positive_scalars import PositiveScalar
 from .positive_scalars import positive_scalar as positive_scalar
+from .syntax import Syntax as _Syntax
 from .traversal import ActionCost as ActionCost
 from .traversal import NormBounds as NormBounds
 
@@ -214,4 +215,5 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+Operator._syntax = _Syntax
 _register_kinds(Operator)

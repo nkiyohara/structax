@@ -140,7 +140,9 @@ def test_rules_and_signatures_have_readable_repr():
     assert repr(stx.rules.Rules((rule,))) == "Rules(1 rule)"
     expected = f"Rules({len(stx.default_rules.rules)} rules)"
     assert repr(stx.default_rules) == expected
-    assert str(inspect.signature(stx.compute).parameters["rules"]).endswith(f"= {expected}")
+    for function in (stx.compute, stx.plan, stx.results):
+        params = inspect.signature(function).parameters
+        assert params["rules"].default is params["library"].default is None
 
 
 def test_lean_interop_declares_all():

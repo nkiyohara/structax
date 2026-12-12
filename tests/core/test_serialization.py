@@ -359,7 +359,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
     assert public_operators == {kind for kind in concrete if kind._serializable}
 
 
-def test_operator_subclass_roundtrips_without_registration(tmp_path, monkeypatch):
+def test_operator_subclass_requires_registration_even_with_builtin_namespace(tmp_path, monkeypatch):
     from dataclasses import dataclass
 
     @dataclass(frozen=True, repr=False, eq=False)
@@ -377,8 +377,13 @@ def test_operator_subclass_roundtrips_without_registration(tmp_path, monkeypatch
     monkeypatch.setattr(StoredScale, "__module__", "structax.testing")
     path = tmp_path / "scale.npz"
     operator = StoredScale(np.array([3.0], dtype=np.float32))
-    save_operator(operator, path)
-    restored = load_operator(path, backend="numpy")
+    with pytest.raises(stx.Unsupported, match="StoredScale"):
+        save_operator(operator, path)
+    codecs = stx.serialization.Codecs(stx.serialization.codec(StoredScale, id="example.Scale"))
+    save_operator(operator, path, codecs=codecs)
+    with pytest.raises(ValueError, match="Unknown checkpoint"):
+        load_operator(path, backend="numpy")
+    restored = load_operator(path, backend="numpy", codecs=codecs)
     assert type(restored) is StoredScale
     np.testing.assert_array_equal(restored.values, operator.values)
 
@@ -391,7 +396,8 @@ def test_duplicate_operator_record_names_fail_clearly(monkeypatch, tmp_path):
 
     monkeypatch.setattr(Dense, "__module__", "structax.testing")
     with pytest.raises(ValueError, match="Duplicate checkpoint record name 'Dense'"):
-        save_operator(stx.diag(np.ones(2)), tmp_path / "duplicate.npz")
+        stx.serialization.Codecs(builtin=(StoredDense, Dense))
+    save_operator(stx.diag(np.ones(2)), tmp_path / "unaffected.npz")
 
 
 def test_plan_disk_cache_roundtrip_without_search(tmp_path, monkeypatch):

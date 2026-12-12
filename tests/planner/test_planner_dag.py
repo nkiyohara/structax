@@ -6,13 +6,14 @@ import pytest
 
 import structax as stx
 from structax import default_rules, kernels
+from structax.generic import closure, factorizations
 from structax.planner.assemble import assemble
 from structax.planner.extract import extract
 from structax.planner.preconditioners import chan, strang
 from structax.planner.search import search
 from structax.planner.structure import separate_inputs
 from structax.queries import Trace
-from structax.rules import Rules, closure, factorizations, reduction
+from structax.rules import Rules, reduction
 from structax.rules import forms as factored_forms
 
 

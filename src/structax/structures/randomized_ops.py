@@ -11,13 +11,13 @@ from .. import kernels as k
 from ..backends import backend_of, canonical_dtype
 from ..backends.sketches import pivot_columns, range_svd, thin_pseudoinverse
 from ..fields import array_leaves, map_leaves
+from ..generic.soundness import verify_promises
 from ..ir import Builder, Value, ask, guard, require, run
 from ..ir.trace import current
 from ..operators import Operator, Selection, dense, diag, guard_operator, operators_in, orthonormal
 from ..properties import assume, positive_semidefinite
 from ..queries import apply, working_precision
 from ..result import Status
-from ..rules.soundness import verify_promises
 
 
 def _action(a, vector):

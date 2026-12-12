@@ -501,7 +501,8 @@ def test_jax_solve_and_determinant_differentials_smoke(kind):
 
 
 @pytest.mark.parametrize("size", [24, 32, 65, 256])
-def test_displacement_specializes_once_per_child_size(size):
+@pytest.mark.parametrize("kind", ["schur", "gko"])
+def test_displacement_specializes_once_per_child_size(size, kind):
     from math import ceil, log2
 
     import jax
@@ -513,10 +514,10 @@ def test_displacement_specializes_once_per_child_size(size):
     backend = by_name("jax")
     x = jnp.arange(size, dtype=jnp.float32) + 1
     m = x[:, None]
-    cases = (
-        (_schur_pair, (x, x)),
-        (_back_substitution, (x, m, (x, m, m, x), m)),
-    )
+    function, arrays = {
+        "schur": (_schur_pair, (x, x)),
+        "gko": (_back_substitution, (x, m, (x, m, m, x), m)),
+    }[kind]
     # Equal children must share a call site as well as a definition. Otherwise
     # inlining can reproduce the entire recursion tree in the compiled program.
     sizes = {size}
@@ -530,8 +531,7 @@ def test_displacement_specializes_once_per_child_size(size):
             sizes.update(children)
             call_sites += len(children)
     assert ceil(log2(size)) <= len(sizes) <= 2 * ceil(log2(size)) + 1
-    for function, arrays in cases:
-        lowered = jax.jit(lambda *args: function(*args, backend=backend)).lower(*arrays)
-        text = lowered.as_text()
-        assert text.count(f"func.func private @{function.__name__}") == len(sizes)
-        assert text.count(f"call @{function.__name__}") == call_sites
+    lowered = jax.jit(lambda *args: function(*args, backend=backend)).lower(*arrays)
+    text = lowered.as_text()
+    assert text.count(f"func.func private @{function.__name__}") == len(sizes)
+    assert text.count(f"call @{function.__name__}") == call_sites

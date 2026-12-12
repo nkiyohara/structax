@@ -15,10 +15,11 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels as k
 from structax.backends import use_backend
+from structax.generic import closure
 from structax.ir import Region, ask
 from structax.operators import Dense
 from structax.queries import Trace
-from structax.rules import Rules, closure, reduction
+from structax.rules import Rules, reduction
 from structax.structures.block_bands import (
     BandedQ,
     BlockBanded,

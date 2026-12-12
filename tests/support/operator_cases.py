@@ -62,7 +62,10 @@ def operator_cases():
     kernel = stx.structures.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries)
     selected = stx.selection(np.array([1, 1]), 3)
     pattern = stx.sparse(entries, np.arange(3), np.arange(3), (3, 3))
+    from structax.families.chain import triangle
+
     cases = (
+        triangle().edges,
         a,
         guard_operator(a, np.int32(stx.Status.OK)),
         stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)),

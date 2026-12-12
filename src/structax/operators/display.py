@@ -18,7 +18,7 @@ from .expressions import (
     SingularValueFunction,
     Sum,
 )
-from .leaves import Linear, Triangular
+from .leaves import Linear
 
 
 def _operator_text(a, depth, *, top=False):
@@ -44,7 +44,7 @@ def _operator_text(a, depth, *, top=False):
     orientation = getattr(a, "orientation", "plain")
     if orientation != "plain":
         tags.insert(0, orientation)
-    if isinstance(a, Triangular):
+    if a.triangular_storage is not None:
         tags.insert(0, "lower" if a.lower else "upper")
         if a.unit:
             tags.append("unit")

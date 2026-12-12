@@ -10,6 +10,8 @@ from ...backends import canonical_dtype
 from ...checks import tolerance
 from ...errors import Unsupported
 from ...fields import static
+from ...generic.derivatives import pseudoinverse_pullback
+from ...generic.tangents import pseudoinverse_tangent
 from ...ir import ask, guard, require, verify_promise
 from ...kernels.declare import inexact
 from ...operators import (
@@ -55,8 +57,6 @@ from ...rules.core import (
     rewrite,
     tangent,
 )
-from ...rules.derivatives import pseudoinverse_pullback
-from ...rules.tangents import pseudoinverse_tangent
 from .analysis import (
     _AMD,
     _ND,

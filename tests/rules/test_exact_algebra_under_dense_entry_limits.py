@@ -9,8 +9,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import default_rules
-from structax.rules import (
-    core_rules,
+from structax.generic import (
     kronecker_exponential,
     least_squares,
     lowrank_complement,
@@ -19,6 +18,7 @@ from structax.rules import (
     shifted_spectral,
     unitary_algebra,
 )
+from structax.rules import core_rules
 
 rules = stx.default_rules
 

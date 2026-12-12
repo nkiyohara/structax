@@ -12,9 +12,13 @@ from ..kernels.cost import Cost
 from ..limits import CostModel, HardwareProfile
 from ..planner.structure import Batch
 from ..result import worst_status
+from ..rules.library import Library as Library
+from ..rules.library import Provider as Provider
 from ..structure_suggestion import StructureSuggestion
 from ._types import QueryTree, ResultTree
 from .calibrate import calibrate_hardware as calibrate_hardware
+from .defaults import default_codecs as default_codecs
+from .defaults import default_library as default_library
 from .domain_functions import DomainFunction
 from .entry import (
     ComputeFunction,

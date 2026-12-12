@@ -4,11 +4,11 @@ from functools import reduce
 from operator import and_
 
 from ... import checks, kernels
+from ...generic.closure import as_original
 from ...ir import ask
 from ...operators import Dense, Identity, Orthonormal, Triangular
 from ...properties import Property
 from ...queries import apply
-from ...rules.closure import as_original
 
 _GOLUB = "Golub & Van Loan, Matrix Computations, 4th ed."
 

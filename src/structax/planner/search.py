@@ -22,6 +22,8 @@ from ..backends import by_name
 from ..egraph.operator_egraph import OperatorEGraph
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
+from ..generic.closure import as_original, original_action
+from ..generic.soundness import verify_promises
 from ..ir import Builder, Output, Region, Value, ask, guard
 from ..ir.program import deepest_repeats
 from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variation
@@ -33,7 +35,7 @@ from ..methods import (
     Nystrom,
     PivotedCholesky,
 )
-from ..operators import Dense, Factored, Guarded, Inverse, Operator, inv
+from ..operators import Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
@@ -44,15 +46,11 @@ from ..queries import (
     TensorEntries,
     action_shape,
     action_signature,
-    diagonal,
     promoted_working_dtype,
     query_name,
-    working_precision,
 )
 from ..rules import Rules, forms
-from ..rules.closure import as_original, original_action
-from ..rules.forms import FormRequest, working_dense
-from ..rules.soundness import verify_promises
+from ..rules.forms import FormRequest, in_entry_template, working_dense
 from .expand import expand
 from .extract import assemble_feasible, extract
 from .fuse import fuse
@@ -87,13 +85,17 @@ def split_guards(query):
     rhs = getattr(query, "vector", None)
     parts = (query.operator, rhs) if isinstance(rhs, Operator) else query.operator
     statuses = tuple(
-        dict.fromkeys(op.status for op in operators.operators_in(parts) if isinstance(op, Guarded))
+        dict.fromkeys(
+            op.status
+            for op in operators.operators_in(parts)
+            if getattr(op, "guarded_source", None) is not None
+        )
     )
     if not statuses:
         return query, ()
 
     def unwrap(node):
-        while isinstance(node, Guarded):
+        while getattr(node, "guarded_source", None) is not None:
             node = node.operator
         return node
 
@@ -140,6 +142,13 @@ def search(
     bound = bind_inputs(structure, inputs)
     questions, held = bound if held_forms else (bound, ())
     queries = tuple(query_leaves(questions))
+    for query in queries:
+        method = getattr(query, "method", None)
+        if method is not None and method.required_dtypes:
+            refusal = by_name(structure.backend).precision_requirement(method.required_dtypes)
+            if refusal:
+                reason, remedy = refusal
+                raise PlanningError("plan", type(method).__name__, (reason,), (remedy,))
     dimension = max((max(map(int, q.operator.shape)) for q in queries), default=0)
     engine = _Search(
         rules,
@@ -233,20 +242,6 @@ def premises(rule, operator):
         for a, ps in zip(operators, groups, strict=True)
         for p in (ps if isinstance(ps, tuple) else (ps,))
     )
-
-
-def _in_entry_template(result, template, producer):
-    if result.shape != template.shape:
-        raise ValueError(f"{producer} returned shape {result.shape}; expected {template.shape}")
-    if isinstance(result, operators.Identity) and isinstance(template, operators.Diagonal):
-        return replace(template, values=kernels.ones(template.values.shape, dtype=template.dtype))
-    if not isinstance(result, type(template)):
-        raise ValueError(f"{producer} must return an operator in its declared form")
-    field_name = "matrix" if isinstance(template, Dense) else "values"
-    entries = getattr(result, field_name)
-    if result.orientation != template.orientation:
-        entries = template.oriented(result.oriented(entries))
-    return replace(template, **{field_name: as_original(entries, template.dtype)})
 
 
 def _gives(rule):
@@ -649,7 +644,7 @@ class _Search:
                 queue.append((expression, rewrites, prefix, saved))
 
         if self.saved_forms:
-            inverse = isinstance(start, Inverse)
+            inverse = getattr(start, "inverse_source", None) is not None
             source = start.operand if inverse else start
             for form, status, orient in self._stored_forms(source):
                 with self.builder() as stored:
@@ -666,7 +661,7 @@ class _Search:
                 if other is not current:
                     enqueue(other, rewrites + path, prefix, from_saved_form)
             targets = [(current, False)]
-            if isinstance(current, Inverse):
+            if getattr(current, "inverse_source", None) is not None:
                 targets.append((current.operand, True))
             for rule in self.rules.rewrites_for(*(type(subject) for subject, _ in targets)):
                 for subject, put_back in targets:
@@ -773,11 +768,11 @@ class _Search:
         return bind_inputs(structure, tuple(guard(v, status) for v in values))
 
     def _saved_form(self, operator, *, original=False):
-        if isinstance(operator, Guarded):
+        if getattr(operator, "guarded_source", None) is not None:
             self.saved_inputs.add(operator.status)
             inner = self._saved_form(operator.operator, original=original)
             return self._guarded_form(inner, operator.status)
-        if isinstance(operator, Factored):
+        if getattr(operator, "retained_factor", None) is not None:
             # Primary forms need their guard bindings even without extra saved forms.
             self.saved_inputs.add(operator.status)
             if original:
@@ -796,7 +791,10 @@ class _Search:
             return primary
         if isinstance(operator, tuple):
             return tuple(self._saved_form(v, original=original) for v in operator)
-        if not isinstance(operator, Operator) or isinstance(operator, operators.MappedDirectSum):
+        if (
+            not isinstance(operator, Operator)
+            or getattr(operator, "mapped_blocks", None) is not None
+        ):
             return operator
         updates = {}
         for f in fields(operator):
@@ -805,7 +803,7 @@ class _Search:
                 new = self._saved_form(part, original=original)
                 if new is not part:
                     updates[f.name] = new
-        if isinstance(operator, Inverse) and "operand" in updates:
+        if getattr(operator, "inverse_source", None) is not None and "operand" in updates:
             return inv(updates["operand"])
         return replace(operator, **updates) if updates else operator
 
@@ -858,7 +856,7 @@ class _Search:
             yield from self._mapped_form(goal, original)
             for other, path in self._equivalents(original):
                 if (
-                    isinstance(other, operators.MappedDirectSum)
+                    getattr(other, "mapped_blocks", None) is not None
                     and operand(other, self.backend) != goal.operators
                 ):
                     subject = operand(other, self.backend)
@@ -882,7 +880,7 @@ class _Search:
                 with self.builder() as stored:
                     result = operator
                     if template is not None and not operators.same(original, operator):
-                        result = _in_entry_template(operator, template, "stored form")
+                        result = in_entry_template(operator, template, "stored form")
                 # A rewrite can produce the requested form while emitting kernels.
                 body, work, size, seconds = fragment(
                     (*prefix, *stored.body),
@@ -972,7 +970,7 @@ class _Search:
                 )
 
     def _mapped_form(self, goal, stack):
-        if not isinstance(stack, operators.MappedDirectSum):
+        if getattr(stack, "mapped_blocks", None) is None:
             return
         arrays = stack.arrays()
         repeats = deepest_repeats(arrays)
@@ -1004,7 +1002,7 @@ class _Search:
                         (stack.num_blocks, *value.shape), value.dtype, repeats=repeats
                     )
                 outputs.append(self.mapped_values[key])
-            result = operators.MappedDirectSum(bind_inputs(structure, outputs), stack.num_blocks)
+            result = stack.with_block(bind_inputs(structure, outputs))
             yield Candidate(
                 goal,
                 None,
@@ -1150,7 +1148,8 @@ class _Search:
                 not candidates
                 and query.method is None
                 and any(
-                    isinstance(part, Factored) for part in operators.operators_in(query.operator)
+                    getattr(part, "retained_factor", None) is not None
+                    for part in operators.operators_in(query.operator)
                 )
             ):
                 # Compact solve forms can lack forward actions. Only fall back to
@@ -1332,7 +1331,7 @@ class _Search:
                 if matrix is None:
                     rows, cols = query.operator.shape
                     exact = int(rows) == int(cols) and not any(
-                        isinstance(part, Inverse)
+                        getattr(part, "inverse_source", None) is not None
                         for part in operators.operators_in(inv(query.operator))
                     )
                     reason = (
@@ -1427,14 +1426,7 @@ class _Search:
             # literal identity, whose template has no array to bind.
             arrays = tuple(Value(v.shape, v.dtype, repeats=repeats) for v in goal.operators.values)
             return bind_inputs(goal.operators.structure, arrays)
-        size, dtype = diagonal(a).output_spec(frozenset())
-        leaf = operators.Diagonal if goal.shape == forms.diagonal else Dense
-        if goal.shape == working_dense:
-            dtype = working_precision(a)
-        entries = Value(
-            a.shape if leaf is Dense else size, self.context.dtype(dtype), repeats=repeats
-        )
-        return leaf(entries, properties=a.properties)
+        return forms.entry_template(goal.shape, a, self.context.dtype, repeats)
 
     def _form_options(self, goal, producers):
         if not producers:
@@ -1446,7 +1438,7 @@ class _Search:
                 yield goal, producer
 
     def _oversized(self, owner, rule, a, shape):
-        if shape not in (forms.dense, working_dense) or isinstance(a, Dense):
+        if shape not in (forms.dense, working_dense) or a.stored_matrix is not None:
             return False
         n = prod(map(int, a.shape))
         if n <= self.dense_entry_limit:
@@ -1555,7 +1547,7 @@ class _Search:
                 with builder:
                     result = verify_promises(operator, rule.invoke(*inputs, **args))
                     if (template := self.placeholders.get(goal)) is not None:
-                        result = _in_entry_template(result, template, rule.name)
+                        result = in_entry_template(result, template, rule.name)
                     if query is not None:
                         if goal not in self.schemas:
                             self.schemas[goal] = builder.descriptions(make_query(goal, params))

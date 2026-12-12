@@ -21,7 +21,9 @@ from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dty
 from .backends import register_kinds as _register_kinds
 from .fields import Structured, array_leaves, coordinate_field, key_field, static
 from .methods import CG, Auto, HagerHigham, Method
-from .operators import ImagPart, Inverse, Leaf, Operator, RealPart, Sum, identity, inv
+from .operators.base import Leaf, Operator
+from .operators.builders import identity, inv
+from .operators.expressions import ImagPart, Inverse, RealPart, Sum
 from .operators.helpers import array_input, spectral_rank, weight_dtype
 from .properties import Property, assume, hermitian, positive_definite, require_operator
 
@@ -952,3 +954,27 @@ __all__ = [
 ]
 
 _register_kinds(Query)
+
+PLAN_TYPES = (
+    Query,
+    Apply,
+    QuadraticForm,
+    DiagonalEntries,
+    DenseEntries,
+    TensorEntries,
+    Trace,
+    Norm,
+    SqrtFactor,
+    LogDet,
+    LogAbsDet,
+    SLogDet,
+    LeastSquares,
+    SingularValues,
+    Eigenvalues,
+    Sample,
+    Entries,
+    Inertia,
+    ConditionNumber,
+    DetPolynomial,
+    ShiftedSolve,
+)

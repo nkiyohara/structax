@@ -8,8 +8,9 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.families import dense as dense_rules
 from structax.kernels import Cost, Poly, Work
-from structax.rules import Rules, factorizations
+from structax.rules import Rules
 
 
 def test_cost_table_shows_escaped_symbolic_work_and_sizes():
@@ -60,13 +61,13 @@ def _query():
 
 def test_plan_shows_escaped_tree_rule_sources_and_promises():
     rule = replace(
-        factorizations.cholesky,
+        dense_rules.cholesky,
         name="cholesky <name&\"'>",
         statement="P = L Lᴴ <statement>",
         proof="<proof>",
         reference="<reference>",
     )
-    rules = Rules(tuple(rule if r is factorizations.cholesky else r for r in stx.default_rules))
+    rules = Rules(tuple(rule if r is dense_rules.cholesky else r for r in stx.default_rules))
     plan = stx.plan(_query(), rules=rules)
     plain = plan.explain()
     html = plan._repr_html_()

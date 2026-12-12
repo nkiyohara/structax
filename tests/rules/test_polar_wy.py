@@ -10,7 +10,7 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax.rules import polar_wy
+from structax.generic import polar_wy
 
 RULES = stx.default_rules
 

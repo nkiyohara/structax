@@ -11,12 +11,12 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 from structax.errors import Unsupported
+from structax.generic.named import conjugate_gradients, logdet_slq, shared_krylov
 from structax.ir import guard, require
 from structax.methods import PivotedCholesky
 from structax.operators import Diagonal
 from structax.queries import Apply, Trace
 from structax.rules import Rules, reduction
-from structax.rules.named import conjugate_gradients, logdet_slq, shared_krylov
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 

@@ -50,15 +50,15 @@ class TensorSlice(Leaf):
     def dtype(self):
         return canonical_dtype(self.tensor)
 
-    def stored_matrix(self):
+    def slice_matrix(self):
         index = tuple(self.index if i == self.axis else slice(None) for i in range(3))
         return self.tensor[index]
 
     def matvec(self, x):
-        return kernels.matmul(self.oriented(self.stored_matrix()), x)
+        return kernels.matmul(self.oriented(self.slice_matrix()), x)
 
     def norm_bound(self):
-        return Dense(self.stored_matrix()).norm_bound()
+        return Dense(self.slice_matrix()).norm_bound()
 
 
 register_kinds(TensorSlice)

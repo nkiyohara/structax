@@ -14,7 +14,6 @@ from ..fields import array_leaves
 from ..ir import ask, guard
 from ..ir.trace import current
 from ..operators import (
-    Dense,
     Operator,
     operators_in,
 )
@@ -266,8 +265,8 @@ def emit_contraction(network, tree, *, vector=None, allow_output=False):
     def tensor_at(i):
         f = factors[i]
         a = f.value
-        if isinstance(a, Dense):
-            a = a.oriented(a.matrix)
+        if isinstance(a, Operator) and a.stored_matrix is not None:
+            a = a.oriented(a.stored_matrix)
         elif isinstance(a, Operator):
             a = ask(dense_entries(a))
         return cast(a).reshape(f.signature.outputs.shape + f.signature.inputs.shape)

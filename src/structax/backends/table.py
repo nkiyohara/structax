@@ -16,6 +16,7 @@ class Capability:
     differentiated: bool | None
     devices: frozenset[str] | None = None
     tf32: bool | None = None
+    combinations: frozenset[tuple[str, ...]] = frozenset()
 
 
 def _capability(backend, name):
@@ -47,8 +48,17 @@ def _capability(backend, name):
         "check",
         "guard",
         "max",
-    }:
-        return Capability(kind, True, True, True, True)
+    } or (backend == "jax" and name == "sum"):
+        return Capability(
+            kind,
+            True,
+            True,
+            True,
+            True,
+            combinations=frozenset({("compiled", "batched", "differentiated")})
+            if backend == "jax"
+            else frozenset(),
+        )
     # Native operations exercised by compiled programs. Keep batching and
     # differentiation independent of the compiler contract.
     if backend in ("jax", "torch") and name in {
@@ -121,6 +131,28 @@ class KernelTable(Mapping):
 
     def supports(self, name, *, mode="eager", device=None, dtypes=(), tf32=False):
         """Return False for known refusals and None for unverified combinations."""
+        if isinstance(mode, tuple):
+            requested = mode
+            if len(requested) != len(set(requested)):
+                raise ValueError("Duplicate execution mode")
+            answers = [
+                self.supports(name, mode=m, device=device, dtypes=dtypes, tf32=tf32)
+                for m in requested
+            ]
+            if False in answers:
+                return False
+            if len(requested) == 1:
+                return answers[0]
+            if not requested:
+                raise ValueError("Expected at least one execution mode")
+            certified = self.capabilities[name].combinations
+            if None in answers or requested not in certified:
+                return None
+            children = [
+                self.supports(n, mode=requested, device=device, dtypes=dtypes, tf32=tf32)
+                for n in self._requires.get(name, ())
+            ]
+            return False if False in children else None if None in children else True
         if mode not in {"eager", "compiled", "batched", "differentiated"}:
             raise ValueError(f"Unknown execution mode {mode!r}")
         capability = self.capabilities.get(name)

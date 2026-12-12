@@ -458,7 +458,7 @@ stage       |    flops | stored entries | depth
 factor      |  6374795 |         172895 |    72
 solve(K, y) | 10608021 |         132028 |    35
 logdet(K)   |     1137 |            705 |    47
-checks      |  3037719 |         240943 |   118
+checks      |  2892043 |         180059 |    66
 ```
 
 **What Structax did.** $K$ has $n = 12{,}000$ rows, but the plan factors only the

@@ -20,8 +20,8 @@ from array_api_compat import array_namespace, is_torch_array
 
 from .api import compute
 from .api import results as execute_results
+from .api.defaults import default_rules
 from .api.domain_functions import domain_function
-from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
 from .fields import Structured, array_leaves, map_leaves, static

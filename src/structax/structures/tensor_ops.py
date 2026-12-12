@@ -14,6 +14,9 @@ from ..backends import (
     register_kinds,
 )
 from ..errors import Unsupported
+from ..generic.derivatives import svdvals_pullback
+from ..generic.differentials import singular_value_separation
+from ..generic.tangents import svdvals_tangent
 from ..ir import ask, guard, hold, require
 from ..operators import (
     Array,
@@ -65,9 +68,6 @@ from ..rules import (
     rewrite,
     tangent,
 )
-from ..rules.derivatives import svdvals_pullback
-from ..rules.differentials import singular_value_separation
-from ..rules.tangents import svdvals_tangent
 from .tensor_trains import TensorTrain
 
 _TRACE_PROPERTIES = frozenset((hermitian, positive_semidefinite, positive_definite))

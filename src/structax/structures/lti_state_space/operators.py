@@ -13,7 +13,9 @@ from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...checks import backward_error, tolerance
 from ...errors import Unsupported
+from ...families.toeplitz import Toeplitz
 from ...fields import literal_one, static
+from ...generic import update_parts as updates
 from ...ir import guard, require
 from ...ir.trace import Value
 from ...kernels.library import Kernels
@@ -31,7 +33,6 @@ from ...operators import (
     Orientation,
     Product,
     Sum,
-    Toeplitz,
     bounded,
 )
 from ...operators.capabilities import is_directly_solvable, is_scalar_triangular
@@ -344,7 +345,7 @@ def _dplr_arrays(a, base, like, dtype, action):
             lam = _diagonal_values(term, like, dtype)
             diagonals.append(lam if literal_one(weight) else weight * lam)
             continue
-        left, middle, right = forms.update_parts(term)
+        left, middle, right = updates.update_parts(term)
         u = k.astype(left.oriented(left.matrix), dtype=dtype)
         w = k.astype(right.oriented(right.matrix), dtype=dtype)
         if not isinstance(middle, Identity):

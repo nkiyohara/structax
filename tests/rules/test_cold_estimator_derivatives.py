@@ -17,7 +17,7 @@ def test_cold_compiled_sum_derivative(method, mode):
         import jax.numpy as jnp
         import numpy as np
         import structax as stx
-        from structax.rules.named import sign_probes
+        from structax.generic.named import sign_probes
         jax.config.update("jax_enable_x64", True)
         n = 8
         u = jnp.asarray(np.random.default_rng(19).normal(size=(n, 2)))

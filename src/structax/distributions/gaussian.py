@@ -13,8 +13,8 @@ import numpy as np
 from .. import kernels
 from ..api import factor
 from ..api import results as execute_results
+from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..api.registry import default_rules
 from ..backends import canonical_dtype, register_kinds
 from ..checks import tolerance
 from ..fields import Structured, array_leaves, static

@@ -9,12 +9,12 @@ from support.lowrank import low_rank_problem, operator
 
 import structax as stx
 from structax import default_rules
+from structax.generic.closure import logdet_lowrank_update
+from structax.generic.identities import woodbury
+from structax.generic.update_parts import lowrank_choices, weighted_lowrank_parts
 from structax.ir import Builder, Value
 from structax.planner.search import _Search
 from structax.queries import LogDet
-from structax.rules.closure import logdet_lowrank_update
-from structax.rules.forms import lowrank_choices, weighted_lowrank_parts
-from structax.rules.identities import woodbury
 
 
 def factorizations(plan):

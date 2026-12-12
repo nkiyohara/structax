@@ -85,7 +85,7 @@ def test_external_dense_batch_uses_one_multiply_and_preserves_derivatives():
 
 
 def test_adding_an_independent_producer_preserves_the_available_joint_plan():
-    from structax.rules.closure import apply_leaf
+    from structax.generic.closure import apply_leaf
 
     a = stx.dense(np.arange(32.0 * 48).reshape(32, 48))
     qs = a @ np.ones(48), a @ np.arange(48.0)
@@ -103,7 +103,7 @@ def test_adding_an_independent_producer_preserves_the_available_joint_plan():
 
 
 def test_joint_answers_can_share_one_component_of_a_tuple():
-    from structax.rules.closure import logabsdet_leaf, slogdet_leaf
+    from structax.generic.closure import logabsdet_leaf, slogdet_leaf
 
     def paired(queries, identify):
         signed, magnitude = queries
@@ -219,7 +219,7 @@ def test_batched_quadratics_still_report_the_requested_iterative_method():
 
 
 def test_renaming_the_quadratic_reduction_preserves_cg_sharing_and_derivatives():
-    from structax.rules.closure import quadratic_form_from_apply
+    from structax.generic.closure import quadratic_form_from_apply
 
     renamed = replace(quadratic_form_from_apply, name="quadratic_from_solve")
     rules = stx.default_rules.without(quadratic_form_from_apply.name).extend(renamed)
@@ -247,8 +247,8 @@ def test_renaming_the_quadratic_reduction_preserves_cg_sharing_and_derivatives()
 
 
 def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
+    from structax.generic.closure import quadratic_form_from_apply
     from structax.queries import QuadraticForm, Query
-    from structax.rules.closure import quadratic_form_from_apply
 
     @dataclass(frozen=True, kw_only=True)
     class Energy(Query):
@@ -298,7 +298,7 @@ def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
 
 
 def test_replacing_the_cg_implementation_keeps_its_own_guard():
-    from structax.rules.named import conjugate_gradients
+    from structax.generic.named import conjugate_gradients
 
     def checked_solve(a, vector, method):
         value = conjugate_gradients.body(a, vector, method)
@@ -320,8 +320,8 @@ def test_replacing_the_cg_implementation_keeps_its_own_guard():
 
 
 def test_one_trip_map_keeps_its_solve_in_its_own_scope():
+    from structax.generic.closure import quadratic_form_from_apply
     from structax.queries import QuadraticForm
-    from structax.rules.closure import quadratic_form_from_apply
 
     @stx.rules.reduction(QuadraticForm, method=stx.Method)
     def mapped_quadratic(a, vector, method, key):

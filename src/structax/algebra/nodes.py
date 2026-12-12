@@ -8,7 +8,7 @@ from typing import Any
 
 from .. import kernels
 from ..fields import Structured, array_leaves, static
-from ..operators import Identity, Operator, Orthonormal
+from ..operators import Identity, Operator
 from ..properties import Property, hermitian, implied, isometric, unitary
 from .space import Axis, Signature
 
@@ -94,7 +94,7 @@ class TensorNode(Structured):
         props = set(self.properties)
         if isinstance(self.value, Operator):
             props.update(self.value.properties)
-        if isinstance(self.value, Orthonormal):
+        if isinstance(self.value, Operator) and self.value.basis_matrix is not None:
             m, n = self.value.shape
             if m >= n:
                 props.add(isometric)
@@ -145,3 +145,6 @@ class _Coefficient(TensorNode):
 
     _statuses: tuple = ()
     cancellations: tuple = static(default=())
+
+
+CHECKPOINT_RECORDS = (TensorNode, Wire, _Coefficient)

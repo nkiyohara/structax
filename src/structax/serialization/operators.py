@@ -13,12 +13,13 @@ import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
 from ..algebra import TensorNetwork, TensorNode, Wire
+from ..api.defaults import default_rules
 from ..backends import by_name, canonical_dtype, use_backend
 from ..errors import Unsupported
 from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
 from ..operators import MatrixFunction, Operator
-from .codecs import default_codecs, enum_records
+from ..rules.library import select
 from .codecs import operator_records as _record_types
 from .codecs import qualified_name as _type_name
 
@@ -101,7 +102,7 @@ def _encode(value, array=None, *, records=None):
             return int(value)
         return {"formula": str(value), "value": child(value.value)}
     if isinstance(value, Enum):
-        if array is None or enum_records.get(_type_name(kind)) is kind:
+        if array is None or records.get(_type_name(kind)) is kind:
             return {"enum": [_type_name(kind), child(value.value)]}
     if isinstance(value, tuple):
         return {"tuple": list(map(child, value))}
@@ -169,8 +170,8 @@ def _decode(value, array, *, records=None):
         return _array_dtype(data)
     if tag == "scalar":
         return _decode_scalar(data)
-    if tag == "enum" and data[0] in enum_records:
-        return enum_records[data[0]](child(data[1]))
+    if tag == "enum" and data[0] in records and issubclass(records[data[0]], Enum):
+        return records[data[0]](child(data[1]))
     if tag in ("tuple", "list", "frozenset"):
         return {"tuple": tuple, "list": list, "frozenset": frozenset}[tag](map(child, data))
     if tag == "dict":
@@ -230,8 +231,9 @@ def _atomic_write(path, write):
             temp.unlink(missing_ok=True)
 
 
-def save_operator(operator: Operator, path, *, codecs=default_codecs) -> None:
+def save_operator(operator: Operator, path, *, codecs=None, library=None) -> None:
     """Save an operator to a NumPy archive with a versioned JSON manifest."""
+    _, codecs = select(library, None, codecs, default_rules)
     if not isinstance(operator, Operator):
         raise TypeError("save_operator expects a Structax operator")
     arrays = {}
@@ -248,7 +250,7 @@ def save_operator(operator: Operator, path, *, codecs=default_codecs) -> None:
     manifest = {
         "version": _VERSION,
         "library_version": _library_version(),
-        "operator": _encode(operator, store, records={**_record_types(), **codecs.records}),
+        "operator": _encode(operator, store, records=codecs.records),
     }
     arrays["manifest"] = np.frombuffer(_json(manifest).encode("ascii"), dtype=np.uint8)
     _atomic_write(path, lambda stream: np.savez_compressed(stream, **arrays))
@@ -269,13 +271,14 @@ def _converter(backend):
     raise Unsupported(f"Cannot restore arrays for backend {backend!r}")
 
 
-def load_operator(path, *, backend: str = "jax", codecs=default_codecs) -> Operator:
+def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> Operator:
     """Load an operator and preserve its array dtypes on the selected backend.
 
     Each record must contain exactly the fields written by `save_operator`.
     Enable JAX x64 before loading 64-bit arrays into JAX. Build and run queries
     with restored NumPy operators inside `structax.backends.use_backend("numpy")`.
     """
+    _, codecs = select(library, None, codecs, default_rules)
     convert = _converter(backend)
     with open(path, "rb") as stream, use_backend(backend):
         archive = np.load(stream, allow_pickle=False)
@@ -304,9 +307,7 @@ def load_operator(path, *, backend: str = "jax", codecs=default_codecs) -> Opera
                     arrays[index] = target
                 return arrays[index]
 
-            operator = _decode(
-                manifest["operator"], restore, records={**_record_types(), **codecs.records}
-            )
+            operator = _decode(manifest["operator"], restore, records=codecs.records)
             if not isinstance(operator, Operator):
                 raise ValueError("The checkpoint does not contain an operator")
             return operator

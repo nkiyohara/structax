@@ -27,7 +27,7 @@ from jax.flatten_util import ravel_pytree
 
 from ..api import compute
 from ..api import results as execute_results
-from ..api.registry import default_rules
+from ..api.defaults import default_rules
 from ..backends import by_name
 from ..kernels import resolve_dtype
 from ..limits import Limits

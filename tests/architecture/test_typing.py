@@ -62,11 +62,16 @@ def test_consumer_static_result_types(tmp_path, tool):
         import jax
         import jax.numpy as jnp
         import structax as stx
-        from structax.api import QueryTree, ResultTree
+        from structax.api import Library, Provider, QueryTree, ResultTree
+        from structax.rules.codecs import Codecs
         from structax.kernels.callbacks import (
             ActionCallback, OperatorFactory, TileCallback, TreeCallback,
         )
 
+        assert_type(stx.default_library, Library)
+        assert_type(stx.default_codecs, Codecs)
+        custom = assert_type(stx.Provider("test.extension", 1), Provider)
+        library = assert_type(stx.Library.compose(stx.default_library, custom), Library)
         K = stx.diag(jnp.array([2.0, 3.0]))
         b = jnp.ones(2)
         def product(left: stx.Operator, right: stx.Operator, vector: jax.Array) -> stx.Query:
@@ -79,7 +84,7 @@ def test_consumer_static_result_types(tmp_path, tool):
         residual: TreeCallback[Any] = lambda state, target: state - target
         build: OperatorFactory[stx.Operator] = lambda d: stx.diag(d)
         rhs, determinant = stx.solve(K, b), stx.logdet(K)
-        answer = stx.results(rhs)
+        answer = stx.results(rhs, library=library)
         assert_type(answer, stx.Result[Any])
         answer.value
         answer.status
@@ -128,6 +133,7 @@ def test_consumer_static_result_types(tmp_path, tool):
     assert positive.returncode == 0, positive.stdout + positive.stderr
     invalid = [
         "answer.stauts",
+        "stx.Library.compose(7)",
         "stx.compute([1, 'bad'])",
         "stx.compute('bad')",
         "stx.compute({'nested': [['bad']]})",

@@ -15,19 +15,14 @@ from ..ir.pretty import ProgramPrinter
 from ..kernels import Poly
 from ..methods import CG, GMRES, MINRES, SLQ, Auto, Method
 from ..operators import (
-    AppliedFunction,
-    Dense,
-    Inverse,
     Operator,
     PositiveScalar,
-    Product,
-    Sum,
-    Toeplitz,
     coefficient,
     inv,
     inverse_operand,
     operators_in,
 )
+from ..operators.leaves import matrix_view
 from ..properties import assume
 from ..queries import Apply, DenseEntries, LogDet, Query, TensorEntries
 from . import report
@@ -50,8 +45,8 @@ def derivative_error(graph, reason, *, mode, root=None, works=None):
     locations = report.locations(graph)
     for query, _, path, _ in questions:
         descendants = [(p, a) for p, a in locations.items() if p.startswith(path + ".")]
-        if not isinstance(query.operator, AppliedFunction) and any(
-            isinstance(a, AppliedFunction) for _, a in descendants
+        if not query.operator.variation_basis == "spectral" and any(
+            getattr(a, "variation_basis", None) == "spectral" for _, a in descendants
         ):
             reason += (
                 "; differentiating a matrix function inside a larger expression needs a saved "
@@ -64,7 +59,10 @@ def derivative_error(graph, reason, *, mode, root=None, works=None):
             continue
         for p, a in descendants:
             parent = p.rpartition(".factors[")[0]
-            if isinstance(a, Inverse) and isinstance(locations.get(parent), Product):
+            if (
+                getattr(a, "inverse_source", None) is not None
+                and getattr(locations.get(parent), "composition", None) is not None
+            ):
                 reason += (
                     f"; the inverse {p} sits inside a product and its derivative needs the "
                     "saved coefficient forms, or ask for solve(B, …) separately"
@@ -195,13 +193,13 @@ def _matrix_operands(operators):
     locations = dict(operators)
     for path, node in operators.items():
         if isinstance(node, TensorNode) and isinstance(node.value, Value) and node.value.ndim == 2:
-            locations[f"stx.dense({path}.value)"] = Dense(node.value)
+            locations[f"stx.dense({path}.value)"] = matrix_view(node.value)
     return locations
 
 
 def _declare_at(node, path, declarations):
     if isinstance(node, TensorNode) and (props := declarations.get(f"stx.dense({path}.value)")):
-        matrix = assume(Dense(node.value), *props)
+        matrix = assume(matrix_view(node.value), *props)
         space = node.signature.outputs * node.signature.inputs
         return replace(node, value=matrix, signature=space.split((0,), (1,)))
     if path in declarations:
@@ -383,7 +381,7 @@ def _remedies(graph, index, paths, operators, questions):
                     if updated is not root:
                         if isinstance(node, Apply) and coefficient(node.operator) is not None:
                             updated = inv(updated)
-                        elif isinstance(node.operator, Inverse):
+                        elif node.operator.inverse_source is not None:
                             updated = replace(node.operator, operand=updated)
                         options["operator"] = updated
                     if node.method is not None and "method" not in options:
@@ -392,7 +390,7 @@ def _remedies(graph, index, paths, operators, questions):
                         if updated is not node.method:
                             options["method"] = updated
                 return replace(node, **options) if options else node
-            if positive_weights and isinstance(node, Sum):
+            if positive_weights and getattr(node, "weighted_terms", None) is not None:
                 return replace(
                     node,
                     weights=tuple(
@@ -440,7 +438,8 @@ def _remedies(graph, index, paths, operators, questions):
         for text, formations in dense_remedies(trial, group, below=independent_limit):
             yield f"{_describe(group)} and {text}", (*repaired, *formations)
     if any(
-        isinstance(a, Sum) and any(map(unknown_real_weight, a.weights)) for a in operators.values()
+        getattr(a, "weighted_terms", None) is not None and any(map(unknown_real_weight, a.weights))
+        for a in operators.values()
     ):
         guidance = "wrap positive scalar weights with stx.positive_scalar(s)"
         if try_plan(graph.limits, positive_weights=True) is None:
@@ -502,17 +501,10 @@ def _remedies(graph, index, paths, operators, questions):
             if type(method) is CG:
                 for path, operator in operators.items():
                     if isinstance(
-                        operator, Toeplitz
+                        operator, Operator
                     ) and properties.positive_definite in properties.implied(operator.properties):
-                        yield (
-                            "consider Chan circulant preconditioning with "
-                            "stx.CG(preconditioner="
-                            f"stx.preconditioning.chan_preconditioner({path})); "
-                            f"stx.preconditioning.strang_preconditioner({path}) "
-                            "is also an option when "
-                            "its positive definiteness is established",
-                            (),
-                        )
+                        if hint := operator.preconditioner_hint(path):
+                            yield hint, ()
             continue
         nested = _nested_solve(
             graph.rules,

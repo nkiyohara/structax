@@ -22,13 +22,13 @@ from functools import cached_property, lru_cache
 from .. import kernels
 from ..algebra import TensorNetwork
 from ..errors import Unsupported
+from ..generic.polar_wy import linearize_nested_singular_maps
+from ..generic.tensor_network_ad import mask_rhs_columns, network_entries_pairing
 from ..ir import Builder, Output, Program, Value, run
 from ..ir.runtime import validate_execution
 from ..ir.trace import project, variation
 from ..operators import Operator
 from ..rules import infer
-from ..rules.polar_wy import linearize_nested_singular_maps
-from ..rules.tensor_network_ad import mask_rhs_columns, network_entries_pairing
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import (

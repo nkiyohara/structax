@@ -10,10 +10,10 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import default_rules
+from structax.generic import cancellation
 from structax.ir import Builder, Value
 from structax.operators import Factored, Inverse, Product, same
 from structax.planner.search import _Search
-from structax.rules import cancellation
 from structax.rules.core import infer
 
 RULES = default_rules

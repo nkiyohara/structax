@@ -3,13 +3,13 @@
 from ... import kernels
 from ...backends import working_dtype
 from ...checks import tolerance as roundoff
+from ...generic.derivatives import operator_variation
 from ...ir import ask, guard, hold, measure, require
 from ...methods import ArnoldiFunction, tolerance
 from ...operators import AppliedFunction
 from ...queries import Apply, apply, working_precision
 from ...result import Status
 from ...rules.core import Pullback, derivative, reduction, tangent
-from ...rules.derivatives import operator_variation
 from ...rules.forwarding import as_original
 from ._common import Array, _columns, _length
 from .derivatives import matrix_function_pullback, matrix_function_tangent

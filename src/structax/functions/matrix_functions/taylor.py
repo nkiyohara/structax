@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from ... import kernels
 from ...errors import Unsupported
 from ...fields import static
+from ...generic.closure import as_original
+from ...generic.derivatives import operator_variation
 from ...ir import ask, guard, measure, require
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
@@ -13,9 +15,7 @@ from ...methods import TaylorExp, tolerance
 from ...operators import AppliedFunction, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...result import Status
-from ...rules.closure import as_original
 from ...rules.core import Pullback, derivative, reduction, tangent
-from ...rules.derivatives import operator_variation
 from ._common import Array, _columns, _square
 
 

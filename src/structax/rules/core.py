@@ -713,9 +713,11 @@ class Rules:
 
     rules: tuple[Rule, ...]
     kernels: Kernels = CORE
-    mode: str = "eager"
+    mode: str | tuple[str, ...] = "eager"
     device: str | None = None
     tf32: bool = False
+    providers: tuple = ()
+    codecs: Any = None
 
     @cached_property
     def _validated(self):
@@ -775,7 +777,7 @@ class Rules:
 
     def with_kernels(self, kernels, *, mode="eager", device=None, tf32=False):
         """Use one immutable kernel library and target for all candidate rules."""
-        return Rules(self.rules, kernels, mode, device, tf32)
+        return replace(self, kernels=kernels, mode=mode, device=device, tf32=tf32)
 
     def bind(self, backend):
         self.finalize()
@@ -902,17 +904,11 @@ class Rules:
 
     def extend(self, *rules: Rule) -> "Rules":
         """These rules followed by `rules`."""
-        return Rules(self.rules + rules, self.kernels, self.mode, self.device, self.tf32)
+        return replace(self, rules=self.rules + rules)
 
     def without(self, *names: str) -> "Rules":
         """These rules except the named ones."""
-        return Rules(
-            tuple(rule for rule in self.rules if rule.name not in names),
-            self.kernels,
-            self.mode,
-            self.device,
-            self.tf32,
-        )
+        return replace(self, rules=tuple(rule for rule in self.rules if rule.name not in names))
 
     def approximate_methods(self, query: Query) -> tuple[Method, ...]:
         """Methods offered by installed reductions for an Auto query, in declaration order."""

@@ -1,6 +1,8 @@
 """Eigenpair rules for Hermitian-definite pencils."""
 
 from ... import checks, kernels
+from ...generic.closure import as_original
+from ...generic.named import apply_preconditioner, ritz_count, start_vector
 from ...ir import ask, guard, measure, require, verify_promise
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
@@ -10,9 +12,7 @@ from ...properties import hermitian, positive_definite
 from ...queries import diagonal, real_dtype, solve, working_precision
 from ...result import Status
 from ...rules import forms as factored_forms
-from ...rules.closure import as_original
 from ...rules.core import fact, reduction
-from ...rules.named import apply_preconditioner, ritz_count, start_vector
 from ._common import (
     _GOLUB,
     _accurate,
