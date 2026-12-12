@@ -27,28 +27,6 @@ if TYPE_CHECKING:
     from .fusion import ColumnAgreement
 
 
-class _CachedGoal:
-    """Dataclass equality with cached keys for repeatedly visited graph goals."""
-
-    @cached_property
-    def _comparison_key(self):
-        return tuple(getattr(self, f.name) for f in dataclass_fields(type(self)) if f.compare)
-
-    @cached_property
-    def _hash(self):
-        return hash(self._comparison_key)
-
-    def __hash__(self):
-        return self._hash
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if type(self) is not type(other):
-            return NotImplemented
-        return self._hash == other._hash and self._comparison_key == other._comparison_key
-
-
 @dataclass(frozen=True, eq=False)
 class Answer(LiteralFields):
     """The goal of answering one kind of query on an operator. `operator` is the
@@ -64,20 +42,17 @@ class Answer(LiteralFields):
     selected: "Candidate | None" = field(default=None, compare=False, repr=False)
     variant: int | None = None
 
-    @cached_property
-    def _hash(self):
-        return self._comparison_hash
-
-    __hash__ = _CachedGoal.__hash__
-    __eq__ = _CachedGoal.__eq__
-
 
 @dataclass(frozen=True, eq=False)
-class Form(_CachedGoal):
+class Form(LiteralFields):
     """The goal of giving operators in a shape: one operator, or several jointly."""
 
     operators: Any
     shape: FactoredForm
+
+    @cached_property
+    def _comparison_key(self):
+        return tuple(getattr(self, f.name) for f in dataclass_fields(type(self)) if f.compare)
 
 
 Goal = Answer | Form
@@ -195,7 +170,7 @@ class GoalGraph:
     form was traced on."""
 
     inputs: tuple[Value, ...]
-    roots: tuple[tuple[Goal, tuple[Value, ...]], ...]
+    roots: tuple[tuple[Answer, tuple[Value, ...]], ...]
     candidates: dict[Goal, tuple[Candidate, ...]]
     refusals: dict[Goal, list[Refusal]]
     complete: bool

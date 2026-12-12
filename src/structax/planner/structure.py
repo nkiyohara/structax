@@ -9,6 +9,7 @@ backends.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from operator import index as integer_index
 from types import CellType, FunctionType, ModuleType
 from typing import Any
@@ -19,6 +20,7 @@ import numpy as np
 from ..algebra import TensorNetwork
 from ..backends import backend_key, backend_of, canonical_dtype
 from ..fields import (
+    STATIC_METADATA,
     PyTreeNode,
     ShapeOnlyArray,
     array_leaves,
@@ -26,7 +28,6 @@ from ..fields import (
     dataclass_fields,
     map_container,
     map_leaves,
-    static,
 )
 from ..ir.layout import InputLayout as InputLayout
 from ..ir.layout import InputSlot as InputSlot
@@ -48,7 +49,7 @@ class _Factory(PyTreeNode):
     a list recording factory calls) retains its original identity.
     """
 
-    function: Any = static()
+    function: Any = dataclass_field(metadata=STATIC_METADATA)
     bindings: tuple
 
     @property
@@ -81,10 +82,12 @@ def _rebind(fn, bindings):
 
 def bind_factory(function, bindings):
     """Bind explicit inputs to the captured variables of a Python query factory."""
-    return _Factory(function, tuple(bindings))
+    return _Factory(function=function, bindings=tuple(bindings))
 
 
-_templates = WeakKeyDictionary()
+_templates: WeakKeyDictionary[
+    FunctionType, dict[tuple[tuple[str, int | str], ...], FunctionType]
+] = WeakKeyDictionary()
 
 
 def _static_template(fn, bindings):
@@ -192,10 +195,10 @@ class Batch(PyTreeNode):
     execution, never to the structural cache key. This is not a linear operator.
     """
 
-    layout: InputLayout = static()
+    layout: InputLayout = dataclass_field(metadata=STATIC_METADATA)
     arrays: tuple
-    shape: tuple[int, ...] = static()
-    ndims: tuple[int, ...] = static()
+    shape: tuple[int, ...] = dataclass_field(metadata=STATIC_METADATA)
+    ndims: tuple[int, ...] = dataclass_field(metadata=STATIC_METADATA)
 
     def __repr__(self):
         labels = []
@@ -253,7 +256,12 @@ def batch_queries(function, arrays, ndims):
     bound = tuple(bindings.get(id(leaf), (leaf, 0)) for leaf in leaves)
     # Captured arrays are shared inputs, and still participate in backend validation.
     backend_of(*(array for array, _ in bound), *arrays)
-    return Batch(structure, tuple(a for a, _ in bound), shape, tuple(n for _, n in bound))
+    return Batch(
+        layout=structure,
+        arrays=tuple(a for a, _ in bound),
+        shape=shape,
+        ndims=tuple(n for _, n in bound),
+    )
 
 
 def separate_inputs(
@@ -288,8 +296,8 @@ def separated_slots(expected: InputLayout, actual: InputLayout) -> tuple[str, st
     if expected.backend != actual.backend:
         return None
     expected_at = {}
-    signatures = {}
-    first = {}
+    signatures: dict[int, int] = {}
+    first: dict[int, tuple[int, str]] = {}
     separated = None
 
     def record(path, slot):

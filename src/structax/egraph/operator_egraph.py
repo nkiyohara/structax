@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
 from sys import float_info
+from typing import TypeVar
 
 from ..algebra import TensorNetwork
 from ..algebra.canonical import incidence_order
@@ -41,6 +42,19 @@ from ..properties import Property, assume
 from ..rules import Rule, Rules, infer
 from ..rules.core import RewriteStep
 from ..tensors.topology import Meter, active_meter
+
+_T = TypeVar("_T")
+
+
+def _traced(items: Iterator[_T], trace: Builder) -> Iterator[_T]:
+    """Advance a lazy rule in its trace and suspend it outside the builder."""
+    while True:
+        with trace:
+            try:
+                item = next(items)
+            except StopIteration:
+                return
+        yield item
 
 
 @dataclass(frozen=True)
@@ -180,13 +194,14 @@ class OperatorEGraph:
         if existing is not None:
             return existing
         children = []
+        head: tuple
 
-        if getattr(op, "mapped_blocks", None) is not None:
+        if (stack := op.mapped_blocks) is not None:
             # The template's arrays have a batch axis. Give each slice its own
             # stable structural input so it can participate in ordinary congruence.
             layout, arrays = separate_storage(op, backend=self.backend)
             head = type(op), layout, tuple(map(id, arrays))
-            children.append(self._intern(op.bind_block(tuple(map(self._slice, op.arrays())))))
+            children.append(self._intern(stack.bind_block(tuple(map(self._slice, stack.arrays())))))
         else:
             children.extend(self._intern(child) for child in op.operands())
             head = op.structure_key(), tuple(map(id, op.own_storage()))
@@ -196,10 +211,10 @@ class OperatorEGraph:
         if i is None:
             generators = []
             if isinstance(op, TensorNetwork):
-                children = iter(parts)
+                ordered = iter(parts)
                 for position, node in enumerate(op.generators):
                     if isinstance(node.value, Operator):
-                        generators.append((position, next(children)))
+                        generators.append((position, next(ordered)))
                     elif (
                         len(node.value.shape) == 2
                         and getattr(node.value.dtype, "kind", None) != "b"
@@ -209,20 +224,22 @@ class OperatorEGraph:
                         generators.append((position, self._intern(matrix_view(node.value))))
             i = len(self._terms)
             props = infer(op, self.rules, memo=self._memo)
-            weights, symbols = None, ()
-            is_sum = op.weighted_terms is not None
-            if is_sum:
+            weights = None
+            symbols: tuple[tuple[int, ...], ...] = ()
+            weighted = op.weighted_terms
+            if weighted is not None:
+                coefficients, _ = weighted
                 # Track scalar slots as formal indeterminates, including multiplicity.
                 # Do not execute a scalar multiplication when indexing a sum.
                 symbols = tuple(
-                    () if type(w) in (int, float, complex) else (id(w),) for w in op.weights
+                    () if type(w) in (int, float, complex) else (id(w),) for w in coefficients
                 )
                 weights = finite_weights(
-                    tuple(1 if slot else w for slot, w in zip(symbols, op.weights, strict=True))
+                    tuple(1 if slot else w for slot, w in zip(symbols, coefficients, strict=True))
                 )
             opaque = (
                 bool(op.stored_statuses)
-                or is_sum
+                or weighted is not None
                 and weights is None
                 or any(self._terms[j].opaque for j in parts)
             )
@@ -250,9 +267,9 @@ class OperatorEGraph:
     def _signature(self, i: int) -> tuple[tuple, tuple[int, ...]]:
         term = self._terms[i]
         op = term.operator
-        if getattr(op, "mapped_blocks", None) is not None:
-            key = type(op), op.num_blocks, op.shape, op.dtype, op.properties
-            return (key, tuple(map(self.find, term.children))), term.children
+        if (stack := op.mapped_blocks) is not None:
+            layout = type(op), stack.num_blocks, op.shape, op.dtype, op.properties
+            return (layout, tuple(map(self.find, term.children))), term.children
         if not isinstance(op, TensorNetwork):
             return (
                 term.head,
@@ -299,7 +316,7 @@ class OperatorEGraph:
 
     def _sum_form(self, i: int, *, proof: bool = False):
         """Normalize a finite sum in Gaussian rationals and retain its substitutions."""
-        weights = {}
+        weights: dict[tuple[int, tuple[int, ...]], tuple[Fraction, Fraction]] = {}
         steps = []
         reads = {}
         active = {self.find(i)}
@@ -685,9 +702,9 @@ class OperatorEGraph:
             op = term.operator
             if (
                 j not in self._lifted
-                and getattr(op, "inverse_source", None) is not None
-                and op.operand.composition is not None
-                and all(int(m) == int(n) for m, n in (p.shape for p in op.operand.factors))
+                and (source := op.inverse_source) is not None
+                and (factors := source.composition) is not None
+                and all(int(m) == int(n) for m, n in (p.shape for p in factors))
             ):
                 # Link a raw inverse to the distributed inverse before lifting
                 # its parents. Cancellation can otherwise keep reinstalling a
@@ -715,10 +732,7 @@ class OperatorEGraph:
                     # terms (Woodbury and matrix pencils). Congruent sum nodes
                     # can expose different stored factorizations to those rules.
                     key = self._node_keys[k]
-                    if (
-                        term.operator.inverse_source is not None
-                        and getattr(op, "weighted_terms", None) is not None
-                    ):
+                    if term.operator.inverse_source is not None and op.weighted_terms is not None:
                         key = (key, tuple(self._terms[c].head for c in self._terms[k].children))
                     representatives.setdefault(key, k)
                 return child, *representatives.values()
@@ -905,29 +919,19 @@ class OperatorEGraph:
             if not rule.matches(subject, budget=self._remaining):
                 return
             choices = iter(rule.choices(subject) if rule.choices else ((None, None),))
-        end = object()
-        index = 0
-        while True:
-            with trace:
-                option = next(choices, end)
-            if option is end:
-                return
-            label, choice = option
+        for index, (label, choice) in enumerate(_traced(choices, trace)):
             if rule.choices:
                 yield None
             try:
                 args = {"choice": choice} if label else {}
                 with trace:
                     applies = not rule.equivalent_when or rule.equivalent_when(subject, **args)
-                    results = iter(rule.invoke(subject, **args)) if applies else ()
+                    results = iter(rule.invoke(subject, **args)) if applies else iter(())
                 if not applies:
                     yield None
                 else:
-                    while True:
+                    for other in _traced(results, trace):
                         with trace:
-                            other = next(results, end)
-                            if other is end:
-                                break
                             if trace.body or trace.holes:
                                 if rule.kind == "equivalence":
                                     raise ValueError(
@@ -953,7 +957,6 @@ class OperatorEGraph:
             except Unsupported:
                 if label is None:
                     raise
-            index += 1
 
     def _work(self):
         while self._pending:

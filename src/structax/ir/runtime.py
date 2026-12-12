@@ -12,7 +12,7 @@ from .program import Output, Program, Region
 Array = Any
 
 
-def validate_execution(program: Program, binding, *, mode: str, symbolic=False):
+def validate_execution(program: Program, binding, *, mode: str | tuple[str, ...], symbolic=False):
     """Check the frozen instruction DAG, including regions and outlined calls."""
     binding.check_current()
     seen = set()

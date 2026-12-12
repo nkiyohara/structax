@@ -6,6 +6,7 @@ what a body uses besides kernels.
 """
 
 from collections.abc import Callable
+from contextvars import Token
 from dataclasses import replace
 from fractions import Fraction
 from math import prod
@@ -17,7 +18,8 @@ from .. import kernels
 from ..backends import backend_of, working_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves, literal_key
-from ..kernels.declare import active_builder
+from ..kernels import Poly
+from ..kernels.declare import ProgramBuilder, active_builder
 from ..kernels.library import current_binding
 from ..limits import ExecutionCost, Limits, price_cost
 from ..operators import Operator
@@ -91,19 +93,19 @@ class Builder:
         self.verify_residuals = verify_residuals
         self.limits = limits
         self.dense_entry_limit = dense_entry_limit
-        self.body = []
-        self.holes = []
-        self.verified = []
-        self.certificates = []
-        self.diagnostics = {}
-        self.held = {}
-        self.norm_direction = None
-        self._known = {}
-        self.outlines = {}
-        self._defined = {}
+        self.body: list[Instruction] = []
+        self.holes: list[tuple[Query, Value | tuple[Value, ...], bool, int | Poly]] = []
+        self.verified: list[tuple[Operator, Property]] = []
+        self.certificates: list[tuple[Operator, Property, Value]] = []
+        self.diagnostics: dict[DiagnosticName, Value] = {}
+        self.held: dict[str, Value] = {}
+        self.norm_direction: Value | None = None
+        self._known: dict[tuple, tuple[Value, ...]] = {}
+        self.outlines: dict[tuple, OutlinedBody] = {}
+        self._defined: dict[Value, int] = {}
         self._define(self.inputs)
-        self._outer = None
-        self._tokens = []
+        self._outer: Builder | None = None
+        self._tokens: list[tuple[Token[ProgramBuilder], tuple[dict[Value, int], ...]]] = []
 
     def __enter__(self):
         parent = active_builder.get(None)
@@ -362,6 +364,8 @@ class Builder:
             rhs = query.vector.shape
             if len(rhs) == 2 and rhs[0] == query.operator.shape[1]:
                 shape = (query.operator.shape[0], rhs[1])
+                if isinstance(result, tuple):
+                    raise ValueError("A matrix action must have exactly one output")
                 if result.shape != shape:
                     result = result.reshape(shape)
         return result
@@ -576,7 +580,10 @@ def variation(body, inputs, *, recomputed=frozenset()):
 
 def current() -> Builder:
     """The builder a rule body is recording into."""
-    return active_builder.get()
+    builder = active_builder.get()
+    if not isinstance(builder, Builder):
+        raise Unsupported("A rule needs a Structax program builder")
+    return builder
 
 
 def hold(name: str, value: Value) -> Value:

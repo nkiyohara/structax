@@ -2,14 +2,15 @@
 
 from collections.abc import Mapping
 from copy import copy
-from dataclasses import dataclass, field, fields
+from dataclasses import Field, dataclass, field, fields
 from functools import cached_property
 from struct import pack
+from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
-_fields_by_type = {}
+_fields_by_type: dict[type, tuple[Field, ...]] = {}
 
 
 def dataclass_fields(cls):
@@ -19,9 +20,14 @@ def dataclass_fields(cls):
     return _fields_by_type[cls]
 
 
+# Required fields can pass this directly to dataclasses.field so type checkers
+# keep the positional constructor signature even before other required fields.
+STATIC_METADATA = MappingProxyType({"static": True})
+
+
 def static(**options: Any) -> Any:
     """A dataclass field that belongs to the structure, not to the values."""
-    return field(metadata={"static": True}, **options)
+    return field(metadata=STATIC_METADATA, **options)
 
 
 def key_field(**options: Any) -> Any:
@@ -94,9 +100,13 @@ def coordinate_field(extent, **options: Any) -> Any:
     return field(metadata={"coordinate": extent}, **options)
 
 
+def status_metadata(extent):
+    return {"coordinate": extent, "status": True}
+
+
 def status_field(extent, **options: Any) -> Any:
     """A discrete status leaf with a fixed range of codes."""
-    return field(metadata={"coordinate": extent, "status": True}, **options)
+    return field(metadata=status_metadata(extent), **options)
 
 
 @dataclass(frozen=True, slots=True)

@@ -122,7 +122,7 @@ class Poly:
         return result
 
     @classmethod
-    def constant(cls, value):
+    def constant(cls, value) -> "Poly":
         if isinstance(value, cls):
             return value
         if type(value) is not int:
@@ -141,9 +141,8 @@ class Poly:
         `n log₂(n)`, not `n log₂($0)`. With ``ceiling=True``, count whole
         parallel levels using ⌈log₂(n)⌉, including non-power-of-two sizes."""
         size = cls.constant(size)
-        measured = log2(size.value)
-        if ceiling:
-            measured = ceil(measured)
+        logarithm = log2(size.value)
+        measured = ceil(logarithm) if ceiling else _rational(logarithm)
         if len(size.terms) == 1 and not size.terms[0][0]:
             number = log2(size.terms[0][1])
             if ceiling:
@@ -324,7 +323,7 @@ class Poly:
             powers, _ = term
             return -sum(k for _, k in powers), _powers_order(powers)
 
-        parts = []
+        parts: list[str] = []
         for powers, c in sorted(self.terms, key=order):
             factors = [str(name) if k == 1 else f"{name}^{k}" for name, k in powers]
             if abs(c) != 1 or not factors:
@@ -350,7 +349,7 @@ class _PolySum:
         return cls._from_collected(self.terms, self.value)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Work:
     """Arithmetic, stored entries and sequential depth of one piece of work.
 
@@ -359,23 +358,32 @@ class Work:
     ``kernel_flops`` partitions arithmetic by throughput class, as immutable pairs.
     """
 
-    flops: Poly | int = 0
-    stored_entries: Poly | int = 0
-    depth: Poly | int | None = None
-    kernel_flops: tuple[tuple[str, Poly], ...] = ()
+    flops: Poly
+    stored_entries: Poly
+    depth: Poly
+    kernel_flops: tuple[tuple[str, Poly], ...]
+    _partitioned: bool = field(init=False, repr=False, compare=False)
 
-    def __post_init__(self):
-        if self.depth is None:
-            object.__setattr__(self, "depth", int(self.flops != 0 or self.stored_entries != 0))
-        for name in ("flops", "stored_entries", "depth"):
-            object.__setattr__(self, name, Poly.constant(getattr(self, name)))
-        if not self.kernel_flops:
+    def __init__(
+        self,
+        flops: Poly | int = 0,
+        stored_entries: Poly | int = 0,
+        depth: Poly | int | None = None,
+        kernel_flops: tuple[tuple[str, Poly], ...] = (),
+    ):
+        if depth is None:
+            depth = int(flops != 0 or stored_entries != 0)
+        object.__setattr__(self, "flops", Poly.constant(flops))
+        object.__setattr__(self, "stored_entries", Poly.constant(stored_entries))
+        object.__setattr__(self, "depth", Poly.constant(depth))
+        classes: dict[str, Poly]
+        if not kernel_flops:
             classes = {"other": self.flops} if self.flops.terms else {}
             self._set_classes(classes)
             return
         classes = {}
         zero = Poly.constant(0)
-        for name, amount in self.kernel_flops:
+        for name, amount in kernel_flops:
             classes[name] = classes.get(name, zero) + amount
         remainder = self.flops - Poly.sum(classes.values())
         if remainder.terms:
@@ -453,7 +461,7 @@ class Work:
 
     def __add__(self, other: "Work") -> "Work":
         if self._partitioned and other._partitioned:
-            classes = {}
+            classes: dict[str, Poly] = {}
             zero = Poly.constant(0)
             for name, amount in (*self.kernel_flops, *other.kernel_flops):
                 classes[name] = classes.get(name, zero) + amount

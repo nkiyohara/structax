@@ -28,7 +28,16 @@ from ..properties import Property, implied
 from ..queries import Apply, LeastSquares, query_name
 from ..rules import infer
 from .assemble import Assembled, components
-from .goals import Answer, Form, GoalGraph, concrete_method, make_query, operand, uses_auto_method
+from .goals import (
+    Answer,
+    Form,
+    Goal,
+    GoalGraph,
+    concrete_method,
+    make_query,
+    operand,
+    uses_auto_method,
+)
 from .internal_queries import JointQuery
 from .structure import InputSlot
 
@@ -322,8 +331,7 @@ def _reachable(choice, root):
         stack.extend(reversed(choice[goal].needs))
 
 
-def _scale(operator):
-    weight = operator.weights[0]
+def _scale(weight):
     if isinstance(weight, Number):
         if weight == 1:
             return "A"
@@ -637,27 +645,29 @@ def explain(
             output_keys(graph.structure.tree), questions(graph, names), graph.roots, strict=True
         )
     ]
-    for (i, part), goal in graph.residuals.items():
+    for (i, part), residual in graph.residuals.items():
         label, path, _ = roots[i]
         if part == "rhs":
             check = "residual right-hand side"
         else:
             check = "adjoint residual check" if part else "residual check"
-        roots.append((f"{check} for {label}", path, goal))
+        roots.append((f"{check} for {label}", path, residual))
     owners = defaultdict(list)
     for label, _, root in roots:
         for goal in _reachable(choice, root):
             if isinstance(goal, Form) or goal.query is JointQuery:
                 owners[goal].append(label)
     lines = [
-        f"{_display_path(p, names)} = {_scale(a)}"
+        f"{_display_path(p, names)} = {_scale(terms[0][0])}"
         for p, a in places.items()
-        if getattr(a, "weighted_terms", None) is not None and len(a.terms) == 1
+        if isinstance(a, Operator)
+        and (terms := a.weighted_terms) is not None
+        and len(terms[1]) == 1
     ]
     shown = set()
     for label, path, root in roots:
         lines.append(label)
-        stack = [(root, 1, path)]
+        stack: list[tuple[Goal, int, str]] = [(root, 1, path)]
         seen = set()
         while stack:
             goal, depth, parent = stack.pop()
