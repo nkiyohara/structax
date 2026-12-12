@@ -374,14 +374,14 @@ print(stx.plan(queries).cost())
 ```text
 stage       |                                                    flops |                  stored entries | depth
 factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
-solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 4 n + 7 | 6 m n + 2 m^2 + 13 m + 3 n + 14 |    34
-logdet(K)   |                                           5 m + 8 n + 30 |                  3 m + 5 n + 41 |    43
+solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 14 |    35
+logdet(K)   |                                           5 m + 6 n + 30 |                  3 m + 3 n + 41 |    41
 checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  28633 |           5323 |    23
-solve(K, y) | 246183 |          19286 |    34
-logdet(K)   |    742 |            481 |    43
+solve(K, y) | 246247 |          19350 |    35
+logdet(K)   |    614 |            353 |    41
 checks      | 184363 |          41017 |    66
 ```
 

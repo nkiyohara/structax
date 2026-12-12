@@ -148,6 +148,16 @@ class Instruction:
     static: tuple[tuple[str, Any], ...]
     outputs: tuple[Value, ...]
     work: Work
+    safety_mask: bool = field(default=False, repr=False, compare=False)
+
+    @property
+    def guarded_value(self) -> Value | None:
+        """Operand passed through on success, for ranking a rule's numerical work."""
+        if self.op == "guard":
+            return self.inputs[0]
+        if self.safety_mask:
+            return self.inputs[1]
+        return None
 
     def __str__(self):
         return format_instruction(self)
@@ -270,12 +280,13 @@ def live(body, results, params=(), *, values_only=False):
     live = []
     for instruction in reversed(body):
         if any(v in needed for v in instruction.outputs):
-            guard = values_only and instruction.op == "guard"
-            if not guard:
+            guarded = instruction.guarded_value if values_only else None
+            if guarded is None:
                 live.append(instruction)
             for v in instruction.outputs:
                 needed.pop(v, None)
-            needed.update(
-                dict.fromkeys(dependencies(instruction.inputs[:1] if guard else instruction.inputs))
-            )
+            if guarded is None:
+                needed.update(dict.fromkeys(dependencies(instruction.inputs)))
+            else:
+                needed[guarded] = None
     return tuple(reversed(live)), tuple(v for v in needed if v not in params)

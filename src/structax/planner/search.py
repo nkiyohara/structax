@@ -263,7 +263,8 @@ def _numeric_holes(body, values, holes):
     for instruction in body:
         if any(isinstance(v, Region) for v in instruction.inputs):
             return holes
-        args = instruction.inputs[:1] if instruction.op == "guard" else instruction.inputs
+        guarded = instruction.guarded_value
+        args = (guarded,) if guarded is not None else instruction.inputs
         inputs.update(dict.fromkeys(instruction.outputs, args))
     for _, args, outputs, _, _ in holes:
         outputs = outputs if isinstance(outputs, tuple) else (outputs,)

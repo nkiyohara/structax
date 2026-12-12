@@ -141,6 +141,16 @@ def test_dynamic_scalar_guards(backend, bad):
     assert stx.results(stx.dense_entries(jacobian)).status == stx.Status.VIOLATED
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_zero_residual_cannot_rescue_a_singular_diagonal(backend):
+    diagonal = stx.diag(backend.array([1.0, 0.0, 2.0]))
+    rhs = backend.array([[1.0, 1.0], [0.0, 1.0], [2.0, 2.0]])
+    result = stx.results(stx.solve(diagonal, rhs))
+    np.testing.assert_array_equal(result.status, [stx.Status.UNRESOLVED] * 2)
+    np.testing.assert_allclose(result.diagnostics.residual_norm, [0.0, 1.0])
+    assert np.isnan(np.asarray(result.value)).all()
+
+
 @pytest.mark.parametrize("builder", [curvature.layer_norm_jacobian, curvature.rms_norm_jacobian])
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_zero_normalization_scale_stays_unresolved(backend, builder):

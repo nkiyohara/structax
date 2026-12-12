@@ -12,6 +12,7 @@ from ..calculus.closure_parts import Array, determinant_of_part
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
+from ..ir.trace import checked_input
 from ..kernels.linalg import mimo_block_slogdet
 from ..operators import (
     AppliedFunction,
@@ -427,11 +428,14 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     if isinstance(middle, Diagonal):
         values = middle.values
         real = kernels.real(values)
-        positive = kernels.all(kernels.eq(kernels.imag(values), 0) & (real > 0))
+        positive = real > 0
+        if values.dtype.kind == "c":
+            positive = positive & kernels.eq(kernels.imag(values), 0)
+        positive = kernels.all(positive)
         resolved = kernels.all(kernels.isfinite(values))
         status = verify_promise(positive_definite, a, (positive | ~resolved) & nonsingular)
         return guard(
-            2 * magnitude + kernels.sum(kernels.log(kernels.where(real > 0, real, 1))),
+            2 * magnitude + kernels.sum(kernels.log(checked_input(real, real > 0))),
             status,
             require(finite & resolved),
         )

@@ -276,8 +276,8 @@ print(gaussian_terms.cost(K, y))
           cholesky  (intermediate of K)  [shared by solve(K, y), logdet(K), diagonal(inv(K))]
             materialize_dense  (intermediate of K)  [shared by solve(K, y), logdet(K), diagonal(inv(K))]
 stage            |  flops | stored entries | depth
-factor           | 240839 |          36612 |    25
-solve(K, y)      |  48624 |          10370 |    29
+factor           | 242839 |          38613 |    26
+solve(K, y)      |  48624 |          10369 |    29
 logdet(K)        |  10074 |           4063 |    34
 diagonal(inv(K)) | 452000 |          74000 |    10
 checks           | 168089 |          48113 |   110

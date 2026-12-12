@@ -75,6 +75,12 @@ The catalog is a leaf of the import graph and has no implementation submodules.
   including residuals, verification and individual output statuses. The
   explicit `select_dag` interface reports bounded incumbents separately
   from optimality over the generated set.
+* A rule may use `ir.trace.checked_input` before division or a logarithm
+  only when a separate check rejects every substituted entry. Candidate
+  ranking then follows the original operand, as it does for a status guard.
+  Ordinary `where` branches still contribute to the numerical score. The
+  assembled program charges the entire mask and its dependencies against
+  limits and includes them in its cost report.
 * The experimental planner in `api/experimental.py` prices explicit argument
   dependencies. Its `wrt` indices refer to positions in `arguments` and
   affect cost only. The default forward pass skips dependency traversal.

@@ -12,7 +12,7 @@ from ..checks import backward_error, resolved, tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask, guard, hold, require, verify_promise
-from ..ir.trace import current
+from ..ir.trace import checked_input, current
 from ..methods import Method
 from ..operators import (
     Block,
@@ -300,7 +300,7 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
             & kernels.eq(kernels.imag(values), 0)
         )
         valid = kernels.maximum(valid, verify_promise(positive_definite, d, positive))
-    divisor = kernels.where(usable, values, 1)
+    divisor = checked_input(values, usable)
     if len(vector.shape) != 1:
         divisor = divisor[:, None]
     return guard(vector / divisor, valid)

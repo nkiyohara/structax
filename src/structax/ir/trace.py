@@ -165,6 +165,9 @@ class Builder:
         one was emitted before, a new instruction's otherwise. Shapes, dtypes and work
         come from the kernel named `op`, and each output inherits the guards of every
         input, so a value always carries the conditions of all it was computed from."""
+        return self._emit(op, inputs, static, safety_mask=False)
+
+    def _emit(self, op, inputs, static, *, safety_mask):
         if isinstance(op, kernels.KernelRef):
             binding = self.binding or op.binding
             if binding is not None:
@@ -213,13 +216,15 @@ class Builder:
             v if isinstance(v, (Value, Region)) else self.constant(v, like) for v in inputs
         )
         if self._outer is not None and not any(v in self._defined for v in dependencies(operands)):
-            return self._outer.emit(op, *operands, per_column=per_column, **static)
+            return self._outer._emit(
+                op, operands, dict(static, per_column=per_column), safety_mask=safety_mask
+            )
         options = tuple(sorted(static.items()))
         if op == "constant":
             scalar = np.asarray(static["value"], dtype=static["dtype"])
             key = op, operands, scalar.dtype, scalar.shape, scalar.tobytes()
         else:
-            key = op, operands, literal_key(options) if options else (), per_column
+            key = op, operands, literal_key(options) if options else (), per_column, safety_mask
         if key not in self._known:
             descriptions, work = kernels.describe(
                 op, *operands, default_dtype=self.default_dtype, **static
@@ -259,7 +264,9 @@ class Builder:
             )
             self._known[key] = outputs
             self._define(outputs)
-            self.body.append(Instruction(op, operands, options, outputs, work))
+            self.body.append(
+                Instruction(op, operands, options, outputs, work, safety_mask=safety_mask)
+            )
         return self._known[key]
 
     def _flipped_guard(self, guard, shape, flip_columns):
@@ -607,6 +614,16 @@ def verify_promise(property: Property, of: Operator, holds: Value, *, per_column
     )[0]
     builder.certificates.append((of, property, status))
     return status
+
+
+def checked_input(value: Value, valid: Value) -> Value:
+    """Substitute one before division or log where a separate check rejects the answer.
+
+    On every successful path the operand is unchanged. Only the numerical score of
+    the rule can bypass this mask. Execution, differentiation and limits see a where.
+    """
+    where = kernels.KernelRef(kernels.CORE.specs["where"])
+    return current()._emit(where, (valid, value, 1), {}, safety_mask=True)[0]
 
 
 def guard(value: Value, *statuses: Value, per_column=False) -> Value:

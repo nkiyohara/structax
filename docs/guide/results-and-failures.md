@@ -130,9 +130,14 @@ except ValueError as error:
 
 ```text
 [nan nan nan]
-Structax result failed at output with UNRESOLVED, rhs_norm=1.73. Use higher precision or reformulate the operator.
+Structax result failed at output with UNRESOLVED, backward_error=0.211, residual_norm=1, rhs_norm=1.73. Use higher precision or reformulate the operator.
 output has dtype int32, which cannot represent errors="nan". Use stx.results(...) or errors="raise".
 ```
+
+The diagonal solve substitutes one for the zero divisor so it can finish
+the checks. The residual and backward error describe that trial vector
+against the original matrix. The zero still makes the solve `UNRESOLVED`,
+so the returned value is NaN even if the residual happens to be zero.
 
 `stx.inertia` counts eigenvalues, so its answer is integral. An explicit
 `errors="nan"` on it is refused before anything runs, since an integer cannot be NaN.

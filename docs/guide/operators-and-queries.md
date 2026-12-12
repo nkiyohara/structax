@@ -49,8 +49,8 @@ print(stx.plan(queries).cost())
 
 ```text
 stage            | flops | stored entries | depth
-factor           | 20173 |           6662 |    25
-solve(K, y)      |  7189 |           2640 |    29
+factor           | 20673 |           7163 |    26
+solve(K, y)      |  7189 |           2639 |    29
 logdet(K)        |  2549 |           1048 |    34
 diagonal(inv(K)) | 33000 |          11000 |    10
 checks           | 29579 |          12103 |   110
