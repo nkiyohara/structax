@@ -343,30 +343,3 @@ def input_path(layout: InputLayout, operator: Any) -> str:
         return next(walk(layout.tree, "K"))
     except StopIteration:
         raise ValueError("operator does not occur in the layout") from None
-
-
-def torch_input_binding(layout):
-    """Prepare the static PyTree matcher used when Dynamo traces a prebuilt plan."""
-    from torch import Tensor
-    from torch.utils._pytree import tree_flatten
-
-    from ..backends.torch import numpy_dtype
-
-    slots, tree = tree_flatten(layout.tree)
-    count = len(input_slots(layout))
-
-    def bind(queries):
-        arrays = [None] * count
-        for slot, value in zip(slots, tree.flatten_up_to(queries), strict=True):
-            if not isinstance(value, Tensor) or tuple(value.shape) != slot.shape:
-                raise ValueError("The query structure differs from this plan")
-            dtype = numpy_dtype(value.dtype)
-            if not (dtype.kind in "iu" if slot.dtype == "key" else dtype == slot.dtype):
-                raise ValueError("The query dtype differs from this plan")
-            previous = arrays[slot.index]
-            if previous is not None and previous is not value:
-                raise ValueError("This plan shares an input array at two query paths")
-            arrays[slot.index] = value
-        return tuple(arrays)
-
-    return bind

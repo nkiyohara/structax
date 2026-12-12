@@ -6,7 +6,7 @@ from statistics import median
 from time import perf_counter
 from typing import Any
 
-from ..backends import by_name, canonical_dtype
+from ..backends import by_name, canonical_dtype, native_backend_of
 from ..ir.trace import target_time
 from ..kernels.cost import Work
 from ..limits import CostModel
@@ -28,12 +28,8 @@ def synchronize(value):
     elif isinstance(value, dict):
         for leaf in value.values():
             synchronize(leaf)
-    elif hasattr(value, "block_until_ready"):
-        value.block_until_ready()
-    elif getattr(value, "is_cuda", False):
-        import torch
-
-        torch.cuda.synchronize(value.device)
+    else:
+        native_backend_of(value).synchronize(value)
 
 
 def measure(operation, *, repeats=5, count=1):
@@ -51,11 +47,11 @@ def measure(operation, *, repeats=5, count=1):
 
 
 def require_concrete(arrays):
-    """Measurement has no meaning while tracing a JAX computation."""
-    from jax.core import Tracer
-
-    if any(isinstance(array, Tracer) for array in arrays):
-        raise ValueError("tune=True needs concrete arrays; tune outside jax.jit or jax.grad")
+    """Refuse tracing and shape-only inputs before starting the timer."""
+    if not all(native_backend_of(a).is_concrete(a) for a in arrays):
+        raise ValueError(
+            "tune=True needs concrete arrays. Tune outside tracing or differentiation."
+        )
 
 
 @dataclass(frozen=True)

@@ -427,6 +427,13 @@ class NumPy(Backend):
         initialize_kernels(self, _krylov, np.dtype, scan=_scan)
 
     name = "numpy"
+
+    @staticmethod
+    def put_on_device(value, device):
+        if device not in (None, "cpu"):
+            raise ValueError('NumPy supports device="cpu" only')
+        return np.asarray(value)
+
     default_dtype = _REAL
     polygamma = staticmethod(special.polygamma)
     gammaln = staticmethod(special.gammaln)

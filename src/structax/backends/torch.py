@@ -884,6 +884,18 @@ class Torch(Backend):
         initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
 
     name = "torch"
+    compiler = staticmethod(torch.compile)
+
+    @staticmethod
+    def put_on_device(value, device):
+        target = torch.get_default_device() if device is None else torch.device(device)
+        return torch.as_tensor(value, device=target)
+
+    @staticmethod
+    def synchronize(value):
+        if value.is_cuda:
+            torch.cuda.synchronize(value.device)
+
     supports_implicit_ad = True
     no_grad = staticmethod(torch.no_grad)
     stop_gradient = staticmethod(torch.Tensor.detach)

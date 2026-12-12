@@ -1,13 +1,5 @@
 # Remaining framework, backend and dynamic import exceptions.
 [sites]
-"structax.api.calibrate:calibrate_hardware:framework:jax" = 1
-"structax.api.calibrate:calibrate_hardware:framework:jax.numpy" = 1
-"structax.api.calibrate:calibrate_hardware:framework:jax.scipy.linalg" = 1
-"structax.api.calibrate:calibrate_hardware:framework:scipy.linalg.solve_triangular" = 1
-"structax.api.calibrate:calibrate_hardware:framework:torch" = 1
-"structax.api.plans:Plan._bind_queries:framework:torch.compiler.is_compiling" = 1
-"structax.api.plans:Plan.compile:framework:jax.jit" = 1
-"structax.api.plans:Plan.compile:framework:torch.compile" = 1
 "structax.implicit._coords:Coordinates.__init__:framework:jax.numpy" = 1
 "structax.implicit._coords:Coordinates.pack:framework:jax.numpy" = 1
 "structax.implicit._coords:Coordinates.pack:framework:torch" = 1
@@ -25,11 +17,5 @@
 "structax.kernels.factor_updates:_qr_jvp:framework:jax.numpy" = 1
 "structax.kernels.factor_updates:_torch_qr_autodiff:framework:torch" = 1
 "structax.kernels.factor_updates:_torch_qr_backward:framework:torch" = 1
-"structax.operators.helpers:_cast_entries:framework:jax" = 1
-"structax.operators.helpers:_put_on_device:framework:jax" = 1
-"structax.planner.autotune:require_concrete:framework:jax.core.Tracer" = 1
-"structax.planner.autotune:synchronize:framework:torch" = 1
-"structax.planner.structure:torch_input_binding:framework:torch.Tensor" = 1
-"structax.planner.structure:torch_input_binding:framework:torch.utils._pytree.tree_flatten" = 1
 
 [cycles]

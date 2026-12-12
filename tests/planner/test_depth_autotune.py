@@ -199,6 +199,21 @@ def test_automatic_calibration_and_tracing_rejection():
         )(jnp.ones(2))
 
 
+def test_torch_meta_inputs_are_rejected_before_timing(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from structax.planner import autotune
+
+    def no_clock():
+        raise AssertionError("tuning started without data")
+
+    inputs = torch.empty(3, device="meta")
+    query = stx.solve(stx.diag(inputs), inputs)
+    assert stx.plan(query).cost() is not None
+    monkeypatch.setattr(autotune, "perf_counter", no_clock)
+    with pytest.raises(ValueError, match="concrete"):
+        stx.plan(query, tune=True)
+
+
 def test_infeasible_candidates_are_never_executed(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("infeasible work was executed")

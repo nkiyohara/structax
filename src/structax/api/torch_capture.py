@@ -29,7 +29,8 @@ from torch.nn import Module
 from torch.utils._pytree import tree_flatten
 
 from ..backends import by_name
-from ..backends.torch import nonstrict, own_code
+from ..backends.torch import nonstrict, numpy_dtype, own_code
+from ..ir.layout import input_slots
 from ..planner.structure import bind_factory
 from ..result import values
 
@@ -69,6 +70,28 @@ def _begin_trial():
 @disable
 def plan_outside_dynamo(make_runner, *args):
     return make_runner(*args)
+
+
+def bind_tensors(layout):
+    """Prepare the static PyTree matcher used when Dynamo traces a prebuilt plan."""
+    slots, tree = tree_flatten(layout.tree)
+    count = len(input_slots(layout))
+
+    def bind(queries):
+        arrays = [None] * count
+        for slot, value in zip(slots, tree.flatten_up_to(queries), strict=True):
+            if not isinstance(value, Tensor) or tuple(value.shape) != slot.shape:
+                raise ValueError("The query structure differs from this plan")
+            dtype = numpy_dtype(value.dtype)
+            if not (dtype.kind in "iu" if slot.dtype == "key" else dtype == slot.dtype):
+                raise ValueError("The query dtype differs from this plan")
+            previous = arrays[slot.index]
+            if previous is not None and previous is not value:
+                raise ValueError("This plan shares an input array at two query paths")
+            arrays[slot.index] = value
+        return tuple(arrays)
+
+    return bind
 
 
 def trace_flat_call(function):

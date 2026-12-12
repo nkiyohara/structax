@@ -485,6 +485,24 @@ class JAX(Backend):
         initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
 
     name = "jax"
+    compiler = staticmethod(jax.jit)
+
+    @staticmethod
+    def require_storage_dtype(dtype):
+        if jax.dtypes.canonicalize_dtype(dtype) != dtype:
+            raise ValueError(f"Enable JAX x64 (jax_enable_x64) for dtype {dtype}")
+
+    @staticmethod
+    def put_on_device(value, device):
+        if isinstance(device, str):
+            platform, _, ordinal = device.partition(":")
+            device = jax.devices(platform)[int(ordinal or 0)]
+        return jax.device_put(value, device=device)
+
+    @staticmethod
+    def synchronize(value):
+        value.block_until_ready()
+
     supports_implicit_ad = True
     stop_gradient = staticmethod(jax.lax.stop_gradient)
     polygamma = staticmethod(special.polygamma)

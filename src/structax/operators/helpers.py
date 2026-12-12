@@ -12,7 +12,13 @@ import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
-from ..backends import arithmetic_dtype, canonical_dtype, working_dtype
+from ..backends import (
+    arithmetic_dtype,
+    backend_of,
+    canonical_dtype,
+    native_backend_of,
+    working_dtype,
+)
 from ..fields import (
     array_leaves,
     literal_one,
@@ -147,11 +153,7 @@ def _exact_cast(source, target):
 def _cast_entries(value, dtype):
     if isinstance(value, (np.ndarray, np.generic)):
         return value.astype(dtype, copy=False)
-    if is_jax_array(value):
-        import jax
-
-        if jax.dtypes.canonicalize_dtype(dtype) != dtype:
-            raise ValueError(f"JAX needs jax_enable_x64 for dtype {dtype}")
+    native_backend_of(value).require_storage_dtype(dtype)
     if canonical_dtype(value.dtype) == dtype:
         return value
     changed = kernels.astype(value, dtype=dtype)
@@ -160,14 +162,7 @@ def _cast_entries(value, dtype):
 
 
 def _put_on_device(value, device):
-    if is_torch_array(value):
-        return value.to(device=device)
-    import jax
-
-    if isinstance(device, str):
-        platform, _, number = device.partition(":")
-        device = jax.devices(platform)[int(number) if number else 0]
-    return jax.device_put(value, device)
+    return backend_of(value).put_on_device(value, device)
 
 
 def action_input(operator, x):

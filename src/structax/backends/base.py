@@ -38,6 +38,20 @@ class Backend(Protocol):
     # The backend can attach custom derivatives to a converged solution.
     # Individual kernel and transform capabilities are checked separately.
     supports_implicit_ad: bool = False
+    compiler: Callable | None = None
+
+    @staticmethod
+    def require_storage_dtype(dtype):
+        """Reject a cast if the runtime would silently choose a different dtype."""
+
+    @staticmethod
+    def put_on_device(value, device):
+        """Place a stored array or a host value on the target device."""
+        raise NotImplementedError
+
+    @staticmethod
+    def synchronize(value):
+        """Wait for the computation producing this value, if asynchronous."""
 
     @staticmethod
     def no_grad():

@@ -43,7 +43,6 @@ from ..planner.structure import (
     separate_inputs,
     separated_slots,
     strong_arrays,
-    torch_input_binding,
 )
 from ..properties import Property, hermitian, symmetric
 from ..queries import Query
@@ -207,11 +206,8 @@ class Plan:
         unsupported choice raises Unsupported before tracing. To search for
         alternatives, plan with rules.with_kernels(rules.kernels, mode="compiled").
         """
-        if self.backend.name == "jax":
-            from jax import jit as compile_call
-        elif self.backend.name == "torch":
-            from torch import compile as compile_call
-        else:
+        compile_call = self.backend.compiler
+        if compile_call is None:
             return CompiledPlan(self, self._call, self._batch_records)
         validate_execution(self._program, self.rules.bind(self.backend), mode="compiled")
         return CompiledPlan(
@@ -388,17 +384,18 @@ class Plan:
 
     def _prepare_binding(self):
         if self._layout.backend == "torch":
-            from .torch_capture import trace_flat_call
+            from .torch_capture import bind_tensors, trace_flat_call
 
-            object.__setattr__(self, "_bind_tensors", torch_input_binding(self._layout))
+            object.__setattr__(self, "_bind_tensors", bind_tensors(self._layout))
             object.__setattr__(self, "_call", trace_flat_call(self._call))
 
     def _bind_queries(self, queries):
-        if self._layout.backend == "torch" and not isinstance(queries, Batch):
-            from torch.compiler import is_compiling
-
-            if is_compiling():
-                return self._layout, self._bind_tensors(queries)
+        if (
+            self._layout.backend == "torch"
+            and not isinstance(queries, Batch)
+            and self.backend.is_compiling()
+        ):
+            return self._layout, self._bind_tensors(queries)
         return separate_inputs(queries)
 
     def _answer_queries(self, queries, *, call, batch_call):
