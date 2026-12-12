@@ -17,7 +17,9 @@ from ..backends import backend_of, canonical_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves
 from ..limits import Limits
+from ..operators import Array
 from ..result import Diagnostics, Result, Status
+from ..rules import Rules
 from ._numerics import _checked_solve, _norm, _unit
 
 
@@ -49,21 +51,21 @@ register_kinds(FiniteHorizonLQR)
 
 @domain_function
 def finite_horizon_lqr(
-    a,
-    b,
-    q,
-    r,
+    a: Array,
+    b: Array,
+    q: Array,
+    r: Array,
     *,
-    terminal_q=None,
-    cross_cost=None,
-    linear_state=None,
-    linear_control=None,
-    terminal_linear=None,
-    offset=None,
-    x0=None,
-    horizon=None,
-    limits=None,
-    rules=None,
+    terminal_q: Array | None = None,
+    cross_cost: Array | None = None,
+    linear_state: Array | None = None,
+    linear_control: Array | None = None,
+    terminal_linear: Array | None = None,
+    offset: Array | None = None,
+    x0: Array | None = None,
+    horizon: int | None = None,
+    limits: Limits | None = None,
+    rules: Rules | None = None,
 ) -> Result[FiniteHorizonLQR]:
     """Minimize a finite-horizon quadratic cost with affine dynamics and costs.
 

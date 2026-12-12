@@ -1,5 +1,6 @@
 """Rectangular polar factors and scalar functions of singular values."""
 
+from collections.abc import Callable
 from functools import partial
 
 import numpy as np
@@ -21,7 +22,7 @@ from .matrix_functions import (
 from .matrix_functions.scalar import _map_nodes
 
 
-def singular_value_function(a: Operator, fn) -> Operator:
+def singular_value_function(a: Operator, fn: MatrixFunction | Callable) -> Operator:
     """The operator U diag(f(s)) Vᴴ, from the thin SVD A = U diag(s) Vᴴ.
 
     This applies f to the singular values and keeps the singular vectors. A

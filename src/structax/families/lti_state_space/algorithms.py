@@ -69,7 +69,7 @@ def _step_inputs(transition, b, dt, *, matrix_input=False):
     return b, dt, working_precision(transition, b, dt)
 
 
-def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
+def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Operator, Array]:
     """Discretize ẋ = A x + B u by the bilinear (Tustin) transform with step dt.
 
     The discrete pair is Ā = (I − dt A/2)⁻¹ (I + dt A/2) and
@@ -121,7 +121,7 @@ def _lti_expm1(x):
     """Evaluate exp(x) − 1 accurately near zero."""
 
 
-def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
+def zoh_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Operator, Array]:
     """Discretize ẋ = A x + B u exactly by zero-order hold with step dt.
 
     The discrete pair is Ā = exp(dt A) and B̄ = ∫₀^dt exp(s A) ds B, which is exact

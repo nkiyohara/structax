@@ -596,7 +596,7 @@ def hankel(column: Array, *properties: Property, row: Array | None = None) -> Op
 
 
 def tridiagonal_toeplitz(
-    n: int, diagonal=2.0, off_diagonal=-1.0, *properties: Property
+    n: int, diagonal: float | Array = 2.0, off_diagonal: float | Array = -1.0, *properties: Property
 ) -> Operator:
     """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients.
 

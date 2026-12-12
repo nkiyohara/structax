@@ -23,6 +23,7 @@ from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from ..operators import (
+    Array,
     Dense,
     Diagonal,
     Factored,
@@ -433,7 +434,13 @@ class Gaussian(PyTreeNode):
 
     @domain_function
     def expected_quadratic_form(
-        self, quadratic, *, linear=None, offset=None, key=None, method=None
+        self,
+        quadratic: Operator,
+        *,
+        linear: Operator | None = None,
+        offset: Array | None = None,
+        key: int | Array | None = None,
+        method: Method | None = None,
     ) -> Result[Any]:
         """E[(A x − b)ᴴ Q (A x − b)] for x from this law, in one shared query bundle.
 
@@ -529,7 +536,9 @@ class Gaussian(PyTreeNode):
         return working_precision(self.operator, self._parameter_result().value, *values).kind == "c"
 
     @domain_function
-    def log_prob(self, x, *, event_axis: int | None = None, key=None) -> Result[Any]:
+    def log_prob(
+        self, x: Array, *, event_axis: int | None = None, key: int | Array | None = None
+    ) -> Result[Any]:
         """The log density of each event: real, or circularly symmetric complex.
 
         Args:
@@ -553,7 +562,7 @@ class Gaussian(PyTreeNode):
 
     @domain_function
     def sample(
-        self, key, *, num_samples: int | None = None, method: Method | None = None
+        self, key: int | Array, *, num_samples: int | None = None, method: Method | None = None
     ) -> Result[Any]:
         """Draws μ + S z, with S the covariance root the plan chose.
 
@@ -744,7 +753,13 @@ class Gaussian(PyTreeNode):
         return Result(placed, final.status, answer.diagnostics)
 
     def condition(
-        self, observation: Operator, y, *, noise=None, noise_precision=None, rank: int | None = None
+        self,
+        observation: Operator,
+        y: Array,
+        *,
+        noise: Operator | float | Array | None = None,
+        noise_precision: Operator | float | Array | None = None,
+        rank: int | None = None,
     ) -> Self:
         """Condition on a linear observation y = H x + ε.
 

@@ -63,7 +63,11 @@ class SparseSketch(Leaf):
 
 
 def sparse_sketch(
-    shape: tuple[int, int], *, key, num_nonzeros_per_column: int = 1, dtype=None
+    shape: tuple[int, int],
+    *,
+    key: int | Array,
+    num_nonzeros_per_column: int = 1,
+    dtype: DType | None = None,
 ) -> Operator:
     """A sparse random sign embedding with ``num_nonzeros_per_column`` nonzeros per column.
 

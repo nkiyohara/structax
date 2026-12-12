@@ -402,14 +402,14 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
     `stx.compute(queries)` is `stx.values(stx.results(queries))`.
 
     Args:
-        results: A `Result` or a tree of them.
+        results (PyTree): A `Result` or a tree of them.
         errors: By default a failed floating-point or complex value is NaN and a
             failed integer or boolean value raises. ``"raise"`` raises for any
             failure. ``"nan"`` asks for NaN everywhere and rejects a tree with an
             integer or boolean value.
 
     Returns:
-        The values, in the shape of `results`, as arrays of their own backend.
+        values (PyTree): Arrays on their original backend, in the shape of `results`.
 
     Raises:
         NumericalError: For a failure that `errors` does not turn into NaN.

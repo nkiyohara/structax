@@ -1,6 +1,6 @@
 """Multivariate Student-t laws with a structured scale or inverse scale."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from math import log, pi
 from numbers import Real
@@ -18,7 +18,7 @@ from ..backends import backend_of, canonical_dtype, register_kinds
 from ..fields import PyTreeNode, array_leaves, static
 from ..limits import Limits
 from ..methods import Method
-from ..operators import Operator, inv, selection
+from ..operators import Array, Operator, inv, selection
 from ..operators.positive_scalars import positive_scalar
 from ..queries import Query, apply, quadratic_form, working_precision
 from ..result import Result, Status
@@ -263,7 +263,7 @@ class StudentT(PyTreeNode):
             self, operator=selected.operator, loc=selected._parameter, parameterization="scale"
         )
 
-    def condition_on_coordinates(self, indices, values) -> "StudentT":
+    def condition_on_coordinates(self, indices: Sequence[int], values: Array) -> "StudentT":
         """The conditional law of the other coordinates given ``x[indices] = values``.
 
         The result is again Student-t, with ν + |B| degrees of freedom for |B|

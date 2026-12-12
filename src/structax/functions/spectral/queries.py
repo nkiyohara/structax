@@ -180,7 +180,9 @@ def singular_triplets(
     return SingularTriplets(operator=a, k=k, method=method, key=key)
 
 
-def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps=None):
+def krylov_projection(
+    a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps: int | None = None
+) -> KrylovProjection:
     """The Krylov decomposition A Q = Q H + r eᴴ started from the vector b.
 
     Q has orthonormal columns spanning the Krylov space of b, H is upper Hessenberg

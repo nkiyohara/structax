@@ -17,10 +17,11 @@ from ..backends import backend_of, canonical_dtype, native_backend_of, register_
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, static
 from ..limits import Limits
-from ..operators import Operator, block_diag, dense
+from ..operators import Array, Operator, block_diag, dense
 from ..properties import positive_definite
 from ..queries import dense_entries, sample, solve
 from ..result import Diagnostics, Result, Status
+from ..rules import Rules
 from ._numerics import Observations, _eye, _field_array, _result
 from .bridging import BridgeState, condition_endpoints
 from .discretize import _discretize
@@ -88,23 +89,23 @@ class LinearGaussianStateSpace(PyTreeNode):
     limits: Limits = static(default=Limits())
     errors: Literal["nan", "raise"] = static(default="nan")
     verify_residuals: bool = static(default=True)
-    rules: Any = static(default=default_rules)
-    _length: Any = static(default=None)
+    rules: Rules = static(default=default_rules)
+    _length: int | None = static(default=None)
     _time_status: Any = 0
 
     def __init__(
         self,
-        transitions,
-        process_noise,
-        observation_matrices,
-        observation_noise,
-        initial_mean=None,
-        initial_covariance=None,
+        transitions: Array | Operator,
+        process_noise: Array | Operator,
+        observation_matrices: Array | Operator,
+        observation_noise: Array | Operator,
+        initial_mean: Array | None = None,
+        initial_covariance: Array | Operator | Literal["stationary"] | None = None,
         *,
-        limits=None,
-        rules=None,
-        errors="nan",
-        verify_residuals=True,
+        limits: Limits | None = None,
+        rules: Rules | None = None,
+        errors: Literal["nan", "raise"] = "nan",
+        verify_residuals: bool = True,
     ):
         validate_errors(errors)
         limits = Limits() if limits is None else limits
@@ -221,18 +222,18 @@ class LinearGaussianStateSpace(PyTreeNode):
     @classmethod
     def from_continuous(
         cls,
-        drift,
-        diffusion,
-        times,
-        observation_matrices,
-        observation_noise,
-        initial_mean=None,
-        initial_covariance=None,
+        drift: Array,
+        diffusion: Array,
+        times: Array,
+        observation_matrices: Array,
+        observation_noise: Array,
+        initial_mean: Array | None = None,
+        initial_covariance: Array | Literal["stationary"] | None = None,
         *,
-        limits=None,
-        rules=None,
-        errors="nan",
-        verify_residuals=True,
+        limits: Limits | None = None,
+        rules: Rules | None = None,
+        errors: Literal["nan", "raise"] = "nan",
+        verify_residuals: bool = True,
     ) -> Result[Self]:
         """Sample the continuous SDE dx = A x dt + dβ at the given observation times.
 
@@ -394,7 +395,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         return Observations(f, q, h, r, mean, p, y, mask, status)
 
     @domain_function
-    def smooth(self, y, *, mask=None) -> Result[SmoothingState]:
+    def smooth(self, y: Array, *, mask: Array | None = None) -> Result[SmoothingState]:
         """Exact smoothed moments and log p(y), from one joint precision plan.
 
         The states' joint precision given y is block tridiagonal, so one planned
@@ -419,7 +420,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         )
 
     @domain_function
-    def log_likelihood(self, y, *, mask=None) -> Result[Any]:
+    def log_likelihood(self, y: Array, *, mask: Array | None = None) -> Result[Any]:
         """The exact marginal log density log p(y), with linear-time derivatives.
 
         Args:
@@ -434,7 +435,9 @@ class LinearGaussianStateSpace(PyTreeNode):
         return Result(result.value.log_likelihood, result.status, result.diagnostics)
 
     @domain_function
-    def filter(self, y, *, mask=None, parallel=False) -> Result[FilteringState]:
+    def filter(
+        self, y: Array, *, mask: Array | None = None, parallel: bool = False
+    ) -> Result[FilteringState]:
         """Kalman filter moments, by Joseph-form updates or an associative scan.
 
         The log likelihood is computed from the causal innovations.
@@ -461,7 +464,15 @@ class LinearGaussianStateSpace(PyTreeNode):
 
     @domain_function
     def bridge(
-        self, start, end, *, length=None, start_noise=None, end_noise=None, key=None, num_samples=1
+        self,
+        start: Array,
+        end: Array,
+        *,
+        length: int | None = None,
+        start_noise: Array | None = None,
+        end_noise: Array | None = None,
+        key: int | Array | None = None,
+        num_samples: int = 1,
     ) -> Result[BridgeState]:
         """Condition the latent trajectory on independent start and end measurements.
 
@@ -512,7 +523,9 @@ class LinearGaussianStateSpace(PyTreeNode):
         )
 
     @domain_function
-    def sample(self, key, *, num_samples=None) -> Result[tuple[Any, Any]]:
+    def sample(
+        self, key: int | Array, *, num_samples: int | None = None
+    ) -> Result[tuple[Any, Any]]:
         """Draw states and observations from the model.
 
         Args:

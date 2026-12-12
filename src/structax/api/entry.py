@@ -324,9 +324,8 @@ def compute(
     ```
 
     Args:
-        queries: A query, a tree of queries (tuple, list or dict), a `stx.batch`, or
-            a function that returns one. Given a function, `compute` returns a
-            `ComputeFunction` instead of answering.
+        queries (QueryTree | Batch | Callable): A query, a tree of queries,
+            a `stx.batch` or a function that returns one.
         errors: What a failed answer becomes. By default a failed floating-point or
             complex value is NaN and a failed integer or boolean value raises.
             ``"raise"`` raises `NumericalError` for any failure. ``"nan"`` asks for
@@ -341,8 +340,9 @@ def compute(
             considered.
 
     Returns:
-        The values, in the shape of `queries`, as arrays of the inputs' backend. Use
-        `stx.results` to keep each status and diagnostics.
+        output (PyTree | ComputeFunction): A function input produces a `ComputeFunction`.
+            Queries produce arrays on the inputs' backend in the shape of `queries`.
+            Use `stx.results` to keep each status and diagnostics.
 
     Raises:
         PlanningError: Before anything runs, when no plan answers the queries within
@@ -478,7 +478,7 @@ def results(
 
 
 def results(
-    queries,
+    queries: _QueryRoot,
     /,
     *,
     verify_residuals: bool = True,

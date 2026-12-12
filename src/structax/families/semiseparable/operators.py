@@ -579,7 +579,9 @@ class StateResponse(Query):
         )
 
 
-def state_response(a: Operator, vector, *, initial_state=None) -> StateResponse:
+def state_response(
+    a: Operator, vector: Array, *, initial_state: Array | None = None
+) -> StateResponse:
     """The outputs and the terminal state of a causal state-space map, from one scan.
 
     Every step updates the state first and then reads it:

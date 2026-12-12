@@ -318,7 +318,7 @@ class Plan:
     @overload
     def results(self, queries: _QueryRoot[_Tree], /) -> ResultTree: ...
 
-    def results(self, queries, /) -> ResultTree:
+    def results(self, queries: _QueryRoot, /) -> ResultTree:
         """Answer queries of this plan's structure, keeping each status.
 
         Args:
@@ -579,7 +579,7 @@ class Plan:
             f"{_promises_html(self.verified, self.relied_on)}</div>"
         )
 
-    def cost(self, *, derivative=None) -> Cost:
+    def cost(self, *, derivative: Literal["reverse", "forward"] | None = None) -> Cost:
         """Flops, stored entries and depth per stage; see `stx.cost`.
 
         Args:
