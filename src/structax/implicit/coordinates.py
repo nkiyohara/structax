@@ -1,13 +1,54 @@
 """Internal state coordinates and independent batching for implicit solvers."""
 
 from dataclasses import replace
+from functools import partial
 from math import prod
 from operator import index
+from types import FunctionType, MethodType
 
 from array_api_compat import array_namespace
 
-from ..backends import canonical_dtype, tree_backend
+from ..backends import canonical_dtype, native_backend_of, tree_backend
 from ..result import Result
+
+_CLOSED_OVER = (
+    "implicit solvers differentiate only through *args; pass closed-over parameters as arguments"
+)
+
+
+def require_explicit_parameters(function):
+    """Refuse differentiable arrays that a solver function captures.
+
+    The implicit derivative pairs the solution with ``args`` only. A captured
+    PyTorch tensor that requires a gradient, or a captured JAX tracer, would
+    silently receive a zero derivative. Closure cells, default values and
+    ``functools.partial`` bindings are searched, through tuples, lists, dicts
+    and captured functions.
+    """
+    pending, seen = [function], set()
+    while pending:
+        value = pending.pop()
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if hasattr(value, "dtype") and native_backend_of(value).is_differentiated(value):
+            raise ValueError(_CLOSED_OVER)
+        if isinstance(value, (tuple, list)):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, partial):
+            pending.extend((value.func, *value.args, *value.keywords.values()))
+        elif isinstance(value, MethodType):
+            pending.append(value.__func__)
+        elif isinstance(value, FunctionType):
+            for cell in value.__closure__ or ():
+                try:
+                    pending.append(cell.cell_contents)
+                except ValueError:  # A cell that is still empty holds nothing.
+                    pass
+            pending.extend(value.__defaults__ or ())
+            pending.extend((value.__kwdefaults__ or {}).values())
 
 
 class Coordinates:

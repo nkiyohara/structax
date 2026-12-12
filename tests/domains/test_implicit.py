@@ -9,7 +9,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.implicit import find_root, minimize
-from structax.implicit._solvers import _norm
+from structax.implicit._iteration import _norm
 
 
 def test_scalar_root_and_implicit_derivatives():

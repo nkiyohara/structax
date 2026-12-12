@@ -238,7 +238,7 @@ def test_domain_modules_import_without_jax():
 
 @pytest.mark.parametrize("code", (stx.Status.NOT_CONVERGED, stx.Status.UNRESOLVED))
 def test_riccati_preserves_feedback_solve_failure(monkeypatch, code):
-    import structax.riccati as riccati
+    from structax.riccati import are
 
     def failed(a, b, limits, rules):
         return stx.Result(
@@ -247,7 +247,7 @@ def test_riccati_preserves_feedback_solve_failure(monkeypatch, code):
             stx.Diagnostics(),
         )
 
-    monkeypatch.setattr(riccati, "_checked_solve", failed)
+    monkeypatch.setattr(are, "_checked_solve", failed)
     result = solve_continuous_are.results(*map(jnp.asarray, problem()))
     assert result.status == code
     assert np.isnan(result.value).all()
