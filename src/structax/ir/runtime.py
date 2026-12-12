@@ -5,10 +5,40 @@ from typing import Any
 import numpy as np
 
 from ..backends import Backend, snapshot
+from ..errors import Unsupported
 from ..kernels.declare import routine
 from .program import Output, Program, Region
 
 Array = Any
+
+
+def validate_execution(program: Program, binding, *, mode: str):
+    """Check the frozen instruction DAG, including regions and outlined calls."""
+    binding.check_current()
+    seen = set()
+
+    def visit(block, path):
+        if id(block) in seen:
+            return
+        seen.add(id(block))
+        for ins in block.body:
+            here = (*path, str(ins.op))
+            for arg in ins.inputs:
+                if isinstance(arg, Region):
+                    visit(arg, here)
+            if ins.op == "subprogram":
+                visit(dict(ins.static)["body"].program, here)
+            dtypes = tuple(v.dtype for v in ins.inputs if hasattr(v, "dtype"))
+            support = binding.supports(ins.op, dtypes=dtypes, mode=mode)
+            if support is not True:
+                reason = "unsupported" if support is False else "unverified"
+                raise Unsupported(
+                    f"{' -> '.join(here)} is {reason} for {mode} execution. "
+                    f"To select an alternative, replan with "
+                    f"rules.with_kernels(rules.kernels, mode={mode!r})"
+                )
+
+    visit(program, ())
 
 
 def run_batch(program: Program, arrays: tuple[Array, ...], backend: Backend, *, count: int):

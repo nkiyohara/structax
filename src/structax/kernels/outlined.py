@@ -49,6 +49,7 @@ def subprogram(function=None, *, algorithm_id=None):
 
 @composite_kernel(
     name="subprogram",
+    modes=("eager", "compiled"),
     result=lambda *args, body: body.outputs,
     flops=lambda *args, body: body.work.flops,
     memory=lambda *args, body: body.work.stored_entries,

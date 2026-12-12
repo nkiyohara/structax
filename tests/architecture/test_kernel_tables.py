@@ -144,3 +144,30 @@ def test_unsupported_region_dependency_and_dtype_are_refused():
     with stx.use_backend("numpy"), library.bind(by_name("numpy"), mode="compiled").use():
         with pytest.raises(Unsupported, match="compiled"):
             needs_lapack(np.eye(2))
+
+
+def test_compile_checks_nested_programs_before_backend_tracing():
+    import numpy as np
+
+    from structax import kernels as k
+    from structax.backends import by_name
+    from structax.errors import Unsupported
+    from structax.ir import Builder, Value
+    from structax.ir.runtime import validate_execution
+
+    @k.composite_kernel(result=lambda x: (x.shape, x.dtype), flops=lambda x: 1, modes=("eager",))
+    def eager_only(x):
+        return x * 2
+
+    @k.subprogram
+    def outlined(x):
+        return eager_only(x)
+
+    library = k.Kernels.compose(k.CORE, k.Kernels(eager_only))
+    binding = library.bind(by_name("jax"))
+    slot = Value((2,), np.dtype("float32"))
+    for name, call in (("subprogram", outlined), ("map", lambda x: k.map(eager_only, x, count=2))):
+        with Builder((slot,), binding=binding) as builder:
+            program = builder.finish(call(slot))
+        with pytest.raises(Unsupported, match=f"{name} -> eager_only.*compiled"):
+            validate_execution(program, binding, mode="compiled")

@@ -144,6 +144,12 @@ def exercise(name):
         alternatives = stx.Rules((cheaper, apply_double))
         eager = stx.plan(query, rules=alternatives.with_kernels(library))
         assert cheaper in eager.rules_used
+        if name == "numpy":
+            np.testing.assert_array_equal(eager.compile()(query), [6.])
+        else:
+            with pytest.raises(Unsupported, match="eager_gain.*compiled.*replan"):
+                eager.compile()
+            np.testing.assert_array_equal(eager(query), [6.])
         mode = "batched" if name == "numpy" else "compiled"
         requested = alternatives.with_kernels(library, mode=mode, device="cpu")
         selected = stx.plan(query, rules=requested)

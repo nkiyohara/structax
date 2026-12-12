@@ -48,6 +48,48 @@ def _capability(backend, name):
         "max",
     }:
         return Capability(kind, True, True, True, True)
+    # Native operations exercised by compiled programs. Keep batching and
+    # differentiation independent of the compiler contract.
+    if backend in ("jax", "torch") and name in {
+        "abs",
+        "astype",
+        "broadcast_to",
+        "cholesky",
+        "concatenate",
+        "conjugate_gradient",
+        "diagonal",
+        "div",
+        "einsum",
+        "eye",
+        "frexp",
+        "gather",
+        "ge",
+        "getitem",
+        "gt",
+        "imag",
+        "ldexp",
+        "le",
+        "log",
+        "logical_not",
+        "logical_or",
+        "lt",
+        "maximum",
+        "ne",
+        "ones",
+        "pad",
+        "reshape",
+        "solve_triangular",
+        "sqrt",
+        "sum",
+        "sum_squares",
+        "transpose",
+        "tril",
+        "verify",
+        "zeros",
+        "hermitian_banded_eigh",
+        "_semiseparable_associative_scan",
+    }:
+        return Capability(kind, True, True, None, None)
     return Capability(kind, True, None, None, None)
 
 

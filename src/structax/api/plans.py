@@ -18,7 +18,7 @@ from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import map_container
 from ..ir import Diagram, Program, Value, run
-from ..ir.runtime import run_batch
+from ..ir.runtime import run_batch, validate_execution
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..methods import Method
@@ -202,7 +202,10 @@ class Plan:
         """Compile flat numerical calls while binding shared query inputs on the host.
 
         Keywords go to `jax.jit` or `torch.compile`. NumPy has no compiler; its
-        compiled plan runs this plan, behind the same interface.
+        compiled plan runs this plan, behind the same interface. On compiler
+        backends the selected instructions must support compilation. An
+        unsupported choice raises Unsupported before tracing. To search for
+        alternatives, plan with rules.with_kernels(rules.kernels, mode="compiled").
         """
         if self.backend.name == "jax":
             from jax import jit as compile_call
@@ -210,6 +213,7 @@ class Plan:
             from torch import compile as compile_call
         else:
             return CompiledPlan(self, self._call, self._batch_records)
+        validate_execution(self._program, self.rules.bind(self.backend), mode="compiled")
         return CompiledPlan(
             self,
             compile_call(self._call, **kwargs),
