@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from inspect import signature
+from threading import RLock
 from types import MappingProxyType
 
 from .. import kernels
@@ -121,7 +122,7 @@ class Held:
     def __init__(self, assembled):
         self.graph = assembled.graph
         self.choice = assembled.choice
-        self.egraph = self.graph.operator_egraph
+        self._lock = RLock()
         count = len(self.graph.roots)
         self.forms = {
             form: (structure, tuple(i - count for i in positions))
@@ -190,6 +191,12 @@ class Held:
         return rule.body(fixed, *arguments, **extra)
 
     @cached_property
+    def egraph(self):
+        """Derivative views never intern terms in a cached forward plan."""
+        original = self.graph.operator_egraph
+        return original.fork() if original is not None and self.forms else None
+
+    @cached_property
     def _exact_forms(self):
         return {form.operators: saved for form, saved in self.forms.items()}
 
@@ -216,6 +223,10 @@ class Held:
         return saved if saved is not None else self._class_saved(operator, shape)
 
     def _class_saved(self, operator, shape=None):
+        with self._lock:
+            return self._lookup_class(operator, shape)
+
+    def _lookup_class(self, operator, shape):
         if self.egraph is None or not self.forms:
             return None
         classes = self._class_forms.get(shape)
@@ -359,6 +370,10 @@ class Held:
     @cached_property
     def _inverse_representations(self):
         """Recover selected inverse rewrites that can use a retained inner factor."""
+        with self._lock:
+            return self._index_inverses()
+
+    def _index_inverses(self):
         if self.egraph is None or not self.forms:
             return {}
         inputs = set(self.graph.inputs)

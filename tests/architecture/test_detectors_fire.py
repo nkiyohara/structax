@@ -52,6 +52,8 @@ def test_paired_controls(allowed, forbidden, kind):
         "from torch import Tensor",
         "import sys as s; s.modules.get('torch.compiler')",
         "from sys import modules as loaded; loaded['torch']",
+        "from sys import modules as loaded; 'torch._dynamo' in loaded",
+        "import sys; 'jax' not in sys.modules",
     ],
 )
 def test_framework_boundary_covers_compiler_adapters(source):
@@ -156,11 +158,29 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
             assert target in process.stdout
 
 
-@pytest.mark.parametrize("module", ["structax.implicit.roots", "structax.kernels.factor_updates"])
+@pytest.mark.parametrize(
+    "module",
+    [
+        "structax.implicit.roots",
+        "structax.kernels.factor_updates",
+        "structax.algebra.network",
+        "structax.families.test",
+        "structax.api.entry",
+        "structax.operators.builders",
+        "structax.generic.example",
+        "structax.calculus.example",
+        "structax.preconditioning.example",
+        "structax.functions.example",
+    ],
+)
 @pytest.mark.parametrize(
     "source",
     [
         "if backend.name == 'torch': pass",
+        "if backend != 'jax': pass",
+        "if getattr(backend, 'name', None) == 'jax': pass",
+        "from array_api_compat import is_torch_namespace as test; test(xp)",
+        "x.at[i].set(y)",
         "from ..backends import backend_of as pick\nif pick(x).name == 'jax': pass",
         "from ..backends import backend_of\nb = backend_of(x)\nif b.name == 'numpy': pass",
         "from array_api_compat import is_torch_array as detect\nif detect(x): pass",
@@ -262,3 +282,17 @@ def test_structured_dispatch_in_expression_language(module):
         ":dispatch:" in site
         for site in inspect_source("return_value = isinstance(a, Banded)", source, {"Banded"})
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from ..backends import jax_loops",
+        "from ..backends.jax_loops import map_slices",
+        "import structax.backends.torch_capture",
+    ],
+)
+def test_framework_helpers_stay_in_backends(source):
+    assert not inspect_source("from ..backends.base import Backend", "structax.api.entry")
+    assert any(":framework:" in site for site in inspect_source(source, "structax.api.entry"))
+    assert not inspect_source(source, "structax.backends.registration")

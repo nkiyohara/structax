@@ -7,8 +7,6 @@ from dataclasses import dataclass, fields, replace
 from inspect import signature
 from typing import Any, Literal, Protocol, runtime_checkable
 
-import numpy as np
-
 from .. import kernels
 from ..backends import by_name, snapshot
 from ..errors import PlanningError, SearchBudgetExceeded
@@ -83,7 +81,7 @@ def factor(
     symbols = tuple(Value(s.shape, s.dtype) for s in input_slots(structure))
     source = bind_inputs(structure, symbols)
     dtype = kernels.resolve_dtype(a.dtype or "real", (), backend.default_dtype)
-    key = Value((2,) if backend.name == "jax" else (), "key")
+    key = Value(backend.key_shape, "key")
     queries = tuple(_factor_query(function, source, dtype, key) for function in functions)
     question, actuals = separate_inputs(queries, backend=structure.backend)
     try:
@@ -186,9 +184,8 @@ def factor(
     like = arrays[0] if arrays else None
     for v in program.inputs:
         if v not in bindings:
-            seed = np.uint32 if backend.name == "jax" else np.int64
             bindings[v] = backend.kernels["zeros"](
-                shape=v.shape, dtype=seed if v.dtype == "key" else v.dtype, like=like
+                shape=v.shape, dtype=backend.key_dtype if v.dtype == "key" else v.dtype, like=like
             )
     results = run(program, tuple(bindings[v] for v in program.inputs), backend)
     bindings.update(

@@ -30,7 +30,6 @@ from dataclasses import dataclass, fields
 from typing import Any, Generic, Literal, TypeVar
 
 import numpy as np
-from array_api_compat import is_jax_array
 from array_api_compat import numpy as np_api
 
 from .errors import NumericalError
@@ -49,7 +48,7 @@ class ResultRuntime:
     tree = None
     array_namespace = staticmethod(lambda *args: np_api)
     canonical_dtype = staticmethod(np.dtype)
-    is_torch_array = staticmethod(lambda x: False)
+    status_reference = staticmethod(lambda codes: None)
     is_concrete = staticmethod(lambda x: True)
     is_compiling = staticmethod(lambda: False)
     asarray = staticmethod(lambda x, *, like: np.asarray(x))
@@ -166,7 +165,9 @@ class Diagnostics(PyTreeNode):
     `backward_error` is `‖b − A x‖ / (‖A‖ ‖x‖ + ‖b‖)` for a solve, per column, with
     ‖A‖ bounded from the structure, or ‖A x‖ in place of ‖A‖ ‖x‖ when no bound is known.
     `iterations` counts the steps of an iterative method. `standard_error` is the
-    estimated standard deviation of a randomized estimate. `stability_margin` is
+    estimated standard deviation of a randomized estimate. `sample_spread` is the
+    empirical standard deviation across correlated leave-one-out values. It can
+    vanish even when the estimate is inaccurate. `stability_margin` is
     the signed stability gap of a Riccati solution, positive on the stable side.
     """
 
@@ -177,6 +178,7 @@ class Diagnostics(PyTreeNode):
     residual_norm: Array = float("nan")
     rhs_norm: Array = float("nan")
     condition_estimate: Array = float("nan")
+    sample_spread: Any = None
     stability_margin: Any = None
     origin: str | None = static(default=None)
 
@@ -223,6 +225,7 @@ DiagnosticName = Literal[
     "backward_error",
     "iterations",
     "standard_error",
+    "sample_spread",
     "error_indicator",
     "residual_norm",
     "rhs_norm",
@@ -386,9 +389,7 @@ def worst_status(tree, /):
                     visit(child)
 
     visit(tree)
-    like = next((c for c in codes if ResultRuntime.is_torch_array(c)), None)
-    if like is None:
-        like = next((c for c in codes if is_jax_array(c)), None)
+    like = ResultRuntime.status_reference(codes)
     if like is not None:
         xp = ResultRuntime.array_namespace(like)
         backend = ResultRuntime.native_backend_of(like)

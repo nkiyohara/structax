@@ -512,3 +512,40 @@ def test_pathwise_sample_derivatives_keep_the_independent_root():
     _, forward = jax.jit(lambda t: jax.jvp(loss, (t,), (jnp.ones_like(t),)))(0.0)
     reverse = jax.jit(jax.grad(loss))(0.0)
     np.testing.assert_allclose([forward, reverse], expected, rtol=1e-5)
+
+
+def test_failed_group_cannot_change_existing_goals_or_rewrite_budget(monkeypatch):
+    from structax.ir import Value
+    from structax.planner.search import _Search
+
+    slot = Value((2, 2), np.dtype("float64"))
+    limits = stx.Limits()
+    engine = _Search(
+        stx.default_rules,
+        limits,
+        (slot,),
+        "numpy",
+        set(),
+        slot.dtype,
+        verify_residuals=True,
+        dense_entry_limit=4,
+    )
+    engine.refusals["existing"] = []
+    source = stx.dense(slot)
+    engine.egraph.add(source)
+    before = tuple(engine.egraph._terms)
+
+    def reject(trial, calls, rule, shared):
+        trial.rewrite_budget -= 1
+        trial.refusals["existing"].append("temporary")
+        trial.saved_inputs.add(slot)
+        trial.readout_limits["temporary"] = 7
+        trial.egraph.add(stx.inv(source))
+        raise Unsupported("rejected after expansion")
+
+    monkeypatch.setattr(_Search, "_fusion_group", reject)
+    assert engine._fusion_trial((), batched_dense_products, None) is None
+    assert engine.refusals == {"existing": []}
+    assert engine.rewrite_budget == limits.search_budget
+    assert not engine.saved_inputs and not engine.readout_limits
+    assert tuple(engine.egraph._terms) == before

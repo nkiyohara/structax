@@ -482,3 +482,29 @@ def test_signed_or_singular_middle_shares_the_hermitian_core_smoke(
     backend, promised, middle_values
 ):
     test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, middle_values)
+
+
+def test_derivative_lookup_is_independent_of_the_cached_forward_graph():
+    from concurrent.futures import ThreadPoolExecutor
+    from weakref import ref
+
+    with stx.use_backend("numpy"):
+        matrix = stx.dense(np.array([[3.0, 1.0], [1.0, 4.0]]), stx.positive_definite)
+        plan = stx.plan(stx.solve(matrix, np.ones(2)))
+        original = plan._assembled.graph.operator_egraph
+        before = tuple(original._terms)
+        reverse = Reverse(plan._assembled, plan.backend)
+        saved = reverse.saved
+        assert saved.forms and saved.egraph is not original
+        operator = next(iter(saved.forms)).operators.read()
+
+        def lookup(i):
+            return saved._class_saved(operator if i % 2 else stx.inv(operator))
+
+        with ThreadPoolExecutor(4) as pool:
+            values = list(pool.map(lookup, range(16)))
+        assert values[1] is not None and all(v == values[1] for v in values[1::2])
+        assert tuple(original._terms) == before
+        owner = ref(reverse)
+        del reverse
+        assert owner() is None

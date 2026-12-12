@@ -163,6 +163,43 @@ def arithmetic_dtype(value):
     return dtype
 
 
+def is_device_array(value):
+    """An array carrying its own execution backend rather than host input data."""
+    return is_jax_array(value) or is_torch_array(value)
+
+
+def host_array(value):
+    """Detach storage for serialization, resolving lazy conjugate and sign views."""
+    if is_torch_array(value):
+        value = value.detach().resolve_conj().resolve_neg().cpu().numpy()
+    return np.asarray(value)
+
+
+def status_reference(codes):
+    """Choose the device on which to aggregate concrete and traced statuses."""
+    return next(
+        (c for c in codes if is_torch_array(c)), next((c for c in codes if is_jax_array(c)), None)
+    )
+
+
+def run_domain(function, args, kwargs):
+    """Leave a tracing compiler for a domain call that may build and execute plans."""
+    if "torch._dynamo" in modules:
+        from .torch import outside_compiler
+
+        return outside_compiler(function, args, kwargs)
+    return function(*args, **kwargs)
+
+
+def static_union(existing, additions):
+    """Construct immutable metadata once outside a tracing compiler's tensor graph."""
+    if capturing_graph():
+        from .torch import static_union as build
+
+        return build(existing, additions)
+    return existing.union(additions)
+
+
 def capturing_graph() -> bool:
     """Detect Dynamo before a query has inputs, without importing an optional runtime."""
     compiler = modules.get("torch.compiler")
@@ -335,7 +372,7 @@ def _checkify(status, message):
 ResultRuntime.native_backend_of = staticmethod(native_backend_of)
 ResultRuntime.canonical_dtype = staticmethod(canonical_dtype)
 ResultRuntime.array_namespace = staticmethod(array_namespace)
-ResultRuntime.is_torch_array = staticmethod(is_torch_array)
+ResultRuntime.status_reference = staticmethod(status_reference)
 if "jax" in _backends:
     from jax import tree_util
 

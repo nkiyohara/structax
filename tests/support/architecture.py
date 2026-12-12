@@ -28,7 +28,21 @@ DOMAINS = (
     "interop",
 )
 
-NUMERICAL = (set(DOMAINS) | {"kernels"}) - BOUNDARIES
+NUMERICAL = (
+    set(DOMAINS)
+    | LANGUAGE
+    | {
+        "kernels",
+        "api",
+        "families",
+        "functions",
+        "calculus",
+        "generic",
+        "integrations",
+        "preconditioning",
+        "serialization",
+    }
+) - BOUNDARIES
 
 
 def qualified(node, bindings):
@@ -122,6 +136,10 @@ class Inspection(ast.NodeVisitor):
         if root != "structax":
             return
         package = path.partition(".")[0]
+        if package == "backends" and self.owner not in BOUNDARIES:
+            parts = path.split(".")
+            if len(parts) > 1 and parts[1].split("_")[0] in FRAMEWORKS | {"numpy"}:
+                self.record("framework", target)
         if self.owner in FOUNDATION and package not in FOUNDATION:
             self.record("upward", target)
         if self.owner in CORE and (
@@ -178,9 +196,12 @@ class Inspection(ast.NodeVisitor):
             and node.args[1].value == "name"
         ):
             self.record("backend", ast.unparse(node))
-        if self.owner in NUMERICAL and qualified(node.func, self.bindings).split(".")[-1] in {
+        if self.owner not in BOUNDARIES and function.split(".")[-1] in {
             "is_torch_array",
             "is_jax_array",
+            "is_jax_namespace",
+            "is_torch_namespace",
+            "is_numpy_namespace",
         }:
             self.record("backend", ast.unparse(node))
         target = dynamic_import(node, self.bindings, self.package, self.module)
@@ -206,6 +227,18 @@ class Inspection(ast.NodeVisitor):
                 self.record("dispatch", symbol)
 
     def visit_Compare(self, node):
+        for left, op, right in zip(
+            (node.left, *node.comparators[:-1]), node.ops, node.comparators, strict=True
+        ):
+            if (
+                isinstance(op, (ast.In, ast.NotIn))
+                and qualified(right, self.bindings) == "sys.modules"
+            ):
+                self.framework_lookup(left)
+        if self.owner not in BOUNDARIES:
+            for term in (node.left, *node.comparators):
+                if isinstance(term, ast.Constant) and term.value in FRAMEWORKS | {"numpy"}:
+                    self.record("backend", ast.unparse(node))
         # The kernel registry uses backend names in fingerprints and diagnostics.
         if self.owner == "kernels":
             for part in ast.walk(node):
@@ -226,7 +259,15 @@ class Inspection(ast.NodeVisitor):
 
     def visit_Attribute(self, node):
         if (
-            (self.owner in CORE or self.owner in NUMERICAL - {"kernels"})
+            self.owner not in BOUNDARIES
+            and node.attr in {"set", "add", "multiply", "min", "max"}
+            and isinstance(node.value, ast.Subscript)
+            and isinstance(node.value.value, ast.Attribute)
+            and node.value.value.attr == "at"
+        ):
+            self.record("backend", ast.unparse(node))
+        if (
+            (self.owner in CORE or self.owner in (set(DOMAINS) - BOUNDARIES))
             and node.attr == "name"
             and self.is_backend(node.value)
         ):

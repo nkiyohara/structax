@@ -512,7 +512,8 @@ def reduction(
         linearize=linearize,
         offer=offer,
         proof=theorem or proof,
-        guarantee=guarantee or ("numerical" if method is not None else "exact"),
+        guarantee=guarantee
+        or ("numerical" if method is not None and not method.exact else "exact"),
         shares=shares,
         pattern=subject,
         reference=reference,

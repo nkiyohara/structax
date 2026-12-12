@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 import torch
@@ -266,10 +267,15 @@ def _capture_loop(condition, step, initial):
     code with states of two shapes, as it does for a second plan, it would make
     the sizes symbolic, and Inductor cannot lower a loop that carries them.
     """
+    with _capture_scope(), torch._dynamo.config.patch(automatic_dynamic_shapes=False):
+        return torch.while_loop(condition, step, initial)
+
+
+@contextmanager
+def _capture_scope():
     token = _capturing.set(True)
     try:
-        with torch._dynamo.config.patch(automatic_dynamic_shapes=False):
-            return torch.while_loop(condition, step, initial)
+        yield
     finally:
         _capturing.reset(token)
 

@@ -1874,3 +1874,40 @@ def test_torch_core_reuses_checked_factor_for_solve_and_derivatives(monkeypatch,
     value, vjp = torch.func.vjp(checked, *args)
     torch.testing.assert_close(vjp(value), torch.func.vjp(expected, *args)[1](value))
     assert len(calls) == 2
+
+
+def test_square_root_divided_difference_rejects_a_zero_eigenspace_without_dividing():
+    from types import SimpleNamespace
+
+    from structax.calculus.differentials import divided_differences
+
+    values = ir.Value((2,), np.dtype("float64"))
+    with stx.use_backend("numpy"), ir.Builder((values,)) as trace:
+        roots = k.sqrt(values)
+        slopes = divided_differences(
+            SimpleNamespace(name="sqrtm"), values, roots, values[0], roots[0]
+        )
+        program = trace.finish(slopes)
+    with np.errstate(divide="raise", invalid="raise"):
+
+        def evaluate(first):
+            data = np.array([first, 4.0])
+            return ir.run(program, (data,), backend_of(data))[0]
+
+        valid = evaluate(1.0)
+        failed = evaluate(0.0)
+    assert valid.status == Status.OK and failed.status == Status.UNRESOLVED
+    np.testing.assert_allclose(valid.value, [0.5, 1 / 3], rtol=1e-14)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex128])
+def test_prefix_sum_keeps_precision_and_has_linear_cost(backend, dtype):
+    data = np.arange(1, 13, dtype=dtype).reshape(6, 2)
+    with stx.use_backend(backend.name):
+        slot = ir.Value(data.shape, data.dtype)
+        with ir.Builder((slot,)) as trace:
+            program = trace.finish(k.prefix_sum(slot))
+        value = k.prefix_sum(backend.array(data))
+    assert int(program.work.flops) == data.size
+    assert canonical_dtype(value) == data.dtype
+    np.testing.assert_array_equal(np.asarray(value), np.cumsum(data, axis=0))

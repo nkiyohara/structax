@@ -29,7 +29,8 @@ specs = default_rules.kernels.specs
 tables = [default_rules.bind(b).table for b in backends]
 helpers = {{"dtype_of", "scan", "solve_checked", "matrix_exp", "bicgstab",
            "chebyshev", "flexible_cg"}}
-assert len(specs) == 173
+assert len(specs) == 174
+assert "prefix_sum" in specs
 for b, table, original in zip(backends, tables, native):
     assert dict(b.kernels) == original
     assert set(table) == specs.keys() | helpers

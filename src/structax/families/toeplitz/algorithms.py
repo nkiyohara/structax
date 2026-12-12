@@ -126,11 +126,8 @@ def toeplitz_grid_values(h, *, grid, orientation, singular, hermitian, backend):
     else:
         result = xp.linalg.eigvals(values).reshape((-1,))
         # Query order is descending magnitude, then descending real and imaginary parts.
-        if backend.name == "torch":
-            for key in (k.imag, k.real, k.abs):
-                result = k.gather(result, xp.argsort(key(result), descending=True, stable=True))
-        else:
-            result = result[xp.lexsort((-k.imag(result), -k.real(result), -k.abs(result)))]
+        for key in (k.imag, k.real, k.abs):
+            result = k.gather(result, xp.argsort(key(result), descending=True, stable=True))
     return result, valid
 
 
@@ -192,9 +189,7 @@ def toeplitz_grid_diagonal(h, *, grid, orientation, periodic, offset, backend):
         (a - b) % n if periodic else a - b + n - 1 for a, b, n in zip(ic, jc, grid, strict=True)
     )
     indices = (*lag, i % r, j % c)
-    if backend.name == "torch":
-        xp = array_namespace(h)
-        indices = tuple(xp.as_tensor(index, device=h.device) for index in indices)
+    indices = tuple(backend.place_indices(index, like=h) for index in indices)
     return h[indices]
 
 

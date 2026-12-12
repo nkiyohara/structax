@@ -19,6 +19,8 @@ from ..rules.forwarding import as_original
     Sample,
     when=positive_definite,
     method=Method,
+    # The reduction is an identity. A delegated iteration carries its own guarantee.
+    guarantee="exact",
     proof="Structax.SamplingLsq.perturb_and_map",
     reference="G. Papandreou and A. L. Yuille, Gaussian Sampling by Local Perturbations (2010)",
 )

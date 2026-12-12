@@ -10,11 +10,10 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
-from array_api_compat import is_jax_array, is_torch_array
 
 from ..algebra import TensorNetwork, TensorNode, Wire
 from ..api.defaults import default_rules
-from ..backends import by_name, canonical_dtype, use_backend
+from ..backends import by_name, canonical_dtype, host_array, is_device_array, use_backend
 from ..errors import Unsupported
 from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
@@ -134,9 +133,7 @@ def _encode(value, array=None, *, records=None):
             return {"callable": f"{module}.{qualified}" if qualified else _type_name(kind)}
         if is_dataclass(value) and not isinstance(value, type):
             return {"record": [_type_name(kind), _record(value, child)]}
-    elif (
-        isinstance(value, (np.ndarray, np.generic)) or is_torch_array(value) or is_jax_array(value)
-    ):
+    elif isinstance(value, (np.ndarray, np.generic)) or is_device_array(value):
         return {"array": array(value)}
     raise Unsupported(
         f"Cannot checkpoint {kind.__name__}; rebuild it and any Python callables in code, "
@@ -204,9 +201,7 @@ def _decode_scalar(data):
 
 
 def _array_on_host(value):
-    if is_torch_array(value):
-        value = value.detach().resolve_conj().resolve_neg().cpu().numpy()
-    result = np.asarray(value)
+    result = host_array(value)
     _array_dtype(result.dtype)
     return result
 

@@ -690,7 +690,9 @@ still has its own numerical checks.
 When a sweep is unavailable the randomized sketch uses at most
 `max(1, n - 1)` columns. Leave-one-out samples share data. Even linearly
 independent probes can give identical samples with a common error.
-The sampling standard error is therefore unavailable (`NaN`). The status
+The sampling standard error is therefore unavailable (`NaN`).
+`diagnostics.sample_spread` gives the sample standard deviation across those
+leave-one-out values. It can be zero for an inaccurate estimate. The status
 `OK` means that the actions and numerical checks succeeded.
 
 Here the operator is a Gauss–Newton

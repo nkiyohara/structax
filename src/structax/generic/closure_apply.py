@@ -307,6 +307,8 @@ def solve_permutation(a: Inverse, vector: Array) -> Array:
     QuadraticForm,
     batchable=True,
     method=Method,
+    # The reduction is an identity. A delegated iteration carries its own guarantee.
+    guarantee="exact",
     offer=lambda q: Apply(operator=q.operator, vector=q.vector, method=q.method, key=q.key),
     proof="Structax.Closure.quad_from_apply",
 )

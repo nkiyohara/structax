@@ -3,6 +3,7 @@
 from dataclasses import replace
 from math import prod
 
+from ..backends import by_name
 from ..kernels.cost import Work
 
 
@@ -17,7 +18,7 @@ def _batch_work(work, count, *, sequential=False):
 
 def _batch_cost(cost, shape, backend):
     def scale(work):
-        return _batch_work(work, prod(shape), sequential=backend == "numpy")
+        return _batch_work(work, prod(shape), sequential=not by_name(backend).supports_implicit_ad)
 
     return replace(
         cost,

@@ -183,15 +183,8 @@ def _double_covariance(pair):
 
 
 def _compose_doublings(pair, steps, backend):
-    if backend != "jax":
-        for _ in range(int(steps)):
-            pair = _double_covariance(pair)
-        return pair
-
-    from ...backends.jax_loops import checkpointed_repeat
-
     # 64² covers the doublings needed for products of finite float64 inputs.
-    return checkpointed_repeat(_double_covariance, pair, steps, group_size=64, groups=64)
+    return backend.checkpointed_repeat(_double_covariance, pair, steps, group_size=64, groups=64)
 
 
 def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array, Array]]:
@@ -275,7 +268,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
     )
     status = xp.where((status == 0) & ~xp.isfinite(dt), int(Status.UNRESOLVED), status)
     diagnostics = Diagnostics(origin="van_loan_step")
-    backend = backend_of(drift).name
+    backend = backend_of(drift)
     if scaling == "auto":
         magnitude = xp.max(xp.abs(drift))
         unit = xp.where(magnitude > 0, magnitude, 1)
@@ -324,32 +317,19 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
         return transition, covariance
 
     def checked(interval, code):
-        if backend == "jax":
-            from ...backends.jax_loops import cond
-
-            def invalid(t):
-                missing = xp.full_like(drift, float("nan"))
-                return missing, missing
-
-            f, q = cond(code == 0, step, invalid, interval)
-        elif code == 0:
-            f, q = step(interval)
-        else:
+        def invalid():
             missing = xp.full_like(drift, float("nan"))
-            return missing, missing, code
+            return missing, missing
+
+        f, q = backend.cond(code == 0, lambda: step(interval), invalid)
         resolved = xp.all(xp.isfinite(f)) & xp.all(xp.isfinite(q))
         code = xp.where((code == 0) & ~resolved, int(Status.UNRESOLVED), code)
         return xp.where(code == 0, f, float("nan")), xp.where(code == 0, q, float("nan")), code
 
     if not len(dt.shape):
         f, q, status = checked(dt, status)
-    elif backend == "jax":
-        from ...backends.jax_loops import map_slices
-
-        f, q, status = map_slices(checked, dt, status, count=dt.shape[0])
     else:
-        rows = [checked(t, code) for t, code in zip(dt, status, strict=True)]
-        f, q, status = (xp.stack(column) for column in zip(*rows, strict=True))
+        f, q, status = backend.map_slices(checked, dt, status, count=dt.shape[0])
     return Result((f, q), status, diagnostics, _masked=True)
 
 

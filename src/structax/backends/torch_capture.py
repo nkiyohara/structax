@@ -24,13 +24,12 @@ from sys import stdlib_module_names
 from types import CodeType, FunctionType, ModuleType, SimpleNamespace
 
 from torch import Tensor
-from torch.compiler import assume_constant_result, disable, is_compiling
+from torch.compiler import assume_constant_result, is_compiling
 from torch.nn import Module
 from torch.utils._pytree import tree_flatten
 
-from ..result import values
 from . import by_name
-from .torch import nonstrict, numpy_dtype, own_code
+from .torch import nonstrict
 
 # Functions of these packages are not followed as helpers of a builder, nor their objects.
 _LIBRARIES = frozenset({"structax", "torch", "numpy", *stdlib_module_names})
@@ -63,42 +62,6 @@ def _begin_trial():
     trial = _Trial()
     trial.token = _trial.set(trial)
     return True
-
-
-@disable
-def plan_outside_dynamo(make_runner, *args):
-    return make_runner(*args)
-
-
-def bind_tensors(layout, count):
-    """Prepare the static PyTree matcher used when Dynamo traces a prebuilt plan."""
-    slots, tree = tree_flatten(layout)
-
-    def bind(queries):
-        arrays = [None] * count
-        for slot, value in zip(slots, tree.flatten_up_to(queries), strict=True):
-            if not isinstance(value, Tensor) or tuple(value.shape) != slot.shape:
-                raise ValueError("The query structure differs from this plan")
-            dtype = numpy_dtype(value.dtype)
-            if not (dtype.kind in "iu" if slot.dtype == "key" else dtype == slot.dtype):
-                raise ValueError("The query dtype differs from this plan")
-            previous = arrays[slot.index]
-            if previous is not None and previous is not value:
-                raise ValueError("This plan shares an input array at two query paths")
-            arrays[slot.index] = value
-        return tuple(arrays)
-
-    return bind
-
-
-def trace_flat_call(function):
-    """Keep static SSA bookkeeping outside Dynamo while AOT traces tensor operations."""
-    traced = nonstrict(function)
-
-    def call(*arrays):
-        return traced(*arrays)
-
-    return own_code(call)
 
 
 def _graphable(value):
@@ -187,11 +150,9 @@ def _captures(fn, seen=()):
 
 @assume_constant_result
 def prepare_compute(computed):
-    """Prepare the traced boundary of a compute function, once per set of captures."""
+    """Keep captured objects with their graph, independent of earlier compilations."""
     by_name("torch")
     captures = _captures(computed.build_queries)
-    if getattr(computed, "_torch_trace", (None,))[0] == captures:
-        return True
     # The objects a trace names stay alive for as long as its graph may run.
     objects = {}
 
@@ -200,10 +161,7 @@ def prepare_compute(computed):
             build = captures.bind(objects, state, computed.bind_factory)
             args = tuple(_received(objects, *arg) for arg in args)
             kwargs = {name: _received(objects, *arg) for name, arg in kwargs.items()}
-            return values(
-                computed._query_results(build(*args, **kwargs)),
-                errors=computed._values_errors,
-            )
+            return computed.execute(build(*args, **kwargs))
         except Exception as error:
             # A compiled graph that calls this function, and AOT, raise as usual.
             trial = _trial.get()
@@ -212,8 +170,8 @@ def prepare_compute(computed):
             trial.error = error
             return None
 
-    evaluate.__name__ = getattr(computed, "__name__", "compute")
-    object.__setattr__(computed, "_torch_trace", (captures, nonstrict(evaluate), objects))
+    evaluate.__name__ = getattr(computed.build_queries, "__name__", "compute")
+    computed.trace = captures, nonstrict(evaluate), objects
     return True
 
 
@@ -230,8 +188,8 @@ def _raise_failure():
 
 @assume_constant_result
 def _remember(computed, value):
-    computed._torch_trace[2][id(value)] = value
-    return id(value)
+    computed.trace[2][id(value)] = value
+    return True
 
 
 @assume_constant_result
@@ -257,11 +215,11 @@ def _hand(computed, value, path=()):
     if type(value) is dict:
         items = {name: _hand(computed, item, path) for name, item in value.items()}
         return "dict", None, items
-    # Arithmetic gives the key no source: Dynamo cannot guard a value it assumed.
-    key = value if module else _remember(computed, value) + 0
+    if not module:
+        _remember(computed, value)
+    key = value if module else id(value)
     if any(value is seen for seen in path) or not _followed(value, bool(path)):
-        # Nothing of the object is visible to guard except which object it is.
-        return "object", key + 0 * id(value), None
+        return "object", id(value), None
     fields = {
         name: _hand(computed, item, (*path, value))
         for name, item in vars(value).items()
@@ -293,7 +251,7 @@ def _received(objects, kind, value, fields):
 def compiled_compute(computed, receiver, args, kwargs):
     """Run a compute function where Dynamo is tracing."""
     prepare_compute(computed)
-    captures, evaluate, _ = computed._torch_trace
+    captures, evaluate, _ = computed.trace
     if receiver is not None:
         args = (receiver, *args)
     handed = (

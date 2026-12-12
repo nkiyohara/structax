@@ -104,7 +104,9 @@ def assume(a: "Operator", *properties: Property) -> "Operator":
         a.dtype == "complex" or getattr(a.dtype, "kind", None) == "c"
     ):
         raise ValueError("symplectic requires a real operator")
-    return replace(a, properties=a.properties.union(properties))
+    from .backends import static_union
+
+    return replace(a, properties=static_union(a.properties, properties))
 
 
 def shape_conflict(shape, properties):

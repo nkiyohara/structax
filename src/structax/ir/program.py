@@ -267,10 +267,21 @@ def column_loops(program: Program | Region) -> int:
     work for a dense action. Ordinary batch and block maps are not column loops.
     """
 
-    return sum(
-        int(ins.op == "map" and dict(ins.static).get("column_loop", False))
-        for ins in instructions(program.body)
-    )
+    counts = {}
+
+    def count(block):
+        # A shared body can be called exponentially often in a compact DAG.
+        # Price each call, computing the count only once per unique definition.
+        key = id(block)
+        if key not in counts:
+            counts[key] = sum(
+                int(ins.op == "map" and dict(ins.static).get("column_loop", False))
+                + sum(count(child) for child in ins.blocks())
+                for ins in block.body
+            )
+        return counts[key]
+
+    return count(program)
 
 
 def dependencies(operands):

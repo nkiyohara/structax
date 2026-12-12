@@ -9,13 +9,13 @@ from operator import index
 from typing import Any
 
 import numpy as np
-from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
 from ..backends import (
     arithmetic_dtype,
     backend_of,
     canonical_dtype,
+    is_device_array,
     native_backend_of,
     working_dtype,
 )
@@ -87,7 +87,7 @@ def _full_slice(key):
 def _selection_source(operator, *keys):
     """Find a native array to place selection indices alongside."""
     for array in (*array_leaves(operator), *keys):
-        if is_jax_array(array) or is_torch_array(array):
+        if is_device_array(array):
             return array
     return None
 

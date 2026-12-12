@@ -167,9 +167,10 @@ def test_exchangeable_trace_has_two_residual_projections(backend, complex_, rank
         stx.trace(a, method=stx.XTrace(8), key=seed), limits=stx.Limits(max_dense_entries=0)
     )
     assert_ok_value(result, np.mean(samples), rtol=2e-10, atol=2e-11)
+    assert np.isnan(to_host_array(result.diagnostics.standard_error))
     np.testing.assert_allclose(
-        to_host_array(result.diagnostics.standard_error),
-        np.std(samples, ddof=1) / 2,
+        to_host_array(result.diagnostics.sample_spread),
+        np.std(samples, ddof=1),
         rtol=2e-10,
         atol=2e-11,
     )

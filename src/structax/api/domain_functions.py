@@ -5,6 +5,7 @@ from functools import update_wrapper
 from inspect import Parameter, signature
 from typing import Any, Literal, get_args, get_origin
 
+from ..backends import run_domain
 from ..result import Result, values
 
 
@@ -73,16 +74,7 @@ class DomainFunction:
         return bound
 
     def __call__(self, /, *args, **kwargs):
-        if "torch._dynamo" in sys.modules:
-            # Domain code plans queries, iterates to tolerances that depend on the
-            # data and checks statuses, none of which Dynamo can trace. Once a
-            # compiler is in use it may trace this call, or run it and trace what
-            # it calls. Either way the computation runs as ordinary Python: Dynamo
-            # breaks its graph around it, and the queries inside run their plans.
-            from ..backends.torch import outside_compiler
-
-            return outside_compiler(self._evaluate, args, kwargs)
-        return self._evaluate(*args, **kwargs)
+        return run_domain(self._evaluate, args, kwargs)
 
     def _evaluate(self, /, *args, **kwargs):
         receiver = self._instance

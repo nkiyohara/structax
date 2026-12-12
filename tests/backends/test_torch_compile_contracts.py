@@ -638,7 +638,7 @@ def test_nested_and_concurrent_capture_errors_stay_local():
         list(pool.map(trial, ("first", "second")))
 
 
-def test_loop_capture_is_local_and_resets_on_failure(monkeypatch):
+def test_loop_capture_is_local_and_resets_on_failure():
     from concurrent.futures import ThreadPoolExecutor
 
     from structax.backends import torch_loops
@@ -646,12 +646,8 @@ def test_loop_capture_is_local_and_resets_on_failure(monkeypatch):
     with ThreadPoolExecutor(max_workers=1) as pool:
         assert not pool.submit(torch_loops._capturing.get).result()
 
-        def fail(*args):
+        with pytest.raises(RuntimeError, match="loop capture failed"), torch_loops._capture_scope():
             assert torch_loops._capturing.get()
             assert not pool.submit(torch_loops._capturing.get).result()
             raise RuntimeError("loop capture failed")
-
-        monkeypatch.setattr(torch, "while_loop", fail)
-        with pytest.raises(RuntimeError, match="loop capture failed"):
-            torch_loops._capture_loop(None, None, ())
         assert not torch_loops._capturing.get()

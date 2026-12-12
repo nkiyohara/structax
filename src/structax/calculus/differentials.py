@@ -9,7 +9,7 @@ from functools import reduce
 from .. import kernels
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..ir import ask, require
+from ..ir import ask, guard, require
 from ..methods import SLQ, Hutchinson, Lanczos
 from ..methods import tolerance as method_tolerance
 from ..operators import (
@@ -366,7 +366,11 @@ def divided_differences(function, values, f, lam, f_lam):
     """Column j of the first divided differences of f on the eigenvalues:
     (f(λᵢ) − f(λⱼ)) / (λᵢ − λⱼ), and f′(λᵢ) where λᵢ = λⱼ."""
     if function.name == "sqrtm":
-        return 1 / (f + f_lam)
+        # The square root has no bounded Fréchet derivative on a zero
+        # eigenspace. Do not evaluate a reciprocal at that pole, even in AD.
+        denominator = f + f_lam
+        regular = kernels.ne(denominator, 0) & kernels.isfinite(denominator)
+        return guard(1 / kernels.where(regular, denominator, 1), require(kernels.all(regular)))
     delta = values - lam
     # The midpoint slope has quadratic relative error in a close pair. It also
     # gives the derivative on an entire repeated-eigenvalue subspace.
@@ -421,11 +425,7 @@ def inverse_diagonal_variation(fixed, varied):
         dy[:-1] * kernels.flip(first[1:]) + last[:-1] * kernels.flip(dx[1:]), before=1
     )
     terms = (changes - (products - shifted) * dx[0] / first[0]) / first[0]
-    n = first.shape[0]
-    prefix = Toeplitz(
-        kernels.ones((n,), dtype=terms.dtype), kernels.zeros((1,), dtype=terms.dtype), n
-    )
-    return prefix.matvec(terms)
+    return kernels.prefix_sum(terms)
 
 
 def toeplitz_coordinates(a: Toeplitz):

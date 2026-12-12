@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator
+from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
@@ -138,6 +139,34 @@ class OperatorEGraph:
         self.deferred_rewrites = False
         self._lifted: dict[int, dict[tuple[int, ...], bool]] = {}
         self._lift_versions: dict[int, tuple] = {}
+
+    def fork(self):
+        """Independent indexes over identical immutable terms and array slots.
+
+        A suspended saturation generator belongs to its original search. A
+        reader may still intern views in the copy without resuming that work.
+        """
+        other = copy(self)
+        for name, value in vars(self).items():
+            if isinstance(value, dict):
+                table = value.copy()
+                for key, bucket in value.items():
+                    if isinstance(bucket, (dict, list, set)):
+                        table[key] = bucket.copy()
+                setattr(other, name, table)
+            elif isinstance(value, list):
+                setattr(
+                    other, name, [item.copy() if isinstance(item, list) else item for item in value]
+                )
+            elif isinstance(value, set):
+                setattr(other, name, value.copy())
+        other._running = None
+        if self._rewrites is not None:
+            meter = self._incidence
+            other._incidence = replace(
+                meter, incidence=meter.incidence.copy(), layouts=meter.layouts.copy()
+            )
+        return other
 
     def find(self, i: int) -> int:
         """Canonical class id of an interned term."""

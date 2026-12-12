@@ -9,6 +9,7 @@ expansion finished within the budget.
 
 from collections import deque
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import fields, replace
 from functools import lru_cache
 from inspect import Parameter, signature
@@ -55,6 +56,7 @@ from ..rules.forms import FormRequest, in_entry_template, working_dense
 from ..rules.forwarding import as_original
 from .expand import expand
 from .extract import assemble_feasible, extract
+from .formation import forms_coefficient
 from .fuse import fuse
 from .fusion import ColumnAgreement
 from .goals import (
@@ -388,33 +390,43 @@ class _Search:
             raise ValueError(message) from exc
 
     def _fusion_trial(self, calls, rule, shared):
-        # Expanding subqueries only appends cache entries. Restore those on a
-        # failed trial so an unavailable fusion cannot consume another goal's budget.
-        caches = (
-            self.candidates,
-            self.refusals,
-            self.placeholders,
-            self.slices,
-            self.mapped_values,
-            self.schemas,
-        )
-        sizes = tuple(map(len, caches))
+        # Explore in an isolated search. Interning may merge existing classes,
+        # write to earlier refusal lists and spend rewrite or incidence budget.
+        if not self.egraph.complete:
+            return None
+        trial = copy(self)
+        for name, value in vars(self).items():
+            if isinstance(value, (dict, set)):
+                setattr(trial, name, value.copy())
+        trial.refusals = {goal: list(reasons) for goal, reasons in self.refusals.items()}
+        trial.saved_forms = {key: dict(forms) for key, forms in self.saved_forms.items()}
+        trial.egraph = self.egraph.fork()
+        trial.properties = trial.egraph.properties
+        trial.context = trial.builder(self.context.inputs)
         try:
-            return self._fusion_group(calls, rule, shared)
+            with trial.context:
+                result = trial._fusion_group(calls, rule, shared)
         except SearchBudgetExceeded:
             raise
         except (Unsupported, PlanningError):
-            if not self.complete:
+            if not trial.complete or not trial.egraph.complete:
                 raise SearchBudgetExceeded(
                     "plan",
                     rule.name,
                     ("fusion goal budget exhausted",),
                     ("increase Limits.search_budget",),
-                )
-            for cache, size in zip(caches, sizes, strict=True):
-                while len(cache) > size:
-                    cache.popitem()
+                ) from None
             return None
+        # Existing GoalGraph instances retain these containers by identity.
+        for name, value in vars(self).items():
+            if isinstance(value, (dict, set)):
+                value.update(getattr(trial, name))
+        self.egraph.__dict__.update(vars(trial.egraph))
+        self.rewrite_budget = trial.rewrite_budget
+        self.skipped_column_loops |= trial.skipped_column_loops
+        self.deferred_forms |= trial.deferred_forms
+        self.complete &= trial.complete
+        return result
 
     def _fusion_group(self, calls, rule, shared):
         group = tuple(call.query for call in calls)
@@ -458,6 +470,8 @@ class _Search:
             self.default_dtype,
             self.limits.cost_model,
         )
+        if forms_coefficient(operator, body, holes, self.dense_entry_limit):
+            raise Unsupported(f"{rule.name} exceeds Limits.max_dense_entries")
         if any(ins.op not in self.available for ins in instructions(body)):
             raise Unsupported(f"{rule.name} has an unavailable kernel")
         if reason := _kernel_requirement(body, self.binding):
@@ -1433,12 +1447,15 @@ class _Search:
         n = prod(map(int, a.shape))
         if n <= self.dense_entry_limit:
             return False
+        self._refuse_formation(owner, rule, n)
+        return True
+
+    def _refuse_formation(self, owner, rule, n):
         why = (
             f"forming the matrix needs {n:,} entries; "
             f"Limits.max_dense_entries is {self.dense_entry_limit:,}"
         )
         self.refusals[owner].append(Refusal(owner, rule, why, entries=n))
-        return True
 
     def _request(self, owner, rule, request):
         if isinstance(request.operators, FormRequest):
@@ -1654,6 +1671,15 @@ class _Search:
                 body, work, size, seconds = fragment(
                     traced, values, args, checks, self.default_dtype, self.limits.cost_model
                 )
+                if forms_coefficient(
+                    operator,
+                    body,
+                    holes,
+                    self.dense_entry_limit,
+                    result=result if query is None else None,
+                ):
+                    self._refuse_formation(goal, rule, prod(map(int, operator.shape)))
+                    continue
                 unavailable = next(
                     (ins.op for ins in instructions(body) if ins.op not in self.available), None
                 )

@@ -12,6 +12,7 @@ from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
 from ..backends import by_name, capturing_graph, storage_backend
+from ..backends.capture import ComputeBoundary
 from ..errors import PlanningError
 from ..ir import Diagram
 from ..kernels.cost import Cost
@@ -64,7 +65,7 @@ _P = ParamSpec("_P")
 class _ComputePolicy(Generic[_P]):
     """A query builder with a reusable execution policy."""
 
-    bind_factory = staticmethod(bind_factory)
+    _capture: ComputeBoundary
     build_queries: Callable[_P, Any]
     errors: Literal["nan", "raise"]
     _values_errors: Literal["nan", "raise"] | None
@@ -73,7 +74,15 @@ class _ComputePolicy(Generic[_P]):
     limits: Limits
 
     def __init__(self, function, *, errors, verify_residuals, rules, limits):
+        execute = partial(
+            compute,
+            errors=... if errors is None else errors,
+            verify_residuals=verify_residuals,
+            rules=rules,
+            limits=limits,
+        )
         for name, value in (
+            ("_capture", ComputeBoundary(function, bind_factory, execute)),
             ("build_queries", function),
             ("errors", "nan" if errors is None else errors),
             ("_values_errors", errors),
@@ -92,9 +101,7 @@ class _ComputePolicy(Generic[_P]):
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         if capturing_graph():
-            from ..backends.torch_capture import compiled_compute
-
-            return compiled_compute(self, None, args, kwargs)
+            return self._capture(None, args, kwargs)
         query = self.build_queries(*args, **kwargs)
         planned = self._builder_plan(query, args, kwargs)
         return planned(
@@ -104,14 +111,6 @@ class _ComputePolicy(Generic[_P]):
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
         query = self.build_queries(*args, **kwargs)
         return self._builder_plan(query, args, kwargs).results(query)
-
-    def _query_results(self, query):
-        return results(
-            query,
-            verify_residuals=self.verify_residuals,
-            rules=self.rules,
-            limits=self.limits,
-        )
 
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
         query = self.build_queries(*args, **kwargs)
@@ -209,9 +208,7 @@ class ComputeFunction(_ComputePolicy[_P]):
         return super()._execute(*args, **kwargs)
 
     def _bound(self, instance, /, *args, **kwargs):
-        from ..backends.torch_capture import compiled_compute
-
-        return compiled_compute(self, instance, args, kwargs)
+        return self._capture(instance, args, kwargs)
 
     def __set_name__(self, owner, name):
         object.__setattr__(self, "_attribute", name)
@@ -611,11 +608,9 @@ def plan(
 
 
 def _static_plan(structure, rules, limits, verify_residuals):
-    if structure.backend == "torch":
-        from ..backends.torch_capture import plan_outside_dynamo
-
-        return plan_outside_dynamo(_bound_plan, structure, rules, limits, verify_residuals)
-    return _bound_plan(structure, rules, limits, verify_residuals)
+    return by_name(structure.backend).plan_static(
+        _bound_plan, structure, rules, limits, verify_residuals
+    )
 
 
 def _bound_plan(structure, rules, limits, verify_residuals):

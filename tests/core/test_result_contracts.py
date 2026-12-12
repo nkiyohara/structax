@@ -202,3 +202,21 @@ def test_reject_integer_output_before_executing_a_sibling_callback():
             assert not calls
         np.testing.assert_array_equal(mixed.results(b)["action"].unwrap(), 2 * b)
         assert len(calls) == 1
+
+
+def test_numerical_rule_without_a_named_method_is_not_exact():
+    from structax.operators import Diagonal
+    from structax.queries import Trace
+    from structax.rules import Rules, reduction
+
+    @reduction(Trace, guarantee="numerical")
+    def estimate(a: Diagonal):
+        return a.values[0] * int(a.shape[0])
+
+    query = stx.trace(stx.diag(np.arange(1.0, 5.0)))
+    plan = stx.plan(query, rules=Rules((estimate,)))
+    assert not plan.methods and not plan.exact
+    np.testing.assert_equal(np.asarray(plan(query)), 4.0)
+    exact = stx.plan(query)
+    assert exact.exact
+    np.testing.assert_equal(np.asarray(exact(query)), 10.0)

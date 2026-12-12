@@ -43,7 +43,7 @@ def native_kind(name):
     return "callback" if name in {"call", "call_adjoint", "call_if"} else "primitive"
 
 
-def array_capability(name, *, ordered_transforms):
+def array_capability(name):
     """Common native array operations with separately verified transform orders."""
     kind = native_kind(name)
     if name in {
@@ -65,17 +65,8 @@ def array_capability(name, *, ordered_transforms):
         "check",
         "guard",
         "max",
-    } or (ordered_transforms and name == "sum"):
-        return Capability(
-            kind,
-            True,
-            True,
-            True,
-            True,
-            combinations=frozenset({("compiled", "batched", "differentiated")})
-            if ordered_transforms
-            else frozenset(),
-        )
+    }:
+        return Capability(kind, True, True, True, True)
     # Native operations exercised by compiled programs. Keep batching and
     # differentiation independent of the compiler contract.
     if name in {
@@ -105,6 +96,7 @@ def array_capability(name, *, ordered_transforms):
         "ne",
         "ones",
         "pad",
+        "prefix_sum",
         "reshape",
         "solve_triangular",
         "sqrt",
@@ -114,7 +106,6 @@ def array_capability(name, *, ordered_transforms):
         "verify",
         "zeros",
         "hermitian_banded_eigh",
-        "_semiseparable_associative_scan",
     }:
         return Capability(kind, True, True, None, None)
     return Capability(kind, True, None, None, None)

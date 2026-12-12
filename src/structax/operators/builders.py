@@ -617,9 +617,7 @@ def tridiagonal_toeplitz(
     native = tuple(value for value in coefficients if hasattr(value, "shape"))
     backend = backend_of(*native)
     # NumPy literals follow JAX's width restriction only on the JAX backend.
-    dtypes = tuple(
-        arithmetic_dtype(value if backend.name == "jax" else value.dtype) for value in arrays
-    )
+    dtypes = tuple(arithmetic_dtype(backend.literal_source(value)) for value in arrays)
     if any(dtype.kind == "c" for dtype in dtypes):
         raise ValueError("a symmetric tridiagonal Toeplitz matrix needs real coefficients")
     like = native[0] if native else None

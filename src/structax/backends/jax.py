@@ -7,7 +7,7 @@ derivative programs (see `jax_linear`), so `jax.jvp` runs the tangent program an
 `jax.lax.map`.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from operator import index as integer_index
 
@@ -25,7 +25,7 @@ from ..fields import is_structure, literal_key, shared_leaves
 from .array_api import ArrayAPIBackend
 from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
 from .jax_linear import linear
-from .jax_loops import conjugate_gradient, map_slices
+from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
 from .krylov import Krylov
 from .registration import initialize_kernels
@@ -491,8 +491,39 @@ class JAX(Backend):
         initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
 
     name = "jax"
+    key_shape = (2,)
+    key_dtype = np.uint32
+    checkpointed_repeat = staticmethod(checkpointed_repeat)
+    map_slices = staticmethod(map_slices)
+    shared_input_hint = (
+        " Under jax.jit, each occurrence of a passed array becomes its own value. "
+        "Build the queries from the shared array inside the jitted function, "
+        "then call stx.compute(queries) or plan(queries)."
+    )
+
+    @staticmethod
+    def sum_dtype(dtype):
+        return np.dtype(jax.dtypes.canonicalize_dtype(Backend.sum_dtype(dtype)))
+
+    @staticmethod
+    def literal_source(value):
+        return value
+
     execution = Capability("native", True, True, True, True)
-    native_capability = staticmethod(partial(array_capability, ordered_transforms=True))
+
+    @staticmethod
+    def native_capability(name):
+        if name == "_semiseparable_associative_scan":
+            return Capability("primitive", True, True, None, None)
+        capability = array_capability(name)
+        if name == "sum" or (capability.batched and capability.differentiated):
+            return replace(
+                capability,
+                batched=True,
+                differentiated=True,
+                combinations=frozenset({("compiled", "batched", "differentiated")}),
+            )
+        return capability
 
     compiler = staticmethod(jax.jit)
 
@@ -504,6 +535,11 @@ class JAX(Backend):
     def require_storage_dtype(dtype):
         if jax.dtypes.canonicalize_dtype(dtype) != dtype:
             raise ValueError(f"Enable JAX x64 (jax_enable_x64) for dtype {dtype}")
+
+    def selection_indices(self, indices, largest, *, like):
+        if largest > np.iinfo(jax.dtypes.canonicalize_dtype(indices.dtype)).max:
+            raise ValueError("JAX needs jax_enable_x64 for indices outside the 32-bit range")
+        return self.put_on_device(indices, getattr(like, "device", None))
 
     @staticmethod
     def put_on_device(value, device):
@@ -678,6 +714,7 @@ class JAX(Backend):
         ),
         "one_hot": lambda i, *, n, dtype: jax.nn.one_hot(i, int(n), dtype=dtype),
         "transpose": jnp.transpose,
+        "prefix_sum": lambda x: jnp.cumsum(x, axis=0, dtype=x.dtype),
         "flip": lambda x, *, axis=0: jnp.flip(x, axis=axis),
         "pad": lambda x, *, before=0, after=0: jnp.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)

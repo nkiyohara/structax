@@ -17,7 +17,8 @@ whose cotangents are not zero.
 """
 
 from dataclasses import replace
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, partial
+from weakref import proxy
 
 from .. import kernels
 from ..algebra import TensorNetwork
@@ -74,8 +75,9 @@ class Reverse:
         )
         self.restricted = wrt is not None
         self.saved = Held(assembled)
-        self._partition = lru_cache(maxsize=16)(self._split_fixed)
-        self._project = lru_cache(maxsize=16)(self._build_contributions)
+        # Keep the bounded caches per plan without retaining their owner.
+        self._partition = lru_cache(maxsize=16)(partial(type(self)._split_fixed, proxy(self)))
+        self._project = lru_cache(maxsize=16)(partial(type(self)._build_contributions, proxy(self)))
 
     def _checked(self, program, varied, permissions, rewrite):
         for result, (rule, recomputed) in zip(program.results, permissions, strict=True):

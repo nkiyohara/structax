@@ -3,9 +3,8 @@ from functools import wraps
 from math import prod
 
 import numpy as np
-from array_api_compat import array_namespace, is_torch_namespace
 
-from ..backends import canonical_dtype
+from ..backends import canonical_dtype, native_backend_of
 from ..errors import Unsupported
 from .array import arange, eq, where, zeros
 from .cost import Poly
@@ -83,18 +82,6 @@ def call_if(predicate, function, x, *inputs, shape, dtype):
 def call_adjoint(y, *inputs, function, like, adjoint=None): ...
 
 
-def _unsigned_divide(x, divisor, xp):
-    """Unsigned division on the signed representation of a 64-bit word."""
-    top = 1 << 63
-    if divisor == 1:
-        return x
-    if divisor >= top:
-        return xp.astype((x < 0) & (x >= divisor - 2 * top), x.dtype)
-    quotient = 2 * (((x >> 1) & (top - 1)) // divisor)
-    remainder = x - quotient * divisor
-    return quotient + xp.astype((remainder < 0) | (remainder >= divisor), x.dtype)
-
-
 @dataclass(frozen=True)
 class _GridCoordinate:
     stride: int
@@ -102,20 +89,9 @@ class _GridCoordinate:
     dtype: np.dtype
 
     def __call__(self, indices):
-        if self.dtype.kind == "u" and is_torch_namespace(xp := array_namespace(indices)):
-            values = xp.astype(indices, xp.int64)
-            if self.dtype.itemsize == 8:
-                coordinate = _unsigned_divide(values, self.stride, xp)
-                if self.width is not None:
-                    divisor = self.width if self.width < 1 << 63 else self.width - (1 << 64)
-                    coordinate = coordinate - _unsigned_divide(coordinate, self.width, xp) * divisor
-            else:
-                coordinate = values // self.stride
-                if self.width is not None:
-                    coordinate = coordinate % self.width
-            return xp.astype(coordinate, indices.dtype)
-        coordinate = indices // self.dtype.type(self.stride)
-        return coordinate if self.width is None else coordinate % self.dtype.type(self.width)
+        return native_backend_of(indices).grid_coordinate(
+            indices, self.dtype, self.stride, self.width
+        )
 
 
 def grid_coordinates(indices, widths):

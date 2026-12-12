@@ -34,7 +34,7 @@ from ..errors import Unsupported
 from ..fields import is_structure, shared_leaves
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, sum_squares, working_dtype
+from .base import Backend, array_namespace, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import shifted_solve
 from .registration import initialize_kernels
@@ -55,37 +55,14 @@ def numpy_dtype(dtype):
 
 
 @torch.compiler.disable
+def static_union(existing, additions):
+    return existing.union(additions)
+
+
+@torch.compiler.disable
 def outside_compiler(function, args, kwargs):
     """Run a computation as ordinary Python where Dynamo is tracing its caller."""
     return function(*args, **kwargs)
-
-
-def _name_rebuilt_frozensets():
-    """Let Dynamo leave its graph while an operator built in the graph is alive.
-
-    At a graph break Dynamo rebuilds each frozenset it traced, such as the
-    properties of an operator. PyTorch 2.15 loads the global `frozenset` for that
-    without adding the name to the frame's code, and fails in every frame that
-    does not name it. Add the name first, where PyTorch still has these parts.
-    """
-    try:
-        from torch._dynamo.output_graph import OutputGraph
-        from torch._dynamo.variables.sets import FrozensetVariable
-    except ImportError:
-        return
-    if not hasattr(OutputGraph, "update_co_names"):
-        return
-    reconstruct = FrozensetVariable.reconstruct
-
-    @wraps(reconstruct)
-    def named(self, codegen):
-        codegen.tx.output.update_co_names("frozenset")
-        return reconstruct(self, codegen)
-
-    FrozensetVariable.reconstruct = named
-
-
-_name_rebuilt_frozensets()
 
 
 def own_code(function):
@@ -102,6 +79,42 @@ def own_code(function):
 def nonstrict(function):
     """Trace a function in AOT rather than Dynamo, guarded apart from every other."""
     return own_code(torch.compiler.nonstrict_trace(function))
+
+
+@torch.compiler.disable
+def plan_outside_dynamo(make_runner, *args):
+    return make_runner(*args)
+
+
+def bind_tensors(layout, count):
+    """Prepare the static PyTree matcher used when Dynamo traces a prebuilt plan."""
+    slots, tree = tree_flatten(layout)
+
+    def bind(queries):
+        arrays = [None] * count
+        for slot, value in zip(slots, tree.flatten_up_to(queries), strict=True):
+            if not isinstance(value, torch.Tensor) or tuple(value.shape) != slot.shape:
+                raise ValueError("The query structure differs from this plan")
+            dtype = numpy_dtype(value.dtype)
+            if not (dtype.kind in "iu" if slot.dtype == "key" else dtype == slot.dtype):
+                raise ValueError("The query dtype differs from this plan")
+            previous = arrays[slot.index]
+            if previous is not None and previous is not value:
+                raise ValueError("This plan shares an input array at two query paths")
+            arrays[slot.index] = value
+        return tuple(arrays)
+
+    return bind
+
+
+def trace_flat_call(function):
+    """Keep static SSA bookkeeping outside Dynamo while AOT traces tensor operations."""
+    traced = nonstrict(function)
+
+    def call(*arrays):
+        return traced(*arrays)
+
+    return own_code(call)
 
 
 def _dtype(dtype):
@@ -939,6 +952,18 @@ _krylov = Krylov(
 )
 
 
+def _unsigned_divide(x, divisor, xp):
+    """Unsigned division on the signed representation of a 64-bit word."""
+    top = 1 << 63
+    if divisor == 1:
+        return x
+    if divisor >= top:
+        return xp.astype((x < 0) & (x >= divisor - 2 * top), x.dtype)
+    quotient = 2 * (((x >> 1) & (top - 1)) // divisor)
+    remainder = x - quotient * divisor
+    return quotient + xp.astype((remainder < 0) | (remainder >= divisor), x.dtype)
+
+
 class Torch(Backend):
     """`Backend` on `torch` and `torch.linalg`, with SciPy Schur kernels on eager CPU."""
 
@@ -947,13 +972,34 @@ class Torch(Backend):
         initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
 
     name = "torch"
+
+    @staticmethod
+    def plan_static(plan, *args):
+        return plan_outside_dynamo(plan, *args)
+
+    @staticmethod
+    def prepare_binding(tree, count, call):
+        return bind_tensors(tree, count), trace_flat_call(call)
+
+    @staticmethod
+    def index_bounds(indices):
+        if indices.dtype in (torch.uint16, torch.uint32, torch.uint64):
+            indices = indices.to(torch.int64)
+        return Backend.index_bounds(indices)
+
+    @staticmethod
+    def sum_dtype(dtype):
+        return np.dtype("int64")
+
     execution = Capability("native", True, True, True, True)
 
     @staticmethod
     def native_capability(name):
         if name in {"schur", "hessenberg"}:
             return Capability("primitive", True, False, False, False, frozenset({"cpu"}), False)
-        return array_capability(name, ordered_transforms=False)
+        if name == "_semiseparable_associative_scan":
+            return Capability("primitive", True, True, None, None)
+        return array_capability(name)
 
     compiler = staticmethod(torch.compile)
 
@@ -1046,6 +1092,24 @@ class Torch(Backend):
         if like.device.type == "mps":
             return dtype
         return super().accumulation_dtype(dtype, like=like)
+
+    @staticmethod
+    def grid_coordinate(indices, dtype, stride, width):
+        # PyTorch lacks unsigned floor division for wide coordinates.
+        xp = array_namespace(indices)
+        if dtype.kind == "u":
+            values = xp.astype(indices, xp.int64)
+            if dtype.itemsize == 8:
+                coordinate = _unsigned_divide(values, stride, xp)
+                if width is not None:
+                    divisor = width if width < 1 << 63 else width - (1 << 64)
+                    coordinate = coordinate - _unsigned_divide(coordinate, width, xp) * divisor
+            else:
+                coordinate = values // stride
+                if width is not None:
+                    coordinate = coordinate % width
+            return xp.astype(coordinate, indices.dtype)
+        return Backend.grid_coordinate(indices, dtype, stride, width)
 
     def place_indices(self, indices, *, like):
         return self.asarray(indices, like=like)
@@ -1169,6 +1233,7 @@ class Torch(Backend):
             i[..., None] == torch.arange(int(n), device=i.device)
         ).to(_dtype(dtype)),
         "transpose": lambda x: x.permute(tuple(reversed(range(x.ndim)))),
+        "prefix_sum": lambda x: torch.cumsum(x, dim=0, dtype=x.dtype),
         "flip": lambda x, *, axis=0: torch.flip(x, (axis,) if isinstance(axis, int) else axis),
         "pad": _pad,
         "einsum": lambda *xs, subscripts: torch.einsum(subscripts, *xs),

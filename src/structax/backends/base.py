@@ -36,6 +36,49 @@ class Backend(Protocol):
     """Numerical routines for the kernels, and how to define a derivative."""
 
     name: str
+    key_shape: tuple[int, ...] = ()
+    key_dtype = np.int64
+    shared_input_hint = ""
+
+    @staticmethod
+    def plan_static(plan, *args):
+        return plan(*args)
+
+    @staticmethod
+    def prepare_binding(tree, count, call):
+        """Bind a static layout at trace time when required by the compiler."""
+        return None, call
+
+    @staticmethod
+    def checkpointed_repeat(step, initial, steps, *, group_size, groups):
+        """Apply a state transition with a bounded recomputation schedule under AD."""
+        for _ in range(int(steps)):
+            initial = step(initial)
+        return initial
+
+    @staticmethod
+    def map_slices(function, *arrays, count):
+        """Evaluate independent slices, retaining every result field."""
+        xp = array_namespace(arrays[0])
+        rows = [function(*row) for row in zip(*arrays, strict=True)]
+        return tuple(xp.stack(column) for column in zip(*rows, strict=True))
+
+    @staticmethod
+    def index_bounds(indices):
+        return int(indices.min()), int(indices.max())
+
+    @staticmethod
+    def sum_dtype(dtype):
+        return np.dtype("uint64" if dtype.kind == "u" else "int64")
+
+    @staticmethod
+    def mean_dtype(dtype):
+        return np.dtype("float64" if dtype.itemsize >= 8 else "float32")
+
+    @staticmethod
+    def literal_source(value):
+        return value.dtype
+
     execution: Capability
 
     @staticmethod
@@ -105,6 +148,15 @@ class Backend(Protocol):
     def accumulation_dtype(self, dtype, *, like: Array):
         """Use double precision for cancellation-sensitive sums when available."""
         return working_dtype(dtype, np.float64)
+
+    @staticmethod
+    def grid_coordinate(indices, dtype, stride, width):
+        """Decode one digit of an unsigned or signed mixed-radix index."""
+        coordinate = indices // dtype.type(stride)
+        return coordinate if width is None else coordinate % dtype.type(width)
+
+    def selection_indices(self, indices, largest, *, like):
+        return self.place_indices(indices, like=like)
 
     def place_indices(self, indices: Array, *, like: Array) -> Array:
         """Keep host coordinates intact until bounds are checked on input binding."""

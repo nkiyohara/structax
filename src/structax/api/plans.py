@@ -266,8 +266,8 @@ class Plan:
             )
             for a, n in zip(arrays, queries.ndims, strict=True)
         )
-        if self.backend.name == "numpy":
-            records = self._numpy_batch(prepared, count)
+        if not self.backend.supports_implicit_ad:
+            records = self._instruction_batch(prepared, count)
         else:
             records, _ = (flat_call or self._batch_call)(*prepared)
 
@@ -278,7 +278,7 @@ class Plan:
 
         return restore(records)
 
-    def _numpy_batch(self, arrays, count):
+    def _instruction_batch(self, arrays, count):
         outputs = run_batch(self._program, arrays, self.backend, count=count)
         return _records(outputs[: self._root_count])
 
@@ -386,19 +386,15 @@ class Plan:
         )
 
     def _prepare_binding(self):
-        if self._layout.backend == "torch":
-            from ..backends.torch_capture import bind_tensors, trace_flat_call
-
-            object.__setattr__(
-                self,
-                "_bind_tensors",
-                bind_tensors(self._layout.tree, len(input_slots(self._layout))),
-            )
-            object.__setattr__(self, "_call", trace_flat_call(self._call))
+        bind, call = self.backend.prepare_binding(
+            self._layout.tree, len(input_slots(self._layout)), self._call
+        )
+        object.__setattr__(self, "_bind_tensors", bind)
+        object.__setattr__(self, "_call", call)
 
     def _bind_queries(self, queries):
         if (
-            self._layout.backend == "torch"
+            self._bind_tensors is not None
             and not isinstance(queries, Batch)
             and self.backend.is_compiling()
         ):
@@ -422,12 +418,7 @@ class Plan:
                     f"This plan shares one array at queries{paths[0]} and queries{paths[1]}. "
                     "The call supplied distinct values at those paths."
                 )
-                if structure.backend == "jax":
-                    message += (
-                        " Under jax.jit, each occurrence of a passed array becomes its own value. "
-                        "Build the queries from the shared array inside the jitted function, "
-                        "then call stx.compute(queries) or plan(queries)."
-                    )
+                message += by_name(structure.backend).shared_input_hint
                 raise ValueError(message)
             raise ValueError("The query structure differs from this plan")
         if (inspection := _inspection.get()) is not None:

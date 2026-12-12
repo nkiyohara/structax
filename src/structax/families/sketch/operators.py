@@ -5,10 +5,15 @@ from math import sqrt
 from typing import ClassVar
 
 import numpy as np
-from array_api_compat import is_jax_array, is_torch_array
 
 from ... import kernels
-from ...backends import arithmetic_dtype, backend_of, canonical_dtype, register_kinds
+from ...backends import (
+    arithmetic_dtype,
+    backend_of,
+    canonical_dtype,
+    is_device_array,
+    register_kinds,
+)
 from ...backends.arrays import concrete_seed, place_sketch
 from ...fields import static
 from ...operators import Array, DType, Leaf, Operator
@@ -99,7 +104,7 @@ def sparse_sketch(
         raise TypeError("sketch dtype must be floating or complex")
 
     seed = concrete_seed(key)
-    backend = backend_of(key) if is_jax_array(key) or is_torch_array(key) else backend_of()
+    backend = backend_of(key) if is_device_array(key) else backend_of()
     bucket_seed, sign_seed = np.random.SeedSequence(seed).spawn(2)
     bucket_rng = np.random.default_rng(bucket_seed)
     index_type = np.int32 if rows - 1 <= np.iinfo(np.int32).max else np.int64

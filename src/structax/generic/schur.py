@@ -442,6 +442,8 @@ def _one_sided_solve_where(query: Apply) -> bool:
     Apply,
     batchable=True,
     method=Method,
+    # The reduction is an identity. A delegated iteration carries its own guarantee.
+    guarantee="exact",
     where=_one_sided_solve_where,
     forms=lambda a: _one_sided_forms(a.operand),
     proof="Structax.OneSidedSchur.solve",

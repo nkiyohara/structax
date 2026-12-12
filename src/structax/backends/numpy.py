@@ -428,6 +428,11 @@ class NumPy(Backend):
         initialize_kernels(self, _krylov, np.dtype, scan=_scan)
 
     name = "numpy"
+
+    @staticmethod
+    def mean_dtype(dtype):
+        return np.dtype("float64")
+
     execution = Capability("native", True, False, True, False, frozenset({"cpu"}), False)
 
     @staticmethod
@@ -546,6 +551,7 @@ class NumPy(Backend):
         "arange": lambda source=None, *, n: np.arange(int(n), dtype=np.int32),
         "one_hot": lambda i, *, n, dtype: (i[..., None] == np.arange(int(n))).astype(dtype),
         "transpose": np.transpose,
+        "prefix_sum": lambda x: np.cumsum(x, axis=0, dtype=x.dtype),
         "flip": lambda x, *, axis=0: np.flip(x, axis=axis),
         "pad": lambda x, *, before=0, after=0: np.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)

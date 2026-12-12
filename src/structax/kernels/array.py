@@ -138,6 +138,11 @@ def transpose(x): ...
 def flip(x, *, axis=0): ...
 
 
+@kernel(result=lambda x: (x.shape, x.dtype), flops=lambda x: entries(x.shape))
+def prefix_sum(x):
+    """Inclusive cumulative sum along the leading axis, preserving the input dtype."""
+
+
 def _padded(x, *, before=0, after=0):
     if not x.shape or integer_index(before) < 0 or integer_index(after) < 0:
         raise ValueError("pad needs an array with a leading axis and nonnegative widths")
@@ -532,6 +537,7 @@ KERNELS = Kernels(
     max,
     transpose,
     flip,
+    prefix_sum,
     pad,
     diagonal,
     diag,

@@ -147,3 +147,41 @@ def test_outlined_variation_follows_only_moving_operands_and_outputs():
         moving, forbidden = variation(program.body, (arg,))
         assert forbidden == expected
         assert active in moving and fixed not in moving
+
+
+@pytest.mark.parametrize("implementation", ["direct", "outlined", "broadcast", "identity_action"])
+def test_formation_limit_detects_undeclared_matrix_construction(implementation):
+    import structax as stx
+    from structax.ir import ask
+    from structax.operators import Diagonal
+    from structax.queries import Apply, Trace
+    from structax.rules import Rules, reduction
+
+    @k.subprogram
+    def from_diagonal(d):
+        return k.sum(k.diagonal(k.diag(d)))
+
+    @reduction(Trace)
+    def hidden(a: Diagonal):
+        d = a.values
+        if implementation == "direct":
+            return k.sum(k.diagonal(k.diag(d)))
+        if implementation == "outlined":
+            return from_diagonal(d)
+        basis = k.eye(n=d.shape[0], dtype=d.dtype)
+        if implementation == "identity_action":
+            matrix = ask(stx.apply(a, basis))
+        else:
+            matrix = basis * d[:, None]
+        return k.sum(k.diagonal(matrix))
+
+    @reduction(Apply)
+    def apply_diagonal(a: Diagonal, vector):
+        return a.values[:, None] * vector
+
+    with use_backend("numpy"):
+        query = stx.trace(stx.diag(np.arange(1.0, 5.0)))
+        rules = Rules((hidden, apply_diagonal))
+        assert stx.compute(query, rules=rules, limits=stx.Limits(max_dense_entries=16)) == 10
+        with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+            stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=15))

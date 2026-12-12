@@ -43,16 +43,23 @@ def test_reduction_choices_have_their_own_subqueries_cost_and_refusals():
         return kernels.sum(ask(stx.diagonal(a)))
 
     query = stx.trace(stx.diag(np.array([3.0, 4.0])))
+    # Applying a structured operator to all unit columns really does
+    # materialize it. The cheaper diagonal choice needs no such allowance.
+    with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+        stx.plan(query, rules=Rules((trace_by, closure.apply_leaf)))
+    diagonal = Rules((trace_by, closure.apply_leaf, closure.diagonal_stored))
+    assert stx.compute(query, rules=diagonal, limits=stx.Limits(max_dense_entries=0)) == 7
+    permitted = stx.Limits(max_dense_entries=4)
     for routes, label in (
         ((closure.apply_leaf, closure.diagonal_stored), "stored diagonal"),
         ((closure.apply_leaf,), "unit columns"),
     ):
-        plan = stx.plan(query, rules=Rules((trace_by, *routes)))
+        plan = stx.plan(query, rules=Rules((trace_by, *routes)), limits=permitted)
         assert f"trace_by  (K)  [{label}: K]" in plan.explain()
         assert plan(query) == 7
 
     with pytest.raises(stx.PlanningError) as failed:
-        stx.plan(query, rules=Rules((trace_by,)))
+        stx.plan(query, rules=Rules((trace_by,)), limits=permitted)
     assert "trace_by [unit columns: K]: needs apply(…)" in str(failed.value)
     assert "trace_by [stored diagonal: K]: needs diagonal(…)" in str(failed.value)
 

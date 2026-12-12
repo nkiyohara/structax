@@ -195,11 +195,7 @@ def exchangeable_sketch(a, method, key):
 
 def exchangeable_mean(samples):
     """Leave-one-out samples are correlated, even for independent probe directions."""
-    mean = kernels.sum(samples / int(samples.shape[-1]), axis=-1)
-    measure(
-        "standard_error", kernels.zeros(mean.shape, dtype=kernels.real(mean).dtype) + float("nan")
-    )
-    return mean
+    return sample_mean(samples, exchangeable=True)
 
 
 def exchangeable_samples(probes, images, basis, projectors, projected, *, diagonal):

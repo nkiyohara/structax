@@ -488,9 +488,7 @@ class TensorNetwork(Operator):
         dtype = self.dtype
         if getattr(dtype, "kind", None) in ("i", "u", "b"):
             backend = backend_of(*array_leaves(self))
-            dtype = np.dtype("uint64" if dtype.kind == "u" and backend.name != "torch" else "int64")
-            if backend.name == "jax":
-                dtype = canonical_dtype(np.empty((), dtype=dtype))
+            dtype = backend.sum_dtype(dtype)
         return dtype
 
     def sum(self, axis=None):
@@ -501,11 +499,7 @@ class TensorNetwork(Operator):
     def mean(self, axis=None):
         operand = self
         if getattr(self.dtype, "kind", None) in ("i", "u", "b"):
-            dtype = (
-                "float64"
-                if backend_of(*array_leaves(self)).name == "numpy" or self.dtype.itemsize >= 8
-                else "float32"
-            )
+            dtype = backend_of(*array_leaves(self)).mean_dtype(self.dtype)
             operand = self.astype(dtype)
         graph, size = operand._reduction(axis)
         return graph * (1 / size if size else float("nan"))
