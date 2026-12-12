@@ -342,9 +342,9 @@ def test_selection_reference_preserves_coordinate_identity_and_interval(backend)
     selected = stx.selection(positions, 5, like=x)
     assert selected.indices is positions
     np.testing.assert_array_equal(stx.compute(selected @ x), [4, 1])
-    interval = stx.selection(slice(1, 4), 5, like=x)
-    assert interval.interval == (1, 4)
-    np.testing.assert_array_equal(stx.compute(interval @ x), [1, 2, 3])
+    for interval in (stx.selection(slice(1, 4), 5, like=x), stx.selection(range(1, 4), 5)):
+        assert interval.interval == (1, 4)
+        np.testing.assert_array_equal(stx.compute(interval @ x), [1, 2, 3])
     with pytest.raises(TypeError, match="integer"):
         stx.selection([1.5], 5, like=x)
 

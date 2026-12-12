@@ -217,11 +217,14 @@ def selection(
         if not 0 <= start <= stop <= n:
             raise ValueError("static selection interval must lie in [0, n]")
         interval = start, stop
-        indices = kernels.arange(like, n=stop - start) + start
+        length = stop - start
+        offsets = kernels.arange(n=length) if like is None else kernels.arange(like, n=length)
+        indices = offsets + start
         distinct = True
-    indices = _index_array(indices, "selection indices")
-    if like is not None:
-        indices = backend_of(like).place_indices(indices, like=like)
+    else:
+        indices = _index_array(indices, "selection indices")
+        if like is not None:
+            indices = backend_of(like).place_indices(indices, like=like)
     if n == 0 and int(indices.shape[0]) != 0:
         raise ValueError("a selection from zero entries requires empty indices")
     return Selection(indices, n, distinct=distinct, interval=interval)
