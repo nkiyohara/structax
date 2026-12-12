@@ -24,7 +24,7 @@ by Sylvester's law, so it decides definiteness and gives determinants. Only an `
 form gives eigenvalues and matrix functions. A unitary X makes a form both.
 
 A stronger form serves wherever a weaker one is asked for; `implied_by` says which.
-Shared low-rank update decompositions live beside the rules in generic.update_parts.
+Shared low-rank update decompositions live in `structax.calculus.update_parts`.
 """
 
 from collections.abc import Callable

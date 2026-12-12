@@ -51,6 +51,11 @@ from ...families.sparse.direct import update_sparse_cholesky as update_sparse_ch
 from ...families.sparse.direct import (
     update_sparse_cholesky_columns as update_sparse_cholesky_columns,
 )
+from . import analysis as analysis
+from . import factor as factor
+from . import kernels as kernels
+from . import selected_inverse as selected_inverse
+from . import updates as updates
 
 __all__ = [
     "SparseQR",

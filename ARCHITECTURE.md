@@ -156,9 +156,9 @@ selection explicit in every execution environment.
 - Universal query identities live in `generic/`. Structural representations
   provide read-only views used by the expression language and search. An absent
   view supplies no evidence. Older nominal leaf definitions and builder
-  entry points remain importable from `operators/`. The manifest identifies
-  implementation modules still under `structures/`. Avoid new dispatch on
-  concrete leaf classes in these shared layers.
+  entry points remain importable from `operators/`. Provider implementations
+  are under `families/<name>/`, where `<name>` is the manifest key. Avoid
+  dispatch on concrete leaf classes in the shared layers.
 - The fixed-pattern Jacobi contractions live with sparse selected inversion.
   A pencil expressed in terms of general queries belongs in `functions/`.
   Hierarchical updates using only that provider's data belong with the family.

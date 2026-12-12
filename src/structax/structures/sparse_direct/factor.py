@@ -1,8 +1,10 @@
 """Compatibility exports for ``structax.families.sparse.direct.factor``."""
 
+from ...families.sparse.direct.factor import Inertia as Inertia
 from ...families.sparse.direct.factor import SparseQR as SparseQR
 from ...families.sparse.direct.factor import assemble_sparse_product as assemble_sparse_product
 from ...families.sparse.direct.factor import assemble_sparse_sum as assemble_sparse_sum
+from ...families.sparse.direct.factor import inertia as inertia
 from ...families.sparse.direct.factor import inertia_from_congruence as inertia_from_congruence
 from ...families.sparse.direct.factor import lstsq_sparse_qr as lstsq_sparse_qr
 from ...families.sparse.direct.factor import slogdet_sparse_triangular as slogdet_sparse_triangular
