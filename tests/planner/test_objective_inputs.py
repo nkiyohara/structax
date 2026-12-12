@@ -148,3 +148,38 @@ def test_forward_never_reads_dependency_hints():
             plan(query, arguments=Unused(), wrt=(0,))
         with pytest.raises(ValueError, match="iterable"):
             _solve(d, b, (d, b), 0)
+
+
+@pytest.mark.parametrize("tensor", [False, True])
+@pytest.mark.parametrize("cap", [16, 15])
+def test_pricing_both_rhs_gradients_can_pay_for_a_shared_product(tensor, cap):
+    from structax.planner.pullback import Reverse
+
+    rng = np.random.default_rng(12)
+    a = rng.normal(size=(4, 8))
+    b = rng.normal(size=(8, 4))
+    xs = tuple(rng.normal(size=4) for _ in range(2))
+    limits = stx.Limits(max_dense_entries=cap, max_column_loops=0)
+    with stx.use_backend("numpy"):
+        op = stx.einsum("ij,jk->i|k", a, b) if tensor else stx.dense(a) @ stx.dense(b)
+        queries = tuple(op @ x for x in xs)
+        forward = stx.plan(queries, limits=limits)
+        trial = plan(queries, arguments=(a, b, xs), optimize="joint", wrt=(2,), limits=limits)
+        assert trial.objective.selected == (2, 3)
+        reverse = Reverse(forward._assembled, forward.backend, wrt=trial.objective.selected)
+        direct = int(forward._program.work.flops)
+        joint = int(trial.plan._program.work.flops)
+        if cap == 16:
+            assert joint > direct
+            assert joint + int(trial.backward.flops) < direct + int(reverse.work.flops)
+        else:
+            # A 4 x 4 intermediate exceeds the limit by one entry.
+            assert joint == direct
+            assert int(trial.backward.flops) == int(reverse.work.flops)
+        shared = any(rule.name == "form_dense_product" for rule in trial.plan.rules_used)
+        assert shared == (cap == 16)
+        np.testing.assert_allclose(np.stack(trial.plan(queries)), (a @ b @ np.stack(xs).T).T)
+        xs[0][0] = np.nan
+        failed, valid = trial.plan.results(queries)
+        assert not failed.ok and valid.ok
+        np.testing.assert_allclose(valid.value, a @ b @ xs[1])
