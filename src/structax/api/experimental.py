@@ -58,7 +58,19 @@ def plan(
     library=None,
     limits=Limits(),
 ):
-    """Compare forward and joint FLOP estimates with explicit dataflow for transformed leaves."""
+    """Compare forward and joint FLOP estimates using explicit input dependencies.
+
+    In this experimental entry point, ``wrt`` contains zero-based indices into
+    ``arguments``. Each selected argument must contain a real or complex array.
+    Omit ``wrt`` for all differentiable inputs, or pass ``()`` for no reverse
+    work. A selection affects pricing only. Every supported gradient remains
+    available on the returned plan.
+
+    Supply ``derived`` as (output, inputs) pairs in dataflow order. Empty inputs
+    declare a constant. An unknown dependency widens a nonempty selection to
+    include its output. ``Trial.explain()`` shows paths before storage sharing
+    and the effective input slots. This does not infer arbitrary Python dataflow.
+    """
     rules, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)
     target = objective(

@@ -75,10 +75,15 @@ The catalog is a leaf of the import graph and has no implementation submodules.
   including residuals, verification and individual output statuses. The
   explicit `select_dag` interface reports bounded incumbents separately
   from optimality over the generated set.
-* The experimental objective in `api/experimental.py` prices explicit
-  argument dependencies. Its `wrt` mask only changes the objective. The
-  standard API still prices forward work. The diagonal HVP and symbolic
-  solve in the tests are feasibility checks for later integration.
+* The experimental planner in `api/experimental.py` prices explicit argument
+  dependencies. Its `wrt` indices refer to positions in `arguments` and
+  affect cost only. The default forward pass skips dependency traversal.
+  For joint pricing, record all paths to each array before merging aliases.
+  An empty dependency set identifies a constant. An opaque dependency
+  widens a nonempty selection and preserves any known paths in the report.
+  Cache the plan by effective slots and render each request separately.
+  The standard API still prices forward work. Argument names, automatic
+  provenance and persistent objective metadata remain part of #42.
 * Preserve the 205 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
