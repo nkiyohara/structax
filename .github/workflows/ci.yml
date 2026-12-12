@@ -49,9 +49,9 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - run: uv run pytest -n auto --dist worksteal -q --ignore=tests/architecture/test_docs.py
-      - run: uvx ruff check .
-      - run: uvx ruff format --check .
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked pytest -n auto --dist worksteal -q --ignore=tests/architecture/test_docs.py
 
   torch:
     runs-on: ubuntu-latest

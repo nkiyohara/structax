@@ -1453,10 +1453,10 @@ class _Search:
 
     def _request(self, owner, rule, request):
         if isinstance(request.operators, FormRequest):
-            for chain in self._request(owner, rule, request.operators):
-                outer = FormRequest(self._form_template(chain[-1]), request.shape)
+            for inner in self._request(owner, rule, request.operators):
+                outer = FormRequest(self._form_template(inner[-1]), request.shape)
                 for result in self._request(owner, rule, outer):
-                    yield (*chain, *result)
+                    yield (*inner, *result)
             return
         a = request.operators
         if self._oversized(owner, rule, a, request.shape):

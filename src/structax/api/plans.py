@@ -763,8 +763,8 @@ def _snapshot(value):
         if isinstance(item, (Value, Rule)):
             memo[id(item)] = item
         elif is_dataclass(item) and not isinstance(item, type):
-            for field in fields(item):
-                visit(getattr(item, field.name))
+            for descriptor in fields(item):
+                visit(getattr(item, descriptor.name))
         elif isinstance(item, dict):
             for key, part in item.items():
                 visit(key)
