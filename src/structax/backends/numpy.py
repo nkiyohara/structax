@@ -9,6 +9,7 @@ from scipy import fft, linalg, special
 
 from ..errors import Unsupported
 from . import numpy_banded
+from .array_api import ArrayAPIBackend
 from .base import Backend, component_abs, inexact_routine, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import shifted_solve
@@ -422,7 +423,7 @@ class NumPy(Backend):
     """NumPy arrays with SciPy FFT and LAPACK kernels, on eager CPU."""
 
     def __init__(self):
-        self.kernels = dict(type(self).kernels)
+        self.kernels = {**ArrayAPIBackend.elementwise(np), **type(self).kernels}
         initialize_kernels(self, _krylov, np.dtype, scan=_scan)
 
     name = "numpy"
@@ -447,7 +448,6 @@ class NumPy(Backend):
         return batch_kernel(self.kernels, name, arrays, shapes, options, count)
 
     kernels = {
-        "_lti_expm1": np.expm1,
         "levinson": _floating(_bands.levinson),
         "banded_cholesky": _floating(numpy_banded.banded_cholesky),
         "banded_substitution": _floating(numpy_banded.banded_substitution),
@@ -500,7 +500,6 @@ class NumPy(Backend):
         "component_abs": _floating(partial(component_abs, np)),
         "sum_squares": _floating(partial(sum_squares, np)),
         "abs": _floating(np.abs),
-        "real": np.real,
         "imag": np.imag,
         "log": _floating(np.log),
         "sqrt": _floating(np.sqrt),
@@ -512,7 +511,6 @@ class NumPy(Backend):
         "eq": np.equal,
         "ne": np.not_equal,
         "logical_and": np.logical_and,
-        "isfinite": np.isfinite,
         "astype": lambda x, *, dtype: np.asarray(x, dtype=dtype),
         "where": lambda test, a, b: _common(partial(np.where, test), a, b),
         "maximum": partial(_common, np.maximum),
@@ -535,11 +533,8 @@ class NumPy(Backend):
         "pad": lambda x, *, before=0, after=0: np.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)
         ),
-        "logical_or": np.logical_or,
-        "logical_not": np.logical_not,
         "einsum": lambda *xs, subscripts: np.einsum(subscripts, *xs),
         "matrix_power": lambda x, *, exponent: np.linalg.matrix_power(x, exponent),
-        "slogdet": np.linalg.slogdet,
         "pow": np.power,
         "expand_dims": np.expand_dims,
         "stack": lambda *xs, axis=0: np.stack(xs, axis=axis),

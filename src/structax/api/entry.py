@@ -90,7 +90,7 @@ class _ComputePolicy(Generic[_P]):
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         if _compiling():
-            from ._torch import compiled_compute
+            from .torch_capture import compiled_compute
 
             return compiled_compute(self, None, args, kwargs)
         return values(self.results(*args, **kwargs), errors=self._values_errors)
@@ -208,7 +208,7 @@ class ComputeFunction(_ComputePolicy[_P]):
         return super()._execute(*args, **kwargs)
 
     def _bound(self, instance, /, *args, **kwargs):
-        from ._torch import compiled_compute
+        from .torch_capture import compiled_compute
 
         return compiled_compute(self, instance, args, kwargs)
 
@@ -590,12 +590,16 @@ def plan(
 
 
 def _static_plan(structure, rules, limits, verify_residuals):
-    dtype = by_name(structure.backend).default_dtype
+    backend = by_name(structure.backend)
+    dtype = backend.default_dtype
+    binding = rules.bind(backend)
     if structure.backend == "torch":
-        from ._torch import plan_outside_dynamo
+        from .torch_capture import plan_outside_dynamo
 
-        return plan_outside_dynamo(_compile_plan, structure, rules, limits, verify_residuals, dtype)
-    return _compile_plan(structure, rules, limits, verify_residuals, dtype)
+        return plan_outside_dynamo(
+            _compile_plan, structure, rules, limits, verify_residuals, dtype, binding
+        )
+    return _compile_plan(structure, rules, limits, verify_residuals, dtype, binding)
 
 
 def to_dense(a: Operator, /, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:

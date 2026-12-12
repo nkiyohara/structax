@@ -84,9 +84,23 @@ class LiteralFields:
         return self._comparison_hash
 
 
-class Structured:
+class PyTreeNode:
     """A dataclass whose fields the traversal walks: operators, queries, methods and
     answers. Every other value is a leaf."""
+
+
+# compat(v0.4) Existing extension records inherit this spelling.
+Structured = PyTreeNode
+
+
+def coordinate_field(extent, **options: Any) -> Any:
+    """An integer array whose entries index a statically sized axis."""
+    return field(metadata={"coordinate": extent}, **options)
+
+
+def status_field(extent, **options: Any) -> Any:
+    """A discrete status leaf with a fixed range of codes."""
+    return field(metadata={"coordinate": extent, "status": True}, **options)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +139,9 @@ def pytree_layout_of(node: Any, backend: Literal["jax", "torch"]) -> PyTreeLayou
 
 def attach_pytree_layout(node: Any, backend: Literal["jax", "torch"], layout: PyTreeLayout) -> None:
     """Replace the layout mapping so shallow copies keep their own layout history."""
+    # A transform may add or remove leading axes while reconstructing a node.
+    if restore := getattr(type(node), "_restore_axes", None):
+        restore(node)
     layouts = getattr(node, "_pytree_layouts", {})
     object.__setattr__(node, "_pytree_layouts", {**layouts, backend: layout})
 

@@ -138,7 +138,11 @@ It never inspects the matrix to find out that it is positive definite.
 
 ## Planning happens at trace time
 
-Plans are cached by structure, so planning runs once per structure, not once per call.
+A plan can be reused when the query and operator structure, shared input slots,
+shapes, dtypes, promises, method options, backend, rules, verification policy
+and limits match. Array values can change without a new search. Replacing a
+shared array by two independent arrays changes the input layout. A cached plan
+still evaluates its numerical factors on the supplied arrays.
 Under `jax.jit` it runs while JAX traces the function. The compiled program holds the
 chosen factorizations and checks and nothing else: a warm call runs no Python and no
 planner.
@@ -437,6 +441,38 @@ cannot answer  solve(K, y), logdet(K)
     | `working_dtype` | A wider precision for intermediate work, such as `"float64"`; query values and input derivatives keep their own dtypes |
     | `cost_model` | An explicit cost model for ranking the plans that meet the limits; see [ranking by estimated time](#ranking-by-estimated-time) |
     | `search_budget` | The maximum count in each search stage: saturation, goal expansion, fusion proposals, extraction and candidate policies. Exhaustion raises `SearchBudgetExceeded`. |
+
+### Precision and search limits
+
+For a poorly conditioned float32 solve, pass
+`limits=stx.Limits(working_dtype="float64")` to `stx.plan` or `@stx.compute`.
+The plan widens intermediate work and casts the answer back to its query dtype.
+Input derivatives retain their input dtypes. Widening cannot recover information
+lost before the call. Enable `jax_enable_x64` before planning on JAX. A request
+for unsupported double precision raises a planning error.
+
+`search_budget` limits each search stage independently. Exhaustion raises
+`stx.SearchBudgetExceeded` even if a candidate has been seen. Inspect the
+reported stage and raise the budget or narrow the set of candidate methods.
+A larger search budget leaves formation limits and solver iteration limits intact.
+
+### Automatic preconditioning
+
+`stx.CG()` defaults to `preconditioner="auto"`. The planner considers candidates
+whose setup and application fit the structure, promises and limits. Jacobi
+uses a structured diagonal query, which can be cheap for `diag + low_rank`,
+a stored $J^\mathsf{T}J+\lambda I$, banded matrices and block diagonals.
+A matrix-free Jacobian may lack an affordable diagonal. Other candidates include
+block Jacobi and Chan's circulant approximation for Toeplitz matrices.
+Inspect `plan.explain()` to see which candidate was selected.
+`stx.CG(preconditioner=None)` disables automatic preconditioning.
+
+For a timing comparison, hold the operator, tolerance, precision, initial
+guess and preconditioner fixed. Report the iteration count, independent residual
+checks and preconditioner setup cost. Compare automatic preconditioning separately.
+The script `benchmarks/compare_cg.py` warms up each compiled function and waits
+for each device result before stopping the timer. Record the device with the
+numbers. A speedup measured on one GPU is specific to that configuration.
 
 ## Finding and reusing repeated work
 

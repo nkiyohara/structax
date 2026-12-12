@@ -313,6 +313,47 @@ print(R.shape, scores.shape, gram.shape)
     np.testing.assert_allclose(gram, np.einsum("n,ni,ni->i", w, dense, dense), rtol=1e-12)
     ```
 
+## Inspecting an expression
+
+Use `repr(op)` to see the expression and `op.shape` for the matrix dimensions.
+`op.tensor_shape` retains the output and input tensor axes. These can differ from
+the two flattened matrix dimensions. `op.dtype` describes the stored scalar type.
+For an operator with no stored scalars it can be `None`. Check `op.bounded` before
+asking for `op.norm_bound()`, a structural upper bound on the spectral norm.
+The bound may be loose.
+
+`op.properties` contains promises attached directly to this node. Ask
+`stx.rules.infer(op, stx.default_rules)` for all facts derivable with the default
+rules. Here the diagonal carries the positive-definite promise. Adding a Gram
+matrix preserves it, so the sum needs no extra promise.
+
+```python
+import numpy as np
+
+import structax as stx
+
+with stx.use_backend("numpy"):
+    U = 0.01 * np.arange(8.0)[:, None]
+    D = stx.diag(np.arange(2.0, 10.0), stx.positive_definite)
+    K = D + stx.low_rank(U)
+    assert K.shape == K.tensor_shape == (8, 8)
+    assert K.bounded and K.norm_bound() >= 9
+    assert stx.positive_definite not in K.properties
+    facts = stx.rules.infer(K, stx.default_rules)
+    assert stx.positive_definite in facts
+    for op in (K, D + stx.dense(U) @ stx.dense(U).T):
+        assert stx.rules.infer(op, stx.default_rules) == facts
+        query = stx.solve(op, np.ones(8))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
+        assert "woodbury" in {rule.name for rule in plan.rules_used}
+```
+
+For array `U`, `stx.low_rank(U)` builds `stx.dense(U) @ stx.dense(U).H`.
+With these real entries, `.T` gives the same facts and Woodbury solve. Complex
+entries require the conjugate transpose `.H`. The one permitted dense entry
+holds the rank-one inner system. Writing `stx.dense(U @ U.T)` would first allocate
+the whole matrix and hide its factors from the planner.
+
 ## Low-rank updates without forming them
 
 For an isometric $U$ (columns promised orthonormal) and a scalar $\sigma$,

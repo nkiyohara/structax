@@ -6,17 +6,25 @@ from functools import partial, wraps
 from inspect import signature
 from math import prod
 from numbers import Number
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol
 
 import numpy as np
 
 from ..backends import backend_of, canonical_dtype, working_dtype
-from ..backends.registration import register_composite
 from ..errors import Unsupported
 from .cost import Poly, Work
+from .library import KernelRef, KernelSpec, routine
 
-_declarations = {}
-active_builder = ContextVar("structax_builder")
+
+class ProgramBuilder(Protocol):
+    """Tracing services provided by the caller of the kernel layer."""
+
+    def emit(self, op: str, *inputs: Any, **static: Any) -> tuple[Any, ...]: ...
+
+    def outline(self, function, inputs, options): ...
+
+
+active_builder: ContextVar[ProgramBuilder] = ContextVar("structax_builder")
 
 
 class SymbolicValue:
@@ -87,21 +95,7 @@ def resolve_dtype(token, operands, default_dtype):
     return real if token == "real" else np.promote_types(real, np.complex64)
 
 
-def declaration(op: str):
-    """The kernel registered under this name, with its work and region declarations."""
-    try:
-        return _declarations[op]
-    except KeyError as exc:
-        raise Unsupported(f"No kernel named {op}") from exc
-
-
-def kernel_kind(op: str) -> Literal["factorization", "iteration"] | None:
-    """The kind declared by this kernel."""
-    return declaration(op).kind
-
-
-def describe(op: str, *inputs, default_dtype=None, **static):
-    declared = declaration(op)
+def describe(declared, op: str, *inputs, default_dtype=None, **static):
     _validate_keys(op, inputs, declared.key_positions)
     outputs = declared.result(*inputs, **static)
     if outputs is None:
@@ -115,6 +109,9 @@ def describe(op: str, *inputs, default_dtype=None, **static):
         (tuple(map(Poly.constant, shape)), resolve_dtype(dtype, inputs, default_dtype))
         for shape, dtype in outputs
     )
+    if op == "subprogram":
+        # Preserve the throughput classes and the work of each use of the body.
+        return types, static["body"].work
     flops = declared.flops(*inputs, **static)
     if declared.memory is None:
         memory = sum(prod(shape) for shape, _ in types)
@@ -172,6 +169,11 @@ def kernel(
     kernel_class: str | Callable[..., str] = "other",
     regions: Callable[..., tuple[RegionArgument, ...]] | None = None,
     per_column_status: bool = False,
+    kernel_id: str | None = None,
+    version: int = 1,
+    requires: tuple[str, ...] = (),
+    modes: tuple[str, ...] = ("eager",),
+    _portable: bool = False,
 ) -> Callable[[Callable], Callable]:
     """Declare the function below as a kernel, using its function name by default.
 
@@ -229,14 +231,16 @@ def kernel(
             if traced or not inputs:
                 builder = active_builder.get(None)
                 if builder is not None:
-                    outputs = builder.emit(op, *inputs, **static)
+                    outputs = builder.emit(KernelRef(call.spec), *inputs, **static)
                     return outputs[0] if len(outputs) == 1 else outputs
                 if traced:
                     raise Unsupported(f"Symbolic {op} needs an active Builder")
             backend = backend_of(*inputs)
-            if op not in backend.kernels:
-                raise Unsupported(f"{backend.name} has no kernel named {op}")
-            routine = backend.kernels[op]
+            implementation = routine(
+                backend,
+                KernelRef(call.spec),
+                dtypes=tuple(x.dtype for x in inputs if hasattr(x, "dtype")) if _portable else (),
+            )
             if "dtype" in static:
                 static["dtype"] = resolve_dtype(static["dtype"], inputs, backend.default_dtype)
             if regions is not None:
@@ -245,16 +249,27 @@ def kernel(
                 for spec in specs:
                     if spec.position < len(inputs):
                         arguments[spec.position] = partial(_eager_region, inputs[spec.position], ok)
-                *values, _ = routine(*arguments, **static)
+                *values, _ = implementation(*arguments, **static)
                 return values[0] if len(values) == 1 else tuple(values)
-            return routine(*inputs, **static)
+            return implementation(*inputs, **static)
 
         call.result, call.flops, call.memory, call.kind = result, flops, memory, kind
         call.depth, call.kernel_class = depth, kernel_class
         call.key_positions = key_positions
         call.regions = _no_regions if regions is None else regions
         call.per_column_status = per_column_status
-        _declarations[op] = call
+        call.describe = partial(describe, call, op)
+        call.tracing = lambda: active_builder.get(None) is not None
+        call.spec = KernelSpec(
+            op,
+            kernel_id or f"{function.__module__}.{op}",
+            version,
+            call,
+            function if _portable else None,
+            tuple(requires),
+            tuple(modes),
+            regions is not None,
+        )
         return call
 
     return declare
@@ -270,7 +285,7 @@ def composite_kernel(**options):
     """
 
     def declare(function):
-        operation = kernel(**options)(function)
+        operation = kernel(_portable=True, **options)(function)
         implementation = signature(function)
         needs_backend = "backend" in implementation.parameters
         if needs_backend:
@@ -278,10 +293,6 @@ def composite_kernel(**options):
                 parameters=[p for p in implementation.parameters.values() if p.name != "backend"]
             )
 
-        def bind(backend):
-            return partial(function, backend=backend) if needs_backend else function
-
-        register_composite(options.get("name") or function.__name__, bind)
         return operation
 
     return declare

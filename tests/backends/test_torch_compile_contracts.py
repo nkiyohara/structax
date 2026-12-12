@@ -6,6 +6,8 @@ import io
 import os
 import pickle
 import shutil
+import subprocess
+import sys
 import warnings
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -230,6 +232,30 @@ def test_compute_method_follows_its_receiver_changed_in_place():
 
 
 # What a compiled builder reads.
+
+
+def test_cold_compiled_builder_named_after_an_attribute():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import torch
+import structax as stx
+
+@torch.compile(fullgraph=True, backend="aot_eager")
+@stx.compute
+def solve(d, b):
+    return stx.solve(stx.diag(d, stx.positive_definite), b)
+
+d = torch.arange(1., 5.)
+torch.testing.assert_close(solve(d, d), torch.ones_like(d))
+torch.testing.assert_close(solve(2*d, 3*d), torch.full_like(d, 1.5))
+""",
+        ],
+        check=True,
+        timeout=120,
+    )
 
 
 def test_compiled_builder_follows_a_global_read_by_a_nested_lambda(monkeypatch):
@@ -575,3 +601,28 @@ def test_batch_rejects_keys_that_are_not_keys(name):
     if name == "jax":
         with pytest.raises(TypeError, match="A JAX key must be a typed key or a pair of uint32"):
             stx.compute(stx.batch(_samples, diagonals, jnp.array([1, 2])))
+
+
+def test_nested_and_concurrent_capture_errors_stay_local():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from structax.api import torch_capture as capture
+
+    rendezvous = Barrier(2, timeout=20)
+
+    def trial(message):
+        assert capture._trial.get() is None
+        capture._begin_trial()
+        outer = capture._trial.get()
+        capture._begin_trial()
+        capture._trial.get().error = RuntimeError(message)
+        rendezvous.wait()
+        with pytest.raises(RuntimeError, match=message):
+            capture._raise_failure()
+        assert capture._trial.get() is outer
+        capture._raise_failure()
+        assert capture._trial.get() is None
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(trial, ("first", "second")))

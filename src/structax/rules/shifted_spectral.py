@@ -8,6 +8,7 @@ from ..errors import Unsupported
 from ..functions.spectral import matrix_array
 from ..ir import ask, guard, measure, require
 from ..kernels.declare import RegionArgument, kernel
+from ..kernels.library import Kernels
 from ..methods import tolerance
 from ..operators import (
     DCT,
@@ -375,3 +376,8 @@ rules = (
 )
 
 register_kinds()
+
+
+KERNELS = Kernels(
+    shifted_lanczos,
+)

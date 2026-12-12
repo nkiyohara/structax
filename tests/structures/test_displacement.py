@@ -498,3 +498,40 @@ def test_nonsymmetric_toeplitz_solve_and_slogdet_use_gko_smoke(complex_entries):
 @pytest.mark.parametrize(*representative_cases(("kind", ["schur", "gko"])))
 def test_jax_solve_and_determinant_differentials_smoke(kind):
     test_jax_solve_and_determinant_differentials(kind)
+
+
+@pytest.mark.parametrize("size", [24, 32, 65, 256])
+def test_displacement_specializes_once_per_child_size(size):
+    from math import ceil, log2
+
+    import jax
+    import jax.numpy as jnp
+
+    from structax.backends import by_name
+    from structax.structures.displacement.algorithms import _back_substitution, _schur_pair
+
+    backend = by_name("jax")
+    x = jnp.arange(size, dtype=jnp.float32) + 1
+    m = x[:, None]
+    cases = (
+        (_schur_pair, (x, x)),
+        (_back_substitution, (x, m, (x, m, m, x), m)),
+    )
+    # Equal children must share a call site as well as a definition. Otherwise
+    # inlining can reproduce the entire recursion tree in the compiled program.
+    sizes = {size}
+    pending = [size]
+    call_sites = 1
+    while pending:
+        n = pending.pop()
+        if n > 1:
+            children = {n // 2, n - n // 2}
+            pending.extend(children - sizes)
+            sizes.update(children)
+            call_sites += len(children)
+    assert ceil(log2(size)) <= len(sizes) <= 2 * ceil(log2(size)) + 1
+    for function, arrays in cases:
+        lowered = jax.jit(lambda *args: function(*args, backend=backend)).lower(*arrays)
+        text = lowered.as_text()
+        assert text.count(f"func.func private @{function.__name__}") == len(sizes)
+        assert text.count(f"call @{function.__name__}") == call_sites

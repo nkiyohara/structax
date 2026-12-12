@@ -1,0 +1,146 @@
+"""Audit the declaration crosswalk against complete fresh backend snapshots."""
+
+import importlib.util
+import subprocess
+import sys
+
+import pytest
+
+
+@pytest.mark.parametrize("providers_first", [False, True])
+def test_kernel_inventory_is_order_independent(providers_first):
+    names = ["jax", "numpy"]
+    if importlib.util.find_spec("torch"):
+        names.append("torch")
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+import structax
+from structax.backends import by_name
+if {providers_first}:
+    from structax import default_rules
+backends = [by_name(n) for n in {names[::-1] if providers_first else names}]
+native = [dict(b.kernels) for b in backends]
+from structax import default_rules
+from structax.kernels.declare import _no_regions
+specs = default_rules.kernels.specs
+tables = [default_rules.bind(b).table for b in backends]
+helpers = {{"dtype_of", "scan", "solve_checked", "matrix_exp", "bicgstab",
+           "chebyshev", "flexible_cg"}}
+assert len(specs) == 173
+for b, table, original in zip(backends, tables, native):
+    assert dict(b.kernels) == original
+    assert set(table) == specs.keys() | helpers
+    assert set(original) == helpers | {{n for n, spec in specs.items() if spec.body is None}}
+    for n, spec in specs.items():
+        cap = table.capabilities[n]
+        assert (cap.kind == "region") == (spec.declaration.regions is not _no_regions)
+        assert (cap.kind == "composite") == (spec.body is not None)
+    assert table is default_rules.bind(b).table
+    assert len([name for name in table if name.startswith("_sparse_")]) == 7
+    assert table.keys() == table.capabilities.keys()
+    assert all(callable(routine) for routine in table.values())
+    for mapping in (specs, b.kernels, table, table.capabilities):
+        try:
+            mapping["add"] = None
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("A published kernel table was mutable")
+assert by_name("numpy").kernels.capabilities["add"].compiled is False
+""",
+        ],
+        check=True,
+        timeout=90,
+    )
+
+
+def test_capability_refusals_are_explicit():
+    import numpy as np
+
+    from structax.backends import by_name
+
+    table = by_name("numpy").kernels
+    assert table.supports("add", device="cpu")
+    assert not table.supports("add", device="cuda")
+    assert not table.supports("directional")
+    assert not table.supports("add", mode="differentiated")
+    assert not table.supports("matmul", tf32=True)
+    assert not table.supports("cholesky", dtypes=(np.dtype("float16"),))
+    assert table.supports("cholesky", dtypes=(np.dtype("float32"),))
+    assert by_name("jax").kernels.supports("matmul", tf32=True) is None
+
+
+def test_binding_rejects_invalid_and_unresolved_declarations():
+    from structax import kernels as k
+    from structax.backends import by_name
+
+    def scale(x):
+        return 2 * x
+
+    def declare(function, **options):
+        return k.composite_kernel(
+            kernel_id="example.scale",
+            result=lambda x: (x.shape, x.dtype),
+            flops=lambda x: x.shape[0],
+            **options,
+        )(function)
+
+    original = declare(scale)
+    with pytest.raises(ValueError, match="Duplicate"):
+        k.Kernels(original, declare(scale, name="another_name"))
+    with pytest.raises(ValueError, match="signature"):
+        k.Kernels(declare(lambda a, b: a * b))
+    with pytest.raises(ValueError, match="Unresolved"):
+        k.Kernels(declare(scale, requires=("missing",))).bind(by_name("numpy"))
+    updated = declare(scale, version=2)
+    assert k.Kernels(original).fingerprint != k.Kernels(updated).fingerprint
+    assert (
+        k.Kernels(original).fingerprint
+        != k.Kernels(declare(lambda x: x * 3, name="scale")).fingerprint
+    )
+
+
+def test_unsupported_region_dependency_and_dtype_are_refused():
+    import numpy as np
+
+    import structax as stx
+    from structax import kernels as k
+    from structax.backends import by_name
+    from structax.errors import Unsupported
+    from structax.ir import Builder, Value
+
+    @k.composite_kernel(
+        result=lambda x: (x.shape, x.dtype),
+        flops=lambda x: x.shape[0],
+        requires=("directional",),
+    )
+    def needs_ad(x):
+        raise AssertionError("An unavailable implementation was selected")
+
+    @k.composite_kernel(
+        result=lambda x: (x.shape, x.dtype),
+        flops=lambda x: x.shape[0] ** 3,
+        requires=("cholesky",),
+    )
+    def needs_lapack(x):
+        return k.cholesky(x)
+
+    library = k.Kernels.compose(k.CORE, k.Kernels(needs_ad, needs_lapack))
+    binding = library.bind(by_name("numpy"))
+    slot = Value((2, 2), np.dtype("float32"))
+    with stx.use_backend("numpy"), binding.use():
+        assert not binding.supports("needs_ad")
+        assert not binding.supports("needs_lapack", dtypes=(np.dtype("float16"),))
+        assert binding.supports("needs_lapack", dtypes=(np.dtype("float32"),))
+        with pytest.raises(Unsupported, match="needs_ad"):
+            with Builder((slot,)):
+                k.map(needs_ad, slot, count=2)
+        with pytest.raises(Unsupported, match="needs_lapack"):
+            needs_lapack(np.eye(2, dtype=np.float16))
+        np.testing.assert_array_equal(needs_lapack(np.eye(2)), np.eye(2))
+    with stx.use_backend("numpy"), library.bind(by_name("numpy"), mode="compiled").use():
+        with pytest.raises(Unsupported, match="compiled"):
+            needs_lapack(np.eye(2))

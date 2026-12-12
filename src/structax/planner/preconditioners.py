@@ -23,7 +23,7 @@ from ..errors import Unsupported
 from ..fields import literal_one, map_nodes
 from ..ir import ask, guard, require
 from ..ir.trace import current
-from ..limits import Limits
+from ..limits import ExecutionCost, Limits, price_cost
 from ..methods import Nystrom, PivotedCholesky
 from ..operators import (
     Circulant,
@@ -425,7 +425,9 @@ def _price_work(work, a, iterations, limits):
     itemsize = np.dtype(dtype).itemsize
     traffic = itemsize * storage * (1 + iterations)
     return (
-        limits.cost_model.estimate(flops, traffic, instructions * (1 + iterations))
+        price_cost(
+            limits.cost_model, ExecutionCost(flops, traffic, instructions * (1 + iterations))
+        )
         if limits.cost_model is not None
         else flops
     )

@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 
 from ..backends import Backend, snapshot
+from ..kernels.declare import routine
 from .program import Output, Program, Region
 
 Array = Any
@@ -121,7 +122,7 @@ def _execute(body, values, backend, releases):
 
     for ins, release in zip(body, releases, strict=True):
         operands = tuple(function(v) if isinstance(v, Region) else values[v] for v in ins.inputs)
-        result = backend.kernels[ins.op](*operands, **dict(ins.static))
+        result = routine(backend, ins.op)(*operands, **dict(ins.static))
         values.update(zip(ins.outputs, _leaves(result), strict=True))
         del operands, result
         for value in release:

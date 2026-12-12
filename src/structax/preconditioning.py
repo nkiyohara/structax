@@ -21,6 +21,7 @@ from .errors import Unsupported
 from .fields import array_leaves
 from .ir import ask, guard, measure, require
 from .ir.trace import current
+from .kernels.library import Kernels
 from .methods import ADI, Nystrom, PivotedCholesky, shift_sequence_length, tolerance
 from .operators import (
     Array,
@@ -727,3 +728,9 @@ def _source(a):
 
 register_kinds()
 rules = (solve_adi, adi_pullback)
+
+
+KERNELS = Kernels(
+    _adi_scan,
+    _adi_shift_array,
+)

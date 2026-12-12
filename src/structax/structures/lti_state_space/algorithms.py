@@ -8,6 +8,7 @@ from ... import kernels as k
 from ...backends import canonical_dtype
 from ...errors import Unsupported
 from ...ir import ask
+from ...kernels.library import Kernels
 from ...operators import (
     Array,
     Dense,
@@ -379,3 +380,8 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
         rows = [checked(t, code) for t, code in zip(dt, status, strict=True)]
         f, q, status = (xp.stack(column) for column in zip(*rows, strict=True))
     return Result((f, q), status, diagnostics, _masked=True)
+
+
+KERNELS = Kernels(
+    _lti_expm1,
+)

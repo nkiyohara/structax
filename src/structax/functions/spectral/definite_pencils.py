@@ -3,6 +3,7 @@
 from ... import checks, kernels
 from ...ir import ask, guard, measure, require, verify_promise
 from ...kernels.declare import RegionArgument, kernel
+from ...kernels.library import Kernels
 from ...methods import LOBPCG, tolerance
 from ...operators import Array, Dense
 from ...properties import hermitian, positive_definite
@@ -184,3 +185,8 @@ def generalized_lobpcg_eigenpairs(a: _Pencil, k: int, which: End, method: LOBPCG
     values, vectors = values[:k], vectors[:, :k] * _phase(vectors[:, :k])
     measure("iterations", steps)
     return guard(values, *_verify_pencil(a, values, vectors, rtol, full=False)), vectors
+
+
+KERNELS = Kernels(
+    generalized_lobpcg,
+)

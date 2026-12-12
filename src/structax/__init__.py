@@ -3,203 +3,215 @@
 from importlib import import_module as _import_module
 from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
 from importlib.metadata import version as _version
+from typing import TYPE_CHECKING
 
-from . import api, preconditioning, rules, serialization, structures
-from .algebra import (
-    Axis,
-    Signature,
-    TensorNetwork,
-    TensorSpace,
-    as_operator,
-    broadcast_to,
-    concatenate,
-    cumsum,
-    diff,
-    einsum,
-    expand_dims,
-    flip,
-    inner,
-    mean,
-    moveaxis,
-    ones,
-    ones_like,
-    outer,
-    pad,
-    repeat,
-    reshape,
-    roll,
-    squeeze,
-    stack,
-    sum,
-    swapaxes,
-    tensordot,
-    tile,
-    zeros,
-    zeros_like,
-)
-from .algebra.axis_ops import cyclic_shift, finite_difference, prefix_sum, reversal, zero_padding
-from .algebra.builders import axis_permutation, rowwise_kron
-from .algebra.numpy_ops import multiply
-from .api import (
-    batch,
-    calibrate_hardware,
-    compute,
-    cost,
-    default_rules,
-    explain,
-    factor,
-    plan,
-    record_plans,
-    results,
-    to_dense,
-)
-from .backends import register_kinds as _register_kinds
-from .backends import use_backend
-from .errors import NumericalError, PlanningError, SearchBudgetExceeded, StructaxError, Unsupported
-from .functions.compatible import compatible_solve
-from .functions.matrix_functions import (
-    chebyshev_action,
-    chebyshev_actions,
-    coshm,
-    cosm,
-    expm,
-    fractional_matrix_power,
-    inv_sqrtm,
-    logm,
-    matrix_function,
-    phi_action,
-    sinhm,
-    sinm,
-    sqrtm,
-    tanhm,
-)
-from .functions.pencils import generalized_eigenpairs, generalized_schur
-from .functions.singular_values import singular_value_function
-from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
-from .functions.subspaces import principal_angles
-from .limits import Limits
-from .methods import (
-    ADI,
-    CG,
-    GMRES,
-    LOBPCG,
-    LSMR,
-    MINRES,
-    SLQ,
-    Arnoldi,
-    ArnoldiFunction,
-    Auto,
-    BiCGSTAB,
-    BlockCG,
-    BlockGMRES,
-    Chebyshev,
-    CirculantEmbedding,
-    FlexibleCG,
-    FlexibleGMRES,
-    HagerHigham,
-    Hutchinson,
-    HutchPP,
-    Lanczos,
-    LanczosFunction,
-    Method,
-    QRCholesky,
-    RandomizedSVD,
-    TaylorExp,
-    XDiag,
-    XTrace,
-)
-from .operators import (
-    Operator,
-    banded,
-    block,
-    block_diag,
-    circulant,
-    dct,
-    dense,
-    dft,
-    diag,
-    dst,
-    hankel,
-    hessian,
-    identity,
-    identity_like,
-    inv,
-    jacobian,
-    kron,
-    kron_sum,
-    linear,
-    low_rank,
-    mapped_direct_sum,
-    multi_dot,
-    null_space,
-    orth_complement,
-    orthonormal,
-    permutation,
-    pinv,
-    polar,
-    positive_scalar,
-    reflective_tridiagonal,
-    selection,
-    sparse,
-    symplectic_form,
-    toeplitz,
-    triangular,
-    tridiagonal_toeplitz,
-)
-from .properties import (
-    Property,
-    assume,
-    diagonally_dominant,
-    full_column_rank,
-    full_row_rank,
-    hermitian,
-    invertible,
-    isometric,
-    normal,
-    positive_definite,
-    positive_diagonal,
-    positive_semidefinite,
-    skew_hermitian,
-    symmetric,
-    symplectic,
-    unitary,
-)
-from .queries import (
-    Query,
-    apply,
-    cond,
-    dense_entries,
-    det_polynomial,
-    diagonal,
-    eigvals,
-    entries,
-    inertia,
-    logabsdet,
-    logdet,
-    lstsq,
-    norm,
-    quadratic_form,
-    rcond,
-    sample,
-    shifted_solves,
-    slogdet,
-    solve,
-    sqrt_factor,
-    svdvals,
-    trace,
-)
-from .result import Diagnostics, Result, Status, values
-from .rules import Rules
-from .structure_suggestion import suggest_structure
-from .structures.tensor_ops import cp_unfold, partial_trace, tucker_unfold
-from .structures.wavelet import wavelet
+if TYPE_CHECKING:
+    from . import api, preconditioning, rules, serialization, structures
+    from .algebra import (
+        Axis,
+        Signature,
+        TensorNetwork,
+        TensorSpace,
+        as_operator,
+        broadcast_to,
+        concatenate,
+        cumsum,
+        diff,
+        einsum,
+        expand_dims,
+        flip,
+        inner,
+        mean,
+        moveaxis,
+        ones,
+        ones_like,
+        outer,
+        pad,
+        repeat,
+        reshape,
+        roll,
+        squeeze,
+        stack,
+        sum,
+        swapaxes,
+        tensordot,
+        tile,
+        zeros,
+        zeros_like,
+    )
+    from .algebra.axis_ops import (
+        cyclic_shift,
+        finite_difference,
+        prefix_sum,
+        reversal,
+        zero_padding,
+    )
+    from .algebra.builders import axis_permutation, rowwise_kron
+    from .algebra.numpy_ops import multiply
+    from .api import (
+        batch,
+        calibrate_hardware,
+        compute,
+        cost,
+        default_rules,
+        explain,
+        factor,
+        plan,
+        record_plans,
+        results,
+        to_dense,
+    )
+    from .backends import use_backend
+    from .errors import (
+        NumericalError,
+        PlanningError,
+        SearchBudgetExceeded,
+        StructaxError,
+        Unsupported,
+    )
+    from .functions.compatible import compatible_solve
+    from .functions.matrix_functions import (
+        chebyshev_action,
+        chebyshev_actions,
+        coshm,
+        cosm,
+        expm,
+        fractional_matrix_power,
+        inv_sqrtm,
+        logm,
+        matrix_function,
+        phi_action,
+        sinhm,
+        sinm,
+        sqrtm,
+        tanhm,
+    )
+    from .functions.pencils import generalized_eigenpairs, generalized_schur
+    from .functions.singular_values import singular_value_function
+    from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
+    from .functions.subspaces import principal_angles
+    from .limits import Limits
+    from .methods import (
+        ADI,
+        CG,
+        GMRES,
+        LOBPCG,
+        LSMR,
+        MINRES,
+        SLQ,
+        Arnoldi,
+        ArnoldiFunction,
+        Auto,
+        BiCGSTAB,
+        BlockCG,
+        BlockGMRES,
+        Chebyshev,
+        CirculantEmbedding,
+        FlexibleCG,
+        FlexibleGMRES,
+        HagerHigham,
+        Hutchinson,
+        HutchPP,
+        Lanczos,
+        LanczosFunction,
+        Method,
+        QRCholesky,
+        RandomizedSVD,
+        TaylorExp,
+        XDiag,
+        XTrace,
+    )
+    from .operators import (
+        Operator,
+        banded,
+        block,
+        block_diag,
+        circulant,
+        dct,
+        dense,
+        dft,
+        diag,
+        dst,
+        hankel,
+        hessian,
+        identity,
+        identity_like,
+        inv,
+        jacobian,
+        kron,
+        kron_sum,
+        linear,
+        low_rank,
+        mapped_direct_sum,
+        multi_dot,
+        null_space,
+        orth_complement,
+        orthonormal,
+        permutation,
+        pinv,
+        polar,
+        positive_scalar,
+        reflective_tridiagonal,
+        selection,
+        sparse,
+        symplectic_form,
+        toeplitz,
+        triangular,
+        tridiagonal_toeplitz,
+    )
+    from .properties import (
+        Property,
+        assume,
+        diagonally_dominant,
+        full_column_rank,
+        full_row_rank,
+        hermitian,
+        invertible,
+        isometric,
+        normal,
+        positive_definite,
+        positive_diagonal,
+        positive_semidefinite,
+        skew_hermitian,
+        symmetric,
+        symplectic,
+        unitary,
+    )
+    from .queries import (
+        Query,
+        apply,
+        cond,
+        dense_entries,
+        det_polynomial,
+        diagonal,
+        eigvals,
+        entries,
+        inertia,
+        logabsdet,
+        logdet,
+        lstsq,
+        norm,
+        quadratic_form,
+        rcond,
+        sample,
+        shifted_solves,
+        slogdet,
+        solve,
+        sqrt_factor,
+        svdvals,
+        trace,
+    )
+    from .result import Diagnostics, Result, Status, values
+    from .rules import Rules
+    from .structure_suggestion import suggest_structure
+    from .structures.tensor_ops import cp_unfold, partial_trace, tucker_unfold
+    from .structures.wavelet import wavelet
 
 try:
     __version__ = _version("structax")
 except _PackageNotFoundError:
     __version__ = "0+unknown"
 
-_register_kinds(Operator, Query, Method, Result, Diagnostics, api.Batch)
 
 __all__ = [
     # 1. Tensors and networks (36)
@@ -435,8 +447,18 @@ _LAZY_NAMESPACES = frozenset(
 
 
 def __getattr__(name: str):
-    if name in _LAZY_NAMESPACES:
+    if name in _LAZY_NAMESPACES or name in {
+        "api",
+        "preconditioning",
+        "rules",
+        "serialization",
+        "structures",
+    }:
         return _import_module(f"{__name__}.{name}")
+    if name in __all__:
+        public = _import_module(".facade", __name__)
+        globals().update({k: v for k, v in vars(public).items() if k in __all__})
+        return getattr(public, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

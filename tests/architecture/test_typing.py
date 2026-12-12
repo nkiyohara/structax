@@ -63,6 +63,9 @@ def test_consumer_static_result_types(tmp_path, tool):
         import jax.numpy as jnp
         import structax as stx
         from structax.api import QueryTree, ResultTree
+        from structax.kernels.callbacks import (
+            ActionCallback, OperatorFactory, TileCallback, TreeCallback,
+        )
 
         K = stx.diag(jnp.array([2.0, 3.0]))
         b = jnp.ones(2)
@@ -71,6 +74,10 @@ def test_consumer_static_result_types(tmp_path, tool):
             return matrix @ vector
 
         stx.linear(lambda x, scale: scale * x, (2, 2), b.dtype, inputs=(b,))
+        action: ActionCallback = lambda x: x
+        tile: TileCallback = lambda x, y, scale: scale * x @ y.T
+        residual: TreeCallback[Any] = lambda state, target: state - target
+        build: OperatorFactory[stx.Operator] = lambda d: stx.diag(d)
         rhs, determinant = stx.solve(K, b), stx.logdet(K)
         answer = stx.results(rhs)
         assert_type(answer, stx.Result[Any])

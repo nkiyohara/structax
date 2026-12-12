@@ -22,6 +22,7 @@ from jax.experimental import io_callback
 
 from ..errors import Unsupported
 from ..fields import is_structure, literal_key, shared_leaves
+from .array_api import ArrayAPIBackend
 from .base import Backend, component_abs, inexact_routine, sum_squares
 from .jax_linear import linear
 from .jax_loops import conjugate_gradient, map_slices
@@ -480,12 +481,30 @@ class JAX(Backend):
     """`Backend` on `jax.numpy`, `jax.scipy.linalg` and `jax.lax`."""
 
     def __init__(self):
-        self.kernels = dict(type(self).kernels)
+        self.kernels = {**ArrayAPIBackend.elementwise(jnp), **type(self).kernels}
         initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
 
     name = "jax"
     stop_gradient = staticmethod(jax.lax.stop_gradient)
     gammaln = staticmethod(special.gammaln)
+
+    @staticmethod
+    def precision_requirement(dtypes):
+        """Return an explicit reason and remedy for unavailable working precision."""
+        if not jax.config.x64_enabled and any(
+            str(dtype) in ("float64", "complex128") for dtype in dtypes
+        ):
+            return (
+                "requested working precision requires jax_enable_x64",
+                "enable jax_enable_x64 before planning",
+            )
+        return None
+
+    outlines = True
+    outline = staticmethod(partial(jax.jit, inline=False))
+    fori_loop = staticmethod(jax.lax.fori_loop)
+    set_at = staticmethod(lambda array, index, value: array.at[index].set(value))
+    linear_solve = staticmethod(jax.lax.custom_linear_solve)
     associative_scan = staticmethod(jax.lax.associative_scan)
     while_loop = staticmethod(jax.lax.while_loop)
     cond = staticmethod(jax.lax.cond)
@@ -524,7 +543,6 @@ class JAX(Backend):
         return jnp.result_type(float)
 
     kernels = {
-        "_lti_expm1": jnp.expm1,
         "levinson": _floating(_bands.levinson),
         "banded_cholesky": _floating(_bands.banded_cholesky),
         "banded_substitution": _floating(partial(banded_substitution, _bands.banded_substitution)),
@@ -575,7 +593,6 @@ class JAX(Backend):
         "component_abs": _floating(partial(component_abs, jnp)),
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),
-        "real": jnp.real,
         "imag": jnp.imag,
         "log": _floating(jnp.log),
         "sqrt": _floating(jnp.sqrt),
@@ -587,7 +604,6 @@ class JAX(Backend):
         "eq": jnp.equal,
         "ne": jnp.not_equal,
         "logical_and": jnp.logical_and,
-        "isfinite": jnp.isfinite,
         "astype": lambda x, *, dtype: jnp.asarray(x, dtype=dtype),
         "where": jnp.where,
         "maximum": jnp.maximum,
@@ -614,11 +630,8 @@ class JAX(Backend):
         "pad": lambda x, *, before=0, after=0: jnp.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)
         ),
-        "logical_or": jnp.logical_or,
-        "logical_not": jnp.logical_not,
         "einsum": lambda *xs, subscripts: jnp.einsum(subscripts, *xs),
         "matrix_power": lambda x, *, exponent: jnp.linalg.matrix_power(x, exponent),
-        "slogdet": jnp.linalg.slogdet,
         "pow": jnp.power,
         "expand_dims": jnp.expand_dims,
         "stack": lambda *xs, axis=0: jnp.stack(xs, axis=axis),

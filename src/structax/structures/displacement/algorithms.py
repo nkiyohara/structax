@@ -10,6 +10,7 @@ from ...backends import canonical_dtype
 from ...backends.operations import Operations
 from ...ir import guard, require
 from ...kernels.declare import composite_kernel
+from ...kernels.library import Kernels
 from ...operators import (
     Toeplitz,
     dft,
@@ -69,14 +70,6 @@ def _general_toeplitz(a):
     return positive_definite not in implied(a.properties)
 
 
-@cache
-def _jax_jit(function):
-    """Reuse the compiled recurrence across calls of the same shape."""
-    from jax import jit
-
-    return jit(function, static_argnames=("backend",))
-
-
 def _fft_size(count):
     return 1 << (count - 1).bit_length()
 
@@ -114,6 +107,7 @@ def _schur_tail(ops, alpha, beta, left_x, left_y):
     return (tail[:, 0], tail[:, 1]), spectrum
 
 
+@k.subprogram
 def _schur_pair(alpha, beta, *, backend):
     ops = Operations(backend.kernels)
     count = int(alpha.shape[0])
@@ -123,33 +117,30 @@ def _schur_pair(alpha, beta, *, backend):
     half = count // 2
     length = _fft_size(count)
     first = alpha[:half], beta[:half]
-    recurse = _jax_jit(_schur_pair) if backend.name == "jax" else _schur_pair
-    if backend.name == "jax" and count % 2 == 0:
-        from jax.lax import cond
-
-        # Both children have the same size. Trace the child once and call it
-        # in order on the original prefix and on the tail it defines.
+    if backend.outlines and count % 2 == 0:
+        # A shared body can still be inlined twice by the native compiler.
+        # Keep one call site per equal split, including after optimization.
         zero = ops.zeros((half,), dtype=alpha.dtype, like=alpha)
         dtype = np.promote_types(ops.dtype_of(alpha.dtype), np.complex64)
         empty_spectrum = ops.zeros((length, 4), dtype=dtype, like=alpha)
 
         def step(left, second):
-            inputs, spectrum = cond(
+            inputs, spectrum = k.branch(
                 second,
                 lambda: _schur_tail(ops, alpha, beta, *left),
                 lambda: (first, empty_spectrum),
             )
-            x, y, moduli = recurse(*inputs, backend=backend)
+            x, y, moduli = _schur_pair(*inputs, backend=backend)
             return (x, y), (spectrum, moduli)
 
         steps = ops.eq(ops.arange(alpha, n=2), 1)
-        (right_x, right_y), (spectra, moduli) = ops.scan(step, (zero, zero), steps)
+        (right_x, right_y), (spectra, moduli) = k.scan(step, (zero, zero), steps)
         spectrum = spectra[1]
         moduli = ops.reshape(moduli, shape=(count,))
     else:
-        left_x, left_y, left_moduli = recurse(*first, backend=backend)
+        left_x, left_y, left_moduli = _schur_pair(*first, backend=backend)
         inputs, spectrum = _schur_tail(ops, alpha, beta, left_x, left_y)
-        right_x, right_y, right_moduli = recurse(*inputs, backend=backend)
+        right_x, right_y, right_moduli = _schur_pair(*inputs, backend=backend)
         moduli = ops.concatenate((left_moduli, right_moduli))
 
     x, y, reflected_x, reflected_y = ops.transpose(spectrum)
@@ -179,6 +170,7 @@ def _prefix_products(ops, values):
     return ops.concatenate((result, left[pairs:])) if n % 2 else result
 
 
+@k.subprogram
 def _schur_factor(column, *, backend):
     ops = Operations(backend.kernels)
     variance = ops.real(column[:1])
@@ -188,8 +180,7 @@ def _schur_factor(column, *, backend):
         return ops.ones((1,), dtype=column.dtype, like=column), variance, nonpositive
     scale = ops.abs(variance)
     column = column / ops.where((scale > 0) & ops.isfinite(scale), scale, 1)
-    recurse = _jax_jit(_schur_pair) if backend.name == "jax" else _schur_pair
-    x, y, moduli = recurse(-column[1:], column[:-1], backend=backend)
+    x, y, moduli = _schur_pair(-column[1:], column[:-1], backend=backend)
     last = _reflect(ops, y) + ops.pad(ops.conj(ops.flip(x)), after=1)
     variances = variance * _prefix_products(ops, (1 - moduli) * (1 + moduli))
     # A nonfinite coefficient is a numerical breakdown. A finite first
@@ -239,8 +230,7 @@ def _schur_output(column):
 )
 def _generalized_schur(column, *, backend):
     """Return the normalized last inverse column, prediction variances, and refutation flag."""
-    factor = _jax_jit(_schur_factor) if backend.name == "jax" else _schur_factor
-    return factor(column, backend=backend)
+    return _schur_factor(column, backend=backend)
 
 
 def _swap_indices(ops, indices, i, j):
@@ -252,6 +242,7 @@ def _maximum_abs(ops, values):
     return ops.max(magnitude) if all(values.shape) else ops.sum(magnitude)
 
 
+@k.subprogram
 def _eliminate_generators(omega, lam, u, v, *, backend):
     ops = Operations(backend.kernels)
     n = int(omega.shape[0])
@@ -313,8 +304,7 @@ def _gko_output(omega, lam, u, v):
 )
 def _gko_elimination(omega, lam, u, v, *, backend):
     """Generate the pivot rows of the successive GKO Schur complements."""
-    eliminate = _jax_jit(_eliminate_generators) if backend.name == "jax" else _eliminate_generators
-    return eliminate(omega, lam, u, v, backend=backend)
+    return _eliminate_generators(omega, lam, u, v, backend=backend)
 
 
 def _triangular_column(ops, nodes, generators, pivot, active=None):
@@ -341,6 +331,7 @@ def _forward_substitution(ops, nodes, generators, pivots, rhs):
     return ops.scan(step, (generators, rhs), (indices, *pivots))[1]
 
 
+@k.subprogram
 def _back_substitution(nodes, generators, pivots, rhs, *, backend):
     n = int(nodes.shape[0])
     if n == 1:
@@ -351,7 +342,6 @@ def _back_substitution(nodes, generators, pivots, rhs, *, backend):
     trailing_nodes = nodes[half:]
     trailing_generators = generators[half:]
     ops = Operations(backend.kernels)
-    recurse = _jax_jit(_back_substitution) if backend.name == "jax" else _back_substitution
 
     # Generate the right child's Schur generators, then solve its trailing block.
     # Each off-diagonal rectangle is swept twice, without retaining its entries.
@@ -371,20 +361,19 @@ def _back_substitution(nodes, generators, pivots, rhs, *, backend):
         _, correction = ops.scan(contract, trailing_generators, left)
         return nodes[:half], generators[:half], left, rhs[:half] - correction
 
-    if backend.name == "jax" and n % 2 == 0:
-        from jax.lax import cond
+    if backend.outlines and n % 2 == 0:
 
         def step(solved, is_left):
-            result = recurse(
-                *cond(is_left, lambda: left_inputs(solved), right_inputs), backend=backend
+            result = _back_substitution(
+                *k.branch(is_left, lambda: left_inputs(solved), right_inputs), backend=backend
             )
             return result, result
 
         steps = ops.eq(ops.arange(nodes, n=2), 1)
-        _, (trailing, leading) = ops.scan(step, rhs[half:], steps)
+        _, (trailing, leading) = k.scan(step, rhs[half:], steps)
     else:
-        trailing = recurse(*right_inputs(), backend=backend)
-        leading = recurse(*left_inputs(trailing), backend=backend)
+        trailing = _back_substitution(*right_inputs(), backend=backend)
+        leading = _back_substitution(*left_inputs(trailing), backend=backend)
     return ops.concatenate((leading, trailing))
 
 
@@ -407,9 +396,8 @@ def _gko_substitution(omega, lam, u, v, left, right, pivots, rhs, *, transposed,
     vector = len(rhs.shape) == 1
     rhs = rhs[:, None] if vector else rhs
     ops = Operations(backend.kernels)
-    backward = _jax_jit(_back_substitution) if backend.name == "jax" else _back_substitution
     y = _forward_substitution(ops, *forward, rhs) / pivots[:, None]
-    result = backward(*reverse, y, backend=backend)
+    result = _back_substitution(*reverse, y, backend=backend)
     return result[:, 0] if vector else result
 
 
@@ -425,3 +413,14 @@ def _gko_factor(a):
     omega, lam, u, v = a._generators()
     order, left, right, pivots, resolved = _gko_elimination(omega, lam, u, v)
     return GKOFactor(a, order, left, right, guard(pivots, require(resolved)))
+
+
+KERNELS = Kernels(
+    _generalized_schur,
+    _gko_elimination,
+    _gko_substitution,
+)
+
+_generalized_schur = KERNELS.entry(_generalized_schur)
+_gko_elimination = KERNELS.entry(_gko_elimination)
+_gko_substitution = KERNELS.entry(_gko_substitution)

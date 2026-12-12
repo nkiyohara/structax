@@ -101,14 +101,21 @@ def as_operator(x, *, out_axes, in_axes) -> TensorNetwork:
     )
 
 
+def _expose_factors(a):
+    """Keep independent tensor factors visible to boundary contractions."""
+    if isinstance(a, Kronecker) and not a.properties:
+        return reduce(TensorNetwork.tensor_product, map(as_tensor_network, a.factors))
+    return as_tensor_network(a)
+
+
 def sum(a, axis=None) -> TensorNetwork:
     """Sum the specified boundary positions in codomain-first order."""
-    return as_tensor_network(a).sum(axis)
+    return _expose_factors(a).sum(axis)
 
 
 def mean(a, axis=None) -> TensorNetwork:
     """Average over the specified free axes, or over all axes by default."""
-    return as_tensor_network(a).mean(axis)
+    return _expose_factors(a).mean(axis)
 
 
 def _labels(term, *, rank=None, batch=()):
@@ -226,15 +233,10 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
     scalar = 1
     for term, operand in zip(terms, operands, strict=True):
         width = len(term.replace("...", ""))
-        if isinstance(operand, Kronecker):
-            if width <= 2:
-                g = TensorNetwork.from_array(operand)
-            elif operand.properties:
-                g = as_tensor_network(operand)
-            else:
-                g = reduce(TensorNetwork.tensor_product, map(as_tensor_network, operand.factors))
+        if isinstance(operand, Kronecker) and width <= 2:
+            g = TensorNetwork.from_array(operand)
         else:
-            g = as_tensor_network(operand)
+            g = _expose_factors(operand)
         ports = g.output_ports + g.input_ports
         labels = _labels(term, rank=len(ports))
         offset = len(wires)

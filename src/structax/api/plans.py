@@ -61,7 +61,14 @@ def clear_plan_caches():
 
 
 @lru_cache(maxsize=128)
-def _compile_plan(structure, rules, limits, verify_residuals, default_dtype):
+def _compile_plan(structure, rules, limits, verify_residuals, default_dtype, binding=None):
+    """Include the immutable execution environment in the static cache key."""
+    environment = binding or rules.bind(by_name(structure.backend))
+    with environment.use():
+        return _build_plan(structure, rules, limits, verify_residuals, default_dtype)
+
+
+def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
     graph = search(
         structure, rules, limits, verify_residuals=verify_residuals, default_dtype=default_dtype
     )
@@ -377,7 +384,7 @@ class Plan:
 
     def _prepare_binding(self):
         if self._layout.backend == "torch":
-            from ._torch import trace_flat_call
+            from .torch_capture import trace_flat_call
 
             object.__setattr__(self, "_bind_tensors", torch_input_binding(self._layout))
             object.__setattr__(self, "_call", trace_flat_call(self._call))
@@ -421,7 +428,12 @@ class Plan:
             self._program.results[: len(records)], records, strict=True
         ):
             diagnostics = dict(zip((n for n, _ in template.diagnostics), measured, strict=True))
-            answer = Result(value, status, Diagnostics(**diagnostics), _masked=True)
+            axes = ("batch",) * len(queries.shape) if isinstance(queries, Batch) else ()
+            if template.status.shape:
+                axes += ("column",)
+            answer = Result(
+                value, status, Diagnostics(**diagnostics), _masked=True, status_axes=axes
+            )
             answers.append(answer)
         template = self._layout.tree if isinstance(queries, Batch) else queries
         return _pack(template, iter(answers))
@@ -709,6 +721,7 @@ class CompiledPlan:
 
     def results(self, queries, /) -> ResultTree:
         """Answer queries of the plan's structure through the compiled program."""
+        self.plan.rules.bind(self.plan.backend).check_current()
         return self.plan._answer_queries(queries, call=self._call, batch_call=self._batch_call)
 
     def explain(

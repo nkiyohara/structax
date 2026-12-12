@@ -1,0 +1,467 @@
+"""Numerical recurrences for sparse direct kernels."""
+
+from functools import partial
+
+import numpy as np
+
+
+def _find_slot(rows, ptr, col, row, *, fori, depth, xp):
+    def search(_, bounds):
+        lo, hi = bounds
+        mid = (lo + hi) // 2
+        before = rows[mid] < row
+        return xp.where(before, mid + 1, lo), xp.where(before, hi, mid)
+
+    # The filled envelope guarantees that the requested row occurs in the column.
+    # Pass the last valid slot as the upper bound, so converged searches stay in range.
+    return fori(0, depth, search, (ptr[col], ptr[col + 1] - 1))[0]
+
+
+def _run_elimination(values, rows, ptr, upper, *, kind, work, depth, dtype_of, xp, fori, put):
+    general = kind == "lu"
+    cholesky = kind == "cholesky"
+    eps = np.finfo(dtype_of(values.dtype)).eps * 8
+
+    def column(j, state):
+        lower, upper, good = state
+        start, stop = ptr[j], ptr[j + 1]
+        pivot = lower[start] if general else xp.real(lower[start])
+        scale = xp.abs(values[start])
+        if not cholesky:
+            scale = fori(start + 1, stop, lambda p, s: xp.maximum(s, xp.abs(values[p])), scale)
+            scale = xp.maximum(scale, xp.abs(lower[start] - values[start]))
+        valid = xp.isfinite(pivot) & (pivot > 0 if cholesky else xp.abs(pivot) > eps * scale)
+        divisor = xp.where(valid, pivot, 1)
+        if cholesky:
+            divisor = xp.sqrt(divisor)
+        lower = put(lower, start, divisor if cholesky else pivot)
+
+        def divide(p, lower):
+            return put(lower, p, lower[p] / divisor)
+
+        lower = fori(start + 1, stop, divide, lower)
+
+        def update_column(p, state):
+            lower, upper = state
+            col = rows[p]
+            if general:
+                multiplier = upper[p]
+            else:
+                multiplier = xp.conj(lower[p]) if cholesky else xp.conj(lower[p]) * divisor
+
+            def update_entry(q, state):
+                lower, upper = state
+                dest = _find_slot(rows, ptr, col, rows[q], fori=fori, depth=depth, xp=xp)
+                lower = put(lower, dest, lower[dest] - lower[q] * multiplier)
+                # The duplicate diagonal in upper storage is unused until its pivot.
+                if general:
+                    upper = put(upper, dest, upper[dest] - lower[p] * upper[q])
+                return lower, upper
+
+            return fori(p, stop, update_entry, (lower, upper))
+
+        lower, upper = fori(start + 1, stop, update_column, (lower, upper))
+        if general:
+            upper = put(upper, start, pivot)
+        return lower, upper, good & valid
+
+    good = xp.asarray(True, device=getattr(values, "device", None))
+    if ptr.shape[0] == 1:
+        return values, upper, good
+    # Eager mutable backends keep a read-only copy of the input for pivot scaling.
+    result = fori(
+        0,
+        ptr.shape[0] - 1,
+        column,
+        (xp.asarray(values, copy=True), xp.asarray(upper, copy=True), good),
+    )
+    lower, upper, good = result
+    return lower, upper, good & xp.all(xp.isfinite(lower)) & xp.all(xp.isfinite(upper))
+
+
+def _run_linear_substitution(
+    values,
+    vector,
+    rows,
+    cols,
+    ptr,
+    pivots,
+    reverse_slots,
+    reverse_ptr,
+    *,
+    lower,
+    unit,
+    xp,
+    fori,
+    put,
+    linear_solve,
+    dtype_of,
+):
+    def substitute(v, x, c, p, orientation):
+        return _run_substitution(
+            v,
+            x,
+            c,
+            p,
+            pivots,
+            lower=orientation,
+            unit=unit,
+            dtype_of=dtype_of,
+            xp=xp,
+            fori=fori,
+            put=put,
+        )
+
+    if linear_solve is None or not vector.shape[0]:
+        return substitute(values, vector, cols, ptr, lower)
+
+    def action(x):
+        shape = (values.shape[0],) + (1,) * (x.ndim - 1)
+        diagonal_shape = (pivots.shape[0],) + (1,) * (x.ndim - 1)
+        off_diagonal = values.reshape(shape) * x[cols]
+        return (pivots.reshape(diagonal_shape) * x).at[rows].add(off_diagonal)
+
+    def solve(_, x):
+        return substitute(values, x, cols, ptr, lower)
+
+    def transpose(_, x):
+        return substitute(values[reverse_slots], x, rows[reverse_slots], reverse_ptr, not lower)
+
+    return linear_solve(action, vector, solve=solve, transpose_solve=transpose, has_aux=True)
+
+
+def _run_substitution(values, vector, cols, ptr, pivots, *, lower, unit, dtype_of, xp, fori, put):
+    n = vector.shape[0]
+    good = xp.asarray(True, device=getattr(vector, "device", None))
+    if not n:
+        return vector, good
+    eps = np.finfo(dtype_of(values.dtype)).eps * 8
+
+    def row(step, state):
+        solution, good = state
+        i = step if lower else n - 1 - step
+        pivot = pivots[i]
+        scale = xp.abs(pivot)
+
+        def accumulate(p, state):
+            rhs, scale = state
+            previous = solution[cols[p]]
+            # A Torch view would otherwise refer to a row of the subsequently mutated buffer.
+            if hasattr(previous, "clone"):
+                previous = previous.clone()
+            return rhs - values[p] * previous, xp.maximum(scale, xp.abs(values[p]))
+
+        rhs = vector[i]
+        if values.shape[0]:
+            rhs, scale = fori(ptr[i], ptr[i + 1], accumulate, (rhs, scale))
+        if not unit:
+            valid = xp.isfinite(pivot) & (xp.abs(pivot) > eps * scale)
+            rhs = rhs / xp.where(valid, pivot, 1)
+            good = good & valid
+        return put(solution, i, rhs), good
+
+    return fori(0, n, row, (xp.zeros_like(vector), good))
+
+
+def _run_selected(lower, upper, rows, ptr, *, kind, unit, work, depth, dtype_of, xp, fori, put):
+    general, cholesky = kind == "lu", kind == "cholesky"
+    n = ptr.shape[0] - 1
+    entries = xp.zeros_like(lower)
+    device = getattr(lower, "device", None)
+    other = xp.zeros_like(upper) if general else xp.zeros((0,), dtype=lower.dtype, device=device)
+    if not n:
+        return entries, other
+    zero = xp.zeros((), dtype=lower.dtype, device=device)
+    # The squares of magnitudes in this band, and their reciprocals, are normal numbers.
+    small = float(np.sqrt(np.finfo(dtype_of(lower.dtype)).tiny))
+
+    def column(step, state):
+        lo, hi = state
+        j = n - step - 1
+        start, stop = ptr[j], ptr[j + 1]
+        left_scale = 1 if unit else lower[start]
+        pivot = 1 if cholesky else upper[start] if general else upper[j]
+        if unit:
+            diagonal = 1 / pivot
+        else:
+            # 1 / (pivot |left|²) can be a number when 1 / pivot or 1 / |left|² is
+            # not. Divide by the pivot last unless the square of the factor
+            # diagonal leaves the normal range; then the pivot must offset it.
+            scaled = 1 / left_scale
+            if cholesky:
+                diagonal = scaled / xp.conj(left_scale)
+            else:
+                size = xp.abs(left_scale)
+                diagonal = xp.where(
+                    (size >= small) & (size <= 1 / small),
+                    (scaled / xp.conj(left_scale)) / pivot,
+                    (scaled / pivot) / xp.conj(left_scale),
+                )
+        diagonal = xp.asarray(diagonal, dtype=lower.dtype, device=device)
+
+        def tail(p, state):
+            lo, hi, diagonal = state
+            i = rows[p]
+
+            def accumulate(q, pair):
+                r = rows[q]
+                slot = _find_slot(
+                    rows, ptr, xp.minimum(i, r), xp.maximum(i, r), fori=fori, depth=depth, xp=xp
+                )
+                above = hi[slot] if general else xp.conj(lo[slot])
+                z_ir = xp.where(i >= r, lo[slot], above)
+                value = pair[0] - z_ir * (lower[q] / left_scale)
+                if general:
+                    z_ri = xp.where(i <= r, lo[slot], above)
+                    return value, pair[1] - (upper[q] / pivot) * z_ri
+                return value, zero
+
+            below, above = fori(start + 1, stop, accumulate, (zero, zero))
+            lo = put(lo, p, below)
+            if general:
+                hi = put(hi, p, above)
+            else:
+                above = xp.conj(below)
+            correction = above * (lower[p] / left_scale)
+            if not general:
+                correction = xp.real(correction)
+            return lo, hi, diagonal - correction
+
+        lo, hi, diagonal = fori(start + 1, stop, tail, (lo, hi, diagonal))
+        return put(lo, start, diagonal), hi
+
+    return fori(0, n, column, (entries, other))
+
+
+def _run_update(values, w, alpha, rows, ptr, touched, *, entries, dtype_of, xp, fori, put):
+    device = getattr(values, "device", None)
+    good = xp.isfinite(alpha)
+    if not touched.shape[0]:
+        return values, good
+    metric = xp.eye(w.shape[1], dtype=w.dtype, device=device) * alpha
+    w = xp.where(alpha == 0, xp.zeros_like(w), w)
+    eps = np.finfo(dtype_of(values.dtype)).eps * 8
+
+    def column(p, state):
+        values, w, metric, good = state
+        j = touched[p]
+        start, stop = ptr[j], ptr[j + 1]
+        pivot = xp.real(values[start])
+        t = w[j] / xp.where(pivot > 0, pivot, 1)
+        direction = metric @ xp.conj(t)
+        change = xp.real(t @ direction)
+        radicand = 1 + change
+        valid = xp.isfinite(radicand) & (radicand > eps * xp.maximum(xp.abs(change), 1))
+        rho = xp.sqrt(xp.where(valid, radicand, 1))
+        values = put(values, start, pivot * rho)
+
+        def entry(p, state):
+            values, w = state
+            i = rows[p]
+            old = values[p]
+            row = w[i]
+            new = (old + row @ direction) / rho
+            tail = row - old * t
+            return put(values, p, new), put(w, i, tail)
+
+        values, w = fori(start + 1, stop, entry, (values, w))
+        metric = metric - (direction / rho)[:, None] * xp.conj(direction / rho)[None, :]
+        return values, w, metric, good & valid
+
+    values, _, _, good = fori(
+        0, touched.shape[0], column, (xp.asarray(values, copy=True), w, metric, good)
+    )
+    return values, good & xp.all(xp.isfinite(values))
+
+
+def register_sparse(backend):
+    name = backend.name
+    if name == "jax":
+        from jax import jit, lax
+        from jax import numpy as xp
+
+        fori = lax.fori_loop
+        linear_solve = lax.custom_linear_solve
+
+        def put(a, i, x):
+            return a.at[i].set(x)
+    else:
+        if name == "torch":
+            from array_api_compat import torch as xp
+        else:
+            from array_api_compat import numpy as xp
+        linear_solve = None
+
+        def fori(start, stop, step, state):
+            for i in range(int(start), int(stop)):
+                state = step(i, state)
+            return state
+
+        def put(a, i, x):
+            a[i] = x
+            return a
+
+        def jit(function, **options):
+            return function
+
+    def indices(like, *, positions):
+        device = (
+            None
+            if name == "jax" and isinstance(like, np.ndarray)
+            else getattr(like, "device", None)
+        )
+        return xp.asarray(np.asarray(positions, dtype=np.int32), device=device)
+
+    for kernel, routine, options in (
+        ("_sparse_eliminate", _run_elimination, ("kind", "work", "depth")),
+        (
+            "_sparse_substitute",
+            partial(_run_linear_substitution, linear_solve=linear_solve),
+            ("lower", "unit"),
+        ),
+        ("_sparse_selected", _run_selected, ("kind", "unit", "work", "depth")),
+        ("_sparse_update", _run_update, ("entries",)),
+        ("_sparse_qr_factor", _run_qr_factor, ("analysis",)),
+        ("_sparse_qr_apply", _run_qr_apply, ("analysis", "adjoint")),
+    ):
+        if kernel != "_sparse_qr_apply":
+            routine = partial(routine, dtype_of=backend.kernels["dtype_of"])
+        implementation = (
+            _torch_qr_apply
+            if name == "torch" and kernel == "_sparse_qr_apply"
+            else jit(partial(routine, xp=xp, fori=fori, put=put), static_argnames=options)
+        )
+        backend.kernels[kernel] = implementation
+    backend.kernels["_sparse_indices"] = indices
+
+
+def _run_qr_factor(values, *, analysis, dtype_of, xp, fori, put):
+    device = getattr(values, "device", None)
+
+    def indices(v):
+        return xp.asarray(v, dtype=xp.int32, device=device)
+
+    inputs, columns, iptr = map(
+        indices, (analysis.input_slots, analysis.input_cols, analysis.input_ptr)
+    )
+    rcols, rptr = map(indices, (analysis.cols, analysis.row_ptr))
+    pivots, rotations = map(indices, (analysis.rotation_cols, analysis.rotation_ptr))
+    slots, uptr = map(indices, (analysis.update_slots, analysis.update_ptr))
+    m, n = analysis.size
+    upper = xp.zeros((analysis.nnz,), dtype=values.dtype, device=device)
+    cosine = xp.zeros((analysis.rotations,), dtype=values.dtype, device=device)
+    sine = xp.zeros_like(cosine)
+
+    def row(i, state):
+        scratch = xp.zeros((n,), dtype=values.dtype, device=device)
+        scratch = fori(
+            iptr[i], iptr[i + 1], lambda p, w: put(w, columns[p], values[inputs[p]]), scratch
+        )
+
+        def rotate(t, state):
+            upper, cosine, sine, scratch = state
+            j = pivots[t]
+            a, b = upper[rptr[j]], scratch[j]
+            aa, bb = xp.abs(a), xp.abs(b)
+            scale = xp.maximum(aa, bb)
+            safe = xp.where(scale > 0, scale, 1)
+            norm = xp.sqrt((aa / safe) ** 2 + (bb / safe) ** 2)
+            norm = xp.where(norm > 0, norm, 1)
+            phase = xp.where(aa > 0, a, 1) / xp.where(aa > 0, aa, 1)
+            c = xp.where(scale > 0, (aa / safe) / norm, 1)
+            s = phase * xp.conj(b / safe) / norm
+
+            def entry(p, pair):
+                upper, scratch = pair
+                slot = slots[p]
+                col = rcols[slot]
+                x, y = upper[slot], scratch[col]
+                # Compute both outputs before mutating either backend buffer.
+                head, tail = c * x + s * y, -xp.conj(s) * x + c * y
+                return put(upper, slot, head), put(scratch, col, tail)
+
+            upper, scratch = fori(uptr[t], uptr[t + 1], entry, (upper, scratch))
+            return upper, put(cosine, t, c), put(sine, t, s), scratch
+
+        upper, cosine, sine, _ = fori(rotations[i], rotations[i + 1], rotate, (*state, scratch))
+        return upper, cosine, sine
+
+    # Empty schedules must not trace indexing into zero-length arrays under JAX.
+    if analysis.rotations:
+        upper, cosine, sine = fori(0, m, row, (upper, cosine, sine))
+    good = xp.all(xp.isfinite(values)) & xp.all(xp.isfinite(upper))
+    if n:
+        row_sums = xp.zeros((n,), dtype=xp.abs(upper).dtype, device=device)
+        row_sums = fori(
+            0,
+            n,
+            lambda i, sums: put(
+                sums,
+                i,
+                fori(
+                    rptr[i],
+                    rptr[i + 1],
+                    lambda p, s: s + xp.abs(upper[p]),
+                    xp.asarray(0.0, dtype=sums.dtype, device=device),
+                ),
+            ),
+            row_sums,
+        )
+        tol = 8 * np.finfo(dtype_of(values.dtype)).eps
+        good = good & xp.all(xp.abs(upper[rptr[:-1]]) > tol * xp.max(row_sums))
+    return upper, cosine, sine, good
+
+
+def _rotate_qr_rows(c, s, x, y, *, adjoint):
+    if adjoint:
+        return c * x + s * y, -s.conj() * x + c * y
+    return c * x - s * y, s.conj() * x + c * y
+
+
+def _torch_qr_apply(cosine, sine, vector, *, analysis, adjoint):
+    import torch
+
+    m, n = analysis.size
+    count = n if adjoint else m
+    if not analysis.rotations:
+        return vector.new_zeros((count, *vector.shape[1:]))
+
+    # Keep individual rows so an update can acquire a mapped axis from either
+    # the rotations or the vector without copying the rest of the workspace.
+    source = list(vector.unbind(0))
+    target = [vector.new_zeros(vector.shape[1:])] * count
+    head, tail = (target, source) if adjoint else (source, target)
+    order = range(analysis.rotations) if adjoint else range(analysis.rotations - 1, -1, -1)
+    for t in order:
+        i, j = analysis.rotation_rows[t], analysis.rotation_cols[t]
+        x, y = _rotate_qr_rows(cosine[t], sine[t], head[j], tail[i], adjoint=adjoint)
+        head[j], tail[i] = x.to(vector.dtype), y.to(vector.dtype)
+    return torch.stack(target)
+
+
+def _run_qr_apply(cosine, sine, vector, *, analysis, adjoint, xp, fori, put):
+    device = getattr(vector, "device", None)
+    rows = xp.asarray(analysis.rotation_rows, dtype=xp.int32, device=device)
+    cols = xp.asarray(analysis.rotation_cols, dtype=xp.int32, device=device)
+    m, n = analysis.size
+    head = (
+        xp.zeros((n, *vector.shape[1:]), dtype=vector.dtype, device=device)
+        if adjoint
+        else xp.asarray(vector, copy=True)
+    )
+    tail = (
+        xp.asarray(vector, copy=True)
+        if adjoint
+        else xp.zeros((m, *vector.shape[1:]), dtype=vector.dtype, device=device)
+    )
+
+    def rotate(step, state):
+        head, tail = state
+        t = step if adjoint else analysis.rotations - 1 - step
+        i, j = rows[t], cols[t]
+        a, b = _rotate_qr_rows(cosine[t], sine[t], head[j], tail[i], adjoint=adjoint)
+        return put(head, j, a), put(tail, i, b)
+
+    if analysis.rotations:
+        head, tail = fori(0, analysis.rotations, rotate, (head, tail))
+    return head if adjoint else tail

@@ -1,6 +1,6 @@
 """Point kernels and multidimensional convolution."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from math import isfinite, prod, sqrt
 from numbers import Real
@@ -14,6 +14,7 @@ from ..backends import arithmetic_dtype, canonical_dtype, register_kinds, workin
 from ..checks import tolerance
 from ..fields import static
 from ..ir import ask, guard, verify_promise
+from ..kernels.callbacks import TileCallback
 from ..operators import (
     DFT,
     Array,
@@ -46,7 +47,7 @@ _CONJUGATED = ("conjugate", "adjoint")
 
 @dataclass(frozen=True)
 class _KernelBlock:
-    kernel: Callable[..., Array]
+    kernel: TileCallback
     transposed: bool
 
     def __call__(self, columns, rows, *parameters):
@@ -112,7 +113,7 @@ class TiledKernel(_PointKernel):
     left: Array
     right: Array
     parameters: tuple[Array, ...]
-    kernel: Callable[..., Array] = static()
+    kernel: TileCallback = static()
     tile_size: int = static()
     scalar_type: np.dtype = static()
     bound: float | None = static(default=None)
@@ -237,7 +238,7 @@ class TiledKernel(_PointKernel):
 
 
 def tiled_kernel(
-    kernel: Callable[..., Array],
+    kernel: TileCallback,
     left: Array,
     right: Array | None = None,
     *properties: Property,

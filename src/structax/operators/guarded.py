@@ -1,12 +1,12 @@
 """Attach a stored numerical status to an operator."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from .. import kernels
 from ..backends import canonical_dtype, native_backend_of, register_kinds
-from ..fields import array_leaves, static
+from ..fields import array_leaves, static, status_field
 from ..result import Status
 from .base import Operator, as_tensor_network
 from .capabilities import register_guarded_capabilities
@@ -23,7 +23,7 @@ class Guarded(Operator):
 
     operator: Operator
     # Status codes are integer indices into Status, including after an entry cast.
-    status: Array = field(metadata={"coordinate": lambda _: len(Status)})
+    status: Array = status_field(lambda _: len(Status))
     origin: str | None = static(default=None, kw_only=True)
 
     def __post_init__(self):

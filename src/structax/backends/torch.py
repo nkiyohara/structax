@@ -33,6 +33,7 @@ from torch.utils._pytree import (
 from ..errors import Unsupported
 from ..fields import is_structure, shared_leaves
 from . import torch_lapack
+from .array_api import ArrayAPIBackend
 from .base import Backend, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import shifted_solve
@@ -40,7 +41,6 @@ from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 from .torch_loops import (
-    affine_scan,
     conditional,
     conjugate_gradient,
     scan,
@@ -880,11 +880,8 @@ class Torch(Backend):
     """`Backend` on `torch` and `torch.linalg`, with SciPy Schur kernels on eager CPU."""
 
     def __init__(self):
-        self.kernels = dict(type(self).kernels)
+        self.kernels = {**ArrayAPIBackend.elementwise(torch), **type(self).kernels}
         initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
-        self.kernels["_semiseparable_associative_scan"] = partial(
-            affine_scan, self.kernels["_semiseparable_scan"]
-        )
 
     name = "torch"
     stop_gradient = staticmethod(torch.Tensor.detach)
@@ -892,6 +889,33 @@ class Torch(Backend):
     gammaln = staticmethod(torch.special.gammaln)
     while_loop = staticmethod(while_loop)
     cond = staticmethod(conditional)
+    set_at = staticmethod(set_at)
+
+    def linear_solve(self, matvec, rhs, solve, transpose_solve, *, symmetric):
+        # Include the action as an input to the implicit derivative. The
+        # residual correction carries derivatives of any closed-over tensors.
+        if transpose_solve is None and not symmetric:
+            raise ValueError("A nonsymmetric solve needs transpose_solve")
+        with torch.no_grad():
+            solution = solve(matvec, rhs).detach()
+
+        def value(residual):
+            return solution
+
+        def vjp(args, result, cotangent):
+            if symmetric:
+                return (solve(matvec, cotangent),)
+
+            def transpose(v):
+                return torch.func.vjp(matvec, torch.zeros_like(rhs))[1](v)[0]
+
+            return (transpose_solve(transpose, cotangent),)
+
+        def jvp(args, tangents, result):
+            return solve(matvec, tangents[0])
+
+        return self.implicit(value, vjp=vjp, jvp=jvp)(rhs - matvec(solution.detach()))
+
     grad = staticmethod(torch.func.grad)
     split_args = staticmethod(split_args)
 
@@ -931,7 +955,6 @@ class Torch(Backend):
         return numpy_dtype(torch.get_default_dtype())
 
     kernels = {
-        "_lti_expm1": torch.expm1,
         "conjugate_gradient": conjugate_gradient,
         "batched_conjugate_gradient": _krylov.batched_conjugate_gradient,
         "cg_lanczos": _krylov.cg_lanczos,
@@ -987,7 +1010,6 @@ class Torch(Backend):
         "component_abs": _floating(partial(component_abs, xp)),
         "sum_squares": _floating(partial(sum_squares, xp)),
         "abs": _floating(torch.abs),
-        "real": torch.real,
         "imag": lambda x: x.imag if x.is_complex() else torch.zeros_like(x),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
@@ -999,7 +1021,6 @@ class Torch(Backend):
         "eq": _binary(torch.eq),
         "ne": _binary(torch.ne),
         "logical_and": _binary(torch.logical_and),
-        "isfinite": torch.isfinite,
         "astype": lambda x, *, dtype: x.to(_dtype(dtype)),
         "where": torch.where,
         "maximum": _binary(_maximum),
@@ -1025,11 +1046,8 @@ class Torch(Backend):
         "transpose": lambda x: x.permute(tuple(reversed(range(x.ndim)))),
         "flip": lambda x, *, axis=0: torch.flip(x, (axis,) if isinstance(axis, int) else axis),
         "pad": _pad,
-        "logical_or": torch.logical_or,
-        "logical_not": torch.logical_not,
         "einsum": lambda *xs, subscripts: torch.einsum(subscripts, *xs),
         "matrix_power": lambda x, *, exponent: torch.linalg.matrix_power(x, exponent),
-        "slogdet": torch.linalg.slogdet,
         "pow": torch.pow,
         "expand_dims": lambda x, *, axis: torch.unsqueeze(x, axis),
         "stack": lambda *xs, axis=0: torch.stack(xs, dim=axis),

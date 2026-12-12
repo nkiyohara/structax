@@ -16,7 +16,8 @@ import numpy as np
 from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
-from .base import Backend, is_torch_array, working_dtype
+from ..result import Diagnostics, Result, ResultRuntime
+from .base import Backend, array_namespace, is_torch_array, working_dtype
 
 try:
     from .jax import JAX, physical_dtype
@@ -288,3 +289,22 @@ __all__ = [
     "register_kinds",
     "working_dtype",
 ]
+
+
+def _checkify(status, message):
+    import jax.numpy as jnp
+    from jax.experimental import checkify
+
+    checkify.check(jnp.all(jnp.asarray(status) == 0), message)
+
+
+ResultRuntime.native_backend_of = staticmethod(native_backend_of)
+ResultRuntime.canonical_dtype = staticmethod(canonical_dtype)
+ResultRuntime.array_namespace = staticmethod(array_namespace)
+ResultRuntime.is_torch_array = staticmethod(is_torch_array)
+if "jax" in _backends:
+    from jax import tree_util
+
+    ResultRuntime.tree = tree_util
+    ResultRuntime.checkify = staticmethod(_checkify)
+register_kinds(Result, Diagnostics)

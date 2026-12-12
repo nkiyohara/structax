@@ -300,9 +300,10 @@ rng = np.random.default_rng(2)
 G1, G2, G3 = (jnp.asarray(rng.standard_normal(s)) for s in ((6, 4), (4, 6, 4), (4, 6)))
 
 
+@stx.compute
 def squared_norm(G1, G2, G3):
     psi = stx.einsum("ia,ajb,bk->ijk", G1, G2, G3)  # a three-site tensor train
-    return stx.compute(stx.einsum("ijk,ijk->", psi, psi))
+    return stx.einsum("ijk,ijk->", psi, psi)
 
 
 gradient = jax.grad(squared_norm, argnums=1)(G1, G2, G3)

@@ -54,8 +54,9 @@ def chunk(lo, hi):
     return stx.state_space.causal_state_space(a[lo:hi], b[lo:hi], c[lo:hi])
 
 
+@stx.compute
 def response(op, u, h):
-    return stx.compute(stx.state_space.state_response(op, u, initial_state=h))
+    return stx.state_space.state_response(op, u, initial_state=h)
 
 
 y1, h_mid = response(chunk(0, 120), u[:120], h0)

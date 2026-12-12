@@ -973,7 +973,7 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
 
 def test_no_submodule_shares_a_name_with_its_package_attribute():
     optional = {
-        "structax.api._torch": "torch",
+        "structax.api.torch_capture": "torch",
         "structax.backends.torch": "torch",
         "structax.backends.torch_banded": "torch",
         "structax.backends.torch_lapack": "torch",

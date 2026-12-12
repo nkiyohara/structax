@@ -7,13 +7,13 @@ differentiated. `BFGS` and `LBFGS` name quasi-Newton solvers for `minimize`.
 Call the function’s `.results(...)` method to retain status and diagnostics with the solution.
 """
 
-from collections.abc import Callable
 from functools import partial
 from math import isfinite
 from operator import index
 from typing import Any, Literal
 
 from ..api.domain_functions import domain_function
+from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits as Limits
 from ..methods import Method as Method
 from ..operators import Operator as Operator
@@ -33,10 +33,10 @@ from ._solvers import (
 
 @domain_function
 def find_root(
-    residual: Callable[..., Any],
+    residual: TreeCallback[Any],
     x0: Any,
     *args: Any,
-    jacobian: Callable[..., Operator] | None = None,
+    jacobian: OperatorFactory[Operator] | None = None,
     inner_method: Method | None = None,
     limits: Limits | None = None,
     atol: float = 1e-10,
@@ -121,10 +121,10 @@ def find_root(
 
 @domain_function
 def minimize(
-    objective: Callable[..., Any],
+    objective: TreeCallback[Any],
     x0: Any,
     *args: Any,
-    hessian: Callable[..., Operator] | None = None,
+    hessian: OperatorFactory[Operator] | None = None,
     method: BFGS | LBFGS | None = None,
     inner_method: Method | None = None,
     constraints: tuple[Operator, Any] | None = None,
@@ -191,10 +191,10 @@ def minimize(
 
 @domain_function
 def fixed_point(
-    function: Callable[..., Any],
+    function: TreeCallback[Any],
     x0: Any,
     *args: Any,
-    residual_jacobian: Callable[..., Operator] | None = None,
+    residual_jacobian: OperatorFactory[Operator] | None = None,
     history_size: int = 5,
     damping: Any = 1.0,
     regularization: Any = 1e-8,

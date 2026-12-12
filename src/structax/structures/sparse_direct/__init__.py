@@ -32,7 +32,6 @@ from .factor import (
     sparse_qr,
 )
 from .factor import inertia as inertia
-from .kernels import _register_sparse_backend
 from .selected_inverse import (
     SelectedInverseEntries,
     SparseInverseBlock,
@@ -124,8 +123,3 @@ __all__ = [
 ]
 
 register_kinds()
-
-try:
-    _register_sparse_backend("jax")
-except Unsupported:
-    pass

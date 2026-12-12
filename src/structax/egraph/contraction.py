@@ -19,7 +19,7 @@ from ..fields import array_leaves
 from ..ir import ask, guard
 from ..ir.trace import current
 from ..kernels.cost import Work
-from ..limits import Limits
+from ..limits import ExecutionCost, Limits, price_cost
 from ..operators import (
     DFT,
     Banded,
@@ -141,7 +141,9 @@ def price(flops, traffic, steps, limits, target=None, *, kernel_flops=()):
     if target is None:
         return flops, traffic, steps
     width = np.dtype(limits.working_dtype or getattr(target, "dtype", None) or "float64").itemsize
-    return target.estimate(flops, traffic * width, steps, depth=steps, kernel_flops=kernel_flops)
+    return price_cost(
+        target, ExecutionCost(flops, traffic * width, steps, depth=steps, kernel_flops=kernel_flops)
+    )
 
 
 def _dominates(a, b):

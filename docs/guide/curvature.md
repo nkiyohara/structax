@@ -220,9 +220,10 @@ p, m = 300, 16
 G = jnp.asarray(rng.standard_normal((p, m)))  # per-example gradients in the columns
 
 
+@stx.compute
 def log_evidence_term(lam):
     H = curvature.empirical_fisher(G, damping=lam)
-    return stx.compute(stx.logdet(H))
+    return stx.logdet(H)
 
 
 try:
@@ -260,9 +261,10 @@ p, m = 300, 16
 G = jnp.asarray(rng.standard_normal((p, m)))
 
 
+@stx.compute
 def log_evidence_term(lam):
     H = stx.positive_scalar(lam) * stx.identity(p) + stx.low_rank(G / np.sqrt(m))
-    return stx.compute(stx.logdet(H))
+    return stx.logdet(H)
 
 
 value, gradient = jax.value_and_grad(log_evidence_term)(0.1)

@@ -121,7 +121,9 @@ def _solve(
             f = x - _adjoint(a) @ x @ a + _adjoint(a) @ x @ b @ gain - q
         else:
             f = _adjoint(a) @ x + x @ a - x @ b @ gain + q
-        return replace(solved, value=f.reshape(-1) / scale, status=xp.max(solved.status))
+        return replace(
+            solved, value=f.reshape(-1) / scale, status=xp.max(solved.status), status_axes=()
+        )
 
     def jacobian(flat, a, b, q, r, scale):
         x = flat.reshape(n, n) * scale

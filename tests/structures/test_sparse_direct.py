@@ -864,13 +864,13 @@ def test_direct_structure_imports(suffix):
 def test_sparse_direct_explicit_imports_preserve_internal_identity():
     from structax.structures.sparse_direct.analysis import StaticSparse, stored_values
     from structax.structures.sparse_direct.factor import _SparsePermutation
-    from structax.structures.sparse_direct.kernels import _register_sparse_backend
+    from structax.structures.sparse_direct.kernels import _sparse_eliminate
     from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
 
     assert StaticSparse is sparse_direct.StaticSparse
     assert stored_values is sparse_direct.analysis.stored_values
     assert _SparsePermutation is sparse_direct.factor._SparsePermutation
-    assert _register_sparse_backend is sparse_direct.kernels._register_sparse_backend
+    assert _sparse_eliminate is sparse_direct.kernels._sparse_eliminate
     assert _SelectedSparseTriangular is sparse_direct.selected_inverse._SelectedSparseTriangular
 
 

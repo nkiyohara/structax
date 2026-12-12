@@ -92,7 +92,10 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
         )
         graph = bind_graph_inputs(graph, elevated)
     builder = Builder(
-        graph.inputs, default_dtype=graph.default_dtype, verify_residuals=graph.verify_residuals
+        graph.inputs,
+        binding=graph.rules.bind(by_name(graph.structure.backend)),
+        default_dtype=graph.default_dtype,
+        verify_residuals=graph.verify_residuals,
     )
     with builder:
         assembled = Fragments(builder, graph, choice).finish()
@@ -137,6 +140,7 @@ def precision_boundary(assembled):
     )
     builder = Builder(
         original,
+        binding=graph.rules.bind(by_name(graph.structure.backend)),
         properties=lambda op: infer(op, graph.rules),
         default_dtype=by_name(graph.structure.backend).default_dtype,
         verify_residuals=graph.verify_residuals,

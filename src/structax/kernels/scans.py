@@ -5,6 +5,7 @@ from math import prod
 from . import array as k_array
 from .cost import Poly
 from .declare import RegionArgument, kernel
+from .library import Kernels
 
 
 @kernel(
@@ -174,3 +175,13 @@ def _parallel_memory(step, state, *arrays):
 )
 def structured_bidiagonal_scan(step, state, *arrays):
     """Exact DPLR affine reduction, retaining every generated rank."""
+
+
+KERNELS = Kernels(
+    semiseparable_block_solve,
+    semiseparable_chunk_trial,
+    semiseparable_scan,
+    semiseparable_factor_scan,
+    semiseparable_associative_scan,
+    structured_bidiagonal_scan,
+)

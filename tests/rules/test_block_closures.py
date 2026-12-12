@@ -630,3 +630,16 @@ def test_tensor_train_closures_and_round_smoke(backend, orientation):
 @pytest.mark.parametrize(*representative_cases(("ordering", ("amd", "nested_dissection"))))
 def test_sparse_kkt_delays_structural_zero_pivots_smoke(backend, ordering):
     test_sparse_kkt_delays_structural_zero_pivots(backend, ordering)
+
+
+@pytest.mark.parametrize("order", [44, 48, 50])
+def test_round_many_modes_without_forming_entries(order):
+    with stx.use_backend("numpy"):
+        eye = np.eye(2).reshape(1, 2, 2, 1)
+        train = stx.structures.tensor_train([eye] * order)
+        rounded = stx.structures.tensor_train_round(train, rtol=1e-8)
+        assert rounded.shape == (2**order, 2**order)
+        assert len(rounded.cores) == order
+        for core in rounded.cores:
+            np.testing.assert_allclose(core, core[0, 0, 0, 0] * eye, atol=1e-14)
+        np.testing.assert_allclose(np.prod([c[0, 0, 0, 0] for c in rounded.cores]), 1, rtol=1e-12)

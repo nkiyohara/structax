@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from functools import reduce
 from itertools import pairwise
@@ -14,6 +14,7 @@ import numpy as np
 from .. import kernels
 from ..backends import arithmetic_dtype, backend_of, canonical_dtype
 from ..fields import ShapeOnlyArray, map_leaves
+from ..kernels.callbacks import ActionCallback, OperatorFactory
 from ..properties import (
     Property,
     assume,
@@ -253,11 +254,11 @@ def sparse(
 
 
 def linear(
-    function: Callable[..., Array],
+    function: ActionCallback,
     shape: tuple[int, int],
     dtype: DType,
     *properties: Property,
-    adjoint: Callable[..., Array] | None = None,
+    adjoint: ActionCallback | None = None,
     inputs: Sequence[Array] = (),
 ) -> Operator:
     """A map known only by its action, called as `function(x, *inputs)`.
@@ -659,7 +660,7 @@ def dst(n: int) -> Operator:
     return DST(n)
 
 
-def mapped_direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
+def mapped_direct_sum(function: OperatorFactory[Operator], *arrays: Array) -> Operator:
     """The direct sum of `function(a₀[i], a₁[i], …)` for every i, where every array has
     the same leading axis. `function` is called once, to learn the structure of a block;
     the arrays are stored whole. `function` may only arrange the slices into an operator:

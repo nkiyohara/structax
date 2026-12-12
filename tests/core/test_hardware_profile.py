@@ -175,3 +175,21 @@ def test_resource_limits_are_serializable_nonnegative_integers(field):
     for invalid in (True, -1, np.nan, np.inf, 2.5):
         with pytest.raises(ValueError, match=field):
             stx.Limits(**{field: invalid})
+
+
+def test_record_pricing_matches_scalar_api_and_supports_custom_models():
+    from structax.ir.trace import estimated_seconds
+    from structax.limits import ExecutionCost, HardwareProfile
+
+    cost = ExecutionCost(24, 64, 3, depth=2)
+    profile = HardwareProfile("cpu", flops_per_second=12.0, bytes_per_second=64.0)
+    assert profile.price(cost) == profile.estimate(24, 64, 3, depth=2) == 3
+
+    class ByTraffic:
+        name = "traffic"
+
+        def price(self, work):
+            return work.operand_bytes
+
+    target = stx.Limits(cost_model=ByTraffic()).cost_model
+    assert estimated_seconds(target, 24, 64, 3) == 64

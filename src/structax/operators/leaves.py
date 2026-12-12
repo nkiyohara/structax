@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from functools import reduce
 from math import pi, sqrt
 from operator import add
@@ -13,8 +12,9 @@ import numpy as np
 
 from .. import kernels
 from ..backends import canonical_dtype, working_dtype
-from ..fields import static
+from ..fields import coordinate_field, static
 from ..kernels.array import check, guard
+from ..kernels.callbacks import ActionCallback
 from ..properties import Property, unitary
 from ..result import Status
 from .base import Leaf, Operator
@@ -218,7 +218,7 @@ class Permutation(Leaf):
 
     _serializable: ClassVar[bool] = True
 
-    indices: Array = field(metadata={"coordinate": lambda op: op.indices.shape[0]})
+    indices: Array = coordinate_field(lambda op: op.indices.shape[0])
     scalar_type: DType = static(default=None, kw_only=True)
 
     @property
@@ -262,7 +262,7 @@ class Selection(Leaf):
 
     _serializable: ClassVar[bool] = True
 
-    indices: Array = field(metadata={"coordinate": lambda op: op.n})
+    indices: Array = coordinate_field(lambda op: op.n)
     n: int = static()
     distinct: bool = static(default=False, kw_only=True)
     interval: tuple[int, int] | None = static(default=None, kw_only=True)
@@ -344,8 +344,8 @@ class Sparse(Leaf):
     _serializable: ClassVar[bool] = True
 
     values: Array
-    rows: Array = field(metadata={"coordinate": lambda op: op.size[0]})
-    cols: Array = field(metadata={"coordinate": lambda op: op.size[1]})
+    rows: Array = coordinate_field(lambda op: op.size[0])
+    cols: Array = coordinate_field(lambda op: op.size[1])
     size: tuple[int, int] = static()
 
     @property
@@ -405,10 +405,10 @@ class Linear(Leaf):
     bounded = False
 
     inputs: tuple[Array, ...]
-    function: Callable[..., Array] = static()
+    function: ActionCallback = static()
     size: tuple[int, int] = static()
     scalar_type: DType = static()
-    adjoint: Callable[..., Array] | None = static(default=None)
+    adjoint: ActionCallback | None = static(default=None)
 
     @property
     def shape(self):

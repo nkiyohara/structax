@@ -6,6 +6,7 @@ from ...checks import resolved, tolerance
 from ...errors import Unsupported
 from ...ir import guard, require, verify_promise
 from ...kernels.declare import composite_kernel, inexact
+from ...kernels.library import Kernels
 from ...operators import Array, Inverse, Operator
 from ...properties import hermitian, positive_definite
 from .operators import (
@@ -845,3 +846,10 @@ def add_hodlr(terms, weights, dtype):
             level.append((combine(0), None if implicit else combine(1)))
         levels.append(tuple(level))
     return HODLR(blocks, tuple(levels))
+
+
+KERNELS = Kernels(
+    _row_product,
+)
+
+_row_product = KERNELS.entry(_row_product)

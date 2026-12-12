@@ -15,9 +15,11 @@ import numpy as np
 
 from .. import kernels
 from ..backends import backend_of, working_dtype
+from ..errors import Unsupported
 from ..fields import array_leaves, literal_key
 from ..kernels.declare import active_builder
-from ..limits import Limits
+from ..kernels.library import current_binding
+from ..limits import ExecutionCost, Limits, price_cost
 from ..operators import Operator
 from ..properties import Property
 from ..queries import Apply, Query
@@ -33,6 +35,28 @@ from .program import (
     dependencies,
     live,
 )
+from .runtime import run
+
+
+class OutlinedBody:
+    """A closed, shared SSA body with a scalar status and one or more values."""
+
+    def __init__(self, program):
+        self.program = program
+        self.work = program.work
+        (result,) = program.results
+        self.outputs = tuple((v.shape, v.dtype) for v in (*result.value, result.status))
+        self._calls = {}
+
+    def execute(self, backend, *arrays):
+        if backend not in self._calls:
+
+            def invoke(*args):
+                (result,) = run(self.program, args, backend)
+                return (*result.value, result.status)
+
+            self._calls[backend] = backend.outline(invoke)
+        return self._calls[backend](*arrays)
 
 
 class Builder:
@@ -49,11 +73,17 @@ class Builder:
         inputs=(),
         *,
         properties=None,
+        binding=None,
+        symbolic=False,
         default_dtype=None,
         verify_residuals: bool = True,
         limits: Limits = Limits(),
         dense_entry_limit: int | None = None,
     ):
+        self.symbolic = symbolic
+        self.binding = (
+            binding or getattr(active_builder.get(None), "binding", None) or current_binding()
+        )
         self.inputs = tuple(inputs)
         self.repeats = deepest_repeats(self.inputs)
         self.default_dtype = backend_of().default_dtype if default_dtype is None else default_dtype
@@ -69,6 +99,7 @@ class Builder:
         self.held = {}
         self.norm_direction = None
         self._known = {}
+        self.outlines = {}
         self._defined = {}
         self._define(self.inputs)
         self._outer = None
@@ -102,11 +133,51 @@ class Builder:
                 return -depth, definitions[value]
         return None
 
+    def outline(self, function, inputs, options):
+        """Intern specialized bodies within this program, retaining per-call costs."""
+        signature = tuple((v.dtype, v.shape) for v in inputs)
+        key = (function, function.algorithm_id, signature, literal_key(options))
+        if key not in self.outlines:
+            params = tuple(Value(shape, dtype) for dtype, shape in signature)
+            child = Builder(params, default_dtype=self.default_dtype, limits=self.limits)
+            child.outlines = self.outlines
+            with child:
+                value = function.__wrapped__(*params, **options)
+                values = value if isinstance(value, tuple) else (value,)
+                record = child.result(values)
+                program = child.raw_program(record)
+            defined = {*params, *(v for ins in program.body for v in ins.outputs)}
+            required = {v for ins in program.body for v in dependencies(ins.inputs)}
+            if child.holes or not (required | set(record.leaves())) <= defined:
+                raise ValueError("Pass all subprogram operands explicitly")
+            self.outlines[key] = OutlinedBody(program)
+        body = self.outlines[key]
+        *results, status = self.emit(
+            kernels.KernelRef(kernels.CORE.specs["subprogram"]),
+            *inputs,
+            body=body,
+        )
+        guarded = tuple(self.emit("guard", v, *v.guards, status)[0] for v in results)
+        return guarded[0] if len(guarded) == 1 else guarded
+
     def emit(self, op: str, *inputs: Any, **static: Any) -> tuple[Value, ...]:
         """The outputs of `op` on these inputs: an existing instruction's when an equal
         one was emitted before, a new instruction's otherwise. Shapes, dtypes and work
         come from the kernel named `op`, and each output inherits the guards of every
         input, so a value always carries the conditions of all it was computed from."""
+        if isinstance(op, kernels.KernelRef):
+            binding = self.binding or op.binding
+            if binding is not None:
+                if op in binding.table or op.spec.body is not None:
+                    dtypes = tuple(x.dtype for x in inputs if hasattr(x, "dtype"))
+                    op = binding.resolve(
+                        op, dtypes=dtypes if op.spec.body else (), symbolic=self.symbolic
+                    )
+            elif op.spec.body is not None:
+                if kernels.CORE.specs.get(op) is not op.spec:
+                    raise Unsupported(f"Unbound portable kernel {op}")
+                # A standalone core IR can defer backend choice until run().
+                op = kernels.KernelRef(op.spec, library=kernels.CORE)
         declaration = kernels.declaration(op)
         per_column = static.pop("per_column", False)
         callbacks = [
@@ -225,6 +296,7 @@ class Builder:
         child = Builder(
             params,
             properties=self.properties,
+            symbolic=self.symbolic,
             default_dtype=self.default_dtype,
             verify_residuals=self.verify_residuals,
             limits=self.limits,
@@ -367,13 +439,14 @@ def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, ke
         value = getattr(amount, "value", amount)
         return float(value) if isinstance(value, Fraction) else value
 
-    value = target.estimate(
+    cost = ExecutionCost(
         measured(flops),
         operand_bytes,
         instructions,
         depth=measured(depth),
         kernel_flops=tuple((name, measured(amount)) for name, amount in kernel_flops),
     )
+    value = price_cost(target, cost)
     try:
         if isinstance(value, (bool, np.bool_)):
             raise TypeError("Expected seconds")

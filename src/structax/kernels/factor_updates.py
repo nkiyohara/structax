@@ -6,6 +6,7 @@ import numpy as np
 
 from ..backends.operations import Operations
 from .declare import composite_kernel, inexact
+from .library import Kernels
 
 
 def _adjoint(k, a):
@@ -365,3 +366,12 @@ def _torch_qr_backward(ctx, grad_q, grad_r, grad_code):
         None,
         None,
     )
+
+
+KERNELS = Kernels(
+    cholesky_update,
+    qr_update,
+)
+
+cholesky_update = KERNELS.entry(cholesky_update)
+qr_update = KERNELS.entry(qr_update)

@@ -9,7 +9,7 @@ A solve is an application of `inv(K)`, and `diagonal(inv(K))` gives the inverse 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, fields
 from math import isfinite
 from numbers import Real
 from operator import index
@@ -18,7 +18,8 @@ from typing import Any, Literal
 import numpy as np
 
 from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dtype
-from .fields import Structured, array_leaves, key_field, static
+from .backends import register_kinds as _register_kinds
+from .fields import Structured, array_leaves, coordinate_field, key_field, static
 from .methods import CG, Auto, HagerHigham, Method
 from .operators import ImagPart, Inverse, Leaf, Operator, RealPart, Sum, identity, inv
 from .operators.helpers import array_input, spectral_rank, weight_dtype
@@ -697,8 +698,8 @@ def sqrt_factor(a: Operator, *, method: Method | None = None) -> SqrtFactor:
 class Entries(Query):
     """Paired indexed entries, with runtime bounds checks (no negative indexing)."""
 
-    rows: Array = field(metadata={"coordinate": lambda q: q.operator.shape[0]})
-    cols: Array = field(metadata={"coordinate": lambda q: q.operator.shape[1]})
+    rows: Array = coordinate_field(lambda q: q.operator.shape[0])
+    cols: Array = coordinate_field(lambda q: q.operator.shape[1])
     static_coordinates: tuple[tuple[int, ...], tuple[int, ...]] | None = static(default=None)
 
     def output_spec(self, properties):
@@ -949,3 +950,5 @@ __all__ = [
     "DetPolynomial",
     "ShiftedSolve",
 ]
+
+_register_kinds(Query)

@@ -6,6 +6,7 @@ price plans with a `CostModel`, or to find repeated factorizations with
 `stx.record_plans`. `Plan.diagram()` and `ComputeFunction.diagram()` draw a plan.
 """
 
+from ..backends import register_kinds as _register_kinds
 from ..ir import Diagram
 from ..kernels.cost import Cost
 from ..limits import CostModel, HardwareProfile
@@ -57,3 +58,5 @@ __all__ = [
     "StructureSuggestion",
     "worst_status",
 ]
+
+_register_kinds(Batch)

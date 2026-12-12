@@ -129,19 +129,11 @@ def search(
         default_dtype = by_name(structure.backend).default_dtype
     if limits.working_dtype is not None:
         default_dtype = promoted_working_dtype(default_dtype, limits.working_dtype)
-        if structure.backend == "jax":
-            import jax
-
-            dtypes = (default_dtype, *(v.dtype for v in inputs))
-            if not jax.config.x64_enabled and any(
-                str(dtype) in ("float64", "complex128") for dtype in dtypes
-            ):
-                raise PlanningError(
-                    "plan",
-                    "working_dtype",
-                    ("requested working precision requires jax_enable_x64",),
-                    ("enable jax_enable_x64 before planning",),
-                )
+        dtypes = (default_dtype, *(v.dtype for v in inputs))
+        refusal = by_name(structure.backend).precision_requirement(dtypes)
+        if refusal:
+            reason, remedy = refusal
+            raise PlanningError("plan", "working_dtype", (reason,), (remedy,))
     # An explicitly requested tensor supplies space for its own entries, including
     # a contraction requested as a root of a separately planned derivative.
     bound = bind_inputs(structure, inputs)
@@ -377,7 +369,8 @@ class _Search:
         self.active = set()
         self.complete = True
         self.egraph = OperatorEGraph(rules, backend=backend)
-        self.available = by_name(backend).kernels
+        self.binding = rules.bind(by_name(backend))
+        self.available = self.binding.table.keys()
         self.properties = self.egraph.properties
         self.default_dtype = default_dtype
         self.context = self.builder(inputs)
@@ -386,6 +379,7 @@ class _Search:
         return Builder(
             inputs,
             properties=self.properties,
+            binding=self.binding,
             default_dtype=self.default_dtype,
             verify_residuals=self.verify_residuals,
             limits=self.limits,

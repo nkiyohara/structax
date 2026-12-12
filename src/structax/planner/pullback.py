@@ -116,6 +116,7 @@ class Reverse:
         builder = Builder(
             inputs,
             properties=lambda op: infer(op, self.rules),
+            binding=self.graph.rules.bind(self.backend),
             default_dtype=self.graph.default_dtype,
             verify_residuals=self.graph.verify_residuals,
         )
@@ -181,6 +182,7 @@ class Reverse:
             )
         output = Builder(
             inputs,
+            binding=self.graph.rules.bind(self.backend),
             default_dtype=self.graph.default_dtype,
             verify_residuals=self.graph.verify_residuals,
         )
@@ -238,6 +240,7 @@ class Reverse:
         # raw retained values; attach a constant OK status instead.
         builder = Builder(
             program.inputs[:start],
+            binding=self.graph.rules.bind(self.backend),
             default_dtype=self.graph.default_dtype,
             verify_residuals=self.graph.verify_residuals,
         )

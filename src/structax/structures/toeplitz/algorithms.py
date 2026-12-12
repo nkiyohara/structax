@@ -16,6 +16,7 @@ from ... import kernels as k
 from ...backends import register_kinds
 from ...backends.operations import Operations
 from ...kernels.declare import composite_kernel
+from ...kernels.library import Kernels
 from ...operators import Toeplitz
 from ...properties import hermitian, implied, positive_definite, positive_semidefinite, symmetric
 from .convolution import (
@@ -346,3 +347,26 @@ def bccb_preconditioner(a: BTTB | BlockToeplitz, *, kind: Literal["chan", "stran
 
 
 register_kinds()
+
+
+KERNELS = Kernels(
+    toeplitz_grid_solve,
+    toeplitz_grid_inverse_diagonal,
+    toeplitz_grid_slogdet,
+    toeplitz_grid_values,
+    toeplitz_grid_sample,
+    toeplitz_grid_diagonal,
+    toeplitz_grid_precondition,
+    toeplitz_gs_diagonal,
+    toeplitz_innovations,
+)
+
+toeplitz_grid_solve = KERNELS.entry(toeplitz_grid_solve)
+toeplitz_grid_inverse_diagonal = KERNELS.entry(toeplitz_grid_inverse_diagonal)
+toeplitz_grid_slogdet = KERNELS.entry(toeplitz_grid_slogdet)
+toeplitz_grid_values = KERNELS.entry(toeplitz_grid_values)
+toeplitz_grid_sample = KERNELS.entry(toeplitz_grid_sample)
+toeplitz_grid_diagonal = KERNELS.entry(toeplitz_grid_diagonal)
+toeplitz_grid_precondition = KERNELS.entry(toeplitz_grid_precondition)
+toeplitz_gs_diagonal = KERNELS.entry(toeplitz_gs_diagonal)
+toeplitz_innovations = KERNELS.entry(toeplitz_innovations)

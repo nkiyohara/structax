@@ -101,6 +101,7 @@ def plan_summary(plan) -> dict:
     core = {
         "version": _VERSION,
         "library_version": _library_version(),
+        "kernels": plan.rules.kernels.fingerprint,
         "queries": _encode(plan._layout.tree),
         "limits": limits,
         "verify_residuals": plan._assembled.graph.verify_residuals,
@@ -222,6 +223,8 @@ def _dynamic_rules_fingerprint(rules):
                     function.__kwdefaults__,
                 )
                 signatures.append((_json(_code_signature(code)), _json(_encode(captured))))
+    if hasattr(rules, "kernels"):
+        signatures.append((rules.kernels.fingerprint, repr((rules.mode, rules.device, rules.tf32))))
     return _fingerprint(tuple(rules), tuple(signatures))
 
 
@@ -266,7 +269,8 @@ def _plan_symbols(rules):
 class _PlanCodec:
     """Data-only object table preserving the identity of SSA values and shared goals."""
 
-    def __init__(self, rules):
+    def __init__(self, rules, binding=None):
+        self.binding = binding
         self.symbols = _plan_symbols(rules)
         self.names = {id(value): name for name, value in self.symbols.items()}
         self.objects = []
@@ -277,8 +281,11 @@ class _PlanCodec:
     def encode(self, value):
         from fractions import Fraction
 
+        from ..kernels.library import KernelRef
         from ..rules.forms import FactoredForm
 
+        if isinstance(value, KernelRef):
+            return {"kernel": str(value)}
         if id(value) in self.names:
             return {"symbol": self.names[id(value)]}
         if value is None or type(value) in (bool, int, str):
@@ -338,6 +345,8 @@ class _PlanCodec:
         return {"ref": index}
 
     def decode(self, value):
+        if isinstance(value, dict) and set(value) == {"kernel"}:
+            return self.binding.resolve(value["kernel"])
         from fractions import Fraction
 
         from ..rules.forms import each
@@ -459,7 +468,8 @@ def load_plan(path, *, rules=None):
         payload = document["payload"]
         if document["checksum"] != sha256(_json(payload).encode("ascii")).hexdigest():
             raise ValueError("Plan checksum mismatch")
-        codec = _PlanCodec(rules)
+
+        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])))
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
         if not isinstance(root, tuple):

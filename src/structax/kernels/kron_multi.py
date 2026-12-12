@@ -3,6 +3,7 @@
 from math import prod
 
 from .declare import inexact, kernel
+from .library import Kernels
 
 
 def _result(rhs, shift, *axes, product=False):
@@ -35,3 +36,9 @@ def kron_multi_triangular(rhs, shift, *axes, product=False):
 @kernel(result=lambda a: (a.shape, inexact(a)), flops=lambda a: 30 * a.shape[0] ** 3)
 def kron_axis_exponential(a):
     """Evaluate an axis exponential directly for an independent residual action."""
+
+
+KERNELS = Kernels(
+    kron_multi_triangular,
+    kron_axis_exponential,
+)

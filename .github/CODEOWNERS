@@ -1,0 +1,13 @@
+# Changes to architecture policy and shared contracts require maintainer review.
+/.github/ @nkiyohara
+/.claude/ @nkiyohara
+/AGENTS.md @nkiyohara
+/ARCHITECTURE.md @nkiyohara
+/pyproject.toml @nkiyohara
+/scripts/check_ledger.py @nkiyohara
+/scripts/check_architecture.py @nkiyohara
+/tests/architecture/ @nkiyohara
+/tests/support/architecture.py @nkiyohara
+/tests/fixtures/foreign_scale/ @nkiyohara
+/src/structax/properties.py @nkiyohara
+/src/structax/rules/forms.py @nkiyohara

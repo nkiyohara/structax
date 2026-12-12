@@ -37,6 +37,7 @@ from ..errors import Unsupported
 from ..ir.layout import Operand
 from ..ir.program import Value
 from ..ir.trace import current
+from ..kernels import CORE, Kernels
 from ..methods import Auto, Method
 from ..operators import Guarded, Operator
 from ..planner.internal_queries import JointQuery
@@ -552,6 +553,17 @@ class Rules:
     """An immutable collection of rules. Pass one as `rules=`."""
 
     rules: tuple[Rule, ...]
+    kernels: Kernels = CORE
+    mode: str = "eager"
+    device: str | None = None
+    tf32: bool = False
+
+    def with_kernels(self, kernels, *, mode="eager", device=None, tf32=False):
+        """Use one immutable kernel library and target for all candidate rules."""
+        return Rules(self.rules, kernels, mode, device, tf32)
+
+    def bind(self, backend):
+        return self.kernels.bind(backend, mode=self.mode, device=self.device, tf32=self.tf32)
 
     def __repr__(self) -> str:
         count = len(self.rules)
@@ -674,11 +686,17 @@ class Rules:
 
     def extend(self, *rules: Rule) -> "Rules":
         """These rules followed by `rules`."""
-        return Rules(self.rules + rules)
+        return Rules(self.rules + rules, self.kernels, self.mode, self.device, self.tf32)
 
     def without(self, *names: str) -> "Rules":
         """These rules except the named ones."""
-        return Rules(tuple(rule for rule in self.rules if rule.name not in names))
+        return Rules(
+            tuple(rule for rule in self.rules if rule.name not in names),
+            self.kernels,
+            self.mode,
+            self.device,
+            self.tf32,
+        )
 
     def approximate_methods(self, query: Query) -> tuple[Method, ...]:
         """Methods offered by installed reductions for an Auto query, in declaration order."""

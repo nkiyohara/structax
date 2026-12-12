@@ -7,6 +7,7 @@ from ...errors import Unsupported
 from ...fields import static
 from ...ir import ask, guard, measure, require
 from ...kernels.declare import RegionArgument, kernel
+from ...kernels.library import Kernels
 from ...kernels.scans import semiseparable_scan
 from ...methods import TaylorExp, tolerance
 from ...operators import AppliedFunction, Operator
@@ -15,7 +16,7 @@ from ...result import Status
 from ...rules.closure import as_original
 from ...rules.core import Pullback, derivative, reduction, tangent
 from ...rules.derivatives import operator_variation
-from ._common import Array, _columns, _register_action_kernel, _square
+from ._common import Array, _columns, _square
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -88,7 +89,6 @@ _AL_MOHY_HIGHAM = "A. H. Al-Mohy and N. J. Higham, SIAM J. Sci. Comput. 33 (2011
 def _taylor(action, rhs, bound, method):
     if not all(map(int, rhs.shape)):
         return rhs, kernels.ones(rhs.shape[1:], dtype=bool, like=rhs)
-    _register_action_kernel(taylor_exp_action)
     if bound is None:
         bound = kernels.constant(value=float("inf"), dtype="real")
     values, passed, iterations = taylor_exp_action(
@@ -265,3 +265,8 @@ def phi_action_pullback(query, value, cotangent):
         return kernels.real(kernels.sum(kernels.conj(cotangent) * change))
 
     return Pullback({"right_sides": _phi_adjoint_rhs(query, cotangent)}, scalar)
+
+
+KERNELS = Kernels(
+    taylor_exp_action,
+)

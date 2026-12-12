@@ -487,47 +487,65 @@ print(stx.explain(state_response(K, u), names={K: "K"}, brief=True))
 #
 # ### Diagonal plus low rank
 #
-# S4 parameterizes the transition as a normal matrix plus a low-rank term. For a
-# discrete transition $\bar A = \operatorname{diag}(\lambda) - p q^{\mathsf H}$, the
-# transfer function at the $L$-th roots of unity $\zeta$ is
-# $\zeta\, \tilde c^{\mathsf T} (\zeta I - \bar A)^{-1} b + d$, with
-# $\tilde c = c - (\bar A^{\mathsf T})^{L} c$. The Woodbury identity turns each resolvent
-# into a Cauchy-like product, and an inverse FFT gives the impulse response: the layer
-# becomes a causal Toeplitz operator without running the recurrence. Passing
-# `c_tilde` instead of `c` asks for this route.
+# Start from the continuous HiPPO-LegS matrix used in S4. With indices starting at
+# zero, $B_i=\sqrt{2i+1}$, $A_{ii}=-(i+1)$ and $A_{ij}=-B_i B_j$ for $j<i$.
+# The upper triangle is zero. Set $p=B/\sqrt{2}$. Then
+# $A=-I/2+S-pp^\mathsf{T}$ with $S$ skew-symmetric. Diagonalizing the Hermitian
+# matrix $iS=V\,\mathrm{diag}(\omega)V^\mathsf{H}$ once gives
+# $V^\mathsf{H} A V=\mathrm{diag}(-1/2-i\omega)-vv^\mathsf{H}$,
+# where $v=V^\mathsf{H}p$.
 
 # %%
 rng = np.random.default_rng(92)
-n, length, d = 16, 1024, 0.2
-lam = np.linspace(0.15, 0.75, n)
-p, q = rng.normal(scale=0.1, size=(2, n))
-b, c = rng.normal(size=(2, n))
-x = rng.normal(size=length)
+n, length, dt, d = 16, 1024, 0.01, 0.2
+i = np.arange(n)
+eye = np.eye(n)
+b = np.sqrt(2 * i + 1.0)
+a = -np.tril(np.outer(b, b), -1) - np.diag(i + 1.0)
+p = b / np.sqrt(2)
+skew = a + eye / 2 + np.outer(p, p)
+omega, V = np.linalg.eigh(1j * skew)
+lam, v = -0.5 - 1j * omega, V.conj().T @ p
+continuous = stx.diag(lam) - stx.low_rank(v[:, None])
+transition, drive = bilinear_step(continuous, V.conj().T @ b, dt)
 
-transition = stx.diag(lam) - stx.low_rank(p[:, None], q[:, None])
-tail = c
-for _ in range(length):
-    tail = lam * tail - q * (p @ tail)  # (Āᵀ)ᴸ c
-c_tilde = c - tail
-layer = lti_state_space(transition, b, length=length, d=d, c_tilde=c_tilde)
+# %% [markdown]
+# The finite-length readout is $\tilde c=V^\mathsf{T}(c-(\bar A^\mathsf{T})^L c)$.
+# The transpose follows from writing the output as $c^\mathsf{T}Vh$ in the new
+# basis. Here we use the small real reference matrix to construct this readout.
+# S4 can also learn it directly. The plan evaluates the transfer function at the
+# roots of unity using Woodbury and applies the resulting Toeplitz convolution
+# after an inverse FFT. The zero dense-entry budget applies to that plan.
+
+# %%
+a_bar = np.linalg.solve(eye - dt * a / 2, eye + dt * a / 2)
+b_bar = np.linalg.solve(eye - dt * a / 2, dt * b)
+c, x = rng.normal(size=n), rng.normal(size=length)
+c_tilde = V.T @ (c - np.linalg.matrix_power(a_bar.T, length) @ c)
+layer = lti_state_space(transition, drive, length=length, d=d, c_tilde=c_tilde)
 query = layer @ x
+plan = stx.plan(query, limits=MATRIX_FREE)
 print(stx.explain(query, limits=MATRIX_FREE, names={layer: "K"}, brief=True))
-y = stx.compute(query, limits=MATRIX_FREE)
+y = plan.results(query).unwrap()
 
-# %% check="Checked against the recurrence and the transfer function by hand"
-a = np.diag(lam) - np.outer(p, q)
+# %% check="Checked against the real LegS recurrence and the transfer function"
+assert "lti_dplr_to_toeplitz" in {rule.name for rule in plan.rules_used}
+np.testing.assert_allclose(skew + skew.T, 0, atol=2e-14)
 state, expected = np.zeros(n), []
 for value in x:
-    state = a @ state + b * value  # s[t+1] = Ā s[t] + b u[t]
-    expected.append(c @ state + d * value)  # y[t] = c·s[t+1] + d u[t]
-np.testing.assert_allclose(y, expected, atol=1e-12)
+    state = a_bar @ state + b_bar * value
+    expected.append(c @ state + d * value)
+np.testing.assert_allclose(y, expected, rtol=1e-11, atol=1e-12)
 
-# The same transfer function: Woodbury on each resolvent, grouped as a Cauchy-like action.
-roots = np.exp(2j * np.pi * np.arange(length) / length)
-cauchy = stx.structures.cauchy_like(roots, lam, np.ones((length, 1)), np.ones((n, 1)))
-products = np.column_stack([c_tilde * b, c_tilde * p, q * b, q * p])
-cb, cp, qb, qp = stx.compute(cauchy @ products, limits=MATRIX_FREE).T
-impulse = np.fft.ifft(roots * (cb - cp * qb / (1 + qp)) + d).real
+# Evaluate the continuous resolvent after the bilinear substitution.
+# Keep the factor z + 1 in the denominator to include the Nyquist frequency.
+z = np.exp(2j * np.pi * np.arange(length) / length)
+hz = dt * (z + 1) / 2
+cauchy = 1 / ((z - 1)[:, None] - hz[:, None] * lam)
+b_hat = V.conj().T @ b
+products = np.column_stack([c_tilde * b_hat, c_tilde * v, v.conj() * b_hat, v.conj() * v])
+cb, cv, vb, vv = (cauchy @ products).T
+impulse = np.fft.ifft(z * dt * (cb - hz * cv * vb / (1 + hz * vv)) + d)
 np.testing.assert_allclose(np.convolve(impulse, x)[:length], expected, atol=1e-12)
 
 # %% [markdown]

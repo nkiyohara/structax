@@ -7,6 +7,7 @@ import numpy as np
 from ...backends.operations import Operations
 from ...kernels.cost import Poly
 from ...kernels.declare import composite_kernel, kernel, real_inexact
+from ...kernels.library import Kernels
 
 
 def _zeros(shape, like, k, *, real=False):
@@ -362,3 +363,19 @@ def semisep_structured_action(
     result = k.reshape(outputs, shape=(count * width, rhs.shape[1]))[:n]
     valid = finite & k.all(k.isfinite(solved)) & k.all(k.isfinite(result))
     return result, valid
+
+
+KERNELS = Kernels(
+    semisep_banded_qr,
+    semisep_qr_substitute,
+    matrix_affine_prefix,
+    diagonal_affine_prefix,
+    mimo_block_solve,
+    semisep_structured_action,
+)
+
+semisep_banded_qr = KERNELS.entry(semisep_banded_qr)
+semisep_qr_substitute = KERNELS.entry(semisep_qr_substitute)
+matrix_affine_prefix = KERNELS.entry(matrix_affine_prefix)
+mimo_block_solve = KERNELS.entry(mimo_block_solve)
+semisep_structured_action = KERNELS.entry(semisep_structured_action)

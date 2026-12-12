@@ -9,11 +9,12 @@ from ...backends import working_dtype
 from ...fields import static
 from ...ir import ask, guard, require
 from ...kernels.declare import RegionArgument, kernel
+from ...kernels.library import Kernels
 from ...operators import Operator
 from ...queries import Query, apply, working_precision
 from ...rules.closure import as_original
 from ...rules.core import Pullback, derivative, reduction, tangent
-from ._common import Array, _register_action_kernel, _square
+from ._common import Array, _square
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -127,7 +128,6 @@ def shared_chebyshev(a: Operator, vector: Array, coefficients, interval):
     dtype = _cheb_dtype(a, vector, coefficients)
     vector = as_original(vector, dtype)
     width = max(map(len, coefficients))
-    _register_action_kernel(chebyshev_stream)
     weights = tuple(
         tuple(row[j] if j < len(row) else 0 for row in coefficients) for j in range(width)
     )
@@ -187,3 +187,8 @@ def chebyshev_pullback(query, value, cotangent):
         return kernels.sum(kernels.real(kernels.conj(cotangent) * action))
 
     return Pullback({"vector": vector}, scalar)
+
+
+KERNELS = Kernels(
+    chebyshev_stream,
+)

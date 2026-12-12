@@ -736,7 +736,9 @@ class Gaussian(Structured):
         value = kernels.reshape(draw.value, shape=(self.operator.shape[0], *batch))
         shifted = mean if num_samples is None else mean[..., None]
         # Collapse per-column status before restoring the output layout.
-        collapsed = tuple(replace(part, status=_worst(part.status)) for part in (draw, *parts))
+        collapsed = tuple(
+            replace(part, status=_worst(part.status), status_axes=()) for part in (draw, *parts)
+        )
         answer = _result(draw.value, *collapsed, status=status)
         final = _result(shifted + value, status=kernels.max(answer.status))
         placed = _place_events(final.value, self.event_axis)

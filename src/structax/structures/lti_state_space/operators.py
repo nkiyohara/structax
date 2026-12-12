@@ -16,6 +16,7 @@ from ...errors import Unsupported
 from ...fields import literal_one, static
 from ...ir import guard, require
 from ...ir.trace import Value
+from ...kernels.library import Kernels
 from ...kernels.scans import (
     length,
     semiseparable_associative_scan,
@@ -568,3 +569,8 @@ def _mimo_lti(transition, b, c, *, length, d):
         k.broadcast_to(c, shape=(length, *c.shape)),
         d,
     )
+
+
+KERNELS = Kernels(
+    _core_solve,
+)

@@ -2,6 +2,7 @@
 upward imports, new intra-layer cycles, and new cross-package private imports."""
 
 import ast
+import tomllib
 from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -9,13 +10,15 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
+from support.architecture import dynamic_import, family_order, violations
 
 LAYERS = (
     (("fields", "errors", "limits"), ()),
-    (("backends",), ("fields", "errors", "limits")),
+    (("result",), ("fields", "errors")),
+    (("backends",), ("fields", "errors", "limits", "result")),
     (("kernels",), ("backends",)),
     (("checks",), ("kernels",)),
-    (("algebra", "operators", "properties", "queries", "methods", "result"), ("kernels",)),
+    (("algebra", "operators", "properties", "queries", "methods"), ("kernels",)),
     (("ir", "planner.internal_queries"), ("operators",)),
     (("egraph.contraction",), ("algebra", "ir", "checks")),
     (
@@ -30,7 +33,7 @@ LAYERS = (
     ),
     (("egraph",), ("rules", "egraph.contraction")),
     (("planner",), ("rules", "egraph")),
-    (("api", "structure_suggestion", "serialization", "structax"), ("planner",)),
+    (("api", "structure_suggestion", "serialization", "facade", "structax"), ("planner",)),
     (
         (
             "sparsity",
@@ -49,39 +52,8 @@ LAYERS = (
     ),
 )
 
-ALLOWED_CYCLE_EDGES = frozenset(
-    {
-        ("structax.methods", "structax.operators"),
-        ("structax.operators", "structax.operators.base"),
-        ("structax.operators", "structax.operators.builders"),
-        ("structax.operators", "structax.operators.differential"),
-        ("structax.operators", "structax.operators.expressions"),
-        ("structax.operators", "structax.operators.leaves"),
-        ("structax.operators.base", "structax.operators.builders"),
-        ("structax.operators.base", "structax.operators.conversion"),
-        ("structax.operators.base", "structax.operators.display"),
-        ("structax.operators.base", "structax.operators.expressions"),
-        ("structax.operators.base", "structax.operators.leaves"),
-        ("structax.operators.base", "structax.queries"),
-        ("structax.operators.builders", "structax.operators.base"),
-        ("structax.operators.builders", "structax.operators.expressions"),
-        ("structax.operators.builders", "structax.operators.leaves"),
-        ("structax.operators.conversion", "structax.operators.base"),
-        ("structax.operators.conversion", "structax.operators.expressions"),
-        ("structax.operators.conversion", "structax.operators.leaves"),
-        ("structax.operators.differential", "structax.operators.base"),
-        ("structax.operators.differential", "structax.operators.builders"),
-        ("structax.operators.display", "structax.operators.base"),
-        ("structax.operators.display", "structax.operators.expressions"),
-        ("structax.operators.display", "structax.operators.leaves"),
-        ("structax.operators.expressions", "structax.operators.base"),
-        ("structax.operators.expressions", "structax.operators.builders"),
-        ("structax.operators.expressions", "structax.operators.leaves"),
-        ("structax.operators.leaves", "structax.operators.base"),
-        ("structax.queries", "structax.methods"),
-        ("structax.queries", "structax.operators"),
-    }
-)
+LEDGER = tomllib.loads(Path(__file__).with_name("legacy_ledger.toml").read_text())
+ALLOWED_CYCLE_EDGES = frozenset(tuple(edge.split(" -> ")) for edge in LEDGER["cycles"])
 
 ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS: frozenset[tuple[str, str, str]] = frozenset()
 
@@ -92,16 +64,28 @@ def _is_type_checking_guard(node: ast.AST) -> bool:
     )
 
 
-def _iter_runtime_import_nodes(tree: ast.AST):
+def _iter_runtime_import_nodes(tree: ast.AST, package="", module=""):
     """Yield Import/ImportFrom nodes executed at runtime (excluding `if TYPE_CHECKING:`)."""
+
+    bindings = {}
 
     def walk(node: ast.AST):
         if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
             for child in node.orelse:
-                walk(child)
+                yield from walk(child)
             return
         if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if isinstance(node, ast.Import):
+                    source = alias.name if alias.asname else alias.name.split(".")[0]
+                else:
+                    source = f"{node.module}.{alias.name}"
+                bindings[alias.asname or alias.name] = source
             yield node
+        elif (target := dynamic_import(node, bindings, package, module)) and target.startswith(
+            "structax."
+        ):
+            yield ast.copy_location(ast.Import(names=[ast.alias(name=target)]), node)
         for child in ast.iter_child_nodes(node):
             yield from walk(child)
 
@@ -179,7 +163,7 @@ def _import_model():
     for module, (path, package) in modules.items():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         bindings = {}
-        for node in _iter_runtime_import_nodes(tree):
+        for node in _iter_runtime_import_nodes(tree, package, module):
             if isinstance(node, ast.Import):
                 targets = [(alias.name, None) for alias in node.names]
                 for alias in node.names:
@@ -223,7 +207,7 @@ def _import_model():
                         private.add((module, target, symbol or "<module>"))
         private.update(_qualified_private_accesses(tree, module, bindings, modules))
         # Type-only dependencies still obey layers, but never create runtime cycles.
-        runtime = {id(node) for node in _iter_runtime_import_nodes(tree)}
+        runtime = {id(node) for node in _iter_runtime_import_nodes(tree, package, module)}
         for node in ast.walk(tree):
             if id(node) in runtime:
                 continue
@@ -421,6 +405,10 @@ def test_structures_form_an_acyclic_dag():
             tf = family(tgt)
             if tf is not None and tf != sf:
                 family_edges[sf].add(tf)
+    manifest = Path(__file__).with_name("families.toml")
+    graph = tomllib.loads(manifest.read_text())["families"]
+    requires = {name: info["requires"] for name, info in graph.items()}
+    family_order(requires, {name: family_edges[name] for name in families})
     sccs = _strongly_connected_components(families, family_edges)
     assert not sccs, (
         "D4(b) violation: mutual cycle between structure families under structax.structures:\n"
@@ -619,3 +607,8 @@ def test_semiseparable_family_dependencies_are_explicit():
         f"{package}.algorithms",
         f"{package}.mimo",
     }
+
+
+def test_no_new_or_stale_exceptions():
+    allowed = LEDGER["sites"]
+    assert violations(_structax_modules()) == allowed

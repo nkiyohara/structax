@@ -3,6 +3,7 @@
 from ... import checks, kernels
 from ...ir import guard, measure, require
 from ...kernels.declare import RegionArgument, kernel
+from ...kernels.library import Kernels
 from ...methods import Arnoldi, Lanczos
 from ...operators import Array, Operator
 from ...properties import hermitian
@@ -114,3 +115,9 @@ def project_arnoldi(a: Operator, vector: Array, steps: int):
 def project_lanczos(a: Operator, vector: Array, steps: int):
     """Verify the Lanczos relation and tridiagonal structure on the active basis."""
     return _project(a, vector, steps, lanczos=True)
+
+
+KERNELS = Kernels(
+    arnoldi_projection,
+    restarted_arnoldi,
+)

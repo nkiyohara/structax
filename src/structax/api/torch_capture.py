@@ -14,8 +14,10 @@ argument, receiver or captured object itself. Any other object is taken as it
 is: replacing it compiles again, and changing it in place does not.
 """
 
+from contextvars import ContextVar, Token
 from copy import copy
 from dataclasses import dataclass, is_dataclass
+from dis import get_instructions
 from enum import Enum
 from inspect import isroutine
 from sys import stdlib_module_names
@@ -50,11 +52,18 @@ class _Trial:
     where Dynamo reports an exception by its message.
     """
 
-    running: bool = False
+    token: Token | None = None
     error: Exception | None = None
 
 
-_trial = _Trial()
+_trial: ContextVar[_Trial | None] = ContextVar("structax_torch_trial", default=None)
+
+
+@assume_constant_result
+def _begin_trial():
+    trial = _Trial()
+    trial.token = _trial.set(trial)
+    return True
 
 
 @disable
@@ -77,7 +86,13 @@ def _graphable(value):
 
 
 def _names(code):
-    names = dict.fromkeys(code.co_names)
+    # co_names includes attributes. For a module-level function named solve,
+    # stx.solve would spuriously capture the compiler wrapper of the function.
+    names = dict.fromkeys(
+        ins.argval
+        for ins in get_instructions(code)
+        if ins.opname in {"LOAD_GLOBAL", "LOAD_NAME", "LOAD_FROM_DICT_OR_GLOBALS"}
+    )
     for constant in code.co_consts:
         if isinstance(constant, CodeType):
             names |= _names(constant)
@@ -154,7 +169,6 @@ def _captures(fn, seen=()):
 def prepare_compute(computed):
     """Prepare the traced boundary of a compute function, once per set of captures."""
     by_name("torch")
-    _trial.running, _trial.error = True, None
     captures = _captures(computed.build_queries)
     if getattr(computed, "_torch_trace", (None,))[0] == captures:
         return True
@@ -172,9 +186,10 @@ def prepare_compute(computed):
             )
         except Exception as error:
             # A compiled graph that calls this function, and AOT, raise as usual.
-            if not (_trial.running and is_compiling()):
+            trial = _trial.get()
+            if trial is None or not is_compiling():
                 raise
-            _trial.error = error
+            trial.error = error
             return None
 
     evaluate.__name__ = getattr(computed, "__name__", "compute")
@@ -184,9 +199,12 @@ def prepare_compute(computed):
 
 @assume_constant_result
 def _raise_failure():
-    error, _trial.running, _trial.error = _trial.error, False, None
-    if error is not None:
-        raise error
+    trial = _trial.get()
+    if trial is None or trial.token is None:
+        raise RuntimeError("No active Torch capture")
+    _trial.reset(trial.token)
+    if trial.error is not None:
+        raise trial.error
     return True
 
 
@@ -262,6 +280,9 @@ def compiled_compute(computed, receiver, args, kwargs):
         tuple(_hand(computed, arg) for arg in args),
         {name: _hand(computed, arg) for name, arg in kwargs.items()},
     )
-    result = evaluate(*handed, captures.read(computed))
-    _raise_failure()
-    return result
+    state = captures.read(computed)
+    _begin_trial()
+    try:
+        return evaluate(*handed, state)
+    finally:
+        _raise_failure()

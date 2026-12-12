@@ -28,18 +28,6 @@ def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
     a, b = data()
     a, b = a.astype(np.int32), b.astype(np.float32)
     with stx.use_backend("numpy"):
-        plan = stx.plan(queries(a, b))
-        assert isinstance(plan._program, ir.Program)
-        assert "einsum" in {ins.op for ins in plan._program.body}
-        cost = plan.cost()
-        assert cost.factor + Work.sum(cost.queries.values()) + cost.checks == plan._program.work
-
-        def no_planning(*args, **kwargs):
-            pytest.fail("network execution reentered planning or eager dispatch")
-
-        monkeypatch.setattr(entry, "_compile_plan", no_planning)
-        monkeypatch.setattr(array_api_compat, "array_namespace", no_planning)
-        monkeypatch.setattr(declare, "backend_of", no_planning)
         # Mixed input dtypes force the contraction to create promoted arrays.
         # By the time the independent trace starts, those arrays have passed their last use.
         kernels = by_name("numpy").kernels
@@ -57,9 +45,23 @@ def test_network_runs_compiled_ssa_and_releases_intermediates(monkeypatch):
             assert operands and all(operand() is None for operand in operands)
             return reduce_sum(*args, **kwargs)
 
-        monkeypatch.setitem(kernels, "einsum", contract)
-        monkeypatch.setitem(kernels, "sum", trace)
+        monkeypatch.setattr(
+            by_name("numpy"), "kernels", {**kernels, "einsum": contract, "sum": trace}
+        )
+        plan = stx.plan(queries(a, b))
+        assert isinstance(plan._program, ir.Program)
+        assert "einsum" in {ins.op for ins in plan._program.body}
+        cost = plan.cost()
+        assert cost.factor + Work.sum(cost.queries.values()) + cost.checks == plan._program.work
+
+        def no_planning(*args, **kwargs):
+            pytest.fail("network execution reentered planning or eager dispatch")
+
+        monkeypatch.setattr(entry, "_compile_plan", no_planning)
+        monkeypatch.setattr(array_api_compat, "array_namespace", no_planning)
+        monkeypatch.setattr(declare, "backend_of", no_planning)
         result, trace = plan.results(queries(scaled_a, b))
+        assert operands
         np.testing.assert_allclose(result.unwrap(), (2 * a) @ b)
         np.testing.assert_allclose(trace.unwrap(), b.sum())
 

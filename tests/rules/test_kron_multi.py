@@ -11,23 +11,9 @@ from scipy.linalg import block_diag, expm
 from support.cases import representative_cases
 
 import structax as stx
-from structax.backends import backend_of, by_name, canonical_dtype, use_backend
-from structax.backends.kron_multi import register_kron_multi
+from structax.backends import backend_of, by_name, use_backend
 from structax.operators import Inverse
 from structax.queries import DenseEntries
-
-
-@pytest.fixture
-def registered_backend(backend):
-    if backend.name == "torch":
-        register_kron_multi(by_name("torch"), canonical_dtype)
-    return backend
-
-
-@pytest.fixture(autouse=True)
-def registration():
-    for name in ("numpy", "jax"):
-        register_kron_multi(by_name(name), canonical_dtype)
 
 
 def tensor_operator(arrays, *, product=False, shift=0.7):
@@ -64,14 +50,14 @@ def tensor_matrix(arrays, *, product=False, shift=0.7):
 @pytest.mark.parametrize("axes", (2, 3, 4))
 @pytest.mark.parametrize("product", (False, True))
 @pytest.mark.parametrize("complex_data", (False, True))
-def test_solve_spectrum(registered_backend, axes, product, complex_data):
+def test_solve_spectrum(backend, axes, product, complex_data):
     arrays = [np.array([[1.1 + j / 10, 0.4], [0, 1.1 + j / 10]]) for j in range(axes)]
     if complex_data:
         arrays = [a + (0.1 + 0.04j) * np.array([[0, -1j], [1j, 0]]) for a in arrays]
-    op = tensor_operator(tuple(map(registered_backend.array, arrays)), product=product)
+    op = tensor_operator(tuple(map(backend.array, arrays)), product=product)
     matrix = tensor_matrix(arrays, product=product)
     rhs = np.arange(matrix.shape[0] * 2, dtype=float).reshape(-1, 2) / 7
-    queries = (stx.solve(op, registered_backend.array(rhs)), stx.slogdet(op), stx.eigvals(op))
+    queries = (stx.solve(op, backend.array(rhs)), stx.slogdet(op), stx.eigvals(op))
     plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=4))
     answer, determinant, spectrum = plan.results(queries)
     assert np.all(np.asarray(answer.status) == stx.Status.OK)
@@ -86,9 +72,9 @@ def test_solve_spectrum(registered_backend, axes, product, complex_data):
 
 
 @pytest.mark.parametrize("product", (False, True))
-def test_inverse_diagonal(registered_backend, product):
+def test_inverse_diagonal(backend, product):
     arrays = [np.array([[0.4, -0.2], [0.3, 0.5]])] * 3
-    op = tensor_operator(tuple(map(registered_backend.array, arrays)), product=product)
+    op = tensor_operator(tuple(map(backend.array, arrays)), product=product)
     result = stx.compute(stx.diagonal(stx.inv(op)), limits=stx.Limits(max_dense_entries=4))
     np.testing.assert_allclose(
         result, np.diag(np.linalg.inv(tensor_matrix(arrays, product=product))), atol=1e-12
@@ -97,15 +83,15 @@ def test_inverse_diagonal(registered_backend, product):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("axes", (3, 4))
-def test_exponential_queries(registered_backend, axes):
+def test_exponential_queries(backend, axes):
     arrays = [np.array([[0.1, -0.2], [0.3, 0.1]])] * axes
-    op = tensor_operator(tuple(map(registered_backend.array, arrays)))
+    op = tensor_operator(tuple(map(backend.array, arrays)))
     matrix = expm(tensor_matrix(arrays))
     rhs = np.arange(len(matrix), dtype=float)
     exponential = stx.expm(op)
     for query, expected in (
-        (stx.apply(exponential, registered_backend.array(rhs)), matrix @ rhs),
-        (stx.solve(exponential, registered_backend.array(rhs)), np.linalg.solve(matrix, rhs)),
+        (stx.apply(exponential, backend.array(rhs)), matrix @ rhs),
+        (stx.solve(exponential, backend.array(rhs)), np.linalg.solve(matrix, rhs)),
         (stx.diagonal(exponential), np.diag(matrix)),
         (stx.trace(exponential), np.trace(matrix)),
         (stx.dense_entries(exponential), matrix),
@@ -121,28 +107,28 @@ def test_exponential_queries(registered_backend, axes):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("structure", ("kron", "mapped_direct_sum", "stack"))
-def test_global_cutoff(registered_backend, structure):
+def test_global_cutoff(backend, structure):
     arrays = [np.array([[10.0, 0], [0, 0.1], [0, 0]]), np.array([[0.05, 0], [0, 0], [0, 0]])]
-    operators = tuple(stx.dense(registered_backend.array(a)) for a in arrays)
+    operators = tuple(stx.dense(backend.array(a)) for a in arrays)
     if structure == "kron":
         op, matrix = stx.kron(*operators), reduce(np.kron, arrays)
     elif structure == "mapped_direct_sum":
         op, matrix = stx.block_diag(*operators), block_diag(*arrays)
     else:
         op, matrix = (
-            stx.mapped_direct_sum(stx.dense, registered_backend.array(np.stack(arrays))),
+            stx.mapped_direct_sum(stx.dense, backend.array(np.stack(arrays))),
             block_diag(*arrays),
         )
     rhs = np.arange(matrix.shape[0] * 2, dtype=float).reshape(-1, 2)
     cutoff = 0.02
-    query = stx.lstsq(op, registered_backend.array(rhs), rtol=cutoff)
+    query = stx.lstsq(op, backend.array(rhs), rtol=cutoff)
     result = stx.results(query, limits=stx.Limits(max_dense_entries=6))
     assert np.all(np.asarray(result.status) == stx.Status.OK)
     np.testing.assert_allclose(
         result.value, np.linalg.lstsq(matrix, rhs, rcond=cutoff)[0], atol=1e-12
     )
     pseudoinverse = stx.compute(
-        stx.apply(stx.pinv(op, rtol=cutoff), registered_backend.array(np.eye(matrix.shape[0]))),
+        stx.apply(stx.pinv(op, rtol=cutoff), backend.array(np.eye(matrix.shape[0]))),
         limits=stx.Limits(max_dense_entries=6),
         errors="raise",
     )
@@ -150,13 +136,13 @@ def test_global_cutoff(registered_backend, structure):
 
 
 @pytest.mark.parametrize("product", (False, True))
-def test_singular_and_nonfinite_columns(registered_backend, product):
-    axes = tuple(registered_backend.array(np.array([[1.0, 0.3], [0, 1.0]])) for _ in range(3))
+def test_singular_and_nonfinite_columns(backend, product):
+    axes = tuple(backend.array(np.array([[1.0, 0.3], [0, 1.0]])) for _ in range(3))
     shift = 0.2 if product else -1.8
     op = tensor_operator(axes, product=product, shift=shift)
     for rhs in (np.zeros(8), np.ones((8, 2))):
         result = stx.results(
-            stx.solve(op, registered_backend.array(rhs)),
+            stx.solve(op, backend.array(rhs)),
             limits=stx.Limits(max_dense_entries=4),
         )
         assert np.all(np.asarray(result.status) == stx.Status.UNRESOLVED)
@@ -167,9 +153,7 @@ def test_singular_and_nonfinite_columns(registered_backend, product):
     op = tensor_operator(axes, product=product)
     rhs = np.ones((8, 2))
     rhs[:, 1] = np.nan
-    result = stx.results(
-        stx.solve(op, registered_backend.array(rhs)), limits=stx.Limits(max_dense_entries=4)
-    )
+    result = stx.results(stx.solve(op, backend.array(rhs)), limits=stx.Limits(max_dense_entries=4))
     np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED])
     assert np.isnan(np.asarray(result.value)[:, 1]).all()
 
@@ -242,7 +226,6 @@ def test_jax_exponential_derivatives():
 @pytest.mark.parametrize("product", (False, True))
 def test_torch_implicit_derivative(product):
     torch = pytest.importorskip("torch")
-    register_kron_multi(by_name("torch"), canonical_dtype)
     a = torch.tensor([[0.4, -0.2], [0.1, 0.3]], dtype=torch.float64, requires_grad=True)
     rhs = torch.arange(8, dtype=torch.float64)
     op = tensor_operator((a, a, a), product=product)
@@ -261,10 +244,10 @@ def test_torch_implicit_derivative(product):
 
 
 @pytest.mark.parametrize("product", (False, True))
-def test_triangular_mixed_shift_dtype(registered_backend, product):
-    axis = registered_backend.array(np.eye(2, dtype=np.float32))
-    rhs = registered_backend.array(np.ones(4, dtype=np.float32))
-    shift = registered_backend.array(np.array(0.7, dtype=np.float64))
+def test_triangular_mixed_shift_dtype(backend, product):
+    axis = backend.array(np.eye(2, dtype=np.float32))
+    rhs = backend.array(np.ones(4, dtype=np.float32))
+    shift = backend.array(np.array(0.7, dtype=np.float64))
     result, valid = backend_of(rhs).kernels["kron_multi_triangular"](
         rhs, shift, axis, axis, product=product
     )
@@ -279,7 +262,6 @@ def test_triangular_mixed_shift_dtype(registered_backend, product):
 def test_torch_triangular_vmap_derivatives(product, dtype, matrix_rhs):
     torch = pytest.importorskip("torch")
     backend = by_name("torch")
-    register_kron_multi(backend, canonical_dtype)
     dtype = getattr(torch, dtype)
     axis = torch.tensor([[1.2, 0.3], [0.0, 0.8]], dtype=dtype)
     if dtype.is_complex:
@@ -319,25 +301,21 @@ def test_checked_exponential_inverse_integration():
         np.testing.assert_allclose(result.value, np.linalg.solve(expm(tensor_matrix(arrays)), rhs))
 
 
-def test_exponential_independent_residual(registered_backend):
+def test_exponential_independent_residual(backend):
     from structax.rules.kronecker_exponential import exponential_kron_residual
 
     arrays = (np.array([[0.1, -0.2], [0.3, 0.1]]),) * 3
-    converted = tuple(map(registered_backend.array, arrays))
+    converted = tuple(map(backend.array, arrays))
     op = tensor_operator(converted)
     rhs = np.arange(8.0)
     result = exponential_kron_residual.body(
-        stx.expm(op), tuple(stx.dense(a) for a in converted), registered_backend.array(rhs)
+        stx.expm(op), tuple(stx.dense(a) for a in converted), backend.array(rhs)
     )
     np.testing.assert_allclose(result, expm(tensor_matrix(arrays)) @ rhs, atol=2e-12)
 
 
-def test_positive_logdet(registered_backend):
-    axes = [
-        stx.dense(
-            registered_backend.array(np.array([[2.0, 0.1], [0.1, 1.0]])), stx.positive_definite
-        )
-    ] * 3
+def test_positive_logdet(backend):
+    axes = [stx.dense(backend.array(np.array([[2.0, 0.1], [0.1, 1.0]])), stx.positive_definite)] * 3
     op = stx.kron_sum(*axes) + stx.identity(8)
     result = stx.results(stx.logdet(op), limits=stx.Limits(max_dense_entries=4))
     assert result.ok
@@ -357,7 +335,7 @@ def test_positive_logdet(registered_backend):
 @pytest.mark.slow
 @pytest.mark.parametrize("structure", ("kron", "mapped_direct_sum", "stack"))
 @pytest.mark.parametrize("wide", (False, True))
-def test_global_cutoff_rotated_complex(registered_backend, structure, wide):
+def test_global_cutoff_rotated_complex(backend, structure, wide):
     left = np.array([[1, 1j, 0], [1j, 1, 0], [0, 0, np.sqrt(2)]]) / np.sqrt(2)
     right = np.array([[1, -1j, 0], [-1j, 1, 0], [0, 0, np.sqrt(2)]]) / np.sqrt(2)
     arrays = [left @ np.diag(s) @ right for s in ((100, 10, 0), (0.1, 0.01, 0))]
@@ -365,19 +343,19 @@ def test_global_cutoff_rotated_complex(registered_backend, structure, wide):
     if wide:
         arrays = [a.T for a in arrays]
     if structure == "kron":
-        op = stx.kron(*(stx.dense(registered_backend.array(a)) for a in arrays))
+        op = stx.kron(*(stx.dense(backend.array(a)) for a in arrays))
         matrix = reduce(np.kron, arrays)
     elif structure == "mapped_direct_sum":
-        op = stx.block_diag(*(stx.dense(registered_backend.array(a)) for a in arrays))
+        op = stx.block_diag(*(stx.dense(backend.array(a)) for a in arrays))
         matrix = block_diag(*arrays)
     else:
-        op = stx.mapped_direct_sum(stx.dense, registered_backend.array(np.stack(arrays)))
+        op = stx.mapped_direct_sum(stx.dense, backend.array(np.stack(arrays)))
         matrix = block_diag(*arrays)
     cutoff = 0.02
     rhs = np.arange(matrix.shape[0] * 2).reshape(-1, 2) * (1 + 0.3j)
     limit = max(a.size for a in arrays)
     result = stx.results(
-        stx.lstsq(op, registered_backend.array(rhs), rtol=cutoff),
+        stx.lstsq(op, backend.array(rhs), rtol=cutoff),
         limits=stx.Limits(max_dense_entries=limit),
     )
     assert np.all(np.asarray(result.status) == stx.Status.OK)
@@ -387,7 +365,7 @@ def test_global_cutoff_rotated_complex(registered_backend, structure, wide):
     pseudoinverse = stx.compute(
         stx.apply(
             stx.pinv(op, rtol=cutoff),
-            registered_backend.array(np.eye(matrix.shape[0], dtype=complex)),
+            backend.array(np.eye(matrix.shape[0], dtype=complex)),
         ),
         limits=stx.Limits(max_dense_entries=limit),
         errors="raise",
@@ -453,12 +431,12 @@ def test_jax_exponential_diagonal_derivative(offset):
     )
 
 
-def test_zero_weight_axis(registered_backend):
-    a = registered_backend.array(np.array([[0.2, -0.1], [0.3, 0.4]]))
+def test_zero_weight_axis(backend):
+    a = backend.array(np.array([[0.2, -0.1], [0.3, 0.4]]))
     op = stx.kron(stx.dense(a), stx.identity(3), stx.identity(2)) + stx.identity(12)
     rhs = np.arange(12.0)
     result = stx.compute(
-        stx.apply(stx.expm(op), registered_backend.array(rhs)),
+        stx.apply(stx.expm(op), backend.array(rhs)),
         limits=stx.Limits(max_dense_entries=9),
     )
     expected = np.kron(expm(np.asarray(a)), np.eye(6)) * np.e
@@ -470,8 +448,8 @@ def test_zero_weight_axis(registered_backend):
         ("complex_data", (False, True)), ("product", (False, True)), ("axes", (2, 3, 4))
     )
 )
-def test_solve_spectrum_smoke(registered_backend, axes, product, complex_data):
-    test_solve_spectrum(registered_backend, axes, product, complex_data)
+def test_solve_spectrum_smoke(backend, axes, product, complex_data):
+    test_solve_spectrum(backend, axes, product, complex_data)
 
 
 @pytest.mark.parametrize(
@@ -482,15 +460,15 @@ def test_jax_implicit_derivatives_smoke(product, complex_data):
 
 
 @pytest.mark.parametrize(*representative_cases(("axes", (3, 4))))
-def test_exponential_queries_smoke(registered_backend, axes):
-    test_exponential_queries(registered_backend, axes)
+def test_exponential_queries_smoke(backend, axes):
+    test_exponential_queries(backend, axes)
 
 
 @pytest.mark.parametrize(
     *representative_cases(("structure", ("kron", "mapped_direct_sum", "stack")))
 )
-def test_global_cutoff_smoke(registered_backend, structure):
-    test_global_cutoff(registered_backend, structure)
+def test_global_cutoff_smoke(backend, structure):
+    test_global_cutoff(backend, structure)
 
 
 @pytest.mark.parametrize(
@@ -498,8 +476,8 @@ def test_global_cutoff_smoke(registered_backend, structure):
         ("wide", (False, True)), ("structure", ("kron", "mapped_direct_sum", "stack"))
     )
 )
-def test_global_cutoff_rotated_complex_smoke(registered_backend, structure, wide):
-    test_global_cutoff_rotated_complex(registered_backend, structure, wide)
+def test_global_cutoff_rotated_complex_smoke(backend, structure, wide):
+    test_global_cutoff_rotated_complex(backend, structure, wide)
 
 
 @pytest.mark.parametrize(*representative_cases(("offset", (0, 1))))

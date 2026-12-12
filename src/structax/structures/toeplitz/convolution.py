@@ -8,6 +8,7 @@ from ...backends import working_dtype
 from ...backends.operations import Operations
 from ...kernels.cost import Poly
 from ...kernels.declare import composite_kernel
+from ...kernels.library import Kernels
 
 
 def _namespace(backend):
@@ -143,3 +144,14 @@ def toeplitz_grid_frobenius(h, *, grid, periodic, backend):
     _, exponent = k.frexp(k.max(k.component_abs(h)))
     unit = k.ldexp(h, -exponent)
     return k.ldexp(k.sqrt(k.sum(weight[..., None, None] * k.abs(unit) ** 2)), exponent)
+
+
+KERNELS = Kernels(
+    toeplitz_grid_apply,
+    toeplitz_grid_spectrum,
+    toeplitz_grid_frobenius,
+)
+
+toeplitz_grid_apply = KERNELS.entry(toeplitz_grid_apply)
+toeplitz_grid_spectrum = KERNELS.entry(toeplitz_grid_spectrum)
+toeplitz_grid_frobenius = KERNELS.entry(toeplitz_grid_frobenius)

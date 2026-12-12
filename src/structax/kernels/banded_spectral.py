@@ -7,6 +7,7 @@ import numpy as np
 from ..backends.operations import Operations
 from .cost import Poly
 from .declare import composite_kernel, kernel, real_inexact
+from .library import Kernels
 
 
 def _stack(k, xs):
@@ -449,3 +450,19 @@ def secular_eigh(d, u, rho, *, vectors=False, backend):
     order = k.argsort(values)
     values = k.gather(values, order)
     return (values, _columns(k, basis[0], order)) if vectors else values
+
+
+KERNELS = Kernels(
+    block_cyclic_solve,
+    block_cyclic_slogdet,
+    block_cyclic_selected,
+    reblock_bands,
+    hermitian_banded_eigh,
+    secular_eigh,
+)
+
+block_cyclic_solve = KERNELS.entry(block_cyclic_solve)
+block_cyclic_slogdet = KERNELS.entry(block_cyclic_slogdet)
+block_cyclic_selected = KERNELS.entry(block_cyclic_selected)
+reblock_bands = KERNELS.entry(reblock_bands)
+secular_eigh = KERNELS.entry(secular_eigh)

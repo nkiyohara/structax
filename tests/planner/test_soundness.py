@@ -167,7 +167,7 @@ def test_ssa_dead_intermediates_released_before_last_step(backend, monkeypatch):
             references.append(weakref.ref(result))
             return result
 
-        monkeypatch.setitem(engine.kernels, "add", tracked)
+        monkeypatch.setattr(engine, "kernels", {**engine.kernels, "add": tracked})
         (answer,) = run(program, (data,), engine)
         np.testing.assert_allclose(answer.value, np.arange(4.0) + 20.0)
         assert len(references) == 20

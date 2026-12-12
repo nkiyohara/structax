@@ -1,0 +1,117 @@
+"""Per-instance kernel inventory and execution support."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+
+@dataclass(frozen=True, slots=True)
+class Capability:
+    """Supported execution modes. None means the mode has not been certified."""
+
+    kind: str
+    eager: bool
+    compiled: bool | None
+    batched: bool | None
+    differentiated: bool | None
+    devices: frozenset[str] | None = None
+    tf32: bool | None = None
+
+
+def _capability(backend, name):
+    kind = "primitive"
+    if name in {"call", "call_adjoint", "call_if"}:
+        kind = "callback"
+    cpu = frozenset({"cpu"})
+    if backend == "numpy":
+        available = name != "directional"
+        return Capability(kind, available, False, available, False, cpu, False)
+    if backend == "torch" and name in {"schur", "hessenberg"}:
+        return Capability(kind, True, False, False, False, cpu, False)
+    if name in {
+        "add",
+        "mul",
+        "neg",
+        "sub",
+        "matmul",
+        "real",
+        "conj",
+        # Scalar creation and the status path of an elementwise program.
+        "constant",
+        "isfinite",
+        "all",
+        "logical_and",
+        "eq",
+        "where",
+        "check",
+        "guard",
+        "max",
+    }:
+        return Capability(kind, True, True, True, True)
+    return Capability(kind, True, None, None, None)
+
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class KernelTable(Mapping):
+    """An immutable snapshot of one backend's native and portable routines."""
+
+    identity: object
+
+    _routines: Mapping
+    capabilities: Mapping[str, Capability]
+    _check_dtypes: Callable
+    _requires: Mapping
+
+    def __init__(self, backend, routines, *, capabilities=None, requires=None):
+        object.__setattr__(self, "identity", object())
+        object.__setattr__(self, "_check_dtypes", backend.kernel_requirement)
+        object.__setattr__(self, "_requires", MappingProxyType(dict(requires or {})))
+        owned = dict(routines)
+        if capabilities is None:
+            capabilities = {name: _capability(backend.name, name) for name in owned}
+        if capabilities.keys() != owned.keys() or not all(
+            callable(fn) and isinstance(capabilities[name], Capability)
+            for name, fn in owned.items()
+        ):
+            raise ValueError("Every executable kernel needs capability metadata")
+        object.__setattr__(self, "_routines", MappingProxyType(owned))
+        object.__setattr__(self, "capabilities", MappingProxyType(dict(capabilities)))
+
+    def supports(self, name, *, mode="eager", device=None, dtypes=(), tf32=False):
+        """Return False for known refusals and None for unverified combinations."""
+        if mode not in {"eager", "compiled", "batched", "differentiated"}:
+            raise ValueError(f"Unknown execution mode {mode!r}")
+        capability = self.capabilities.get(name)
+        if capability is None or getattr(capability, mode) is False:
+            return False
+        if dtypes and self._check_dtypes(name, dtypes) is not None:
+            return False
+        if (
+            device is not None
+            and capability.devices is not None
+            and device not in capability.devices
+        ):
+            return False
+        if tf32 and (device not in (None, "cuda", "gpu") or capability.tf32 is False):
+            return False
+        support = getattr(capability, mode)
+        if (tf32 and capability.tf32 is None) or (
+            device not in (None, "cpu") and capability.devices is None
+        ):
+            support = None
+        for required in self._requires.get(name, ()):
+            child = self.supports(required, mode=mode, device=device, dtypes=dtypes, tf32=tf32)
+            if child is False:
+                return False
+            if child is None:
+                support = None
+        return support
+
+    def __getitem__(self, name):
+        return self._routines[name]
+
+    def __iter__(self):
+        return iter(self._routines)
+
+    def __len__(self):
+        return len(self._routines)

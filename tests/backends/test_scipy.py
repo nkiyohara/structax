@@ -461,7 +461,7 @@ def test_inverse_reuses_factors_and_snapshot(monkeypatch):
             calls[_name] += 1
             return _original(*args, **kwargs)
 
-        monkeypatch.setitem(backend.kernels, name, counted)
+        monkeypatch.setattr(backend, "kernels", {**backend.kernels, name: counted})
     matrix = np.array([[4.0, 1.0], [2.0, 3.0]])
     expected = np.linalg.inv(matrix)
     op = interop.to_scipy_linear_operator(

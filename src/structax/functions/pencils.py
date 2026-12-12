@@ -6,6 +6,7 @@ from .. import checks, kernels
 from ..backends import register_kinds
 from ..ir import ask, guard, require, verify_promise
 from ..kernels.declare import kernel
+from ..kernels.library import Kernels
 from ..operators import Dense, Diagonal, Identity, Operator, inv
 from ..properties import Property, hermitian
 from ..queries import Query, apply, complex_dtype, diagonal, is_square, solve, working_precision
@@ -261,3 +262,9 @@ rules = (
 )
 
 register_kinds()
+
+
+KERNELS = Kernels(
+    qz,
+    pencil_vectors,
+)

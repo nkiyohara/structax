@@ -33,13 +33,40 @@ import numpy as np
 from array_api_compat import is_jax_array
 from array_api_compat import numpy as np_api
 
-from .backends import canonical_dtype, native_backend_of
-from .backends.base import array_namespace, is_torch_array
 from .errors import NumericalError
-from .fields import Structured, copy_structure, is_structure, map_container, static
+from .fields import Structured, copy_structure, is_structure, map_container, static, status_field
 
 Array = Any
 T = TypeVar("T")
+
+
+class ResultRuntime:
+    """Array operations supplied by the executing backend package.
+
+    Plain NumPy results also work before a backend has been imported.
+    """
+
+    tree = None
+    array_namespace = staticmethod(lambda *args: np_api)
+    canonical_dtype = staticmethod(np.dtype)
+    is_torch_array = staticmethod(lambda x: False)
+    is_concrete = staticmethod(lambda x: True)
+    is_compiling = staticmethod(lambda: False)
+    asarray = staticmethod(lambda x, *, like: np.asarray(x))
+
+    @staticmethod
+    def native_backend_of(value):
+        return ResultRuntime
+
+    @staticmethod
+    def checkify(status, message):
+        raise RuntimeError("checkify requires the JAX backend")
+
+    @staticmethod
+    def assert_status(status, message, fail):
+        code = np.max(status, initial=0)
+        if code:
+            fail(code)
 
 
 class Status(enum.IntEnum):
@@ -75,7 +102,7 @@ def _failed_status(code, diagnostics=None, path=None):
 
 
 def _dtype(value):
-    return canonical_dtype(value if hasattr(value, "dtype") else type(value))
+    return ResultRuntime.canonical_dtype(value if hasattr(value, "dtype") else type(value))
 
 
 def _summary(value):
@@ -98,10 +125,8 @@ def _summary(value):
         )
     if isinstance(value, tuple):
         return "(" + ", ".join(map(_summary, value)) + ("," if len(value) == 1 else "") + ")"
-    if not hasattr(value, "shape") and not is_structure(value):
-        from jax.tree_util import tree_leaves
-
-        leaves = tree_leaves(value, is_leaf=lambda v: isinstance(v, Result))
+    if not hasattr(value, "shape") and not is_structure(value) and ResultRuntime.tree is not None:
+        leaves = ResultRuntime.tree.tree_leaves(value, is_leaf=lambda v: isinstance(v, Result))
         if any(leaf is not value for leaf in leaves):
             return type(value).__name__ + "(" + ", ".join(map(_summary, leaves)) + ")"
     return f"{tuple(getattr(value, 'shape', ()))} {_dtype(value)}"
@@ -110,7 +135,7 @@ def _summary(value):
 def _is_concrete(value):
     if isinstance(value, (int, float, complex, np.generic)):
         return True
-    return native_backend_of(value).is_concrete(value)
+    return ResultRuntime.native_backend_of(value).is_concrete(value)
 
 
 def _concrete_reduction(value, reduce):
@@ -217,20 +242,48 @@ class Result(Structured, Generic[T]):
     a scalar otherwise. `status_name` displays the name of a concrete scalar status.
     Independent ``stx.batch`` axes prefix values, statuses and measured diagnostics;
     a multi-RHS solve therefore has status shape ``(*batch_shape, k)``.
+    ``status_axes`` records batch dimensions followed by a possible column dimension.
     A `Result` is a pytree of arrays, so it passes through `jit` and `vmap`.
     """
 
     value: T
-    status: Array
+    status: Array = status_field(lambda _: len(Status))
     diagnostics: Diagnostics
     _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
-    _scalar_status: bool = static(init=False, default=False, repr=False, compare=False)
+    status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)
 
     def __post_init__(self):
-        # A backend may prepend mapped axes to both arrays. Keep the original
-        # scalar scope so a batch of failures still masks whole vectors.
-        if not self._masked and not getattr(self.status, "shape", ()):
-            object.__setattr__(self, "_scalar_status", True)
+        # Mapped transforms prepend axes and retain the original static roles.
+        shape = tuple(getattr(self.status, "shape", ()))
+        axes = self.status_axes
+        if axes is None:
+            # Preserve positional construction for hand-written results.
+            value = tuple(getattr(self.value, "shape", ()))
+            column = bool(
+                shape
+                and value
+                and len(value) > len(shape)
+                and (*value[: len(shape) - 1], value[-1]) == shape
+                and (len(value) == len(shape) + 1 or value[: len(shape)] != shape)
+            )
+            axes = ("batch",) * (len(shape) - int(column)) + (("column",) if column else ())
+            object.__setattr__(self, "status_axes", axes)
+        elif (
+            not isinstance(axes, tuple)
+            or len(axes) != len(shape)
+            or any(role != "batch" for role in axes[:-1])
+            or axes
+            and axes[-1] not in ("batch", "column")
+        ):
+            raise ValueError("status_axes must label each status axis as batch or a final column")
+
+    def _restore_axes(self):
+        """Keep the column role when a PyTree transform changes the batch rank."""
+        rank = getattr(self.status, "ndim", None)
+        if self.status_axes is not None and isinstance(rank, int) and rank != len(self.status_axes):
+            column = self.status_axes[-1:] == ("column",) and rank > 0
+            roles = ("batch",) * (rank - int(column)) + (("column",) if column else ())
+            object.__setattr__(self, "status_axes", roles)
 
     def __repr__(self):
         parts = [f"value={_summary(self.value)}", f"status={_status_text(self.status)}"]
@@ -269,21 +322,18 @@ class Result(Structured, Generic[T]):
         if self.diagnostics.origin:
             message += f" at {self.diagnostics.origin}"
         if mode == "checkify":
-            import jax.numpy as jnp
-            from jax.experimental import checkify
-
-            checkify.check(jnp.all(jnp.asarray(self.status) == int(Status.OK)), message)
+            ResultRuntime.checkify(self.status, message)
             return self.value
         if mode == "assert":
             diagnostics = self.diagnostics._concrete()
-            native_backend_of(self.status).assert_status(
+            ResultRuntime.native_backend_of(self.status).assert_status(
                 self.status, message, lambda code: _failed_status(code, diagnostics, path)
             )
             return self.value
         if not _is_concrete(self.status):
             if mode == "auto":
                 diagnostics = self.diagnostics._concrete()
-                native_backend_of(self.status).check_traced_status(
+                ResultRuntime.native_backend_of(self.status).check_traced_status(
                     self.status, lambda code: _failed_status(code, diagnostics, path)
                 )
                 return self.value
@@ -326,19 +376,22 @@ def worst_status(tree, /):
                 visit(child)
         elif not is_structure(node) and not hasattr(node, "shape"):
             # Honor user-defined JAX pytree containers as well as Structured records.
-            from jax.tree_util import tree_leaves
+            if ResultRuntime.tree is None:
+                return
 
-            for child in tree_leaves(node, is_leaf=lambda value: isinstance(value, Result)):
+            for child in ResultRuntime.tree.tree_leaves(
+                node, is_leaf=lambda value: isinstance(value, Result)
+            ):
                 if child is not node:
                     visit(child)
 
     visit(tree)
-    like = next((c for c in codes if is_torch_array(c)), None)
+    like = next((c for c in codes if ResultRuntime.is_torch_array(c)), None)
     if like is None:
         like = next((c for c in codes if is_jax_array(c)), None)
     if like is not None:
-        xp = array_namespace(like)
-        backend = native_backend_of(like)
+        xp = ResultRuntime.array_namespace(like)
+        backend = ResultRuntime.native_backend_of(like)
         return xp.max(xp.stack([backend.asarray(c, like=like) for c in codes]))
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
 
@@ -374,30 +427,24 @@ def _nan_leaf(value, result, path):
     is_array = hasattr(value, "dtype")
     if not is_array and not isinstance(value, (float, int, complex)):
         return value
-    xp = array_namespace(value) if is_array else np_api
+    xp = ResultRuntime.array_namespace(value) if is_array else np_api
     dtype = value.dtype if is_array else _dtype(value)
     if xp.isdtype(dtype, ("bool", "integral")):
-        result._unwrap("assert" if native_backend_of(status).is_compiling() else "auto", path)
+        result._unwrap(
+            "assert" if ResultRuntime.native_backend_of(status).is_compiling() else "auto", path
+        )
         return value
     if result._masked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
     arrays = [v for v in (value, status) if hasattr(v, "shape")]
-    xp = array_namespace(*arrays) if arrays else np
+    xp = ResultRuntime.array_namespace(*arrays) if arrays else np
     like = arrays[0] if arrays else None
-    ok = native_backend_of(like).asarray(status == 0, like=like)
+    ok = ResultRuntime.native_backend_of(like).asarray(status == 0, like=like)
     # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
         shape = tuple(value.shape)
         padding = (1,) * (len(shape) - ok.ndim)
-        matches_columns = (*shape[: ok.ndim - 1], shape[-1]) == tuple(ok.shape)
-        matches_batch = shape[: ok.ndim] == tuple(ok.shape)
-        # When the shapes match both ways, a per-RHS status omits one matrix
-        # row axis. A status on a batch of whole matrices omits both axes.
-        if (
-            not result._scalar_status
-            and matches_columns
-            and (len(padding) == 1 or not matches_batch)
-        ):
+        if result.status_axes[-1:] == ("column",):
             ok = xp.reshape(ok, (*ok.shape[:-1], *padding, ok.shape[-1]))
         else:
             ok = xp.reshape(ok, (*ok.shape, *padding))
@@ -428,7 +475,11 @@ def _map_results(tree, errors):
     def transform(node, masks, path):
         if isinstance(node, Result):
             if errors == "raise":
-                mode = "assert" if native_backend_of(node.status).is_compiling() else "auto"
+                mode = (
+                    "assert"
+                    if ResultRuntime.native_backend_of(node.status).is_compiling()
+                    else "auto"
+                )
                 return visit(node._unwrap(mode, path), path=path)
             if errors == "validate_nan":
                 visit(node.value, (*masks, node), path)
@@ -462,22 +513,19 @@ def _map_results(tree, errors):
                 return node
             return map_container(node, child_at)
         if not is_structure(node) and not hasattr(node, "shape"):
-            try:
-                from jax.tree_util import keystr, tree_flatten_with_path, tree_unflatten
-            except ModuleNotFoundError as error:
-                if error.name not in {"jax", "jaxlib"}:
-                    raise
+            tree_api = ResultRuntime.tree
+            if tree_api is None:
                 return node
-            leaves, definition = tree_flatten_with_path(
+            leaves, definition = tree_api.tree_flatten_with_path(
                 node,
                 is_leaf=lambda v: (
                     isinstance(v, Structured) or getattr(type(v), "_result_tree_leaf", False)
                 ),
             )
             if leaves and leaves[0][1] is not node:
-                projected = [visit(leaf, masks, path + keystr(p)) for p, leaf in leaves]
+                projected = [visit(leaf, masks, path + tree_api.keystr(p)) for p, leaf in leaves]
                 if any(v is not leaf for v, (_, leaf) in zip(projected, leaves)):
-                    return tree_unflatten(definition, projected)
+                    return tree_api.tree_unflatten(definition, projected)
                 return node
         if errors == "validate_nan":
             if masks and (hasattr(node, "dtype") or isinstance(node, (bool, int))):

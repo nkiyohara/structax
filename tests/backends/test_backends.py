@@ -26,7 +26,6 @@ from structax.operators import Dense
 from structax.planner.structure import separate_inputs
 from structax.preconditioning import solve_adi
 from structax.queries import Apply
-from structax.structures.sparse_direct.kernels import _register_sparse_backend
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -46,7 +45,6 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
     with jax.enable_x64():
         array = jnp.asarray if backend == "jax" else pytest.importorskip("torch").from_numpy
         arrays = tuple(map(array, (off, diagonal, rhs)))
-        plan = stx.plan(queries(*arrays))
         kernels = by_name(backend).kernels
         cholesky = kernels["banded_cholesky"]
         calls = []
@@ -55,7 +53,8 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
             calls.append((bands.shape, width))
             return cholesky(bands, width=width)
 
-        monkeypatch.setitem(kernels, "banded_cholesky", factor)
+        monkeypatch.setattr(by_name(backend), "kernels", {**kernels, "banded_cholesky": factor})
+        plan = stx.plan(queries(*arrays))
         if backend == "jax":
             lax_map = jax.lax.map
             factored_maps = []
@@ -211,7 +210,6 @@ def test_torch_dtype_dispatch_and_hilbert_pullback():
 def test_torch_kernel_table_and_eager_scalar_operands():
     torch = pytest.importorskip("torch")
     x = torch.tensor([-1.0, 2.0], dtype=torch.float32)
-    _register_sparse_backend("torch")
     assert by_name("torch").kernels.keys() == by_name("jax").kernels.keys()
     assert providing("matmul") == (by_name("jax"), by_name("torch"))
     assert providing("directional") == (by_name("jax"), by_name("torch"))
@@ -1019,7 +1017,8 @@ def test_backend_instances_own_their_kernel_tables():
     left, right = NumPy(), NumPy()
     assert left.kernels is not right.kernels
     before = dict(right.kernels)
-    left.kernels["test_only"] = lambda: None
+    with pytest.raises(TypeError):
+        left.kernels["test_only"] = lambda: None
     assert right.kernels == before
 
 

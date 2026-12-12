@@ -15,7 +15,6 @@ from structax.backends import backend_of, canonical_dtype
 from structax.checks import backward_error, resolved, tolerance, within_tolerance
 from structax.errors import Unsupported
 from structax.ir.trace import variation
-from structax.kernels.declare import _declarations
 
 
 def test_canonical_polynomial_and_work():
@@ -404,10 +403,14 @@ def test_schema_preserves_dimensions_and_promotes_types():
 
 
 def test_kernel_kinds_identify_factorizations_and_iterations():
-    # Include lazily registered kernels independently of test execution order.
+    from structax import default_rules
     from structax.structures._semiseparable.mimo import semisep_banded_qr
 
-    marked = {name: kind for name in _declarations if (kind := k.kernel_kind(name)) is not None}
+    marked = {
+        name: spec.declaration.kind
+        for name, spec in default_rules.kernels.specs.items()
+        if spec.declaration.kind is not None
+    }
     assert marked == {
         "cholesky": "factorization",
         "lu": "factorization",
@@ -917,7 +920,9 @@ def test_declared_region_works_under_an_independent_kernel_name(monkeypatch):
 
     data = jnp.asarray([[1.0, 0.0], [-1.0, 2.0]], dtype=jnp.float32)
     backend = backend_of(data)
-    monkeypatch.setitem(backend.kernels, "transform_rows", lambda x, f: jax.lax.map(f, x))
+    monkeypatch.setattr(
+        backend, "kernels", {**backend.kernels, "transform_rows": lambda x, f: jax.lax.map(f, x)}
+    )
     np.testing.assert_array_equal(transform_rows(data, lambda v: v + v), 2 * data)
     x = ir.Value(data.shape, data.dtype)
     with ir.Builder((x,)) as builder:

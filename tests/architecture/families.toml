@@ -1,0 +1,46 @@
+# Direct imports across the current structure packages.
+
+[families._semiseparable]
+requires = []
+
+[families.block_bands]
+requires = []
+
+[families.boundary]
+requires = []
+
+[families.displacement]
+requires = []
+
+[families.factor_updates]
+requires = []
+
+[families.hierarchical]
+requires = []
+
+[families.lti_state_space]
+requires = ["_semiseparable", "displacement"]
+
+[families.randomized_ops]
+requires = []
+
+[families.sketch]
+requires = []
+
+[families.sparse_direct]
+requires = []
+
+[families.tensor_ops]
+requires = ["tensor_trains"]
+
+[families.tensor_trains]
+requires = []
+
+[families.tiled]
+requires = ["boundary"]
+
+[families.toeplitz]
+requires = []
+
+[families.wavelet]
+requires = []

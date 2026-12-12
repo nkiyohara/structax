@@ -94,6 +94,8 @@ class Forward:
         return Builder(
             inputs,
             properties=lambda op: infer(op, self.graph.rules),
+            binding=self.graph.rules.bind(self.backend),
+            symbolic=True,
             default_dtype=self.graph.default_dtype,
             verify_residuals=self.graph.verify_residuals,
         )

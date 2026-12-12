@@ -25,6 +25,7 @@ import numpy as np
 
 from . import kernels
 from .backends import canonical_dtype
+from .backends import register_kinds as _register_kinds
 from .fields import Structured, array_leaves, key_field, static
 from .operators import Operator
 from .properties import Property, invertible, positive_definite
@@ -816,3 +817,5 @@ class GraphProbing(Method):
 
 
 __all__ = []
+
+_register_kinds(Method)

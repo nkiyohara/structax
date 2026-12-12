@@ -181,3 +181,10 @@ def test_builder_names_and_derivative_work_are_consistent():
         assert "seed for output 0" in diagram and "∂L/∂K" in diagram and "∂L/∂y" in diagram
         assert "1 FLOP<" in diagram or '1 FLOP"' in diagram
         assert "1 FLOPs" not in diagram and "n·n" not in diagram
+
+
+def test_large_public_plan_allows_dot_export():
+    with stx.use_backend("numpy"):
+        queries = tuple(stx.diag(np.full(3, float(i))) @ np.ones(3) for i in range(220))
+        plan = stx.plan(queries)
+        assert plan.diagram(format="dot").to_dot().count(" -> ") >= len(queries)

@@ -1,7 +1,5 @@
 """Circulant rounding, checked scalar composition, and actionable solve diagnostics."""
 
-from types import SimpleNamespace
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -10,8 +8,6 @@ from support.arrays import to_host_array
 from support.cases import representative_cases
 
 import structax as stx
-from structax.ir import run
-from structax.planner.structure import separate_inputs
 from structax.rules.core import infer
 from structax.rules.structured import circulant_column
 
@@ -178,9 +174,11 @@ def test_positive_samples_exact_covariance_and_derivatives(backend, kind, compos
         position += width
         return convert(real.astype(dtype))
 
-    numerical = SimpleNamespace(kernels={**plan.backend.kernels, "normal": normal})
-    _, inputs = separate_inputs(query, backend=name)
-    output = run(plan._program, inputs, numerical)[0]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(plan.backend, "kernels", {**plan.backend.kernels, "normal": normal})
+        replay = stx.plan(query, limits=plan.limits)
+        assert [i.op for i in replay._program.body] == [i.op for i in plan._program.body]
+        output = replay.results(query)
     assert int(to_host_array(output.status)) == stx.Status.OK
     z = to_host_array(output.value)
     np.testing.assert_allclose(z @ z.T, expected, rtol=3e-14, atol=3e-14)
