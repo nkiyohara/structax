@@ -53,7 +53,42 @@ def _get_item(a, index, shape):
     return _Tensor(shape, entry, a.complex)
 
 
-def _program_terms(body, bindings, fallback=None):
+def _protected_divisor(ins, instructions):
+    """Recognize only where(isfinite(x) & (x != 0), x, 1) on the same SSA value."""
+    if ins.op != "where":
+        return None
+    predicate, x, fallback = ins.inputs
+    mask = instructions.get(predicate)
+    unit = instructions.get(fallback)
+    if mask is None or mask.op != "logical_and":
+        return None
+    finite, different = map(instructions.get, mask.inputs)
+    if finite is None or finite.op != "isfinite" or finite.inputs[0] is not x:
+        return None
+    if different is None or different.op != "ne" or different.inputs[0] is not x:
+        return None
+    zero = instructions.get(different.inputs[1])
+    if zero is None or zero.op != "constant" or dict(zero.static)["value"] != 0:
+        return None
+    if unit is None or unit.op != "constant" or dict(unit.static)["value"] != 1:
+        return None
+    return x
+
+
+def _exact_divisor(tensor, nonzero):
+    # Exact field elements are finite. Express the remaining test in Lean and
+    # require its premise to have come independently from the query.
+    def entry(index):
+        value = tensor.at(index)
+        if not isinstance(value, _Scalar) or value.text not in nonzero:
+            raise Unsupported("the guarded divisor has no nonzero premise for this entry")
+        # On the open nonzero domain the branch has the input's derivative.
+        return _Scalar(f"(if {value.text} ≠ (0 : 𝕜) then {value.text} else 1)", value.direction)
+
+    return _Tensor(tensor.shape, entry, tensor.complex)
+
+
+def _program_terms(body, bindings, fallback=None, *, nonzero=()):
     instructions = {v: ins for ins in body for v in ins.outputs}
 
     @cache
@@ -61,7 +96,15 @@ def _program_terms(body, bindings, fallback=None):
         if value in bindings:
             return bindings[value]()
         if value in instructions:
-            return _kernel(instructions[value], value, resolve)
+            ins = instructions[value]
+            divisor = _protected_divisor(ins, instructions)
+            if (
+                divisor is not None
+                and divisor.dtype == value.dtype
+                and _shape(divisor) == _shape(value)
+            ):
+                return _exact_divisor(resolve(divisor), nonzero)
+            return _kernel(ins, value, resolve, nonzero)
         if value.source is not None:
             return resolve(value.source)
         if fallback is not None:
@@ -71,7 +114,7 @@ def _program_terms(body, bindings, fallback=None):
     return resolve, instructions
 
 
-def _kernel(ins, output, resolve):
+def _kernel(ins, output, resolve, nonzero):
     op, static = ins.op, dict(ins.static)
     if op == "guard":
         return resolve(ins.inputs[0])
@@ -87,7 +130,7 @@ def _kernel(ins, output, resolve):
                 v: lambda a=a: _Tensor(a.shape[1:], lambda i: a.at((index, *i)), a.complex)
                 for v, a in zip(region.params, arrays, strict=True)
             }
-            read, _ = _program_terms(region.body, bindings, resolve)
+            read, _ = _program_terms(region.body, bindings, resolve, nonzero=nonzero)
             return read(result)
 
         return _Tensor(shape, lambda i: subarray(i[0]).at(i[1:]), output.dtype.kind == "c")
@@ -105,7 +148,7 @@ def _kernel(ins, output, resolve):
             (v, lambda p=p, d=d: dual(p, d))
             for v, p, d in zip(region.params, points, tangents, strict=True)
         )
-        read, _ = _program_terms(region.body, bindings)
+        read, _ = _program_terms(region.body, bindings, nonzero=nonzero)
         value = read(_region_value(ins, output, region))
         return _Tensor(shape, lambda i: _Scalar(value.at(i).direction), value.complex)
     if len(ins.outputs) != 1:

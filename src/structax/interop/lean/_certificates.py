@@ -47,10 +47,14 @@ class _CertificateContext:
         self.assembled = plan._assembled
         self.variables = {}
         self.premises = {}
+        self.nonzero_entries = {}
+        self.real_entries = {}
         self.arguments = {
             v: lambda i=i, v=v: self.input(v, f"x{i}") for i, v in enumerate(plan._program.inputs)
         }
-        self.resolve, self.instructions = _program_terms(plan._program.body, self.arguments)
+        self.resolve, self.instructions = _program_terms(
+            plan._program.body, self.arguments, nonzero=self.nonzero_entries
+        )
 
     def input(self, value, name):
         if not differentiable(value):
@@ -69,15 +73,28 @@ class _CertificateContext:
 
         return _Tensor(shape, at, complex_)
 
-    def nonzero(self, value):
+    def nonzero(self, value, *, real=False):
         statement = f"{value.text} ≠ (0 : 𝕜)"
         if statement not in self.premises:
-            self.premises[statement] = Premise(
+            premise = Premise(
                 f"nonzero_{len(self.premises)}",
                 statement,
                 "Exact invertibility of a diagonal entry",
                 "Runtime singularity checks provide numerical evidence.",
             )
+            self.premises[statement] = premise
+            self.nonzero_entries[value.text] = premise.name
+            self.nonzero_entries[_unary("conj", value).text] = f"(star_ne_zero.mpr {premise.name})"
+        if real and value.text not in self.real_entries:
+            statement = f"starRingEnd 𝕜 {value.text} = {value.text}"
+            premise = Premise(
+                f"real_diag_{len(self.real_entries)}",
+                statement,
+                "A Hermitian diagonal has real entries.",
+                "The diagonal solve checks reality when verifying positive definiteness.",
+            )
+            self.premises[statement] = premise
+            self.real_entries[value.text] = premise.name
 
     def theorem(self, declaration, before, expressions, shape, *, reverse=False):
         if not expressions:
@@ -93,6 +110,11 @@ class _CertificateContext:
                 "RCLike.conj_I, map_add, map_sub, map_mul, map_div₀, map_pow, "
                 "map_neg, map_zero, map_one, map_ofNat]"
             )
+        if reverse and self.real_entries:
+            normalize += f" <;> try simp only [{', '.join(self.real_entries.values())}]"
+        if self.nonzero_entries:
+            cases = ", ".join(f"ite_eq_left {proof}" for proof in self.nonzero_entries.values())
+            normalize = f"try simp only [{cases}] <;> {normalize}"
         tactic = (
             f"      {vector}{proof} | (({normalize}) <;> ring) | "
             f"(({normalize}) <;> field_simp <;> ring)"
@@ -191,7 +213,7 @@ class _CertificateContext:
                 bindings[mask] = lambda mask=mask: _Tensor(_shape(mask), lambda _: True)
             for parameter, value in zip(varied, floating, strict=True):
                 bindings[parameter] = lambda value=value: direction(value)
-        actual, instructions = _program_terms(program.body, bindings)
+        actual, instructions = _program_terms(program.body, bindings, nonzero=self.nonzero_entries)
         actual = _value_term(program.results[index], actual, instructions)
         analytic = _query_entries(make_query(goal, arguments), direction, self.nonzero)
         tangent = _Tensor(

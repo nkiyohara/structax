@@ -1572,3 +1572,39 @@ def test_lean_checks_the_reverse_certificate_for_a_complex_scalar(lean_library, 
     assert certificate.derivative_declaration == "plan_certificate_0_reverse"
     checked = check_lean(proof, tmp_path / "ComplexScalarReverse.lean")
     assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+@pytest.mark.parametrize("mutation", ["threshold", "value", "premise", "fallback"])
+def test_a_guarded_divisor_needs_the_original_nonzero_entry(mutation):
+    from structax.generic.closure_apply import solve_diagonal
+
+    def changed(a, vector):
+        divisor = vector if mutation == "premise" else a.operand.values
+        valid = kernels.isfinite(divisor) & kernels.ne(divisor, 1 if mutation == "threshold" else 0)
+        selected = vector if mutation == "value" else divisor
+        return vector / kernels.where(valid, selected, 2 if mutation == "fallback" else 1)
+
+    rules = default_rules.without(solve_diagonal.name).extend(replace(solve_diagonal, body=changed))
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
+        proof = lean().prove(stx.plan(query, rules=rules))
+    assert not proof.full_plan and not proof.missing
+    (gap,) = proof.gaps
+    assert ("no nonzero premise" if mutation == "premise" else "isfinite") in gap.reason
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mode", ["forward", "reverse"])
+@pytest.mark.parametrize("dtype, positive", [(float, False), (complex, False), (complex, True)])
+def test_lean_checks_guarded_diagonal_solve(lean_library, tmp_path, mode, dtype, positive):
+    properties = (stx.positive_definite,) if positive else ()
+    with stx.use_backend("numpy"):
+        matrix = stx.diag(np.array([2, 4], dtype=dtype), *properties)
+        plan = stx.plan(stx.solve(matrix, np.ones(2, dtype=dtype)))
+        proof = lean().prove(plan, LEAN, derivative=mode)
+    assert proof.full_plan, proof.gaps
+    assert "if " in proof.source and "ite_eq_left" in proof.source
+    assert ("real_diag_" in proof.source) == positive
+    result = check_lean(proof, tmp_path / "Guarded.lean")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "warning:" not in result.stdout + result.stderr

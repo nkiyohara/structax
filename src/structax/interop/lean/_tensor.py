@@ -24,6 +24,7 @@ from ...operators import (
     Zero,
 )
 from ...operators.helpers import weight_dtype
+from ...properties import hermitian, implied
 from ...queries import (
     Apply,
     DenseEntries,
@@ -296,8 +297,13 @@ def _matrix_entries(operator, resolve, nonzero):
         return _Tensor(shape, entry, any(a.complex for a in factors))
     if isinstance(operator, Inverse) and isinstance(operator.operand, Diagonal):
         entries = _matrix_entries(operator.operand, resolve, nonzero)
+        # State premises on the stored entries. A conjugated solve and its
+        # adjoint then rely on the same facts.
+        diagonal = operator.operand
+        stored = resolve(diagonal.values)
+        real = stored.complex and hermitian in implied(diagonal.properties)
         for i in range(shape[0]):
-            nonzero(entries.at((i, i)))
+            nonzero(stored.at((i,)), real=real)
         return _Tensor(
             shape,
             lambda i: _binary("div", _Scalar("1"), entries.at(i)) if i[0] == i[1] else _Scalar("0"),
