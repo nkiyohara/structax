@@ -8,7 +8,7 @@ from array_api_compat import array_namespace
 from .. import kernels
 from .._domain import adjoint as _adjoint
 from .._domain import default_rtol
-from ..backends import backend_of, canonical_dtype
+from ..backends import array_dtype, backend_of, canonical_dtype
 from ..result import Status
 from ._numerics import _norm, _unit
 
@@ -62,7 +62,7 @@ def _schur_response(t, basis, forcing, continuous):
         columns.append(column)
         images.append(column if continuous else t @ column)
     value = basis @ xp.stack(columns[::-1], axis=1) @ _adjoint(basis)
-    return xp.real(value) if canonical_dtype(forcing).kind != "c" else value
+    return xp.real(value) if array_dtype(forcing).kind != "c" else value
 
 
 def _schur_root(a, b, continuous):
@@ -77,7 +77,7 @@ def _schur_root(a, b, continuous):
     t = xp.where(status == 0, t, -0.5 * _unit(t))
     basis = xp.where(status == 0, basis, _unit(t))
     z = basis @ _hammarling(t, _adjoint(basis) @ xp.astype(b, dtype), continuous)
-    if canonical_dtype(a).kind != "c":
+    if array_dtype(a).kind != "c":
         z = xp.concat((xp.real(z), xp.imag(z)), axis=1)
     # QR of the adjoint gives the canonical lower root without forming ZZᴴ.
     root = _adjoint(xp.linalg.qr(_adjoint(z)).R)

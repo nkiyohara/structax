@@ -4,7 +4,7 @@ from typing import Any
 
 from ... import kernels as k
 from ...algebra import TensorNetwork
-from ...backends import canonical_dtype, working_dtype
+from ...backends import array_dtype, canonical_dtype, working_dtype
 from ...calculus import update_parts as updates
 from ...calculus.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
 from ...calculus.references import WY
@@ -224,7 +224,7 @@ def substitute_semiseparable_triangular(a: Inverse, vector: Array) -> Array:
 
 @fact(
     hermitian,
-    where=lambda a: a.upper_u is None and canonical_dtype(a.diagonal).kind != "c",
+    where=lambda a: a.upper_u is None and array_dtype(a.diagonal).kind != "c",
     proof="Structax.Semiseparable.hermitian_of_mirrored",
 )
 def mirrored_semiseparable_is_hermitian(a: Semiseparable) -> tuple[Operator, ...]:

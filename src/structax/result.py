@@ -12,8 +12,9 @@ to inspect the status array alongside the value. `OK` means:
   you wrote it;
 - for a quantity read from factors, such as a log determinant: every factor used was
   resolved in working precision, and every promise the plan could verify held;
-- for an estimator you named: the estimate was computed, and `standard_error` says how
-  good it is.
+- for an estimator you named, the estimate was computed. Sampling uncertainty can be
+  unknown even when the estimate is finite. In particular, randomized XTrace and XDiag
+  report the spread of correlated samples in `sample_spread` and NaN in `standard_error`.
 
 A status is about the whole answer, or, with several right-hand sides, about each
 column, when the method keeps the columns apart.
@@ -27,13 +28,14 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 import enum
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
+from dataclasses import field as dataclass_field
 from typing import Any, Generic, Literal, TypeVar
 
 import numpy as np
 from array_api_compat import numpy as np_api
 
 from .errors import NumericalError
-from .fields import PyTreeNode, copy_structure, is_structure, map_container, static, status_field
+from .fields import PyTreeNode, copy_structure, is_structure, map_container, static, status_metadata
 
 Array = Any
 T = TypeVar("T")
@@ -250,7 +252,7 @@ class Result(PyTreeNode, Generic[T]):
     """
 
     value: T
-    status: Array = status_field(lambda _: len(Status))
+    status: Array = dataclass_field(metadata=status_metadata(lambda _: len(Status)))
     diagnostics: Diagnostics
     _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
     status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)

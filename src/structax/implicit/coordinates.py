@@ -8,7 +8,7 @@ from types import FunctionType, MethodType
 
 from array_api_compat import array_namespace
 
-from ..backends import canonical_dtype, native_backend_of, tree_backend
+from ..backends import array_dtype, native_backend_of, tree_backend
 from ..result import Result
 
 _CLOSED_OVER = (
@@ -60,11 +60,11 @@ class Coordinates:
         if not leaves:
             raise TypeError("x0 must contain at least one inexact array")
         leaves = [self.backend.state_array(x) for x in leaves]
-        if any(canonical_dtype(x).kind not in "fc" for x in leaves):
+        if any(array_dtype(x).kind not in "fc" for x in leaves):
             raise TypeError("x0 leaves must be inexact arrays")
         self.shapes = tuple(tuple(x.shape) for x in leaves)
         self.dtypes = tuple(x.dtype for x in leaves)
-        self.complex = tuple(canonical_dtype(x).kind == "c" for x in leaves)
+        self.complex = tuple(array_dtype(x).kind == "c" for x in leaves)
         devices = {self.backend.device_of(x) for x in leaves} - {None}
         if len(devices) > 1:
             raise TypeError("x0 leaves must be on the same device")
@@ -85,8 +85,8 @@ class Coordinates:
         for x, shape, complex_ in zip(leaves, self.shapes, self.complex, strict=True):
             if (
                 tuple(x.shape) != shape
-                or canonical_dtype(x).kind not in "fc"
-                or (canonical_dtype(x).kind == "c") != complex_
+                or array_dtype(x).kind not in "fc"
+                or (array_dtype(x).kind == "c") != complex_
                 or (
                     self.device is not None and self.backend.device_of(x) not in (None, self.device)
                 )

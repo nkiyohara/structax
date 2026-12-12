@@ -13,7 +13,7 @@ from .._domain import equation_operator as _equation_operator
 from .._domain import stability_status as _stability_status
 from .._domain import stop_gradient as _stop
 from ..api.defaults import default_rules
-from ..backends import backend_of, canonical_dtype
+from ..backends import array_dtype, backend_of
 from ..errors import Unsupported
 from ..limits import Limits
 from ..result import Result, Status
@@ -51,7 +51,7 @@ def _solve(
 
     a, b, q, r = map(backend.asarray, (a, b, q, r))
     xp = array_namespace(a, b, q, r)
-    if any(x.ndim != 2 or canonical_dtype(x).kind not in "fc" for x in (a, b, q, r)):
+    if any(x.ndim != 2 or array_dtype(x).kind not in "fc" for x in (a, b, q, r)):
         raise TypeError("a, b, q and r must be inexact matrices on one backend")
     n, m = b.shape
     if not n or not m or a.shape != (n, n) or q.shape != (n, n) or r.shape != (m, m):

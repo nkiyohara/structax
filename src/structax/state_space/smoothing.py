@@ -7,7 +7,7 @@ from typing import Any
 from array_api_compat import array_namespace
 
 from .._domain import adjoint as _adjoint
-from ..backends import canonical_dtype, register_kinds
+from ..backends import array_dtype, register_kinds
 from ..fields import PyTreeNode
 from ..result import Diagnostics
 from ._numerics import Observations, _eye, _mv, _pd, _result
@@ -76,7 +76,7 @@ def smooth_observations(data: Observations, *, limits, rules, verify_residuals):
     mu, cov, cross, ld, ps, error = _posterior(
         diagonal, lower, linear, limits, rules, verify_residuals=verify_residuals
     )
-    complex = canonical_dtype(f).kind == "c"
+    complex = array_dtype(f).kind == "c"
     scale, logbase = (1, log(pi)) if complex else (0.5, log(2 * pi))
     likelihood = -scale * (
         constant - xp.real(xp.sum(linear.conj() * mu)) + normalization + ld + xp.sum(mask) * logbase

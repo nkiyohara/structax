@@ -4,7 +4,8 @@ By default Structax answers a query exactly, up to rounding. A method from this 
 is used only when you attach it to a query: an iteration, as in
 `stx.solve(K, b, method=stx.CG())`, answers to a tolerance you give; an estimator, as in
 `stx.trace(K, method=stx.Hutchinson(100), key=key)`, answers from random probes drawn from
-your key and reports its standard error.
+your key. Inspect the result's diagnostics for sampling uncertainty. Randomized XTrace
+and XDiag report sample spread and leave the standard error unknown (NaN).
 
 An iteration's `rtol` defaults to max(10⁻⁸, 100 ε) for the precision it works in, so
 the default is 10⁻⁸ in double precision and attainable in single precision too.
@@ -24,7 +25,7 @@ from typing import Any, ClassVar, Literal
 import numpy as np
 
 from . import kernels
-from .backends import canonical_dtype
+from .backends import array_dtype, canonical_dtype
 from .backends import register_kinds as _register_kinds
 from .fields import PyTreeNode, array_leaves, key_field, static
 from .operators.base import Operator
@@ -100,6 +101,28 @@ class Method(PyTreeNode):
         if kind.__module__ == __name__ and (domain := getattr(kind, "_public_namespace", None)):
             prefix = f"stx.{domain}."
         return f"{prefix}{kind.__name__}({', '.join(settings)})"
+
+
+def resolve_derivative_method(
+    default: Method | None, requested: Method | str | None, rtol: float | None
+) -> Method | None:
+    """Resolve an implicit solve without mutating the forward or caller's method."""
+    selected = default if requested is None else requested
+    if isinstance(selected, str):
+        if selected != "direct":
+            raise ValueError('derivative_method must be a linear method, "direct", or None')
+        selected = None
+    if selected is not None and not isinstance(selected, Method):
+        raise TypeError("derivative_method must be a Method, direct, or None")
+    if rtol is None:
+        return selected
+    if not isfinite(rtol) or rtol < 0:
+        raise ValueError("derivative_rtol must be finite and nonnegative")
+    if selected is not None:
+        for option in fields(selected):
+            if option.name == "rtol" and option.init:
+                return replace(selected, **{option.name: rtol})
+    raise ValueError("derivative_rtol requires an iterative method with an rtol setting")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -626,7 +649,7 @@ def shift_sequence_length(values):
 
 def _shift_sequence(values):
     if hasattr(values, "shape"):
-        if len(values.shape) > 1 or canonical_dtype(values).kind not in "iufc":
+        if len(values.shape) > 1 or array_dtype(values).kind not in "iufc":
             raise ValueError("ADI shift arrays must be numeric scalars or one-dimensional")
         return values
     if isinstance(values, (tuple, list)):

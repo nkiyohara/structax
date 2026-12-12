@@ -11,7 +11,7 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
-from ..backends import canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..fields import coordinate_field, static
 from ..kernels.array import check, guard
 from ..kernels.callbacks import ActionCallback
@@ -970,7 +970,7 @@ class DCT(Leaf):
             return (kernels.fft(extended)[:n] * phase.conj()).real / weight
 
         result = transform(x.real)
-        if canonical_dtype(x).kind == "c":
+        if array_dtype(x).kind == "c":
             result = result + 1j * transform(x.imag)
         return kernels.astype(result, dtype=x.dtype)
 

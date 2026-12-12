@@ -10,11 +10,11 @@ from array_api_compat import array_namespace, device
 from ..api.domain_functions import domain_function
 from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits
-from ..methods import Method
+from ..methods import Method, resolve_derivative_method
 from ..operators import Operator
 from ..result import Result, Status
 from ..rules import Rules
-from ._iteration import _derivative_method, _iteration_result
+from ._iteration import _iteration_result
 from .coordinates import batch_solve, coordinate_solve, require_explicit_parameters
 from .roots import _vector_root
 
@@ -131,7 +131,7 @@ def fixed_point(
     Anderson, *Iterative Procedures for Nonlinear Integral Equations*, JACM 1965,
     DOI: 10.1145/321296.321305.
     """
-    derivative_method = _derivative_method(None, derivative_method, derivative_rtol)
+    derivative_method = resolve_derivative_method(None, derivative_method, derivative_rtol)
     derivative_rtol = None
     require_explicit_parameters(function)
     history_size = index(history_size)

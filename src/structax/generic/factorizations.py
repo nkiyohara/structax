@@ -13,7 +13,7 @@ import numpy as np
 
 from .. import kernels
 from ..algebra import TensorNetwork
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..calculus.factorizations import diagonal_values as _diagonal_values
 from ..calculus.factorizations import (
     distinct,
@@ -139,7 +139,7 @@ def pencil(pair: tuple[Operator, Operator], stored: Any) -> tuple[Operator, Oper
 
 
 def _complex_weight(weight):
-    return canonical_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind == "c"
+    return array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind == "c"
 
 
 def _axes(a):

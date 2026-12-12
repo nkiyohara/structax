@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
-from ..backends import arithmetic_dtype, backend_of, canonical_dtype
+from ..backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype
 from ..fields import ShapeOnlyArray, map_leaves
 from ..kernels.callbacks import ActionCallback, OperatorFactory
 from ..properties import (
@@ -905,7 +905,7 @@ def reflective_tridiagonal(
     if n < 1:
         raise ValueError("a reflective stencil needs positive order")
     diagonal, off_diagonal = array_input(diagonal, 0), array_input(off_diagonal, 0)
-    if any(canonical_dtype(v).kind == "c" for v in (diagonal, off_diagonal)):
+    if any(array_dtype(v).kind == "c" for v in (diagonal, off_diagonal)):
         raise ValueError("the symmetric reflective stencil needs real coefficients")
     return assume(ReflectiveTridiagonal(diagonal, off_diagonal, n), *properties)
 

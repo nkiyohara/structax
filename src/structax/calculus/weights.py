@@ -1,6 +1,6 @@
 """Structural predicates on scalar coefficients."""
 
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..operators import PositiveScalar, Sum
 from ..rules.core import infer as infer
 
@@ -16,6 +16,4 @@ def positive_weights(a: Sum) -> bool:
 
 def real_weights(a: Sum) -> bool:
     """Whether every weight is real by its dtype."""
-    return all(
-        canonical_dtype(w if hasattr(w, "dtype") else type(w)).kind != "c" for w in a.weights
-    )
+    return all(array_dtype(w if hasattr(w, "dtype") else type(w)).kind != "c" for w in a.weights)

@@ -1,7 +1,7 @@
 """Structured hierarchical factorization, solve and determinant routines."""
 
 from ... import kernels as k
-from ...backends import canonical_dtype, working_dtype
+from ...backends import array_dtype, canonical_dtype, working_dtype
 from ...checks import resolved, tolerance
 from ...errors import Unsupported
 from ...ir import guard, require, verify_promise
@@ -817,7 +817,7 @@ def add_hodlr(terms, weights, dtype):
         for leaves in zip(*(a.diagonal_blocks for a in terms), strict=True)
     )
     real_weights = all(
-        canonical_dtype(w if hasattr(w, "dtype") else type(w)).kind != "c" for w in weights
+        array_dtype(w if hasattr(w, "dtype") else type(w)).kind != "c" for w in weights
     )
 
     def oriented(a, node):

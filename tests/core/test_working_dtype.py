@@ -355,3 +355,9 @@ def test_public_solve_rechecks_underflow_column_by_column(backend):
     np.testing.assert_array_equal(
         to_host_array(r.diagnostics.residual_norm), [float(np.float32(1e-20)), 0.0]
     )
+
+
+def test_typed_random_keys_cannot_be_matrix_entries():
+    keys = jax.random.split(jax.random.key(0), 2)
+    with pytest.raises(TypeError, match="random key"):
+        stx.diag(keys)

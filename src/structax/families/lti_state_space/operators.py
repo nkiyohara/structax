@@ -10,7 +10,7 @@ from math import frexp, pi, prod, sqrt
 import numpy as np
 
 from ... import kernels as k
-from ...backends import canonical_dtype, register_kinds, working_dtype
+from ...backends import array_dtype, canonical_dtype, register_kinds, working_dtype
 from ...calculus import update_parts as updates
 from ...checks import backward_error, tolerance
 from ...errors import Unsupported
@@ -526,7 +526,7 @@ def _spectral_column(a, action):
         update,
     )
     column = k.fft(spectrum + d, inverse=True) / sqrt(a.length)
-    if dtype == "real" or canonical_dtype(dtype).kind != "c":
+    if dtype == "real" or array_dtype(dtype).kind != "c":
         column = k.real(column)
     column = k.astype(column, dtype=dtype)
     valid = valid & k.all(k.isfinite(column))

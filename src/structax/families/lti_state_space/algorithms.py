@@ -5,7 +5,7 @@ from math import factorial
 import numpy as np
 
 from ... import kernels as k
-from ...backends import canonical_dtype
+from ...backends import array_dtype, canonical_dtype
 from ...backends.arrays import time_scan as time_scan
 from ...errors import Unsupported
 from ...ir import ask
@@ -219,7 +219,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
     """
     from array_api_compat import array_namespace
 
-    from ...backends import backend_of, canonical_dtype
+    from ...backends import backend_of
     from ...kernels.linalg import semisep_matrix_exponential
 
     if scaling not in ("auto", "none"):
@@ -236,7 +236,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
     drift, diffusion = k.astype(drift, dtype=dtype), k.astype(diffusion, dtype=dtype)
     xp = array_namespace(drift)
     if hasattr(dt, "shape"):
-        if len(dt.shape) not in (0, 1) or canonical_dtype(dt).kind == "c":
+        if len(dt.shape) not in (0, 1) or array_dtype(dt).kind == "c":
             raise ValueError("dt must be a real scalar or a one-dimensional array")
         nonnegative, finite_dt = dt >= 0, xp.isfinite(dt)
     else:

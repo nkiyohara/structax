@@ -16,7 +16,7 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..fields import array_leaves
 from .network import TensorNetwork
 from .nodes import TensorNode, Wire
@@ -210,7 +210,7 @@ def _complex(value):
     dtype = value.dtype
     if isinstance(dtype, str) and dtype in ("real", "complex"):
         return dtype == "complex"
-    return canonical_dtype(dtype).kind == "c"
+    return array_dtype(dtype).kind == "c"
 
 
 def _project(network, target):

@@ -13,7 +13,7 @@ from .._domain import default_rtol, pd_status
 from .._domain import stop_gradient as _stop
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
-from ..backends import backend_of, canonical_dtype, register_kinds
+from ..backends import array_dtype, backend_of, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves
 from ..limits import Limits
@@ -127,7 +127,7 @@ def finite_horizon_lqr(
     if b.ndim not in (2, 3):
         raise ValueError("b must be a matrix or a sequence of matrices")
     n, m = b.shape[-2:]
-    if not n or not m or any(canonical_dtype(v).kind not in "fc" for v in values if v is not None):
+    if not n or not m or any(array_dtype(v).kind not in "fc" for v in values if v is not None):
         raise ValueError("LQR requires nonempty state and control dimensions and inexact arrays")
     dtype = xp.result_type(*(v.dtype for v in values if v is not None))
     specs = (

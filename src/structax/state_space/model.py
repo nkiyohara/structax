@@ -13,7 +13,7 @@ from .._domain import stop_gradient as _stop
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..backends import backend_of, canonical_dtype, native_backend_of, register_kinds
+from ..backends import array_dtype, backend_of, native_backend_of, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, static
 from ..limits import Limits
@@ -140,7 +140,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         backend = backend_of(*values, initial_mean, initial_covariance)
         values = list(map(backend.asarray, values))
         xp = array_namespace(*values)
-        if any(a.ndim not in (2, 3) or canonical_dtype(a).kind not in "fc" for a in values):
+        if any(a.ndim not in (2, 3) or array_dtype(a).kind not in "fc" for a in values):
             raise TypeError(
                 "model matrices must be floating or complex arrays with two or three axes"
             )
@@ -257,7 +257,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         validate_errors(errors)
         backend = backend_of(drift, diffusion, times)
         times = backend.asarray(times)
-        if times.ndim != 1 or not times.shape[0] or canonical_dtype(times).kind not in "iuf":
+        if times.ndim != 1 or not times.shape[0] or array_dtype(times).kind not in "iuf":
             raise ValueError("times must be a nonempty one-dimensional real array")
         xp = array_namespace(times)
         drift, diffusion = (backend.asarray(v, like=times) for v in (drift, diffusion))

@@ -14,7 +14,7 @@ from .. import kernels
 from .._domain import sample_key
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..backends import backend_of, canonical_dtype, register_kinds
+from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from ..fields import PyTreeNode, array_leaves, static
 from ..limits import Limits
 from ..methods import Method
@@ -83,13 +83,13 @@ class StudentT(PyTreeNode):
                 (), dtype=working_precision(self.operator), like=arrays[0] if arrays else None
             )
         df = _array(df)
-        if canonical_dtype(df).kind == "c":
+        if array_dtype(df).kind == "c":
             raise TypeError("StudentT requires real degrees of freedom")
         if df.ndim:
             raise ValueError("df must be a scalar")
         if self.loc is not None:
             location = self.loc.value if isinstance(self.loc, Result) else self.loc
-            if canonical_dtype(location).kind == "c":
+            if array_dtype(location).kind == "c":
                 raise TypeError("StudentT requires a real location")
         object.__setattr__(self, "df", df)
 

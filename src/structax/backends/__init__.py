@@ -143,11 +143,19 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     return _key_dtype(value, dtype, "jax" if host or bare or is_jax_array(value) else None)
 
 
-def arithmetic_dtype(value):
+def array_dtype(value) -> np.dtype:
+    """The dtype of an ordinary array, including masks, indices and statuses."""
+    dtype = canonical_dtype(value)
+    if isinstance(dtype, str):
+        raise TypeError("A random key cannot be used as a numeric or Boolean array")
+    return dtype
+
+
+def arithmetic_dtype(value) -> np.dtype:
     """The dtype of an array used as numbers: an operator's entries, a weight, or a
     query's vector. Boolean arrays and unsupported arithmetic dtypes are refused
     with what to pass instead. Indices, keys and statuses use `canonical_dtype`."""
-    dtype = canonical_dtype(value)
+    dtype = array_dtype(value)
     if dtype == np.dtype(bool):
         raise TypeError(
             "A Boolean array has no arithmetic as a matrix or vector; "
@@ -353,6 +361,7 @@ def backend_of(*arrays: Any) -> Backend:
 __all__ = [
     "Backend",
     "arithmetic_dtype",
+    "array_dtype",
     "backend_of",
     "by_name",
     "canonical_dtype",

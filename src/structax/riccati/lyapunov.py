@@ -16,7 +16,7 @@ from .._domain import stop_gradient as _stop
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
-from ..backends import backend_of, canonical_dtype
+from ..backends import array_dtype, backend_of, canonical_dtype
 from ..limits import Limits
 from ..methods import ADI, Method
 from ..operators import Dense, Operator, identity
@@ -219,7 +219,7 @@ def solve_lyapunov_factor(
     n = a.shape[0]
     if len(b.shape) != 2 or not n or not b.shape[1] or a.shape != (n, n) or b.shape[0] != n:
         raise ValueError("expected square a and a nonempty matrix b with matching rows")
-    if canonical_dtype(b).kind not in "fc":
+    if array_dtype(b).kind not in "fc":
         raise TypeError("b must have floating or complex entries")
     b = kernels.astype(b, dtype=working_precision(a, b))
     limits = Limits() if limits is None else limits

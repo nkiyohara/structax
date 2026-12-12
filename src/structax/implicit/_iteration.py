@@ -1,6 +1,5 @@
 """Iteration state, stopping criteria and linear solve policies."""
 
-from dataclasses import replace
 from math import isfinite
 from operator import index
 from typing import Any, NamedTuple
@@ -9,25 +8,7 @@ from array_api_compat import array_namespace
 
 from ..errors import PlanningError
 from ..limits import Limits
-from ..methods import Method
 from ..result import Status
-
-
-def _derivative_method(method, derivative_method, derivative_rtol):
-    selected = method if derivative_method is None else derivative_method
-    if isinstance(selected, str):
-        if selected != "direct":
-            raise ValueError('derivative_method must be a linear method, "direct", or None')
-        selected = None
-    if selected is not None and not isinstance(selected, Method):
-        raise TypeError("derivative_method must be a Method, direct, or None")
-    if derivative_rtol is not None:
-        if not isfinite(derivative_rtol) or derivative_rtol < 0:
-            raise ValueError("derivative_rtol must be finite and nonnegative")
-        if selected is None or not hasattr(selected, "rtol"):
-            raise ValueError("derivative_rtol requires an iterative method or derivative_method")
-        selected = replace(selected, rtol=derivative_rtol)
-    return selected
 
 
 def _default_limits(n, coefficient, method, limits):

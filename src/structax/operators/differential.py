@@ -10,7 +10,7 @@ from typing import Literal
 import numpy as np
 
 from .. import kernels
-from ..backends import backend_of, canonical_dtype
+from ..backends import array_dtype, backend_of, canonical_dtype
 from ..errors import Unsupported
 from ..properties import hermitian
 from .base import Operator
@@ -26,7 +26,7 @@ def _real_action(action, vector, seed_dtype, entry_dtype):
     def apply_seed(seed):
         return action(kernels.astype(seed, dtype=seed_dtype))
 
-    if canonical_dtype(vector).kind == "c":
+    if array_dtype(vector).kind == "c":
         result = apply_seed(vector.real) + 1j * apply_seed(vector.imag)
     else:
         result = apply_seed(vector)

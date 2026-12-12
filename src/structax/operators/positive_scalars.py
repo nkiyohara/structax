@@ -8,7 +8,7 @@ from numbers import Real
 from typing import Any, ClassVar
 
 from .. import kernels as k
-from ..backends import canonical_dtype, register_kinds, working_dtype
+from ..backends import array_dtype, canonical_dtype, register_kinds, working_dtype
 from ..fields import PyTreeNode
 from ..kernels.array import check, guard
 from ..result import Status
@@ -35,12 +35,12 @@ def checked_positive(value, *, like=None, dtype=None):
         return value
     if not hasattr(value, "dtype"):
         value = k.constant(value=value, dtype="real")
-    if canonical_dtype(value).kind in "iu":
+    if array_dtype(value).kind in "iu":
         if isinstance(like, PositiveScalar):
             like = like.value
         if dtype is None and like is not None:
             peer = canonical_dtype(like) if hasattr(like, "dtype") else type(like)
-            if canonical_dtype(peer).kind in "fc":
+            if array_dtype(peer).kind in "fc":
                 dtype = working_dtype(canonical_dtype(value), peer)
         if dtype is not None:
             if getattr(dtype, "kind", None) == "c":
@@ -50,7 +50,7 @@ def checked_positive(value, *, like=None, dtype=None):
     status = check(valid, otherwise=int(Status.VIOLATED))
     # Integer entries have no NaN. Their invalid sentinel is zero, with the same
     # status guard; inexact arithmetic checks after adopting the operand's dtype.
-    fill = 0 if canonical_dtype(value).kind in "iu" else float("nan")
+    fill = 0 if array_dtype(value).kind in "iu" else float("nan")
     return guard(k.where(valid, value, fill), status)
 
 

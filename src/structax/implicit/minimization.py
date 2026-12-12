@@ -7,7 +7,7 @@ from array_api_compat import array_namespace
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
-from ..backends import backend_of, canonical_dtype
+from ..backends import array_dtype, backend_of
 from ..errors import PlanningError
 from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits
@@ -101,7 +101,7 @@ def _vector_minimize(
     rules = default_rules if rules is None else rules
     backend = backend_of(x0)
     gradient = backend.grad(objective)
-    if x0.ndim != 1 or canonical_dtype(x0).kind != "f":
+    if x0.ndim != 1 or array_dtype(x0).kind != "f":
         raise TypeError("minimize needs a one-dimensional real floating point x0")
     xp = array_namespace(x0)
     n = x0.shape[0]
@@ -119,9 +119,9 @@ def _vector_minimize(
         m = a.shape[0]
         if a.shape[1] != n or getattr(b, "shape", None) != (m,):
             raise ValueError("constraints require A of shape (m, n) and b of shape (m,)")
-        if (
-            a.dtype not in (None, "real") and canonical_dtype(a.dtype).kind != "f"
-        ) or canonical_dtype(b).kind != "f":
+        if (a.dtype not in (None, "real") and array_dtype(a.dtype).kind != "f") or array_dtype(
+            b
+        ).kind != "f":
             raise TypeError("constraints must be real floating point")
     limits = _default_limits(n + m, hessian, inner_method, limits)
     if hessian is None:
@@ -190,7 +190,7 @@ def _vector_minimize(
             hermitian,
         )
 
-    def certify(z, params):
+    def certify_kkt(z, params):
         return _minimum_certificate(kkt(z, *params), n, m, limits, rules)
 
     initial = xp.concat((x0, xp.zeros_like(b)))
@@ -206,7 +206,7 @@ def _vector_minimize(
         atol=atol,
         max_iterations=max_iterations,
         rules=rules,
-        certify=certify if verify_minimum else None,
+        certify=certify_kkt if verify_minimum else None,
         accept=lambda z, params: finite_objective(z[:n], params[0]),
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,

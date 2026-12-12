@@ -1,7 +1,6 @@
 """Damped Newton solves and reusable linearizations at the returned root."""
 
 from dataclasses import dataclass, field
-from functools import partial
 from typing import Any, Literal
 
 from array_api_compat import array_namespace
@@ -10,17 +9,16 @@ from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
-from ..backends import backend_of, canonical_dtype, register_kinds
+from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits
-from ..methods import Method
+from ..methods import Method, resolve_derivative_method
 from ..operators import Operator, jacobian, linear
 from ..queries import solve as linear_solve
 from ..result import Diagnostics, Result, Status
 from ..rules import Rules
 from ._iteration import (
     _default_limits,
-    _derivative_method,
     _iteration_result,
     _norm,
     _Point,
@@ -65,7 +63,7 @@ def _save_linear(operator, method, limits, rules, backend):
 
 
 def _root_jacobian(function, x, *params):
-    if canonical_dtype(x).kind != "c":
+    if array_dtype(x).kind != "c":
         return jacobian(function, x, *params)
 
     # The general differential operator API accepts real coordinates only.
@@ -170,7 +168,7 @@ def _vector_root(
         raise TypeError("x0 must be a one-dimensional inexact array")
 
     max_iterations = _validate_iteration(atol, max_iterations)
-    derivative_method = _derivative_method(method, derivative_method, derivative_rtol)
+    derivative_method = resolve_derivative_method(method, derivative_method, derivative_rtol)
     limits = _default_limits(x0.shape[0], jacobian, method, limits)
     rules = default_rules if rules is None else rules
     backend = backend_of(x0)
@@ -212,12 +210,10 @@ def _vector_root(
             norm = _norm(xp.zeros_like(initial, dtype=residual_dtype))
             return _root_result(initial, status, zero, norm, origin)
 
-    if jacobian is None:
-        operator_at = partial(_root_jacobian, residual_value)
-    else:
-
-        def operator_at(x, *arrays):
-            return jacobian(x, *restore(arrays))
+    def operator_at(x, *arrays):
+        if jacobian is None:
+            return _root_jacobian(residual_value, x, *arrays)
+        return jacobian(x, *restore(arrays))
 
     def solve(operator, rhs, selected=method):
         return execute_results(

@@ -6,7 +6,7 @@ from operator import add
 from typing import Any
 
 from .. import kernels
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..calculus.closure_parts import Array
 from ..calculus.factorizations import diagonal_root
 from ..calculus.factorizations import diagonal_values as _diagonal_values
@@ -65,7 +65,7 @@ def sample_diagonal_congruence(
     draws = kernels.normal(key, shape=shape, dtype=draw_dtype)
     value = ask(apply(root, draws))
     # A circular complex draw has half its covariance in each real component.
-    if canonical_dtype(draw_dtype).kind == "c" and canonical_dtype(dtype).kind != "c":
+    if array_dtype(draw_dtype).kind == "c" and array_dtype(dtype).kind != "c":
         value = sqrt(2) * kernels.real(value)
     return as_original(value, dtype)
 

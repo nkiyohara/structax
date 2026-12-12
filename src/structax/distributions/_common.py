@@ -8,7 +8,7 @@ import numpy as np
 
 from .. import kernels
 from ..api.defaults import default_rules
-from ..backends import canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..backends.base import array_namespace
 from ..checks import backward_error_metrics, tolerance
 from ..fields import copy_structure
@@ -303,7 +303,7 @@ def _result(value, *parts, status=None, batch=None, event_shape=()):
     status = kernels.astype(
         kernels.where(unresolved, int(Status.UNRESOLVED), status), dtype=np.int32
     )
-    fill = 0 if canonical_dtype(value).kind in "iu" else float("nan")
+    fill = 0 if array_dtype(value).kind in "iu" else float("nan")
     value = kernels.where(status == int(Status.OK), value, fill)
     if batch is not None:
         value = _restore_batch(value, (*event_shape, *batch))

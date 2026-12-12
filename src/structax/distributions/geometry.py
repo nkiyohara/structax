@@ -10,7 +10,7 @@ import numpy as np
 from .. import kernels
 from .._domain import stop_gradient
 from ..api import factor
-from ..backends import canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..checks import column_norm, tolerance
 from ..fields import array_leaves
 from ..functions.matrix_functions import fractional_matrix_power
@@ -200,11 +200,7 @@ def _geometry_axes(model: Gaussian):
     # such signs to one axis, preserving the product even for invalid data.
     first_diagonal = None
     for axis in operator.factors:
-        if (
-            isinstance(axis, Diagonal)
-            and axis.shape[0]
-            and canonical_dtype(axis.values).kind != "c"
-        ):
+        if isinstance(axis, Diagonal) and axis.shape[0] and array_dtype(axis.values).kind != "c":
             values = _array(axis.values)
             axis_sign = kernels.where(values[0] < 0, -1, 1)
             sign = sign * axis_sign

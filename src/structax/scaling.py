@@ -8,7 +8,8 @@ is a `ScalingSolution` with implicit first derivatives.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from functools import partial
 from math import isfinite, log
 from operator import index
@@ -22,13 +23,13 @@ from .api import compute
 from .api import results as execute_results
 from .api.defaults import default_rules
 from .api.domain_functions import domain_function
-from .backends import backend_of, canonical_dtype, register_kinds
+from .backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
 from .families.tiled.tiled import tiled_kernel
-from .fields import PyTreeNode, array_leaves, map_leaves, static
+from .fields import STATIC_METADATA, PyTreeNode, array_leaves, map_leaves, static
 from .kernels.callbacks import TileCallback
 from .limits import Limits
-from .methods import CG, Method
+from .methods import CG, Method, resolve_derivative_method
 from .operators import Circulant, Dense, Operator, Selection, block, dense, diag, low_rank
 from .properties import assume, positive_definite
 from .queries import apply, solve
@@ -57,9 +58,9 @@ class _ScaledBlock:
 @dataclass(frozen=True)
 class _LogKernel(PyTreeNode):
     entries: Array
-    function: Callable | None = static()
+    function: Callable | None = dataclass_field(metadata=STATIC_METADATA)
     params: tuple
-    tile_size: int = static()
+    tile_size: int = dataclass_field(metadata=STATIC_METADATA)
 
     def operator(self, f, g):
         xp = array_namespace(f)
@@ -484,15 +485,7 @@ def matrix_scaling(
         raise ValueError("rtol must be finite and nonnegative and max_iterations nonnegative")
     if index(tile_size) < 1:
         raise ValueError("tile_size must be positive")
-    if derivative_method not in (None, "direct") and not isinstance(derivative_method, Method):
-        raise TypeError("derivative_method must be a Structax Method or direct")
-    method = CG(preconditioner=None) if derivative_method is None else derivative_method
-    if method == "direct":
-        method = None
-    if derivative_rtol is not None:
-        if not isfinite(derivative_rtol) or derivative_rtol < 0 or not hasattr(method, "rtol"):
-            raise ValueError("derivative_rtol requires a finite nonnegative iterative tolerance")
-        method = replace(method, rtol=derivative_rtol)
+    method = resolve_derivative_method(CG(preconditioner=None), derivative_method, derivative_rtol)
     arrays = array_leaves((rows, cols, kernel, log_kernel, parameters))
     backend = backend_of(arrays)
     reference = arrays[0] if arrays else None
@@ -500,7 +493,7 @@ def matrix_scaling(
     xp = array_namespace(rows, cols)
     if rows.ndim != 1 or cols.ndim != 1 or not len(rows) or not len(cols):
         raise ValueError("rows and cols must be nonempty vectors")
-    if any(canonical_dtype(a).kind not in "fiu" for a in (rows, cols)):
+    if any(array_dtype(a).kind not in "fiu" for a in (rows, cols)):
         raise TypeError("rows and cols must be real numeric vectors")
     shape = len(rows), len(cols)
     if kernel is not None and kernel.shape != shape:
@@ -508,7 +501,7 @@ def matrix_scaling(
     if (
         kernel is not None
         and kernel.dtype not in (None, "real")
-        and canonical_dtype(kernel.dtype).kind == "c"
+        and array_dtype(kernel.dtype).kind == "c"
     ):
         raise TypeError("kernel must be real")
     # Infer one working dtype, including the output precision of a block callable.
@@ -516,22 +509,22 @@ def matrix_scaling(
     logs = None
     if callable(log_kernel):
         sample = log_kernel(_indices(rows, 1), _indices(cols, 1), *parameters)
-        if sample.shape != (1, 1) or canonical_dtype(sample).kind not in "fiu":
+        if sample.shape != (1, 1) or array_dtype(sample).kind not in "fiu":
             raise ValueError("log_kernel must return real Cartesian blocks")
         value_dtype = sample.dtype
         logs = _LogKernel(None, log_kernel, tuple(parameters), tile_size)
     elif log_kernel is not None:
         entries = backend.asarray(log_kernel, like=rows)
-        if entries.shape != shape or canonical_dtype(entries).kind not in "fiu":
+        if entries.shape != shape or array_dtype(entries).kind not in "fiu":
             raise ValueError("log_kernel must be a real matrix matching the marginals")
         value_dtype = entries.dtype
         logs = _LogKernel(entries, None, (), tile_size)
-    elif kernel.dtype not in (None, "real"):
-        value_dtype = getattr(xp, canonical_dtype(kernel.dtype).name)
+    elif kernel is not None and kernel.dtype not in (None, "real"):
+        value_dtype = getattr(xp, array_dtype(kernel.dtype).name)
     if parameters and not callable(log_kernel):
         raise ValueError("parameters require a callable log_kernel")
     dtype = xp.result_type(rows, cols, value_dtype)
-    if canonical_dtype(dtype).kind != "f":
+    if array_dtype(dtype).kind != "f":
         dtype = getattr(xp, backend.default_dtype.name)
     rows, cols = xp.astype(rows, dtype, copy=False), xp.astype(cols, dtype, copy=False)
 
@@ -545,7 +538,9 @@ def matrix_scaling(
 
     # Do not trace the iteration history, including in eager forward AD. Restore
     # parameter dependence below through the two converged marginal equations.
-    primal = map_leaves((kernel, logs, rows, cols), lambda _, a: stop_gradient(a))
+    fixed_kernel, fixed_logs, fixed_rows, fixed_cols = map_leaves(
+        (kernel, logs, rows, cols), lambda _, a: stop_gradient(a)
+    )
     with backend.no_grad():
         mr, mc = xp.sum(rows), xp.sum(cols)
         valid = (
@@ -567,7 +562,7 @@ def matrix_scaling(
             def check_column(j, state):
                 positive, status = state
                 basis = xp.astype(indices == j, dtype)
-                column = evaluate(apply(primal[0], basis))
+                column = evaluate(apply(fixed_kernel, basis))
                 positive = positive & (
                     ~column.ok | xp.all(xp.isfinite(column.value) & (column.value > 0))
                 )
@@ -575,7 +570,14 @@ def matrix_scaling(
 
             valid, input_status = k.fori_loop(0, len(cols), check_column, (valid, input_status))
         count, f, g, er, ec, status = _iterate(
-            *primal, rtol, max_iterations, valid & (input_status == 0), evaluate
+            fixed_kernel,
+            fixed_logs,
+            fixed_rows,
+            fixed_cols,
+            rtol,
+            max_iterations,
+            valid & (input_status == 0),
+            evaluate,
         )
         status = xp.where(valid & (input_status != 0), input_status, status)
     if backend.supports_implicit_ad:

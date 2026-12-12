@@ -8,7 +8,7 @@ from string import ascii_letters
 import numpy as np
 
 from .. import kernels as k
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard
@@ -66,7 +66,7 @@ def wire_einsum(values, labels, output):
         return "".join(symbols[w] for w in p)
 
     equation = ",".join(fmt(p) for p in labels) + "->" + fmt(output)
-    if all(canonical_dtype(v).kind == "b" for v in values):
+    if all(array_dtype(v).kind == "b" for v in values):
         # Backends differ in Boolean einsum support. With 0/1 operands the
         # result is true exactly when at least one product is true.
         terms = (k.astype(v, dtype=np.float32) for v in values)

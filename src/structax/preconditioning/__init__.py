@@ -15,7 +15,7 @@ from typing import Literal
 import numpy as np
 
 from .. import kernels
-from ..backends import backend_of, canonical_dtype, register_kinds
+from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from ..calculus.derivatives import apply_pullback
 from ..calculus.structured import circulant_column
 from ..checks import within_tolerance
@@ -488,7 +488,7 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
             np.complex64
             for values in shifts
             for shift in (values if isinstance(values, tuple) else (values,))
-            if canonical_dtype(shift if hasattr(shift, "dtype") else type(shift)).kind == "c"
+            if array_dtype(shift if hasattr(shift, "dtype") else type(shift)).kind == "c"
         ),
     )
     rhs = _as_dtype(vector, arithmetic)

@@ -7,7 +7,7 @@ from array_api_compat import array_namespace
 from .._domain import eye_like
 from ..api import batch
 from ..api import results as execute_results
-from ..backends import canonical_dtype, native_backend_of
+from ..backends import array_dtype, native_backend_of
 from ..fields import array_leaves, map_leaves
 from ..operators import dense
 from ..properties import positive_definite
@@ -37,7 +37,7 @@ def _eye(a):
 
 def _field_array(xp, value, like):
     value = native_backend_of(like).asarray(value, like=like)
-    if canonical_dtype(value).kind == "c" and canonical_dtype(like).kind != "c":
+    if array_dtype(value).kind == "c" and array_dtype(like).kind != "c":
         raise TypeError("complex data requires a complex model")
     return xp.astype(value, like.dtype)
 

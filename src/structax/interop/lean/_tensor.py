@@ -8,7 +8,7 @@ from numbers import Number
 from typing import Callable
 
 from ...algebra import TensorNetwork
-from ...backends import canonical_dtype
+from ...backends import array_dtype
 from ...errors import Unsupported
 from ...ir import Value
 from ...operators import (
@@ -103,7 +103,7 @@ def _shape(value):
 
 def _is_complex(dtype):
     return dtype == "complex" or (
-        dtype is not None and dtype != "real" and canonical_dtype(dtype).kind == "c"
+        dtype is not None and dtype != "real" and array_dtype(dtype).kind == "c"
     )
 
 

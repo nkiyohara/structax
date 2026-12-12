@@ -6,7 +6,7 @@ from statistics import median
 from time import perf_counter
 from typing import Any
 
-from ..backends import by_name, canonical_dtype, native_backend_of
+from ..backends import array_dtype, by_name, canonical_dtype, native_backend_of
 from ..ir.trace import target_time
 from ..kernels.cost import Work
 from ..limits import CostModel
@@ -115,7 +115,7 @@ def tune_plan(
         structure, rules, limits, verify_residuals, by_name(structure.backend).default_dtype
     )
     numeric = next(
-        (a for a in arrays if canonical_dtype(a) != "key" and canonical_dtype(a).kind in "fc"),
+        (a for a in arrays if canonical_dtype(a) != "key" and array_dtype(a).kind in "fc"),
         None,
     )
     device = array_device(numeric) if numeric is not None else None

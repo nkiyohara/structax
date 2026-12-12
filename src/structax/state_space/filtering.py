@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 from array_api_compat import array_namespace
 
 from .._domain import adjoint as _adjoint
-from ..backends import canonical_dtype, register_kinds
+from ..backends import array_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
 from ._numerics import Observations, _eye, _mv, _pd, _result
@@ -44,7 +44,7 @@ def filter_observations(data: Observations, *, parallel, limits, rules, verify_r
     f, q, h, r, mean, p, y, mask, status = data
     xp = array_namespace(f)
     unit = _eye(p)
-    is_complex = canonical_dtype(f).kind == "c"
+    is_complex = array_dtype(f).kind == "c"
     scale, logbase = (1, log(pi)) if is_complex else (0.5, log(2 * pi))
 
     def update(mean, p, h, r, y, *, projected=None):

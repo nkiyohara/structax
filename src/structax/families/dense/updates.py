@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...backends import canonical_dtype
+from ...backends import array_dtype
 from ...errors import Unsupported
 from ...fields import literal_one
 from ...ir import ask, guard
@@ -46,7 +46,7 @@ def _root_sum(a):
     left, middle, right, weight = low_rank_update_parts(parts[1])
     return (
         same(left.H, right)
-        and canonical_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
+        and array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
         and (middle is None or middle.dtype.kind != "c")
     )
 
