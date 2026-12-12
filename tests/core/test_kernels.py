@@ -625,6 +625,7 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):
     # The columns have identical relative errors at different scales.
     scales = np.array([1, 8 * np.finfo(dtype).tiny, np.finfo(dtype).max], dtype=dtype)

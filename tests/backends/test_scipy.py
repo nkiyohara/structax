@@ -477,6 +477,7 @@ def test_inverse_reuses_factors_and_snapshot(monkeypatch):
 
 
 @pytest.mark.usefixtures("numpy_backend")
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_status_errors_and_planning_limits():
     op = interop.to_scipy_linear_operator(stx.inv(stx.diag(np.array([0.0, 1.0]))))
     with pytest.raises(RuntimeError):

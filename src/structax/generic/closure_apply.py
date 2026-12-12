@@ -291,7 +291,8 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
     """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`."""
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
-    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    usable = kernels.isfinite(values) & kernels.ne(values, 0)
+    valid = require(kernels.all(usable))
     if positive_definite in core.properties_of(d):
         positive = kernels.all(
             kernels.isfinite(values)
@@ -299,7 +300,9 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
             & kernels.eq(kernels.imag(values), 0)
         )
         valid = kernels.maximum(valid, verify_promise(positive_definite, d, positive))
-    divisor = values if len(vector.shape) == 1 else values[:, None]
+    divisor = kernels.where(usable, values, 1)
+    if len(vector.shape) != 1:
+        divisor = divisor[:, None]
     return guard(vector / divisor, valid)
 
 

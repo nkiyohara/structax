@@ -130,6 +130,7 @@ def test_fixed_point_direct_derivative_budget(setting):
 
 
 @pytest.mark.parametrize("bad", [-1.0, np.inf, np.nan])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_dynamic_scalar_guards(backend, bad):
     array = backend.array
     operator = curvature.gauss_newton(stx.dense(array(np.eye(2))), damping=array(bad))
@@ -138,6 +139,16 @@ def test_dynamic_scalar_guards(backend, bad):
     assert np.isnan(np.asarray(answer.value)).all()
     jacobian = curvature.layer_norm_jacobian(array([1.0, 2.0]), eps=array(bad))
     assert stx.results(stx.dense_entries(jacobian)).status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("builder", [curvature.layer_norm_jacobian, curvature.rms_norm_jacobian])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_zero_normalization_scale_stays_unresolved(backend, builder):
+    x = backend.array(np.zeros(3, dtype=np.float32))
+    answer = stx.results(stx.dense_entries(builder(x, eps=0.0)))
+    assert answer.status == stx.Status.UNRESOLVED
+    assert answer.value.dtype == x.dtype
+    assert np.isnan(np.asarray(answer.value)).all()
 
 
 @pytest.mark.parametrize("count", [True, 1.5, -1])

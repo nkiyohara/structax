@@ -126,6 +126,7 @@ def test_axis_permutation_torch_autograd():
 
 @pytest.mark.parametrize("spectral", [False, True])
 @pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_factored_sandwich_status_and_no_column_loops(float64_backend, spectral, failed):
     xp = float64_backend.array
     rng = np.random.default_rng(921)

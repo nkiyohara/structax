@@ -426,11 +426,12 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     nonsingular = kernels.ne(magnitude, -np.inf)
     if isinstance(middle, Diagonal):
         values = middle.values
-        positive = kernels.all(kernels.eq(kernels.imag(values), 0) & (kernels.real(values) > 0))
+        real = kernels.real(values)
+        positive = kernels.all(kernels.eq(kernels.imag(values), 0) & (real > 0))
         resolved = kernels.all(kernels.isfinite(values))
         status = verify_promise(positive_definite, a, (positive | ~resolved) & nonsingular)
         return guard(
-            2 * magnitude + kernels.sum(kernels.log(kernels.real(values))),
+            2 * magnitude + kernels.sum(kernels.log(kernels.where(real > 0, real, 1))),
             status,
             require(finite & resolved),
         )

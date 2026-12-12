@@ -275,7 +275,9 @@ def _normalization_jacobian(x, eps, weight, *, center):
         x = xp.astype(x, xp.asarray(0.0, device=getattr(x, "device", None)).dtype)
     eps = _nonnegative(eps, "eps")
     centered = x - xp.mean(x) if center else x
-    scale = xp.sqrt(xp.mean(centered**2) + eps)
+    variance = xp.mean(centered**2) + eps
+    # Preserve an undefined normalization without taking a negative root or dividing by zero.
+    scale = xp.sqrt(xp.where(variance > 0, variance, float("nan")))
     normalized = centered / scale
     if center:
         basis = xp.stack((xp.ones_like(x), normalized), axis=1)

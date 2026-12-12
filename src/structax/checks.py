@@ -45,7 +45,8 @@ def backward_error(a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
     backward error. With `norm=None`, the action already evaluated provides
     the directional lower estimate ‖Ax‖ ≤ ‖A‖ ‖x‖.
     """
-    return backward_error_metrics(a_x, x, b, norm)[0]
+    # The ratio can be finite even when a physical column norm overflows.
+    return _relative_error(a_x, x, norm, *_scaled_residual(a_x, b))
 
 
 def backward_error_metrics(a_x: Array, x: Array, b: Array, norm: Array | None):
@@ -55,7 +56,11 @@ def backward_error_metrics(a_x: Array, x: Array, b: Array, norm: Array | None):
     additional norm reduction is performed; the error retains overflow-safe scaling.
     """
     residual, rhs_norm, exponent = _scaled_residual(a_x, b)
-    residual_norm, original_rhs_norm = k.ldexp(residual, exponent), k.ldexp(rhs_norm, exponent)
+    error = _relative_error(a_x, x, norm, residual, rhs_norm, exponent)
+    return error, k.ldexp(residual, exponent), k.ldexp(rhs_norm, exponent)
+
+
+def _relative_error(a_x, x, norm, residual, rhs_norm, exponent):
     if norm is None:
         power, length = scaled_length(a_x)
         bound = k.ldexp(length, power - exponent)
@@ -72,7 +77,7 @@ def backward_error_metrics(a_x: Array, x: Array, b: Array, norm: Array | None):
         bound = k.ldexp(length, power - shift)
         residual = k.ldexp(residual, -shift)
         rhs_norm = k.ldexp(rhs_norm, -shift)
-    return k.div(residual, _nonzero(bound + rhs_norm)), residual_norm, original_rhs_norm
+    return k.div(residual, _nonzero(bound + rhs_norm))
 
 
 def joint_backward_error_bound(a_x: Array, x: Array, b: Array, bounds):
