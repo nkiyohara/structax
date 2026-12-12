@@ -37,7 +37,6 @@ from ..operators import Dense, Factored, Guarded, Inverse, Operator, inv
 from ..properties import implied, positive_semidefinite
 from ..queries import (
     Apply,
-    DenseEntries,
     LeastSquares,
     Norm,
     QuadraticForm,
@@ -52,13 +51,13 @@ from ..queries import (
 )
 from ..rules import Rules, forms
 from ..rules.closure import as_original, original_action
-from ..rules.factorizations import working_dense
-from ..rules.forms import FormRequest
+from ..rules.forms import FormRequest, working_dense
 from ..rules.soundness import verify_promises
+from .expand import expand
 from .extract import assemble_feasible, extract
-from .fusion import ColumnAgreement, bind_projections, delegated_calls
+from .fuse import fuse
+from .fusion import ColumnAgreement
 from .goals import (
-    Answer,
     Candidate,
     CandidateCost,
     Form,
@@ -71,12 +70,14 @@ from .goals import (
     query_leaves,
     uses_auto_method,
 )
-from .internal_queries import JointQuery, ResidualAction, RightHandSideEntries
+from .internal_queries import ResidualAction, RightHandSideEntries
 from .preconditioners import (
     PreconditionerChoice,
     nystrom,
     pivoted_cholesky,
 )
+from .saturate import saturate
+from .share import discover
 from .structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
 from .trials import automatic_preconditioner
 
@@ -153,27 +154,10 @@ def search(
     engine.prune_column_loops = _defer_alternatives and limits.max_column_loops == 0
     engine.defer_rewrites = _defer_alternatives
     roots = tuple(answer_call(q, structure.backend) for q in queries)
+    engine.shared = discover(roots)
     with engine.context:
-        for op in operators.operators_in(queries, nested=False):
-            engine.egraph.add(op)
-        # Answer expansion separates guards from the operators matched by reductions.
-        for query in queries:
-            unguarded, statuses = split_guards(query)
-            if statuses:
-                engine.egraph.add(unguarded.operator)
-            if limits.max_dense_entries is None and isinstance(
-                query, (DenseEntries, TensorEntries)
-            ):
-                allowance = min(prod(map(int, query.operator.shape)), 1_000_000)
-                for op in (query.operator, unguarded.operator):
-                    engine.readout_limits[operand(op, structure.backend)] = allowance
-        engine.egraph.saturate(rules, limits)
-        for source, form in held:
-            engine.retain_form(source, form)
-        engine.complete = engine.egraph.complete
-        for goal, _ in roots:
-            engine.expand(goal)
-        residuals = engine.residuals(roots) if verify_residuals else {}
+        saturate(engine, queries, split_guards)
+        residuals = expand(engine, roots, held, verify_residuals=verify_residuals)
     if (
         (engine.skipped_column_loops or engine.egraph.deferred_rewrites)
         and engine.complete
@@ -210,7 +194,7 @@ def search(
         engine.egraph,
     )
     if varied is None and graph.complete and len(roots) > 1:
-        graph = engine.fuse(graph)
+        graph = fuse(engine, graph, premises)
     if verify_residuals and graph.complete:
         with engine.context:
             graph = engine.coefficient_norms(graph)
@@ -294,16 +278,21 @@ def _numeric_holes(body, values, holes):
     return tuple(scored)
 
 
-def _kernel_requirement(body, backend):
+def _kernel_requirement(body, binding):
+    backend = binding.backend
     for instruction in body:
         reason = backend.kernel_requirement(
             instruction.op, tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
         )
         if reason:
             return reason
+        if binding.mode != "eager" or binding.device is not None or binding.tf32:
+            dtypes = tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
+            if binding.supports(instruction.op, dtypes=dtypes) is not True:
+                return f"{instruction.op} is unavailable for {binding.mode}"
         for argument in instruction.inputs:
             if isinstance(argument, Region):
-                reason = _kernel_requirement(argument.body, backend)
+                reason = _kernel_requirement(argument.body, binding)
                 if reason:
                     return reason
     return None
@@ -385,66 +374,6 @@ class _Search:
             limits=self.limits,
             dense_entry_limit=self.dense_entry_limit,
         )
-
-    def fuse(self, graph):
-        rules = self.rules.fusion_rules
-        if not rules:
-            return graph
-
-        def identify(tree):
-            return operand(tree, self.backend)
-
-        projections = {}
-        seen = set()
-        proposals = 0
-        inputs = set(graph.inputs)
-        with self.context:
-            calls, sites_at_roots = delegated_calls(graph, rules)
-            for rule in rules:
-                eligible = {id(call.query): call for call in calls if call.producers(rule)}
-                if len(eligible) < 2:
-                    continue
-                queries = tuple(call.query for call in eligible.values())
-                for operator, group in self._fusion_options(rule, queries, identify):
-                    proposals += 1
-                    if proposals > self.limits.search_budget:
-                        raise SearchBudgetExceeded(
-                            "plan",
-                            rule.name,
-                            ("fusion group budget exhausted",),
-                            ("increase Limits.search_budget",),
-                        )
-                    members = tuple(map(id, group))
-                    distinct = set(members)
-                    if (
-                        len(group) < 2
-                        or len(distinct) != len(group)
-                        or not distinct <= eligible.keys()
-                    ):
-                        raise ValueError(
-                            f"{rule.name}: expected a group of distinct eligible queries"
-                        )
-                    subject = identify(operator)
-                    if not inputs.issuperset(subject.values) or any(
-                        p not in self.properties(a) for a, p in premises(rule, operator)
-                    ):
-                        continue
-                    sites = tuple(eligible[q] for q in members)
-                    key = rule, subject, sites
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    shared = Answer(JointQuery, subject, None, (), variant=len(seen))
-                    alternative = self._fusion_trial(sites, rule, shared)
-                    if alternative is None:
-                        continue
-                    joint, options = alternative
-                    self.candidates[shared] = (joint,)
-                    for site, option in zip(sites, options, strict=True):
-                        projections.setdefault(site, []).append(option)
-        if not projections:
-            return graph
-        return bind_projections(graph, sites_at_roots, projections)
 
     def _fusion_options(self, rule, queries, identify):
         enumeration = self.builder(self.context.inputs)
@@ -540,7 +469,7 @@ class _Search:
         )
         if any(ins.op not in self.available for ins in _instructions(body)):
             raise Unsupported(f"{rule.name} has an unavailable kernel")
-        if reason := _kernel_requirement(body, by_name(self.backend)):
+        if reason := _kernel_requirement(body, self.binding):
             raise Unsupported(reason)
         verified = self._verified((), builder.certificates, body)
         relied_on = self._assumptions((), premises(rule, operator))
@@ -743,7 +672,7 @@ class _Search:
                         produced = False
                         with self.builder() as branch:
                             try:
-                                for other in rule.body(subject, **args):
+                                for other in rule.invoke(subject, **args):
                                     produced = True
                                     self._charge_rewrite(rule)
                                     rewritten = inv(other) if put_back else other
@@ -883,7 +812,7 @@ class _Search:
             )
         else:
             matches = isinstance(subject, kind)
-        return matches and (rule.where is None or rule.where(subject))
+        return matches and rule.matches(subject, budget=self.limits.search_budget)
 
     def _promises(self, goal, rule, operator):
         groups = {}
@@ -909,7 +838,7 @@ class _Search:
         template = self._entry_template(goal, original)
         if template is not None:
             self.placeholders[goal] = template
-        if form.parts(original) is not None and not any(
+        if self.rules.recognize(form, original) is not None and not any(
             other is not original and operand(other, self.backend) != goal.operators
             for other, _ in self._equivalents(original)
         ):
@@ -939,7 +868,7 @@ class _Search:
                         )
             return
         for operator, rewrites, prefix, _ in self._expressions(goal, original):
-            if form.parts(operator) is not None:
+            if self.rules.recognize(form, operator) is not None:
                 with self.builder() as stored:
                     result = operator
                     if template is not None and not operators.same(original, operator):
@@ -990,7 +919,8 @@ class _Search:
                 if rule not in matching:
                     matching[rule] = ()
                     if (
-                        self._matches(rule, operator)
+                        (not rule.shares or self.shared.covers(goal.operators.values))
+                        and self._matches(rule, operator)
                         and not (
                             rule.materializes_dense
                             and self._oversized(goal, rule, operator, forms.dense)
@@ -1009,7 +939,7 @@ class _Search:
                 for candidate in candidates(rule)
             )
             yield from self._after_rewrites(goal, rewrites, routes)
-        for stronger in forms.implied_by(form, original):
+        for stronger in (*forms.implied_by(form, original), *self.rules.stronger_forms(form)):
             dependency = Form(goal.operators, stronger)
             producers = self.expand(dependency)
             if not producers:
@@ -1017,7 +947,7 @@ class _Search:
                 self.refusals[goal].append(Refusal(goal, None, reason, need=dependency))
             for pair in self._form_options(dependency, producers):
                 result = self._form_template(pair)
-                if form.parts(result) is None:
+                if self.rules.recognize(form, result) is None:
                     continue
                 yield Candidate(
                     goal,
@@ -1154,10 +1084,7 @@ class _Search:
                     )
                 checks[index, "rhs"] = goal
             if not any(
-                (
-                    type(part).matvec is Operator.matvec
-                    and type(part)._apply_parts is Operator._apply_parts
-                )
+                (type(part).matvec is Operator.matvec and not part.composite_action)
                 or isinstance(part, TensorNetwork)
                 for part in operators.operators_in(a)
             ):
@@ -1248,7 +1175,7 @@ class _Search:
             with self.builder(params) as boundary:
                 if isinstance(rhs, Operator):
                     statuses += tuple(
-                        code for op in operators.operators_in(rhs) for code in op._stored_statuses
+                        code for op in operators.operators_in(rhs) for code in op.stored_statuses
                     )
                     if (
                         isinstance(query, Apply)
@@ -1313,6 +1240,8 @@ class _Search:
                     )
             _, domain = _signature(rule)
             subject = current if isinstance(current, domain) else current.operator
+            if rule.shares and not self.shared.values:
+                return
             if not self._matches(rule, subject):
                 return
             args = (
@@ -1530,6 +1459,8 @@ class _Search:
         if self._oversized(owner, rule, a, request.shape):
             return
         source = operand(a, self.backend)
+        if rule.shares and not self.shared.covers(source.values):
+            return
         goal = Form(source, request.shape)
         producers = self.expand(goal)
         if not producers:
@@ -1588,7 +1519,11 @@ class _Search:
             args = {}
             if query is not None and not isinstance(subject, Query):
                 supplied = ("requests", "choice") if rule.choices is not None else ("requests",)
-                args = {n: getattr(query, n) for n in names[len(inputs) :] if n not in supplied}
+                args = {
+                    n: getattr(query, n)
+                    for n in names[len(inputs) :]
+                    if n not in supplied and n != "bindings"
+                }
             if rule.choices is not None:
                 args["choice"] = choice
             if "requests" in names:
@@ -1596,7 +1531,7 @@ class _Search:
             builder = self.builder(params)
             try:
                 with builder:
-                    result = verify_promises(operator, rule.body(*inputs, **args))
+                    result = verify_promises(operator, rule.invoke(*inputs, **args))
                     if (template := self.placeholders.get(goal)) is not None:
                         result = _in_entry_template(result, template, rule.name)
                     if query is not None:
@@ -1724,7 +1659,7 @@ class _Search:
                         Refusal(goal, rule, reason, missing_kernel=unavailable)
                     )
                     continue
-                if reason := _kernel_requirement(body, by_name(self.backend)):
+                if reason := _kernel_requirement(body, self.binding):
                     self.refusals[goal].append(Refusal(goal, rule, reason, option=reason))
                     continue
                 if self.varied:

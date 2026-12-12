@@ -474,6 +474,11 @@ class Plan:
         return self._assembled.program
 
     @property
+    def factorizations(self):
+        """Producer, source, parts and status references for each retained factorization."""
+        return _snapshot(self._assembled.witnesses())
+
+    @property
     def _forms(self) -> Mapping:
         """An isolated, read-only mapping of retained forms for inspection."""
         return MappingProxyType(_snapshot(self._assembled.forms))

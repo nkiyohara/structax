@@ -18,16 +18,18 @@ LAYERS = (
     (("backends",), ("fields", "errors", "limits", "result")),
     (("kernels",), ("backends",)),
     (("checks",), ("kernels",)),
-    (("algebra", "operators", "properties", "queries", "methods"), ("kernels",)),
+    (("algebra", "tensors", "operators", "properties", "queries", "methods"), ("kernels",)),
     (("ir", "planner.internal_queries"), ("operators",)),
-    (("egraph.contraction",), ("algebra", "ir", "checks")),
+    (("egraph.contraction", "planner.contraction"), ("algebra", "ir", "checks")),
     (
         (
             "rules",
             "structures",
+            "families",
             "functions",
             "preconditioning",
             "rule_library",
+            "provider_rules",
         ),
         ("ir", "checks", "egraph.contraction"),
     ),
@@ -324,16 +326,32 @@ def test_no_new_cross_package_private_imports():
     )
 
 
+def _concrete_dependency(source, target):
+    generic = ("rules", "operators", "tensors", "algebra", "planner", "egraph", "serialization")
+    package = source.partition(".")[2].partition(".")[0]
+    return package in generic and (
+        target == "structax.families"
+        or target.startswith("structax.families.")
+        or package == "rules"
+        and (target == "structax.structures" or target.startswith("structax.structures."))
+    )
+
+
+def test_generic_reader_dependency_controls():
+    assert _concrete_dependency("structax.planner.search", "structax.families.dense")
+    assert _concrete_dependency("structax.rules.forms", "structax.structures.toeplitz")
+    assert not _concrete_dependency("structax.rules.forms", "structax.operators")
+    assert not _concrete_dependency("structax.families.dense", "structax.families.triangular")
+
+
 def test_rules_do_not_import_structures():
     """Keep core rules independent of concrete structure families."""
     _, _, _, imports = _import_model()
     violations = sorted(
         (src, line, tgt)
         for src, targets in imports.items()
-        if src == "structax.rules" or src.startswith("structax.rules.")
         for line, tgt in targets
-        if tgt == "structax.structures" or tgt.startswith("structax.structures.")
-        if (src, tgt) != ("structax.rules.factor_updates", "structax.structures.factor_updates")
+        if _concrete_dependency(src, tgt)
     )
     assert not violations, (
         "D4(b) violation: core rules import concrete structure packages:\n"
@@ -391,7 +409,7 @@ def test_structures_form_an_acyclic_dag():
 
     def family(mod: str) -> str | None:
         parts = mod.split(".")
-        if len(parts) >= 3 and parts[0] == "structax" and parts[1] == "structures":
+        if len(parts) >= 3 and parts[0] == "structax" and parts[1] in ("structures", "families"):
             return parts[2]
         return None
 

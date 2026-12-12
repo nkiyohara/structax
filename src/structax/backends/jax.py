@@ -667,7 +667,7 @@ class JAX(Backend):
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }
 
-    def implicit(self, value, *, vjp, jvp=None):
+    def implicit(self, value, *, vjp, jvp=None, linearize_pullback=False):
         wrapped = jax.custom_jvp(value)
 
         @wrapped.defjvp
@@ -694,6 +694,7 @@ class JAX(Backend):
                 cotangent = _conjugate_cotangents(codomain.unpack(active))
                 return domain.pack(_conjugate_cotangents(vjp(args, result, cotangent)))
 
+            transpose.linearize_pullback = linearize_pullback
             active = domain.pack(directions)
             avals = tuple(a for a in codomain.avals if a.dtype != jax.dtypes.float0)
             derivatives = (

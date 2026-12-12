@@ -411,7 +411,7 @@ class Gaussian(Structured):
             return _result(answer.value, answer, parameter)
         status = parameter.status
         for operator in operators_in(self.operator):
-            for code in operator._stored_statuses:
+            for code in operator.stored_statuses:
                 status = kernels.maximum(status, _worst(code))
         return _result(parameter.value, parameter, status=status)
 

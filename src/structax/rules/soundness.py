@@ -46,7 +46,7 @@ _PROOF = "Structax.SoundnessExtra."
 @reduction(Apply, batchable=True, proof=_PROOF + "component_apply")
 def apply_complex_part(a: RealPart | ImagPart, vector):
     """Apply real and imaginary components using real right-hand sides."""
-    return a._apply_parts(vector, lambda part, x: ask(apply(part, x), per_column=True))
+    return a.action(vector, lambda part, x: ask(apply(part, x), per_column=True))
 
 
 @reduction(
@@ -264,7 +264,7 @@ def verify_promises(a, result):
     statuses = []
     for part in operators_in(a):
         promised = part.properties.intersection((diagonally_dominant, positive_diagonal))
-        if not promised or (margins := part._diagonal_margins()) is None:
+        if not promised or (margins := part.diagonal_margins()) is None:
             continue
         diagonal, off = margins
         if diagonally_dominant in promised:

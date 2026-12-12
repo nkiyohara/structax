@@ -246,7 +246,7 @@ def lstsq_kron(a: Kronecker, vector: Array, rtol: float | None, rank: int | None
         raise Unsupported("a global singular value cutoff needs the singular values of the product")
     if rank is not None:
         raise Unsupported("a global rank promise needs the singular values of the product")
-    return a.H._apply_parts(vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns)))
+    return a.H.action(vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns)))
 
 
 @reduction(
@@ -258,7 +258,7 @@ def lstsq_direct_sum(
     """The pseudoinverse of a direct sum is the direct sum of the blocks' pseudoinverses."""
     if rtol is not None or rank is not None:
         raise Unsupported("a global cutoff or rank promise needs the singular values of the blocks")
-    return a.H._apply_parts(
+    return a.H.action(
         vector, lambda adjoint, columns: ask(lstsq(adjoint.H, columns), per_column=True)
     )
 

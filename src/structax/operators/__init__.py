@@ -151,6 +151,8 @@ from .leaves import (
 )
 from .positive_scalars import PositiveScalar
 from .positive_scalars import positive_scalar as positive_scalar
+from .traversal import ActionCost as ActionCost
+from .traversal import NormBounds as NormBounds
 
 if TYPE_CHECKING:
     from .guarded import Guarded as Guarded

@@ -27,7 +27,8 @@ from ..operators import (
 )
 from ..operators.guarded import guard_operator
 from ..operators.helpers import promote_dtypes
-from ..properties import assume, isometric
+from ..properties import assume
+from ..tensors.topology import isometric_boundary, separating_bonds, star_gram, tucker_modes
 from .core import Rule, equivalence
 from .forms import adjoint_pair
 
@@ -42,7 +43,7 @@ def _tensor_rewrite(*, proof, reference=None):
                 yield from match(a)
 
         rule = equivalence(statement=match.__doc__, proof=proof)(match)
-        return replace(rule, body=body, reference=reference)
+        return replace(rule, body=body, reference=reference, matrix_cut=True)
 
     return declare
 
@@ -184,7 +185,7 @@ def disconnected_kronecker(a: TensorNetwork):
     ):
         return
     # Retain storage and status from erased generators in their scalar components.
-    nodes = a._generators
+    nodes = a.generators
     groups = components(nodes, len(a.wires), a.output_ports, a.input_ports)
     if len(groups) < 2:
         return
@@ -220,20 +221,8 @@ def disconnected_kronecker(a: TensorNetwork):
 
 def _separating_bonds(a):
     """Orient narrow bonds with all output ports on the left and all inputs on the right."""
-    layout = a.connected_components()
-    if len(layout.components) != 1 or not a.output_ports or not a.input_ports:
-        return
-    rows, cols = set(a.output_ports), set(a.input_ports)
-    bound = min(a.shape)
-    for bond in layout.bonds:
-        if bond.space.size >= bound:
-            continue
-        for left, right in (bond.sides, bond.sides[::-1]):
-            if rows.issubset(w for i in left for w in a.nodes[i].ports) and cols.issubset(
-                w for i in right for w in a.nodes[i].ports
-            ):
-                yield bond.wires, left, right
-                break
+    for cut in separating_bonds(a):
+        yield cut.wires, cut.left, cut.right
 
 
 def _cut_product(a, factors, *, scale_at):
@@ -427,36 +416,10 @@ def peel_boundary_weights(a: TensorNetwork):
 @_tensor_rewrite(proof="Structax.Protocols.entries_product")
 def peel_boundary_isometric(a: TensorNetwork):
     """Expose matching isometric generators at the boundaries of a congruence."""
-    outer = a.output_ports + a.input_ports
-    exterior = set(outer)
-    if (
-        a._coefficients
-        or not a.output_ports
-        or not a.input_ports
-        or len(exterior) != len(outer)
-        or any(a.wires[w].weight is not None for w in exterior)
-    ):
+    boundary = isometric_boundary(a)
+    if boundary is None:
         return
-    left = [node for node in a.nodes if node.output_ports == a.output_ports]
-    right = [node for node in a.nodes if node.output_ports == a.input_ports]
-    if len(left) != 1 or len(right) != 1:
-        return
-    (left,), (right,) = left, right
-    if (
-        left.signature != right.signature
-        or left.conjugated == right.conjugated
-        or not same(left.value, right.value)
-        or isometric not in left.known_properties | right.known_properties
-        or any(
-            exterior.intersection(node.input_ports)
-            or len(set(node.input_ports)) != len(node.input_ports)
-            for node in (left, right)
-        )
-    ):
-        return
-    middle = tuple(node for node in a.nodes if node is not left and node is not right)
-    if any(exterior.intersection(node.ports) for node in middle):
-        return
+    left, middle, right = boundary.left, boundary.middle, boundary.right
     q = _factor_at_cut(a, (left,), left.output_ports, left.input_ports, unweight=left.input_ports)
     qh = _factor_at_cut(
         a, (right,), right.input_ports, right.output_ports, unweight=right.input_ports
@@ -523,25 +486,7 @@ def expose_star_factors(a: TensorNetwork):
     if a._coefficients or a.coefficient == 0:
         return
     unscaled = replace(a, coefficient=1) if a.coefficient != 1 else a
-    vectors = [
-        node
-        for node in unscaled.nodes
-        if len(node.ports) == 1 and not isinstance(node.value, Operator) and not node.properties
-    ]
-    if len(vectors) == 1:
-        (vector,) = vectors
-        (rank,) = vector.ports
-        wire = unscaled.wires[rank]
-        if wire.weight is None and rank not in (*unscaled.output_ports, *unscaled.input_ports):
-            unscaled = replace(
-                unscaled,
-                nodes=tuple(node for node in unscaled.nodes if node is not vector),
-                wires=(
-                    *unscaled.wires[:rank],
-                    Wire(wire.axis, vector.value, vector.conjugated),
-                    *unscaled.wires[rank + 1 :],
-                ),
-            )
+    unscaled = unscaled.with_wire_weight()
     layout = unscaled._star_incidence()
     if layout is None or layout.row_labels is None or layout.column_labels is None:
         return
@@ -580,10 +525,10 @@ def expose_star_gram(a: TensorNetwork):
     if a.shape == (1, 1) or a._coefficients or a.coefficient == 0:
         return
     unscaled = replace(a, coefficient=1) if a.coefficient != 1 else a
-    factor = unscaled._gram_factor()
-    if factor is None:
+    star = star_gram(unscaled)
+    if star is None:
         return
-    layout = factor._star_incidence()
+    factor, layout = star.factor, star.layout
     mode_grams = layout.row_labels is not None and len(layout.row_labels) > 1
     if layout.row_labels is None or layout.column_labels is None:
         # For a tall one-sided basis, emit the smaller mode Grams directly.
@@ -664,10 +609,10 @@ def expose_tucker_modes(a: TensorNetwork):
     if a._coefficients or a.coefficient == 0 or not _storage_only_tucker(a):
         return
     unscaled = replace(a, coefficient=1) if a.coefficient != 1 else a
-    layout = unscaled._tucker_modes
+    layout = tucker_modes(unscaled)
     if layout is None or len(a.nodes) < 2:
         return
-    core, rows, cols = layout
+    core, rows, cols = layout.core, layout.rows, layout.columns
     owners = {f.output_ports[0]: f for f in a.nodes if f is not core}
 
     def modes(outer_ports, layout, *, transpose):
@@ -697,7 +642,7 @@ def expose_tucker_gram(a: TensorNetwork):
     # The cancellation can remove the widest scalar type and checked generators.
     if result.dtype != a.dtype:
         result = Product((identity(a.shape[0], dtype=a.dtype), result))
-    for status in a._stored_statuses:
+    for status in a.stored_statuses:
         result = guard_operator(result, status)
     yield result
 

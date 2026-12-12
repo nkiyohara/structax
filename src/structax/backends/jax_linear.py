@@ -36,7 +36,10 @@ def _transpose(cotangents, *arguments, residual_count, tangent, transpose, resul
     residuals = arguments[:residual_count]
     # After transposition an outer derivative sees the pullback itself.
     pullback = jax.custom_jvp(transpose)
-    pullback.defjvp(_second_derivative)
+    if getattr(transpose, "linearize_pullback", False):
+        pullback.defjvp(lambda primals, directions: jax.jvp(transpose, primals, directions))
+    else:
+        pullback.defjvp(_second_derivative)
     seeds = tuple(None if isinstance(c, ad.Zero) else c for c in cotangents)
     bars = pullback(residuals, seeds)
     return (None,) * residual_count + tuple(

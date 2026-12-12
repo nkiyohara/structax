@@ -313,7 +313,7 @@ def _network_entries(network, resolve, nonzero):
     if coefficient.text == "0":
         return _Tensor(shape, lambda _: coefficient, _is_complex(network.dtype))
     operands, labels = [], []
-    for generator in network._generators:
+    for generator in network.generators:
         value = generator.value
         if isinstance(value, Value):
             tensor = resolve(value)

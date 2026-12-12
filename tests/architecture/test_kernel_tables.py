@@ -171,3 +171,24 @@ def test_compile_checks_nested_programs_before_backend_tracing():
             program = builder.finish(call(slot))
         with pytest.raises(Unsupported, match=f"{name} -> eager_only.*compiled"):
             validate_execution(program, binding, mode="compiled")
+
+
+def test_derivative_cost_does_not_authorize_numpy_execution():
+    import numpy as np
+
+    import structax as stx
+    from structax.ir import run
+    from structax.ir.runtime import validate_execution
+
+    with stx.use_backend("numpy"):
+        q = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2))
+        p = stx.plan(q)
+        assert "_compiled" not in vars(p._forward)
+        assert p.cost(derivative="forward").queries
+        program = p._forward.program
+        assert any(getattr(ins.op, "deferred", False) for ins in program.body)
+        with pytest.raises(stx.Unsupported, match="directional"):
+            validate_execution(program, p.rules.bind(p.backend), mode="eager")
+        inputs = tuple(np.ones(tuple(map(int, v.shape)), dtype=v.dtype) for v in program.inputs)
+        with pytest.raises(stx.Unsupported, match="directional"):
+            run(program, inputs, p.backend)

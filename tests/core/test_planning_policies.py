@@ -224,6 +224,7 @@ def test_public_api_has_one_spelling_and_explicit_keywords():
     assert list(inspect.signature(stx.serialization.save_operator).parameters) == [
         "operator",
         "path",
+        "codecs",
     ]
     assert list(inspect.signature(stx.serialization.save_plan_metadata).parameters) == [
         "plan",

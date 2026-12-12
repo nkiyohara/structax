@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import singledispatch
 from numbers import Number
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, overload
@@ -12,6 +12,7 @@ from ..backends import arithmetic_dtype
 from ..errors import Unsupported
 from ..fields import (
     Structured,
+    dataclass_fields,
     literal_one,
     static,
 )
@@ -37,6 +38,7 @@ from .helpers import (
     promote_dtypes,
     transposed_properties,
 )
+from .traversal import NormBounds, Traversal
 
 if TYPE_CHECKING:
     from ..queries import Apply
@@ -59,7 +61,7 @@ def as_tensor_network(operand):
 
 
 @dataclass(frozen=True, repr=False, eq=False, kw_only=True)
-class Operator(Structured):
+class Operator(Structured, Traversal):
     """A linear map from 𝔽ⁿ to 𝔽ᵐ, described by how it is built.
 
     Combine operators with `+`, `-`, `@`, scalar `*` and `/`, `.H` and `.T`.
@@ -69,16 +71,80 @@ class Operator(Structured):
     """
 
     _serializable: ClassVar[bool] = True
+    # A linear assembly of operands only needs its custom variation when a
+    # child itself requires a saved coefficient.
+    variation_from_operands: ClassVar[bool] = False
+    # A symbolic cancellation must preserve the domain of a partial map.
+    requires_domain_check: ClassVar[bool] = False
+
+    @property
+    def promises(self):
+        return self.properties
+
+    @property
+    def stored_statuses(self):
+        return self._stored_statuses
 
     @property
     def _stored_statuses(self):
-        return ()
+        # compat(v0.4) Allow legacy status hooks during provider migration.
+        return tuple(
+            getattr(self, f.name)
+            for f in dataclass_fields(type(self))
+            if f.metadata.get("status") and getattr(self, f.name) is not None
+        )
+
+    def direct_cost(self, query):
+        """Optional intrinsic cost. Otherwise the planner prices the traced action."""
+        return None
+
+    def action(self, x, apply_operand):
+        """Apply this operator using a supplied evaluator for each child."""
+        if type(self)._apply_parts is not Operator._apply_parts:
+            return self._apply_parts(x, apply_operand)
+        if type(self).matvec is not Operator.matvec:
+            return self.matvec(x)
+        raise Unsupported(f"{type(self).__name__} has no direct action")
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        """Coefficient variation at fixed x, before adding the action on dx."""
+        raise Unsupported(f"{type(self).__name__} has no nested action variation")
+
+    def diagonal_margins(self):
+        return self._diagonal_margins()
+
+    def norm_bounds(self) -> NormBounds:
+        if type(self).norm_bound is Operator.norm_bound:
+            return NormBounds()
+        return NormBounds(upper=self.norm_bound())
+
+    @property
+    def intrinsic_isometry(self) -> bool:
+        """Whether this representation has orthonormal columns without extra assumptions."""
+        return False
+
+    @property
+    def intrinsic_unitary(self) -> bool:
+        return self.intrinsic_isometry and self.shape[0] == self.shape[1]
+
+    @property
+    def composite_action(self) -> bool:
+        return (
+            type(self).action is not Operator.action
+            or type(self)._apply_parts is not Operator._apply_parts
+        )
 
     def known_inverse(self):
         """An exact inverse already available in this representation, if any."""
         return None
 
-    bounded: ClassVar[bool] = True
+    @property
+    def bounded(self):
+        return (
+            type(self).norm_bound is not Operator.norm_bound
+            or type(self).norm_bounds is not Operator.norm_bounds
+        )
+
     _bound_fields: ClassVar[tuple[str, ...] | None] = None
 
     properties: frozenset[Property] = static(default=frozenset())
@@ -121,7 +187,7 @@ class Operator(Structured):
         `stx.apply` for a planned product. Kinds without a direct action, such as
         `Inverse`, raise `Unsupported`.
         """
-        return self._apply_parts(x, lambda part, value: part.matvec(value))
+        return self.action(x, lambda part, value: part.matvec(value))
 
     def _apply_parts(self, vector, action):
         """Apply a composite operator using `action(part, vector)` for its children."""
@@ -138,32 +204,44 @@ class Operator(Structured):
     def norm_bound(self) -> Array | None:
         """An upper bound on the spectral norm, from the structure alone, or None when the
         structure gives none, as for a map known only by its action."""
-        return None
+        return self.norm_bounds().upper
+
+    def oriented(self, by: "Orientation") -> "Operator":
+        """Represent a transpose, adjoint or conjugate without touching storage."""
+        from .expressions import is_real
+
+        if by == "plain":
+            return self
+        if by == "conjugate":
+            if is_real(self.dtype):
+                return self
+            return replace(self._transform(False)._transform(True), properties=self.promises)
+        if by == "adjoint":
+            if self.promises.intersection(
+                (hermitian, positive_definite, positive_semidefinite)
+            ) or (symmetric in self.promises and is_real(self.dtype)):
+                return self
+            if skew_hermitian in self.promises:
+                return -self
+            return self._transform(True)
+        if by == "transpose":
+            if symmetric in self.promises or (
+                self.promises.intersection((hermitian, positive_definite, positive_semidefinite))
+                and is_real(self.dtype)
+            ):
+                return self
+            return self._transform(False)
+        raise ValueError(f"Unknown orientation {by!r}")
 
     @property
     def H(self) -> "Operator":
         """The adjoint (conjugate transpose)."""
-        from .expressions import is_real
-
-        if self.properties.intersection((hermitian, positive_definite, positive_semidefinite)) or (
-            symmetric in self.properties and is_real(self.dtype)
-        ):
-            return self
-        if skew_hermitian in self.properties:
-            return -self
-        return self._transform(True)
+        return self.oriented("adjoint")
 
     @property
     def T(self) -> "Operator":
         """The transpose."""
-        from .expressions import is_real
-
-        if symmetric in self.properties or (
-            self.properties.intersection((hermitian, positive_definite, positive_semidefinite))
-            and is_real(self.dtype)
-        ):
-            return self
-        return self._transform(False)
+        return self.oriented("transpose")
 
     def sum(self, axis=None):
         """Sum the selected tensor axes."""
@@ -178,12 +256,8 @@ class Operator(Structured):
         return self.T if axes is None else as_tensor_network(self).transpose(axes)
 
     def conj(self) -> "Operator":
-        """Entrywise conjugation, distributed through the expression to its leaves."""
-        from .expressions import is_real
-
-        if is_real(self.dtype):
-            return self
-        return replace(self._transform(False)._transform(True), properties=self.properties)
+        """Entrywise conjugation."""
+        return self.oriented("conjugate")
 
     @property
     def real(self) -> "Operator":
@@ -328,10 +402,43 @@ class Operator(Structured):
         raise TypeError("Cannot convert Operator directly to an array; use stx.to_dense(op).")
 
     def _transform(self, adjoint):
-        raise Unsupported(f"{type(self).__name__} has no orientation rule")
+        return Oriented(
+            self,
+            "adjoint" if adjoint else "transpose",
+            properties=transposed_properties(self.promises),
+        )
 
 
 Orientation = Literal["plain", "transpose", "adjoint", "conjugate"]
+
+
+@dataclass(frozen=True, repr=False, eq=False, kw_only=True)
+class Oriented(Operator):
+    """A representation only. An adjoint action still needs an implementation."""
+
+    operand: Operator = field(kw_only=False)
+    orientation: Orientation = static(kw_only=False)
+
+    @property
+    def shape(self):
+        shape = self.operand.shape
+        return shape[::-1] if self.orientation in ("transpose", "adjoint") else shape
+
+    @property
+    def dtype(self):
+        return self.operand.dtype
+
+    def _transform(self, adjoint):
+        by = orientations[adjoint][self.orientation]
+        if by == "plain":
+            return self.operand
+        return replace(self, orientation=by, properties=transposed_properties(self.promises))
+
+    def norm_bound(self):
+        return self.operand.norm_bound()
+
+    def norm_bounds(self):
+        return self.operand.norm_bounds()
 
 
 @dataclass(frozen=True, repr=False, eq=False, kw_only=True)
@@ -351,16 +458,19 @@ class Leaf(Operator):
     def _size(self, size):
         return tuple(size[::-1] if self.orientation in ("transpose", "adjoint") else size)
 
-    def oriented(self, array):
-        """The stored array as the matrix this leaf stands for, in its orientation."""
+    def oriented(self, by):
+        if isinstance(by, str):
+            return super().oriented(by)
+        # compat(v0.4) Previous spelling for orienting stored arrays.
+        return self.in_orientation(by)
+
+    def in_orientation(self, array):
+        """Read an operator or its array in this leaf's stored orientation."""
+        if isinstance(array, Operator):
+            return in_orientation(array, self.orientation)
         if self.orientation in ("transpose", "adjoint"):
             array = kernels.transpose(array)
         return kernels.conj(array) if self.orientation in ("adjoint", "conjugate") else array
-
-    def in_orientation(self, operator: Operator) -> Operator:
-        """`operator`, standing for the stored matrix, taken in this leaf's orientation:
-        as it is, transposed, adjoint or conjugate."""
-        return in_orientation(operator, self.orientation)
 
     def _transform(self, adjoint):
         orientation = orientations[adjoint][self.orientation]
@@ -432,7 +542,7 @@ def canonical_sum(weights, terms, *, shape, dtype):
         terms,
         same,
         lambda term: any(
-            isinstance(op, (Inverse, Pseudoinverse)) or op._stored_statuses
+            isinstance(op, (Inverse, Pseudoinverse)) or op.stored_statuses
             for op in operators_in(term)
         ),
     )

@@ -53,7 +53,7 @@ factor           | 20173 |           6662 |    25
 solve(K, y)      |  7189 |           2640 |    29
 logdet(K)        |  2549 |           1048 |    34
 diagonal(inv(K)) | 33000 |          11000 |    10
-checks           | 28579 |          13605 |   112
+checks           | 18551 |           9572 |    80
 ```
 
 ??? success "Checked against a dense computation"

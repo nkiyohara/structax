@@ -7,6 +7,7 @@ from ..backends import by_name
 from ..errors import PlanningError, Unsupported
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.program import column_loops
+from ..ir.runtime import validate_execution
 from ..ir.trace import current
 from ..operators import MappedDirectSum, Operator, coefficient, operators_in
 from ..queries import (
@@ -52,6 +53,38 @@ class Assembled:
     held: tuple[dict[tuple[Rule, ...], tuple[Candidate, dict[str, int]]], ...] = field(default=())
     working: "Assembled | None" = field(default=None, repr=False, compare=False)
 
+    def witnesses(self):
+        """Read the selected producers without executing or repeating a factorization."""
+        scope = self.graph
+        builder = Builder(
+            scope.inputs,
+            properties=lambda op: infer(op, scope.rules),
+            binding=scope.rules.bind(by_name(scope.structure.backend)),
+            default_dtype=scope.default_dtype,
+        )
+        result = []
+        with builder:
+            for goal, (layout, positions) in self.forms.items():
+                selected = self.choice.get(goal)
+                source = goal.operators.read()
+                outputs = tuple(self.program.results[i] for i in positions)
+                operator = bind_inputs(layout, tuple(record.value for record in outputs))
+                parts = scope.rules.recognize(goal.shape, operator)
+                producer = selected.rule if selected else None
+                result.append(
+                    forms.Factorization(
+                        goal.shape,
+                        source,
+                        parts if parts is not None else components(operator),
+                        producer,
+                        getattr(source, "orientation", "plain"),
+                        tuple(dict.fromkeys(record.status for record in outputs)),
+                        producer.gauge if producer else None,
+                        operator,
+                    )
+                )
+        return tuple(result)
+
     def __post_init__(self):
         if self.working is not None:
             # Feasibility trials replace the graph to restore resource caps.
@@ -93,6 +126,7 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
         graph = bind_graph_inputs(graph, elevated)
     builder = Builder(
         graph.inputs,
+        properties=lambda op: infer(op, graph.rules),
         binding=graph.rules.bind(by_name(graph.structure.backend)),
         default_dtype=graph.default_dtype,
         verify_residuals=graph.verify_residuals,
@@ -101,6 +135,7 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
         assembled = Fragments(builder, graph, choice).finish()
     if graph.limits.working_dtype is not None:
         assembled = precision_boundary(assembled)
+    validate_execution(assembled.program, builder.binding, mode=graph.rules.mode)
     check_limits(graph, assembled.program)
     return assembled
 
@@ -328,7 +363,7 @@ class Fragments:
             query = make_query(goal, actuals)
             statuses = tuple(
                 dict.fromkeys(
-                    code for op in operators_in(query.operator) for code in op._stored_statuses
+                    code for op in operators_in(query.operator) for code in op.stored_statuses
                 )
             )
             if statuses:
@@ -474,11 +509,25 @@ class Fragments:
                 ) from error
 
         def coefficient_norm():
-            bound = a.norm_bound()
+            # Frobenius/sqrt(rank upper bound) is a lower bound on ||A||₂.
+            # A loose upper bound cannot validate a joint backward-error claim.
+            bound = a.norm_bound() if least_squares else a.norm_bounds().lower
+            if bound is None and not least_squares:
+                for source in forms.gram_norm_sources(a):
+                    retained = self.forms.get(
+                        Form(operand(source, self.graph.structure.backend), forms.dense)
+                    )
+                    if retained is not None and (lower := retained.norm_bounds().lower) is not None:
+                        return lower
             goal = self.graph.residuals.get((index, None))
             if bound is None and goal is not None:
                 _, args = answer_call(Norm(operator=a), self.graph.structure.backend)
-                return self.instantiate(self.choice[goal], args).value
+                frobenius = self.instantiate(self.choice[goal], args).value
+                return (
+                    frobenius
+                    if least_squares
+                    else frobenius / max(1, min(map(int, a.shape))) ** 0.5
+                )
             return bound
 
         b = query.vector

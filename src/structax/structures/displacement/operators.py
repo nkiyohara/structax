@@ -13,6 +13,7 @@ from ...ir.trace import Value
 from ...operators import (
     Array,
     Leaf,
+    NormBounds,
     Operator,
 )
 from ...operators.capabilities import is_directly_solvable
@@ -76,6 +77,16 @@ class CauchyLike(Leaf):
 
         values, separated = k.map(apply_row, k.arange(omega, n=m), count=m)
         return _guard_separation(values, k.all(separated))
+
+    def norm_bounds(self):
+        # A single stored-generator entry is a directional lower bound.
+        if not all(map(int, self.shape)):
+            return NormBounds(0, 0)
+        omega, lam, u, v = self._generators()
+        gap = omega[0] - lam[0]
+        entry = k.sum(u[0] * v[0]) / k.where(k.ne(gap, 0), gap, 1)
+        lower = k.where(k.ne(gap, 0), k.abs(entry), 0)
+        return NormBounds(lower, self.norm_bound())
 
     def norm_bound(self):
         m, n = map(int, self.shape)

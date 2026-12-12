@@ -17,6 +17,7 @@ from ...operators import (
     BlockDiagonal,
     Leaf,
     MappedDirectSum,
+    NormBounds,
     Operator,
     Zero,
     block,
@@ -111,6 +112,14 @@ class BlockBanded(Leaf):
             if transposed:
                 offset, band = -offset, _transpose(band)
             yield offset, k.conj(band) if conjugated else band
+
+    def norm_bounds(self):
+        # Every entry of the main block diagonal belongs to the original matrix.
+        if self.offsets.count(0) != 1:
+            return super().norm_bounds()
+        main = self.bands[self.offsets.index(0)]
+        lower = k.max(k.abs(main)) if all(map(int, main.shape)) else 0
+        return NormBounds(lower, self.norm_bound())
 
     def norm_bound(self):
         return sum(_band_norm(band) for band in self.bands)
@@ -335,6 +344,13 @@ class BlockBidiagonal(Leaf):
             )
         diagonal, off, _ = self._entries()
         return _band_norm(diagonal) + _band_norm(off)
+
+    variation_from_operands: ClassVar[bool] = True
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        if not self.structured:
+            return storage_tangent.matvec(x)
+        return self._apply_parts(x, vary_operand, storage_tangent)
 
     def _apply_parts(self, vector, action, *aligned):
         if not self.structured:

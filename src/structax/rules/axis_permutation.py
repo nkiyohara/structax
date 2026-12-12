@@ -31,7 +31,7 @@ def slogdet_permutation_wires(a: TensorNetwork) -> tuple[Array, Array]:
     sign = permutation_sign(a.inputs.shape, a.as_axis_permutation())
     phase = k.constant(value=sign, dtype=working_precision(a))
     magnitude = k.constant(value=0, dtype=real_dtype(a))
-    return guard(phase, *a._stored_statuses), guard(magnitude, *a._stored_statuses)
+    return guard(phase, *a.stored_statuses), guard(magnitude, *a.stored_statuses)
 
 
 def _axis_cycles(a):
@@ -82,7 +82,7 @@ def eigvals_permutation_wires(query: Eigenvalues) -> Array:
         result = k.constant(value=values[:count], dtype=real_dtype(a))
         involution = k.constant(value=all(n <= 2 for n in groups), dtype=np.dtype(bool))
         valid = verify_promise(hermitian, a, involution)
-        return guard(result, valid, *a._stored_statuses)
+        return guard(result, valid, *a.stored_statuses)
     # All roots have modulus one. Compare their exact fractional angles for the ties.
     roots = [
         (Fraction(min(i, n - i), n), i > n // 2, complex(value), len(cycles))
@@ -92,7 +92,7 @@ def eigvals_permutation_wires(query: Eigenvalues) -> Array:
     roots.sort(key=lambda root: root[:2])
     values = tuple(value for _, _, value, multiplicity in roots for _ in range(multiplicity))
     result = k.constant(value=values[:count], dtype=complex_dtype(a))
-    return guard(result, *a._stored_statuses)
+    return guard(result, *a.stored_statuses)
 
 
 def _permutation_exponential(a):
@@ -114,7 +114,7 @@ def exponential_permutation_wires(a: AppliedFunction, vector: Array) -> Array:
     groups = _axis_cycles(a.operand)
     dtype = action_dtype(a, vector)
     if not groups:
-        return guard(as_original(vector, dtype), *a.operand._stored_statuses)
+        return guard(as_original(vector, dtype), *a.operand.stored_statuses)
     order = tuple(i for cycles in groups.values() for cycle in cycles for i in cycle)
     indices = k.constant(vector, value=order, dtype="index")
     packed = k.gather(k.astype(vector, dtype=working_precision(a, vector)), indices)
@@ -132,7 +132,7 @@ def exponential_permutation_wires(a: AppliedFunction, vector: Array) -> Array:
         segments.append(image.reshape((stop - start, *vector.shape[1:])))
         start = stop
     value = k.gather(k.concatenate(tuple(segments)), k.inverse_permutation(indices))
-    return guard(as_original(value, dtype), *a.operand._stored_statuses)
+    return guard(as_original(value, dtype), *a.operand.stored_statuses)
 
 
 rules = (slogdet_permutation_wires, eigvals_permutation_wires, exponential_permutation_wires)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
@@ -16,9 +16,7 @@ from ..errors import Unsupported
 from ..fields import (
     Structured,
     array_leaves,
-    dataclass_fields,
     literal_key,
-    map_container,
     map_leaves,
 )
 from ..ir import Builder, Value
@@ -49,6 +47,7 @@ from ..properties import Property, assume
 from ..rules import Rule, Rules, core_rules, equivalence, infer
 from ..rules.core import RewriteStep
 from ..rules.facts import stack_facts
+from ..tensors.topology import Meter, active_meter
 
 
 @dataclass(frozen=True)
@@ -70,20 +69,13 @@ class _Term:
     weights: tuple[tuple[Fraction, Fraction], ...] | None
     opaque: bool
     generators: tuple[tuple[int, int], ...] = ()
+    symbols: tuple[tuple[int, ...], ...] = ()
 
 
 @dataclass(frozen=True)
 class _Evidence:
     term: int
     premises: tuple[tuple[Structured, Property, _Evidence | None], ...] = ()
-
-
-def _fields_key(node, key):
-    return type(node), tuple(
-        literal_key(value) if field.metadata.get("static") else key(value)
-        for field in dataclass_fields(type(node))
-        for value in (getattr(node, field.name),)
-    )
 
 
 def _reverse(steps):
@@ -105,8 +97,32 @@ def _multiply_weight(left, right):
     return ar * br - ai * bi, ar * bi + ai * br
 
 
+def _check_equivalence(left, right, *, matrix_cut=False):
+    """An equality may move existing storage, never manufacture a value or shed a guard."""
+    if left.dtype is not None and right.dtype is not None and left.dtype != right.dtype:
+        raise ValueError("An equivalence must preserve dtype")
+    if (
+        not matrix_cut
+        and isinstance(left, TensorNetwork)
+        and isinstance(right, TensorNetwork)
+        and left.signature != right.signature
+    ):
+        raise ValueError("An equivalence must preserve the tensor signature")
+
+    def obligations(a):
+        return {id(v) for op in operators_in(a) for v in op.stored_statuses}
+
+    if obligations(left) != obligations(right):
+        raise ValueError("An equivalence must preserve status tokens")
+    # A cancellation may eliminate promised generators. It cannot add storage.
+    if not {id(v) for v in array_leaves(right)} <= {id(v) for v in array_leaves(left)}:
+        raise ValueError("An equivalence must preserve storage")
+    if _checks_inverse_domain(left) != _checks_inverse_domain(right):
+        raise ValueError("An equivalence must preserve the inverse domain")
+
+
 def _checks_inverse_domain(operator):
-    return any(isinstance(part, (Inverse, Pseudoinverse)) for part in operators_in(operator))
+    return any(part.requires_domain_check for part in operators_in(operator))
 
 
 def _literal_weight(weight, types):
@@ -191,7 +207,7 @@ def _coalesced_sum(op, weights):
 @equivalence(
     statement="Distribute finite scalar weights and collect like terms in a weighted sum.",
     proof="add_smul",
-    where=lambda a: not any(part._stored_statuses for part in operators_in(a)),
+    where=lambda a: not any(part.stored_statuses for part in operators_in(a)),
 )
 def collect_literal_sum(a: Sum):
     if all(type(w) in (int, float, complex) for w in a.weights):
@@ -254,20 +270,6 @@ class OperatorEGraph:
             return existing
         children = []
 
-        def key(value):
-            if isinstance(value, Operator):
-                children.append(self._intern(value))
-                return Operator
-            if isinstance(value, Structured):
-                return _fields_key(value, key)
-            if isinstance(value, (list, tuple)):
-                return type(value), tuple(map(key, value))
-            if isinstance(value, Mapping):
-                return type(value), tuple((literal_key(k), key(v)) for k, v in value.items())
-            if hasattr(value, "shape") and hasattr(value, "dtype"):
-                return type(value), id(value)
-            return literal_key(value)
-
         if isinstance(op, MappedDirectSum):
             # The template's arrays have a batch axis. Give each slice its own
             # stable structural input so it can participate in ordinary congruence.
@@ -275,7 +277,8 @@ class OperatorEGraph:
             head = type(op), layout, tuple(map(id, arrays))
             children.append(self._intern(op.bind_block(tuple(map(self._slice, op.arrays())))))
         else:
-            head = _fields_key(op, key)
+            children.extend(self._intern(child) for child in op.operands())
+            head = op.structure_key(), tuple(map(id, op.own_storage()))
         parts = tuple(children)
         exact = head, parts
         i = self._exact.get(exact)
@@ -283,7 +286,7 @@ class OperatorEGraph:
             generators = []
             if isinstance(op, TensorNetwork):
                 children = iter(parts)
-                for position, node in enumerate(op._generators):
+                for position, node in enumerate(op.generators):
                     if isinstance(node.value, Operator):
                         generators.append((position, next(children)))
                     elif (
@@ -295,15 +298,26 @@ class OperatorEGraph:
                         generators.append((position, self._intern(Dense(node.value))))
             i = len(self._terms)
             props = infer(op, self.rules, memo=self._memo)
-            literals = type(op) is Sum and all(type(w) in (int, float, complex) for w in op.weights)
-            weights = _finite_weights(op.weights) if literals else None
+            weights, symbols = None, ()
+            is_sum = type(op) is Sum
+            if is_sum:
+                # Track scalar slots as formal indeterminates, including multiplicity.
+                # Do not execute a scalar multiplication when indexing a sum.
+                symbols = tuple(
+                    () if type(w) in (int, float, complex) else (id(w),) for w in op.weights
+                )
+                weights = _finite_weights(
+                    tuple(1 if slot else w for slot, w in zip(symbols, op.weights, strict=True))
+                )
             opaque = (
-                bool(op._stored_statuses)
-                or literals
+                bool(op.stored_statuses)
+                or is_sum
                 and weights is None
                 or any(self._terms[j].opaque for j in parts)
             )
-            self._terms.append(_Term(op, head, parts, props, weights, opaque, tuple(generators)))
+            self._terms.append(
+                _Term(op, head, parts, props, weights, opaque, tuple(generators), symbols)
+            )
             self._parent.append(i)
             self._members[i] = [i]
             self._evidence[i] = {p: _Evidence(i) for p in props}
@@ -343,7 +357,7 @@ class OperatorEGraph:
         # e-classes and keep the witness order for proofs through corresponding ports.
         operators = dict(term.generators)
         nodes = []
-        for j, node in enumerate(op._generators):
+        for j, node in enumerate(op.generators):
             value = node.value
             if j in operators:
                 storage = Operator, self.find(operators[j])
@@ -380,12 +394,14 @@ class OperatorEGraph:
         active = {self.find(i)}
         zero = Fraction(0), Fraction(0)
 
-        def expand(j, scale):
+        def expand(j, scale, monomial=()):
             term = self._terms[j]
-            for weight, child in zip(term.weights, term.children, strict=True):
-                visit(child, _multiply_weight(scale, weight))
+            for weight, child, symbol in zip(
+                term.weights, term.children, term.symbols, strict=True
+            ):
+                visit(child, _multiply_weight(scale, weight), tuple(sorted(monomial + symbol)))
 
-        def visit(j, weight):
+        def visit(j, weight, monomial):
             if weight == zero:
                 return
             root = self.find(j)
@@ -395,13 +411,14 @@ class OperatorEGraph:
                 if proof and j != witness:
                     steps.extend(self._paths(j, witness)[witness])
                 active.add(root)
-                expand(witness, weight)
+                expand(witness, weight, monomial)
                 active.remove(root)
             elif root not in self._zeros:
                 if proof and j != root:
                     steps.extend(self._paths(j, root)[root])
-                wr, wi = weights.get(root, zero)
-                weights[root] = wr + weight[0], wi + weight[1]
+                key = root, monomial
+                wr, wi = weights.get(key, zero)
+                weights[key] = wr + weight[0], wi + weight[1]
             elif proof and j != self._zeros[root]:
                 zero_witness = self._zeros[root]
                 steps.extend(self._paths(j, zero_witness)[zero_witness])
@@ -412,9 +429,9 @@ class OperatorEGraph:
             expand(i, (Fraction(1), Fraction(0)))
         operands = tuple(
             sorted(
-                (root, w)
-                for root, w in weights.items()
-                if w != zero or _checks_inverse_domain(self._terms[root].operator)
+                ((root, symbols), w)
+                for (root, symbols), w in weights.items()
+                if w != zero or symbols or _checks_inverse_domain(self._terms[root].operator)
             )
         )
         return (op.shape, op.dtype, op.properties, operands), tuple(steps), tuple(reads)
@@ -548,10 +565,11 @@ class OperatorEGraph:
                 # Keep a concrete witness for reductions that match Zero directly.
                 self._intern(Zero(op.shape, op.dtype))
             elif len(operands) == 1:
-                ((child, weight),) = operands
+                (((child, symbols), weight),) = operands
                 operand = self._terms[child].operator
                 if (
-                    weight == (1, 0)
+                    not symbols
+                    and weight == (1, 0)
                     and (op.shape, op.dtype) == (operand.shape, operand.dtype)
                     and self.find(i) != child
                 ):
@@ -640,6 +658,8 @@ class OperatorEGraph:
     def union(self, a: int, b: int, step: RewriteStep | None = None) -> int:
         if self._terms[a].operator.shape != self._terms[b].operator.shape:
             raise ValueError("cannot equate operators with different matrix shapes")
+        if step is not None and step.rule.kind == "equivalence":
+            _check_equivalence(step.source, step.result, matrix_cut=step.rule.matrix_cut)
         if step is not None:
             source, result = self._intern(step.source), self._intern(step.result)
             self.rebuild()
@@ -876,32 +896,6 @@ class OperatorEGraph:
             stack = self._construct_stack(term.operator, self._terms[children[0]].operator)
             return (stack, ()) if stack is not None else None
         candidates = tuple(self._terms[j].operator for j in children)
-        replacements = iter(candidates)
-
-        def fields(node):
-            changes = {}
-            for field in dataclass_fields(type(node)):
-                if field.metadata.get("static"):
-                    continue
-                value = getattr(node, field.name)
-                new = substitute(value)
-                if new is not value:
-                    changes[field.name] = new
-            return replace(node, **changes) if changes else node
-
-        def substitute(value):
-            if isinstance(value, Operator):
-                return next(replacements)
-            if isinstance(value, Structured):
-                return fields(value)
-            if isinstance(value, (tuple, list, Mapping)):
-                entries = tuple(value.values()) if isinstance(value, Mapping) else value
-                updated = tuple(map(substitute, entries))
-                if any(a is not b for a, b in zip(entries, updated, strict=True)):
-                    parts = iter(updated)
-                    return map_container(value, lambda _, item: next(parts))
-            return value
-
         opaque = term.opaque or any(self._terms[j].opaque for j in children)
         available = {id(a): a for op in (term.operator, *candidates) for a in array_leaves(op)}
         inputs = tuple(a for a in available.values() if isinstance(a, Value))
@@ -919,14 +913,15 @@ class OperatorEGraph:
                     for candidate in candidates
                 )
                 with Builder(tuple(placeholders.values())) as trial:
-                    self._canonical_constructor(fields(symbolic), term, opaque=opaque)
+                    self._canonical_constructor(
+                        symbolic.with_operands(replacements), term, opaque=opaque
+                    )
                 if trial.body or trial.holes:
                     return None
-                replacements = iter(candidates)
 
             # Structured fields can require a particular representation.
             with Builder(inputs) as trace:
-                raw = fields(term.operator)
+                raw = term.operator.with_operands(candidates)
                 other = self._canonical_constructor(raw, term, opaque=opaque)
                 same_type = (other.shape, other.dtype) == (term.operator.shape, term.operator.dtype)
         except (AttributeError, TypeError, Unsupported, ValueError):
@@ -951,7 +946,7 @@ class OperatorEGraph:
             result = kron(*op.factors)
         elif type(op) is BlockDiagonal:
             result = block_diag(*op.blocks)
-        elif type(op) is Sum and term.weights is not None and not opaque:
+        elif type(op) is Sum and term.weights is not None and not opaque and not any(term.symbols):
             result = _coalesced_sum(op, term.weights)
         elif type(op) is Inverse:
             result = inv(op.operand)
@@ -996,7 +991,7 @@ class OperatorEGraph:
 
         trace = Builder(values, properties=lambda a: infer(a, self.rules, memo=self._memo))
         with trace:
-            if rule.where and not rule.where(subject):
+            if not rule.matches(subject, budget=self._remaining):
                 return
             choices = iter(rule.choices(subject) if rule.choices else ((None, None),))
         end = object()
@@ -1013,7 +1008,7 @@ class OperatorEGraph:
                 args = {"choice": choice} if label else {}
                 with trace:
                     applies = not rule.equivalent_when or rule.equivalent_when(subject, **args)
-                    results = iter(rule.body(subject, **args)) if applies else ()
+                    results = iter(rule.invoke(subject, **args)) if applies else ()
                 if not applies:
                     yield None
                 else:
@@ -1094,7 +1089,11 @@ class OperatorEGraph:
         if self._running is None:
             self._running = self._work()
         end = object()
-        saturated = next(self._running, end) is end
+        token = active_meter.set(self._incidence)
+        try:
+            saturated = next(self._running, end) is end
+        finally:
+            active_meter.reset(token)
         self.complete = saturated and not self._lift_exhausted
         if saturated:
             self._running = None
@@ -1108,12 +1107,16 @@ class OperatorEGraph:
             self._directed.clear()
             self._pending.update(dict.fromkeys(range(len(self._terms))))
             self._remaining = limits.search_budget
+            self._incidence = Meter(limits.search_budget)
             self._budget = limits.search_budget
             self._rewrites = rules
             self._lift_exhausted = False
         elif self._budget != limits.search_budget:
             if limits.search_budget > self._budget:
                 self._lift_exhausted = False
+            self._incidence.remaining = max(
+                0, self._incidence.remaining + limits.search_budget - self._budget
+            )
             self._remaining = max(0, self._remaining + limits.search_budget - self._budget)
             self._budget = limits.search_budget
 
@@ -1131,6 +1134,28 @@ class OperatorEGraph:
             self._facts.update(dict.fromkeys(range(len(self._terms))))
         self.rebuild()
         self._drain()
+
+
+class EGraph(OperatorEGraph):
+    """Strict union for public clients. Legacy manual assumptions use OperatorEGraph."""
+
+    def union(self, a, b, step=None):
+        if step is None:
+            left, right = self._terms[a].operator, self._terms[b].operator
+            _check_equivalence(left, right)
+            _check_equivalence(right, left)
+
+            # An unproved union cannot exchange inverse domains, even
+            # when both expressions have the very same storage.
+            def domains(op):
+                return tuple(part for part in operators_in(op) if part.requires_domain_check)
+
+            x, y = domains(left), domains(right)
+            if not all(
+                any(same(p, q) for q in other) for terms, other in ((x, y), (y, x)) for p in terms
+            ):
+                raise ValueError("An equivalence must preserve the inverse domain")
+        return super().union(a, b, step)
 
 
 def saturate_operators(

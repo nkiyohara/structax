@@ -194,7 +194,7 @@ def diagonal_rowwise_gram(a: TensorNetwork | Product, offset: int) -> Array:
         raise Unsupported("rowwise Gram variance supplies the main diagonal")
     basis, middle = _rowwise_gram(a)
     values = rowwise_gram_entries(basis, middle, entry_dtype(a), diagonal_only=True)
-    statuses = tuple(dict.fromkeys(code for op in operators_in(a) for code in op._stored_statuses))
+    statuses = tuple(dict.fromkeys(code for op in operators_in(a) for code in op.stored_statuses))
     return guard(values, *statuses) if statuses else values
 
 
@@ -284,7 +284,7 @@ def _wire_action(a, vector, action):
         value = k.astype(value, dtype=dtype)
     value = k.reshape(value, shape=rows + columns)
     statuses = tuple(
-        dict.fromkeys(s for op in operators_in((a, vector)) for s in op._stored_statuses)
+        dict.fromkeys(s for op in operators_in((a, vector)) for s in op.stored_statuses)
     )
     return guard(value, *statuses) if statuses else value
 
@@ -432,7 +432,7 @@ def diagonal_tensor_network(a: TensorNetwork, offset: int) -> Any:
     row, col, count = diagonal(a, offset).span()
     dtype = entry_dtype(a)
     if not count or a.coefficient == 0 or (offset and a.output_ports == a.input_ports):
-        return guard(k.zeros((count,), dtype=dtype), *a._stored_statuses)
+        return guard(k.zeros((count,), dtype=dtype), *a.stored_statuses)
     if (leaf := _wire_operator(a)) is not None:
         values = ask(diagonal(leaf, offset))
     elif not offset and a.outputs == a.inputs:
@@ -586,7 +586,7 @@ def norm_tensor_network(a: TensorNetwork, ord: str | int) -> Any:
     if ord != "fro":
         raise Unsupported("wire contraction computes the Frobenius norm")
     if a.coefficient == 0 or 0 in a.shape:
-        return guard(k.zeros((), dtype=real_dtype(a)), *a._stored_statuses)
+        return guard(k.zeros((), dtype=real_dtype(a)), *a.stored_statuses)
     dtype = working_precision(a)
     magnitude, exponent = _norm_coefficient(a.coefficient)
     if (leaf := _whole_tensor_norm_leaf(a)) is not None:
@@ -655,7 +655,7 @@ def sample_tensor_gram(a: TensorNetwork, key: Any, num_samples: int | None) -> A
     root = _tensor_gram_basis(a).H
     columns = () if num_samples is None else (num_samples,)
     draws = k.normal(key, shape=(root.shape[1], *columns), dtype=working_precision(a))
-    return guard(_apply_tensor_sample(a, root, draws, num_samples), *a._stored_statuses)
+    return guard(_apply_tensor_sample(a, root, draws, num_samples), *a.stored_statuses)
 
 
 @reduction(
@@ -670,7 +670,7 @@ def sample_tensor_diagonal(a: TensorNetwork, key: Any, num_samples: int | None) 
     shape = _tensor_sample_shape(a, num_samples)
     dtype = working_precision(a)
     if a.coefficient == 0:
-        return guard(k.zeros(shape, dtype=dtype), *a._stored_statuses)
+        return guard(k.zeros(shape, dtype=dtype), *a.stored_statuses)
     values = ask(diagonal(a))
     variances = k.real(values)
     valid = verify_promise(
@@ -682,7 +682,7 @@ def sample_tensor_diagonal(a: TensorNetwork, key: Any, num_samples: int | None) 
     roots = k.where(positive, k.sqrt(k.where(positive, variances, 1)), 0)
     draws = k.normal(key, shape=shape, dtype=dtype)
     scaled = draws * (roots if num_samples is None else roots[:, None])
-    return guard(as_original(scaled, dtype), valid, *a._stored_statuses)
+    return guard(as_original(scaled, dtype), valid, *a.stored_statuses)
 
 
 rules: tuple[Rule, ...] = (

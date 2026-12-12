@@ -14,6 +14,7 @@ from ..backends import by_name
 from ..errors import Unsupported
 from ..ir.program import Region
 from ..kernels.cost import Poly
+from .codecs import default_codecs
 from .operators import (
     _VERSION,
     _array_dtype,
@@ -259,9 +260,13 @@ def _plan_symbols(rules):
             if isinstance(value, type) and (is_dataclass(value) or issubclass(value, Enum)):
                 symbols[_type_name(value)] = value
             elif isinstance(value, forms.FactoredForm):
-                symbols[f"shape:{value.name}"] = value
+                symbols[f"shape:{value.id}@{value.version}"] = value
     for i, rule in enumerate(rules):
-        symbols[f"rule:{i}:{rule.name}"] = rule
+        symbols[f"rule:{i}:{rule.id}"] = rule
+        if rule.kind in ("factorization", "recognition"):
+            for form in rule.gives if isinstance(rule.gives, tuple) else (rule.gives,):
+                if form.element is None:
+                    symbols[f"shape:{form.id}@{form.version}"] = form
     symbols["rules"] = rules
     return symbols
 
@@ -269,9 +274,10 @@ def _plan_symbols(rules):
 class _PlanCodec:
     """Data-only object table preserving the identity of SSA values and shared goals."""
 
-    def __init__(self, rules, binding=None):
+    def __init__(self, rules, binding=None, codecs=default_codecs):
         self.binding = binding
         self.symbols = _plan_symbols(rules)
+        self.symbols.update(codecs.records)
         self.names = {id(value): name for name, value in self.symbols.items()}
         self.objects = []
         self.ids = {}
@@ -325,8 +331,8 @@ class _PlanCodec:
                 "container": "dict",
                 "items": [[self.encode(k), self.encode(v)] for k, v in value.items()],
             }
-        elif is_dataclass(value) and _type_name(type(value)) in self.symbols:
-            name = _type_name(type(value))
+        elif is_dataclass(value) and id(type(value)) in self.names:
+            name = self.names[id(type(value))]
             record = {
                 "record": name,
                 "fields": {
@@ -395,7 +401,11 @@ class _PlanCodec:
                     self.decode(v) for v in items
                 )
         elif set(record) == {"record", "fields"}:
-            kind = self.symbols[record["record"]]
+            kind = self.symbols.get(record["record"])
+            if kind is None:
+                raise ValueError(
+                    f"Unknown plan record {record['record']!r}. Check the supplied codecs."
+                )
             if not isinstance(kind, type) or not is_dataclass(kind):
                 raise ValueError("Invalid plan record")
             name = _type_name(kind)
@@ -419,7 +429,7 @@ class _PlanCodec:
         return result
 
 
-def save_plan(plan, path):
+def save_plan(plan, path, *, codecs=default_codecs):
     """Atomically store an executable plan and its selected policy as versioned JSON.
 
     Arrays and arbitrary Python callables are unsupported. The checkpoint retains
@@ -431,7 +441,7 @@ def save_plan(plan, path):
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
-    codec = _PlanCodec(plan.rules)
+    codec = _PlanCodec(plan.rules, codecs=codecs)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning))
     payload = {"root": root, "objects": codec.objects}
     document = {
@@ -446,7 +456,7 @@ def save_plan(plan, path):
     _atomic_write(path, lambda stream: stream.write((_json(document) + "\n").encode("ascii")))
 
 
-def load_plan(path, *, rules=None):
+def load_plan(path, *, rules=None, codecs=default_codecs):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
     from ..api.plans import Plan
     from ..ir import Program
@@ -469,7 +479,7 @@ def load_plan(path, *, rules=None):
         if document["checksum"] != sha256(_json(payload).encode("ascii")).hexdigest():
             raise ValueError("Plan checksum mismatch")
 
-        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])))
+        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])), codecs)
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
         if not isinstance(root, tuple):

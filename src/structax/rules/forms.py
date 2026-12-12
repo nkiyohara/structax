@@ -34,7 +34,10 @@ from math import prod, sqrt
 from operator import itemgetter, matmul
 from typing import Literal
 
+import numpy as np
+
 from ..backends import canonical_dtype
+from ..errors import RuleDefinitionError
 from ..fields import literal_one
 from ..operators import (
     DFT,
@@ -81,6 +84,24 @@ from ..properties import (
 from .core import properties_of
 
 
+def _unrecognized(subject):
+    return None
+
+
+@dataclass(frozen=True)
+class Factorization:
+    """A retained form bound to its source, producer and validation scope."""
+
+    form: "FactoredForm"
+    source: object
+    parts: tuple
+    producer: object
+    orientation: str = "plain"
+    status: tuple = ()
+    gauge: object = None
+    operator: object = None
+
+
 @dataclass(frozen=True)
 class FactoredForm:
     """A named form. `parts(a)` returns the named parts of an operator of this form, and
@@ -90,15 +111,29 @@ class FactoredForm:
     so that `explain` can call a part 'the basis of K' instead of giving its position.
     The last name repeats for the remaining parts of a variable-length family."""
 
-    name: str
-    parts: Callable[..., tuple[Operator, ...] | None] = field(compare=False)
+    name: str = field(default="", compare=False)
+    parts: Callable[..., tuple[Operator, ...] | None] = field(default=_unrecognized, compare=False)
+    id: str = field(default="", kw_only=True)
+    version: int = field(default=1, kw_only=True)
+    weakens_to: tuple["FactoredForm", ...] = field(default=(), kw_only=True, compare=False)
     element: "FactoredForm | None" = None
     part_names: tuple[str, ...] = field(default=(), compare=False, kw_only=True)
     description: str = field(default="", compare=False, kw_only=True)
 
     def __post_init__(self):
+        if not self.id and self.name:
+            object.__setattr__(self, "id", f"structax.{self.name.replace(' ', '_')}")
+        if "." not in self.id or not all(self.id.split(".")):
+            raise RuleDefinitionError("Expected a namespaced form ID")
+        if type(self.version) is not int or self.version < 1:
+            raise RuleDefinitionError("Expected a positive form version")
+        if not self.name:
+            object.__setattr__(self, "name", self.id.rsplit(".", 1)[1])
         if not self.description:
             object.__setattr__(self, "description", f"the {self.name.replace('_', ' ')} form")
+
+    def of(self, source):
+        return FormRequest(source, self)
 
 
 def each(shape: FactoredForm) -> FactoredForm:
@@ -238,11 +273,18 @@ def lowrank_split(a: Sum, i: LowRankChoice) -> tuple[Operator, Operator, Operato
     return base, left, _weighted_middle(middle, weight), right.H
 
 
+def low_rank_updates(a: Sum):
+    """Indexed witnesses in one pass over a sum, without enumerating bipartitions."""
+    for i, term in enumerate(a.terms):
+        if (rank := _lowrank_rank(term)) is not None:
+            yield i, rank
+
+
 def lowrank_choices(a: Sum) -> Iterator[tuple[tuple[str, Operator], LowRankChoice]]:
     """Group narrow updates and peel the last term of each structural class."""
     if len(a.terms) < 2:
         return
-    ranks = {i: rank for i, term in enumerate(a.terms) if (rank := _lowrank_rank(term)) is not None}
+    ranks = dict(low_rank_updates(a))
     if 1 < len(ranks) < len(a.terms) and sum(ranks.values()) < int(a.shape[0]):
         indices = tuple(ranks)
         positions = ", ".join(map(str, indices))
@@ -423,6 +465,24 @@ def lowrank_core(base, left, right, weight, dtype):
     return core
 
 
+def gram_norm_sources(a):
+    """Return small matrices with the same largest eigenvalue as I + w U Uᴴ.
+
+    For positive w the two Gram spectra differ only in the multiplicity of
+    one. A retained dense core therefore supplies a lower norm endpoint.
+    """
+    if not isinstance(a, Sum) or len(a.terms) != 2:
+        return
+    for i in lowrank_terms(a):
+        base = lowrank_base(a, i)
+        if not isinstance(base, Identity) or not _positive_literal(a.weights[i]):
+            continue
+        _, left, middle, right, weight = weighted_lowrank_parts(a, i)
+        if isinstance(middle, Identity) and adjoint_update_bases(left, right):
+            left, right = lowrank_factors(left, middle, right)
+            yield lowrank_core(base, left, right, weight, a.dtype)
+
+
 def lowrank_gram_root(base, basis):
     """The positive semidefinite square root of Uᴴ A⁻¹ U."""
     gram = basis.H @ lowrank_base_inverse(base) @ basis
@@ -584,6 +644,25 @@ def _unitary_reduction(a, band):
 
 
 dense = FactoredForm("dense", _dense, description="a dense matrix", part_names=("matrix",))
+working_dense = FactoredForm(
+    "dense in working precision",
+    lambda a: (a,) if isinstance(a, Dense) and a.dtype.kind in "fc" else None,
+    part_names=dense.part_names,
+)
+
+
+def stored_matrix(a: Operator) -> tuple[FormRequest, ...]:
+    """A request for `a` as a stored matrix. A `Dense` meets it as it is; anything else
+    is formed, within `Limits.max_dense_entries`."""
+    dtype = a.dtype
+    shape = (
+        working_dense
+        if not isinstance(a, Dense) and isinstance(dtype, np.dtype) and dtype.kind in "iu"
+        else dense
+    )
+    return (FormRequest(a, shape),)
+
+
 diagonal = FactoredForm(
     "diagonal",
     lambda a: (a,) if isinstance(a, (Diagonal, Identity)) else None,

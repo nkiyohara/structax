@@ -135,7 +135,7 @@ def _verify_dense(a):
         return verify_promise(symplectic, a, kernels.all(kernels.isfinite(entries)))
     # The two diagonal blocks of J are zero. In the off-diagonal blocks the
     # signed diagonal entries are +1 and −1, in coordinate order.
-    j_entries = SymplecticForm.action(entries, m)
+    j_entries = SymplecticForm.block_action(entries, m)
     gram = entries.T @ j_entries
     row = kernels.arange(entries, n=2 * m)[:, None]
     column = kernels.arange(entries, n=2 * m)
@@ -189,10 +189,10 @@ def solve_symplectic(a: Inverse, vector):
         result = kernels.astype(vector, dtype=dtype)
     else:
         image = ask(
-            apply(a.operand.T, SymplecticForm.action(kernels.astype(vector, dtype=dtype), m)),
+            apply(a.operand.T, SymplecticForm.block_action(kernels.astype(vector, dtype=dtype), m)),
             per_column=True,
         )
-        result = SymplecticForm.action(image, m, transpose=True)
+        result = SymplecticForm.block_action(image, m, transpose=True)
     return guard(result, *_certificates(a.operand))
 
 

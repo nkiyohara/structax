@@ -394,6 +394,7 @@ def _bound_cases(large, small):
     from structax import operators as op
     from structax.algebra.network import TensorSlice
     from structax.functions.compatible import _KernelShift
+    from structax.operators.base import Oriented
     from structax.structures import _semiseparable as semi
     from structax.structures import hierarchical as hier
     from structax.structures import sparse_direct as sparse
@@ -452,6 +453,7 @@ def _bound_cases(large, small):
         large,
         (
             op.Dense(m),
+            Oriented(op.Dense(m), "adjoint"),
             TensorSlice(np.stack((one, m), axis=1), axis=1, index=1),
             stx.einsum("ij->ij", m),
             d,

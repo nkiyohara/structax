@@ -116,7 +116,7 @@ def _exponential_linearization(a, held):
         for j, (axis, weight) in enumerate(zip(axes, weights, strict=True)):
             variable = _weighted_axis(axis, weight)
             factors = (*fixed[:j], variable, *fixed[j + 1 :])
-            value = value + scale * Kronecker(factors)._apply_parts(
+            value = value + scale * Kronecker(factors).action(
                 b,
                 lambda part, x: (
                     polynomial_action(variable, x, *polynomials[j])

@@ -18,11 +18,13 @@ from ..operators import (
     multi_dot,
 )
 from ..planner.internal_queries import ResidualAction
+from ..properties import positive_semidefinite
 from ..queries import Apply, DiagonalEntries, apply, norm, solve
 from . import derivatives, forms, tangents
 from .core import (
     Pullback,
     derivative,
+    properties_of,
     reduction,
     rewrite,
     tangent,
@@ -173,7 +175,7 @@ def apply_push_through(a: Product, vector, *, choice):
         coefficient = a.factors[i].operand
         rhs = ask(apply(basis, vector), per_column=True)
         restored = ask(ResidualAction(operator=coefficient, vector=value), per_column=True)
-        bound = coefficient.norm_bound()
+        bound = coefficient.norm_bounds().lower
         if (
             bound is None
             and isinstance(middle, Identity)
@@ -186,7 +188,21 @@ def apply_push_through(a: Product, vector, *, choice):
             complement = kernels.constant(
                 value=int(basis.shape[0] - basis.shape[1]) ** 0.5, dtype=core_norm.dtype
             )
-            bound = column_norm(kernels.concatenate((core_norm[None], complement[None])))
+            bound = (
+                column_norm(kernels.concatenate((core_norm[None], complement[None])))
+                / max(1, int(coefficient.shape[0])) ** 0.5
+            )
+        elif (
+            bound is None
+            and isinstance(middle, Identity)
+            and literal_one(weight)
+            and len(base.terms) == 1
+            and literal_one(base.weights[0])
+            and positive_semidefinite in properties_of(base.terms[0])
+        ):
+            # For positive semidefinite A the largest eigenvalue cannot
+            # decrease under the matched update A + U Uᴴ.
+            bound = base.terms[0].norm_bounds().lower
         error, residual, rhs_norm = backward_error_metrics(restored, value, rhs, bound)
         measure("backward_error", error)
         measure("residual_norm", residual)

@@ -463,9 +463,8 @@ def test_push_through_implicit_basis_norm(backend, check, complex_):
     rhs = v @ b
     assert_ok_value(answer, np.linalg.solve(matrix, rhs), rtol=2e-12, atol=2e-12)
     if check:
-        denominator = np.linalg.norm(matrix, "fro") * np.linalg.norm(
-            to_host_array(answer.value), axis=0
-        )
+        lower = np.linalg.norm(matrix, "fro") / np.sqrt(n)
+        denominator = lower * np.linalg.norm(to_host_array(answer.value), axis=0)
         denominator += np.linalg.norm(rhs, axis=0)
         np.testing.assert_allclose(
             to_host_array(answer.diagnostics.backward_error),

@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 910 default rules, each one fact of numerical linear algebra,
+Structax has 914 default rules, each one fact of numerical linear algebra,
 and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 902 cite one of the
+row of this page. Each rule cites a Lean 4 theorem: 906 cite one of the
 610 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. The library has no `sorry` and no new axioms; see
 [Lean proofs](lean-proofs.md).
@@ -12,8 +12,8 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | Kind | Rules | Meaning |
 |---|---|---|
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 112 | Computes an equal operator of a named form |
-| `reduction` | 430 | Answers a query from smaller queries |
+| `factorization` | 113 | Computes an equal operator of a named form |
+| `reduction` | 433 | Answers a query from smaller queries |
 | `fact` | 135 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
 | `tangent` | 91 | Gives the tangent of a query |
@@ -80,6 +80,30 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `Structax.Tiled` | 5 |
 | `Structax.Updates` | 8 |
 | `Structax.WaveletSketch` | 2 |
+
+## `structax.families.dense`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `cholesky` | factorization | A = L Lᴴ with L lower triangular. | `Structax.Dense.cholesky` |
+| `eigh` | factorization | A = Q Λ Qᴴ with Q unitary and Λ real, reading the lower triangle only. | `Structax.Dense.eigh` |
+| `form_dense_product` | factorization | Store the matrix product once for every use of this form. | `Structax.Protocols.entries_product` |
+| `lq` | factorization | A = L Qᴴ with L lower triangular and Q of orthonormal columns, for a wide matrix of full row rank. | `Structax.Dense.lq` |
+| `lu` | factorization | A = P L U with partial pivoting, for a square matrix. | `Structax.Dense.lu` |
+| `qr` | factorization | A = Q R with Q of orthonormal columns and R upper triangular, for a tall matrix of full column rank. | `Structax.Dense.qr` |
+| `svd` | factorization | A = U Σ Vᴴ with U and V of orthonormal columns and Σ diagonal, nonnegative and decreasing, for a matrix of any shape and rank. | `Structax.Dense.svd` |
+| `apply_shared_contraction` | reduction | Contract the two common matrix generators before the varying vector. | `Structax.Hypergraph.monoidal_interchange` |
+| `apply_shared_product` | reduction | Apply the retained matrix to each RHS with its own status. | `Structax.Closure.mul_mulVec` |
+| `stacked_product` | reduction | Apply the factors to a block of columns and project each independent result. | `Structax.Krylov.shared_action` |
+
+## `structax.families.dense.updates`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `updated_cholesky` | factorization | A saved root plus a Hermitian low-rank term has an updated root when every pivot holds. | `Structax.FactorUpdates.cholesky_update` |
+| `updated_qr` | factorization | A saved thin QR plus a low-rank term has a thin QR obtained by Givens rotations. | `Structax.FactorUpdates.qr_update` |
+| `banded_qr_lstsq` | reduction | An orthonormal basis times an invertible banded core is fitted by R⁻¹ Qᴴ b. | `Structax.FactorUpdates.banded_qr_lstsq_residual` |
+| `dense_entries_triangular` | reduction | Read a stored triangle, including its orientation and unit diagonal. | `Structax.FactorUpdates.matrix_triangular` |
 
 ## `structax.functions.compatible`
 
@@ -479,29 +503,15 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `normal_function_chain` | reduction | A chain of scalar matrix functions maps the eigenvalues in one unitary basis. | `Structax.Derivatives.normal_function_chain` |
 | `trace_normal_product` | reduction | Contract a single matrix function in a cyclic product in its unitary eigenbasis. | `Structax.Derivatives.trace_cyclic_function_product` |
 
-## `structax.rules.factor_updates`
-
-| Rule | Kind | Statement | Lean theorem |
-|---|---|---|---|
-| `updated_cholesky` | factorization | A saved root plus a Hermitian low-rank term has an updated root when every pivot holds. | `Structax.FactorUpdates.cholesky_update` |
-| `updated_qr` | factorization | A saved thin QR plus a low-rank term has a thin QR obtained by Givens rotations. | `Structax.FactorUpdates.qr_update` |
-| `banded_qr_lstsq` | reduction | An orthonormal basis times an invertible banded core is fitted by R⁻¹ Qᴴ b. | `Structax.FactorUpdates.banded_qr_lstsq_residual` |
-| `dense_entries_triangular` | reduction | Read a stored triangle, including its orientation and unit diagonal. | `Structax.FactorUpdates.matrix_triangular` |
-
 ## `structax.rules.factorizations`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `cholesky` | factorization | A = L Lᴴ with L lower triangular. | `Structax.Dense.cholesky` |
-| `eigh` | factorization | A = Q Λ Qᴴ with Q unitary and Λ real, reading the lower triangle only. | `Structax.Dense.eigh` |
-| `lq` | factorization | A = L Qᴴ with L lower triangular and Q of orthonormal columns, for a wide matrix of full row rank. | `Structax.Dense.lq` |
-| `lu` | factorization | A = P L U with partial pivoting, for a square matrix. | `Structax.Dense.lu` |
 | `materialize_dense` | factorization | Any operator with an action equals the stored matrix of that action. | `Structax.Dense.form` |
 | `materialize_working_dense` | factorization | Form the matrix of the operator acting on vectors in its working precision. | `Structax.Dense.form` |
 | `merge_diagonals` | factorization | Sums, products and Kronecker products of diagonal matrices are diagonal. | `Structax.Closure.diagonal_algebra` |
 | `multiply_entrywise` | factorization | The entrywise product of two stored matrices is the stored matrix of their entrywise products. | `Structax.Dense.hadamard` |
 | `pencil` | factorization | A = X Xᴴ and B = X Λ Xᴴ with one invertible X and Λ real. | `Structax.Dense.pencil` |
-| `qr` | factorization | A = Q R with Q of orthonormal columns and R upper triangular, for a tall matrix of full column rank. | `Structax.Dense.qr` |
 | `separate_axes` | factorization | Σₜ wₜ ⊗ₐ Mₜₐ = (⊗ₐ Xₐ) (Σₜ wₜ ⊗ₐ Dₜₐ) (⊗ₐ Xₐ)ᴴ when the factors on each axis reduce jointly, Mₜₐ = Xₐ Dₜₐ Xₐᴴ. | `Structax.Separable.separate_axes` |
 | `separate_eigen_axes` | factorization | Joint unitary bases give the eigenvalues of a sum of Kronecker products. | `Structax.Separable.separate_axes` |
 | `separate_one_axis` | factorization | Σₜ wₜ Mₜ ⊗ Nₜ = (X ⊗ I) (⊕ᵢ Σₜ wₜ dₜᵢ Nₜ) (X ⊗ I)ᴴ when the factors on one axis reduce jointly, Mₜ = X Dₜ Xᴴ with Dₜ = diag(dₜ). | `Structax.Separable.separate_one_axis` |
@@ -511,7 +521,6 @@ This page is generated from `structax.rules.default_rules` and the Lean library.
 | `sqrt_factor_diagonal` | factorization | diag(d) = S Sᴴ with S = diag(√d), for finite d > 0. | `Structax.Diagonal.root` |
 | `sqrt_factor_inverse` | factorization | A⁻¹ = S⁻ᴴ S⁻¹ when A = S Sᴴ with S square and invertible, so S⁻ᴴ is a root of A⁻¹: the root of A serves its inverse, with no factorization of A⁻¹. | `Structax.Closure.root_inverse` |
 | `sqrt_factor_kron` | factorization | kron(A₁, …, A_k) = S Sᴴ with S = kron(S₁, …, S_k) when each Aᵢ = Sᵢ Sᵢᴴ, since the Kronecker product is multiplicative and commutes with the adjoint. | `Structax.Kron.root` |
-| `svd` | factorization | A = U Σ Vᴴ with U and V of orthonormal columns and Σ diagonal, nonnegative and decreasing, for a matrix of any shape and rank. | `Structax.Dense.svd` |
 | `sqrt_factor_stored_gram` | reduction | Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint. | `Structax.SelectionLowRank.stored_gram_root` |
 
 ## `structax.rules.facts`

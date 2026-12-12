@@ -12,74 +12,21 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 from array_api_compat import is_jax_array, is_torch_array
 
-from ..algebra import Axis, Signature, TensorNetwork, TensorNode, TensorSpace, Wire
+from ..algebra import TensorNetwork, TensorNode, Wire
 from ..backends import by_name, canonical_dtype, use_backend
 from ..errors import Unsupported
-from ..fields import Structured
 from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
 from ..operators import MatrixFunction, Operator
-from ..properties import Property
-from ..structures.sparse_direct import SparseAnalysis, SparseOrdering, SparseQRAnalysis
+from .codecs import default_codecs, enum_records
+from .codecs import operator_records as _record_types
+from .codecs import qualified_name as _type_name
 
 _VERSION = 1
 
 
 def _library_version():
     return import_module("structax").__version__
-
-
-def _record_types():
-    """Discover stored operator records after the public package loads its families."""
-    import_module("structax")
-    records = {
-        kind.__name__: kind
-        for kind in (
-            Property,
-            MatrixFunction,
-            SparseAnalysis,
-            SparseQRAnalysis,
-            Axis,
-            TensorNode,
-            *(
-                kind
-                for kind in TensorNode.__subclasses__()
-                if kind.__module__ == TensorNode.__module__
-            ),
-            Signature,
-            TensorSpace,
-            Wire,
-        )
-    }
-    for kind in Structured.__subclasses__():
-        if kind.__module__ == "structax.structures.hierarchical.operators" and kind.__name__ in {
-            "_ULVNode",
-            "_SymmetricNode",
-            "_InverseNode",
-        }:
-            records[kind.__name__] = kind
-    pending = list(Operator.__subclasses__())
-    seen = set()
-    while pending:
-        kind = pending.pop()
-        if kind in seen:
-            continue
-        seen.add(kind)
-        pending.extend(kind.__subclasses__())
-        if (
-            not kind.__module__.startswith("structax.")
-            or kind.shape is Operator.shape
-            or not kind._serializable
-        ):
-            continue
-        name = kind.__name__
-        if name in records and records[name] is not kind:
-            raise ValueError(
-                f"Duplicate checkpoint record name {name!r}: "
-                f"{_type_name(records[name])} and {_type_name(kind)}"
-            )
-        records[name] = kind
-    return records
 
 
 def _json(value):
@@ -102,10 +49,6 @@ def _record(value, encode):
         else:
             parts[field.name] = encode(part)
     return parts
-
-
-def _type_name(kind):
-    return f"{kind.__module__}.{kind.__qualname__}"
 
 
 def _restore_tensor_network(parts, coefficient_type):
@@ -158,7 +101,7 @@ def _encode(value, array=None, *, records=None):
             return int(value)
         return {"formula": str(value), "value": child(value.value)}
     if isinstance(value, Enum):
-        if array is None or kind is SparseOrdering:
+        if array is None or enum_records.get(_type_name(kind)) is kind:
             return {"enum": [_type_name(kind), child(value.value)]}
     if isinstance(value, tuple):
         return {"tuple": list(map(child, value))}
@@ -173,6 +116,10 @@ def _encode(value, array=None, *, records=None):
     name = kind.__name__
     if name not in records:
         name = name.lstrip("_")
+    if records.get(name) is not kind:
+        name = next(
+            (k for k, t in records.items() if t is kind and k.startswith("operator:")), name
+        )
     if records.get(name) is kind:
         return {"record": [name, _record(value, child)]}
     if array is None:
@@ -222,8 +169,8 @@ def _decode(value, array, *, records=None):
         return _array_dtype(data)
     if tag == "scalar":
         return _decode_scalar(data)
-    if tag == "enum" and data[0] == _type_name(SparseOrdering):
-        return SparseOrdering(child(data[1]))
+    if tag == "enum" and data[0] in enum_records:
+        return enum_records[data[0]](child(data[1]))
     if tag in ("tuple", "list", "frozenset"):
         return {"tuple": tuple, "list": list, "frozenset": frozenset}[tag](map(child, data))
     if tag == "dict":
@@ -283,7 +230,7 @@ def _atomic_write(path, write):
             temp.unlink(missing_ok=True)
 
 
-def save_operator(operator: Operator, path) -> None:
+def save_operator(operator: Operator, path, *, codecs=default_codecs) -> None:
     """Save an operator to a NumPy archive with a versioned JSON manifest."""
     if not isinstance(operator, Operator):
         raise TypeError("save_operator expects a Structax operator")
@@ -301,7 +248,7 @@ def save_operator(operator: Operator, path) -> None:
     manifest = {
         "version": _VERSION,
         "library_version": _library_version(),
-        "operator": _encode(operator, store),
+        "operator": _encode(operator, store, records={**_record_types(), **codecs.records}),
     }
     arrays["manifest"] = np.frombuffer(_json(manifest).encode("ascii"), dtype=np.uint8)
     _atomic_write(path, lambda stream: np.savez_compressed(stream, **arrays))
@@ -322,7 +269,7 @@ def _converter(backend):
     raise Unsupported(f"Cannot restore arrays for backend {backend!r}")
 
 
-def load_operator(path, *, backend: str = "jax") -> Operator:
+def load_operator(path, *, backend: str = "jax", codecs=default_codecs) -> Operator:
     """Load an operator and preserve its array dtypes on the selected backend.
 
     Each record must contain exactly the fields written by `save_operator`.
@@ -357,7 +304,9 @@ def load_operator(path, *, backend: str = "jax") -> Operator:
                     arrays[index] = target
                 return arrays[index]
 
-            operator = _decode(manifest["operator"], restore)
+            operator = _decode(
+                manifest["operator"], restore, records={**_record_types(), **codecs.records}
+            )
             if not isinstance(operator, Operator):
                 raise ValueError("The checkpoint does not contain an operator")
             return operator

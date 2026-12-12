@@ -247,7 +247,7 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
                 raise ValueError(f"repeated index {label!r} has different axis sizes in {term!r}")
             occurrences[label].append(offset + w)
         wires.extend(g.wires)
-        factors.extend(f.rewire(range(offset, len(wires))) for f in g._generators)
+        factors.extend(f.rewire(range(offset, len(wires))) for f in g.generators)
         scalar *= g.coefficient
 
     rows, cols = _output(rhs if arrow else None, occurrences, out_axes, in_axes)

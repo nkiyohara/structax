@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import reduce
-from math import pi, sqrt
+from math import ceil, log2, pi, sqrt
 from operator import add
 from typing import ClassVar
 
@@ -30,6 +30,7 @@ from .helpers import (
     checked_psd_diagonal,
     promote_dtypes,
 )
+from .traversal import ActionCost, NormBounds
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -39,6 +40,12 @@ class Dense(Leaf):
     _serializable: ClassVar[bool] = True
 
     matrix: Array
+
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(m * n, m, m * n + n, matrix_available=True)
+        return None
 
     @property
     def shape(self):
@@ -55,6 +62,10 @@ class Dense(Leaf):
         off = kernels.where(kernels.eq(index[:, None], index), 0, kernels.abs(entries))
         return d, kernels.sum(off, axis=1)
 
+    def norm_bounds(self):
+        lower = kernels.max(kernels.abs(self.matrix)) if all(map(int, self.shape)) else 0
+        return NormBounds(lower=lower, upper=self.norm_bound())
+
     def norm_bound(self):
         return _matrix_bound(self.matrix)
 
@@ -70,6 +81,12 @@ class Diagonal(Leaf):
 
     values: Array
 
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(n, m, 2 * n)
+        return None
+
     @property
     def shape(self):
         return (self.values.shape[0], self.values.shape[0])
@@ -83,6 +100,10 @@ class Diagonal(Leaf):
         if self.orientation in ("adjoint", "conjugate"):
             d = kernels.conj(d)
         return d, kernels.zeros(d.shape, dtype=kernels.real(d).dtype, like=d)
+
+    def norm_bounds(self):
+        value = self.norm_bound()
+        return NormBounds(value, value)
 
     def norm_bound(self):
         return kernels.max(kernels.abs(self.values)) if int(self.shape[0]) else 0
@@ -107,6 +128,12 @@ class Identity(Leaf):
     n: int = static()
     scalar_type: DType = static(default=None)
 
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(n, m, 2 * n)
+        return None
+
     @property
     def shape(self):
         return (self.n, self.n)
@@ -115,8 +142,14 @@ class Identity(Leaf):
     def dtype(self):
         return self.scalar_type
 
+    intrinsic_isometry = True
+
+    def norm_bounds(self):
+        value = self.norm_bound()
+        return NormBounds(value, value)
+
     def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
+        return kernels.constant(value=int(all(map(int, self.shape))), dtype="real")
 
     def matvec(self, x):
         dtype = promote_dtypes(self.dtype, canonical_dtype(x))
@@ -136,6 +169,12 @@ class Triangular(Leaf):
     matrix: Array
     lower: bool = static(default=True)
     unit: bool = static(default=False)
+
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(n * n // 2, n, 2 * n)
+        return None
 
     @property
     def shape(self):
@@ -191,6 +230,12 @@ class Orthonormal(Leaf):
 
     matrix: Array
 
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(m * n, m, m * n + n, matrix_available=True)
+        return None
+
     @property
     def shape(self):
         return self._size(self.matrix.shape)
@@ -199,8 +244,16 @@ class Orthonormal(Leaf):
     def dtype(self):
         return canonical_dtype(self.matrix)
 
+    @property
+    def intrinsic_isometry(self):
+        return self.shape[0] >= self.shape[1]
+
+    def norm_bounds(self):
+        value = self.norm_bound()
+        return NormBounds(value, value)
+
     def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
+        return kernels.constant(value=int(all(map(int, self.shape))), dtype="real")
 
     def matvec(self, x):
         return kernels.matmul(self.oriented(self.matrix), x)
@@ -445,6 +498,12 @@ class Zero(Leaf):
     size: tuple[int, int] = static()
     scalar_type: DType = static(default=None)
 
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(n, m, 2 * n)
+        return None
+
     @property
     def shape(self):
         return self._size(self.size)
@@ -452,6 +511,10 @@ class Zero(Leaf):
     @property
     def dtype(self):
         return self.scalar_type
+
+    def norm_bounds(self):
+        value = self.norm_bound()
+        return NormBounds(value, value)
 
     def norm_bound(self):
         return kernels.constant(value=0, dtype="real")
@@ -470,6 +533,12 @@ class Circulant(Leaf):
     _serializable: ClassVar[bool] = True
 
     column: Array
+
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(3 * n * max(1, ceil(log2(max(n, 1)))), n, 2 * n)
+        return None
 
     @property
     def shape(self):
@@ -554,6 +623,12 @@ class Banded(Leaf):
 
     bands: tuple[Array, ...]
     offsets: tuple[int, ...] = static()
+
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(len(self.offsets) * n, m, len(self.offsets) * n + n)
+        return None
 
     @property
     def shape(self):
@@ -669,6 +744,12 @@ class DFT(Leaf):
     n: int = static()
     scalar_type: DType = static(default="complex", kw_only=True)
 
+    def direct_cost(self, query):
+        if query == "apply":
+            m, n = map(int, self.shape)
+            return ActionCost(3 * n * max(1, ceil(log2(max(n, 1)))), n, 2 * n)
+        return None
+
     @property
     def shape(self):
         return self.n, self.n
@@ -677,8 +758,14 @@ class DFT(Leaf):
     def dtype(self):
         return self.scalar_type
 
+    intrinsic_isometry = True
+
+    def norm_bounds(self):
+        value = self.norm_bound()
+        return NormBounds(value, value)
+
     def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
+        return kernels.constant(value=int(all(map(int, self.shape))), dtype="real")
 
     def matvec(self, x):
         if isinstance(self.scalar_type, np.dtype):
@@ -714,8 +801,14 @@ class DST(Leaf):
     def dtype(self):
         return self.scalar_type
 
+    intrinsic_isometry = True
+
+    def norm_bounds(self):
+        value = self.norm_bound()
+        return NormBounds(value, value)
+
     def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
+        return kernels.constant(value=int(all(map(int, self.shape))), dtype="real")
 
     def matvec(self, x):
         return kernels.dst(action_input(self, x))
@@ -748,8 +841,14 @@ class DCT(Leaf):
     def dtype(self):
         return "real"
 
+    intrinsic_isometry = True
+
+    def norm_bounds(self):
+        value = self.norm_bound()
+        return NormBounds(value, value)
+
     def norm_bound(self):
-        return kernels.constant(value=1, dtype="real")
+        return kernels.constant(value=int(all(map(int, self.shape))), dtype="real")
 
     def matvec(self, x):
         x = kernels.astype(x, dtype=working_dtype(self.dtype, canonical_dtype(x)))
@@ -839,10 +938,10 @@ class SymplecticForm(Operator):
         return replace(self, transposed=not self.transposed)
 
     def matvec(self, x):
-        return self.action(action_input(self, x), self.m, self.transposed)
+        return self.block_action(action_input(self, x), self.m, self.transposed)
 
     @staticmethod
-    def action(x, m, transpose=False):
+    def block_action(x, m, transpose=False):
         if not m:
             return x
         q, p = x[:m], x[m:]

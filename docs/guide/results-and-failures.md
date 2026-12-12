@@ -30,14 +30,14 @@ x, logdet = stx.compute((K_inv @ y, stx.logdet(K)))
 print(x.shape, logdet.shape)
 
 x, logdet = stx.results((K_inv @ y, stx.logdet(K)))
-print(x.status_name, x.ok, bool(x.diagnostics.backward_error < 1e-15))
+print(x.status_name, x.ok, bool(x.diagnostics.backward_error < 1e-13))
 print(x)
 ```
 
 ```text
 (200,) ()
 OK True True
-Result(value=(200,) float64, status=OK, backward_error=8.39e-18, residual_norm=1e-13, rhs_norm=15.1)
+Result(value=(200,) float64, status=OK, backward_error=3.32e-15, residual_norm=1e-13, rhs_norm=15.1)
 ```
 
 `result.ok` is true when every entry of the status is `OK`, and `result.status_name`
@@ -54,11 +54,15 @@ solve reports the per-column diagnostic
 
 $$
 \eta = \frac{\|r\|_2}{M\|x\|_2 + \|b\|_2},
-\qquad M \geq \|A\|_2 .
+\qquad 0 \leq M \leq \|A\|_2 .
 $$
 
-Here $M$ is the available structural norm bound. A loose upper bound makes
-the ratio smaller. With no bound the denominator uses $\|Ax\|_2+\|b\|_2$.
+A lower bound $M$ makes this an upper estimate of joint backward error.
+For example, every stored entry supplies a lower bound through its magnitude.
+A computed Frobenius norm of an $m \times n$ matrix supplies
+$\|A\|_F/\sqrt{\min(m,n)}$. If the lower endpoint is unknown the check reuses
+$\|Ax\|_2$ in place of $M\|x\|_2$. These implications assume exact arithmetic
+and the stated structural promises. A loose upper bound cannot justify acceptance.
 A zero numerator and denominator give zero. The default direct check compares
 the diagnostic with $8n\epsilon$ in working precision. For CG the independent
 check instead requires $\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.

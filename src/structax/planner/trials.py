@@ -71,6 +71,7 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
             source_properties=engine.properties(a),
             limits=limits,
             iterations=method.max_iterations or 10 * int(a.shape[0]),
+            providers=engine.rules.of_kind("preconditioner"),
         )
     if result is None:
         return None, PreconditionerChoice(None, tuple(skipped))

@@ -12,7 +12,7 @@ from .program import Output, Program, Region
 Array = Any
 
 
-def validate_execution(program: Program, binding, *, mode: str):
+def validate_execution(program: Program, binding, *, mode: str, symbolic=False):
     """Check the frozen instruction DAG, including regions and outlined calls."""
     binding.check_current()
     seen = set()
@@ -30,6 +30,8 @@ def validate_execution(program: Program, binding, *, mode: str):
                 visit(dict(ins.static)["body"].program, here)
             dtypes = tuple(v.dtype for v in ins.inputs if hasattr(v, "dtype"))
             support = binding.supports(ins.op, dtypes=dtypes, mode=mode)
+            if symbolic and getattr(ins.op, "deferred", False):
+                continue
             if support is not True:
                 reason = "unsupported" if support is False else "unverified"
                 raise Unsupported(

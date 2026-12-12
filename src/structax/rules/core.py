@@ -33,7 +33,7 @@ from functools import cache, cached_property
 from inspect import signature
 from typing import Any, Literal, get_origin, get_type_hints
 
-from ..errors import Unsupported
+from ..errors import RuleDefinitionError, RuleError, Unsupported
 from ..ir.layout import Operand
 from ..ir.program import Value
 from ..ir.trace import current
@@ -43,15 +43,19 @@ from ..operators import Guarded, Operator
 from ..planner.internal_queries import JointQuery
 from ..properties import Property, implied
 from ..queries import Query
+from .patterns import Pattern, Predicate
 
 RuleKind = Literal[
     "equivalence",
+    "recognition",
+    "preconditioner",
     "rewrite",
     "factorization",
     "reduction",
     "fact",
     "derivative",
     "tangent",
+    "variation",
 ]
 Properties = Property | tuple[Property, ...]
 QueryTypes = type[Query] | tuple[type[Query], ...]
@@ -94,7 +98,7 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
         if operator in saved:
             return saved[operator]
         active.add(operator)
-        result = implied(operator.properties)
+        result = implied(operator.promises)
         if isinstance(operator, Guarded):
             known[operator] = result
             inherited = visit(operator.operator, operator)
@@ -198,6 +202,63 @@ class Rule:
     via: Callable[[Query], Query | None] | None = None
     equivalent_when: Callable[..., bool] | None = None
 
+    gauge: str | None = None
+    guarantee: str = "exact"
+    pattern: Any = None
+    shares: bool = False
+    matrix_cut: bool = False
+
+    @property
+    def id(self):
+        return f"{self.body.__module__}.{self.kind}.{self.name}"
+
+    @property
+    def category(self):
+        return "pullback" if self.kind == "derivative" else self.kind
+
+    @property
+    def theorem(self):
+        return self.proof
+
+    @property
+    def differentiates_forms(self):
+        return not self.holds_forms
+
+    def __post_init__(self):
+        if (
+            isinstance(self.pattern, Pattern)
+            and self.where is not None
+            and not isinstance(self.where, Predicate)
+        ):
+            raise RuleDefinitionError("Pattern guards must use static predicates")
+
+    def matches(self, subject, *, budget=None):
+        if isinstance(self.pattern, Pattern):
+            return (
+                next(
+                    self.pattern.match(
+                        subject, where=self.where, facts=properties_of, budget=budget
+                    ),
+                    None,
+                )
+                is not None
+            )
+        if self.pattern is not None and not isinstance(subject, self.pattern):
+            return False
+        return self.where is None or self.where(subject)
+
+    def invoke(self, *args, **kwargs):
+        try:
+            if isinstance(self.pattern, Pattern) and "bindings" in signature(self.body).parameters:
+                kwargs["bindings"] = next(
+                    self.pattern.match(args[0], where=self.where, facts=properties_of)
+                )
+            return self.body(*args, **kwargs)
+        except (Unsupported, RuleError):
+            raise
+        except (AttributeError, TypeError, ValueError, IndexError) as exc:
+            raise RuleError(self.id, args[0], self.query, exc) from exc
+
     @cached_property
     def _fact_properties(self):
         required = (self.when,) if isinstance(self.when, Property) else self.when
@@ -244,7 +305,15 @@ def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     return declare
 
 
-def equivalence(*, statement: str, proof: str, when: Properties = (), where=None):
+def equivalence(
+    subject=None,
+    *,
+    statement: str,
+    proof: str | None = None,
+    theorem=None,
+    when: Properties = (),
+    where=None,
+):
     """Declare an equality between typed network representations.
 
     The body takes one annotated operator and yields equivalent operators built
@@ -252,14 +321,15 @@ def equivalence(*, statement: str, proof: str, when: Properties = (), where=None
     """
 
     def declare(body):
-        if len(signature(body).parameters) != 1:
+        if len(set(signature(body).parameters) - {"bindings"}) != 1:
             raise TypeError("a network rewrite must accept one operator")
         return Rule(
             kind="equivalence",
             name=body.__name__,
             statement=statement,
             body=body,
-            proof=proof,
+            pattern=subject,
+            proof=theorem or proof,
             when=when,
             where=where,
         )
@@ -268,7 +338,9 @@ def equivalence(*, statement: str, proof: str, when: Properties = (), where=None
 
 
 def rewrite(
+    subject=None,
     *,
+    theorem=None,
     when: Properties = (),
     where: Callable[..., bool] | None = None,
     choices: Choices | None = None,
@@ -288,24 +360,54 @@ def rewrite(
     """
     return _declare(
         "rewrite",
+        pattern=subject,
         when=when,
         where=where,
         choices=choices,
         equivalent_when=equivalent_when,
-        proof=proof,
+        proof=theorem or proof,
         reference=reference,
     )
 
 
+def recognition(subject, *, gives, theorem=None, where=None):
+    """Recognize existing parts without emitting any instructions."""
+    return _declare(
+        "recognition",
+        pattern=subject,
+        gives=gives,
+        proof=theorem,
+        where=where,
+        guarantee="definitional",
+    )
+
+
+def preconditioner(subject, *, inherits=(), reference=None, where=None):
+    """Offer a scoped automatic preconditioner factory for matching operators."""
+    return _declare(
+        "preconditioner",
+        pattern=subject,
+        when=inherits,
+        reference=reference,
+        where=where,
+        guarantee="numerical",
+    )
+
+
 def factorization(
-    gives: Any,
+    subject: Any = None,
     *,
+    gives=None,
+    theorem=None,
+    guarantee="exact",
+    gauge: str | None = None,
     when: Properties = (),
     where: Callable[..., bool] | None = None,
     forms: Callable[..., Any] | None = None,
     fallback_for: Rule | None = None,
     verifies: tuple[Property, ...] = (),
     materializes_dense: bool = False,
+    shares=False,
     proof: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
@@ -329,21 +431,29 @@ def factorization(
     """
     return _declare(
         "factorization",
-        gives=gives,
+        pattern=subject if gives is not None else None,
+        gives=subject if gives is None else gives,
+        guarantee=guarantee,
+        gauge=gauge,
         when=when,
         where=where,
         forms=forms,
         fallback_for=fallback_for,
         verifies=verifies,
         materializes_dense=materializes_dense,
-        proof=proof,
+        shares=shares,
+        proof=theorem or proof,
         reference=reference,
     )
 
 
 def reduction(
     query: QueryTypes,
+    subject=None,
     *,
+    theorem=None,
+    guarantee=None,
+    shares=False,
     when: Properties = (),
     where: Callable[..., bool] | None = None,
     forms: Callable[..., Any] | None = None,
@@ -390,13 +500,22 @@ def reduction(
         batchable=batchable,
         structured_rhs=structured_rhs,
         offer=offer,
-        proof=proof,
+        proof=theorem or proof,
+        guarantee=guarantee or ("numerical" if method is not None else "exact"),
+        shares=shares,
+        pattern=subject,
         reference=reference,
     )
 
 
 def fusion(
-    groups, *, producers: tuple[Rule, ...] = (), when: Properties = (), proof=None, reference=None
+    groups,
+    *,
+    producers: tuple[Rule, ...] = (),
+    when: Properties = (),
+    proof=None,
+    theorem=None,
+    reference=None,
 ):
     """Answer several queries with one computation.
 
@@ -420,7 +539,7 @@ def fusion(
         groups=groups,
         producers=producers,
         when=when,
-        proof=proof,
+        proof=theorem or proof,
         reference=reference,
     )
 
@@ -431,6 +550,7 @@ def fact(
     some: Properties = (),
     where: Callable[..., bool] | None = None,
     proof: str | None = None,
+    theorem: str | None = None,
     preserves: bool = False,
 ) -> Callable[[Callable], Rule]:
     """A property that an operator has when the parts returned by the body all have the
@@ -443,20 +563,35 @@ def fact(
     if preserves and (implies or when or some):
         raise ValueError("property forwarding requires one equivalent part and no conditions")
     return _declare(
-        "fact", implies=implies, when=when, some=some, where=where, proof=proof, preserves=preserves
+        "fact",
+        implies=implies,
+        when=when,
+        some=some,
+        where=where,
+        proof=theorem or proof,
+        preserves=preserves,
     )
+
+
+def _hold_forms(holds_forms, differentiates_forms):
+    # compat(v0.4) Retire the inverted legacy spelling with the old decorators.
+    if holds_forms is not None and differentiates_forms is not None:
+        raise RuleDefinitionError("Specify only differentiates_forms or holds_forms")
+    return not differentiates_forms if holds_forms is None else holds_forms
 
 
 def derivative(
     query: QueryTypes,
     *,
     where: Callable[[Query], bool] | None = None,
-    holds_forms: bool = True,
+    holds_forms: bool | None = None,
+    differentiates_forms: bool | None = None,
     structured_rhs: bool = False,
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
     proof: str | None = None,
+    theorem: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
     """The cotangent of a `query`, for reverse mode.
@@ -475,7 +610,7 @@ def derivative(
     query with the values retained for that call by the forward plan.
 
     The forms the plan computed are held fixed, so no factorization is differentiated.
-    With `holds_forms=False` they are instead recomputed from the varied inputs and the
+    With `differentiates_forms=True` they are instead recomputed from the varied inputs and the
     backend differentiates the factorization that gives them. That is right only for a
     quantity defined by the factor itself, which is the case of `sample` alone; an
     iteration is never differentiated either way.
@@ -484,13 +619,32 @@ def derivative(
         "derivative",
         query=query,
         where=where,
-        holds_forms=holds_forms,
+        holds_forms=_hold_forms(holds_forms, differentiates_forms),
         structured_rhs=structured_rhs,
         specializes=specializes,
         producers=producers,
         via=via,
-        proof=proof,
+        proof=theorem or proof,
         reference=reference,
+    )
+
+
+def variation(query: QueryTypes, *, tangent_space="real", producers=(), theorem=None, where=None):
+    """Define a real-linear map (primal query, answer, direction query) -> change.
+
+    Its transpose is evaluated in the real Hilbert pairing. The direction has
+    the original layout, including repeated slots. Discrete fields are fixed.
+    Scope a rule to its producers when the result depends on a chosen gauge.
+    """
+    if tangent_space != "real":
+        raise RuleDefinitionError("variation requires a real tangent space")
+    return _declare(
+        "variation",
+        query=query,
+        producers=tuple(producers),
+        proof=theorem,
+        where=where,
+        structured_rhs=True,
     )
 
 
@@ -498,11 +652,13 @@ def tangent(
     query: QueryTypes,
     *,
     where: Callable[[Query], bool] | None = None,
-    holds_forms: bool = True,
+    holds_forms: bool | None = None,
+    differentiates_forms: bool | None = None,
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
     proof: str | None = None,
+    theorem: str | None = None,
     reference: str | None = None,
 ) -> Callable[[Callable], Rule]:
     """The tangent of a `query`, for forward mode: the reverse of `derivative`.
@@ -521,11 +677,11 @@ def tangent(
         "tangent",
         query=query,
         where=where,
-        holds_forms=holds_forms,
+        holds_forms=_hold_forms(holds_forms, differentiates_forms),
         specializes=specializes,
         producers=producers,
         via=via,
-        proof=proof,
+        proof=theorem or proof,
         reference=reference,
     )
 
@@ -558,11 +714,68 @@ class Rules:
     device: str | None = None
     tf32: bool = False
 
+    @cached_property
+    def _validated(self):
+        ids = {}
+        forms = {}
+        for rule in self.rules:
+            if not isinstance(rule, Rule):
+                raise RuleDefinitionError("Expected a Rule")
+            if rule.guarantee not in ("exact", "numerical", "stochastic", "definitional"):
+                raise RuleDefinitionError(f"Invalid guarantee for {rule.id}")
+            if rule.id in ids and ids[rule.id] is not rule:
+                raise RuleDefinitionError(f"Duplicate rule ID {rule.id}")
+            ids[rule.id] = rule
+            if rule.kind in ("factorization", "recognition"):
+                for form in rule.gives if isinstance(rule.gives, tuple) else (rule.gives,):
+                    if not hasattr(form, "id"):
+                        raise RuleDefinitionError(f"Missing form for {rule.id}")
+                    key = form.id, form.version, form.element
+                    prior = forms.setdefault(key, form)
+                    if prior is not form and (
+                        prior.part_names != form.part_names
+                        or prior.weakens_to != form.weakens_to
+                        or prior.parts is not form.parts
+                        and form.element is None
+                    ):
+                        raise RuleDefinitionError(f"Conflicting definitions for {form.id}")
+        return tuple(forms.values())
+
+    def finalize(self):
+        """Validate once per immutable collection, preserving rule identity."""
+        self._validated
+        return self
+
+    def stronger_forms(self, form):
+        return tuple(f for f in self._validated if form in f.weakens_to)
+
+    def recognize(self, form, operator):
+        """Read a representation without allocating new storage or emitting work."""
+        for rule in self.of_kind("recognition"):
+            if rule.gives != form:
+                continue
+            builder = current()
+            mark = len(builder.body), len(builder.holes)
+            parts = rule.invoke(operator) if rule.matches(operator) else None
+            if mark != (len(builder.body), len(builder.holes)):
+                raise RuleError(rule.id, operator, form, "recognition emitted numerical work")
+            if parts is not None:
+                from ..fields import array_leaves
+
+                available = {id(v) for v in array_leaves(operator)}
+                if not isinstance(parts, tuple) or any(
+                    id(v) not in available for v in array_leaves(parts)
+                ):
+                    raise RuleError(rule.id, operator, form, "recognition introduced storage")
+                return parts
+        return form.parts(operator)
+
     def with_kernels(self, kernels, *, mode="eager", device=None, tf32=False):
         """Use one immutable kernel library and target for all candidate rules."""
         return Rules(self.rules, kernels, mode, device, tf32)
 
     def bind(self, backend):
+        self.finalize()
         return self.kernels.bind(backend, mode=self.mode, device=self.device, tf32=self.tf32)
 
     def __repr__(self) -> str:
@@ -726,6 +939,15 @@ class Rules:
             for r in self.differentials_for(kind, type(query))
             if (not r.producers or producer in r.producers) and (r.where is None or r.where(query))
         ]
+        if kind in ("derivative", "tangent"):
+            variations = [
+                r
+                for r in self.differentials_for("variation", type(query))
+                if (not r.producers or producer in r.producers)
+                and (r.where is None or r.where(query))
+            ]
+            if variations and not any(r.producers or r.specializes for r in matches):
+                matches = variations
         if not matches:
             raise Unsupported(f"no {kind} rule for {type(query).__name__}")
         if len(matches) > 1:

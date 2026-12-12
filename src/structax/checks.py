@@ -41,10 +41,9 @@ def hermitian(a: Array) -> Array:
 
 def backward_error(a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
     """‖b − A x‖ / (norm ‖x‖ + ‖b‖) per column, in the 2-norm, with 0/0 = 0,
-    where `norm` is an upper bound on ‖A‖ (Rigal and Gaches, Journal of the ACM 14,
-    1967). With `norm=None`, ‖A x‖ stands in for ‖A‖ ‖x‖; that is stricter and can
-    reject a stable solve of an ill-conditioned system, so it is used only when no
-    bound exists.
+    where a lower bound on ‖A‖ gives an upper bound on the relative joint
+    backward error. With `norm=None`, the action already evaluated provides
+    the directional lower estimate ‖Ax‖ ≤ ‖A‖ ‖x‖.
     """
     return backward_error_metrics(a_x, x, b, norm)[0]
 
@@ -74,6 +73,20 @@ def backward_error_metrics(a_x: Array, x: Array, b: Array, norm: Array | None):
         residual = k.ldexp(residual, -shift)
         rhs_norm = k.ldexp(rhs_norm, -shift)
     return k.div(residual, _nonzero(bound + rhs_norm)), residual_norm, original_rhs_norm
+
+
+def joint_backward_error_bound(a_x: Array, x: Array, b: Array, bounds):
+    """Upper bound on joint backward error using the original checked action.
+
+    The product ||A|| ||x|| dominates ||Ax|| even for a zero solution. A
+    supplied lower endpoint may tighten that estimate. The upper endpoint
+    cannot certify an upper bound on the ratio. This is an exact-arithmetic
+    implication conditional on the supplied action and norm evidence.
+    """
+    directional = backward_error(a_x, x, b, None)
+    if bounds.lower is None:
+        return directional
+    return -k.maximum(-directional, -backward_error(a_x, x, b, bounds.lower))
 
 
 def within_tolerance(a_x: Array, b: Array, rtol: float, atol: float) -> Array:

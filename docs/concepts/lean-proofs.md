@@ -1,7 +1,7 @@
 # Lean proofs
 
-Every rule in Structax states one identity of linear algebra, and every one of the 910
-default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 902 cite one of
+Every rule in Structax states one identity of linear algebra, and every one of the 914
+default rules cites a theorem in [Lean 4](https://lean-lang.org) for it: 906 cite one of
 the 610 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
 directly. The library is built on Mathlib and covers real and complex matrices. It has
 no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
@@ -165,7 +165,7 @@ reverse program against the derivative of the query, and each certificate carrie
 
 **Proved**, once Lean accepts the source:
 
-- the identity each of the 910 default rules states, in the library, for all sizes;
+- the identity each of the 914 default rules states, in the library, for all sizes;
 - for each certified query, that the recorded exact program computes the query's
   value, for your shapes, given the premises.
 

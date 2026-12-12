@@ -35,8 +35,27 @@ loading of every transitive closure is a later migration milestone.
 * The independent package in `tests/fixtures/foreign_scale` demonstrates
   candidate ordering, a tight formation budget, a dense reference, a plan
   checkpoint and concurrent environments. Removing its provider must make
-  the corresponding plan fail. Operator codecs and the full derivative
-  example are later extension milestones.
+  the corresponding plan fail. The companion package in
+  `tests/fixtures/foreign_update` includes a residual-only portable kernel,
+  nested differentiation and explicit codecs for cross-process restoration.
+* `Operator` exposes traversal and optional numerical capabilities. New
+  composites implement `action` and `action_variation` through the supplied
+  operand callbacks. A missing cost can be derived by tracing an implementation.
+  Missing numerical evidence stays unknown. Test each new operator with a
+  representative in `tests/support/operator_cases.py`.
+* A `FactoredForm` identifies a representation. Use `@recognition` to read
+  existing parts, `@factorization` to compute them and `Plan.factorizations`
+  to inspect selected witnesses. The first provider group lives under
+  `families/`. `provider_rules.py` supplies those bundles to the core library.
+* Keep structural equivalences free of numerical work. Forming a shared
+  product belongs in the candidate graph. Check the assembled program
+  including residuals, verification and individual output statuses. The
+  explicit `select_dag` interface reports bounded incumbents separately
+  from optimality over the generated set.
+* The experimental objective in `api/experimental.py` prices explicit
+  argument dependencies. Its `wrt` mask only changes the objective. The
+  standard API still prices forward work. The diagonal HVP and symbolic
+  solve in the tests are feasibility checks for later integration.
 * Preserve the 205 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features

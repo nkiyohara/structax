@@ -440,7 +440,7 @@ def _factor_residual(a, b, z, continuous, limits, rules):
 def _iteration_stability(a, b, continuous):
     """Certify stability of unforced modes from structural bounds."""
     xp = array_namespace(b)
-    margins = a._diagonal_margins()
+    margins = a.diagonal_margins()
     if margins is not None:
         center, radius = margins
         gap = (

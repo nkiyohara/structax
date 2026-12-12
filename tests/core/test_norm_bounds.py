@@ -75,7 +75,7 @@ def test_zero_and_nonfinite_factors(backend):
                 assert not np.isfinite(bound)
 
 
-def test_inverse_coefficient_uses_original_frobenius_norm(backend):
+def test_inverse_coefficient_uses_original_frobenius_lower_bound(backend):
     basis, _ = np.linalg.qr(np.random.default_rng(4).normal(size=(3, 3)))
     matrix = ((basis * [1.0, 1e-5, 0.5]) @ basis.T).astype(np.float32)
     eye = np.eye(3, dtype=np.float32)
@@ -85,7 +85,7 @@ def test_inverse_coefficient_uses_original_frobenius_norm(backend):
     checked = stx.results(query)
     value = np.asarray(checked.unwrap())
     expected = checked.diagnostics.residual_norm / (
-        np.linalg.norm(matrix) * np.linalg.norm(value) + np.linalg.norm(rhs)
+        np.linalg.norm(matrix) / np.sqrt(3) * np.linalg.norm(value) + np.linalg.norm(rhs)
     )
     np.testing.assert_allclose(checked.diagnostics.backward_error, expected, rtol=2e-6)
     assert np.isnan(stx.results(query, verify_residuals=False).diagnostics.backward_error)

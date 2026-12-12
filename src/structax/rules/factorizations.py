@@ -11,10 +11,9 @@ from typing import Any
 
 import numpy as np
 
-from .. import checks, kernels
+from .. import kernels
 from ..algebra import TensorNetwork
 from ..backends import canonical_dtype
-from ..checks import resolved
 from ..errors import Unsupported
 from ..fields import map_leaves
 from ..ir import ask, guard, require, verify_promise
@@ -42,37 +41,16 @@ from ..operators import (
 )
 from ..operators.builders import permutation_from_bijection
 from ..properties import (
-    full_column_rank,
-    full_row_rank,
     hermitian,
     positive_definite,
     positive_semidefinite,
     unitary,
 )
 from ..queries import SqrtFactor, apply, entry_dtype, working_precision
-from ..result import Status
 from . import core
 from . import forms as factored_forms
 from .core import factorization, reduction
 from .lowrank import capacitance_entries
-
-working_dense = factored_forms.FactoredForm(
-    "dense in working precision",
-    lambda a: (a,) if isinstance(a, Dense) and a.dtype.kind in "fc" else None,
-    part_names=factored_forms.dense.part_names,
-)
-
-
-def _stored(a: Operator) -> Any:
-    """A request for `a` as a stored matrix. A `Dense` meets it as it is; anything else
-    is formed, within `Limits.max_dense_entries`."""
-    dtype = a.dtype
-    shape = (
-        working_dense
-        if not isinstance(a, Dense) and isinstance(dtype, np.dtype) and dtype.kind in "iu"
-        else factored_forms.dense
-    )
-    return (factored_forms.FormRequest(a, shape),)
 
 
 @reduction(
@@ -139,128 +117,6 @@ def sqrt_factor_block_diagonal(a: BlockDiagonal, forms: Any) -> Operator:
     sum is multiplicative and commutes with the adjoint."""
     factor = block_diag(*(factored_forms.sqrt_factor.parts(form)[0] for form in forms))
     return factor @ factor.H
-
-
-@factorization(
-    factored_forms.sqrt_factor,
-    when=(hermitian, positive_definite),
-    verifies=(positive_definite,),
-    proof="Structax.Dense.cholesky",
-    forms=_stored,
-    reference="Golub & Van Loan, Matrix Computations, 4th ed., §4.2",
-)
-def cholesky(a: Operator, stored: Any) -> Operator:
-    """A = L Lᴴ with L lower triangular. For finite input, a breakdown refutes positive
-    definiteness given that A is Hermitian. The factorization uses the lower triangle."""
-    (form,) = stored
-    (matrix,) = factored_forms.dense.parts(form)
-    entries = matrix.matrix
-    lower = kernels.cholesky(entries)
-    finite = kernels.all(kernels.isfinite(entries))
-    valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(lower)))
-    status = kernels.where(finite, valid, int(Status.UNRESOLVED))
-    factor = triangular(guard(lower, status))
-    return matrix.in_orientation(factor @ factor.H)
-
-
-@factorization(
-    factored_forms.solvable,
-    where=lambda a: int(a.shape[0]) == int(a.shape[1]),
-    forms=_stored,
-    proof="Structax.Dense.lu",
-    reference="Golub & Van Loan, §3.4",
-)
-def lu(a: Operator, stored: Any) -> Operator:
-    """A = P L U with partial pivoting, for a square matrix."""
-    (form,) = stored
-    (matrix,) = factored_forms.dense.parts(form)
-    packed, pivots = kernels.lu(matrix.matrix)
-    packed = guard(packed, require(kernels.all(kernels.isfinite(packed))))
-    row_permutation = permutation_from_bijection(kernels.pivots_to_permutation(pivots))
-    factors = row_permutation.T @ triangular(packed, unit=True) @ triangular(packed, lower=False)
-    return matrix.in_orientation(factors)
-
-
-@factorization(
-    factored_forms.eigen,
-    when=hermitian,
-    forms=_stored,
-    proof="Structax.Dense.eigh",
-    reference="Golub & Van Loan, §8",
-)
-def eigh(a: Operator, stored: Any) -> Operator:
-    """A = Q Λ Qᴴ with Q unitary and Λ real, reading the lower triangle only."""
-    (matrix,) = factored_forms.dense.parts(stored[0])
-    entries = matrix.matrix
-    values, vectors = kernels.eigh(entries)
-    valid = kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors))
-    promises = ()
-    if isinstance(a, TensorNetwork):
-        finite = kernels.all(kernels.isfinite(entries))
-        promises = (verify_promise(hermitian, a, checks.hermitian(entries) | ~finite),)
-        valid = valid & finite
-    status = require(valid)
-    basis = orthonormal(guard(vectors, status, *promises))
-    return matrix.in_orientation(basis @ diag(guard(values, status, *promises)) @ basis.H)
-
-
-@factorization(
-    factored_forms.isometric,
-    where=lambda a: int(a.shape[0]) >= int(a.shape[1]),
-    when=full_column_rank,
-    forms=_stored,
-    proof="Structax.Dense.qr",
-    reference="Golub & Van Loan, §5.2",
-)
-def qr(a: Operator, stored: Any) -> Operator:
-    """A = Q R with Q of orthonormal columns and R upper triangular, for a tall matrix of
-    full column rank."""
-    (matrix,) = factored_forms.dense.parts(stored[0])
-    return _qr(matrix.oriented(matrix.matrix))
-
-
-@factorization(
-    factored_forms.isometric,
-    where=lambda a: int(a.shape[0]) <= int(a.shape[1]),
-    when=full_row_rank,
-    forms=_stored,
-    proof="Structax.Dense.lq",
-)
-def lq(a: Operator, stored: Any) -> Operator:
-    """A = L Qᴴ with L lower triangular and Q of orthonormal columns, for a wide matrix of
-    full row rank."""
-    (matrix,) = factored_forms.dense.parts(stored[0])
-    adjoint = matrix.H
-    return _qr(adjoint.oriented(adjoint.matrix)).H
-
-
-def _qr(matrix):
-    q, r = kernels.qr(matrix)
-    valid = require(kernels.all(kernels.isfinite(q)) & kernels.all(kernels.isfinite(r)))
-    if int(r.shape[0]):
-        valid_rank = require(resolved(kernels.diagonal(r), kernels.max(kernels.abs(r))))
-        r = guard(r, valid_rank)
-    return orthonormal(guard(q, valid)) @ triangular(r, lower=False)
-
-
-@factorization(
-    factored_forms.isometric,
-    forms=_stored,
-    proof="Structax.Dense.svd",
-    reference="Golub & Van Loan, §8.6",
-)
-def svd(a: Operator, stored: Any) -> Operator:
-    """A = U Σ Vᴴ with U and V of orthonormal columns and Σ diagonal, nonnegative and
-    decreasing, for a matrix of any shape and rank."""
-    (matrix,) = factored_forms.dense.parts(stored[0])
-    u, values, vh = kernels.svd(matrix.matrix)
-    valid = require(
-        kernels.all(kernels.isfinite(values))
-        & kernels.all(kernels.isfinite(u))
-        & kernels.all(kernels.isfinite(vh))
-    )
-    v = orthonormal(kernels.conj(kernels.transpose(vh)))
-    return matrix.in_orientation(orthonormal(u) @ diag(guard(values, valid)) @ v.H)
 
 
 def _pencil(pair: tuple[Operator, Operator]) -> bool:
@@ -343,7 +199,7 @@ def separate_repeated(operators: tuple[Operator, ...], forms: Any) -> tuple[Oper
     factored_forms.separated,
     where=_pencil,
     when=((hermitian, positive_definite), (hermitian,)),
-    forms=lambda pair: (tuple(_stored(a)[0] for a in pair),),
+    forms=lambda pair: (tuple(factored_forms.stored_matrix(a)[0] for a in pair),),
     verifies=(positive_definite,),
     proof="Structax.Dense.pencil",
     reference="Golub & Van Loan, §8.7",
@@ -600,7 +456,7 @@ def materialize_dense(a: Operator) -> Operator:
     return _form_matrix(a, entry_dtype(a))
 
 
-@factorization(working_dense, proof="Structax.Dense.form")
+@factorization(factored_forms.working_dense, proof="Structax.Dense.form")
 def materialize_working_dense(a: Operator) -> Operator:
     """Form the matrix of the operator acting on vectors in its working precision."""
     return _form_matrix(a, working_precision(a))
@@ -631,20 +487,15 @@ def matrix_action(a, dtype):
     return apply(operator, kernels.eye(n=operator.shape[1], dtype=dtype))
 
 
-rules = (
+roots = (
     sqrt_factor_stored_gram,
     sqrt_factor_diagonal,
     sqrt_factor_kron,
     sqrt_factor_block_diagonal,
     sqrt_factor_inverse,
-    qr,
-    lq,
-    svd,
-    cholesky,
-    lu,
-    materialize_dense,
-    materialize_working_dense,
-    eigh,
+)
+materializations = (materialize_dense, materialize_working_dense)
+joint = (
     separate_with_identity,
     separate_repeated,
     pencil,
@@ -656,3 +507,14 @@ rules = (
 )
 
 pending = ()
+
+
+def __getattr__(name):
+    # compat(v0.4) Existing callers import individual providers by rule name.
+    if name.startswith("_"):
+        raise AttributeError(name)
+    from ..provider_rules import dense, legacy
+
+    if name == "rules":
+        return roots + dense + materializations + joint
+    return legacy(dense, name)

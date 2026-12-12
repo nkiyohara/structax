@@ -99,6 +99,10 @@ Array = Any
 def has_nested_action(a):
     return any(
         isinstance(part, (Inverse, AppliedFunction, Pseudoinverse, NullSpace))
+        or (
+            not part.variation_from_operands
+            and type(part).action_variation is not Operator.action_variation
+        )
         for part in operators_in(a)
     )
 
@@ -114,6 +118,12 @@ def operator_variation(fixed, varied, rhs):
     """An action with the derivative of A(x) b at fixed A and b."""
     while isinstance(fixed, Factored):
         fixed = fixed.operator
+    if type(varied).action_variation is not Operator.action_variation:
+        if type(fixed) is not type(varied):
+            raise Unsupported("A nested variation requires the original operand structure")
+        return fixed.action_variation(
+            rhs, apply_operand=_apply, vary_operand=operator_variation, storage_tangent=varied
+        )
     if isinstance(varied, Inverse):
         if fixed is None:
             raise Unsupported("nested inverse differentiation needs the saved coefficient forms")
@@ -143,8 +153,6 @@ def operator_variation(fixed, varied, rhs):
         return _apply(original, change, columns=True) + operator_variation(
             original, variable, actual
         )
-    if isinstance(varied, (Block, BlockDiagonal)) or forms.structured_block_bidiagonal(varied):
-        return fixed._apply_parts(rhs, operator_variation, varied)
     if isinstance(varied, Kronecker):
         # Along each axis, d(A x) = (dA) x + A dx.
         widths = tuple(part.shape[1] for part in fixed.factors)

@@ -38,7 +38,7 @@ def sample_precision(a: Inverse, key: Any, num_samples: int | None, method: Meth
     except Unsupported:
         product = ask(apply(precision, result))
     if method is None:
-        error = checks.backward_error(product, result, rhs, precision.norm_bound())
+        error = checks.backward_error(product, result, rhs, precision.norm_bounds().lower)
         valid = require(error <= checks.tolerance(precision.shape[0], result.dtype))
     else:
         rtol = methods.tolerance(method, result.dtype)

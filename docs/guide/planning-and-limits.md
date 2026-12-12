@@ -233,7 +233,7 @@ stage       |  flops | stored entries | depth
 factor      | 373335 |          30005 |     7
 solve(K, y) |  51204 |          21507 |    23
 logdet(K)   |    508 |            312 |    13
-checks      |  42260 |          11580 |    86
+checks      |  32055 |          11374 |    78
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
@@ -376,13 +376,13 @@ stage       |                                                    flops |        
 factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
 solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 4 n + 7 | 6 m n + 2 m^2 + 13 m + 3 n + 14 |    34
 logdet(K)   |                                           5 m + 8 n + 30 |                  3 m + 5 n + 41 |    43
-checks      |    2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + n + 62 |         17 m n + m^2 + 2 m + 81 |    93
+checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  28633 |           5323 |    23
 solve(K, y) | 246183 |          19286 |    34
 logdet(K)   |    742 |            481 |    43
-checks      | 194446 |          45281 |    93
+checks      | 184363 |          41017 |    66
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
@@ -429,8 +429,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 13·n² + 39·n + 74 = 467,307 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=467308)
+  missing  the plan needs 1/3·n³ + 12·n² + 37·n + 69 = 457,102 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=457103)
 ```
 
 ??? note "Advanced limits"

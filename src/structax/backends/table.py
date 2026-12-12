@@ -36,6 +36,7 @@ def _capability(backend, name):
         "matmul",
         "real",
         "conj",
+        "transpose",
         # Scalar creation and the status path of an elementwise program.
         "constant",
         "isfinite",
@@ -82,7 +83,6 @@ def _capability(backend, name):
         "sqrt",
         "sum",
         "sum_squares",
-        "transpose",
         "tril",
         "verify",
         "zeros",

@@ -9,6 +9,7 @@ from itertools import chain
 from numbers import Number
 
 from ..algebra import TensorNetwork, TensorNode
+from ..backends import by_name
 from ..errors import PlanningError, Unsupported
 from ..fields import map_leaves
 from ..ir import Builder, Value
@@ -101,7 +102,7 @@ def questions(graph, names=None):
         query = make_query(goal, values, selected=False)
         # Inverting a normalized weighted solve may transform a symbolic weight.
         # Its input expression still provides a stable identity for the displayed root.
-        with Builder(values, default_dtype=graph.default_dtype):
+        with _report_builder(graph, values):
             original = coefficient(query.operator) if isinstance(query, Apply) else None
         if original is not None:
             root = original
@@ -243,7 +244,7 @@ def _plan_paths(assembled, places, blocks=None):
     matrices = {}
     for step in assembled.choice.values():
         if step.preconditioner:
-            for matrix, _ in _preconditioners(step, graph.default_dtype):
+            for matrix, _ in _preconditioners(step, graph):
                 if matrix is not None:
                     matrices.setdefault(operand(matrix, graph.structure.backend), matrix)
     for i, matrix in enumerate(matrices.values()):
@@ -304,7 +305,7 @@ def path_of(subject, paths):
 
 
 def _statement(rule):
-    source = " · ".join(s for s in (rule.reference, rule.proof) if s)
+    source = " · ".join(s for s in (rule.reference, rule.theorem) if s)
     statement = " ".join(rule.statement.split())
     label = f"{rule.name}  {statement}" if statement else rule.name
     return f"{label}  [{source}]" if source else label
@@ -333,7 +334,16 @@ def _scale(operator):
     return "c * A"
 
 
-def _preconditioners(step, default_dtype):
+def _report_builder(graph, values, **kwargs):
+    return Builder(
+        values,
+        binding=graph.rules.bind(by_name(graph.structure.backend)),
+        default_dtype=graph.default_dtype,
+        **kwargs,
+    )
+
+
+def _preconditioners(step, graph):
     choice = step.preconditioner
     if choice:
         for reason in choice.skipped:
@@ -349,7 +359,7 @@ def _preconditioners(step, default_dtype):
         (result,) = ins.inputs[precondition.position].results
         for goal, args, answer, _, _ in step.holes:
             if answer is result:
-                with Builder(args, default_dtype=default_dtype):
+                with _report_builder(graph, args):
                     matrix = inv(make_query(goal, args).operator)
                 name = f" ({choice.factory})" if choice and choice.factory else ""
                 yield matrix, f"preconditioner: {type(matrix).__name__}{name}"
@@ -419,10 +429,8 @@ class _FormPaths:
                 self.names.setdefault(operand(made, self.backend), origin)
             if not form.shape.part_names or producer and not producer.rule and producer.forms:
                 continue
-            with Builder(
-                form.operators.values, properties=self.properties, default_dtype=graph.default_dtype
-            ):
-                parts = form.shape.parts(template)
+            with _report_builder(graph, form.operators.values, properties=self.properties):
+                parts = graph.rules.recognize(form.shape, template)
                 if parts is None:
                     continue
                 labels = [" and ".join(dict.fromkeys(origins))] * len(parts)
@@ -672,7 +680,7 @@ def explain(
             subject = _subject(goal)
             here = forms.location(subject, solve=not isinstance(goal, Form) and goal.query is Apply)
             if here is None and isinstance(operator := subject.read(), Operator):
-                with Builder(subject.values, default_dtype=graph.default_dtype):
+                with _report_builder(graph, subject.values):
                     original = inverse_operand(operator)
                 if original is not None:
                     here = path_of(operand(original, graph.structure.backend), paths)
@@ -714,8 +722,7 @@ def explain(
                 if goal in owners:
                     shown.add(goal)
                 lines.extend(
-                    f"{'  ' * depth}{detail}"
-                    for _, detail in _preconditioners(step, graph.default_dtype)
+                    f"{'  ' * depth}{detail}" for _, detail in _preconditioners(step, graph)
                 )
             stack.extend((need, depth, here or parent) for need in reversed(step.needs))
     retained_positions = Counter(
@@ -834,7 +841,7 @@ def _promise_report(assembled):
         }
         provenance = {}
         if required - implied(a.properties):
-            with Builder(subject.values, default_dtype=graph.default_dtype):
+            with _report_builder(graph, subject.values):
                 infer(a, graph.rules, provenance=provenance)
         pending = []
         for prop in sorted(required, key=lambda p: p.name, reverse=True):

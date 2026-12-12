@@ -81,7 +81,7 @@ def lstsq_mapped_direct_sum(
 ) -> Any:
     """Keep the mapped full-rank solve when no truncation or global rank is requested."""
     _no_truncation(rtol, rank)
-    value = a.H._apply_parts(vector, lambda block, rhs: ask(lstsq(block.H, rhs), per_column=True))
+    value = a.H.action(vector, lambda block, rhs: ask(lstsq(block.H, rhs), per_column=True))
     value = as_original(value, working_precision(a, vector))
     return guard(value, require(kernels.all(kernels.isfinite(value), axis=0), per_column=True))
 

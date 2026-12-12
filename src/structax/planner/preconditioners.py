@@ -298,6 +298,7 @@ def choose(
     source_properties=frozenset(),
     limits: Limits | None = None,
     iterations: int | None = None,
+    providers=(),
 ) -> tuple[Factory, Operator] | None:
     """The least estimated-work admissible factory, or None.
 
@@ -315,6 +316,19 @@ def choose(
     count = max(count, 1)
     limits = limits or Limits()
     trials = []
+    for rule in providers:
+        if not rule.matches(a, budget=limits.search_budget):
+            continue
+        required = (rule.when,) if isinstance(rule.when, Property) else rule.when
+        if not set(required) <= source_properties:
+            continue
+        try:
+            candidate = rule.invoke(a)
+        except Unsupported:
+            continue
+        if candidate is not None:
+            price = _price_work(_inverse_work(candidate), a, count, limits)
+            trials.append((price, rule.body, candidate))
     for factory in AUTOMATIC:
         if factory is leading_terms:
             if not isinstance(a, Sum):
@@ -435,6 +449,16 @@ def _price_work(work, a, iterations, limits):
 
 def _inverse_work(a):
     """Setup, solve flops, retained entries and instruction count for a trial."""
+    declared = a.direct_cost("solve")
+    if declared is not None:
+        setup = declared.factor
+        steps = tuple(declared.queries.values())
+        return (
+            int(setup.flops),
+            sum(int(w.flops) for w in steps),
+            int(setup.stored_entries) + sum(int(w.stored_entries) for w in steps),
+            1 + len(steps),
+        )
     from ..operators import (
         Banded,
         BlockDiagonal,

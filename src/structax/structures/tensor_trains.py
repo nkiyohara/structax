@@ -68,7 +68,7 @@ class TensorTrain(Leaf):
     def dtype(self):
         return promote_dtypes(*(canonical_dtype(core) for core in self.cores))
 
-    def oriented(self, core):
+    def in_orientation(self, core):
         """Read a core in this orientation, keeping its bonds in place."""
         if self.orientation in ("transpose", "adjoint"):
             core = kernels.moveaxis(core, source=1, destination=2)

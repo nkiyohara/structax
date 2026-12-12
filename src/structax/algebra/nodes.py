@@ -84,6 +84,10 @@ class TensorNode(Structured):
         if isometric in props and self.signature.outputs.size < self.signature.inputs.size:
             raise ValueError("an isometric map needs at least as many rows as columns")
 
+    @property
+    def promises(self):
+        return self.properties
+
     @cached_property
     def known_properties(self):
         """Properties available during incidence canonicalization."""

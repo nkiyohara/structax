@@ -522,7 +522,7 @@ def blockwise(query: Query) -> Any:
     concatenation. The blocks are visited by a map, once each."""
     a = query.operator
     if isinstance(query, Apply):
-        return a._apply_parts(query.vector, lambda part, x: ask(apply(part, x), per_column=True))
+        return a.action(query.vector, lambda part, x: ask(apply(part, x), per_column=True))
     arrays = a.arrays()
     if isinstance(query, QuadraticForm):
         rhs = kernels.reshape(

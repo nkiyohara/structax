@@ -5,10 +5,15 @@ with its selected policy and is restored without searching again; loading checks
 against the installed rules and schema.
 """
 
+from .codecs import Codec, Codecs, codec, default_codecs
 from .operators import load_operator, save_operator
 from .plans import load_plan, plan_summary, save_plan, save_plan_metadata
 
 __all__ = [
+    "Codec",
+    "Codecs",
+    "codec",
+    "default_codecs",
     "save_operator",
     "load_operator",
     "save_plan",

@@ -855,3 +855,7 @@ class _InverseNode(Structured):
 
 
 register_kinds(_InverseNode)
+
+
+# Version-one checkpoint components, independent of implementation class discovery.
+CHECKPOINT_RECORDS = (_ULVNode, _SymmetricNode, _InverseNode)

@@ -23,6 +23,7 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..errors import Unsupported
 from ..ir import Builder, Output, Program, Value, run
+from ..ir.runtime import validate_execution
 from ..ir.trace import project, variation
 from ..operators import Operator
 from ..rules import infer
@@ -58,7 +59,7 @@ class Reverse:
 
     `backward(arrays, output, cotangent)` is the backend's `vjp` for the plan."""
 
-    def __init__(self, assembled, backend):
+    def __init__(self, assembled, backend, *, wrt=None):
         self.boundary = assembled if assembled.working is not None else None
         assembled = assembled.working or assembled
         self.program = assembled.program
@@ -66,7 +67,12 @@ class Reverse:
         self.rules = self.graph.rules
         self.backend = backend
         self.count = len(self.graph.roots)
-        self.floating = tuple(i for i, v in enumerate(self.program.inputs) if differentiable(v))
+        self.floating = tuple(
+            i
+            for i, v in enumerate(self.program.inputs)
+            if differentiable(v) and (wrt is None or i in wrt)
+        )
+        self.restricted = wrt is not None
         self.saved = Held(assembled)
         self._partition = lru_cache(maxsize=16)(self._split_fixed)
         self._project = lru_cache(maxsize=16)(self._build_contributions)
@@ -80,6 +86,9 @@ class Reverse:
             if forbidden:
                 detail = f"varied inputs reach {', '.join(sorted(forbidden))} in {rule.name}"
                 raise Unsupported(detail)
+        validate_execution(
+            program, self.graph.rules.bind(self.backend), mode=self.graph.rules.mode, symbolic=True
+        )
         check_limits(self.graph, program)
         return program
 
@@ -134,6 +143,29 @@ class Reverse:
                 rule = self.saved.differential("derivative", query, index)
                 variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
                 variable = linearize_nested_singular_maps(variable, primal_slots)
+                if rule.kind == "variation":
+                    # The direction slots are independent variables here. Taking
+                    # the gradient of this real scalar transposes the one linear map.
+                    if hasattr(query, "vector"):
+
+                        def masked(vector):
+                            if isinstance(vector, Operator):
+                                return mask_rhs_columns(vector, masks[index])
+                            return kernels.where(masks[index], vector, 0)
+
+                        query = replace(query, vector=masked(query.vector))
+                        variable = replace(variable, vector=masked(variable.vector))
+                    change = self.saved.invoke(
+                        rule, query, query, (result, variable), held, index, rules_used=rules_used
+                    )
+                    terms = [
+                        kernels.real(kernels.sum(kernels.conj(c) * v))
+                        for c, v in zip(components(bar), components(change), strict=True)
+                        if differentiable(c)
+                    ]
+                    scalars.append(sum(terms[1:], terms[0]))
+                    permissions.append((rule, ()))
+                    continue
                 recomputed = ()
                 if not rule.holds_forms:
                     fixed = query
@@ -149,10 +181,15 @@ class Reverse:
                     rule, query, fixed, (result, bar), held, index, rules_used=rules_used
                 )
                 terms = []
-                if pullback.scalar is not None:
+                if pullback.scalar is not None and (
+                    not self.restricted
+                    or any(v in moving for v in actuals[: len(goal.operator.values)])
+                ):
                     terms.append(pullback.scalar(variable.operator))
                 for name, weight in pullback.arguments.items():
                     argument = getattr(variable, name)
+                    if self.restricted and argument is getattr(query, name):
+                        continue
                     if callable(weight):
                         terms.append(weight(argument))
                     elif isinstance(argument, TensorNetwork):

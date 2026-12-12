@@ -44,3 +44,15 @@ requires = []
 
 [families.wavelet]
 requires = []
+
+[families.triangular]
+requires = []
+
+[families.orthonormal]
+requires = []
+
+[families.permutation]
+requires = []
+
+[families.dense]
+requires = ["factor_updates", "orthonormal", "permutation", "triangular"]

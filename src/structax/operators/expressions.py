@@ -41,6 +41,7 @@ from .helpers import (
 )
 from .leaves import DFT, DST, Dense, Diagonal, Identity, Permutation, Selection, Zero
 from .positive_scalars import PositiveScalar, checked_positive
+from .traversal import NormBounds
 
 
 def _binary_parts(value):
@@ -122,6 +123,44 @@ class Sum(Operator):
             *(a.dtype for a in self.terms),
             *(weight_dtype(w) for w in self.weights),
         )
+
+    def norm_bounds(self):
+        # For I + Xᴴ D X a diagonal entry can be read without forming the Gram.
+        if len(self.terms) == 2 and all(type(w) is int and w == 1 for w in self.weights):
+            for unit, update in (self.terms, self.terms[::-1]):
+                if (
+                    not isinstance(unit, Identity)
+                    or not isinstance(update, Product)
+                    or len(update.factors) != 3
+                ):
+                    continue
+                left, middle, right = update.factors
+                if (
+                    isinstance(right, Dense)
+                    and isinstance(middle, Diagonal)
+                    and same(left, right.H)
+                    and int(right.shape[1])
+                ):
+                    entries = right.in_orientation(right.matrix)
+                    diagonal = middle.checked_values()
+                    if middle.orientation in ("adjoint", "conjugate"):
+                        diagonal = kernels.conj(diagonal)
+                    values = kernels.sum(
+                        kernels.conj(entries) * diagonal[:, None] * entries, axis=0
+                    )
+                    lower = kernels.max(kernels.abs(1 + values))
+                    return NormBounds(lower, self.norm_bound())
+            # Reverse triangle inequality for a diagonal shift. Both
+            # endpoints must be on the correct side of their own norms.
+            for shift, update in (self.terms, self.terms[::-1]):
+                if (
+                    isinstance(shift, Diagonal)
+                    and (lower := update.norm_bounds().lower) is not None
+                ):
+                    return NormBounds(
+                        kernels.maximum(lower - shift.norm_bound(), 0), self.norm_bound()
+                    )
+        return super().norm_bounds()
 
     def norm_bound(self):
         return _combine_bounds(
@@ -370,6 +409,11 @@ class BlockDiagonal(Operator):
     def norm_bound(self):
         return _combine_bounds(self.blocks, lambda bounds: reduce(kernels.maximum, bounds))
 
+    variation_from_operands: ClassVar[bool] = True
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        return self._apply_parts(x, vary_operand, storage_tangent)
+
     def _apply_parts(self, vector, action, *aligned):
         """Apply each block to its input slice, optionally alongside matching blocks."""
         pieces = split_block_inputs(self.blocks, vector)
@@ -401,6 +445,11 @@ class Block(Operator):
 
     def norm_bound(self):
         return _combine_bounds((part for row in self.rows for part in row), _euclidean_bound)
+
+    variation_from_operands: ClassVar[bool] = True
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        return self._apply_parts(x, vary_operand, storage_tangent)
 
     def _apply_parts(self, vector, action, *aligned):
         """Sum the block actions in each row, optionally alongside matching blocks."""
@@ -655,6 +704,7 @@ class Inverse(Operator):
 
     bounded = False
 
+    requires_domain_check: ClassVar[bool] = True
     operand: Operator
 
     @property
@@ -676,6 +726,7 @@ class Inverse(Operator):
 class Pseudoinverse(Operator):
     """The Moore–Penrose pseudoinverse, applied by a minimum-norm least-squares query."""
 
+    requires_domain_check: ClassVar[bool] = True
     operand: Operator
     rtol: float | None = static(default=None)
     rank: int | None = static(default=None)

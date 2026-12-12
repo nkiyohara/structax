@@ -44,7 +44,7 @@ def test_stage_work_matches_program_for_fractional_flops():
     reported = sum(cost.queries.values(), cost.factor) + cost.checks
     assert reported == plan._program.work
     assert sum((stage.work for stage in plan.telemetry), Work()) == reported
-    assert dict(reported.kernel_flops)["other"] == Fraction(260, 3)
+    assert dict(reported.kernel_flops)["other"] == Fraction(251, 3)
 
 
 def test_iteration_and_callback_bounds_appear_in_cost_and_ir_legends():

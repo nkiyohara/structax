@@ -1,17 +1,19 @@
 """Choosing one candidate per goal, for the plan as a whole."""
 
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from heapq import heappop, heappush
 from math import prod
 
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
+from ..ir.trace import target_time
 from ..kernels import Work
-from .assemble import assemble, exceeds_work_limits, resource_limit_error
+from .assemble import Assembled, assemble, exceeds_work_limits, resource_limit_error
 from .goals import Candidate, Form, Goal, GoalGraph, with_selected_methods
 from .internal_queries import JointQuery
+from .share import repeated_fragments
 
 
 def _no_policy():
@@ -50,6 +52,8 @@ def extract(graph: GoalGraph) -> dict[Goal, Candidate]:
 
 def assemble_feasible(graph, choice):
     """Assemble the highest-ranked policy satisfying the finished program's work limits."""
+    if repeated_fragments(graph):
+        return select_dag(graph, choice).assembled
     limits = graph.limits
     if (
         limits.max_flops is None
@@ -427,3 +431,50 @@ def select(graph: GoalGraph) -> dict[Goal, Candidate] | None:
     if not graph.complete:
         raise _exhausted(graph.limits.search_budget, "expanding the goals")
     return _Selection(graph).run()
+
+
+@dataclass(frozen=True)
+class DAGSelection:
+    """The feasible incumbent and the scope of its optimality claim."""
+
+    assembled: Assembled
+    policies: int
+    proved: bool
+    exhausted: bool
+
+
+def select_dag(graph, choice=None, *, mode="proved", max_policies=None):
+    """Jointly replace users and price the merged program, including residuals.
+
+    Exhaustion is distinct from infeasibility. Only complete enumeration
+    certifies the least expensive reachable program for this candidate graph.
+    """
+    if mode not in ("proved", "incumbent"):
+        raise ValueError("Expected proved or incumbent")
+    if max_policies is not None and max_policies < 1:
+        raise ValueError("Expected at least one policy")
+    best = score = None
+    seen = 0
+    try:
+        for trial in feasible_candidates(graph, choice):
+            if max_policies is not None and seen >= max_policies:
+                raise _exhausted(max_policies, "scoring assembled policies")
+            seen += 1
+            program = trial.program
+            work = program.work
+            target = graph.limits.cost_model
+            weight = (
+                target_time(target, program.body, work)
+                if target
+                else choice_score(graph, trial.choice)[0]
+            )
+            current = (weight, _number(work.flops), _number(work.stored_entries), len(program.body))
+            if score is None or current < score:
+                best, score = trial, current
+    except SearchBudgetExceeded:
+        if mode == "proved" or best is None:
+            raise
+        return DAGSelection(best, seen, False, True)
+    if best is None:
+        raise _no_policy()
+    return DAGSelection(best, seen, True, False)

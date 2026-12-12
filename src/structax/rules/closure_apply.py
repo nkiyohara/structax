@@ -50,8 +50,8 @@ def original_action(a: Operator, vector: Array) -> Array:
             return ask(
                 ResidualAction(operator=part, vector=x), per_column=x.shape[1:] == vector.shape[1:]
             )
-        if type(part)._apply_parts is not Operator._apply_parts:
-            return part._apply_parts(x, image)
+        if part.composite_action:
+            return part.action(x, image)
         try:
             return part.matvec(x)
         except Unsupported:
@@ -62,18 +62,14 @@ def original_action(a: Operator, vector: Array) -> Array:
         if isinstance(part, Inverse) and current().verify_residuals:
             inner = part.operand
             restored = image(inner, value)
-            error = backward_error(restored, value, x, inner.norm_bound())
+            error = backward_error(restored, value, x, inner.norm_bounds().lower)
             holds = error <= tolerance(max(inner.shape, key=int), value.dtype)
             status = require(holds if aligned else kernels.all(holds), per_column=aligned)
             value = guard(value, status)
         return value
 
     # The complete coefficient must be evaluated independently of its factorization.
-    if (
-        isinstance(a, Inverse)
-        or isinstance(a, TensorNetwork)
-        or type(a)._apply_parts is not Operator._apply_parts
-    ):
+    if isinstance(a, Inverse) or isinstance(a, TensorNetwork) or a.composite_action:
         return image(a, vector)
     return a.matvec(vector)
 
@@ -81,11 +77,21 @@ def original_action(a: Operator, vector: Array) -> Array:
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: not has_specialized_apply(a),
+    where=lambda a: (
+        not has_specialized_apply(a)
+        and (
+            isinstance(a, Leaf)
+            or type(a).action is not Operator.action
+            or type(a).matvec is not Operator.matvec
+            and not a.operands()
+        )
+    ),
     proof="Structax.Closure.apply_leaf",
 )
-def apply_leaf(a: Leaf, vector: Array) -> Array:
+def apply_leaf(a: Operator, vector: Array) -> Array:
     """A x by the definition of the leaf, in its orientation."""
+    if type(a).action is not Operator.action:
+        return a.action(vector, lambda part, x: ask(apply(part, x), per_column=True))
     return a.matvec(vector)
 
 
@@ -185,13 +191,13 @@ def apply_selected_kronecker(a: Product, vector: Array, *, choice: int) -> Array
 @reduction(Apply, batchable=False, proof="Structax.Closure.kron_mulVec")
 def apply_kron(a: Kronecker, vector: Array) -> Array:
     """(A₁ ⊗ … ⊗ Aₖ) x: apply each factor along its own axis of x reshaped to a grid."""
-    return a._apply_parts(vector, lambda part, x: ask(apply(part, x)))
+    return a.action(vector, lambda part, x: ask(apply(part, x)))
 
 
 @reduction(Apply, batchable=True, proof="Structax.Closure.blockDiag_mulVec")
 def apply_block_diagonal(a: BlockDiagonal | Block, vector: Array) -> Array:
     """(A ⊕ B) [x; y] = [A x; B y]. A block matrix applies its rows of blocks likewise."""
-    return a._apply_parts(vector, lambda part, x: ask(apply(part, x), per_column=True))
+    return a.action(vector, lambda part, x: ask(apply(part, x), per_column=True))
 
 
 @reduction(

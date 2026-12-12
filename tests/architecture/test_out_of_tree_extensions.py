@@ -186,3 +186,65 @@ def exercise(name):
 for name in ["numpy", "jax"] + (["torch"] if find_spec("torch") else []):
     exercise(name)
 """
+
+
+def test_external_update_and_original_residual(tmp_path):
+    package = Path(__file__).parents[1] / "fixtures" / "foreign_update"
+    shutil.copytree(package, tmp_path / package.name)
+    for mode in ("save", "restore", "differentiate"):
+        subprocess.run([sys.executable, "-c", UPDATE, mode], cwd=tmp_path, check=True, timeout=120)
+
+
+UPDATE = """
+import sys
+import numpy as np
+import pytest
+import structax as s
+from structax.errors import Unsupported
+from structax.serialization import save_operator,load_operator,save_plan,load_plan
+from foreign_update import Update,registry,CODECS,RULES
+mode = sys.argv[1]
+backend = "jax" if mode=="differentiate" else "numpy"
+xp = np
+if backend=="jax":
+    jax=pytest.importorskip("jax")
+    import jax.numpy as xp
+rules=registry()
+with s.use_backend(backend):
+    u=xp.arange(12,dtype=xp.float32).reshape(6,2)/30
+    d=xp.arange(1.,7.,dtype=xp.float32)
+    b=xp.ones((6,),dtype=xp.float32)
+    def op(d,u):
+        return s.diag(d,s.positive_definite)+Update(u)
+    def q(d,u,b):
+        return s.solve(op(d,u),b)
+    def exact(d,u,b):
+        return xp.linalg.solve(xp.diag(d)+u@u.T,b)
+    limits=s.Limits(max_dense_entries=4,max_column_loops=0)
+    query=q(d,u,b)
+    if mode=="restore":
+        with pytest.raises((ValueError,TypeError)):
+            load_operator("op.npz",backend="numpy")
+        with pytest.raises((ValueError,TypeError)):
+            load_plan("plan.json",rules=rules)
+        p=load_plan("plan.json",rules=rules,codecs=CODECS)
+        loaded=load_operator("op.npz",backend="numpy",codecs=CODECS)
+        np.testing.assert_allclose(p(s.solve(loaded,b*2)),exact(d,u,b*2),rtol=2e-5)
+    elif mode=="save":
+        p=s.plan(query,rules=rules,limits=limits)
+        assert any(r.name=="woodbury" for r in p.rules_used)
+        assert sum(ins.op=="gram_action" for ins in p._program.body)==1
+        np.testing.assert_allclose(p(query),exact(d,u,b),rtol=2e-5)
+        save_operator(op(d,u),"op.npz",codecs=CODECS)
+        save_plan(p,"plan.json",codecs=CODECS)
+        with pytest.raises((Unsupported,s.PlanningError)):
+            s.plan(query,rules=s.default_rules.extend(*RULES),limits=limits)
+    else:
+        def f(d,u,b): return s.compute(q(d,u,b),rules=rules,limits=limits)
+        args=d,u,b
+        tangents=b,u/3,d
+        for a,c in zip(jax.jvp(f,args,tangents),jax.jvp(exact,args,tangents),strict=True):
+            np.testing.assert_allclose(a,c,rtol=2e-5,atol=1e-6)
+        for a,c in zip(jax.vjp(f,*args)[1](d),jax.vjp(exact,*args)[1](d),strict=True):
+            np.testing.assert_allclose(a,c,rtol=2e-5,atol=1e-6)
+"""

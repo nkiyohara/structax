@@ -331,7 +331,7 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
     factors = tuple(part for factor in factors for part in _factors(factor))
     if len(factors) == 1:
         return factors[0]
-    if not any(isinstance(part, (Identity, Orthonormal, DFT, DST)) for part in factors):
+    if not any(part.intrinsic_isometry or isinstance(part, Orthonormal) for part in factors):
         return _product_on_support(factors)
     suffix = [None]
     for part in reversed(factors):
@@ -358,11 +358,9 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
             if _same_dtype(promote_dtypes(retained_dtype, rest_dtype), dtype):
                 continue
         retained_dtype = promote_dtypes(retained_dtype, part.dtype)
-        if remaining and isinstance(part, (Orthonormal, DFT, DST)):
+        if remaining and part.intrinsic_isometry and not isinstance(part, Identity):
             preceding = remaining[-1]
-            if same(preceding, part.H) and (
-                _square(part) or part.orientation in ("plain", "conjugate")
-            ):
+            if same(preceding, part.H):
                 remaining.pop()
                 continue
         remaining.append(part)
@@ -701,7 +699,7 @@ def inv(a: Operator) -> Operator:
         return a
     if isinstance(a, Inverse):
         result = a.operand
-    elif unitary in a.properties or isinstance(a, (Permutation, Orthonormal, DFT, DST)):
+    elif unitary in a.promises or a.intrinsic_unitary or isinstance(a, Permutation):
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
         result = kron(*(inv(factor) for factor in a.factors))
@@ -799,12 +797,16 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
     """
     require_operator("null_space", a)
     rank = spectral_rank(a, rtol, rank)
-    if not a.properties:
+    if a.intrinsic_unitary and rank in (None, a.shape[1]) and not a.stored_statuses:
+        n = a.shape[1]
+        dtype = _inexact_kind(a.dtype)
+        return identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
+    if not a.promises:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
             return identity(n, dtype=dtype)
-        if isinstance(a, (Identity, Permutation, DFT, DST)) and rank in (None, n):
+        if isinstance(a, Permutation) and rank in (None, n):
             return (
                 identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
             )

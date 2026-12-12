@@ -88,7 +88,10 @@ class Guarded(Operator):
         return action(self.operator, vector)
 
     def _diagonal_margins(self):
-        return self.operator._diagonal_margins()
+        return self.operator.diagonal_margins()
+
+    def norm_bounds(self):
+        return self.operator.norm_bounds()
 
     def norm_bound(self):
         return self.operator.norm_bound()
