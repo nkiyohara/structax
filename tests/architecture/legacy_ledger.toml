@@ -8,11 +8,6 @@
 "structax.api.plans:Plan._bind_queries:framework:torch.compiler.is_compiling" = 1
 "structax.api.plans:Plan.compile:framework:jax.jit" = 1
 "structax.api.plans:Plan.compile:framework:torch.compile" = 1
-"structax.backends.adi:register_adi:dynamic:import_module('array_api_compat.' + name)" = 1
-"structax.backends:by_name:dynamic:import_module(f'.{name}', __name__)" = 1
-"structax.egraph.operator_egraph:OperatorEGraph._applications:backend:backend_of().name" = 1
-"structax.egraph.operator_egraph:OperatorEGraph._intern:backend:backend_of().name" = 1
-"structax.egraph.operator_egraph:OperatorEGraph._rewrite_inputs:backend:backend_of().name" = 1
 "structax.implicit._coords:Coordinates.__init__:framework:jax.numpy" = 1
 "structax.implicit._coords:Coordinates.pack:framework:jax.numpy" = 1
 "structax.implicit._coords:Coordinates.pack:framework:torch" = 1
@@ -25,8 +20,6 @@
 "structax.implicit._coords:batch_solve:framework:torch" = 1
 "structax.implicit._coords:holds_torch:framework:torch.utils._pytree.tree_leaves" = 1
 "structax.implicit._solvers:_differentiated:framework:torch.autograd.forward_ad.unpack_dual" = 1
-"structax.interop:__getattr__:dynamic:_import_module(f'{__name__}.{name}')" = 1
-"structax.ir.layout:separate_storage:backend:backend_of(*arrays).name" = 1
 "structax.kernels.factor_updates:_jax_qr_autodiff:framework:jax" = 1
 "structax.kernels.factor_updates:_qr_jvp:framework:jax" = 1
 "structax.kernels.factor_updates:_qr_jvp:framework:jax.numpy" = 1
@@ -36,12 +29,7 @@
 "structax.operators.helpers:_put_on_device:framework:jax" = 1
 "structax.planner.autotune:require_concrete:framework:jax.core.Tracer" = 1
 "structax.planner.autotune:synchronize:framework:torch" = 1
-"structax.planner.forward:Forward._differential.d.region:backend:self.backend.name" = 2
-"structax.planner.forward:Forward._differential.d:backend:self.backend.name" = 1
-"structax.planner.structure:batch_queries:backend:backend_of(*arrays).name" = 1
-"structax.planner.structure:separate_inputs:backend:backend_of(*queries.arrays).name" = 1
 "structax.planner.structure:torch_input_binding:framework:torch.Tensor" = 1
 "structax.planner.structure:torch_input_binding:framework:torch.utils._pytree.tree_flatten" = 1
-"structax:__getattr__:dynamic:_import_module(f'{__name__}.{name}')" = 1
 
 [cycles]

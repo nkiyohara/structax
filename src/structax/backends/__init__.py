@@ -8,7 +8,6 @@ when installed, and NumPy can be selected explicitly.
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import fields
-from importlib import import_module
 from threading import RLock
 from typing import Any
 
@@ -174,14 +173,20 @@ def by_name(name: str) -> Backend:
     with _registration:
         if name not in _backends:
             try:
-                module = import_module(f".{name}", __name__)
+                if name == "torch":
+                    from .torch import Torch
+
+                    backend = Torch()
+                else:
+                    from .numpy import NumPy
+
+                    backend = NumPy()
             except ModuleNotFoundError as exc:
                 if name == "torch" and exc.name == "torch":
                     raise Unsupported("The PyTorch backend needs torch to be installed") from exc
                 if name == "numpy" and exc.name == "scipy":
                     raise Unsupported("The NumPy backend needs scipy to be installed") from exc
                 raise
-            backend = module.Torch() if name == "torch" else module.NumPy()
             _register(backend)
             _backends[name] = backend
     return _backends[name]
@@ -243,8 +248,8 @@ def _using_numpy():
     return (_selected.get() or _default_backend()) == "numpy"
 
 
-def backend_of(*arrays: Any) -> Backend:
-    """The backend of these arrays. Mixing backends is an error."""
+def backend_key(*arrays: Any) -> str:
+    """Resolve the storage identity for layouts, even before a kernel table is loaded."""
     selected = _selected.get()
     default = _default_backend()
     families = set()
@@ -275,8 +280,16 @@ def backend_of(*arrays: Any) -> Backend:
                     "Pass NumPy arrays to this context."
                 )
             raise TypeError(f"The {selected} backend cannot use {next(iter(families))} arrays")
-        return by_name(selected)
-    return by_name(next(iter(families), default))
+        return selected
+    family = next(iter(families), default)
+    if family not in _backends and family not in ("torch", "numpy"):
+        raise Unsupported(f"No backend for {family} arrays")
+    return family
+
+
+def backend_of(*arrays: Any) -> Backend:
+    """The backend of these arrays. Mixing backends is an error."""
+    return by_name(backend_key(*arrays))
 
 
 __all__ = [

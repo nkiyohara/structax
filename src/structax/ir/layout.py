@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from ..backends import backend_of, canonical_dtype
+from ..backends import backend_key, canonical_dtype
 from ..errors import Unsupported
 from ..fields import (
     PyTreeNode,
@@ -142,7 +142,7 @@ def separate_storage(tree, *, backend=None):
             raise Unsupported(
                 "Cannot infer the backend of a non-array leaf; pass backend= to separate_inputs()."
             )
-        backend = backend_of(*arrays).name
+        backend = backend_key(*arrays)
     return InputLayout(tree, backend), tuple(arrays)
 
 

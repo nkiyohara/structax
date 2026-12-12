@@ -17,7 +17,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ..algebra import TensorNetwork
-from ..backends import backend_of, canonical_dtype
+from ..backends import backend_key, backend_of, canonical_dtype
 from ..fields import (
     PyTreeNode,
     ShapeOnlyArray,
@@ -247,7 +247,7 @@ def batch_queries(function, arrays, ndims):
         raise TypeError("batch function must return a query or a tree of queries")
 
     validate(queries)
-    structure, leaves = separate_inputs(queries, backend=backend_of(*arrays).name)
+    structure, leaves = separate_inputs(queries, backend=backend_key(*arrays))
     if not leaves:
         raise ValueError("batch function must use at least one array")
     bound = tuple(bindings.get(id(leaf), (leaf, 0)) for leaf in leaves)
@@ -263,7 +263,7 @@ def separate_inputs(
     are tuples, lists and dicts. Pass `backend` to split something whose leaves are
     not arrays, such as an operator inside a program being built."""
     if isinstance(queries, Batch):
-        if backend_of(*queries.arrays).name != queries.layout.backend:
+        if backend_key(*queries.arrays) != queries.layout.backend:
             raise ValueError("The batch arrays differ from its bound backend")
         if len(queries.arrays) != len(queries.ndims):
             raise ValueError("The batch input count differs from its binding")

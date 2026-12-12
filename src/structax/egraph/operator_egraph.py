@@ -11,7 +11,7 @@ from sys import float_info
 
 from ..algebra import TensorNetwork
 from ..algebra.canonical import incidence_order
-from ..backends import backend_of
+from ..backends import backend_key
 from ..calculus.facts import stack_facts
 from ..calculus.literal_sums import (
     checks_inverse_domain,
@@ -103,7 +103,7 @@ class OperatorEGraph:
 
     def __init__(self, rules: Rules = core_rules, *, backend: str | None = None):
         self.rules = rules
-        self.backend = backend
+        self.backend = backend if backend is not None else backend_key()
         self.complete = True
         self._terms: list[_Term] = []
         self._parent: list[int] = []
@@ -155,7 +155,7 @@ class OperatorEGraph:
         if getattr(op, "mapped_blocks", None) is not None:
             # The template's arrays have a batch axis. Give each slice its own
             # stable structural input so it can participate in ordinary congruence.
-            layout, arrays = separate_storage(op, backend=self.backend or backend_of().name)
+            layout, arrays = separate_storage(op, backend=self.backend)
             head = type(op), layout, tuple(map(id, arrays))
             children.append(self._intern(op.bind_block(tuple(map(self._slice, op.arrays())))))
         else:
@@ -855,7 +855,7 @@ class OperatorEGraph:
         arrays = array_leaves(op)
         if all(isinstance(a, Value) for a in arrays):
             return op, arrays, {id(a): a for a in arrays}
-        layout, storage = separate_storage(op, backend=self.backend or backend_of().name)
+        layout, storage = separate_storage(op, backend=self.backend)
         values = tuple(v if isinstance(v, Value) else Value(v.shape, v.dtype) for v in storage)
         bound = {id(v): a for v, a in zip(values, storage, strict=True)}
         bound.update((id(a), a) for a in storage)
@@ -913,11 +913,7 @@ class OperatorEGraph:
                                         part = unbind(label[1])
                                         named = (
                                             label[0],
-                                            Operand(
-                                                *separate_storage(
-                                                    part, backend=self.backend or backend_of().name
-                                                )
-                                            ),
+                                            Operand(*separate_storage(part, backend=self.backend)),
                                         )
                                 except KeyError as exc:
                                     raise ValueError(

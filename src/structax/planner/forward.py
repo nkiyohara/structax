@@ -103,7 +103,9 @@ class Forward:
 
     def _differential(self, goal, actuals, rule, directions, held):
         def d(function, at):
-            subject, slots = (goal, actuals) if at is None else answer_call(at, self.backend.name)
+            subject, slots = (
+                (goal, actuals) if at is None else answer_call(at, self.graph.structure.backend)
+            )
             points = tuple(dict.fromkeys(v for v in slots if v in directions))
             tangents = tuple(directions[v] for v in points)
             original = make_query(subject, slots)
@@ -145,9 +147,9 @@ class Forward:
                 bound, recomputed, holes = {}, set(), []
                 for hole in trace.holes:
                     q, out, _, _ = hole
-                    if rule.differentiates_forms and operand(q, self.backend.name) == operand(
-                        query, self.backend.name
-                    ):
+                    if rule.differentiates_forms and operand(
+                        q, self.graph.structure.backend
+                    ) == operand(query, self.graph.structure.backend):
                         result, allowed = self.saved.recompute(target, subject, args)
                         bound.update(zip(components(out), components(result), strict=True))
                         recomputed.update(allowed)

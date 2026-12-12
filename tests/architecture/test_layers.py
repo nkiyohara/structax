@@ -12,6 +12,22 @@ from pathlib import Path
 import pytest
 from support.architecture import dynamic_import, family_order, violations
 
+# The root loads each public domain lazily. Neither the structure catalog nor
+# the shared facade may pull those optional modules into a cold import.
+DOMAINS = (
+    "sparsity",
+    "randomized",
+    "factor_updates",
+    "_domain",
+    "distributions",
+    "curvature",
+    "implicit",
+    "riccati",
+    "state_space",
+    "scaling",
+    "interop",
+)
+
 LAYERS = (
     (("fields", "errors", "limits"), ()),
     (("result",), ("fields", "errors")),
@@ -36,23 +52,9 @@ LAYERS = (
     (("egraph",), ("rules", "egraph.contraction")),
     (("planner",), ("rules", "egraph")),
     (("api", "structure_suggestion", "serialization"), ("planner",)),
-    (
-        (
-            "sparsity",
-            "randomized",
-            "factor_updates",
-            "_domain",
-            "distributions",
-            "curvature",
-            "implicit",
-            "riccati",
-            "state_space",
-            "scaling",
-            "interop",
-        ),
-        ("api",),
-    ),
-    (("structures", "facade", "structax"), ("api",)),
+    (DOMAINS, ("api",)),
+    (("structures", "facade"), ("api",)),
+    (("structax",), ("structures", "facade", *DOMAINS)),
 )
 
 LEDGER = tomllib.loads(Path(__file__).with_name("legacy_ledger.toml").read_text())
