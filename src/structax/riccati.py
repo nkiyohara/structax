@@ -29,6 +29,7 @@ from .api.defaults import default_rules
 from .api.domain_functions import domain_function
 from .backends import backend_of, canonical_dtype, register_kinds
 from .errors import Unsupported
+from .families.lti_state_space.algorithms import time_scan
 from .fields import Structured, array_leaves, map_leaves
 from .limits import Limits
 from .methods import ADI, Method
@@ -38,7 +39,6 @@ from .queries import apply, dense_entries, working_precision
 from .queries import solve as linear_solve
 from .result import Diagnostics, Result, Status
 from .rules import Rules
-from .structures.lti_state_space.algorithms import time_scan
 
 
 def _checked_solve(a, b, limits, rules):

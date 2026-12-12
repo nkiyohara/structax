@@ -28,13 +28,17 @@ from .api import results as execute_results
 from .api.defaults import default_rules
 from .api.domain_functions import domain_function, validate_errors
 from .backends import backend_of, canonical_dtype, native_backend_of, register_kinds
-from .fields import Structured, array_leaves, map_leaves, static
-from .limits import Limits
-from .operators import Operator, block_diag, dense, inv
-from .properties import positive_definite
-from .queries import dense_entries, logdet, sample, solve
-from .result import Diagnostics, Result, Status
-from .structures._semiseparable.operators import (
+from .families.block_banded import block_tridiagonal, inverse_blocks
+from .families.lti_state_space.algorithms import (
+    bilinear_step,
+    time_scan,
+    zoh_step,
+)
+from .families.lti_state_space.algorithms import (
+    van_loan_step as checked_van_loan_step,
+)
+from .families.lti_state_space.operators import lti_state_space
+from .families.semiseparable.operators import (
     block_causal_state_space,
     causal_state_space,
     compact_wy_transitions,
@@ -44,16 +48,12 @@ from .structures._semiseparable.operators import (
     semiseparable_triangular,
     state_response,
 )
-from .structures.block_bands import block_tridiagonal, inverse_blocks
-from .structures.lti_state_space.algorithms import (
-    bilinear_step,
-    time_scan,
-    zoh_step,
-)
-from .structures.lti_state_space.algorithms import (
-    van_loan_step as checked_van_loan_step,
-)
-from .structures.lti_state_space.operators import lti_state_space
+from .fields import Structured, array_leaves, map_leaves, static
+from .limits import Limits
+from .operators import Operator, block_diag, dense, inv
+from .properties import positive_definite
+from .queries import dense_entries, logdet, sample, solve
+from .result import Diagnostics, Result, Status
 
 van_loan_step = domain_function(checked_van_loan_step)
 

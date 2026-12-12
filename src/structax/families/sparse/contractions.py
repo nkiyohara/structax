@@ -1,12 +1,12 @@
 """Jacobi contractions on fixed sparse supports, sharing the primal factors."""
 
 from ... import kernels
-from ...generic import derivatives, tangents
+from ...calculus import derivatives, tangents
 from ...ir import ask
 from ...queries import LogAbsDet, LogDet, SLogDet
 from ...rules.core import Pullback, derivative, tangent
-from ...structures.sparse_direct.analysis import StaticSparse, stored_values
-from ...structures.sparse_direct.selected_inverse import selected_inverse_entries
+from .direct.analysis import StaticSparse, stored_values
+from .direct.selected_inverse import selected_inverse_entries
 
 
 def _sparse(query):

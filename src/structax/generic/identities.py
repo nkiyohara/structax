@@ -5,6 +5,18 @@ from functools import reduce
 from itertools import combinations
 from operator import matmul
 
+from ..calculus.update_parts import (
+    LowRankChoice,
+    adjoint_update_bases,
+    hermitian_update_core,
+    lowrank_base,
+    lowrank_choices,
+    lowrank_core,
+    lowrank_factors,
+    lowrank_gram_root,
+    positive_capacitance,
+    weighted_lowrank_parts,
+)
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir.trace import current
@@ -30,18 +42,6 @@ from ..operators import (
 from ..properties import hermitian, invertible, positive_definite
 from ..rules.core import properties_of, rewrite
 from ..rules.forms import unit_block
-from .update_parts import (
-    LowRankChoice,
-    adjoint_update_bases,
-    hermitian_update_core,
-    lowrank_base,
-    lowrank_choices,
-    lowrank_core,
-    lowrank_factors,
-    lowrank_gram_root,
-    positive_capacitance,
-    weighted_lowrank_parts,
-)
 
 
 def _combined(a, i, j, replacement):

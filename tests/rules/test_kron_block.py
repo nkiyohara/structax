@@ -10,12 +10,12 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import preconditioning as pc
-from structax.generic.identities import factor_out_kronecker
-from structax.generic.kron_block import (
+from structax.families.kronecker.kron_block import (
     distribute_kron_lowrank_over_diagonal,
     kron_diagonal_to_mapped_direct_sum,
     query_kron_blocks,
 )
+from structax.generic.identities import factor_out_kronecker
 from structax.ir.program import Region
 from structax.operators import Product
 

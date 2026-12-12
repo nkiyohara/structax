@@ -4,8 +4,8 @@ from dataclasses import replace
 from typing import Any
 
 from ... import kernels
-from ...generic.closure_diag import diagonal_block_parts
-from ...generic.schur_values import magnitude_order
+from ...calculus.blocks import diagonal_block_parts
+from ...calculus.schur_values import magnitude_order
 from ...ir import ask
 from ...operators import (
     Identity,

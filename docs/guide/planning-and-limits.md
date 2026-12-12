@@ -474,6 +474,34 @@ The script `benchmarks/compare_cg.py` warms up each compiled function and waits
 for each device result before stopping the timer. Record the device with the
 numbers. A speedup measured on one GPU is specific to that configuration.
 
+### Reproducing the CG comparison
+
+On a shared NVIDIA RTX 6000 Ada, we ran the JAX 0.12.1 implementation with
+the Structax 0.3.3 development wheel. Both solvers used a zero initial guess,
+a limit of 512 steps, the highest JAX matrix multiplication precision and
+the same preconditioner. Each run used 15 synchronized solves after warmup.
+The automatic choice was Jacobi in both problems. Its construction is part
+of each solve. The table gives Structax iteration counts and the largest
+independently recomputed relative residual across both solvers and both
+settings of Structax's additional verification action.
+
+| Problem, order 1,024 | Dtype | Relative tolerance | No preconditioner | Jacobi | Residual upper bound |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Gauss–Newton | float64 | 1e-9 | 33 | 33 | 6.10e-10 |
+| Diagonal plus rank 16 | float64 | 1e-9 | 105 | 7 | 9.03e-10 |
+| Gauss–Newton | float32 | 1e-5 | 19 | 19 | 7.49e-6 |
+| Diagonal plus rank 16 | float32 | 1e-5 | 60 | 4 | 9.87e-6 |
+
+The GPU was shared, so these runs support a comparison of iterations and
+residuals only. To repeat the float64 run, use the following command with
+and without `--verify`. For float32 set `--dtype float32 --rtol 1e-5`.
+
+```sh
+JAX_PLATFORMS=cuda JAX_DEFAULT_MATMUL_PRECISION=highest \
+  python benchmarks/compare_cg.py --size 1024 --steps 512 --repeats 15 \
+  --dtype float64 --rtol 1e-9 --verify
+```
+
 ## Finding and reusing repeated work
 
 A plan shares work only among the queries passed to one `stx.compute`. Queries made

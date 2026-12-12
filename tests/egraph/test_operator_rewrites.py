@@ -6,10 +6,9 @@ import pytest
 import structax as stx
 from structax.algebra import Axis, Signature, TensorNetwork, TensorNode, TensorSpace, Wire
 from structax.algebra.evaluate import evaluate_dense
+from structax.calculus.lowrank import lowrank
 from structax.egraph import saturate_operators
-from structax.generic.identities import woodbury
-from structax.generic.lowrank import lowrank
-from structax.generic.tensor_network_rewrites import (
+from structax.families.tensor_network.tensor_network_rewrites import (
     disconnected_kronecker,
     expose_diagonal_wires,
     expose_permutation_wires,
@@ -24,7 +23,10 @@ from structax.generic.tensor_network_rewrites import (
     single_tensor_node,
     tensor_matrix_chain,
 )
-from structax.generic.tensor_network_rewrites import rules as tensor_network_rewrites
+from structax.families.tensor_network.tensor_network_rewrites import (
+    rules as tensor_network_rewrites,
+)
+from structax.generic.identities import woodbury
 from structax.operators import Circulant, Diagonal, Kronecker, Product, Sum, same
 from structax.rules import Rules, forms, infer
 

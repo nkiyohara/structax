@@ -12,20 +12,20 @@ from sys import float_info
 from ..algebra import TensorNetwork
 from ..algebra.canonical import incidence_order
 from ..backends import backend_of
+from ..calculus.facts import stack_facts
+from ..calculus.literal_sums import (
+    checks_inverse_domain,
+    coalesced_sum,
+    collect_literal_sum,
+    finite_weights,
+    multiply_weight,
+)
 from ..errors import Unsupported
 from ..fields import (
     Structured,
     array_leaves,
     literal_key,
     map_leaves,
-)
-from ..generic.facts import stack_facts
-from ..generic.literal_sums import (
-    checks_inverse_domain,
-    coalesced_sum,
-    collect_literal_sum,
-    finite_weights,
-    multiply_weight,
 )
 from ..ir import Builder, Value
 from ..ir.layout import Operand, bind_inputs, separate_storage

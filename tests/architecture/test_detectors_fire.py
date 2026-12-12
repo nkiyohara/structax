@@ -65,7 +65,20 @@ def test_family_manifest_needs_complete_acyclic_direct_edges():
         family_order(cycle, cycle)
 
 
-def test_import_linter_really_follows_external_packages(tmp_path):
+@pytest.mark.parametrize(
+    ("module", "allowed", "forbidden", "target"),
+    [
+        ("planner/search", "from .. import kernels", "import torch", "torch"),
+        ("families/leaf", "from .. import calculus", "from .. import generic", "structax.generic"),
+        (
+            "calculus/law",
+            "from .. import kernels",
+            "from .. import functions",
+            "structax.functions",
+        ),
+    ],
+)
+def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
     config = Path(__file__).parents[2] / "pyproject.toml"
     policy = tomllib.loads(config.read_text())["tool"]["importlinter"]
     assert policy["include_external_packages"]
@@ -87,6 +100,7 @@ def test_import_linter_really_follows_external_packages(tmp_path):
         "families/__init__",
         "functions/__init__",
         "generic/__init__",
+        "calculus/__init__",
         "rules/__init__",
         "structures/__init__",
         "integrations/__init__",
@@ -97,8 +111,8 @@ def test_import_linter_really_follows_external_packages(tmp_path):
         file.parent.mkdir(exist_ok=True)
         file.touch()
     (package / "backends.py").write_text("import torch")
-    for expected, source in [(0, "from .. import kernels"), (1, "import torch")]:
-        (package / "planner/search.py").write_text(source)
+    for expected, source in enumerate((allowed, forbidden)):
+        (package / (module + ".py")).write_text(source)
         process = subprocess.run(
             [
                 sys.executable,
@@ -113,7 +127,8 @@ def test_import_linter_really_follows_external_packages(tmp_path):
         )
         assert process.returncode == expected, process.stdout + process.stderr
         if expected:
-            assert "structax.planner.search" in process.stdout and "torch" in process.stdout
+            assert "structax." + module.replace("/", ".") in process.stdout
+            assert target in process.stdout
 
 
 def test_ledger_allows_removal_only():
@@ -167,12 +182,11 @@ def test_exact_integration_edges_and_implementation_ownership():
     from structax.families.graph import closure, family_providers, waves
 
     a, b, c = "structax.families.a", "structax.families.b", "structax.families.c"
-    impl = "structax.structures.first"
+    impl = a + ".operators"
     joint = "structax.integrations.joint"
     modules = {a, b, c, impl, joint}
-    graph = {"families": {"a": {"implements": ["first"]}, "b": {}, "c": {}}}
     edges = {a: {impl}, impl: {b}, b: {c}, joint: {a, b}}
-    observed = provider_graph(modules, edges, graph)
+    observed = provider_graph(modules, edges)
     declared = {
         "families.a": ["families.b"],
         "families.b": ["families.c"],
@@ -183,7 +197,7 @@ def test_exact_integration_edges_and_implementation_ownership():
     assert list(waves(declared)) == [(n,) for n in family_order(declared, observed)]
     for origin, targets in [(impl, {b, c}), (joint, {a, b, c})]:
         with pytest.raises(ValueError, match="Wrong direct"):
-            family_order(declared, provider_graph(modules, {**edges, origin: targets}, graph))
+            family_order(declared, provider_graph(modules, {**edges, origin: targets}))
     for origin in [
         a,
         impl,
@@ -192,14 +206,9 @@ def test_exact_integration_edges_and_implementation_ownership():
         "structax.integrations.other",
     ]:
         with pytest.raises(ValueError, match="Prohibited integration"):
-            provider_graph(modules, {origin: {joint}}, graph)
-    with pytest.raises(ValueError, match="Unowned implementation"):
-        provider_graph(modules | {"structax.structures.orphan"}, edges, graph)
-    for part in ("first", "unknown"):
-        with pytest.raises(ValueError, match="Duplicate or unknown"):
-            provider_graph(
-                modules, edges, {"families": {**graph["families"], "d": {"implements": [part]}}}
-            )
+            provider_graph(modules, {origin: {joint}})
+    with pytest.raises(ValueError, match="Prohibited compatibility"):
+        provider_graph(modules, {impl: {"structax.structures.first"}})
     for targets in (["families.b"] * 2, ["families.missing"]):
         bad = {**declared, "families.a": targets}
         with pytest.raises(ValueError):

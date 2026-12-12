@@ -2,8 +2,8 @@
 
 from ... import kernels
 from ...backends import working_dtype
+from ...calculus.derivatives import operator_variation
 from ...checks import tolerance as roundoff
-from ...generic.derivatives import operator_variation
 from ...ir import ask, guard, hold, measure, require
 from ...methods import ArnoldiFunction, tolerance
 from ...operators import AppliedFunction

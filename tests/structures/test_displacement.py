@@ -509,7 +509,7 @@ def test_displacement_specializes_once_per_child_size(size, kind):
     import jax.numpy as jnp
 
     from structax.backends import by_name
-    from structax.structures.displacement.algorithms import _back_substitution, _schur_pair
+    from structax.families.displacement.algorithms import _back_substitution, _schur_pair
 
     backend = by_name("jax")
     x = jnp.arange(size, dtype=jnp.float32) + 1

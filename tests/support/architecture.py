@@ -195,27 +195,13 @@ def violations(modules):
     return result
 
 
-def provider_graph(modules, edges, declarations):
-    """Collapse implementation modules onto the exact provider that owns each."""
-    owners = {}
-    for family, definition in declarations["families"].items():
-        for part in definition.get("implements", ()):
-            if part in owners or "structax.structures." + part not in modules:
-                raise ValueError(f"Duplicate or unknown implementation {part}")
-            owners[part] = "families." + family
-
-    implementation_roots = {
-        name.split(".")[2] for name in modules if name.startswith("structax.structures.")
-    }
-    if missing := implementation_roots - owners.keys():
-        raise ValueError(f"Unowned implementation: {sorted(missing)}")
+def provider_graph(modules, edges):
+    """All implementation modules inherit the identity of their provider package."""
 
     def owner(module):
         parts = module.split(".")
         if len(parts) < 3:
             return None
-        if parts[1] == "structures":
-            return owners.get(parts[2])
         if parts[1] in ("families", "integrations") and parts[1:3] != ["families", "graph"]:
             return ".".join(parts[1:3])
         return None
@@ -224,6 +210,10 @@ def provider_graph(modules, edges, declarations):
     for source, targets in edges.items():
         origin = owner(source)
         for target in targets:
+            if origin and (
+                target == "structax.structures" or target.startswith("structax.structures.")
+            ):
+                raise ValueError(f"Prohibited compatibility import from {source}")
             dependency = owner(target)
             if not dependency or origin == dependency:
                 continue

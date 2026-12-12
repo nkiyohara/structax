@@ -4,9 +4,8 @@ from functools import reduce
 from operator import and_
 
 from ... import checks, kernels
-from ...generic.closure import as_original
+from ...calculus.matrix import matrix_array as matrix_array
 from ...ir import ask
-from ...operators import Dense, Identity, Orthonormal, Triangular
 from ...properties import Property
 from ...queries import apply
 
@@ -34,16 +33,6 @@ def _nonzero(x):
 
 def _finite(*arrays):
     return reduce(and_, (kernels.all(kernels.isfinite(array)) for array in arrays))
-
-
-def matrix_array(a, dtype):
-    """Materialize an operator in the requested dtype, using stored entries when available."""
-    if isinstance(a, (Dense, Orthonormal)):
-        return as_original(a.oriented(a.matrix), dtype)
-    if isinstance(a, Triangular):
-        return as_original(a.entries(), dtype)
-    eye = kernels.eye(n=a.shape[1], dtype=dtype)
-    return eye if isinstance(a, Identity) else as_original(_action(a, eye), dtype)
 
 
 def _real_fourier_columns(vectors):

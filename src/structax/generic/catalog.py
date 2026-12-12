@@ -3,6 +3,7 @@
 from ..algebra import Axis, Signature, TensorNetwork, TensorSpace
 from ..algebra.network import TensorSlice
 from ..algebra.nodes import CHECKPOINT_RECORDS
+from ..calculus import derivatives, facts, soundness, tangents
 from ..operators import (
     AppliedFunction,
     Dense,
@@ -31,28 +32,18 @@ from . import (
     cancellation,
     closure,
     condition,
-    derivatives,
     factorizations,
-    facts,
     identities,
-    kron_block,
-    kronecker_exponential,
     least_squares,
-    lowrank,
-    lowrank_complement,
     named,
     norms,
-    periodic_circulant,
-    polar_wy,
     protocols,
     randnla,
     sampling,
     schur,
     shifted_spectral,
-    soundness,
     spectral,
     structured,
-    tangents,
     unitary_algebra,
 )
 
@@ -70,7 +61,6 @@ RULES = (
     + derivatives.rules
     + tangents.rules
     + unitary_algebra.rules
-    + polar_wy.rules
     + sampling.rules
     + least_squares.rules
     + shifted_spectral.rules
@@ -82,14 +72,7 @@ RULES = (
     + protocols.rules
 )
 
-core_rules = Rules(
-    RULES
-    + kron_block.rules
-    + kronecker_exponential.rules
-    + lowrank.rules
-    + lowrank_complement.rules
-    + periodic_circulant.rules
-)
+core_rules = Rules(RULES)
 KERNELS = shifted_spectral.KERNELS
 
 

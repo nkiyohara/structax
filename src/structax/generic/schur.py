@@ -1,16 +1,19 @@
 """Unitary reductions and Sylvester solves on two Kronecker axes."""
 
-from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
 from .. import kernels
 from ..backends import working_dtype
+from ..calculus import update_parts as updates
+from ..calculus.schur import triangular_schur as _triangular_schur
+from ..calculus.schur import upper_core as _upper_core
+from ..calculus.schur import without_properties as _without_properties
+from ..calculus.schur_values import magnitude_order, schur_eigenvalues
 from ..checks import tolerance
 from ..errors import Unsupported
-from ..fields import literal_one, map_nodes
-from ..generic import update_parts as updates
+from ..fields import literal_one
 from ..ir import ask, guard, require
 from ..methods import GMRES, Method
 from ..operators import (
@@ -24,7 +27,6 @@ from ..operators import (
     dense,
     identity,
     kron,
-    operators_in,
     orthonormal,
     same,
     triangular,
@@ -34,25 +36,12 @@ from ..queries import Apply, Eigenvalues, LogDet, SLogDet, apply, slogdet, solve
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, properties_of, reduction
 from ..rules.forwarding import as_original
-from .schur_values import magnitude_order, schur_eigenvalues
 
 Array = Any
 
 
 def _square(a):
     return a.shape[0] == a.shape[1]
-
-
-def _without_properties(a):
-    """Read the actual stored orientations without using a symmetry promise."""
-    if any(part.properties for part in operators_in(a)):
-        return map_nodes(
-            a,
-            lambda part: (
-                replace(part, properties=frozenset()) if isinstance(part, Operator) else part
-            ),
-        )
-    return a
 
 
 def _stored(a):
@@ -161,17 +150,6 @@ def _hessenberg_schur_forms(a):
         )
 
 
-def _upper_core(core):
-    transposed = core.orientation in ("transpose", "adjoint")
-    if isinstance(core, Triangular):
-        entries = core.entries()
-        lower = transposed != core.lower
-    else:
-        entries = core.oriented(core.matrix)
-        lower = transposed
-    return (kernels.flip(entries, axis=(0, 1)) if lower else entries), lower
-
-
 def _solve(a, forms, vector, requests):
     _, weights = schur_axes(a)
     (qa, left), (qb, right) = (
@@ -277,16 +255,6 @@ def _stein_axis(coefficient):
         ):
             return axis
     return None
-
-
-def _triangular_schur_parts(a):
-    parts = factored_forms.schur.parts(a)
-    return parts if parts is not None and isinstance(parts[1], Triangular) else None
-
-
-_triangular_schur = factored_forms.FactoredForm(
-    "triangular Schur", _triangular_schur_parts, part_names=("basis", "Schur core")
-)
 
 
 @factorization(

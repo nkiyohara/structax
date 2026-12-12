@@ -2,8 +2,8 @@
 
 from ...kernels import Kernels
 from ...rules.codecs import Codecs
-from ...structures.wavelet import Wavelet as Wavelet
-from ...structures.wavelet import wavelet as wavelet
+from .operators import Wavelet as Wavelet
+from .operators import wavelet as wavelet
 
 RULES = ()
 KERNELS = Kernels()

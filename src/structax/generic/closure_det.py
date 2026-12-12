@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from .. import checks, kernels
+from ..calculus.closure_parts import Array, determinant_of_part
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
@@ -51,7 +52,6 @@ from ..rules.forms import (
     unit_block,
 )
 from ..rules.forwarding import as_original
-from .closure_parts import Array, determinant_of_part
 
 
 def _magnitude_of_part(part, operator):
@@ -485,17 +485,6 @@ def logdet_weighted(a: Sum) -> Array:
 
 
 @reduction(
-    LogAbsDet,
-    where=lambda a: a.function.name == "expm",
-    proof="Structax.ExpClosures.logabsdet_exp",
-)
-def logabsdet_exp(a: AppliedFunction) -> Array:
-    """The logarithm of the determinant magnitude of exp(A) is Re tr(A)."""
-    value = ask(trace(a.operand))
-    return guard(kernels.real(value), require(kernels.isfinite(value)))
-
-
-@reduction(
     LogDet,
     where=lambda a: a.function.name == "expm" and hermitian in core.properties_of(a.operand),
     proof="Structax.Closure.logdet_exp",
@@ -563,7 +552,6 @@ rules = (
     logdet_sum_of_inverses,
     logdet_weighted,
     logdet_exp,
-    logabsdet_exp,
     logdet_power,
     slogdet_power,
     logdet_congruent_product,

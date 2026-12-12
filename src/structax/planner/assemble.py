@@ -4,9 +4,9 @@ from dataclasses import dataclass, field, replace
 
 from .. import checks, kernels, methods
 from ..backends import by_name
+from ..calculus import update_parts as updates
+from ..calculus.spectral import kept_singular_values, singular_parts
 from ..errors import PlanningError, Unsupported
-from ..generic import update_parts as updates
-from ..generic.spectral import kept_singular_values, singular_parts
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution

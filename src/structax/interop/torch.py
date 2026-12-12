@@ -14,11 +14,11 @@ from torch import Tensor, nn
 from torch.utils._pytree import TreeSpec, tree_flatten
 
 from ..backends.torch import split_args as split_args
+from ..families.sparse.direct import static_sparse
 from ..fields import literal_key
 from ..operators import Operator, hessian, jacobian, sparse
 from ..operators import linear as _linear
 from ..properties import Property
-from ..structures.sparse_direct import static_sparse
 
 _ResourceCopies = Iterable[tuple[object, object]]
 

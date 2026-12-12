@@ -60,6 +60,10 @@ from .errors import PlanningError as PlanningError
 from .errors import SearchBudgetExceeded as SearchBudgetExceeded
 from .errors import StructaxError as StructaxError
 from .errors import Unsupported as Unsupported
+from .families.tensor_network.tensor_ops import cp_unfold as cp_unfold
+from .families.tensor_network.tensor_ops import partial_trace as partial_trace
+from .families.tensor_network.tensor_ops import tucker_unfold as tucker_unfold
+from .families.wavelet.operators import wavelet as wavelet
 from .functions.compatible import compatible_solve as compatible_solve
 from .functions.matrix_functions import chebyshev_action as chebyshev_action
 from .functions.matrix_functions import chebyshev_actions as chebyshev_actions
@@ -191,7 +195,3 @@ from .result import Status as Status
 from .result import values as values
 from .rules import Rules as Rules
 from .structure_suggestion import suggest_structure as suggest_structure
-from .structures.tensor_ops import cp_unfold as cp_unfold
-from .structures.tensor_ops import partial_trace as partial_trace
-from .structures.tensor_ops import tucker_unfold as tucker_unfold
-from .structures.wavelet import wavelet as wavelet

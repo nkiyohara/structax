@@ -10,7 +10,7 @@ from support.arrays import assert_ok_value, to_host_array
 
 import structax as stx
 from structax import curvature
-from structax.generic.named import sign_probes
+from structax.calculus.named import sign_probes
 from structax.kernels.loops import shifted_gmres
 from structax.operators import Dense, operators_in
 

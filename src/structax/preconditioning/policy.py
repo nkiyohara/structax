@@ -238,8 +238,8 @@ def jacobi(a: Operator, *, source_properties: frozenset[Property] = frozenset())
 
 def block_jacobi(a, *, source_properties=frozenset()):
     """Stored diagonal blocks, with inherited positive-definite promises."""
+    from ..families.block_banded.operators import BlockBanded
     from ..operators import Block, BlockDiagonal
-    from ..structures.block_bands.operators import BlockBanded
 
     if not isinstance(a, (Block, BlockDiagonal, BlockBanded)):
         return None
@@ -260,8 +260,8 @@ def nearest_kronecker(a, *, source_properties=frozenset()):
 
 def incomplete_cholesky(a, *, source_properties=frozenset()):
     """Zero-fill factorization on a declared positive-definite sparse pattern."""
+    from ..families.sparse.direct.analysis import StaticSparse
     from ..operators import Banded
-    from ..structures.sparse_direct.analysis import StaticSparse
 
     if positive_definite not in source_properties or not isinstance(a, (Banded, StaticSparse)):
         return None
@@ -306,8 +306,8 @@ def estimated_work(a, factory, iterations, limits):
             return float("inf"), factory.__name__
         setup, step, storage, instructions = inverse_work(candidate)
     elif factory is block_jacobi:
+        from ..families.block_banded.operators import BlockBanded
         from ..operators import Block, BlockDiagonal
-        from ..structures.block_bands.operators import BlockBanded
 
         if isinstance(a, BlockBanded):
             width = int(a.bands[0].shape[1])
@@ -324,8 +324,8 @@ def estimated_work(a, factory, iterations, limits):
         costs = tuple(inverse_work(part) for part in parts)
         setup, step, storage, instructions = tuple(sum(c[i] for c in costs) for i in range(4))
     elif factory is incomplete_cholesky:
+        from ..families.sparse.direct.analysis import StaticSparse
         from ..operators import Banded
-        from ..structures.sparse_direct.analysis import StaticSparse
 
         if isinstance(a, Banded):
             width = max((abs(o) for o in a.offsets), default=0) + 1

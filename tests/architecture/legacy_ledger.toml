@@ -63,19 +63,6 @@
 "structax.scaling:matrix_scaling:framework:torch" = 1
 "structax.serialization.operators:_converter:framework:jax.numpy" = 1
 "structax.serialization.operators:_converter:framework:torch" = 1
-"structax.structures._semiseparable.mimo:_loop:framework:jax.lax" = 1
-"structax.structures._semiseparable.mimo:_set_if:framework:jax.lax" = 1
-"structax.structures._semiseparable.mimo:matrix_affine_prefix:framework:jax.lax" = 1
-"structax.structures.lti_state_space.algorithms:_compose_doublings:framework:jax.checkpoint" = 1
-"structax.structures.lti_state_space.algorithms:_compose_doublings:framework:jax.lax" = 1
-"structax.structures.lti_state_space.algorithms:time_scan:framework:jax" = 1
-"structax.structures.lti_state_space.algorithms:van_loan_step.checked:framework:jax.lax" = 1
-"structax.structures.lti_state_space.algorithms:van_loan_step:framework:jax.lax" = 1
-"structax.structures.sketch:_seed:framework:jax" = 1
-"structax.structures.sketch:sparse_sketch:framework:jax" = 1
-"structax.structures.sketch:sparse_sketch:framework:torch" = 1
-"structax.structures.toeplitz.convolution:_namespace:framework:jax.numpy" = 1
-"structax.structures.toeplitz.convolution:_namespace:framework:torch" = 1
 "structax.structures:__getattr__:dynamic:_import_module(module)" = 1
 "structax:__getattr__:dynamic:_import_module(f'{__name__}.{name}')" = 1
 

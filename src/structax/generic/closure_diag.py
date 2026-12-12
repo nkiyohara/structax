@@ -9,6 +9,9 @@ import numpy as np
 
 from .. import kernels
 from ..algebra import TensorNetwork
+from ..calculus.blocks import diagonal_block_parts
+from ..calculus.closure_parts import Array, checked_reciprocal
+from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..fields import map_leaves
 from ..ir import ask, guard, require
 from ..operators import (
@@ -49,7 +52,6 @@ from ..queries import (
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, reduction
 from ..rules.forwarding import as_original
-from .closure_parts import Array, _selected_principal, checked_reciprocal
 
 
 @factorization(
@@ -415,29 +417,6 @@ def _blocks_with_origins(a):
         yield row, col, block
         m, n = block.shape
         row, col = row + m, col + n
-
-
-def diagonal_block_parts(query, blocks):
-    """Read each intersected block at its local offset and fill gaps with zeros."""
-    row, col, count = query.span()
-    _, dtype = query.output_spec(frozenset())
-    if not int(count):
-        return kernels.zeros((count,), dtype=dtype)
-    pieces = []
-    end = 0
-    for block_row, block_col, block in blocks:
-        start = max(block_row - row, block_col - col, key=int)
-        stop = min(block_row + block.shape[0] - row, block_col + block.shape[1] - col, key=int)
-        if start >= stop:
-            continue
-        if start > end:
-            pieces.append(kernels.zeros((start - end,), dtype=dtype))
-        local = query.offset + int(block_row) - int(block_col)
-        pieces.append(as_original(ask(diagonal(block, local)), dtype))
-        end = stop
-    if end < count or not pieces:
-        pieces.append(kernels.zeros((count - end,), dtype=dtype))
-    return pieces[0] if len(pieces) == 1 else kernels.concatenate(pieces)
 
 
 def _diagonal_factor(a):

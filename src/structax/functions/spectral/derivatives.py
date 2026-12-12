@@ -1,8 +1,8 @@
 """Tangents and pullbacks of eigenpairs and singular triplets."""
 
 from ... import checks, kernels
+from ...calculus.derivatives import operator_variation
 from ...errors import Unsupported
-from ...generic.derivatives import operator_variation
 from ...ir import ask, guard, require
 from ...queries import solve
 from ...rules.core import Pullback, derivative, tangent

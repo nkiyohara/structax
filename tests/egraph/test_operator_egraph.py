@@ -6,9 +6,9 @@ import pytest
 import structax as stx
 from structax import kernels
 from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
+from structax.calculus import facts
 from structax.egraph import OperatorEGraph, saturate_operators
 from structax.egraph.operator_egraph import collect_literal_sum
-from structax.generic import facts
 from structax.ir import Value, ask, guard, verify_promise
 from structax.operators import (
     Dense,

@@ -302,7 +302,7 @@ def test_checked_exponential_inverse_integration():
 
 
 def test_exponential_independent_residual(backend):
-    from structax.generic.kronecker_exponential import exponential_kron_residual
+    from structax.functions.kronecker_exponential import exponential_kron_residual
 
     arrays = (np.array([[0.1, -0.2], [0.3, 0.1]]),) * 3
     converted = tuple(map(backend.array, arrays))

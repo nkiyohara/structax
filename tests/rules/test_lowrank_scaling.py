@@ -9,9 +9,9 @@ from support.lowrank import low_rank_problem, operator
 
 import structax as stx
 from structax import default_rules
+from structax.calculus.update_parts import lowrank_choices, weighted_lowrank_parts
 from structax.generic.closure import logdet_lowrank_update
 from structax.generic.identities import woodbury
-from structax.generic.update_parts import lowrank_choices, weighted_lowrank_parts
 from structax.ir import Builder, Value
 from structax.planner.search import _Search
 from structax.queries import LogDet

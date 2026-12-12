@@ -8,7 +8,7 @@ import pytest
 import structax as stx
 from structax.algebra import Axis, TensorNetwork
 from structax.errors import PlanningError
-from structax.generic.tensor_network import rules as tensor_network_rules
+from structax.families.tensor_network.tensor_network import rules as tensor_network_rules
 from structax.operators import Factored, guard_operator
 from structax.queries import TensorEntries
 

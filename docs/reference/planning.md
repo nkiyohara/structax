@@ -299,9 +299,10 @@ with `errors="raise"` or `Result.unwrap()`, or for a failed integer or boolean a
 
 ### `core_rules` { #structax.rules.core_rules }
 
-`structax.rules.core_rules` provides a subset of the installed rules for
-algebraic inference. Use `structax.default_rules` for the full installed
-selection. [Compose a library](../guide/extending.md) to bind rules, kernels
+`structax.rules.core_rules` contains the shared inference rules. In v0.3.3
+the low-rank, Kronecker, periodic circulant and matrix function specializations
+moved to their providers. If you relied on them via `core_rules`, use
+`structax.default_rules` for the full installed selection. [Compose a library](../guide/extending.md) to bind rules, kernels
 and codecs together.
 
 ::: structax.rules.library.Library

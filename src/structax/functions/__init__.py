@@ -6,7 +6,18 @@ from ..methods import LanczosFunction as LanczosFunction
 from ..methods import TaylorExp as TaylorExp
 from ..operators.builders import polar as polar
 from ..rules.codecs import Codecs
-from . import compatible, matrix_functions, pencils, probing, spectral, subspaces
+from . import (
+    compatible,
+    determinant,
+    kronecker_exponential,
+    matrix_functions,
+    pencils,
+    polar_wy,
+    positivity,
+    probing,
+    spectral,
+    subspaces,
+)
 from .compatible import compatible_solve as compatible_solve
 from .matrix_functions import (
     ChebyshevAction,
@@ -73,7 +84,15 @@ __all__ = [
 ]
 
 
-RULES = rules + probing.rules
+RULES = (
+    *rules,
+    *probing.rules,
+    *polar_wy.rules,
+    *kronecker_exponential.rules,
+    determinant.logabsdet_exp,
+    positivity.positive_hermitian_function,
+    positivity.positive_definite_function,
+)
 KERNELS = Kernels.compose(
     chebyshev_kernels, taylor_kernels, definite_pencils_kernels, spectral_kernels, pencils_kernels
 )

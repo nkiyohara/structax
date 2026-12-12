@@ -11,12 +11,12 @@ from support.hierarchical import make_hodlr
 from support.toeplitz import dense_grid, dense_toeplitz
 
 import structax as stx
+from structax.families.hierarchical.rules import _hodlr_sum
+from structax.families.toeplitz.rules import _hadamard_grid
 from structax.rules.core import infer
 from structax.structures.hierarchical import hodlr
 from structax.structures.hierarchical.algorithms import add_hodlr
-from structax.structures.hierarchical.rules import _hodlr_sum
 from structax.structures.toeplitz import bccb, block_circulant, block_toeplitz, bttb
-from structax.structures.toeplitz.rules import _hadamard_grid
 
 LIMITS = stx.Limits(max_dense_entries=0)
 

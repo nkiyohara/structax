@@ -4,8 +4,10 @@ from math import pi
 
 from .. import checks, kernels
 from ..backends import register_kinds
+from ..calculus.factorizations import separate_with_identity
+from ..calculus.matrix import matrix_array
+from ..calculus.structured import identity_family, shared_basis_forms
 from ..errors import Unsupported
-from ..functions.spectral import matrix_array
 from ..ir import ask, guard, measure, require
 from ..kernels.declare import RegionArgument, kernel
 from ..kernels.library import Kernels
@@ -52,8 +54,6 @@ from ..rules.core import (
 )
 from ..rules.forwarding import as_original
 from . import spectral
-from .factorizations import separate_with_identity
-from .structured import identity_family, shared_basis_forms
 
 _STRANG = "G. Strang, The discrete cosine transform, SIAM Review 41 (1999), 135–147"
 _JEGERLEHNER = "B. Jegerlehner, Krylov space solvers for shifted linear systems, hep-lat/9612014"

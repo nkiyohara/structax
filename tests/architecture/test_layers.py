@@ -29,6 +29,7 @@ LAYERS = (
             "functions",
             "preconditioning",
             "generic",
+            "calculus",
             "integrations",
         ),
         ("ir", "checks", "egraph.contraction"),
@@ -137,7 +138,9 @@ def test_structax_imports_follow_the_layers():
 def _owner(module):
     parts = module.split(".")
     # Structure families have independent internal boundaries.
-    return ".".join(parts[:3] if parts[:2] == ["structax", "structures"] else parts[:2])
+    return ".".join(
+        parts[:3] if parts[1:2] in (["structures"], ["families"], ["integrations"]) else parts[:2]
+    )
 
 
 def _private_layer_peer(source, target):
@@ -328,6 +331,7 @@ def test_no_new_cross_package_private_imports():
 
 def _concrete_dependency(source, target):
     generic = (
+        "calculus",
         "rules",
         "generic",
         "functions",
@@ -342,7 +346,7 @@ def _concrete_dependency(source, target):
     return package in generic and (
         target == "structax.families"
         or target.startswith("structax.families.")
-        or package in ("rules", "generic", "functions")
+        or package in ("rules", "generic", "functions", "calculus")
         and (target == "structax.structures" or target.startswith("structax.structures."))
     )
 
@@ -373,16 +377,24 @@ def test_rules_do_not_import_structures():
 
 @pytest.mark.parametrize(
     "module",
-    ["factor_updates", "randomized", "structures.factor_updates", "structures.randomized_ops"],
+    [
+        "factor_updates",
+        "randomized",
+        "families.dense.factor_updates",
+        "families.sketch.randomized_ops",
+    ],
 )
 def test_builder_modules_do_not_import_their_planner_rules(module):
     _, _, _, imports = _import_model()
     # Eager randomized builders retain the same promise checks as planned actions.
-    allowed = {"structax.generic.soundness"} if module == "structures.randomized_ops" else set()
+    allowed = (
+        {"structax.calculus.soundness"} if module == "families.sketch.randomized_ops" else set()
+    )
     violations = sorted(
         (line, target)
         for line, target in imports[f"structax.{module}"]
-        if target.startswith(("structax.rules", "structax.generic")) and target not in allowed
+        if target.startswith(("structax.rules", "structax.generic", "structax.calculus"))
+        and target not in allowed
     )
     assert not violations, "\n" + "\n".join(
         f"  structax.{module}:{line} imports {target}" for line, target in violations
@@ -423,7 +435,7 @@ def test_structures_form_an_acyclic_dag():
     from structax.families.graph import manifest
 
     declarations = manifest()
-    actual = provider_graph(modules, edges, declarations)
+    actual = provider_graph(modules, edges)
     declared = {
         "families." + k: ["families." + v for v in row["requires"]]
         for k, row in declarations["families"].items()
@@ -446,11 +458,11 @@ def test_rules_have_no_runtime_structure_imports(module):
 
 
 @pytest.mark.parametrize(
-    "family", ["block_bands", "displacement", "lti_state_space", "hierarchical"]
+    "family", ["block_banded", "displacement", "lti_state_space", "hierarchical"]
 )
 def test_structure_family_import_order(family):
     modules, edges, _ = _runtime_graph_and_private_imports()
-    package = f"structax.structures.{family}"
+    package = f"structax.families.{family}"
     order = {f"{package}.{name}": i for i, name in enumerate(("operators", "algorithms", "rules"))}
     order[package] = 3
     assert {name for name in modules if name == package or name.startswith(package + ".")} == set(
@@ -464,9 +476,12 @@ def test_structure_family_import_order(family):
 
 def test_structure_packages_use_public_dependencies():
     modules, edges, private = _runtime_graph_and_private_imports()
-    members = {name for name in modules if name.startswith("structax.structures.")}
+    members = {name for name in modules if name.startswith("structax.families.")}
     graph = {name: edges[name] & members for name in members}
-    assert "structax.structures.tensor_trains" in graph["structax.structures.tensor_ops"]
+    assert (
+        "structax.families.tensor_train.tensor_trains"
+        in graph["structax.families.tensor_network.tensor_ops"]
+    )
     assert set(TopologicalSorter(graph).static_order()) == members
     assert not {entry for entry in private if entry[0] in members}
 
@@ -523,12 +538,12 @@ def test_spectral_modules_follow_their_dependency_order():
 def test_shared_scans_do_not_import_semiseparable():
     modules, edges, _ = _runtime_graph_and_private_imports()
     sources = {"structax.backends.scans", "structax.kernels.scans"}
-    sources.update(name for name in modules if name.startswith("structax.structures.block_bands"))
+    sources.update(name for name in modules if name.startswith("structax.families.block_banded"))
     assert not {
         (source, target)
         for source in sources
         for target in edges[source]
-        if target.startswith("structax.structures._semiseparable")
+        if target.startswith("structax.families.semiseparable")
     }
 
 
@@ -586,7 +601,7 @@ def test_import_model_detects_qualified_private_attributes(expression):
 
 def test_hierarchical_family_retains_its_dependency_chain():
     _, edges, _ = _runtime_graph_and_private_imports()
-    package = "structax.structures.hierarchical"
+    package = "structax.families.hierarchical"
     assert f"{package}.operators" in edges[f"{package}.algorithms"]
     assert f"{package}.algorithms" in edges[f"{package}.rules"]
     assert f"{package}.rules" in edges[package]
@@ -597,8 +612,7 @@ def test_lti_displacement_dependencies_have_one_direction():
     members = {
         name
         for name in modules
-        if _owner(name)
-        in ("structax.structures.lti_state_space", "structax.structures.displacement")
+        if _owner(name) in ("structax.families.lti_state_space", "structax.families.displacement")
     }
     cross = {
         (_owner(source), _owner(target))
@@ -606,12 +620,12 @@ def test_lti_displacement_dependencies_have_one_direction():
         for target in edges[source] & members
         if _owner(source) != _owner(target)
     }
-    assert cross == {("structax.structures.lti_state_space", "structax.structures.displacement")}
+    assert cross == {("structax.families.lti_state_space", "structax.families.displacement")}
 
 
 def test_semiseparable_family_dependencies_are_explicit():
     modules, edges, _ = _runtime_graph_and_private_imports()
-    package = "structax.structures._semiseparable"
+    package = "structax.families.semiseparable"
     members = {name for name in modules if _owner(name) == package}
     assert members == {
         package,
@@ -630,3 +644,35 @@ def test_semiseparable_family_dependencies_are_explicit():
 def test_no_new_or_stale_exceptions():
     allowed = LEDGER["sites"]
     assert violations(_structax_modules()) == allowed
+
+
+def _forwarding_module(source):
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ImportFrom):
+            continue
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            continue
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "__all__"
+        ):
+            names = ast.literal_eval(node.value)
+            if isinstance(names, (list, tuple)) and all(isinstance(name, str) for name in names):
+                continue
+        return False
+    return True
+
+
+def test_legacy_structure_imports_only_forward_names():
+    assert _forwarding_module("from .operators import CauchyLike as CauchyLike")
+    assert not _forwarding_module("class CauchyLike: pass")
+    assert not _forwarding_module("register_kinds()")
+    for name, (path, _) in _structax_modules().items():
+        if name.startswith("structax.structures."):
+            assert _forwarding_module(path.read_text()), name

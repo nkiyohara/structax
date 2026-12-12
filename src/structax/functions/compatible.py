@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from .. import checks, kernels
 from ..backends import register_kinds, working_dtype
-from ..generic.derivatives import operator_variation
+from ..calculus.derivatives import operator_variation
 from ..ir import ask, guard, require
 from ..ir.trace import current
 from ..methods import CG, GMRES, MINRES, Method, tolerance

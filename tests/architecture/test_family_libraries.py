@@ -88,21 +88,21 @@ from importlib import import_module
 import sys
 from structax.families.graph import manifest,closure,family_providers
 from structax.rules.library import Library,Provider
-from structax.generic import catalog
 
 name=sys.argv[1]
 specs=manifest()["families"]
 names=closure({n:spec["requires"] for n,spec in specs.items()},name)
-allowed={part for n in names for part in specs[n].get("implements",())}
 modules=[import_module("structax.families."+n) for n in names]
 providers=family_providers(*modules,names=[name])
+for path in sys.modules:
+    assert not path.startswith(("structax.generic", "structax.functions")),path
+from structax.generic import catalog
 base=Provider("structax.generic",1,catalog.RULES,catalog.KERNELS,catalog.CODECS)
 library=Library.compose(base,*providers.values())
 for path in sys.modules:
     if path.startswith("structax.families."):
         assert path.split(".")[2] in (*names,"graph"),path
-    if path.startswith("structax.structures."):
-        assert path.split(".")[2] in allowed,path
+    assert not path.startswith("structax.structures."),path
     assert not path.startswith(("structax.integrations.","structax.api.defaults")),path
 """,
             name,

@@ -29,7 +29,7 @@ Array = Any
 )
 def diagonal_inverse_triangular(query: DiagonalEntries) -> Array:
     """The inverse triangle has reciprocal pivots, with the solve's pivot checks."""
-    from ...generic.closure_parts import checked_reciprocal
+    from ...calculus.closure_parts import checked_reciprocal
 
     a = query.operator.operand
     values = ask(diagonal(a))

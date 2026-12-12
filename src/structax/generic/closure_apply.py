@@ -6,6 +6,8 @@ from typing import Any
 
 from .. import kernels
 from ..algebra import TensorNetwork
+from ..calculus.closure_parts import Array, weighted_dense_parts
+from ..calculus.lowrank import push_through_choices, thin_parts
 from ..checks import backward_error, resolved, tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
@@ -35,8 +37,6 @@ from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original
-from .closure_parts import Array, weighted_dense_parts
-from .lowrank import push_through_choices, thin_parts
 
 
 @reduction(ResidualAction, proof="Structax.Closure.apply_leaf")

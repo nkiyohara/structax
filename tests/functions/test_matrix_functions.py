@@ -16,6 +16,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import default_rules, functions, kernels
 from structax.backends import use_backend
+from structax.calculus.derivatives import function_chain
 from structax.functions import matrix_functions as mf
 from structax.functions import spectral
 from structax.functions.matrix_functions import (
@@ -28,7 +29,6 @@ from structax.functions.matrix_functions import (
     sqrtm,
 )
 from structax.functions.spectral import eigenpairs, singular_triplets
-from structax.generic.derivatives import function_chain
 from structax.operators import same
 
 RULES = stx.default_rules

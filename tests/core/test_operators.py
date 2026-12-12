@@ -7,10 +7,10 @@ import pytest
 
 import structax as stx
 from structax.backends import backend_of
+from structax.calculus.structured import combine_terms
 from structax.families import dense as dense_rules
 from structax.families.block.algebra import mapped_direct_sum_form
 from structax.generic import closure, factorizations
-from structax.generic.structured import combine_terms
 from structax.ir import Builder, Value, run
 from structax.operators import Inverse, Product, Sum, Zero, same
 from structax.planner.structure import bind_inputs, input_path, input_slots, separate_inputs
@@ -655,7 +655,7 @@ def test_stack_eigen_form_of_identities_has_no_array_inputs():
 
 
 def test_block_actions_and_low_rank_recognition():
-    from structax.generic.update_parts import lowrank_split, lowrank_terms
+    from structax.calculus.update_parts import lowrank_split, lowrank_terms
     from structax.rules.forms import unit_block
 
     a, b = np.arange(6.0).reshape(3, 2), np.array([[2.0, -1.0], [3.0, 2.0]])

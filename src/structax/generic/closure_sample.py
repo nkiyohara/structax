@@ -7,6 +7,10 @@ from typing import Any
 
 from .. import kernels
 from ..backends import canonical_dtype
+from ..calculus.closure_parts import Array
+from ..calculus.factorizations import diagonal_root
+from ..calculus.factorizations import diagonal_values as _diagonal_values
+from ..calculus.weights import positive_weights
 from ..errors import Unsupported
 from ..ir import ask
 from ..operators import (
@@ -24,9 +28,6 @@ from ..queries import (
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original
-from .closure_parts import Array
-from .factorizations import _diagonal_values, diagonal_root
-from .facts import positive_weights
 
 
 @reduction(

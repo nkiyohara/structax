@@ -1,6 +1,6 @@
 """Diagonal identities and query reductions."""
 
-from ...generic.factorizations import diagonal_root
+from ...calculus.factorizations import diagonal_root
 from ...operators import (
     Diagonal,
     Operator,

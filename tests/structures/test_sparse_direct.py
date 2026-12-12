@@ -862,16 +862,17 @@ def test_direct_structure_imports(suffix):
 
 
 def test_sparse_direct_explicit_imports_preserve_internal_identity():
+    from structax.families.sparse import direct
+    from structax.families.sparse.direct.factor import _SparsePermutation
+    from structax.families.sparse.direct.kernels import _sparse_eliminate
+    from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
     from structax.structures.sparse_direct.analysis import StaticSparse, stored_values
-    from structax.structures.sparse_direct.factor import _SparsePermutation
-    from structax.structures.sparse_direct.kernels import _sparse_eliminate
-    from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
 
     assert StaticSparse is sparse_direct.StaticSparse
-    assert stored_values is sparse_direct.analysis.stored_values
-    assert _SparsePermutation is sparse_direct.factor._SparsePermutation
-    assert _sparse_eliminate is sparse_direct.kernels._sparse_eliminate
-    assert _SelectedSparseTriangular is sparse_direct.selected_inverse._SelectedSparseTriangular
+    assert stored_values is sparse_direct.analysis.stored_values is direct.analysis.stored_values
+    assert _SparsePermutation is direct.factor._SparsePermutation
+    assert _sparse_eliminate is direct.kernels._sparse_eliminate
+    assert _SelectedSparseTriangular is direct.selected_inverse._SelectedSparseTriangular
 
 
 def test_sparse_direct_solve_and_selected_inverse():
@@ -880,7 +881,7 @@ def test_sparse_direct_solve_and_selected_inverse():
     operator = sparse_direct.static_sparse(
         matrix[rows, cols], rows, cols, matrix.shape, stx.positive_definite
     )
-    assert type(operator).__module__ == "structax.structures.sparse_direct.analysis"
+    assert type(operator).__module__ == "structax.families.sparse.direct.analysis"
     rhs = np.array([1.0, 2.0, 3.0], dtype=np.float32)
     queries = (stx.solve(operator, rhs), stx.diagonal(stx.inv(operator)), stx.logdet(operator))
     plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))

@@ -17,6 +17,8 @@ from .. import kernels
 from ..api import factor, plan
 from ..api.defaults import default_rules
 from ..backends import canonical_dtype, register_kinds, use_backend
+from ..families.block_banded import BlockBanded
+from ..families.sparse.direct import StaticSparse, static_sparse
 from ..limits import Limits
 from ..operators import (
     Banded,
@@ -39,8 +41,6 @@ from ..operators.helpers import promote_dtypes
 from ..planner.structure import bind_inputs, separate_inputs
 from ..properties import Property, assume
 from ..queries import apply, solve
-from ..structures.block_bands import BlockBanded
-from ..structures.sparse_direct import StaticSparse, static_sparse
 
 
 def _concrete(value):

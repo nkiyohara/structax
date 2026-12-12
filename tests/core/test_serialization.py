@@ -513,3 +513,17 @@ def test_checkpoint_preserves_failed_typed_zero_and_loads_older_graph(tmp_path):
         np.savez(path, **entries)
         restored = load_operator(path, backend="numpy")
         np.testing.assert_array_equal(stx.compute(restored), stx.compute(original), strict=True)
+
+
+def test_sparse_ordering_preserves_the_v030_wire_name(tmp_path):
+    from structax.families.sparse import SparseOrdering, static_sparse
+
+    wire_name = "structax.structures.sparse_direct.analysis.SparseOrdering"
+    assert stx.default_codecs.records[wire_name] is SparseOrdering
+    op = static_sparse(np.array([3.0, 5.0]), (0, 1), (0, 1), (2, 2), ordering="natural")
+    path = tmp_path / "sparse.npz"
+    save_operator(op, path)
+    with np.load(path) as archive:
+        manifest = json.loads(archive["manifest"].tobytes())
+    assert manifest["operator"]["record"][1]["ordering"] == {"enum": [wire_name, "natural"]}
+    assert load_operator(path, backend="numpy").ordering is SparseOrdering.NATURAL

@@ -116,3 +116,14 @@ name = "Optional integrations sit above their providers"
 type = "forbidden"
 source_modules = ["structax.families", "structax.generic", "structax.functions", "structax.rules", "structax.structures"]
 forbidden_modules = ["structax.integrations", "structax.api.defaults"]
+
+[[tool.importlinter.contracts]]
+name = "Knowledge packages do not depend on each other"
+type = "independence"
+modules = ["structax.families", "structax.functions", "structax.generic"]
+
+[[tool.importlinter.contracts]]
+name = "Shared calculus is independent of provider catalogs"
+type = "forbidden"
+source_modules = ["structax.calculus"]
+forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.integrations", "structax.api.defaults"]

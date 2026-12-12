@@ -14,6 +14,16 @@ import numpy as np
 from .. import kernels
 from ..algebra import TensorNetwork
 from ..backends import canonical_dtype
+from ..calculus.factorizations import diagonal_values as _diagonal_values
+from ..calculus.factorizations import (
+    distinct,
+    identity_family,
+    matrix_action,
+    matrix_orientation,
+    separate_with_identity,
+)
+from ..calculus.lowrank import capacitance_entries
+from ..calculus.selection_patterns import contraction_ranges
 from ..errors import Unsupported
 from ..fields import map_leaves
 from ..ir import ask, guard, require, verify_promise
@@ -41,14 +51,11 @@ from ..properties import (
     hermitian,
     positive_definite,
     positive_semidefinite,
-    unitary,
 )
-from ..queries import SqrtFactor, apply, entry_dtype, working_precision
+from ..queries import SqrtFactor, entry_dtype, working_precision
 from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, reduction
-from .lowrank import capacitance_entries
-from .selection_patterns import contraction_ranges
 
 
 @reduction(
@@ -69,13 +76,6 @@ def sqrt_factor_stored_gram(a: Product):
     return guard(root, require(kernels.all(kernels.isfinite(root))))
 
 
-def diagonal_root(values, subject):
-    entries = kernels.real(values)
-    valid = kernels.isfinite(entries) & (entries > 0) & kernels.eq(kernels.imag(values), 0)
-    status = verify_promise(positive_definite, subject, kernels.all(valid))
-    return diag(guard(kernels.sqrt(kernels.where(valid, entries, 1)), status))
-
-
 def _pencil(pair: tuple[Operator, Operator]) -> bool:
     """Whether the pair consists of square operators of the same shape."""
     return (
@@ -83,52 +83,8 @@ def _pencil(pair: tuple[Operator, Operator]) -> bool:
     )
 
 
-def _distinct(operators):
-    unique = []
-    for part in operators:
-        if not any(same(part, other) for other in unique):
-            unique.append(part)
-    return tuple(unique)
-
-
-def _identity_family(operators):
-    return (
-        len(operators) >= 2
-        and all(a.shape == operators[0].shape for a in operators)
-        and len(_distinct(tuple(a for a in operators if factored_forms.identity_weight(a) is None)))
-        <= 1
-    )
-
-
-def _non_identity_eigen(operators):
-    other = next((a for a in operators if factored_forms.identity_weight(a) is None), None)
-    if other is None:
-        other = identity(operators[0].shape[0], dtype=operators[0].dtype)
-    return ((factored_forms.FormRequest(other, factored_forms.eigen),),)
-
-
-@factorization(
-    factored_forms.separated,
-    where=_identity_family,
-    forms=_non_identity_eigen,
-    proof="Structax.Separable.separate_with_identity",
-)
-def separate_with_identity(operators: tuple[Operator, ...], forms: Any) -> tuple[Operator, ...]:
-    """A unitary eigenbasis also diagonalizes scalar identities and repeats of its operator."""
-    basis, middle = factored_forms.eigen.parts(forms[0])
-    if unitary not in core.properties_of(basis):
-        raise Unsupported("separating with the identity needs a unitary eigenbasis")
-    unit = kernels.ones((operators[0].shape[0],), dtype=middle.dtype)
-    return tuple(
-        basis
-        @ (middle if (weight := factored_forms.identity_weight(a)) is None else diag(weight * unit))
-        @ basis.H
-        for a in operators
-    )
-
-
 def _distinct_family(operators):
-    parts = _distinct(operators)
+    parts = distinct(operators)
     return (
         factored_forms.FormRequest(
             tuple(parts[i] for i in _axis_order(parts)), factored_forms.separated
@@ -139,7 +95,7 @@ def _distinct_family(operators):
 @factorization(
     factored_forms.separated,
     where=lambda operators: (
-        not _identity_family(operators) and 2 <= len(_distinct(operators)) < len(operators)
+        not identity_family(operators) and 2 <= len(distinct(operators)) < len(operators)
     ),
     forms=_distinct_family,
     proof="Structax.Separable.separate_repeated",
@@ -344,14 +300,6 @@ def separate_eigen_axes(a: Sum, axes: Any) -> Operator:
     return form
 
 
-def _diagonal_values(part):
-    if isinstance(part, Identity):
-        return kernels.ones((part.n,), dtype=part.dtype)
-    return (
-        kernels.conj(part.values) if part.orientation in ("adjoint", "conjugate") else part.values
-    )
-
-
 def _diagonal_forms(a, *, independent=False):
     parts = a.terms if isinstance(a, Sum) else a.factors
     if independent and isinstance(a, Product) and len(parts) > 2:
@@ -443,19 +391,6 @@ def _form_matrix(a, dtype):
     if columns.shape != action.operator.shape:
         columns = columns.reshape(action.operator.shape)
     return dense(matrix_orientation(a, columns), *a.properties)
-
-
-def matrix_orientation(a, part):
-    """Express entries in the orientation with the shorter domain, or undo that change."""
-    if int(a.shape[0]) >= int(a.shape[1]):
-        return part
-    return part.H if isinstance(part, Operator) else part.conj().T
-
-
-def matrix_action(a, dtype):
-    """The single action on basis columns giving the entries of this operator."""
-    operator = matrix_orientation(a, a)
-    return apply(operator, kernels.eye(n=operator.shape[1], dtype=dtype))
 
 
 roots = (

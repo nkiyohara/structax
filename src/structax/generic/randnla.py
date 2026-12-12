@@ -3,6 +3,17 @@
 from __future__ import annotations
 
 from .. import kernels as k
+from ..calculus.derivatives import slq_variation, trace_pullback
+from ..calculus.named import (
+    diagonal_probe_samples,
+    diagonal_xdiag,
+    exchangeable_samples,
+    exchangeable_sketch,
+    operator_product,
+    sign_probes,
+    trace_xtrace,
+)
+from ..calculus.tangents import trace_tangent
 from ..errors import Unsupported
 from ..ir import ask, guard, measure, require
 from ..methods import SLQ, Hutchinson, XDiag, XTrace
@@ -10,19 +21,7 @@ from ..operators import AppliedFunction, Array, Operator
 from ..properties import positive_definite
 from ..queries import DiagonalEntries, LogAbsDet, LogDet, SLogDet, Trace, working_precision
 from ..rules.core import Pullback, derivative, fusion, properties_of, reduction, tangent
-from .derivatives import slq_variation, trace_pullback
-from .named import (
-    diagonal_hutchinson,
-    diagonal_probe_samples,
-    diagonal_xdiag,
-    exchangeable_samples,
-    exchangeable_sketch,
-    operator_product,
-    sign_probes,
-    trace_hutchinson,
-    trace_xtrace,
-)
-from .tangents import trace_tangent
+from .named import diagonal_hutchinson, trace_hutchinson
 
 
 def _mean(samples):

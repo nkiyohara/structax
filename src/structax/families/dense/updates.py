@@ -12,7 +12,7 @@ from ...operators import Banded, Factored, Product, Sum, Triangular, same
 from ...queries import DenseEntries, LeastSquares, apply, solve
 from ...rules import forms
 from ...rules.core import factorization, reduction
-from ...structures.factor_updates import (
+from .factor_updates import (
     apply_factor_update,
     cholesky_root,
     low_rank_update_parts,

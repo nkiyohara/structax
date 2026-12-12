@@ -412,8 +412,10 @@ PACKAGE = "structax.structures._semiseparable"
 def test_public_exports_and_scan_aliases():
     package = importlib.import_module(PACKAGE)
     assert set(package.__all__) <= set(dir(package))
-    assert Semiseparable.__module__ == f"{PACKAGE}.operators"
-    assert SemiseparableTriangular.__module__ == f"{PACKAGE}.operators"
+    assert Semiseparable.__module__ == "structax.families.semiseparable.operators"
+    assert SemiseparableTriangular.__module__ == "structax.families.semiseparable.operators"
+    assert package.Semiseparable is Semiseparable
+    assert package.SemiseparableTriangular is SemiseparableTriangular
     assert stx.state_space.semiseparable is semiseparable
     assert stx.state_space.semiseparable_triangular is semiseparable_triangular
     assert stx.state_space.causal_state_space is causal_state_space

@@ -4,8 +4,8 @@ from math import pi
 from typing import Any
 
 from ... import kernels
-from ...generic.factorizations import separate_with_identity
-from ...generic.structured import identity_family, in_shared_basis, shared_basis_forms
+from ...calculus.factorizations import separate_with_identity
+from ...calculus.structured import identity_family, in_shared_basis, shared_basis_forms
 from ...operators import (
     Operator,
     Toeplitz,

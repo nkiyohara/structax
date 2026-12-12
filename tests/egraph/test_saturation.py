@@ -10,16 +10,16 @@ from support.arrays import assert_ok_value
 
 import structax as stx
 from structax.algebra import Axis, TensorNetwork
+from structax.calculus.lowrank import thin_parts
 from structax.egraph import OperatorEGraph, saturate_operators
 from structax.egraph.contraction import contraction_paths, optimize_contraction
-from structax.generic.identities import factor_out_product
-from structax.generic.lowrank import thin_parts
-from structax.generic.tensor_network_rewrites import (
+from structax.families.tensor_network.tensor_network_rewrites import (
     expose_batch_sum,
     peel_boundary_isometric,
     separating_bond_product,
     tensor_matrix_chain,
 )
+from structax.generic.identities import factor_out_product
 from structax.ir import Builder
 from structax.kernels.cost import Work
 from structax.limits import HardwareProfile, Limits

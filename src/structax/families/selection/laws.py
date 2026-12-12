@@ -5,8 +5,8 @@ from math import prod
 from typing import Any
 
 from ... import kernels as k
-from ...generic.lowrank import PROOF, lowrank, thin_parts, thin_requests
-from ...generic.protocols import coordinates
+from ...calculus.lowrank import PROOF, lowrank, thin_parts, thin_requests
+from ...calculus.protocols import coordinates
 from ...ir import ask, guard
 from ...operators import (
     Banded,

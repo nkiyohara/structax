@@ -3,6 +3,9 @@
 from typing import Any
 
 from .. import kernels
+from ..calculus.closure_parts import Array
+from ..calculus.schur_values import magnitude_order
+from ..calculus.structured import homogeneous_leaf_sum
 from ..errors import Unsupported
 from ..ir import ask
 from ..operators import (
@@ -30,9 +33,6 @@ from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original, forward_query
-from .closure_parts import Array
-from .schur_values import magnitude_order
-from .structured import homogeneous_leaf_sum
 
 
 @reduction(

@@ -7,12 +7,12 @@ same order. Reordering returns that order along with its unitary change of basis
 from collections.abc import Sequence
 
 from ... import kernels
-from ...generic.closure import as_original
 from ...ir import ask, guard, require, verify_promise
 from ...operators import AppliedFunction, MatrixFunction, Operator
 from ...properties import invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, QuadraticForm, Query, apply
 from ...result import Status
+from ...rules.forwarding import as_original
 from ._common import Array
 from .scalar import (
     _cosh,

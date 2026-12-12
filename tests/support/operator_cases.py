@@ -30,6 +30,9 @@ class Rectangular(Operator):
 
 def operator_cases():
     from structax.algebra.network import TensorSlice
+    from structax.families.sparse.direct.factor import _SparsePermutation
+    from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
+    from structax.families.tiled.tiled import _PeriodicSpectrum
     from structax.functions.compatible import _KernelShift
     from structax.functions.spectral.queries import _MetricMap, _Pencil
     from structax.functions.subspaces import _Frames
@@ -47,9 +50,6 @@ def operator_cases():
     from structax.structures._semiseparable import SemiseparableQR
     from structax.structures.block_bands import BandedQ
     from structax.structures.sparse_direct import SparseQR
-    from structax.structures.sparse_direct.factor import _SparsePermutation
-    from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
-    from structax.structures.tiled import _PeriodicSpectrum
 
     matrix = np.eye(3)
     entries = np.ones(3)

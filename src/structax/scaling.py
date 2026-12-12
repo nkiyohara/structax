@@ -24,6 +24,7 @@ from .api.defaults import default_rules
 from .api.domain_functions import domain_function
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
+from .families.tiled.tiled import tiled_kernel
 from .fields import Structured, array_leaves, map_leaves, static
 from .kernels.callbacks import TileCallback
 from .limits import Limits
@@ -33,7 +34,6 @@ from .properties import assume, positive_definite
 from .queries import apply, solve
 from .result import Diagnostics, Result, Status
 from .rules import Rules
-from .structures.tiled import tiled_kernel
 
 __all__ = ["matrix_scaling", "ScalingSolution"]
 

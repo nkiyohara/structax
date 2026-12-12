@@ -1,6 +1,5 @@
 """Fourier provider."""
 
-from ...generic import periodic_circulant
 from ...kernels import Kernels
 from ...operators import DCT as DCT
 from ...operators import DFT as DFT
@@ -11,7 +10,7 @@ from ...operators import dct as dct
 from ...operators import dft as dft
 from ...operators import dst as dst
 from ...rules.codecs import Codecs
-from . import algebra
+from . import algebra, periodic_circulant
 
 RULES = algebra.RULES + periodic_circulant.rules
 KERNELS = Kernels()

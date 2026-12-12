@@ -24,6 +24,15 @@ already reachable through another node. The same graph drives isolated import,
 execution, differentiation and checkpoint tests. Integrations declare qualified
 direct prerequisites in their own section of the manifest.
 
+The three knowledge packages `families/`, `generic/` and `functions/`
+are independent, including indirect imports. Put shared form witnesses,
+differentials and numerical helpers in `calculus/` only if multiple providers
+need them. Importing that package cannot activate a provider catalog.
+Each family's implementation lives below its declared package. Old
+`structures/` submodules forward existing imports to the same Python objects.
+New implementations must never depend on those paths. Keep the root operator
+vocabulary and the public builders stable while changing provider ownership.
+
 ## Execution and extension
 
 * Each backend publishes a sealed table of native routines. Each provider
@@ -108,8 +117,10 @@ This does not enable execution of the derivative there.
 
 ## Extension contracts for v0.3.3
 
-The implementation is ready for maintainer review. Changes to shared interfaces
-need a general use case, a migration note and regression tests. Keep provider
+The maintainer approved the selection, persistence and transform contracts
+at `a2186a8` on 2026-12-12. See [#14](https://github.com/nkiyohara/structax/issues/14).
+Subsequent shared interface changes need explicit review, a general use case,
+a migration note and regression tests. Keep provider
 selection explicit in every execution environment.
 
 1. Import the declarations from `structax.rules`. Use `@recognition` for

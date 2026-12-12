@@ -3,10 +3,9 @@
 from dataclasses import dataclass
 
 from ... import kernels
+from ...calculus.derivatives import operator_variation
 from ...errors import Unsupported
 from ...fields import static
-from ...generic.closure import as_original
-from ...generic.derivatives import operator_variation
 from ...ir import ask, guard, measure, require
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
@@ -16,6 +15,7 @@ from ...operators import AppliedFunction, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...result import Status
 from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.forwarding import as_original
 from ._common import Array, _columns, _square
 
 

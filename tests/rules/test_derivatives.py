@@ -512,7 +512,7 @@ def test_sample_refuses_an_iteration_inside_its_selected_root():
 
 def test_forward_masks_only_the_failed_rhs_column():
     from structax import kernels
-    from structax.generic import tangents
+    from structax.calculus import tangents
     from structax.operators import Dense
     from structax.queries import Apply
     from structax.rules import Rules, guard, reduction, require

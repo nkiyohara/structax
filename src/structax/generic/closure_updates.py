@@ -3,6 +3,19 @@
 from typing import Any
 
 from .. import kernels
+from ..calculus.closure_parts import Array, determinant_of_part, weighted_dense_parts
+from ..calculus.closure_parts import selected_principal as _selected_principal
+from ..calculus.update_parts import (
+    LowRankChoice,
+    adjoint_update_bases,
+    hermitian_update_core,
+    lowrank_choices,
+    lowrank_core,
+    lowrank_factors,
+    lowrank_gram_root,
+    positive_capacitance,
+    weighted_lowrank_parts,
+)
 from ..checks import tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
@@ -32,18 +45,6 @@ from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original
-from .closure_parts import Array, _selected_principal, determinant_of_part, weighted_dense_parts
-from .update_parts import (
-    LowRankChoice,
-    adjoint_update_bases,
-    hermitian_update_core,
-    lowrank_choices,
-    lowrank_core,
-    lowrank_factors,
-    lowrank_gram_root,
-    positive_capacitance,
-    weighted_lowrank_parts,
-)
 
 
 @reduction(

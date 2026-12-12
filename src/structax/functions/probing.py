@@ -9,11 +9,11 @@ import numpy as np
 
 from .. import kernels
 from ..backends import register_kinds
+from ..calculus.derivatives import diagonal_pullback
+from ..calculus.named import operator_product
+from ..calculus.tangents import diagonal_tangent
 from ..errors import Unsupported
 from ..fields import array_leaves
-from ..generic.derivatives import diagonal_pullback
-from ..generic.named import operator_product
-from ..generic.tangents import diagonal_tangent
 from ..ir import ask
 from ..ir.trace import current
 from ..methods import ADI, GraphProbing

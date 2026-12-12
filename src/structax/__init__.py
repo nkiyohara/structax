@@ -73,6 +73,8 @@ if TYPE_CHECKING:
         StructaxError,
         Unsupported,
     )
+    from .families.tensor_network.tensor_ops import cp_unfold, partial_trace, tucker_unfold
+    from .families.wavelet.operators import wavelet
     from .functions.compatible import compatible_solve
     from .functions.matrix_functions import (
         chebyshev_action,
@@ -208,8 +210,6 @@ if TYPE_CHECKING:
     from .result import Diagnostics, Result, Status, values
     from .rules import Rules
     from .structure_suggestion import suggest_structure
-    from .structures.tensor_ops import cp_unfold, partial_trace, tucker_unfold
-    from .structures.wavelet import wavelet
 
 try:
     __version__ = _version("structax")

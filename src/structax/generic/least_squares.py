@@ -3,6 +3,7 @@
 from typing import Any
 
 from .. import checks, kernels
+from ..calculus.spectral import singular_parts
 from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..operators import Block, BlockDiagonal, Kronecker, MappedDirectSum, Operator, block_diag, diag
@@ -10,7 +11,7 @@ from ..queries import LeastSquares, lstsq, working_precision
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, reduction
 from ..rules.forwarding import as_original
-from .spectral import _rank_mask, singular_parts
+from .spectral import _rank_mask
 
 
 def _no_truncation(rtol, rank):

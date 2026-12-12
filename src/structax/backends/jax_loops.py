@@ -2,6 +2,27 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+from jax.lax import associative_scan as associative_scan
+from jax.lax import cond as cond
+from jax.lax import fori_loop as fori_loop
+
+
+def checkpointed_repeat(step, initial, steps, *, group_size, groups):
+    """Run up to groups × group_size steps with static bounds for reverse AD.
+
+    Skip inactive groups and rematerialize active ones in the pullback.
+    """
+
+    def group(i, value):
+        def active(value):
+            def body(j, value):
+                return cond(group_size * i + j < steps, step, lambda x: x, value)
+
+            return fori_loop(0, group_size, body, value)
+
+        return cond(group_size * i < steps, active, lambda x: x, value)
+
+    return fori_loop(0, groups, jax.checkpoint(group), initial)
 
 
 def map_slices(function, *arrays, count, column_loop=False):

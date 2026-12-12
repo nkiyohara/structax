@@ -1,9 +1,9 @@
 """Exact and randomized singular triplets with optional metrics."""
 
 from ... import kernels
+from ...calculus.named import start_vector
+from ...calculus.spectral import singular_parts
 from ...errors import Unsupported
-from ...generic.named import start_vector
-from ...generic.spectral import singular_parts
 from ...ir import ask, guard, hold, require, verify_promise
 from ...methods import RandomizedSVD
 from ...operators import DFT, Array, Dense, Diagonal, Identity, Operator, inv

@@ -394,20 +394,21 @@ def _bound_cases(large, small):
     from structax import operators as op
     from structax.algebra.network import TensorSlice
     from structax.families.chain import triangle
+    from structax.families.hierarchical.operators import _SymmetricNode
+    from structax.families.sparse.direct.factor import _SparsePermutation
+    from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
+    from structax.families.tiled import tiled
     from structax.functions.compatible import _KernelShift
     from structax.operators.base import Oriented
     from structax.structures import _semiseparable as semi
     from structax.structures import hierarchical as hier
     from structax.structures import sparse_direct as sparse
-    from structax.structures import tensor_ops, tiled, toeplitz
+    from structax.structures import tensor_ops, toeplitz
     from structax.structures.block_bands.operators import BandedQ, BlockBanded, BlockBidiagonal
     from structax.structures.boundary import BoundaryConvolution
     from structax.structures.displacement import GKOFactor, cauchy_like
-    from structax.structures.hierarchical.operators import _SymmetricNode
     from structax.structures.lti_state_space import lti_state_space
     from structax.structures.sketch import SparseSketch
-    from structax.structures.sparse_direct.factor import _SparsePermutation
-    from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
     from structax.structures.tensor_trains import TensorTrain
     from structax.structures.wavelet import Wavelet
 

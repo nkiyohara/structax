@@ -5,8 +5,9 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax import generic, kernels
+from structax import kernels
 from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
+from structax.calculus import facts
 from structax.generic import closure, factorizations, named
 from structax.ir import ask
 from structax.methods import Method
@@ -566,8 +567,8 @@ def test_cg_reports_the_promise_used_to_prove_its_sum_positive_definite():
     # Structural ordering selects the identity term as the preconditioner.
     assert checked.verified == (("K", stx.positive_definite),)
     assert checked.relied_on == (("K", stx.hermitian),)
-    assert generic.facts.positive_definite_sum not in checked.rules_used
-    assert generic.facts.identity_is_positive_definite not in checked.rules_used
+    assert facts.positive_definite_sum not in checked.rules_used
+    assert facts.identity_is_positive_definite not in checked.rules_used
 
 
 def test_an_existential_fact_names_the_first_witness_in_either_term_order():

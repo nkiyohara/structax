@@ -19,9 +19,9 @@ from types import MappingProxyType
 
 from .. import kernels
 from ..algebra import TensorNetwork, TensorNode
+from ..calculus.derivatives import has_nested_action, operator_variation
 from ..errors import SearchBudgetExceeded, Unsupported
 from ..fields import Structured, array_leaves, dataclass_fields, map_container, map_nodes
-from ..generic.derivatives import has_nested_action, operator_variation
 from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (

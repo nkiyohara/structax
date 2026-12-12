@@ -230,17 +230,27 @@ own weights, so the numbers differ in detail.
         np.testing.assert_allclose(p / lam, stationary, rtol=1e-8)
         ```
 
-    **For the figures.** The predictive spread on a grid from $-6$ to $6$ is the same
-    solve with 241 right-hand sides. The log evidence along $\lambda$ costs one log
-    determinant per value, each through the $64 \times 64$ core; MacKay's iterates are
-    replayed on it to show where they go.
+    **For the figures.** On the grid we need only the scalar variance at each
+    point. If the gradient $g$ is nearly in the span of $G$, the Woodbury solve
+    subtracts two nearly equal vectors. We can evaluate the same quadratic form
+    as a sum of squares:
+
+    $$
+    g^\mathsf{T} H^{-1} g = \|c\|^2 + \|g-Gc\|^2 / \lambda,\qquad
+    (G^\mathsf{T}G+\lambda I)c=G^\mathsf{T}g.
+    $$
+
+    All 241 right-hand sides share one $64 \times 64$ Cholesky factor. The log
+    evidence along $\lambda$ costs one log determinant per value.
 
     ```python
     jax_grid = np.linspace(-6, 6, 241)
     g_grid = gradients(jnp.asarray(jax_grid)[:, None]).T
-    solved_grid = stx.compute(H_inv @ g_grid)
+    core = stx.dense(G.T @ G + lam * jnp.eye(G.shape[1]), stx.positive_definite)
+    c = stx.compute(stx.solve(core, G.T @ g_grid), errors="raise")
+    variance_grid = jnp.sum(c**2, axis=0) + jnp.sum((g_grid - G @ c) ** 2, axis=0) / lam
     jax_mean = np.asarray(f(params, jnp.asarray(jax_grid)[:, None]))
-    jax_spread = np.asarray(jnp.sqrt(jnp.sum(g_grid * solved_grid, axis=0) + sigma**2))
+    jax_spread = np.asarray(jnp.sqrt(variance_grid + sigma**2))
 
     logdet = jax.jit(log_precision)
 
@@ -267,6 +277,13 @@ own weights, so the numbers differ in detail.
     largest predictive std on [-3, 3]: 0.13
     predictive std at x = -6 and 6: 2.08 and 1.35
     ```
+
+    ??? success "Check all grid variances against the full precision matrix"
+
+        ```python
+        reference_grid = np.sum(g_grid * np.linalg.solve(dense, g_grid), axis=0)
+        np.testing.assert_allclose(variance_grid, reference_grid, rtol=1e-8, atol=1e-12)
+        ```
 
 === "Flax NNX"
 

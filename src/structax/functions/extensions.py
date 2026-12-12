@@ -22,8 +22,9 @@ from ..operators import Dense, Diagonal, Operator, Orthonormal
 from ..properties import hermitian, implied, positive_definite
 from ..queries import Apply, Query, real_dtype, working_precision
 from ..result import Status
-from ..rules import forms, reduction, variation
+from ..rules import forms
 from ..rules.codecs import Codecs
+from ..rules.core import reduction, variation
 from ..rules.library import Provider
 from .matrix_functions import matrix_function
 from .matrix_functions.scalar import SCALAR_DESCRIPTOR

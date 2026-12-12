@@ -1,5 +1,7 @@
 """The closure rules in declaration order."""
 
+from ..calculus.blocks import diagonal_block_parts as diagonal_block_parts
+from ..calculus.closure_parts import determinant_of_part as determinant_of_part
 from ..rules.forwarding import as_original as as_original
 from . import (
     closure_apply,
@@ -10,8 +12,6 @@ from . import (
     closure_updates,
 )
 from .closure_apply import original_action as original_action
-from .closure_diag import diagonal_block_parts as diagonal_block_parts
-from .closure_parts import determinant_of_part as determinant_of_part
 
 rules = (
     *closure_apply.rules,

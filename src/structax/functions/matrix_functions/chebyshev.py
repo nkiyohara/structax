@@ -7,13 +7,13 @@ from numbers import Real
 from ... import kernels
 from ...backends import working_dtype
 from ...fields import static
-from ...generic.closure import as_original
 from ...ir import ask, guard, require
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
 from ...operators import Operator
 from ...queries import Query, apply, working_precision
 from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.forwarding import as_original
 from ._common import Array, _square
 
 

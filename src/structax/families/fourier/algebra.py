@@ -3,9 +3,9 @@
 from typing import Any
 
 from ... import kernels
+from ...calculus.factorizations import separate_with_identity
+from ...calculus.structured import identity_family, in_shared_basis, shared_basis_forms
 from ...checks import tolerance
-from ...generic.factorizations import separate_with_identity
-from ...generic.structured import identity_family, in_shared_basis, shared_basis_forms
 from ...ir import guard, verify_promise
 from ...operators import (
     Circulant,
@@ -69,7 +69,7 @@ def diagonalize_circulants(pair: tuple[Operator, ...]) -> tuple[Operator, ...]:
 )
 def diagonal_inv_circulant(query: DiagonalEntries) -> Array:
     """Every inverse circulant diagonal entry is the mean reciprocal spectrum."""
-    from ...generic.closure_parts import checked_reciprocal
+    from ...calculus.closure_parts import checked_reciprocal
     from ...rules.forwarding import as_original
 
     a = query.operator.operand

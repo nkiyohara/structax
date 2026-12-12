@@ -3,7 +3,7 @@
 from typing import Any
 
 from ... import kernels
-from ...generic.structured import combine_terms, homogeneous_leaf_sum
+from ...calculus.structured import combine_terms, homogeneous_leaf_sum
 from ...ir import ask
 from ...operators import (
     Banded,

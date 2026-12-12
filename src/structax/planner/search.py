@@ -19,11 +19,11 @@ from typing import get_args, get_origin, get_type_hints
 from .. import kernels, operators
 from ..algebra import TensorNetwork
 from ..backends import by_name
+from ..calculus.soundness import verify_promises
 from ..egraph.operator_egraph import OperatorEGraph
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
-from ..generic.closure import as_original, original_action
-from ..generic.soundness import verify_promises
+from ..generic.closure import original_action
 from ..ir import Builder, Output, Region, Value, ask, guard
 from ..ir.program import deepest_repeats
 from ..ir.trace import estimated_seconds, fragment, live, operand_bytes, variation
@@ -51,6 +51,7 @@ from ..queries import (
 )
 from ..rules import Rules, forms
 from ..rules.forms import FormRequest, in_entry_template, working_dense
+from ..rules.forwarding import as_original
 from .expand import expand
 from .extract import assemble_feasible, extract
 from .fuse import fuse

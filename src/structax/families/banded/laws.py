@@ -3,10 +3,10 @@
 from math import prod
 
 from ... import kernels as k
+from ...calculus.derivatives import eigvals_pullback, logdet_pullback
+from ...calculus.differentials import eigenvalue_separation
+from ...calculus.tangents import eigvals_tangent, logdet_tangent
 from ...errors import Unsupported
-from ...generic.derivatives import eigvals_pullback, logdet_pullback
-from ...generic.differentials import eigenvalue_separation
-from ...generic.tangents import eigvals_tangent, logdet_tangent
 from ...ir import ask, guard, require
 from ...kernels.banded_spectral import (
     block_cyclic_selected,

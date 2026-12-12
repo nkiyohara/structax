@@ -16,8 +16,9 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax import default_rules, generic, kernels
-from structax.generic import tensor_network_rewrites
+from structax import default_rules, kernels
+from structax.calculus import facts as structural_facts
+from structax.families.tensor_network import tensor_network_rewrites
 from structax.generic.closure_apply import (
     apply_product,
     apply_product_column,
@@ -1133,9 +1134,9 @@ def congruence_plan(rules=default_rules):
 def test_the_proof_includes_the_entire_relied_on_derivation(reverse_facts, monkeypatch):
     rules = default_rules
     facts = (
-        generic.facts.identity_is_positive_definite,
-        generic.facts.positive_semidefinite_congruence,
-        generic.facts.positive_definite_sum,
+        structural_facts.identity_is_positive_definite,
+        structural_facts.positive_semidefinite_congruence,
+        structural_facts.positive_definite_sum,
     )
     if reverse_facts:
         rules = rules.without(*(fact.name for fact in facts)).extend(*reversed(facts))
@@ -1447,7 +1448,7 @@ def test_unified_exact_certificates_follow_each_root_and_its_rewrites(mode, lean
 
 @pytest.mark.slow
 def test_a_wrong_network_body_fails_the_exact_root_equality(lean_library, tmp_path):
-    from structax.generic.tensor_network import contract_network
+    from structax.families.tensor_network.tensor_network import contract_network
 
     def doubled(a: stx.TensorNetwork, choice):
         return 2 * contract_network.body(a, choice)
@@ -1465,7 +1466,7 @@ def test_a_wrong_network_body_fails_the_exact_root_equality(lean_library, tmp_pa
 
 @pytest.mark.slow
 def test_lean_rejects_an_incorrect_exact_network_tangent(lean_library, tmp_path):
-    from structax.generic.tensor_network_ad import network_contract_tangent
+    from structax.families.tensor_network.tensor_network_ad import network_contract_tangent
 
     def doubled(query, value, d, *, original):
         return 2 * network_contract_tangent.body(query, value, d, original=original)
@@ -1516,7 +1517,7 @@ example (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
 
 @pytest.mark.slow
 def test_lean_rejects_a_wrong_conjugated_constant_in_a_contraction(lean_library, tmp_path):
-    from structax.generic.tensor_network import contract_network
+    from structax.families.tensor_network.tensor_network import contract_network
 
     def changed_body(a, choice):
         result = contract_network.body(a, choice)

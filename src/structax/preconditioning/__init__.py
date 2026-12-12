@@ -16,12 +16,13 @@ import numpy as np
 
 from .. import kernels
 from ..backends import backend_of, canonical_dtype, register_kinds
+from ..calculus.derivatives import apply_pullback
+from ..calculus.structured import circulant_column
 from ..checks import within_tolerance
 from ..errors import Unsupported
+from ..families.toeplitz.algorithms import bccb_preconditioner
 from ..fields import array_leaves
-from ..generic.derivatives import apply_pullback
 from ..generic.schur import schur_axes
-from ..generic.structured import circulant_column
 from ..ir import ask, guard, measure, require
 from ..ir.trace import current
 from ..kernels.library import Kernels
@@ -59,7 +60,6 @@ from ..properties import (
 from ..queries import Apply, apply, solve, working_precision
 from ..result import Status
 from ..rules.core import Pullback, derivative, infer, reduction
-from ..structures.toeplitz.algorithms import bccb_preconditioner
 
 __all__ = [
     "block_jacobi_preconditioner",
@@ -556,8 +556,8 @@ def block_jacobi_preconditioner(a: Operator, block_size=None) -> Operator:
     Only thin coordinate products are used for unpartitioned operators.
     Algebra: Structax.RandNLA.block_jacobi_inverse_diagonal.
     """
+    from ..families.block_banded.operators import BlockBanded
     from ..operators import BlockDiagonal
-    from ..structures.block_bands.operators import BlockBanded
 
     if a.shape[0] != a.shape[1]:
         raise ValueError("block Jacobi needs a square operator")
@@ -649,13 +649,13 @@ def incomplete_cholesky_preconditioner(a: Operator) -> Operator:
     shift is introduced. Dynamic COO coordinates are frozen on eager calls;
     use static_sparse for a traced factory. Algebra: Structax.RandNLA.ic0_entry.
     """
-    from ..operators import Sparse
-    from ..structures.sparse_direct.analysis import (
+    from ..families.sparse.direct.analysis import (
         SparseTriangular,
         StaticSparse,
         static_sparse,
         stored_values,
     )
+    from ..operators import Sparse
 
     if isinstance(a, Sparse):
         if _builder() is not None or not all(

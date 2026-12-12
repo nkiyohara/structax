@@ -5,7 +5,7 @@ import pytest
 
 import structax as stx
 from structax.algebra import TensorNetwork
-from structax.generic.tensor_network import (
+from structax.families.tensor_network.tensor_network import (
     apply_wire_contraction,
     norm_star_wires,
     norm_tensor_network,

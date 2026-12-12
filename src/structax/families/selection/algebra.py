@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from ... import kernels
-from ...generic.selection_patterns import contraction_ranges, selection_sandwich
+from ...calculus.selection_patterns import contraction_ranges, selection_sandwich
 from ...ir import ask
 from ...operators import (
     Diagonal,
