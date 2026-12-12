@@ -106,7 +106,7 @@ class TensorTrain(Leaf):
         indices = range(len(shapes))
         for k in indices if left_to_right else reversed(indices):
             left_rank, m, n, right_rank = shapes[k]
-            core = _cast(self.oriented(self.cores[k]), dtype)
+            core = _cast(self.in_orientation(self.cores[k]), dtype)
             # Pair the incoming bond with the input mode and the outgoing bond with the row.
             if left_to_right:
                 core = kernels.moveaxis(core, source=(1, 3), destination=(0, 1))
@@ -218,7 +218,7 @@ def tensor_train_add(a: TensorTrain, b: TensorTrain) -> TensorTrain:
 
 
 def _oriented_cores(a, dtype):
-    return tuple(_cast(a.oriented(core), dtype) for core in a.cores)
+    return tuple(_cast(a.in_orientation(core), dtype) for core in a.cores)
 
 
 def _add_cores(left, right):
@@ -441,7 +441,7 @@ def trace_tensor_train_product(a: Product) -> Array:
     x, y = a.factors
     environment = kernels.ones((1, 1), dtype=a.dtype, like=x.cores[0])
     for cx, cy in zip(x.cores, y.cores, strict=True):
-        cx, cy = _cast(x.oriented(cx), a.dtype), _cast(y.oriented(cy), a.dtype)
+        cx, cy = _cast(x.in_orientation(cx), a.dtype), _cast(y.in_orientation(cy), a.dtype)
         xl, m, n, xr = cx.shape
         yl, _, _, yr = cy.shape
         # E[a,b] X[a,i,j,c] Y[b,j,i,d] -> E'[c,d], in two matrix products.

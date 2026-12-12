@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ..fields import Structured, dataclass_fields, is_structure, literal_key, map_container
+from ..fields import PyTreeNode, dataclass_fields, is_structure, literal_key, map_container
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +57,7 @@ class Traversal:
         def scan(value):
             if isinstance(value, Traversal):
                 result.append(value)
-            elif isinstance(value, Structured):
+            elif isinstance(value, PyTreeNode):
                 for f in dataclass_fields(type(value)):
                     if not f.metadata.get("static"):
                         scan(getattr(value, f.name))
@@ -83,7 +83,7 @@ class Traversal:
                 if not isinstance(other, Traversal):
                     raise TypeError("Expected an operator operand")
                 return other
-            if isinstance(value, Structured):
+            if isinstance(value, PyTreeNode):
                 return _map_fields(value, visit)
             if isinstance(value, (tuple, list, Mapping)):
                 items = tuple(value.values()) if isinstance(value, Mapping) else value
@@ -104,7 +104,7 @@ class Traversal:
         def visit(value):
             if isinstance(value, Traversal):
                 return Traversal
-            if isinstance(value, Structured):
+            if isinstance(value, PyTreeNode):
                 return _head(value, visit)
             if isinstance(value, Mapping):
                 return type(value), tuple((literal_key(k), visit(v)) for k, v in value.items())
@@ -123,7 +123,7 @@ class Traversal:
         def visit(value):
             if isinstance(value, Traversal):
                 return
-            if isinstance(value, Structured):
+            if isinstance(value, PyTreeNode):
                 for f in dataclass_fields(type(value)):
                     if not f.metadata.get("static"):
                         visit(getattr(value, f.name))

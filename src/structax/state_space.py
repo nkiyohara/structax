@@ -48,7 +48,7 @@ from .families.semiseparable.operators import (
     semiseparable_triangular,
     state_response,
 )
-from .fields import Structured, array_leaves, map_leaves, static
+from .fields import PyTreeNode, array_leaves, map_leaves, static
 from .limits import Limits
 from .operators import Operator, block_diag, dense, inv
 from .properties import positive_definite
@@ -78,7 +78,7 @@ __all__ = [
 
 
 @dataclass(frozen=True)
-class SmoothingState(Structured):
+class SmoothingState(PyTreeNode):
     """Smoothed posterior moments of the states given all observations.
 
     Attributes:
@@ -95,7 +95,7 @@ class SmoothingState(Structured):
 
 
 @dataclass(frozen=True)
-class BridgeState(Structured):
+class BridgeState(PyTreeNode):
     """State moments conditioned on the two endpoint measurements, and optional draws.
 
     Attributes:
@@ -112,7 +112,7 @@ class BridgeState(Structured):
 
 
 @dataclass(frozen=True)
-class FilteringState(Structured):
+class FilteringState(PyTreeNode):
     """Filtered moments of each state given the observations up to its time.
 
     Attributes:
@@ -344,7 +344,7 @@ def _combine(left, right):
 
 
 @dataclass(frozen=True, eq=False, init=False)
-class LinearGaussianStateSpace(Structured):
+class LinearGaussianStateSpace(PyTreeNode):
     """A discrete or continuous-discrete linear Gaussian state-space model.
 
     The model is x[0] ~ N(m₀, P₀), x[t+1] = F[t] x[t] + w[t] with

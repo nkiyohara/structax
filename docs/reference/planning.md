@@ -407,6 +407,11 @@ and codecs together.
 
 ## Persistence
 
+Version 0.4 uses format 2 for both operators and plans. Recreate older
+checkpoints from the original inputs. The loader rejects unsupported format
+versions before reconstructing records. Extension records require the same
+explicit provider library or codec selection used at save time.
+
 ::: structax.serialization
     options:
       show_root_heading: false

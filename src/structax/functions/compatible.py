@@ -202,7 +202,7 @@ def iterative_kernel_solve(query: CompatibleSolve):
 def _verify_solution(a, vector, x, method):
     basis = a.kernel
     eye = kernels.eye(n=basis.shape[1], dtype=working_precision(basis))
-    n = basis.oriented(basis.matrix) if isinstance(basis, Dense) else ask(apply(basis, eye))
+    n = basis.in_orientation(basis.matrix) if isinstance(basis, Dense) else ask(apply(basis, eye))
     gram = ask(apply(basis.H, n))
     an = ask(apply(a.coefficient, n))
     rounding = checks.tolerance(a.shape[0], x.dtype)

@@ -170,9 +170,25 @@ selection explicit in every execution environment.
 - Replace imports of the former internal registry and rule bundles with
   `structax.default_library`, `structax.default_rules` or
   `structax.default_codecs`. Rebuild executable plans made against an older
-  implementation. Legacy operator records retain their existing wire names.
-  Only the chosen codecs authorize record constructors. Adding a class to a
+  implementation. Only the chosen codecs authorize record constructors. Adding a class to a
   module or importing it cannot authorize checkpoint loading.
+
+### Migration to v0.4
+
+The development version uses a single representation for each extension contract.
+
+* Derive traversal records from `structax.fields.PyTreeNode`. Expose status
+  inputs through `stored_statuses` or `status_field`. Use `operator.oriented(by)`
+  for an operator transform and `leaf.in_orientation(array)` for stored data.
+* Read `generators`, `star_incidence()`, `gram_factor()` and `tucker_modes` on a
+  tensor network. Import contraction search from `structax.planner.contraction`.
+* Derivative and tangent rules hold forms fixed by default. Choose
+  `differentiates_forms=True` for a rule that recomputes the varied form.
+* A cost model implements `price(cost)`, taking one `ExecutionCost` record.
+  Every planning pass rejects negative, nonnumeric and nonfinite prices.
+* Regenerate saved operators and plans from the original inputs. Both formats
+  require schema version 2. Sparse ordering uses the provider's qualified
+  name. Tensor networks must explicitly record their scalar storage.
 
 ### Scope of the five examples
 

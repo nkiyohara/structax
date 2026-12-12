@@ -13,6 +13,7 @@ from structax import kernels as k
 from structax.ir import Builder, Value
 from structax.ir.trace import target_time
 from structax.kernels.scans import semiseparable_associative_scan, semiseparable_scan
+from structax.limits import ExecutionCost
 from structax.planner.autotune import measure
 
 
@@ -40,7 +41,7 @@ def test_scan_depth_and_parallel_ranking(n):
     )
 
     def price(w):
-        return profile.estimate(float(w.flops), 0, 1, depth=float(w.depth))
+        return profile.price(ExecutionCost(float(w.flops), 0, 1, depth=float(w.depth)))
 
     assert price(parallel) < price(sequential)
     assert (parallel + sequential).depth == parallel.depth + sequential.depth
@@ -72,7 +73,10 @@ def test_target_class_rates_are_immutable_and_canonical():
     )
     same = replace(profile, kernel_rates=(("gemm", 10), ("gemv", 2)))
     assert profile == same and hash(profile) == hash(same)
-    assert profile.estimate(12, 10, 1, depth=2, kernel_flops=(("gemm", 10), ("gemv", 2))) == 4
+    assert (
+        profile.price(ExecutionCost(12, 10, 1, depth=2, kernel_flops=(("gemm", 10), ("gemv", 2))))
+        == 4
+    )
     with pytest.raises(FrozenInstanceError):
         profile.depth_seconds = 0
     for rates in ((("gemm", 0),), (("gemm", 1), ("gemm", 2)), (("fft", np.inf),)):

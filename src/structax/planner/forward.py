@@ -13,7 +13,7 @@ the terms of the product rule.
 
 A region of `directional` that would factor or iterate on a varied input is not
 admissible, and the tangent is then refused, as for a derivative. A tangent rule
-declared with `holds_forms=False` recomputes the requested primal form from the varied inputs.
+with `differentiates_forms=True` recomputes the requested form from the varied inputs.
 
 The tangent program is compiled the first time forward mode reaches it, so a plan
 whose queries have derivative rules and no tangent rules still differentiates in
@@ -145,7 +145,7 @@ class Forward:
                 bound, recomputed, holes = {}, set(), []
                 for hole in trace.holes:
                     q, out, _, _ = hole
-                    if not rule.holds_forms and operand(q, self.backend.name) == operand(
+                    if rule.differentiates_forms and operand(q, self.backend.name) == operand(
                         query, self.backend.name
                     ):
                         result, allowed = self.saved.recompute(target, subject, args)
@@ -161,7 +161,7 @@ class Forward:
                     varied=params,
                     bound=bound,
                     holes=holes,
-                    held=self.saved.bindings(held) if rule.holds_forms else (),
+                    held=self.saved.bindings(held) if not rule.differentiates_forms else (),
                 )
                 value = resolve(expression)
                 body, _ = live(target.body, (value, *value.guards))
@@ -218,7 +218,9 @@ class Forward:
                 query = primal_query(goal, actuals)
                 rule = self.saved.differential("tangent", query, index)
                 fixed = (
-                    self.saved.query(query, held) if rule.holds_forms and not rule.via else query
+                    self.saved.query(query, held)
+                    if not rule.differentiates_forms and not rule.via
+                    else query
                 )
                 if isinstance(getattr(fixed, "vector", None), Operator) and (
                     not isinstance(query.operator, TensorNetwork) or query.method is not None

@@ -503,7 +503,7 @@ class CustomDiagonal(Leaf):
         return canonical_dtype(self.values)
 
     def matvec(self, vector):
-        values = self.oriented(self.values)
+        values = self.in_orientation(self.values)
         return (values if vector.ndim == 1 else values[:, None]) * vector
 
 
@@ -537,7 +537,7 @@ def test_optional_stored_frobenius_parts_respect_formation_limits():
     proof="Structax.Closure.inv_diagonal",
 )
 def solve_custom_diagonal(a: Inverse, vector: Array) -> Array:
-    values = a.operand.oriented(a.operand.values)
+    values = a.operand.in_orientation(a.operand.values)
     divisor = values if len(vector.shape) == 1 else values[:, None]
     valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     return guard(vector / divisor, valid)

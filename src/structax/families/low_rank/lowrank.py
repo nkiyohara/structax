@@ -66,7 +66,7 @@ MATRIX_COMPUTATIONS = (
 )
 def thin_lowrank_svd(a: Product, forms: Any) -> Operator:
     """Thin QR of the two factors and SVD of their small core give U Σ Vᴴ."""
-    left, right = (p.oriented(p.matrix) for p in forms)
+    left, right = (p.in_orientation(p.matrix) for p in forms)
     q, r = k.qr(left)
     p, s = k.qr(right)
     u, values, vh = k.svd(ask(dense_entries(dense(r) @ dense(s).H)))
@@ -89,7 +89,7 @@ def _psd_parts(a):
 
 
 def _psd_sqrt(middle):
-    values = middle.oriented(middle.values)
+    values = middle.in_orientation(middle.values)
     real = k.real(values)
     valid = verify_promise(
         positive_semidefinite,
@@ -237,7 +237,7 @@ def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
     diagonal_root = (_sqrt_weight(wd, roots) * guard(roots, valid))[:, None] * k.eye(
         n=base.shape[0], dtype=working_precision(a)
     )
-    basis = forms[1].oriented(forms[1].matrix)
+    basis = forms[1].in_orientation(forms[1].matrix)
     upper = k.conj(k.transpose(basis)) * _sqrt_weight(wu, basis)
     if isinstance(core, Diagonal):
         upper = _psd_sqrt(core)[:, None] * upper
@@ -319,13 +319,13 @@ def sample_psd_diagonal(a: Diagonal, key: Any, num_samples: int | None) -> Any:
     return (values if num_samples is None else values[:, None]) * draws
 
 
-@derivative(SqrtFactor, holds_forms=False, proof=PROOF + "root_differential")
+@derivative(SqrtFactor, differentiates_forms=True, proof=PROOF + "root_differential")
 def sqrt_factor_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
     """Differentiate the explicitly chosen covariance factor, keeping its gauge."""
     return Pullback({}, lambda a: k.real(k.sum(k.conj(cotangent) * value)))
 
 
-@tangent(SqrtFactor, holds_forms=False, proof=PROOF + "root_differential")
+@tangent(SqrtFactor, differentiates_forms=True, proof=PROOF + "root_differential")
 def sqrt_factor_tangent(query: SqrtFactor, value: Any, d: Any) -> Any:
     """Differentiate the chosen square-root factorization in forward mode."""
     return d(lambda q: ask(q))
@@ -476,7 +476,7 @@ def diagonal_shifted_thin_inverse(a: Inverse, offset: int):
     basis, sigma, shifted = _shifted_thin_data(a.operand)
     correction = 1 / shifted - 1 / sigma
     if isinstance(basis, (Dense, Orthonormal)):
-        entries = basis.oriented(basis.matrix)
+        entries = basis.in_orientation(basis.matrix)
         row, col, count = diagonal(a, offset).span()
         values = k.sum(
             entries[row : row + count] * k.conj(entries[col : col + count]) * correction[None, :],

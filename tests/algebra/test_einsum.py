@@ -149,7 +149,7 @@ def test_dense_orientations_keep_raw_storage_and_star_incidence():
         rhs = np.arange(4.0)
         for operand in (dense.H, TensorNetwork.from_array(dense.H)):
             graph = einsum("ri,jr->i|j", operand, modes)
-            assert graph._star_incidence() is not None
+            assert graph.star_incidence() is not None
             np.testing.assert_allclose(graph.matvec(rhs), data.conj() @ modes.T @ rhs)
             np.testing.assert_allclose(stx.compute(stx.apply(graph, rhs)), graph.matvec(rhs))
 

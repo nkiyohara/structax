@@ -43,7 +43,7 @@ from ..rules.forwarding import as_original, forward_query
 def dense_entries_from_dense(a: Operator, forms: Any) -> Array:
     """A stored matrix gives all entries in its declared orientation."""
     (stored,) = forms
-    return stored.oriented(stored.matrix)
+    return stored.in_orientation(stored.matrix)
 
 
 def _coefficient(a):

@@ -55,7 +55,7 @@ class TensorSlice(Leaf):
         return self.tensor[index]
 
     def matvec(self, x):
-        return kernels.matmul(self.oriented(self.slice_matrix()), x)
+        return kernels.matmul(self.in_orientation(self.slice_matrix()), x)
 
     def norm_bound(self):
         return Dense(self.slice_matrix()).norm_bound()
@@ -84,13 +84,8 @@ class TensorNetwork(Operator):
         return f"({', '.join(map(str, outputs))}) ← ({', '.join(map(str, inputs))})"
 
     @property
-    def _stored_statuses(self):
+    def stored_statuses(self):
         return tuple(code for f in self._coefficients for code in f._statuses)
-
-    @property
-    def _generators(self):
-        # compat(v0.4) Legacy spelling used by external tensor readers.
-        return self.generators
 
     @property
     def generators(self):
@@ -239,10 +234,6 @@ class TensorNetwork(Operator):
                 )
         return unscaled
 
-    def _star_incidence(self):
-        # compat(v0.4)
-        return self.star_incidence()
-
     def star_incidence(self):
         if (
             self.coefficient != 1
@@ -266,10 +257,6 @@ class TensorNetwork(Operator):
         ):
             return layout
         return None
-
-    def _gram_factor(self):
-        # compat(v0.4)
-        return self.gram_factor()
 
     def gram_factor(self):
         """Recover a single-wire A when the network is AᴴA, up to summed-wire order."""
@@ -303,7 +290,7 @@ class TensorNetwork(Operator):
                 tuple(remap[w] for w in shared),
                 tuple(remap[w] for w in self.input_ports),
             )
-            if not a._star_incidence():
+            if not a.star_incidence():
                 continue
             # Match mirrored wires by their boundary positions. Summed mode wires
             # match themselves, and at most one private center remains on each side.
@@ -330,7 +317,7 @@ class TensorNetwork(Operator):
     def _star_factors(self, incidence, dtype):
         def entries(f):
             if isinstance(f.value, Dense):
-                value = f.value.oriented(kernels.astype(f.value.matrix, dtype=dtype))
+                value = f.value.in_orientation(kernels.astype(f.value.matrix, dtype=dtype))
             else:
                 value = kernels.astype(f.value, dtype=dtype)
             return kernels.conj(value) if f.conjugated else value
@@ -351,21 +338,23 @@ class TensorNetwork(Operator):
                     "An entrywise product of structured operators needs a planned action"
                 )
             left, right = parts
-            return kernels.matmul(left.oriented(left.matrix) * right.oriented(right.matrix), x)
+            return kernels.matmul(
+                left.in_orientation(left.matrix) * right.in_orientation(right.matrix), x
+            )
         if self.as_axis_permutation() is not None:
             dtype = promote_dtypes(self.dtype, canonical_dtype(x))
             return permute_action(
                 kernels.astype(x, dtype=dtype), self.inputs.shape, self.as_axis_permutation()
             )
-        if layout := self._star_incidence():
+        if layout := self.star_incidence():
             dtype = promote_dtypes(self.dtype, canonical_dtype(x))
             return apply_star(
                 *self._star_factors(layout, dtype), self.shape, kernels.astype(x, dtype=dtype)
             )
 
-        if (a := self._gram_factor()) is not None:
+        if (a := self.gram_factor()) is not None:
             dtype = promote_dtypes(a.dtype, canonical_dtype(x))
-            return apply_gram(*a._star_factors(a._star_incidence(), dtype), a.shape)(
+            return apply_gram(*a._star_factors(a.star_incidence(), dtype), a.shape)(
                 kernels.astype(x, dtype=dtype)
             )
         columns = TensorSpace(tuple(Axis(n) for n in x.shape[1:]))
@@ -623,11 +612,6 @@ class TensorNetwork(Operator):
         return None
 
     @property
-    def _tucker_modes(self):
-        # compat(v0.4)
-        return self.tucker_modes
-
-    @property
     def tucker_modes(self):
         """Locate a stored core whose modes connect independently to boundary bases."""
         if (
@@ -701,9 +685,7 @@ class TensorNetwork(Operator):
                 tuple(remap[w] for w in shared),
                 tuple(remap[w] for w in self.input_ports),
             )
-            if basis._tucker_modes and same(
-                basis.H.compose(basis), replace(self, _coefficients=())
-            ):
+            if basis.tucker_modes and same(basis.H.compose(basis), replace(self, _coefficients=())):
                 return basis
         return None
 
@@ -779,7 +761,7 @@ class TensorNetwork(Operator):
         if parts := self._entrywise_operands:
             bounds = tuple(part.norm_bound() for part in parts)
             return None if any(bound is None for bound in bounds) else prod(bounds)
-        if layout := self._star_incidence():
+        if layout := self.star_incidence():
             return star_norm_bound(*self._star_factors(layout, working_dtype(self.dtype)))
         return network_norm_bound(self)
 
@@ -800,7 +782,7 @@ operator_entries.register(TensorNetwork, evaluate_dense)
 
 @operator_entries.register(Dense)
 def _dense_entries(value):
-    return value.oriented(value.matrix)
+    return value.in_orientation(value.matrix)
 
 
 @has_specialized_apply.register

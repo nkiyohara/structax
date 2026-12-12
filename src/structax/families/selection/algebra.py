@@ -43,7 +43,7 @@ def contract_selection(a: Product) -> Operator:
     indices = selection.checked_indices()
     middle = a.factors[1:-1]
     if len(middle) == 1 and isinstance(middle[0], Diagonal):
-        weights = middle[0].oriented(middle[0].values)
+        weights = middle[0].in_orientation(middle[0].values)
     elif middle and not all(isinstance(part, Identity) for part in middle):
         ones = kernels.ones(
             indices.shape, dtype=diagonal(a).output_spec(frozenset())[1], like=indices

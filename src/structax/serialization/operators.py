@@ -20,10 +20,9 @@ from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
 from ..operators import MatrixFunction, Operator
 from ..rules.library import select
-from .codecs import operator_records as _record_types
 from .codecs import qualified_name as _type_name
 
-_VERSION = 1
+_VERSION = 2
 
 
 def _library_version():
@@ -81,7 +80,8 @@ def _restore_tensor_network(parts, coefficient_type):
 def _encode(value, array=None, *, records=None):
     """Encode literals, containers and records. A checkpoint supplies an array writer."""
     if records is None:
-        records = _record_types()
+        # Metadata has no authority to reconstruct a checkpoint record.
+        records = {}
     kind = type(value)
 
     def child(part):
@@ -146,9 +146,7 @@ def _encode(value, array=None, *, records=None):
     )
 
 
-def _decode(value, array, *, records=None):
-    if records is None:
-        records = _record_types()
+def _decode(value, array, *, records):
     if value is None or type(value) in (bool, int, str):
         return value
     if not isinstance(value, dict) or len(value) != 1:
@@ -185,16 +183,10 @@ def _decode(value, array, *, records=None):
         kind = records.get(name)
         if kind is None:
             raise ValueError(f"Unknown checkpoint record {name!r}")
-        if name == "TensorNetwork" and isinstance(parts, dict):
-            # Version-one checkpoints predating typed cancellation have no scalar storage.
-            parts = {"_coefficients": {"tuple": []}, **parts}
         if not isinstance(parts, dict) or parts.keys() != {field.name for field in fields(kind)}:
             raise ValueError(f"Invalid fields for checkpoint record {name!r}")
         decoded = {key: child(part) for key, part in parts.items()}
         if kind is TensorNetwork:
-            if isinstance(coefficient := parts["coefficient"], dict) and "array" in coefficient:
-                # Early manifests could store a static NumPy scalar as a 0D array.
-                decoded["coefficient"] = _array_on_host(decoded["coefficient"]).reshape(())[()]
             return _restore_tensor_network(decoded, records["_Coefficient"])
         return kind(**decoded)
     raise ValueError(f"Unknown checkpoint entry {tag!r}")
@@ -289,7 +281,11 @@ def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> O
             if encoded.ndim != 1 or encoded.dtype != np.uint8:
                 raise ValueError("Invalid operator checkpoint manifest")
             manifest = json.loads(encoded.tobytes())
-            if not isinstance(manifest, dict) or manifest.get("version") != _VERSION:
+            if (
+                not isinstance(manifest, dict)
+                or type(manifest.get("version")) is not int
+                or manifest["version"] != _VERSION
+            ):
                 raise ValueError(f"Unsupported operator checkpoint version (expected {_VERSION})")
 
             arrays = {}

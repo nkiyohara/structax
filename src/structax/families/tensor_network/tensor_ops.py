@@ -131,7 +131,7 @@ def _trace_train(a, axes):
     transfer = None
     for axis, core in enumerate(a.cores):
         left, size, _, right = map(int, core.shape)
-        core = _cast(a.oriented(core), a.dtype)
+        core = _cast(a.in_orientation(core), a.dtype)
         if axis in axes:
             bond = kernels.arange(core, n=left) * (size * size)
             offset = kernels.arange(core, n=size) * (size + 1)
@@ -447,7 +447,7 @@ def _isometric(a):
 
 
 def _tucker_parts(a):
-    core, rows, cols = a._tucker_modes
+    core, rows, cols = a.tucker_modes
 
     def basis(modes):
         parts = [op if op is not None else identity(core.value.shape[i]) for i, op in modes]
@@ -461,14 +461,14 @@ def _tucker_parts(a):
 
 
 def _isometric_tucker(a):
-    if a._tucker_modes is None:
+    if a.tucker_modes is None:
         return False
-    _, rows, cols = a._tucker_modes
+    _, rows, cols = a.tucker_modes
     return all(op is None or _isometric(op) for _, op in (*rows, *cols))
 
 
 @rewrite(
-    where=lambda a: a.dtype != bool and a._tucker_modes is not None,
+    where=lambda a: a.dtype != bool and a.tucker_modes is not None,
     proof="Structax.TensorOps.tucker_mode_product",
 )
 def unfold_tucker_modes(a: TensorNetwork):

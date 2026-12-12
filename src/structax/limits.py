@@ -31,19 +31,20 @@ class CostModel(Protocol):
         ...
 
 
-def price_cost(target, cost: ExecutionCost):
-    """Accept the record-based protocol and previously released estimate models."""
-    price = getattr(target, "price", None)
-    if price is not None:
-        return price(cost)
-    # compat(v0.4) Existing cost models expose the individual quantities.
-    return target.estimate(
-        cost.flops,
-        cost.operand_bytes,
-        cost.instructions,
-        depth=cost.depth,
-        kernel_flops=cost.kernel_flops,
-    )
+def price_cost(target: CostModel, cost: ExecutionCost) -> Fraction:
+    """Validate prices before they can affect search, contraction or preconditioning."""
+    value = target.price(cost)
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError("A target must estimate finite, nonnegative seconds")
+    try:
+        seconds = Fraction(value)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("A target must estimate finite, nonnegative seconds") from error
+    if seconds < 0:
+        raise ValueError("A target must estimate finite, nonnegative seconds")
+    return seconds
 
 
 @dataclass(frozen=True)
@@ -63,16 +64,6 @@ class HardwareProfile:
     kernel_rates: tuple[tuple[str, float], ...] = ()
     device: str | None = None
     dtype: str | None = None
-
-    def price(self, cost: ExecutionCost) -> Fraction:
-        """Price an entire fragment using the profile's throughput and latency."""
-        return self.estimate(
-            cost.flops,
-            cost.operand_bytes,
-            cost.instructions,
-            depth=cost.depth,
-            kernel_flops=cost.kernel_flops,
-        )
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip():
@@ -113,32 +104,24 @@ class HardwareProfile:
             if value is not None and not isinstance(value, str):
                 raise ValueError(f"Target {field} must be a string")
 
-    def estimate(
-        self,
-        flops: int | float,
-        operand_bytes: int,
-        instructions: int,
-        *,
-        depth: float = 0,
-        kernel_flops: tuple[tuple[str, float], ...] = (),
-    ) -> Fraction:
+    def price(self, cost: ExecutionCost) -> Fraction:
         """Add class arithmetic, logical traffic, dispatch and sequential-step latency.
 
         Missing classes use ``flops_per_second``. Rates use the same scalar
         multiply-add convention as kernel declarations, not hardware peak FLOP/s.
         """
         rates = dict(self.kernel_rates)
-        classified = sum(amount for _, amount in kernel_flops)
-        arithmetic = Fraction(flops - classified) / Fraction(self.flops_per_second)
+        classified = sum(amount for _, amount in cost.kernel_flops)
+        arithmetic = Fraction(cost.flops - classified) / Fraction(self.flops_per_second)
         arithmetic += sum(
             Fraction(amount) / Fraction(rates.get(category, self.flops_per_second))
-            for category, amount in kernel_flops
+            for category, amount in cost.kernel_flops
         )
         return (
             arithmetic
-            + Fraction(operand_bytes) / Fraction(self.bytes_per_second)
-            + instructions * Fraction(self.instruction_seconds)
-            + Fraction(depth) * Fraction(self.depth_seconds)
+            + Fraction(cost.operand_bytes) / Fraction(self.bytes_per_second)
+            + cost.instructions * Fraction(self.instruction_seconds)
+            + Fraction(cost.depth) * Fraction(self.depth_seconds)
         )
 
 
@@ -188,12 +171,10 @@ class Limits:
 
     def __post_init__(self):
         if self.cost_model is not None:
-            if not isinstance(getattr(self.cost_model, "name", None), str) or not any(
-                callable(getattr(self.cost_model, method, None)) for method in ("price", "estimate")
+            if not isinstance(getattr(self.cost_model, "name", None), str) or not callable(
+                getattr(self.cost_model, "price", None)
             ):
-                raise TypeError(
-                    "Limits.cost_model needs a hashable model with name and price() or estimate()"
-                )
+                raise TypeError("Limits.cost_model needs a hashable model with name and price()")
             try:
                 hash(self.cost_model)
             except TypeError:

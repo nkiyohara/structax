@@ -252,7 +252,7 @@ def test_joint_exact_and_floating_results_differentiate_only_the_floating_value(
 )
 def forward_diagonal(query: Query):
     """Represent a real diagonal matrix by its equal complex diagonal form."""
-    entries = query.operator.oriented(query.operator.values)
+    entries = query.operator.in_orientation(query.operator.values)
     return forward_query(query, stx.diag(kernels.astype(entries, dtype="complex128")))
 
 

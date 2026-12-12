@@ -62,7 +62,7 @@ def rowwise_layout(a):
         transform = change.factors
     if not isinstance(a, TensorNetwork):
         return None
-    layout = a._star_incidence()
+    layout = a.star_incidence()
     if layout is None or layout.row_labels is not None or len(layout.column_labels) < 2:
         return None
     if transform and tuple(p.shape[0] for p in transform) != a.inputs.shape:
@@ -118,7 +118,7 @@ def capacitance_entries(a, dtype):
     if basis.shape[1] >= basis.shape[0]:
         return None
     if isinstance(basis, Dense):
-        columns = as_original(basis.oriented(basis.matrix), dtype)
+        columns = as_original(basis.in_orientation(basis.matrix), dtype)
         projected = as_original(ask(apply(multi_dot(product.factors[:-1]), columns)), dtype)
     elif len(product.factors) == 3 and updates.adjoint_update_bases(product.factors[0], basis):
         projected = rowwise_gram_entries(basis, product.factors[1], dtype)

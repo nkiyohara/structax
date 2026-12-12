@@ -106,7 +106,7 @@ def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
         resolved = _dplr_resolved(denominator, u, w, value, rhs)
         return discrete, k.where(valid & solved & resolved, value, float("nan"))
     if isinstance(transition, Dense):
-        matrix = k.astype(transition.oriented(transition.matrix), dtype=dtype)
+        matrix = k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
         unit = identity(transition.shape[0], dtype=dtype)
         scaled = transition * half
         system = _eye(transition.shape[0], b) - half * matrix

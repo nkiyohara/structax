@@ -149,7 +149,7 @@ def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
     if after:
         vector = ask(apply(reduce(matmul, after), vector), per_column=True)
     stored, weight = weighted_dense_parts(right)
-    column = kernels.reshape(stored.oriented(stored.matrix), shape=(stored.shape[0],))
+    column = kernels.reshape(stored.in_orientation(stored.matrix), shape=(stored.shape[0],))
     column = weight * column
     dtype = working_precision(left, column, vector)
     if column.dtype != dtype:
@@ -262,8 +262,8 @@ def apply_hadamard_lowrank(a: TensorNetwork, forms: Any, vector: Array) -> Array
     """A Hadamard low-rank product is a sum of diagonally scaled actions of A."""
     base, _, _ = _hadamard_lowrank_parts(a)
     left_form, right_form = (factored_forms.dense.parts(form)[0] for form in forms)
-    u = left_form.oriented(left_form.matrix)
-    v = right_form.oriented(right_form.matrix)
+    u = left_form.in_orientation(left_form.matrix)
+    v = right_form.in_orientation(right_form.matrix)
     dtype = working_precision(a, vector)
     rank = int(u.shape[1])
     if rank == 0:

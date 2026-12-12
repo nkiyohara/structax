@@ -526,5 +526,5 @@ def in_entry_template(result, template, producer):
     field_name = "matrix" if isinstance(template, Dense) else "values"
     entries = getattr(result, field_name)
     if result.orientation != template.orientation:
-        entries = template.oriented(result.oriented(entries))
+        entries = template.in_orientation(result.in_orientation(entries))
     return replace(template, **{field_name: as_original(entries, template.dtype)})

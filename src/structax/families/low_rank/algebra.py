@@ -34,7 +34,7 @@ def hadamard_lowrank(a: TensorNetwork, vector: Array) -> Array:
 
     def factors(part):
         left, right = part.factors
-        return left.oriented(left.matrix), right.T.oriented(right.matrix)
+        return left.in_orientation(left.matrix), right.T.in_orientation(right.matrix)
 
     u, v = factors(a._entrywise_operands[0])
     p, q = factors(a._entrywise_operands[1])

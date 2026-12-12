@@ -52,7 +52,7 @@ class Guarded(Operator):
         object.__setattr__(self, "properties", properties)
 
     @property
-    def _stored_statuses(self):
+    def stored_statuses(self):
         return (self.status,)
 
     @property

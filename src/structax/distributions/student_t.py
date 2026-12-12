@@ -14,7 +14,7 @@ from .. import kernels
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
 from ..backends import backend_of, canonical_dtype, register_kinds
-from ..fields import Structured, array_leaves, static
+from ..fields import PyTreeNode, array_leaves, static
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator, inv
@@ -38,7 +38,7 @@ from .gaussian import Gaussian
 
 
 @dataclass(frozen=True, eq=False)
-class StudentT(Structured):
+class StudentT(PyTreeNode):
     """A Student-t distribution with scalar degrees of freedom and an operator scale.
 
     The operator holds the scale matrix or its inverse, as named by `parameterization`, and is

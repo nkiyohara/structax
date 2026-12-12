@@ -16,7 +16,7 @@ def test_guarded_queries_share_the_original_structure_and_status(backend, code):
     checked = guard_operator(base, status, origin="test")
     assert isinstance(checked, Guarded)
     assert checked.operator is base
-    assert checked._stored_statuses[0] is status
+    assert checked.stored_statuses[0] is status
     assert checked.shape == base.shape and checked.dtype == base.dtype
     assert checked.properties == base.properties
 

@@ -97,7 +97,7 @@ def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
 def slogdet_unitary_form(a: Leaf, forms):
     """Read the phase of a storage-free unitary transform from its budgeted dense form."""
     stored = forms[0]
-    entries = kernels.astype(stored.oriented(stored.matrix), dtype=working_precision(a))
+    entries = kernels.astype(stored.in_orientation(stored.matrix), dtype=working_precision(a))
     phase, _, finite = mimo_block_slogdet(entries)
     zero = kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
     return guard(phase, require(finite)), zero
@@ -300,7 +300,7 @@ def _needs_definiteness_check(a):
 def logdet_checked_dense(a: Operator, forms: Any) -> Array:
     """Check Hermitian positive definiteness in the budgeted dense form."""
     (matrix,) = forms
-    entries = kernels.astype(matrix.oriented(matrix.matrix), dtype=working_precision(a))
+    entries = kernels.astype(matrix.in_orientation(matrix.matrix), dtype=working_precision(a))
     return _checked_logdet_result(a, *_cholesky_logdet(entries))
 
 
@@ -331,7 +331,7 @@ def logdet_checked_kron(a: Kronecker, forms: Any) -> Array:
             entries = ask(trace(part)).reshape((1, 1))
         else:
             matrix = next(matrices)
-            entries = matrix.oriented(matrix.matrix)
+            entries = matrix.in_orientation(matrix.matrix)
         entries = kernels.astype(entries, dtype=dtype)
         leading = entries[0, 0]
         scale = kernels.component_abs(leading)

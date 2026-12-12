@@ -9,7 +9,7 @@ from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
 from ..backends import backend_of, canonical_dtype
-from ..fields import Structured, is_structure
+from ..fields import PyTreeNode, is_structure
 from .base import Operator
 from .expressions import Factored
 from .helpers import (
@@ -106,7 +106,7 @@ def _convert_operator(operator, device, dtype):
                 if result is not child:
                     changes[item.name] = result
             return replace(value, **changes) if changes else value
-        if isinstance(value, Structured):
+        if isinstance(value, PyTreeNode):
             return replace(
                 value,
                 **{

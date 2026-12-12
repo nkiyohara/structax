@@ -135,7 +135,7 @@ def banded_logdet_variation(a):
     LogDet,
     specializes=logdet_pullback,
     where=banded_logdet_query,
-    holds_forms=False,
+    differentiates_forms=True,
     proof="Structax.BandedSpectral.selected_logdet_variation",
     reference=_CYCLIC,
 )
@@ -149,7 +149,7 @@ def banded_logdet_pullback(query, value, cotangent):
     LogDet,
     specializes=logdet_tangent,
     where=banded_logdet_query,
-    holds_forms=False,
+    differentiates_forms=True,
     proof="Structax.BandedSpectral.selected_logdet_variation",
     reference=_CYCLIC,
 )
@@ -224,9 +224,9 @@ def secular_arrays(a):
     values = (
         k.ones((a.shape[0],), dtype=dtype)
         if isinstance(diagonal, Identity)
-        else k.astype(diagonal.oriented(diagonal.values), dtype=dtype)
+        else k.astype(diagonal.in_orientation(diagonal.values), dtype=dtype)
     ) * weight
-    vectors = k.astype(factor.oriented(factor.matrix), dtype=dtype)
+    vectors = k.astype(factor.in_orientation(factor.matrix), dtype=dtype)
     coefficient = k.ones((), dtype=dtype, like=vectors) * rho
     status = require(
         k.all(k.eq(k.imag(values), 0))

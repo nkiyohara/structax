@@ -226,7 +226,7 @@ def _geometry_diagonal(model: Gaussian, like, *, scalar_dtype=None):
     if scalar is None:
         if not isinstance(operator, Diagonal):
             return None
-        values = _array(operator.oriented(operator.values))
+        values = _array(operator.in_orientation(operator.values))
     else:
         dtype = scalar_dtype or working_precision(operator, like)
         scalar = scalar * kernels.ones((), dtype=dtype, like=like)

@@ -19,7 +19,7 @@ import numpy as np
 
 from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dtype
 from .backends import register_kinds as _register_kinds
-from .fields import Structured, array_leaves, coordinate_field, key_field, static
+from .fields import PyTreeNode, array_leaves, coordinate_field, key_field, static
 from .methods import CG, Auto, HagerHigham, Method
 from .operators.base import Leaf, Operator
 from .operators.builders import identity, inv
@@ -41,7 +41,7 @@ def require_method(name: str, method: object) -> None:
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Query(Structured):
+class Query(PyTreeNode):
     """A quantity of `operator`, answered exactly unless a `method` is named.
 
     `key` supplies randomness to queries or methods that need it.

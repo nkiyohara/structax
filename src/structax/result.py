@@ -34,7 +34,7 @@ from array_api_compat import is_jax_array
 from array_api_compat import numpy as np_api
 
 from .errors import NumericalError
-from .fields import Structured, copy_structure, is_structure, map_container, static, status_field
+from .fields import PyTreeNode, copy_structure, is_structure, map_container, static, status_field
 
 Array = Any
 T = TypeVar("T")
@@ -112,7 +112,7 @@ def _summary(value):
         return "{" + ", ".join(f"{key!r}: {_summary(child)}" for key, child in value.items()) + "}"
     if isinstance(value, list):
         return "[" + ", ".join(map(_summary, value)) + "]"
-    if isinstance(value, Structured):
+    if isinstance(value, PyTreeNode):
         return (
             type(value).__name__
             + "("
@@ -160,7 +160,7 @@ def _status_text(status):
 
 
 @dataclass(frozen=True, repr=False)
-class Diagnostics(Structured):
+class Diagnostics(PyTreeNode):
     """What was measured while answering. Unavailable measurements are NaN or None.
 
     `backward_error` is `‖b − A x‖ / (‖A‖ ‖x‖ + ‖b‖)` for a solve, per column, with
@@ -235,7 +235,7 @@ DIAGNOSTIC_FIELDS = frozenset(
 
 
 @dataclass(frozen=True, repr=False)
-class Result(Structured, Generic[T]):
+class Result(PyTreeNode, Generic[T]):
     """The answer to one query.
 
     `status` has one entry per column for a query with several right-hand sides, and is
@@ -364,7 +364,7 @@ def worst_status(tree, /):
             if 0 not in getattr(code, "shape", ()):
                 codes.append(code.max() if getattr(code, "shape", ()) else code)
             visit(node.value)
-        elif isinstance(node, Structured):
+        elif isinstance(node, PyTreeNode):
             for item in fields(node):
                 if not item.metadata.get("static"):
                     visit(getattr(node, item.name))
@@ -491,7 +491,7 @@ def _map_results(tree, errors):
             return visit(node.value, masks, path)
         if getattr(type(node), "_result_tree_leaf", False):
             return node
-        if isinstance(node, Structured):
+        if isinstance(node, PyTreeNode):
             result = node
             for field in fields(node):
                 if field.metadata.get("static"):
@@ -519,7 +519,7 @@ def _map_results(tree, errors):
             leaves, definition = tree_api.tree_flatten_with_path(
                 node,
                 is_leaf=lambda v: (
-                    isinstance(v, Structured) or getattr(type(v), "_result_tree_leaf", False)
+                    isinstance(v, PyTreeNode) or getattr(type(v), "_result_tree_leaf", False)
                 ),
             )
             if leaves and leaves[0][1] is not node:

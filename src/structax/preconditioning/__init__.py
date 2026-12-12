@@ -152,7 +152,7 @@ def _stored_diagonal(a, like):
     if isinstance(a, Identity):
         return kernels.ones((a.shape[0],), dtype=a.dtype, like=like)
     if isinstance(a, Diagonal):
-        return a.oriented(a.values)
+        return a.in_orientation(a.values)
     if isinstance(a, (Dense, Triangular)):
         values = kernels.diagonal(a.matrix)
         if a.orientation in ("conjugate", "adjoint"):
@@ -161,9 +161,9 @@ def _stored_diagonal(a, like):
             return kernels.ones(values.shape, dtype=values.dtype, like=values)
         return values
     if isinstance(a, Banded) and 0 in a.offsets:
-        return a.oriented(_as_dtype(a.bands[a.offsets.index(0)], a.dtype))
+        return a.in_orientation(_as_dtype(a.bands[a.offsets.index(0)], a.dtype))
     if isinstance(a, (Circulant, Toeplitz)):
-        entry = a.oriented(_as_dtype(a.column[:1], a.dtype))
+        entry = a.in_orientation(_as_dtype(a.column[:1], a.dtype))
         return kernels.broadcast_to(entry, shape=(a.shape[0],))
     raise ValueError("pass schur= when the pivot has no stored diagonal and D is zero")
 
@@ -458,7 +458,7 @@ def _shifted_axis(axis, weight, shift, dtype):
         column = weight * _as_dtype(circulant_column(axis), dtype)
         return circulant(kernels.concatenate((column[:1] + shift, column[1:])))
     if isinstance(axis, Diagonal):
-        return diag(weight * _as_dtype(axis.oriented(axis.values), dtype) + shift)
+        return diag(weight * _as_dtype(axis.in_orientation(axis.values), dtype) + shift)
     if isinstance(axis, Identity):
         return diag(kernels.broadcast_to(weight + shift, shape=(n,)))
     return axis * weight + identity(n, dtype=dtype) * shift

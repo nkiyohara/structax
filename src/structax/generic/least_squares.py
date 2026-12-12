@@ -124,7 +124,7 @@ def _rows(rows):
 
 def _eliminate(local, shared, rhs, dtype):
     """Triangularize the local columns and apply their reflectors to the other columns."""
-    panel = kernels.astype(local.oriented(local.matrix), dtype=dtype)
+    panel = kernels.astype(local.in_orientation(local.matrix), dtype=dtype)
     upper, top, head = [], [], []
     for j in range(int(panel.shape[1])):
         column = panel[:, 0]
@@ -170,7 +170,7 @@ def lstsq_coupled_qr(
     _no_truncation(rtol, rank)
     dtype = working_precision(a, vector)
     shared, *local = forms
-    matrix = kernels.astype(shared.oriented(shared.matrix), dtype=dtype)
+    matrix = kernels.astype(shared.in_orientation(shared.matrix), dtype=dtype)
     rhs = kernels.astype(vector, dtype=dtype)
     if isinstance(local[0], MappedDirectSum):
         (stack,) = local

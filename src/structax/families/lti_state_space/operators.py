@@ -225,7 +225,7 @@ def _affine_action(transition, b, c, d, rhs, dtype):
     dense = isinstance(transition, Dense)
     weight = forms.identity_weight(transition)
     transfer = (
-        k.astype(transition.oriented(transition.matrix), dtype=dtype)
+        k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
         if dense
         else (
             k.ones(b.shape, dtype=dtype, like=b) * weight
@@ -346,8 +346,8 @@ def _dplr_arrays(a, base, like, dtype, action):
             diagonals.append(lam if literal_one(weight) else weight * lam)
             continue
         left, middle, right = updates.update_parts(term)
-        u = k.astype(left.oriented(left.matrix), dtype=dtype)
-        w = k.astype(right.oriented(right.matrix), dtype=dtype)
+        u = k.astype(left.in_orientation(left.matrix), dtype=dtype)
+        w = k.astype(right.in_orientation(right.matrix), dtype=dtype)
         if not isinstance(middle, Identity):
             if u.shape[1] <= w.shape[0]:
                 w = action(middle, w)

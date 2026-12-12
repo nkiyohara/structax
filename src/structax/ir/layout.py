@@ -9,7 +9,7 @@ import numpy as np
 from ..backends import backend_of, canonical_dtype
 from ..errors import Unsupported
 from ..fields import (
-    Structured,
+    PyTreeNode,
     array_leaves,
     dataclass_fields,
     is_structure,
@@ -183,7 +183,7 @@ def layout_key(tree):
     # Identity-based nodes acquire structural keys. Stored factor records already
     # implement value equality, including integer and polynomial dimensions.
     if isinstance(tree, (Operator, Query, Method)) or (
-        isinstance(tree, Structured) and type(tree).__eq__ is object.__eq__
+        isinstance(tree, PyTreeNode) and type(tree).__eq__ is object.__eq__
     ):
         return type(tree), tuple(
             (literal_key if f.metadata.get("static") else layout_key)(getattr(tree, f.name))

@@ -41,8 +41,6 @@ _ND = (
 class SparseOrdering(StrEnum):
     """Symmetric ordering for sparse elimination."""
 
-    __structax_wire_name__ = "structax.structures.sparse_direct.analysis.SparseOrdering"
-
     AMD = "amd"
     NESTED_DISSECTION = "nested_dissection"
     NATURAL = "natural"

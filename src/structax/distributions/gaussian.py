@@ -17,7 +17,7 @@ from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
 from ..backends import canonical_dtype, register_kinds
 from ..checks import tolerance
-from ..fields import Structured, array_leaves, static
+from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
@@ -107,7 +107,7 @@ def _checked_stored(operator, evaluate, *, semidefinite=False):
 
 
 @dataclass(frozen=True, eq=False, init=False)
-class Gaussian(Structured):
+class Gaussian(PyTreeNode):
     """A Gaussian with positive definite covariance or an explicit affine support.
 
     `from_covariance` and `from_precision` promise positive definiteness.

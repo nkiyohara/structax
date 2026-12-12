@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 
 from .. import kernels as k
 from ..backends import canonical_dtype, register_kinds, working_dtype
-from ..fields import Structured
+from ..fields import PyTreeNode
 from ..kernels.array import check, guard
 from ..result import Status
 
@@ -55,7 +55,7 @@ def checked_positive(value, *, like=None, dtype=None):
 
 
 @dataclass(frozen=True)
-class PositiveScalar(Structured):
+class PositiveScalar(PyTreeNode):
     """A finite positive scalar, checked when used in numerical arithmetic.
 
     The promise belongs to structure; the scalar array remains a differentiable
@@ -105,7 +105,7 @@ class PositiveScalar(Structured):
             return positive_scalar(
                 checked_positive(self, like=other) * checked_positive(other, like=self)
             )
-        if isinstance(other, Structured):
+        if isinstance(other, PyTreeNode):
             return NotImplemented
         value = checked_positive(self, like=other) * other
         return positive_scalar(value) if positive_literal(other) else value
@@ -117,13 +117,13 @@ class PositiveScalar(Structured):
             return positive_scalar(
                 checked_positive(self, like=other) / checked_positive(other, like=self)
             )
-        if isinstance(other, Structured):
+        if isinstance(other, PyTreeNode):
             return NotImplemented
         value = checked_positive(self, like=other) / other
         return positive_scalar(value) if positive_literal(other) else value
 
     def __rtruediv__(self, other):
-        if isinstance(other, Structured):
+        if isinstance(other, PyTreeNode):
             return NotImplemented
         value = other / checked_positive(self, like=other)
         return positive_scalar(value) if positive_literal(other) else value
@@ -133,7 +133,7 @@ class PositiveScalar(Structured):
             return positive_scalar(
                 checked_positive(self, like=other) + checked_positive(other, like=self)
             )
-        if isinstance(other, Structured):
+        if isinstance(other, PyTreeNode):
             return NotImplemented
         value = checked_positive(self, like=other) + other
         return positive_scalar(value) if positive_literal(other) else value
@@ -143,7 +143,7 @@ class PositiveScalar(Structured):
     def __sub__(self, other):
         if isinstance(other, PositiveScalar):
             other = checked_positive(other, like=self)
-        elif isinstance(other, Structured):
+        elif isinstance(other, PyTreeNode):
             return NotImplemented
         return checked_positive(self, like=other) - other
 

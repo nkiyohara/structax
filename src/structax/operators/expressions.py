@@ -16,7 +16,7 @@ from .. import kernels
 from ..backends import canonical_dtype, working_dtype
 from ..fields import (
     LiteralFields,
-    Structured,
+    PyTreeNode,
     array_leaves,
     map_leaves,
     static,
@@ -701,7 +701,7 @@ class AppliedFunction(Operator):
 
 
 @dataclass(frozen=True, eq=False)
-class FixedExpression(Structured):
+class FixedExpression(PyTreeNode):
     """A fixed defining expression together with any saved ``Factored`` nodes.
 
     This is derivative data, not an interchangeable operator representation.
@@ -891,7 +891,7 @@ class Factored(Operator):
     _preserve_sharing: ClassVar[bool] = True
 
     @property
-    def _stored_statuses(self):
+    def stored_statuses(self):
         return (self.status,)
 
     @property
@@ -985,7 +985,7 @@ def operators_in(value, *, nested=True):
         if isinstance(value, Factored):
             yield from operators_in(value.operator)
             return
-    if isinstance(value, Structured):
+    if isinstance(value, PyTreeNode):
         for f in fields(value):
             if not f.metadata.get("static"):
                 yield from operators_in(getattr(value, f.name), nested=nested)

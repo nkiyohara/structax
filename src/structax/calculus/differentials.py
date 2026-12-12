@@ -135,7 +135,7 @@ def jacobi_variation(query, operator):
         inverse = ask(
             solve(fixed, kernels.eye(n=operator.shape[0], dtype=operator.dtype)), per_column=True
         )
-        return kernels.sum(kernels.transpose(inverse) * operator.oriented(operator.matrix))
+        return kernels.sum(kernels.transpose(inverse) * operator.in_orientation(operator.matrix))
     if query.method is None and _shared_transform(fixed, operator) is not None:
         return kernels.sum(transform_diagonal(operator) / transform_diagonal(fixed))
     if query.method is None and isinstance(operator, Toeplitz) and _hermitian_toeplitz_form(fixed):

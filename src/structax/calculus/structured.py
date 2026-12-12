@@ -163,5 +163,5 @@ def combine_terms(a: Sum) -> Operator:
     if isinstance(first, Circulant):
         columns = map(circulant_column, terms)
         return Circulant(_add_columns(zip(a.weights, columns, strict=True)), properties=properties)
-    values = (part.oriented(part.values) for part in terms)
+    values = (part.in_orientation(part.values) for part in terms)
     return Diagonal(_add_columns(zip(a.weights, values, strict=True)), properties=properties)

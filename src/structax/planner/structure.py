@@ -19,8 +19,8 @@ import numpy as np
 from ..algebra import TensorNetwork
 from ..backends import backend_of, canonical_dtype
 from ..fields import (
+    PyTreeNode,
     ShapeOnlyArray,
-    Structured,
     array_leaves,
     copy_structure,
     dataclass_fields,
@@ -41,7 +41,7 @@ Array = Any
 
 
 @dataclass(frozen=True, eq=False)
-class _Factory(Structured):
+class _Factory(PyTreeNode):
     """A Python factory with its captured array storage exposed to slot binding.
 
     Rebuild only the captured cells and globals; ordinary Python state (for example
@@ -185,7 +185,7 @@ def query_leaves(tree):
 
 
 @dataclass(frozen=True, eq=False)
-class Batch(Structured):
+class Batch(PyTreeNode):
     """Independent queries with explicit leading axes and one scalar structure.
 
     Construct with ``stx.batch``. Batch extents and input broadcasting belong to

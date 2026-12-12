@@ -7,7 +7,7 @@ and its scalar becomes a small program over the original input slots, which the 
 differentiates. So an adjoint solve reuses the factors, and nothing is ever differentiated
 through a factorization or a loop. A candidate whose program would put a factorization
 or an iteration downstream of a varied input is not admissible. A derivative rule
-declared with `holds_forms=False` recomputes its forms from the
+declared with `differentiates_forms=True` recomputes its forms from the
 varied inputs, and a factorization is then admissible; an iteration never is.
 Whether an argument of a sub-query varies is not tracked through the search; the check
 of the assembled program catches a rule that would factor or iterate on one, and the
@@ -167,7 +167,7 @@ class Reverse:
                     permissions.append((rule, ()))
                     continue
                 recomputed = ()
-                if not rule.holds_forms:
+                if rule.differentiates_forms:
                     fixed = query
                     n = len(goal.operator.values)
                     args = (*[moving.get(v, v) for v in actuals[:n]], *actuals[n:])

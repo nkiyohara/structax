@@ -446,18 +446,7 @@ def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, ke
         depth=measured(depth),
         kernel_flops=tuple((name, measured(amount)) for name, amount in kernel_flops),
     )
-    value = price_cost(target, cost)
-    try:
-        if isinstance(value, (bool, np.bool_)):
-            raise TypeError("Expected seconds")
-        if isinstance(value, np.generic):
-            value = value.item()
-        seconds = Fraction(value)
-    except (TypeError, ValueError, OverflowError) as error:
-        raise ValueError("A target must estimate finite, nonnegative seconds") from error
-    if seconds < 0:
-        raise ValueError("A target must estimate finite, nonnegative seconds")
-    return seconds
+    return price_cost(target, cost)
 
 
 def target_time(target, body, work):
@@ -523,7 +512,7 @@ def variation(body, inputs, *, recomputed=frozenset()):
     """The values reached from varying inputs, and any factorization or iteration they reach.
     A kernel's outputs all vary when any of its inputs, or any result of its regions, varies.
 
-    `recomputed` are the forms that a derivative declared with `holds_forms=False`
+    `recomputed` are the forms that a derivative declared with `differentiates_forms=True`
     recomputes from the varied inputs. A factorization that computes one of them is
     admitted; any other factorization, and every iteration, is reported."""
     allowed = set(live(body, recomputed)[0]) if recomputed else set()

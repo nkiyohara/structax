@@ -59,7 +59,7 @@ class NarrowAction(Leaf):
     def matvec(self, x):
         if len(x.shape) == 2 and x.shape[1] == self.shape[1]:
             pytest.fail("formed a full dense matrix through a coordinate/sketch block")
-        return k.matmul(self.oriented(self.matrix), x)
+        return k.matmul(self.in_orientation(self.matrix), x)
 
 
 def matrix_free(matrix, *, positive=False):

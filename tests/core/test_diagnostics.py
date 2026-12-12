@@ -17,7 +17,7 @@ import structax as stx
 from structax import checks
 from structax.api import worst_status
 from structax.backends import register_kinds, use_backend
-from structax.fields import Structured, static
+from structax.fields import PyTreeNode, static
 from structax.queries import cond, rcond
 from structax.result import Diagnostics, Result, Status
 from structax.serialization.plans import (
@@ -334,7 +334,7 @@ def test_torch_assert_compile():
 
 
 @dataclass(frozen=True)
-class ResultContainer(Structured):
+class ResultContainer(PyTreeNode):
     contents: object
     label: str = static(default="box")
 

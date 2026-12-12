@@ -12,7 +12,6 @@ import structax as stx
 from structax.algebra import Axis, TensorNetwork
 from structax.calculus.lowrank import thin_parts
 from structax.egraph import OperatorEGraph, saturate_operators
-from structax.egraph.contraction import contraction_paths, optimize_contraction
 from structax.families.tensor_network.tensor_network_rewrites import (
     expose_batch_sum,
     peel_boundary_isometric,
@@ -24,6 +23,7 @@ from structax.ir import Builder
 from structax.kernels.cost import Work
 from structax.limits import HardwareProfile, Limits
 from structax.operators import Dense, Kronecker, Product, Sum
+from structax.planner.contraction import contraction_paths, optimize_contraction
 from structax.queries import TensorEntries
 from structax.rules import Rules, equivalence, forms
 

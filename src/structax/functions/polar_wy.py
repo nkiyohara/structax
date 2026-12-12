@@ -101,9 +101,9 @@ def _singular_forms(a):
 def _singular_basis(x, stored):
     if isinstance(stored, Dense):
         if x.shape[0] >= x.shape[1]:
-            return kernels.svd(stored.oriented(stored.matrix))
+            return kernels.svd(stored.in_orientation(stored.matrix))
         adjoint = stored.H
-        v, sigma, uh = kernels.svd(adjoint.oriented(adjoint.matrix))
+        v, sigma, uh = kernels.svd(adjoint.in_orientation(adjoint.matrix))
         return uh.conj().T, sigma, v.conj().T
 
     left, sigma, right = spectral.singular_parts(stored)
@@ -731,7 +731,7 @@ def _panel_columns(a):
 )
 def pack_columns(a: Block) -> Dense:
     """Form a row of stored column blocks by concatenating its weighted columns."""
-    columns = (weight * part.oriented(part.matrix) for part, weight in _panel_columns(a))
+    columns = (weight * part.in_orientation(part.matrix) for part, weight in _panel_columns(a))
     return dense(kernels.concatenate(tuple(columns), axis=1))
 
 
@@ -755,7 +755,7 @@ def _panel_cross(a):
 )
 def cross_columns(a: Product, forms: Any) -> Dense:
     """Multiply two packed panels as Vᴴ U."""
-    v, u = (stored.oriented(stored.matrix) for stored in forms)
+    v, u = (stored.in_orientation(stored.matrix) for stored in forms)
     return dense(v.conj().T @ u)
 
 
@@ -774,7 +774,7 @@ def _wy_forms(a):
 )
 def apply_compact_wy(a: Product, forms: Any, vector: Array) -> Array:
     """Apply I − U T Vᴴ with T the inverse of I + strictUpper(Vᴴ U)."""
-    u, v, cross = (stored.oriented(stored.matrix) for stored in forms)
+    u, v, cross = (stored.in_orientation(stored.matrix) for stored in forms)
     # Substitution with a unit upper triangle only reads the strict upper entries.
     coordinates = kernels.solve_triangular(cross, v.conj().T @ vector, lower=False, unit=True)
     result = vector - u @ coordinates

@@ -810,7 +810,10 @@ def selected_general_hss(factor):
 def add_hodlr(terms, weights, dtype):
     """Add matching trees by concatenating their oriented sibling factors exactly."""
     blocks = tuple(
-        sum(w * _cast(a.oriented(d), dtype) for a, w, d in zip(terms, weights, leaves, strict=True))
+        sum(
+            w * _cast(a.in_orientation(d), dtype)
+            for a, w, d in zip(terms, weights, leaves, strict=True)
+        )
         for leaves in zip(*(a.diagonal_blocks for a in terms), strict=True)
     )
     real_weights = all(

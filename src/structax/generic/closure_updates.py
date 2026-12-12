@@ -146,7 +146,7 @@ def _selection_hermitian_status(a, base, basis, middle, weight):
     if stored is None:
         return ()
     middle, scale_weight = stored
-    entries = (weight * scale_weight) * middle.oriented(middle.matrix)
+    entries = (weight * scale_weight) * middle.in_orientation(middle.matrix)
     adjoint = kernels.conj(kernels.transpose(entries))
     scale = kernels.maximum(kernels.abs(entries), kernels.abs(adjoint))
     close = kernels.abs(entries - adjoint) <= tolerance(entries.shape[0], scale.dtype) * scale

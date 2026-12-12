@@ -166,7 +166,7 @@ class Rule:
     the Lean theorem that proves it, and `reference` cites where a published method
     comes from. `explain` shows all three.
     `when` lists the properties the rule assumes of its operator, or one tuple per
-    operator for a joint rule. `holds_forms` is false only for a derivative or tangent
+    operator for a joint rule. `differentiates_forms` is true only for a derivative or tangent
     that must differentiate the forms it asks for, as `derivative` explains.
     `fallback_for` names a factorization this one only stands in for: it is not tried
     where that rule, in the same rules and limits, can give its form, unless a flop or
@@ -198,7 +198,7 @@ class Rule:
     batchable: bool = False
     structured_rhs: bool = False
     materializes_dense: bool = False
-    holds_forms: bool = True
+    differentiates_forms: bool = False
     via: Callable[[Query], Query | None] | None = None
     equivalent_when: Callable[..., bool] | None = None
 
@@ -220,11 +220,9 @@ class Rule:
     def theorem(self):
         return self.proof
 
-    @property
-    def differentiates_forms(self):
-        return not self.holds_forms
-
     def __post_init__(self):
+        if type(self.differentiates_forms) is not bool:
+            raise RuleDefinitionError("differentiates_forms must be a boolean")
         if (
             isinstance(self.pattern, Pattern)
             and self.where is not None
@@ -576,19 +574,11 @@ def fact(
     )
 
 
-def _hold_forms(holds_forms, differentiates_forms):
-    # compat(v0.4) Retire the inverted legacy spelling with the old decorators.
-    if holds_forms is not None and differentiates_forms is not None:
-        raise RuleDefinitionError("Specify only differentiates_forms or holds_forms")
-    return not differentiates_forms if holds_forms is None else holds_forms
-
-
 def derivative(
     query: QueryTypes,
     *,
     where: Callable[[Query], bool] | None = None,
-    holds_forms: bool | None = None,
-    differentiates_forms: bool | None = None,
+    differentiates_forms: bool = False,
     structured_rhs: bool = False,
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
@@ -622,7 +612,7 @@ def derivative(
         "derivative",
         query=query,
         where=where,
-        holds_forms=_hold_forms(holds_forms, differentiates_forms),
+        differentiates_forms=differentiates_forms,
         structured_rhs=structured_rhs,
         specializes=specializes,
         producers=producers,
@@ -655,8 +645,7 @@ def tangent(
     query: QueryTypes,
     *,
     where: Callable[[Query], bool] | None = None,
-    holds_forms: bool | None = None,
-    differentiates_forms: bool | None = None,
+    differentiates_forms: bool = False,
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
@@ -680,7 +669,7 @@ def tangent(
         "tangent",
         query=query,
         where=where,
-        holds_forms=_hold_forms(holds_forms, differentiates_forms),
+        differentiates_forms=differentiates_forms,
         specializes=specializes,
         producers=producers,
         via=via,

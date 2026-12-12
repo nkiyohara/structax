@@ -11,7 +11,7 @@ import pytest
 
 import structax as stx
 from structax.api import clear_plan_caches
-from structax.fields import Structured, static
+from structax.fields import PyTreeNode, static
 from structax.result import values
 
 
@@ -187,7 +187,7 @@ def test_fullgraph_raise_checks_each_invocation():
 
 def test_values_preserves_nested_containers_and_static_fields():
     @dataclass(frozen=True)
-    class Record(Structured):
+    class Record(PyTreeNode):
         entries: tuple
         label: str = static()
 

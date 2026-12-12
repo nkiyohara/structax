@@ -77,8 +77,8 @@ def _thin_factors(a, sign):
     left, right = a.factors
     r = int(left.shape[1])
     dtype = working_precision(a)
-    u = kernels.astype(left.oriented(left.matrix), dtype=dtype) * sign
-    w = kernels.astype(right.oriented(right.matrix), dtype=dtype)
+    u = kernels.astype(left.in_orientation(left.matrix), dtype=dtype) * sign
+    w = kernels.astype(right.in_orientation(right.matrix), dtype=dtype)
     if not r:
         return u, kernels.zeros((0, 0), dtype=dtype, like=u), w
     g = w @ u

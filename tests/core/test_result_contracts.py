@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.fields import Structured, static
+from structax.fields import PyTreeNode, static
 from structax.result import _reject_exact_for_explicit_nan
 
 
@@ -31,13 +31,13 @@ def test_repeated_references_share_the_projection_in_the_same_status_scope():
 
 
 @dataclass(frozen=True)
-class Record(Structured):
+class Record(PyTreeNode):
     data: object
     metadata: object = static()
 
 
 @dataclass(frozen=True)
-class Opaque(Structured):
+class Opaque(PyTreeNode):
     _result_tree_leaf = True
     data: object
 

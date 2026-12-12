@@ -17,24 +17,7 @@ from ..operators import (
     Operator,
     operators_in,
 )
-
-# compat(v0.4) Contraction-tree selection lives with the other priced passes.
-from ..planner.contraction import (
-    ContractionTree as ContractionTree,
-)
-from ..planner.contraction import (
-    contraction_node,
-    contraction_ports,
-)
-from ..planner.contraction import (
-    contraction_paths as contraction_paths,
-)
-from ..planner.contraction import (
-    optimize_contraction as optimize_contraction,
-)
-from ..planner.contraction import (
-    price as price,
-)
+from ..planner.contraction import contraction_node, contraction_paths, contraction_ports
 from ..queries import action_dtype, apply, dense_entries, entry_dtype
 
 
@@ -266,7 +249,7 @@ def emit_contraction(network, tree, *, vector=None, allow_output=False):
         f = factors[i]
         a = f.value
         if isinstance(a, Operator) and a.stored_matrix is not None:
-            a = a.oriented(a.stored_matrix)
+            a = a.in_orientation(a.stored_matrix)
         elif isinstance(a, Operator):
             a = ask(dense_entries(a))
         return cast(a).reshape(f.signature.outputs.shape + f.signature.inputs.shape)

@@ -251,7 +251,7 @@ def delegated_calls(graph, rules):
     """Bind eligible calls to their inputs, retaining each delegating caller."""
     recompute = {}
     for rule in graph.rules:
-        if rule.kind in ("derivative", "tangent") and not rule.holds_forms:
+        if rule.kind in ("derivative", "tangent") and rule.differentiates_forms:
             for query_type in rule.query_types:
                 recompute.setdefault(query_type, []).append(rule)
     calls = []

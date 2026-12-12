@@ -181,10 +181,12 @@ def test_derivative_forms_and_theorem_spellings():
 
     for declare in (pullback, tangent):
         rule = declare(Apply, theorem="Demo.change", differentiates_forms=True)(lambda *args: None)
-        assert rule.differentiates_forms and not rule.holds_forms
+        assert rule.differentiates_forms
         assert rule.theorem == "Demo.change"
-        with pytest.raises(RuleDefinitionError):
-            declare(Apply, holds_forms=True, differentiates_forms=True)
+        with pytest.raises(RuleDefinitionError, match="differentiates_forms"):
+            declare(Apply, differentiates_forms=1)(lambda *args: None)
+        with pytest.raises(TypeError, match="holds_forms"):
+            declare(Apply, holds_forms=True)
 
 
 def test_distinct_portable_form_identities():

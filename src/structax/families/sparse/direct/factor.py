@@ -158,7 +158,9 @@ def _assemble_values(a, dtype, like):
             zip(*_pattern(a), strict=True)
         )
     if isinstance(a, Diagonal):
-        return k.astype(a.oriented(a.values), dtype=dtype), tuple((i, i) for i in range(a.shape[0]))
+        return k.astype(a.in_orientation(a.values), dtype=dtype), tuple(
+            (i, i) for i in range(a.shape[0])
+        )
     if isinstance(a, Identity):
         return k.ones((a.shape[0],), dtype=dtype, like=like), tuple(
             (i, i) for i in range(a.shape[0])

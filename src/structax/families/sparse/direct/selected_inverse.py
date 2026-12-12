@@ -95,7 +95,7 @@ def _selected_inverse(lower, middle):
         upper = k.zeros((0,), dtype=lower.dtype, like=values)
         kind = "cholesky"
     elif isinstance(middle, Diagonal):
-        upper = middle.oriented(middle.values)
+        upper = middle.in_orientation(middle.values)
         kind = "ldlt"
     else:
         upper = k.gather(middle.values, _indices(slots, middle.values))

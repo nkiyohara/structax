@@ -360,7 +360,7 @@ def sum_semiseparable_diagonal(a: Sum) -> Operator:
         values = (
             k.ones((a.shape[0],), dtype=a.dtype, like=base.diagonal)
             if isinstance(term, Identity)
-            else term.oriented(term.values)
+            else term.in_orientation(term.values)
         )
         main = main + w * _cast(values, a.dtype)
     sides = base._sides()[::-1] if _transposed(base) else base._sides()
@@ -604,13 +604,13 @@ def combine_semiseparable_generators(a: Sum) -> Operator:
             values = (
                 k.ones((n,), dtype=dtype, like=main)
                 if isinstance(term, Identity)
-                else _cast(term.oriented(term.values), dtype)
+                else _cast(term.in_orientation(term.values), dtype)
             )
             main = main + weight * values
         else:
             left, center, right = updates.update_parts(term)
-            u = _cast(left.oriented(left.matrix), dtype)
-            v = _cast(right.oriented(right.matrix), dtype)
+            u = _cast(left.in_orientation(left.matrix), dtype)
+            v = _cast(right.in_orientation(right.matrix), dtype)
             if not isinstance(center, Identity):
                 v = ask(apply(center, v), per_column=True)
             u = weight * u

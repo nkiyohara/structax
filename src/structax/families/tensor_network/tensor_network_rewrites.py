@@ -487,7 +487,7 @@ def expose_star_factors(a: TensorNetwork):
         return
     unscaled = replace(a, coefficient=1) if a.coefficient != 1 else a
     unscaled = unscaled.with_wire_weight()
-    layout = unscaled._star_incidence()
+    layout = unscaled.star_incidence()
     if layout is None or layout.row_labels is None or layout.column_labels is None:
         return
     u, weights, vt = _star_sides(unscaled, layout)
@@ -503,7 +503,7 @@ def expose_rowwise_factors(a: TensorNetwork):
     transposed = len(a.output_ports) > 1 and len(a.input_ports) == 1
     rows = a.T if transposed else a
     unscaled = replace(rows, coefficient=1) if rows.coefficient != 1 else rows
-    layout = unscaled._star_incidence()
+    layout = unscaled.star_incidence()
     if layout is None or layout.row_labels is not None or len(layout.column_labels) < 2:
         return
     bond = layout.rank_wire

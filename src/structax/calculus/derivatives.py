@@ -327,7 +327,7 @@ def trace_normal_product(a: Product, forms: Any) -> Array:
     basis, values, _ = _normal_chain(forms[0], functions, original=base)
     rest = reduce(matmul, a.factors[i + 1 :] + a.factors[:i])
     if isinstance(basis, Orthonormal):
-        columns = basis.oriented(basis.matrix).T
+        columns = basis.in_orientation(basis.matrix).T
 
         def diagonal_entry(column):
             return kernels.sum(kernels.conj(column) * _apply(rest, column))
@@ -367,7 +367,7 @@ def _frechet_row(base, variable, basis, column, stages, i, differences_of):
 
 def _basis_column(basis, i, values):
     if isinstance(basis, Orthonormal):
-        return kernels.gather(basis.oriented(basis.matrix).T, i)
+        return kernels.gather(basis.in_orientation(basis.matrix).T, i)
     unit = kernels.one_hot(i, n=values.shape[0], dtype=basis.dtype or values.dtype)
     return _apply(basis, unit)
 
@@ -628,7 +628,7 @@ def dense_entries_pullback(
     """Pair the incoming matrix cotangent with dA in the Frobenius inner product."""
     a = query.operator
     if isinstance(a, Dense):
-        return Pullback({}, lambda op: pair(cotangent, op.oriented(op.matrix)))
+        return Pullback({}, lambda op: pair(cotangent, op.in_orientation(op.matrix)))
     back = delegate(matrix_orientation(a, value), matrix_orientation(a, cotangent))
     if back.scalar is None:
         return Pullback({}, lambda _: kernels.zeros((), dtype="real"))
@@ -949,7 +949,7 @@ def slogdet_pullback(query: SLogDet, value: Array, cotangent: Array) -> Pullback
 @derivative(
     Sample,
     where=lambda query: query.method is None or isinstance(query.method, CirculantEmbedding),
-    holds_forms=False,
+    differentiates_forms=True,
     proof="Structax.Derivatives.sample",
 )
 def sample_pullback(query: Sample, value: Array, cotangent: Array) -> Pullback:

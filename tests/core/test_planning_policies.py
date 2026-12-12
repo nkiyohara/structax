@@ -154,7 +154,7 @@ def test_target_protocol_is_checked_at_construction():
         name = "target"
         __hash__ = None
 
-        def estimate(self, *args, **kwargs):
+        def price(self, cost):
             return 0
 
     with pytest.raises(TypeError, match="hashable"):

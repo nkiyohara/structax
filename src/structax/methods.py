@@ -26,13 +26,13 @@ import numpy as np
 from . import kernels
 from .backends import canonical_dtype
 from .backends import register_kinds as _register_kinds
-from .fields import Structured, array_leaves, key_field, static
+from .fields import PyTreeNode, array_leaves, key_field, static
 from .operators.base import Operator
 from .properties import Property, invertible, positive_definite
 
 
 @dataclass(frozen=True)
-class Method(Structured):
+class Method(PyTreeNode):
     """A named algorithm, usually approximate unless its class declares ``exact``."""
 
     exact: ClassVar[bool] = False

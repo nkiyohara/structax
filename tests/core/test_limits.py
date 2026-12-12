@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.limits import ExecutionCost
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -18,7 +19,7 @@ def test_calibrate_target_returns_usable_rates(backend, dtype):
     assert math.isfinite(profile.flops_per_second) and profile.flops_per_second > 0
     assert math.isfinite(profile.bytes_per_second) and profile.bytes_per_second > 0
     assert math.isfinite(profile.instruction_seconds) and profile.instruction_seconds >= 0
-    assert profile.estimate(10, 10, 1) > 0
+    assert profile.price(ExecutionCost(10, 10, 1)) > 0
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2))
         plan = stx.plan(query, limits=stx.Limits(cost_model=profile))

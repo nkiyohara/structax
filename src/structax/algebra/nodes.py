@@ -7,7 +7,7 @@ from functools import cached_property, singledispatch
 from typing import Any
 
 from .. import kernels
-from ..fields import Structured, array_leaves, static
+from ..fields import PyTreeNode, array_leaves, static
 from ..operators import Identity, Operator
 from ..properties import Property, hermitian, implied, isometric, unitary
 from .space import Axis, Signature
@@ -23,7 +23,7 @@ def operator_entries(x):
 
 
 @dataclass(frozen=True, eq=False)
-class Wire(Structured):
+class Wire(PyTreeNode):
     axis: Axis = static()
     weight: Any = None
     conjugated: bool = static(default=False)
@@ -46,7 +46,7 @@ class Wire(Structured):
 
 
 @dataclass(frozen=True, eq=False)
-class TensorNode(Structured):
+class TensorNode(PyTreeNode):
     """Ports follow the stored generator's codomain axes, then its domain axes.
 
     Transposition exchanges the graph's boundaries. Adjoint additionally toggles

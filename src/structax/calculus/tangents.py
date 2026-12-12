@@ -139,7 +139,7 @@ def dense_entries_tangent(query: DenseEntries, value: Array, d: Differential, *,
     """Take the directional derivative of every entry of the matrix."""
     a = query.operator
     if isinstance(a, Dense):
-        return d(lambda q: q.operator.oriented(q.operator.matrix))
+        return d(lambda q: q.operator.in_orientation(q.operator.matrix))
 
     def vary(f):
         return d(lambda q: f(matrix_subquery(q)))
@@ -320,7 +320,7 @@ def slogdet_tangent(query: SLogDet, value: Array, d: Differential) -> tuple[Arra
 @tangent(
     Sample,
     where=lambda query: query.method is None or isinstance(query.method, CirculantEmbedding),
-    holds_forms=False,
+    differentiates_forms=True,
     proof="Structax.Derivatives.sample",
 )
 def sample_tangent(query: Sample, value: Array, d: Differential) -> Array:

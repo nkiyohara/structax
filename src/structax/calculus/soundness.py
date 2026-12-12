@@ -81,7 +81,9 @@ def complex_part_diagonal(a: RealPart | ImagPart):
 def complex_part_dense_entries(a: RealPart | ImagPart, forms):
     """Read a component of the stored entries in their actual orientation."""
     (stored,) = forms
-    return dense((kernels.imag if a.imaginary else kernels.real)(stored.oriented(stored.matrix)))
+    return dense(
+        (kernels.imag if a.imaginary else kernels.real)(stored.in_orientation(stored.matrix))
+    )
 
 
 @reduction(
@@ -136,7 +138,7 @@ def congruence_through_sqrt_factor(a: Product, forms):
     """Bᴴ K⁻¹ B = (L⁻¹ B)ᴴ (L⁻¹ B) for K = L Lᴴ; solve only thin columns."""
     (root,) = factored_forms.sqrt_factor.parts(forms[0])
     stored = forms[1]
-    whitened = ask(apply(inv(root), stored.oriented(stored.matrix)))
+    whitened = ask(apply(inv(root), stored.in_orientation(stored.matrix)))
     return dense(kernels.transpose(kernels.conj(whitened)) @ whitened)
 
 

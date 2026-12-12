@@ -2,7 +2,7 @@
 
 A derivative or tangent rule runs with the forms of the forward plan held fixed, so
 that it reuses the plan's factors and never differentiates them; a rule declared with
-`holds_forms=False` instead recomputes its forms from the varied inputs, through the
+`differentiates_forms=True` instead recomputes its forms from the varied inputs, through the
 same producer the forward plan selected. `Held` gives those forms.
 
 What a rule asks is then planned by the same search, extraction and assembly as any
@@ -21,7 +21,7 @@ from .. import kernels
 from ..algebra import TensorNetwork, TensorNode
 from ..calculus.derivatives import has_nested_action, operator_variation
 from ..errors import SearchBudgetExceeded, Unsupported
-from ..fields import Structured, array_leaves, dataclass_fields, map_container, map_nodes
+from ..fields import PyTreeNode, array_leaves, dataclass_fields, map_container, map_nodes
 from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (
@@ -69,7 +69,7 @@ def without_promises(expression):
         expression.retained_factor is not None or expression.guarded_source is not None
     ):
         return without_promises(expression.operator)
-    if isinstance(expression, Structured):
+    if isinstance(expression, PyTreeNode):
         updates = {
             field.name: without_promises(getattr(expression, field.name))
             for field in dataclass_fields(type(expression))
@@ -157,7 +157,7 @@ class Held:
                     raise Unsupported(f"{rule.name} did not declare a child for this query")
                 child_path = (*path, rule)
                 selected = self.differential(rule.kind, child, root, child_path)
-                if not selected.holds_forms:
+                if selected.differentiates_forms:
                     raise Unsupported(f"{selected.name} must recompute its own forward forms")
                 producer, _ = self.retained[root].get(child_path, (None, {}))
                 # A whole-operator form created by the parent is not an input to its child.
@@ -288,7 +288,7 @@ class Held:
     def _fixed_parts(self, operator, held):
         if isinstance(operator, tuple):
             return tuple(self._fixed(part, held) for part in operator)
-        if not isinstance(operator, Structured):
+        if not isinstance(operator, PyTreeNode):
             return operator
         updates = {
             f.name: self._fixed(getattr(operator, f.name), held)

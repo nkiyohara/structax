@@ -133,7 +133,7 @@ def save_plan_metadata(plan, path) -> None:
     _atomic_write(path, lambda stream: stream.write((summary + "\n").encode("ascii")))
 
 
-_PLAN_VERSION = 1
+_PLAN_VERSION = 2
 _GOAL_GRAPH = "structax.planner.goals.GoalGraph"
 
 
@@ -476,7 +476,8 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
         if (
             not isinstance(document, dict)
             or document.get("schema") != "structax.plan"
-            or document.get("version") != _PLAN_VERSION
+            or type(document.get("version")) is not int
+            or document["version"] != _PLAN_VERSION
         ):
             raise ValueError("Incompatible plan schema/version")
         if document.get("rules_fingerprint") != _rules_fingerprint(rules):

@@ -10,6 +10,7 @@ import structax as stx
 from structax import kernels
 from structax.ir import Builder, Value
 from structax.ir.trace import fragment
+from structax.limits import ExecutionCost
 
 
 def test_target_changes_the_exact_solve_with_the_same_problem_and_limits():
@@ -55,8 +56,8 @@ def test_target_changes_the_exact_solve_with_the_same_problem_and_limits():
 class _Events:
     name = "events"
 
-    def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
-        return instructions
+    def price(self, cost):
+        return cost.instructions
 
 
 def test_each_region_invocation_is_charged_for_the_numeric_body():
@@ -86,12 +87,12 @@ def test_static_numpy_profile_rates_and_estimates():
         "numpy rates", flops_per_second=np.float32(1.5), bytes_per_second=np.int32(32)
     )
     assert type(profile.flops_per_second) is float
-    assert profile.estimate(3, 32, 2) == 3
+    assert profile.price(ExecutionCost(3, 32, 2)) == 3
 
     class Model:
         name = "custom"
 
-        def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
+        def price(self, cost):
             return np.float32(0.125)
 
     x = Value((), np.dtype("float32"))
@@ -108,8 +109,8 @@ def test_target_metadata_distinguishes_settings_with_the_same_display_name():
         rate: int
         name = "custom"
 
-        def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
-            return Fraction(instructions, self.rate)
+        def price(self, cost):
+            return Fraction(cost.instructions, self.rate)
 
     summaries = [
         stx.serialization.plan_summary(stx.plan(query, limits=stx.Limits(cost_model=Target(rate))))
@@ -121,8 +122,8 @@ def test_target_metadata_distinguishes_settings_with_the_same_display_name():
     class PlainModel:
         name = "opaque"
 
-        def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
-            return instructions
+        def price(self, cost):
+            return cost.instructions
 
     plan = stx.plan(query, limits=stx.Limits(cost_model=PlainModel()))
     assert plan.results(query).ok
@@ -177,13 +178,13 @@ def test_resource_limits_are_serializable_nonnegative_integers(field):
             stx.Limits(**{field: invalid})
 
 
-def test_record_pricing_matches_scalar_api_and_supports_custom_models():
+def test_record_pricing_supports_custom_models():
     from structax.ir.trace import estimated_seconds
-    from structax.limits import ExecutionCost, HardwareProfile
+    from structax.limits import HardwareProfile
 
     cost = ExecutionCost(24, 64, 3, depth=2)
     profile = HardwareProfile("cpu", flops_per_second=12.0, bytes_per_second=64.0)
-    assert profile.price(cost) == profile.estimate(24, 64, 3, depth=2) == 3
+    assert profile.price(cost) == 3
 
     class ByTraffic:
         name = "traffic"
@@ -193,3 +194,28 @@ def test_record_pricing_matches_scalar_api_and_supports_custom_models():
 
     target = stx.Limits(cost_model=ByTraffic()).cost_model
     assert estimated_seconds(target, 24, 64, 3) == 64
+
+
+def test_cost_model_requires_the_execution_cost_protocol():
+    class ScalarModel:
+        name = "scalar"
+
+        def estimate(self, flops, operand_bytes, instructions):
+            return 0
+
+    with pytest.raises(TypeError, match="price"):
+        stx.Limits(cost_model=ScalarModel())
+
+
+@pytest.mark.parametrize("value", [True, np.bool_(False), "2", None, -1, np.nan, np.inf])
+def test_all_planning_passes_reject_invalid_prices(value):
+    from structax.planner.contraction import price
+
+    class Invalid:
+        name = "invalid"
+
+        def price(self, cost):
+            return value
+
+    with pytest.raises(ValueError, match="finite, nonnegative"):
+        price(1, 1, 1, stx.Limits(cost_model=Invalid()))

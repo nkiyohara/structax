@@ -25,7 +25,7 @@ from .api.domain_functions import domain_function
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
 from .families.tiled.tiled import tiled_kernel
-from .fields import Structured, array_leaves, map_leaves, static
+from .fields import PyTreeNode, array_leaves, map_leaves, static
 from .kernels.callbacks import TileCallback
 from .limits import Limits
 from .methods import CG, Method
@@ -56,7 +56,7 @@ class _ScaledBlock:
 
 
 @dataclass(frozen=True)
-class _LogKernel(Structured):
+class _LogKernel(PyTreeNode):
     entries: Array
     function: Callable | None = static()
     params: tuple
@@ -110,7 +110,7 @@ class _LogKernel(Structured):
 
 
 @dataclass(frozen=True)
-class ScalingSolution(Structured):
+class ScalingSolution(PyTreeNode):
     """Canonical log potentials (log_v[0] = 0) and the operator with the given marginals.
 
     The log potentials are the primary coordinates. Their exponentials can exceed

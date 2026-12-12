@@ -36,7 +36,7 @@ def is_structure(value) -> bool:
     return (
         value is None
         or isinstance(value, str)
-        or (callable(value) and not isinstance(value, Structured))
+        or (callable(value) and not isinstance(value, PyTreeNode))
         or type(value) in (bool, int, float, complex)
     )
 
@@ -87,10 +87,6 @@ class LiteralFields:
 class PyTreeNode:
     """A dataclass whose fields the traversal walks: operators, queries, methods and
     answers. Every other value is a leaf."""
-
-
-# compat(v0.4) Existing extension records inherit this spelling.
-Structured = PyTreeNode
 
 
 def coordinate_field(extent, **options: Any) -> Any:
@@ -166,7 +162,7 @@ def map_container(tree, visit):
 def map_nodes(tree, update):
     """`tree` with `update` applied to every structured node, outermost first, and the
     node's fields then mapped in turn. Static fields are left as they are."""
-    if isinstance(tree, Structured):
+    if isinstance(tree, PyTreeNode):
         node = update(tree)
         # A MappedDirectSum carries whole storage arrays in a logical single-block node.
         # Walking that storage must not rerun single-block constructor checks.
@@ -184,7 +180,7 @@ def map_leaves(tree, function, *, key_function=None, coordinate_function=None):
     """Replace storage leaves without rebuilding the logical expressions they describe."""
 
     def walk(node, path):
-        if isinstance(node, Structured):
+        if isinstance(node, PyTreeNode):
             changes = {}
             for item in dataclass_fields(type(node)):
                 if not item.metadata.get("static"):

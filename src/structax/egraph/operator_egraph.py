@@ -22,7 +22,7 @@ from ..calculus.literal_sums import (
 )
 from ..errors import Unsupported
 from ..fields import (
-    Structured,
+    PyTreeNode,
     array_leaves,
     literal_key,
     map_leaves,
@@ -67,7 +67,7 @@ class _Term:
 @dataclass(frozen=True)
 class _Evidence:
     term: int
-    premises: tuple[tuple[Structured, Property, _Evidence | None], ...] = ()
+    premises: tuple[tuple[PyTreeNode, Property, _Evidence | None], ...] = ()
 
 
 def _reverse(steps):

@@ -258,7 +258,7 @@ def _shifted_hierarchy(a, kind):
         values = (
             k.ones((a.shape[0],), dtype=a.dtype, like=blocks[0])
             if isinstance(term, Identity)
-            else term.oriented(term.values)
+            else term.in_orientation(term.values)
         )
         shift = shift + w * _cast(values, a.dtype)
     if conjugated:

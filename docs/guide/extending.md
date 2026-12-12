@@ -85,7 +85,7 @@ and nothing is registered globally. `stx.default_rules.extend(rule)` adds a rule
 | `producers=`, `via=`, `delegate` | `@derivative`, `@tangent` | Reuses what a specific reduction saved |
 | `FactoredForm(name, parts)` | `structax.rules.forms` | Names the form a `factorization` produces, so that queries can be answered from its parts |
 | `norm_witness(v)` | `structax.rules` | Supplies directions for an independent least-squares check |
-| `estimate(flops, operand_bytes, instructions)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
+| `price(cost)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
 
 ## Scope a provider
 
@@ -336,13 +336,13 @@ def stacked_products(a, queries):
 
 @dataclass(frozen=True)
 class MemoryBound:
-    """Estimated seconds: bytes read and written, at a fixed bandwidth."""
+    """Estimate seconds from the bytes transferred at a fixed bandwidth."""
 
     bytes_per_second: float
     name = "memory-bound"
 
-    def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
-        return Fraction(operand_bytes) / Fraction(self.bytes_per_second)
+    def price(self, cost):
+        return Fraction(cost.operand_bytes) / Fraction(self.bytes_per_second)
 
 
 jax.config.update("jax_enable_x64", True)
@@ -421,10 +421,11 @@ bound its norm from below. Renaming or replacing a reduction keeps that check.
 `stx.api.HardwareProfile` estimates seconds from arithmetic rates, bandwidth and
 latency, and `stx.calibrate_hardware()` measures one (see
 [ranking by estimated time](planning-and-limits.md#ranking-by-estimated-time)). Any
-object with a `name` and a method `estimate(flops, operand_bytes, instructions)` that
+object with a `name` and a method `price(cost)` that
 returns a nonnegative duration can take its place in `stx.Limits(cost_model=...)`, as
-`MemoryBound` does above. The planner calls it for each fragment of a candidate plan and
-adds the estimates. Make the cost model immutable and hashable, since plans are cached on
+`MemoryBound` does above. The planner passes a `structax.limits.ExecutionCost` for each fragment.
+The record includes `flops`, `operand_bytes`, `instructions`, `depth` and a breakdown
+by kernel class in `kernel_flops`. The planner adds the fragment prices. Make the cost model immutable and hashable, since plans are cached on
 their limits; a frozen dataclass with serializable fields also lets `stx.serialization.plan_summary`
 record it.
 

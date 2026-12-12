@@ -73,7 +73,7 @@ def mapped_direct_sum_form(a: MappedDirectSum, forms: Any, *, requests: Any) -> 
     if isinstance(middle, MappedDirectSum):
         diagonal = middle.block
         values = kernels.reshape(diagonal.values, shape=(middle.shape[0],))
-        middle = diag(diagonal.oriented(values))
+        middle = diag(diagonal.in_orientation(values))
     if shape == factored_forms.congruence:
         return basis @ middle @ basis.H
     if isinstance(basis, MappedDirectSum) and unitary in properties_of(basis):
