@@ -844,3 +844,27 @@ def test_suspended_saturation_stays_with_its_owner():
     graph.saturate(rules, stx.Limits(search_budget=5))
     assert visited == [0, 1, 2]
     assert graph.complete
+
+
+def test_interrupted_rewrite_leaves_the_frontier_retryable():
+    from structax.tensors.topology import active_meter
+
+    attempts = []
+
+    @rewrite()
+    def costly(a: Diagonal):
+        attempts.append(a.shape)
+        active_meter.get().charge(3)
+        yield a
+
+    rules = Rules((costly,))
+    graph = OperatorEGraph(rules)
+    for n in (2, 3):
+        graph.add(stx.diag(np.arange(n, dtype=float)))
+    with pytest.raises(stx.SearchBudgetExceeded):
+        graph.saturate(rules, stx.Limits(search_budget=2))
+    assert not graph.complete
+    assert active_meter.get() is None
+    graph.saturate(rules, stx.Limits(search_budget=9))
+    assert graph.complete
+    assert attempts == [(2, 2), (2, 2), (3, 3)]

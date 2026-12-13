@@ -602,3 +602,23 @@ def test_accepted_group_publishes_only_finished_state(monkeypatch, fusion_search
         engine._fusion_trial((), batched_dense_products, None)
     assert engine.state.rewrite_budget == limits.search_budget - 1
     assert engine.state.complete
+
+
+def test_group_probes_and_failed_requirements_leave_no_new_terms(fusion_search):
+    from structax.rules.core import properties_of
+
+    engine, source, _ = fusion_search
+    original = engine.state.egraph
+    before = tuple(original._terms)
+
+    def groups(queries, identify):
+        properties_of(stx.inv(source))
+        return ()
+
+    probe = replace(batched_dense_products, groups=groups)
+    assert not tuple(engine._fusion_options(probe, (), None))
+    assert tuple(original._terms) == before
+    required = ((stx.inv(source), stx.positive_definite),)
+    assert engine._fusion_trial((), probe, None, requirements=required) is None
+    assert engine.state.egraph is original
+    assert tuple(original._terms) == before

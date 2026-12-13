@@ -39,9 +39,7 @@ def fuse(engine, graph, premises):
                 if len(group) < 2 or len(distinct) != len(group) or not distinct <= eligible.keys():
                     raise ValueError(f"{rule.name}: expected a group of distinct eligible queries")
                 subject = identify(operator)
-                if not inputs.issuperset(subject.values) or any(
-                    p not in engine.properties(a) for a, p in premises(rule, operator)
-                ):
+                if not inputs.issuperset(subject.values):
                     continue
                 sites = tuple(eligible[q] for q in members)
                 key = rule, subject, sites
@@ -49,7 +47,9 @@ def fuse(engine, graph, premises):
                     continue
                 seen.add(key)
                 shared = Answer(JointQuery, subject, None, (), variant=len(seen))
-                alternative = engine._fusion_trial(sites, rule, shared)
+                alternative = engine._fusion_trial(
+                    sites, rule, shared, requirements=premises(rule, operator)
+                )
                 if alternative is None:
                     continue
                 joint, options = alternative

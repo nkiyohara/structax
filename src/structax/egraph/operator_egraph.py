@@ -990,37 +990,47 @@ class OperatorEGraph:
     def _work(self):
         while self._pending:
             i, _ = self._pending.popitem(last=False)
-            op = self._terms[i].operator
-            inputs = None
-            for rule in self._rewrites.saturation_rules_for(type(op)):
-                needed = (rule.when,) if isinstance(rule.when, Property) else rule.when
-                if (i, rule) in self._tried or not all(
-                    prop in self._evidence[self.find(i)] for prop in needed
-                ):
-                    continue
+            try:
+                yield from self._rewrite_term(i)
+            except Exception:
+                # Failed generators cannot resume. Revisit just the unfinished
+                # rules on this term before continuing with the other terms.
+                self._pending[i] = None
+                self._pending.move_to_end(i, last=False)
+                raise
+
+    def _rewrite_term(self, i):
+        op = self._terms[i].operator
+        inputs = None
+        for rule in self._rewrites.saturation_rules_for(type(op)):
+            needed = (rule.when,) if isinstance(rule.when, Property) else rule.when
+            if (i, rule) in self._tried or not all(
+                prop in self._evidence[self.find(i)] for prop in needed
+            ):
+                continue
+            while self._remaining == 0:
+                yield
+            structural = rule.choices is None
+            if inputs is None:
+                inputs = self._rewrite_inputs(op)
+            results = self._applications(op, rule, inputs)
+            end = object()
+            result = next(results, end)
+            while result is not end:
+                self._remaining -= 1
+                if result is None:
+                    structural = False
+                else:
+                    other = self.add(result.result)
+                    if rule.kind == "rewrite":
+                        self._directed.add((i, rule))
+                    self.union(i, other, result)
                 while self._remaining == 0:
                     yield
-                self._tried.add((i, rule))
-                structural = rule.choices is None
-                if inputs is None:
-                    inputs = self._rewrite_inputs(op)
-                results = self._applications(op, rule, inputs)
-                end = object()
                 result = next(results, end)
-                while result is not end:
-                    self._remaining -= 1
-                    if result is None:
-                        structural = False
-                    else:
-                        other = self.add(result.result)
-                        if rule.kind == "rewrite":
-                            self._directed.add((i, rule))
-                        self.union(i, other, result)
-                    while self._remaining == 0:
-                        yield
-                    result = next(results, end)
-                if structural:
-                    self._structural.add((i, rule))
+            self._tried.add((i, rule))
+            if structural:
+                self._structural.add((i, rule))
 
     def _drain(self):
         if self._rewrites is None:
@@ -1031,6 +1041,10 @@ class OperatorEGraph:
         token = active_meter.set(self._incidence)
         try:
             saturated = next(self._running, end) is end
+        except Exception:
+            self._running = None
+            self.complete = False
+            raise
         finally:
             active_meter.reset(token)
         self.complete = saturated and not self._lift_exhausted

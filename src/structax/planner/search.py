@@ -347,10 +347,10 @@ class _Search:
         # branch on each lookup instead of retaining a stale bound method.
         return self.state.egraph.properties(operator)
 
-    def builder(self, inputs=()):
+    def builder(self, inputs=(), *, properties=None):
         return Builder(
             inputs,
-            properties=self.properties,
+            properties=self.properties if properties is None else properties,
             binding=self.binding,
             default_dtype=self.default_dtype,
             verify_residuals=self.verify_residuals,
@@ -359,7 +359,10 @@ class _Search:
         )
 
     def _fusion_options(self, rule, queries, identify):
-        enumeration = self.builder(self.inputs)
+        # A grouping callback can query properties of a freshly built operand.
+        # Such queries must not enqueue work in the search being inspected.
+        index = self.state.egraph.lookup_index()
+        enumeration = self.builder(self.inputs, properties=index.properties)
         message = f"{rule.name}: groups must read structure only"
         end = object()
         try:
@@ -379,15 +382,21 @@ class _Search:
         except Unsupported as exc:
             raise ValueError(message) from exc
 
-    def _fusion_trial(self, calls, rule, shared):
+    def _branch(self):
+        trial = copy(self)
+        trial.state = self.state.fork()
+        return trial
+
+    def _fusion_trial(self, calls, rule, shared, *, requirements=()):
         # Configuration and input slots are shared. Only an accepted expansion
         # can publish new classes, refusals or budget charges.
         if not self.state.egraph.complete:
             return None
-        trial = copy(self)
-        trial.state = self.state.fork()
+        trial = self._branch()
         try:
             with trial.builder(trial.inputs):
+                if any(p not in trial.properties(a) for a, p in requirements):
+                    return None
                 result = trial._fusion_group(calls, rule, shared)
         except SearchBudgetExceeded:
             raise
@@ -519,6 +528,9 @@ class _Search:
         )
         try:
             found = tuple(self._form(goal) if isinstance(goal, Form) else self._answer(goal))
+        except Exception:
+            del self.state.refusals[goal]
+            raise
         finally:
             self.dense_entry_limit = previous_limit
             reasons = self.state.active.pop(goal)
@@ -1026,10 +1038,15 @@ class _Search:
                 continue
             goal, _ = answer_call(Norm(operator=coefficient), self.backend)
             # None designates the norm shared by the forward and adjoint checks.
+            branch = self._branch()
             try:
-                if not self.expand(goal) or not self.state.complete:
+                with branch.builder(branch.inputs):
+                    if not branch.expand(goal):
+                        continue
+                trial = branch.state.publish(graph)
+                if not trial.complete:
                     continue
-                trial = replace(graph, residuals={**graph.residuals, (index, None): goal})
+                trial = replace(trial, residuals={**graph.residuals, (index, None): goal})
                 choice = extract(trial)
                 limits = graph.limits
                 if any(
@@ -1044,6 +1061,7 @@ class _Search:
             except PlanningError:
                 # A helper may exceed the search or the combined execution budget.
                 continue
+            self.state = branch.state
             graph = trial
         return graph
 
