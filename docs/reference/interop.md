@@ -202,6 +202,14 @@ Install `structax[lineax]`.
 The boundary between what Lean proves and what is checked at run time is set out in
 [Lean proofs](../concepts/lean-proofs.md).
 
+Use [`CheckedDiagonalSolve.run`](#structax.interop.lean.CheckedDiagonalSolve.run)
+or [`VerifiedPlan.run`](#structax.interop.lean.VerifiedPlan.run) to retrieve
+the results and error bounds from the same call. In `run.bounds[i][j]`,
+`i` is the output index and `j` is the right-hand side column. Check
+`run.bounds[i]` first if some outputs were excluded from verification.
+See [reading the bounds](../concepts/lean-proofs.md#reading-the-bounds)
+for the exact inequalities.
+
 ::: structax.interop.lean
     options:
       show_root_heading: false
@@ -262,6 +270,7 @@ The boundary between what Lean proves and what is checked at run time is set out
       heading_level: 3
       show_root_full_path: false
       members: [run, results]
+      inherited_members: [run]
 
 ::: structax.interop.lean.Proof
     options:

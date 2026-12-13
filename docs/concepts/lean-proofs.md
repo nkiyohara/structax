@@ -45,6 +45,14 @@ with stx.use_backend("numpy"):
     assert all(column.forward_squared == 0 for column in columns)
     np.testing.assert_array_equal(result.status, [0, 0])
     np.testing.assert_array_equal(result.value, [[3.0, 1.0], [-1.0, -2.0]])
+
+    # Reuse the plan with a new diagonal. The first column contains -4/3.
+    from fractions import Fraction
+
+    updated = checked.run(stx.solve(stx.diag(np.array([3.0, -3.0])), b))
+    y = Fraction(float(updated.results[0].value[1, 0]))
+    bound = updated.bounds[0][0]
+    assert 0 < (y - Fraction(-4, 3)) ** 2 == bound.forward_squared
 ```
 
 Lean checks a typed expression for each selected output. A protected vector
