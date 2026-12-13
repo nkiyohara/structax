@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 def test_third_party_operator_in_compositions(tmp_path):
     package = Path(__file__).parents[1] / "fixtures" / "foreign_scale"
@@ -53,18 +55,22 @@ assert dict(backend.kernels) == before
 """
 
 
-def test_isolation_after_import_and_compilation_in_both_orders(tmp_path):
+@pytest.mark.parametrize("extra", [None, "torch"], ids=["base", "torch"])
+@pytest.mark.parametrize("order", ["base-first", "extension-first"])
+def test_isolation_after_import_and_compilation(tmp_path, extra, order):
+    names = ["numpy", "jax"]
+    if extra:
+        pytest.importorskip(extra)
+        names.append(extra)
     package = Path(__file__).parents[1] / "fixtures" / "foreign_scale"
     shutil.copytree(package, tmp_path / package.name)
-    for order in ("base-first", "extension-first"):
-        subprocess.run(
-            [sys.executable, "-c", ISOLATION, order], cwd=tmp_path, check=True, timeout=120
-        )
+    subprocess.run(
+        [sys.executable, "-c", ISOLATION, order, *names], cwd=tmp_path, check=True, timeout=120
+    )
 
 
 ISOLATION = """
 from concurrent.futures import ThreadPoolExecutor
-from importlib.util import find_spec
 from threading import Barrier
 import sys
 import numpy as np
@@ -106,6 +112,7 @@ if sys.argv[1] == "base-first":
 
 def exercise(name):
     backend = by_name(name)
+    assert backend.name == name
     with stx.use_backend(name):
         array = backend.asarray(np.array([3.], dtype=np.float32))
         query = stx.diag(backend.asarray(np.array([2.], dtype=np.float32))) @ array
@@ -183,7 +190,7 @@ def exercise(name):
             order = environments if sys.argv[1] == "base-first" else environments[::-1]
             list(pool.map(worker, order))
 
-for name in ["numpy", "jax"] + (["torch"] if find_spec("torch") else []):
+for name in sys.argv[2:]:
     exercise(name)
 """
 

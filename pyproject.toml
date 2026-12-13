@@ -80,7 +80,7 @@ markers = [
     "slow: the full fuzzer and benchmark checks; run them with -m slow",
     "torch: requires PyTorch, including backend parameter cases",
 ]
-addopts = "--import-mode=importlib -m 'not slow'"
+addopts = "--strict-markers --import-mode=importlib -m 'not slow'"
 
 [tool.ruff]
 target-version = "py311"

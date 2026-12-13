@@ -49,7 +49,11 @@ jobs:
         run: |
           uv run --no-sync ruff check .
           uv run --no-sync ruff format --check .
-      - run: uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}" -n auto --dist worksteal --durations=10
+      - run: >-
+          uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
+          -n auto --dist worksteal --durations=10 --junitxml=results.xml
+      - if: matrix.suite == 'rules'
+        run: python3 scripts/check_test_results.py rules results.xml
 
   py312:
     runs-on: ubuntu-latest
@@ -111,7 +115,10 @@ jobs:
           enable-cache: true
       - run: uv sync
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
-      - run: uv run --no-sync pytest -n auto --dist worksteal -q -m "torch and not slow" --ignore=tests/architecture/test_docs.py
+      - run: >-
+          uv run --no-sync pytest -n auto --dist worksteal -q -rs -m "torch and not slow"
+          --ignore=tests/architecture/test_docs.py --junitxml=torch.xml
+      - run: python3 scripts/check_test_results.py torch torch.xml
 
   slow:
     runs-on: ubuntu-latest
@@ -148,8 +155,14 @@ jobs:
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
       - name: Run every code block of the README and the site
         run: uv run --no-sync pytest -n auto --dist worksteal -q -m "" tests/architecture/test_docs.py tests/architecture/test_readme.py
-      - name: Test the Flax integration
-        run: uv run --no-sync pytest -n auto --dist worksteal -q tests/backends/test_flax_interop.py
+      - name: Exercise public adapters with all optional packages installed
+        run: >-
+          uv run --no-sync pytest -n auto --dist worksteal -q -rs --junitxml=integrations.xml
+          tests/backends/test_flax_interop.py
+          tests/architecture/test_public_api.py::test_each_public_namespace_lists_exactly_its_curated_names
+          tests/architecture/test_public_api.py::test_every_public_name_resolves
+          tests/architecture/test_public_api.py::test_no_submodule_shares_a_name_with_its_package_attribute
+      - run: python3 scripts/check_test_results.py integrations integrations.xml
 
   lean:
     name: lean (experimental proofs)
@@ -174,4 +187,8 @@ jobs:
       - name: The library has no sorry, admit or new axioms
         run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
       - name: Run Lean, Lineax and layer verification
-        run: uv run --extra lineax pytest -n auto --dist worksteal -q -m "" tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py tests/backends/test_lineax.py tests/architecture/test_layers.py
+        run: >-
+          uv run --extra lineax pytest -n auto --dist worksteal -q -rs -m "" --junitxml=lean.xml
+          tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py
+          tests/backends/test_lineax.py tests/architecture/test_layers.py
+      - run: python3 scripts/check_test_results.py lineax lean.xml

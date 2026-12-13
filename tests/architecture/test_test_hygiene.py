@@ -72,3 +72,25 @@ def test_backend_selection_ignores_test_names(value, expected):
     )
     pytest_collection_modifyitems([item])
     assert [mark.name for mark in marks] == (["torch"] if expected else [])
+
+
+@pytest.mark.parametrize(
+    "reports,expected",
+    [
+        ('<testcase classname="other" name="check"/>', "missing"),
+        ('<testcase classname="suite" name="check"><skipped/></testcase>', "skipped"),
+        ('<testcase classname="suite" name="check"><failure/></testcase>', "failure"),
+        ('<testcase classname="suite" name="check"><error/></testcase>', "error"),
+        ('<testcase classname="suite" name="check"/>' * 2, "passed, passed"),
+        ('<testcase classname="suite" name="check"><system-out/></testcase>', None),
+    ],
+)
+def test_required_case_needs_one_successful_execution(tmp_path, reports, expected):
+    import runpy
+
+    root = Path(__file__).resolve().parents[2]
+    violations = runpy.run_path(str(root / "scripts/check_test_results.py"))["violations"]
+    report = tmp_path / "results.xml"
+    report.write_text(f"<testsuites><testsuite>{reports}</testsuite></testsuites>")
+    issues = list(violations(report, {("suite", "check")}))
+    assert issues == ([] if expected is None else [f"suite::check: {expected}"])

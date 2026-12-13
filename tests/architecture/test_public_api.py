@@ -3,7 +3,6 @@
 import ast
 import builtins
 import importlib
-import importlib.util
 import inspect
 import keyword
 import pkgutil
@@ -986,28 +985,37 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
     assert set(TOP_LEVEL) & reserved <= {"sum", "trace"}
 
 
-def test_no_submodule_shares_a_name_with_its_package_attribute():
-    optional = {
-        "structax.backends.torch_capture": "torch",
-        "structax.backends.torch": "torch",
-        "structax.backends.torch_banded": "torch",
-        "structax.backends.torch_lapack": "torch",
-        "structax.backends.torch_loops": "torch",
-        "structax.interop.equinox": "equinox",
-        "structax.interop.flax": "flax",
-        "structax.interop.lineax": "lineax",
-        "structax.interop.torch": "torch",
-    }
+OPTIONAL_MODULES = {
+    "structax.backends.torch_capture": "torch",
+    "structax.backends.torch": "torch",
+    "structax.backends.torch_banded": "torch",
+    "structax.backends.torch_lapack": "torch",
+    "structax.backends.torch_loops": "torch",
+    "structax.interop.equinox": "equinox",
+    "structax.interop.flax": "flax",
+    "structax.interop.lineax": "lineax",
+    "structax.interop.torch": "torch",
+}
+
+
+@pytest.mark.parametrize("dependency", [None, *sorted(set(OPTIONAL_MODULES.values()))])
+def test_no_submodule_shares_a_name_with_its_package_attribute(dependency):
+    if dependency:
+        pytest.importorskip(dependency)
+    checked = set()
     for item in pkgutil.walk_packages(stx.__path__, "structax."):
+        if OPTIONAL_MODULES.get(item.name) != dependency:
+            continue
         owner, name = item.name.rsplit(".", 1)
         package = importlib.import_module(owner)
         existing = vars(package).get(name)
         assert existing is None or isinstance(existing, ModuleType), item.name
-        dep = optional.get(item.name)
-        if dep is not None and importlib.util.find_spec(dep) is None:
-            continue
         module = importlib.import_module(item.name)
         assert getattr(package, name) is module, item.name
+        checked.add(item.name)
+    assert checked
+    if dependency:
+        assert checked == {key for key, dep in OPTIONAL_MODULES.items() if dep == dependency}
 
 
 def test_query_classes_do_not_reuse_operator_class_names():
