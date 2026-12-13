@@ -36,6 +36,9 @@ def body_source(statement):
         ("assert_close(x, y)", "pass", "fewer assertions"),
         ("check(x, atol=1e-8)", "check(x, atol=1.)", "increased atol"),
         ("check(x, rtol=1e-8)", "check(x)", "removed explicit rtol"),
+        ("assert_allclose(x, y, 1e-8)", "assert_allclose(x, y, 1.)", "increased rtol"),
+        ("np.isclose(x, y, 0, 1e-9)", "np.isclose(x, y, 0, 0.1)", "increased atol"),
+        ("tol = 1e-8\ncheck(x, atol=tol)", "tol = 1.\ncheck(x, atol=tol)", "increased atol"),
         (
             "with pytest.raises(ValueError): f()",
             "with pytest.raises(Exception): f()",
@@ -124,3 +127,33 @@ def test_candidate_cannot_replace_the_comparison(tmp_path):
     assert "BLOCK tests/test sample.py::test_action" in result.stdout
     assert "disjunction" in result.stdout
     assert "REVIEW scripts/check_test_contracts.py" in result.stdout
+
+
+def test_module_bound_and_range_changes_are_visible_in_the_consuming_test():
+    before = """TOL = 1e-9
+N = 6
+@pytest.mark.parametrize("seed", range(N))
+def test_samples(seed):
+    assert_allclose(draw(seed), expected, atol=TOL)
+"""
+    after = before.replace("1e-9", "1.0").replace("N = 6", "N = 1")
+    findings = [f for f in compare("tests/sampling.py", before, after) if f.blocking]
+    assert all(f.scope == "test_samples" for f in findings)
+    assert any("increased atol" in f.reason for f in findings)
+    assert any("removed parameter" in f.reason for f in findings)
+
+
+@pytest.mark.parametrize(
+    "old, new, blocked",
+    [
+        ("range(6)", "range(1)", True),
+        ("range(6)", "range(7)", False),
+        ("range(1, 10, 2)", "range(1, 10, 4)", True),
+        ("range(9, 0, -2)", "range(10)", False),
+        ("range(10)", "range(9, -1, -1)", False),
+    ],
+)
+def test_parameter_range_coverage(old, new, blocked):
+    before = f"@pytest.mark.parametrize('i', {old})\ndef test_sample(i): assert run(i)"
+    after = before.replace(old, new)
+    assert any(f.blocking for f in compare("tests/sample.py", before, after)) is blocked
