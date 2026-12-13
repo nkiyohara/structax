@@ -232,6 +232,31 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
         )
 
 
+def test_fft_calibration_prices_the_transform_it_executes(monkeypatch):
+    from structax.api import calibrate
+
+    transforms = []
+
+    def clock(operation, **kwargs):
+        result = operation()
+        if np.iscomplexobj(result):
+            transforms.append(result.shape)
+            return 5.0
+        return 1.0
+
+    monkeypatch.setattr(calibrate, "measure", clock)
+    size = 24
+    with stx.use_backend("numpy"):
+        target = stx.calibrate_hardware(backend="numpy", size=size)
+        assert transforms == [(size**2,)]
+        x = Value(transforms[0], np.dtype("float64"))
+        with Builder((x,)) as builder:
+            result = k.fft(x)
+        work = builder.finish(result).work
+    rate = dict(target.kernel_rates)["fft"]
+    assert rate * (5.0 - target.depth_seconds) == pytest.approx(float(work.flops))
+
+
 @pytest.mark.slow
 def test_calibrated_cost_rank_correlation(record_property):
     predicted, observed = [], []
@@ -250,7 +275,13 @@ def test_calibrated_cost_rank_correlation(record_property):
                 p = stx.plan(q, limits=stx.Limits(cost_model=target))
                 cases.append(f"{family}-{size}")
                 predicted.append(float(target_time(target, p._program.body, p._program.work)))
-                observed.append(measure(lambda: p(q), repeats=5))
+                expected = (
+                    1 / np.linspace(1.0, 2.0, size)
+                    if family == "diagonal"
+                    else np.full(size, 1 / column.sum())
+                )
+                np.testing.assert_allclose(p(q), expected, rtol=1e-12)
+                observed.append(measure(lambda: p(q), repeats=9, count=3))
     record_property("cases", cases)
     correlation = float(spearmanr(predicted, observed).statistic)
     record_property("spearman", correlation)

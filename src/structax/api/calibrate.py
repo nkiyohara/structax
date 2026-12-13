@@ -27,7 +27,8 @@ def calibrate_hardware(
 
     Arrays are deterministic; each operation is warmed up and synchronized. With no
     device, respect the backend's active default device. Rates describe eager kernels
-    at this size, including their launch overhead, and vary with hardware load.
+    and vary with hardware load. The FFT probe uses all size² entries of the
+    calibration matrix in a single vector to amortize fixed transform setup.
     No global backend, device or planning settings are changed.
     """
     size = validate_count("size", size, minimum=8)
@@ -47,7 +48,8 @@ def calibrate_hardware(
     vector = table["ones"](array, shape=(size,), dtype=dtype)
     triangle = table["tril"](array)
     copy = partial(array_namespace(array).asarray, array, copy=True)
-    fft = partial(table["fft"], vector)
+    fft_size = size**2
+    fft = partial(table["fft"], array_namespace(array).reshape(array, (fft_size,)))
     trsm = partial(table["solve_triangular"], triangle, array, lower=True)
     device_name = str(selected.device_of(array) or "cpu")
 
@@ -63,7 +65,7 @@ def calibrate_hardware(
     rates = (
         ("gemm", throughput(size**3, lambda: array @ array)),
         ("gemv", throughput(size**2, lambda: array @ vector)),
-        ("fft", throughput(size * np.log2(size), fft)),
+        ("fft", throughput(fft_size * np.log2(fft_size), fft)),
         ("trsm", throughput(size**3, trsm)),
         ("elementwise", throughput(size**2, lambda: array + array)),
     )
