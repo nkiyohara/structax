@@ -11,7 +11,10 @@
     "plan_certificate_0",
     "symbolic_action",
     "Structax.IR.sound",
-    "Typed.checked"
+    "Typed.checked",
+    "Structax.IR.PivotedSolve.solve",
+    "Structax.IR.Woodbury.sound",
+    "Update.checked"
   ],
   "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
 }

@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 LEAN = Path("lean").resolve()
 REFERENCE = "d950540d936e6d75562e6c4b472128d0f9bde01a"
 IR_REFERENCE = "47b119127d66cd9d8339af4f50421c5e3c2737a1"
+UPDATE_REFERENCE = "1f3fc9603b29ce9b37076fdf745ff39678ae1ceb"
 MODULE = "StructaxContracts"
 CONFIG = HERE / "comparator.json"
 # Lake.Check.primitiveTargets and builtinTargets for the pinned toolchain.
@@ -45,6 +46,12 @@ def reference(project: Path) -> Path:
     (project / "Structax/IR.lean").write_bytes(
         subprocess.check_output(["git", "show", f"{IR_REFERENCE}:lean/Structax/IR.lean"])
     )
+    (project / "Structax/IR").mkdir()
+    for module in ("Kernel", "Woodbury"):
+        path = f"Structax/IR/{module}.lean"
+        (project / path).write_bytes(
+            subprocess.check_output(["git", "show", f"{UPDATE_REFERENCE}:lean/{path}"])
+        )
     with (project / "lakefile.toml").open("a") as file:
         file.write(f'\n[[lean_lib]]\nname = "{MODULE}"\n')
     (project / f"{MODULE}.lean").write_bytes((HERE / "Challenge.lean").read_bytes())
@@ -120,6 +127,18 @@ def reverse_factors(source: str) -> str:
     return source
 
 
+def assume_failed_column(source: str) -> str:
+    """A proof that needs exact kernel equations even on failure is strictly weaker."""
+    premise = "(h : t.code = 0 → Premises query program ρ w j)"
+    proof = "Woodbury.sound query program (by decide +kernel) ρ w t j h"
+    # Both the generated theorem and the independent consumer require this type.
+    if source.count(premise) != 2 or source.count(proof) != 1:
+        raise ValueError("Expected the conditional Woodbury kernel premises")
+    return source.replace(premise, "(h : Premises query program ρ w j)").replace(
+        proof, "Woodbury.sound query program (by decide +kernel) ρ w t j (fun _ => h)"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="Lean source from the separate producer job")
@@ -162,6 +181,11 @@ def main() -> None:
             export,
             reverse_factors(source),
             "Const does not match between challenge and target 'Typed.query'",
+        )
+        compare(
+            export,
+            assume_failed_column(source),
+            "Challenge and solution theorem statement do not match: 'Update.checked'",
         )
 
 

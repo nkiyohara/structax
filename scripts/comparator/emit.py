@@ -23,6 +23,12 @@ def source() -> str:
         actions = stx.plan((dense, symbolic))
         proof = lean.prove(actions, ROOT)
         typed = lean.CheckedActions(actions, lean_root=ROOT)
+        base = stx.diag(np.arange(1.0, 9.0))
+        u = stx.dense(np.arange(16.0).reshape(8, 2))
+        w = stx.dense(np.arange(16.0).reshape(2, 8))
+        update = stx.solve(base + u @ w, np.ones((8, 3)))
+        selected = stx.plan(update, limits=stx.Limits(max_dense_entries=4))
+        woodbury = lean.CheckedWoodburySolve(selected, lean_root=ROOT)
     (gap,) = proof.gaps
     if gap.declaration != "plan_equality_obligation_1":
         raise ValueError(f"Expected a symbolic action, got {gap!r}")
@@ -39,6 +45,9 @@ theorem symbolic_action (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) 
         + "\nnamespace Typed\n"
         + typed.source.removeprefix("import Structax.IR\nimport Lean\n")
         + "\nend Typed\n"
+        + "\nnamespace Update\n"
+        + woodbury.source.removeprefix("import Structax.IR.Woodbury\nimport Lean\n")
+        + "\nend Update\n"
     )
 
 

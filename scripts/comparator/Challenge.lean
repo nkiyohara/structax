@@ -1,6 +1,7 @@
 import Structax.CheckedProduct
 import Structax.CheckedSolve
 import Structax.IR
+import Structax.IR.Woodbury
 
 /-!
 These are the statements and definitions of four example outputs at d950540.
@@ -142,3 +143,69 @@ theorem checked {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (tests : FiniteT
   sound program query outputs (by decide +kernel) ρ tests
 
 end Typed
+
+/- D + U W with three independent right-hand sides. The two regions share
+D⁻¹ B. Check the operands on both sides of the rank-two kernel boundary. -/
+namespace Update
+
+open Structax.IR
+open Structax.IR.Woodbury
+
+def inputs : List Shape := [⟨8, none⟩, ⟨8, some 2⟩, ⟨2, some 8⟩, ⟨8, some 3⟩]
+def query : Query inputs 8 2 3 :=
+  ⟨reg inputs 0, .input (reg inputs 1), .input (reg inputs 2), reg inputs 3⟩
+
+-- I₂, D⁻¹, D, d, U, W, B
+def start := Start inputs 8 2
+def prepared : List Shape :=
+  [⟨2, some 3⟩, ⟨8, some 3⟩, ⟨2, some 2⟩, ⟨2, some 2⟩, ⟨8, some 2⟩] ++ start
+def prepare : Program start prepared :=
+  let args : Program start start := .inputs
+  let invU := args.bind (.mul (reg _ 1) (reg _ 4))
+  let gram := invU.bind (.mul (reg _ 6) (reg _ 0))
+  let core := gram.bind (.add (reg _ 2) (reg _ 0))
+  let invB := core.bind (.mul (reg _ 4) (reg _ 9))
+  let projected := invB.bind (.mul (reg _ 9) (reg _ 0))
+  projected
+
+def solved := rect 2 3 :: prepared
+def finished : List Shape :=
+  [⟨8, some 3⟩, ⟨8, some 3⟩, ⟨2, some 3⟩, ⟨8, some 3⟩,
+   ⟨8, some 3⟩, ⟨8, some 3⟩, ⟨8, some 3⟩, ⟨8, some 3⟩] ++ solved
+def finish : Program solved finished :=
+  let args : Program solved solved := .inputs
+  let uz := args.bind (.mul (reg _ 10) (reg _ 0))
+  let correction := uz.bind (.mul (reg _ 8) (reg _ 0))
+  let neg := correction.bind (.scale (-1) (reg _ 0))
+  let x := neg.bind (.add (reg _ 5) (reg _ 0))
+  let dx := x.bind (.mul (reg _ 12) (reg _ 0))
+  let wx := dx.bind (.mul (reg _ 16) (reg _ 1))
+  let uwx := wx.bind (.mul (reg _ 16) (reg _ 0))
+  let ax := uwx.bind (.add (reg _ 2) (reg _ 0))
+  ax
+
+def signals (t : Tests) : ℕ × ℕ × ℕ :=
+  let base : ℕ := if t.base then 0 else 2
+  let factors : ℕ := if t.factors then 0 else 2
+  let pivots : ℕ := if t.pivots then 0 else 2
+  let residual : ℕ := if t.residual then 0 else 2
+  let lu := max base factors
+  let system := max lu pivots
+  let prior := max system residual
+  let finite : ℕ := if (if prior = 0 then t.finite else true) then 0 else 2
+  let status := max prior finite
+  (max (max (max (max base factors) pivots) residual) finite, status, status)
+
+def gates : Gates :=
+  ⟨fun t => (signals t).1, fun t => (signals t).2.1, fun t => (signals t).2.2⟩
+
+def program : Plan inputs prepared finished 8 2 3 :=
+  ⟨prepare, reg prepared 2, reg prepared 0, finish, reg finished 4, reg finished 0, gates⟩
+
+theorem checked {K : Type} [RCLike K] (ρ : Env (Val K) inputs)
+    (w : PivotedSolve 2 3 K) (t : Tests) (j : Fin 3)
+    (h : t.code = 0 → Premises query program ρ w j) :
+    Woodbury.Agrees query program ρ w t j :=
+  Woodbury.sound query program (by decide +kernel) ρ w t j h
+
+end Update
