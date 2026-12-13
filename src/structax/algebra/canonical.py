@@ -10,7 +10,7 @@ from ..kernels.declare import SymbolicValue, active_builder
 from ..operators import Identity, Operator, Zero, operators_in, same
 from ..operators.helpers import promote_dtypes
 from ..properties import isometric, unitary
-from .nodes import TensorNode, Wire, _Coefficient
+from .nodes import TensorNode, Wire, _Coefficient, _operator_symbol
 from .space import Axis, Signature, TensorSpace
 from .topology import Partition, components
 
@@ -116,6 +116,15 @@ def _sort_keys(values):
 
 
 def _storage_order(value):
+    # Expression objects are rebuilt during each trace. Distinguish their
+    # nested symbols and storage occurrences, including repeated children.
+    if isinstance(value, Operator):
+        return (
+            2,
+            _operator_symbol(value),
+            tuple(map(_storage_order, value.operands())),
+            tuple(map(_storage_order, value.own_storage())),
+        )
     # A rebuilt plan has fresh SSA objects, but defines them in the same order.
     if isinstance(value, SymbolicValue) and (builder := active_builder.get(None)) is not None:
         if (position := builder.definition_order(value)) is not None:

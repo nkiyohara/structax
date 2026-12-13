@@ -278,6 +278,35 @@ def test_canonical_composition_and_interchange():
     assert [id(f.value) for f in ab.nodes] == [id(f.value) for f in ba.nodes]
 
 
+def test_nested_operator_twins_follow_definition_order():
+    from structax import ir, kernels
+
+    with stx.use_backend("numpy"):
+        n = kernels.Poly.symbol("n", 3)
+        x, y = (ir.Value((n,), np.dtype("float64")) for _ in range(2))
+        left, right = stx.inv(stx.diag(x)), stx.inv(stx.diag(y))
+        # Keep the objects fixed. Reversing the input slots must reverse the
+        # canonical order of indistinguishable nodes, regardless of allocator order.
+        for first, second in ((left, right), (right, left)):
+            slots = (first.operand.values, second.operand.values)
+            with ir.Builder(slots):
+                for a, b in ((left, right), (right, left)):
+                    graph = atom(a).multiply(atom(b))
+                    assert tuple(f.value.operand.values for f in graph.nodes) == slots
+
+
+def test_nested_operator_orientation_breaks_storage_ties():
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([2.0, 5.0]))
+        direct, transposed = stx.inv(d), stx.inv(d.T)
+        for left, right in ((direct, transposed), (transposed, direct)):
+            graph = atom(left).multiply(atom(right))
+            assert [f.value.operand.orientation for f in graph.nodes] == ["plain", "transpose"]
+            np.testing.assert_array_equal(
+                stx.compute(graph @ np.eye(2)), np.diag((1 / d.values) ** 2)
+            )
+
+
 def test_fused_weights_use_the_contraction_precision():
     with stx.use_backend("numpy"):
         d = np.array([1e30, 2e30], dtype=np.float32)

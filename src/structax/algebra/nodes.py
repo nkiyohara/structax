@@ -13,6 +13,11 @@ from ..properties import Property, hermitian, implied, isometric, unitary
 from .space import Axis, Signature
 
 
+def _operator_symbol(value: Operator) -> tuple[str, str, str]:
+    kind = type(value)
+    return kind.__module__, kind.__qualname__, getattr(value, "orientation", "")
+
+
 @singledispatch
 def operator_entries(x):
     """Form a generator for the dense reference evaluator on its storage device."""
@@ -117,11 +122,8 @@ class TensorNode(PyTreeNode):
 
     @property
     def sort_key(self):
-        kind = type(self.value)
         symbol = (
-            (kind.__module__, kind.__qualname__, getattr(self.value, "orientation", ""))
-            if isinstance(self.value, Operator)
-            else ("", "tensor", "")
+            _operator_symbol(self.value) if isinstance(self.value, Operator) else ("", "tensor", "")
         )
         return (
             symbol,

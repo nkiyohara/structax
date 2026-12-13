@@ -23,6 +23,8 @@ class ProgramBuilder(Protocol):
 
     def outline(self, function, inputs, options): ...
 
+    def definition_order(self, value: "SymbolicValue") -> tuple[int, int] | None: ...
+
 
 active_builder: ContextVar[ProgramBuilder] = ContextVar("structax_builder")
 
