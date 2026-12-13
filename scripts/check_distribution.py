@@ -65,10 +65,22 @@ os.environ["PATH"] = ""
 assert not shutil.which("lean") and not shutil.which("lake")
 import numpy as np
 import structax as stx
-from structax.interop import lean
 
 assert Path(stx.__file__).is_relative_to(sys.prefix)
 with stx.use_backend("numpy"):
+    d, b = np.array([2., 4.]), np.array([[6., 8.], [8., -4.]])
+    query = stx.solve(stx.diag(d), b)
+    ordinary = stx.plan(query)
+    np.testing.assert_array_equal(ordinary(query), [[3., 4.], [2., -1.]])
+    assert "structax.interop.lean" not in sys.modules
+    from structax.interop import lean
+    try:
+        lean.plan(query, lean_root=Path.cwd())
+    except lean.VerificationError as error:
+        assert error.reason == "checker_unavailable"
+    else:
+        raise AssertionError("The checker is unavailable in this installation")
+    assert stx.plan(query) is ordinary
     operator = stx.diag(np.array([2., 4.]), stx.positive_definite)
     plan = stx.plan(stx.solve(operator, np.ones(2)))
     proof = lean.prove(plan)

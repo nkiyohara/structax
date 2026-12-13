@@ -21,6 +21,11 @@ Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
 | `scipy` | [`from_scipy_linear_operator`](#structax.interop.scipy.from_scipy_linear_operator), [`to_scipy_linear_operator`](#structax.interop.scipy.to_scipy_linear_operator) | `scipy.sparse.linalg.LinearOperator` to and from operators |
 | `lineax` | [`from_lineax`](#structax.interop.lineax.from_lineax), [`to_lineax`](#structax.interop.lineax.to_lineax) | Lineax operators to and from operators, with tags as promises |
 | `lean` | [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)`, [`Proof`](#structax.interop.lean.Proof) | Lean source for a plan's exact steps, and what it covers |
+| `lean` | [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, ...)` | Select a program under a forward proof requirement |
+| `lean` | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
+| `lean` | [`VerificationReport`](#structax.interop.lean.VerificationReport) | Inspect the objective, candidate counts and optimality |
+| `lean` | [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | Inspect one proposal's costs, outcome and rejection reason |
+| `lean` | [`VerificationError`](#structax.interop.lean.VerificationError) | Read the reason and report when selection fails |
 | `lean` | [`CheckedDiagonalSolve`](#structax.interop.lean.CheckedDiagonalSolve)`(plan, *, lean_root, timeout=120)` | Check and execute a real NumPy diagonal solve with multiple columns |
 | `lean` | [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
 
@@ -204,6 +209,33 @@ The boundary between what Lean proves and what is checked at run time is set out
       members: false
 
 ::: structax.interop.lean.prove
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.plan
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.VerifiedPlan
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [outputs, source, fingerprint, rational_entries, results, explain]
+
+::: structax.interop.lean.VerificationReport
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [optimal, check_seconds, explain]
+
+::: structax.interop.lean.VerificationAttempt
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.VerificationError
     options:
       heading_level: 3
       show_root_full_path: false

@@ -233,10 +233,16 @@ def solve_source(layout: InputLayout, program: Program) -> str:
     return _SOURCE.replace("ENTRY_BODY", entry).replace("STATUS_BODY", status)
 
 
-_SOURCE = """import Structax.CheckedSolve
+IMPORTS = """import Structax.CheckedSolve
 import Mathlib.Tactic.FieldSimp
 import Lean
 
+run_cmd IO.println s!"ready with Lean {Lean.versionString}"
+"""
+
+_SOURCE = (
+    IMPORTS
+    + """
 open Structax.CheckedSolve
 open scoped Classical
 
@@ -257,3 +263,4 @@ theorem checked : Solves entry status := by
   rw [accepts, decide_eq_true_eq]
   exact ⟨Iff.rfl, fun h i ↦ solves _ _ (h.1 i)⟩
 """
+)

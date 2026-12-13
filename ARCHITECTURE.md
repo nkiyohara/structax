@@ -123,6 +123,14 @@ be inferred. Keep arrays out of layout metadata.
   Cache the plan by effective slots and render each request separately.
   The standard API still prices forward work. Argument names, automatic
   provenance and persistent objective metadata remain part of #42.
+* `planner.verification` takes a checker callback. Only an explicit request
+  in `interop.lean` binds the diagonal solve obligation. Keep every policy
+  through final assembly, including equal-price alternatives, and apply
+  resource limits before checking. Rank the shared program with its checks
+  and optionally price the selected reverse work. A rejection advances
+  within the budget. An earlier timeout precludes an optimality claim.
+  Bind evidence to the program, input layout and selected outputs. Keep
+  ordinary compilation and caches independent of the verifier.
 * Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features

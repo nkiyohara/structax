@@ -152,19 +152,23 @@ def objective(layout, arrays, *, arguments, derived=(), optimize="forward", wrt=
     return Objective(optimize, origins, chosen)
 
 
+def reverse_cost(candidate, backend, selected):
+    """Price the selected reverse work for a fixed forward policy."""
+    backward = Reverse(candidate, backend, wrt=selected).work if selected else None
+    return (0 if backward is None else _number(backward.flops)), backward
+
+
 def joint(graph, backend, selected):
     """Price feasible checked programs plus their requested reverse work in FLOPs."""
     best = None
     for candidate in feasible_candidates(graph):
         try:
-            backward = Reverse(candidate, backend, wrt=selected).work if selected else None
+            reverse, backward = reverse_cost(candidate, backend, selected)
         except SearchBudgetExceeded:
             raise
         except (Unsupported, PlanningError):
             continue
-        score = _number(candidate.program.work.flops) + (
-            0 if backward is None else _number(backward.flops)
-        )
+        score = _number(candidate.program.work.flops) + reverse
         if best is None or score < best[0]:
             best = (score, candidate, backward)
     if best is None:

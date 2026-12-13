@@ -28,9 +28,12 @@ from .operators import (
 )
 
 
-def program_fingerprint(program):
-    """Identify SSA slots, check dependencies, constants and ordered results."""
-    return sha256(_json(_program_signature(program)).encode("ascii")).hexdigest()
+def program_fingerprint(program, *, layout=None):
+    """Identify the final SSA and optionally bind its ordered inputs to the query."""
+    signature = _program_signature(program)
+    if layout is not None:
+        signature = [layout.backend, _encode(layout.tree), signature]
+    return sha256(_json(signature).encode("ascii")).hexdigest()
 
 
 def _program_signature(program):

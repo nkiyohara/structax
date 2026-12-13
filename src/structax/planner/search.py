@@ -114,11 +114,12 @@ def search(
     varied=None,
     default_dtype=None,
     held_forms=False,
-    _defer_alternatives=True,
+    defer_alternatives=True,
 ) -> GoalGraph:
     """Expand candidate rules on structure. In a derivative, `varied` gives the input
     slots being differentiated, and each asked query keeps its independent inputs.
-    An incomplete graph exhausted its expansion budget."""
+    An incomplete graph exhausted its expansion budget. Disable deferral for
+    selection constraints that can invalidate an otherwise feasible policy."""
     inputs = tuple(
         Value(
             tuple(Poly.symbol(f"${s.index}.{axis}", int(n)) for axis, n in enumerate(s.shape)),
@@ -160,8 +161,8 @@ def search(
         verify_residuals=verify_residuals,
         dense_entry_limit=limits.dense_entry_limit(inputs, dimension=dimension),
     )
-    engine.prune_column_loops = _defer_alternatives and limits.max_column_loops == 0
-    engine.defer_rewrites = _defer_alternatives
+    engine.prune_column_loops = defer_alternatives and limits.max_column_loops == 0
+    engine.defer_rewrites = defer_alternatives
     roots = tuple(answer_call(q, structure.backend) for q in queries)
     engine.shared = discover(roots)
     with engine.builder(engine.inputs):
@@ -188,7 +189,7 @@ def search(
             varied=varied,
             default_dtype=default_dtype,
             held_forms=held_forms,
-            _defer_alternatives=False,
+            defer_alternatives=False,
         )
     graph = GoalGraph(
         inputs,

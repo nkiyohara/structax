@@ -622,3 +622,41 @@ def test_group_probes_and_failed_requirements_leave_no_new_terms(fusion_search):
     assert engine._fusion_trial((), probe, None, requirements=required) is None
     assert engine.state.egraph is original
     assert tuple(original._terms) == before
+
+
+def test_verification_can_reject_a_cheaper_fusion_without_losing_independent_calls():
+    from structax.backends import by_name
+    from structax.ir import run
+    from structax.planner.differentiate import objective
+    from structax.planner.structure import separate_inputs
+    from structax.planner.verification import select_verified
+
+    def require_vector_products(assembled, allowance):
+        products = [i for i in assembled.program.body if i.op == "matmul"]
+        if any(len(i.inputs[1].shape) != 1 for i in products):
+            raise Unsupported("only matrix-vector products have a witness")
+        assert len(products) == 2
+        return assembled.program
+
+    with stx.use_backend("numpy"):
+        matrix = np.arange(32.0 * 48).reshape(32, 48)
+        x, y = np.arange(48.0), np.ones(48)
+        a = stx.dense(matrix)
+        layout, arrays = separate_inputs((a @ x, a @ y))
+        hardware = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
+        program, report = select_verified(
+            layout,
+            stx.default_rules.extend(batched_dense_products),
+            stx.Limits(cost_model=hardware),
+            objective(layout, arrays, arguments=()),
+            require_vector_products,
+            timeout=30,
+            max_attempts=8,
+        )
+        rejected, accepted = report.attempts
+        assert rejected.outcome == "unsupported" and accepted.outcome == "accepted"
+        assert batched_dense_products.name in rejected.rules
+        assert batched_dense_products.name not in accepted.rules
+        assert rejected.estimated_seconds < accepted.estimated_seconds
+        for answer, rhs in zip(run(program, arrays, by_name("numpy")), (x, y), strict=True):
+            np.testing.assert_array_equal(answer.value, matrix @ rhs)

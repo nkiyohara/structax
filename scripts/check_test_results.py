@@ -5,6 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 from xml.etree import ElementTree
 
+VERIFIED = "tests.architecture.test_verified_planning"
 PUBLIC = "tests.architecture.test_public_api"
 CAPTURE = "tests.backends.test_torch_compile_contracts"
 PYTREES = "tests.backends.test_pytree_vmap"
@@ -83,6 +84,17 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (VERIFIED, "test_selection_matches_individually_checked_programs[forward]"),
+        (VERIFIED, "test_selection_matches_individually_checked_programs[joint]"),
+        (VERIFIED, "test_no_acceptable_program_cannot_fall_back"),
+        (VERIFIED, "test_equal_cost_distinct_obligations_survive"),
+        (VERIFIED, "test_shared_execution_checks_each_output_once"),
+        (VERIFIED, "test_selected_output_keeps_shared_rhs_in_its_original_slot"),
+        (VERIFIED, "test_another_outputs_rhs_cannot_satisfy_the_equation"),
+        (VERIFIED, "test_timeout_on_cheaper_policy_leaves_optimality_open"),
+        (VERIFIED, "test_expired_global_deadline_cannot_issue_a_plan"),
+        (VERIFIED, "test_joint_never_silently_drops_the_derivative_requirement"),
+        (VERIFIED, "test_verified_planning_example"),
         ("tests.backends.test_lineax", "test_to_lineax_works_under_jit_and_grad"),
         ("tests.architecture.test_checked_solve", "test_checked_theorem_may_not_add_premises"),
         (

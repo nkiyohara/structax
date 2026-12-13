@@ -70,6 +70,80 @@ solve tolerance. A failed check returns `UNRESOLVED` and masks that column
 with NaNs. This extra runtime work and the offline Lean invocation are opt-in.
 Ordinary planning and `lean.prove` do not run a Lean process.
 
+## Selecting a plan with a proof requirement
+
+Use [`lean.plan`](../reference/interop.md#structax.interop.lean.plan) to
+consider other implementations when a cheaper one fails verification.
+Supply a trusted built Lean project as above. The default requires a proof for
+every output. A nonempty `outputs` tuple selects zero-based positions in a
+flat tuple of queries. In this example only the second output needs a proof.
+
+```py
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = np.array([2.0, -4.0])
+    b = np.array([[6.0, 2.0], [4.0, 8.0]])
+    a = stx.diag(d)
+    queries = (a @ b, stx.solve(a, b))
+    selected = lean.plan(queries, outputs=(1,), lean_root="lean")
+    product, solution = selected.results(queries)
+    np.testing.assert_array_equal(product.value, d[:, None] * b)
+    np.testing.assert_array_equal(solution.value, b / d[:, None])
+    print(selected.explain())
+```
+
+The shared program runs once. Every selected output must meet the real
+NumPy diagonal solve contract above. Other outputs retain their ordinary
+checks. The full program must use the supported core array operations.
+For each selected output the proof follows all live instructions for its
+value, guards, status and diagnostics. Using a different RHS slot fails
+even when the arrays have equal values. The fingerprint binds the complete
+program, input layout including aliases, and output selection. Changing
+the proof request starts a fresh search. Ordinary `stx.plan` and
+`stx.compute` keep their existing caches and work without Lean.
+
+The search enumerates feasible policies within `limits.search_budget` and
+prices the final instructions after sharing and fusion. The default forward
+order uses action calls, FLOPs, stored entries and instruction count.
+A hardware cost model replaces the first criterion with estimated seconds.
+For `optimize="joint", arguments=(d, b), wrt=(1,)` the cost is forward FLOPs
+plus the FLOPs of the reverse pass for `b`. Omit `wrt` to price every
+differentiable input. Joint pricing requires the FLOP model. Both objectives
+require the same forward proof. Reverse work is priced only.
+
+All programs pay for their own numerical checks. Each eligible program also
+has the same upper workload of `selected.rational_entries` solution entries
+for exact residual validation per execution. This count is reported separately
+because arbitrary precision time depends on the bits of the data.
+`selected.report.check_seconds` measures offline checking, including translation.
+
+`max_attempts` (default 16) bounds the number of final programs submitted to
+the verifier, including unsupported translations. `timeout` (120 seconds)
+bounds search and checking together. Expansion and assembly check the deadline
+between stages and candidates. Each Lean process receives the remaining time,
+also capped by `attempt_timeout` when supplied. These budgets are independent
+of the planner's resource and exploration limits.
+
+Inspect `selected.report.attempts` for each price, outcome and reason.
+For example, in the four-rule regression a division without a guard costs
+259 FLOPs and fails translation. A guarded multiplication costs 273 FLOPs
+and Lean rejects its equation. The reciprocal implementation costs 275 FLOPs
+and passes. The 285 FLOP alternative needs no checker call. An earlier timeout
+leaves `report.optimal` false even if a later policy succeeds. An optimality
+claim covers the generated policies under the chosen checker and objective.
+
+An unsupported query raises `Unsupported` before search. A
+`lean.VerificationError` carries a report and a `reason` of
+`checker_unavailable`, `timeout`, `attempt_limit`, `no_joint_policy` or
+`exhausted`. Exhaustion means all attempted policies failed, leaving open
+whether some other implementation could work. Within the report,
+`unsupported` means translation failed and `rejected` means Lean rejected
+the candidate. Ordinary planning and search budget errors remain distinct.
+Every failure leaves the request without an executable.
+
 ## The library
 
 `structax.interop.lean.theorems()` reads the index bundled in the wheel.

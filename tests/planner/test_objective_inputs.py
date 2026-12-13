@@ -183,3 +183,50 @@ def test_pricing_both_rhs_gradients_can_pay_for_a_shared_product(tensor, cap):
         failed, valid = trial.plan.results(queries)
         assert not failed.ok and valid.ok
         np.testing.assert_allclose(valid.value, a @ b @ xs[1])
+
+
+def test_verification_ranking_changes_with_the_requested_reverse_work():
+    from structax.backends import by_name
+    from structax.ir import run
+    from structax.planner.differentiate import objective
+    from structax.planner.structure import separate_inputs
+    from structax.planner.verification import select_verified
+
+    def check_products(assembled, allowance):
+        answers = run(assembled.program, arrays, by_name("numpy"))
+        np.testing.assert_allclose(np.stack([r.value for r in answers[:2]]), expected)
+        return assembled.program
+
+    rng = np.random.default_rng(12)
+    a, b = rng.normal(size=(4, 8)), rng.normal(size=(8, 4))
+    xs = tuple(rng.normal(size=4) for _ in range(2))
+    expected = (a @ b @ np.stack(xs).T).T
+    with stx.use_backend("numpy"):
+        op = stx.dense(a) @ stx.dense(b)
+        queries = tuple(op @ x for x in xs)
+        layout, arrays = separate_inputs(queries)
+        limits = stx.Limits(max_dense_entries=16, max_column_loops=0)
+        attempts = []
+        for optimize, wrt in (("forward", None), ("joint", (2,))):
+            target = objective(layout, arrays, arguments=(a, b, xs), optimize=optimize, wrt=wrt)
+            program, report = select_verified(
+                layout,
+                stx.default_rules,
+                limits,
+                target,
+                check_products,
+                timeout=30,
+                max_attempts=1,
+            )
+            assert report.optimal and report.priced > 1
+            (attempt,) = report.attempts
+            assert attempt.forward_flops == int(program.work.flops)
+            attempts.append(attempt)
+        forward, joint = attempts
+        assert "form_dense_product" not in forward.rules
+        assert "form_dense_product" in joint.rules
+        assert forward.forward_flops < joint.forward_flops
+        assert forward.reverse_flops == 0 < joint.reverse_flops
+        reference = plan(queries, arguments=(a, b, xs), optimize="joint", wrt=(2,), limits=limits)
+        assert joint.forward_flops == int(reference.plan._program.work.flops)
+        assert joint.reverse_flops == int(reference.backward.flops)

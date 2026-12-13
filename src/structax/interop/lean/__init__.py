@@ -21,6 +21,7 @@ from ...api import Plan
 from ...methods import Method
 from ...planner.goals import Answer, concrete_method, uses_auto_method
 from ...planner.report import selected_steps
+from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
 from ...rules import Rule
 from ._certificates import emit_certificates
 from ._checked import CheckedDiagonalSolve
@@ -34,6 +35,7 @@ from ._manifest import (
     UnvalidatedStep,
     Validation,
 )
+from ._planning import VerifiedPlan, plan
 from ._provenance import _NUMERICAL_RULES, _numerical
 from ._rewrites import _rewrite_validations
 
@@ -354,6 +356,11 @@ __all__ = [
     "Proof",
     "UnvalidatedStep",
     "Validation",
+    "VerificationAttempt",
+    "VerificationError",
+    "VerificationReport",
+    "VerifiedPlan",
+    "plan",
     "prove",
     "theorems",
 ]

@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from heapq import heappop, heappush
 from math import prod
+from typing import NamedTuple
 
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
@@ -124,7 +125,7 @@ def assemble_feasible(graph, choice):
     return next(feasible_candidates(graph, choice))
 
 
-def feasible_candidates(graph, choice=None):
+def feasible_candidates(graph, choice=None, *, checkpoint=None):
     """Yield policies in static cost order, enforcing limits before exposing a program.
 
     Prefix partitions are disjoint. Enumeration is bounded by the same search budget
@@ -140,6 +141,8 @@ def feasible_candidates(graph, choice=None):
     first = None
     feasible = False
     while pending:
+        if checkpoint is not None:
+            checkpoint()
         _, _, region, choice = heappop(pending)
         assembled = assemble(with_selected_methods(uncapped, choice), choice)
         if first is None:
@@ -154,6 +157,8 @@ def feasible_candidates(graph, choice=None):
             if len(group) < 2:
                 continue
             remainder = tuple(candidate for candidate in group if candidate is not step)
+            if checkpoint is not None:
+                checkpoint()
             branch = replace(region, candidates={**prefix, goal: remainder})
             prefix[goal] = (step,)
             partitions += 1
@@ -494,6 +499,21 @@ class DAGSelection:
     exhausted: bool
 
 
+class DAGScore(NamedTuple):
+    """Lexicographic forward cost of a shared program."""
+
+    primary: int | Fraction
+    flops: int | Fraction
+    stored_entries: int | Fraction
+    instructions: int
+
+
+def dag_score(graph, trial) -> DAGScore:
+    """Price the final program, including shared work, checks and deterministic ties."""
+    primary, flops, stored = _assembled_cost(graph, trial)
+    return DAGScore(primary, flops, stored, len(trial.program.body))
+
+
 def select_dag(graph, choice=None, *, mode="proved", max_policies=None):
     """Jointly replace users and price the merged program, including residuals.
 
@@ -511,7 +531,7 @@ def select_dag(graph, choice=None, *, mode="proved", max_policies=None):
             if max_policies is not None and seen >= max_policies:
                 raise _exhausted(max_policies, "scoring assembled policies")
             seen += 1
-            current = (*_assembled_cost(graph, trial), len(trial.program.body))
+            current = dag_score(graph, trial)
             if score is None or current < score:
                 best, score = trial, current
     except SearchBudgetExceeded:
