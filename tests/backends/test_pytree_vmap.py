@@ -179,3 +179,129 @@ def test_interop_reuses_live_actions_and_releases_trace_local_closures(kind):
     jax.clear_caches()
     gc.collect()
     assert refs and all(reference() is None for reference in refs)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("source", ["jax", "torch"])
+def test_shared_slots_survive_cross_registry_placeholder_roundtrips(source):
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+
+    by_name("torch")
+    first, second = jax.tree.flatten, torch.utils._pytree.tree_flatten
+    if source == "torch":
+        first, second = second, first
+
+    dense = stx.dense(np.eye(2))
+    factor = stx.operators.Factored(
+        dense, dense, np.asarray(0), cached_factorizations=((dense, dense),)
+    )
+    original, start = first(factor)
+    _, destination = second(factor)
+    marker = {"axes": (0, None)}
+    for slots in ((0, None), (None, 0), (0, 0), (None, None), (marker, marker)):
+        substituted = start.unflatten(slots)
+        passed = destination.flatten_up_to(substituted)
+        assert len(passed) == 2
+        assert all(x is y for x, y in zip(passed, slots, strict=True))
+        restored = destination.unflatten(passed)
+        back = start.flatten_up_to(restored)
+        assert all(x is y for x, y in zip(back, slots, strict=True))
+        assert restored.operator.matrix is restored.factorization.matrix
+        assert restored.factorization.matrix is restored.cached_factorizations[0][1].matrix
+        assert restored.status is slots[1]
+
+    # Returning to arrays must give the original structure in both registries.
+    roundtrip = destination.unflatten(destination.flatten_up_to(start.unflatten(original)))
+    assert first(roundtrip)[1] == start
+    assert second(roundtrip)[1] == destination
+    assert first(roundtrip)[1] != first(replace(factor, factorization=stx.dense(np.eye(2))))[1]
+
+
+@pytest.mark.torch
+def test_registry_order_preserves_mapping_keys_and_independent_slots():
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+
+    by_name("torch")
+    x, y = np.arange(3.0), np.arange(3.0) + 2
+    fields = {"z": x, "a": y, "y": x}
+    operator = stx.operators.Linear((fields,), lambda v, d: d["z"] * v, (3, 3), x.dtype)
+    saved = stx.operators.Factored(operator, operator, np.asarray(0))
+    for flatten in (
+        torch.utils._pytree.tree_flatten,
+        jax.tree.flatten,
+        torch.utils._pytree.tree_flatten,
+    ):
+        leaves, spec = flatten(saved)
+        assert len(leaves) == 3
+        saved = spec.unflatten(leaves)
+        restored = saved.operator.inputs[0]
+        assert restored["z"] is restored["y"] is x
+        assert restored["a"] is y
+        assert saved.factorization.inputs[0]["z"] is x
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+def test_static_fields_stay_out_of_children_and_literal_keys_are_exact(backend):
+    from structax.backends import by_name
+
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+        by_name(backend)
+        flatten = torch.utils._pytree.tree_flatten
+    else:
+        flatten = jax.tree.flatten
+    data = np.ones(2)
+    operator = stx.diag(data)
+    children, _ = flatten(operator, is_leaf=lambda x: not isinstance(x, stx.Operator))
+    assert len(children) == 1
+    assert children[0] is data
+
+    def definition(weight):
+        return flatten(stx.operators.Sum((weight,), (operator,)))[1]
+
+    assert definition(float("nan")) == definition(float("nan"))
+    assert definition(0.0) != definition(-0.0)
+    assert definition(1) != definition(1.0)
+    assert definition(1.0) != definition(1.0 + 0j)
+
+
+def test_shared_array_paths_start_at_the_first_dynamic_slot():
+    dense = stx.dense(jnp.eye(2))
+    saved = stx.operators.Factored(dense, dense, jnp.int32(0))
+    pairs, _ = jax.tree_util.tree_flatten_with_path(saved)
+    assert [path for path, _ in pairs] == [(jax.tree_util.FlattenedIndexKey(i),) for i in range(2)]
+    assert pairs[0][1] is dense.matrix
+    assert pairs[1][1] is saved.status
+
+
+@pytest.mark.torch
+def test_registry_translation_rejects_a_missing_foreign_node():
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+
+    by_name("torch")
+
+    @jax.tree_util.register_pytree_node_class
+    class Foreign:
+        def __init__(self, value):
+            self.value = value
+
+        def tree_flatten(self):
+            return (self.value,), None
+
+        @classmethod
+        def tree_unflatten(cls, metadata, children):
+            return cls(*children)
+
+    data = np.arange(3.0)
+    operator = stx.operators.Linear(
+        (Foreign(data),), lambda v, field: v * field.value, (3, 3), data.dtype
+    )
+    saved = stx.operators.Factored(operator, operator, np.asarray(0))
+    leaves, tree = jax.tree.flatten(saved)
+    rebuilt = tree.unflatten(leaves)
+    assert rebuilt.operator.inputs[0].value is data
+    with pytest.raises(ValueError, match="PyTree registries disagree"):
+        torch.utils._pytree.tree_flatten(rebuilt)

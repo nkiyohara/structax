@@ -1,12 +1,11 @@
 """Marking dataclass fields as structure or as values."""
 
 from collections.abc import Mapping
-from copy import copy
 from dataclasses import Field, dataclass, field, fields
 from functools import cached_property
 from struct import pack
 from types import MappingProxyType
-from typing import Any, Literal, NamedTuple
+from typing import Any
 
 import numpy as np
 
@@ -94,6 +93,15 @@ class PyTreeNode:
     """A dataclass whose fields the traversal walks: operators, queries, methods and
     answers. Every other value is a leaf."""
 
+    # Registration supplies this slot only on reconstruction. It is not a
+    # dataclass field, a user argument or part of the numerical storage.
+    __slots__ = ("_tree_layout",)
+    _tree_layout: "PyTreeLayout"
+
+    @property
+    def tree_layout(self) -> "PyTreeLayout | None":
+        return getattr(self, "_tree_layout", None)
+
 
 def coordinate_field(extent, **options: Any) -> Any:
     """An integer array whose entries index a statically sized axis."""
@@ -111,51 +119,29 @@ def status_field(extent, **options: Any) -> Any:
 
 @dataclass(frozen=True, slots=True)
 class PyTreeLayout:
-    """How a backend reconstructed a node's dynamic fields.
+    """Literal field paths and the original slots of a sharing-preserving node."""
 
-    JAX identifies literals by field name and path. Torch uses leaf positions.
-    The tree definition preserves the original slots when a transform puts a
-    container in a leaf. Sharing maps repeated leaves to the same child.
-    """
-
-    literals: frozenset[Any]
+    literals: frozenset[tuple]
     tree: Any = None
-    sharing: Any = None
+    sharing: tuple[int, ...] | None = None
 
 
-class RetainedLayout(NamedTuple):
-    """Carry another backend's layout without changing this backend's tree identity."""
-
-    layout: PyTreeLayout | None
-
-    def __eq__(self, other):
-        return isinstance(other, RetainedLayout)
-
-    def __ne__(self, other):
-        return not self == other
-
-    def __hash__(self):
-        return hash(RetainedLayout)
-
-
-def pytree_layout_of(node: Any, backend: Literal["jax", "torch"]) -> PyTreeLayout | None:
-    """The layout this backend last stored on the node, if any."""
-    return getattr(node, "_pytree_layouts", {}).get(backend)
-
-
-def attach_pytree_layout(node: Any, backend: Literal["jax", "torch"], layout: PyTreeLayout) -> None:
-    """Replace the layout mapping so shallow copies keep their own layout history."""
-    # A transform may add or remove leading axes while reconstructing a node.
-    if restore := getattr(type(node), "_restore_axes", None):
+def rebuild_node(kind, values, layout: PyTreeLayout):
+    """Construct a transformed record once, including the roles of its status axes."""
+    node = object.__new__(kind)
+    for name, value in values:
+        object.__setattr__(node, name, value)
+    object.__setattr__(node, "_tree_layout", layout)
+    if restore := getattr(kind, "_restore_axes", None):
         restore(node)
-    layouts = getattr(node, "_pytree_layouts", {})
-    object.__setattr__(node, "_pytree_layouts", {**layouts, backend: layout})
+    return node
 
 
 def copy_structure(node):
-    """Shallow copy for field edits, forgetting the source PyTree's literal and alias paths."""
-    result = copy(node)
-    result.__dict__.pop("_pytree_layouts", None)
+    """Copy declared fields for editing. Recompute literal and alias paths on demand."""
+    result = object.__new__(type(node))
+    for item in dataclass_fields(type(node)):
+        object.__setattr__(result, item.name, getattr(node, item.name))
     return result
 
 
@@ -237,7 +223,7 @@ def shared_leaves(leaves, indices=None):
     if indices is not None and len(indices) == len(leaves):
         # Transforms can use the same placeholder for several distinct input slots.
         # Preserve those slots only while every saved alias still refers to one leaf.
-        distinct = {}
+        distinct: dict[int, Any] = {}
         if all(distinct.setdefault(i, v) is v for i, v in zip(indices, leaves, strict=True)):
             return tuple(distinct.values()), indices
     distinct = {id(value): value for value in leaves}

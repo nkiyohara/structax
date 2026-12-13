@@ -31,12 +31,12 @@ from torch.utils._pytree import (
 )
 
 from ..errors import Unsupported
-from ..fields import is_structure, shared_leaves
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
 from .base import Backend, array_namespace, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import shifted_solve
+from .pytree import Literal, Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
@@ -48,6 +48,8 @@ from .torch_loops import (
     set_at,
     while_loop,
 )
+
+register_pytree_node(Literal, lambda literal: ([], literal), lambda _, literal: literal)
 
 
 def numpy_dtype(dtype):
@@ -1375,55 +1377,12 @@ class Torch(Backend):
         torch._assert_async((status == 0).all(), message)
 
     def register(self, kind, data, static):
-        from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of
-
         if kind in _registered:
             return
-
-        def flatten(node):
-            values = tuple(getattr(node, name) for name in data)
-            layout = pytree_layout_of(node, "torch")
-            if layout is None:
-                leaves, structure = tree_flatten(values)
-            else:
-                structure = layout.tree
-                leaves = structure.flatten_up_to(values)
-            fixed, dynamic = [], []
-            for i, value in enumerate(leaves):
-                if is_structure(value) and (layout is None or i in layout.literals):
-                    fixed.append((i, value))
-                else:
-                    dynamic.append(value)
-            indices = None
-            if getattr(kind, "_preserve_sharing", False):
-                dynamic, indices = shared_leaves(
-                    dynamic, layout.sharing if layout is not None else None
-                )
-            return dynamic, (
-                tuple(getattr(node, name) for name in static),
-                structure,
-                tuple(fixed),
-                indices,
-                RetainedLayout(pytree_layout_of(node, "jax")),
-            )
-
-        def unflatten(children, context):
-            constants, structure, fixed, indices, jax_layout = context
-            leaves = list(children)
-            if indices is not None:
-                leaves = [leaves[i] for i in indices]
-            for i, v in fixed:
-                leaves.insert(i, v)
-            nested = tree_unflatten(leaves, structure)
-            # vmap reconstructs trees of axis placeholders as well as batched data.
-            node = object.__new__(kind)
-            for name, value in zip((*static, *data), (*constants, *nested), strict=True):
-                object.__setattr__(node, name, value)
-            layout = PyTreeLayout(frozenset(i for i, _ in fixed), structure, indices)
-            if jax_layout.layout is not None:
-                attach_pytree_layout(node, "jax", jax_layout.layout)
-            attach_pytree_layout(node, "torch", layout)
-            return node
-
-        register_pytree_node(kind, flatten, unflatten)
+        registration = Registration(kind, data, static, tree_flatten, TreeSpec)
+        register_pytree_node(
+            kind,
+            registration.flatten,
+            lambda children, context: registration.unflatten(context, children),
+        )
         _registered.add(kind)

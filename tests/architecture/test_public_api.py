@@ -1186,23 +1186,25 @@ def test_backends_keep_one_pytree_layout_per_backend():
 
     torch = pytest.importorskip("torch")
     from structax.backends import by_name
-    from structax.fields import pytree_layout_of
 
     by_name("torch")
-    op = stx.diag(np.ones(3))
-    leaves, tree = jax.tree.flatten(op)
-    op = tree.unflatten(leaves)
-    initial_tree = tree
-    first = pytree_layout_of(op, "jax")
-    assert first is not None
-    leaves, spec = torch.utils._pytree.tree_flatten(op)
-    rebuilt = torch.utils._pytree.tree_unflatten(leaves, spec)
-    assert pytree_layout_of(rebuilt, "torch") is not None
-    assert pytree_layout_of(rebuilt, "jax") is first
+    data = np.arange(3.0)
+    op = stx.diag(data)
+    leaves, initial_tree = jax.tree.flatten(op)
+    rebuilt = initial_tree.unflatten(leaves)
+    assert rebuilt.tree_layout is not None
+    assert rebuilt.values is data
+    leaves, spec = torch.utils._pytree.tree_flatten(rebuilt)
+    assert spec == torch.utils._pytree.tree_structure(op)
+    rebuilt = spec.unflatten(leaves)
+    assert rebuilt.values is data
     leaves, tree = jax.tree.flatten(rebuilt)
     assert tree == initial_tree
     rebuilt = tree.unflatten(leaves)
-    assert set(rebuilt._pytree_layouts) == {"jax", "torch"}
+    assert rebuilt.values is data
+    assert torch.utils._pytree.tree_structure(rebuilt) == spec
+    assert set(vars(rebuilt)) == set(vars(op))
+    assert not hasattr(rebuilt, "_pytree_layouts")
     assert {"_jax_literals", "_jax_tree", "_torch_literals", "_torch_tree", "_sharing"}.isdisjoint(
         vars(rebuilt)
     )

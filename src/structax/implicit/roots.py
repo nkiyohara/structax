@@ -10,6 +10,7 @@ from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
 from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
+from ..fields import PyTreeNode
 from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits
 from ..methods import Method, resolve_derivative_method
@@ -28,7 +29,7 @@ from .coordinates import batch_solve, coordinate_solve, require_explicit_paramet
 
 
 @dataclass(frozen=True)
-class _LinearState:
+class _LinearState(PyTreeNode):
     arrays: tuple
     structure: object = field(metadata={"static": True})
     indices: tuple[int, ...] = field(metadata={"static": True})

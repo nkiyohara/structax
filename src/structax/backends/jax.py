@@ -7,7 +7,7 @@ derivative programs (see `jax_linear`), so `jax.jvp` runs the tangent program an
 `jax.lax.map`.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from functools import partial
 from operator import index as integer_index
 
@@ -21,13 +21,14 @@ from jax.custom_batching import custom_vmap
 from jax.experimental import io_callback
 
 from ..errors import Unsupported
-from ..fields import is_structure, literal_key, shared_leaves
 from .array_api import ArrayAPIBackend
 from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
 from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
 from .krylov import Krylov
+from .pytree import Literal as _Literal
+from .pytree import Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
@@ -458,29 +459,7 @@ _krylov = Krylov(
 )
 
 
-# Static nodes preserve the paths through mixed fields such as weights=(1, array).
-# The type is part of the structure, so the literals 1 and 1.0 have distinct trees.
-@jax.tree_util.register_static
-@dataclass(frozen=True)
-class _Literal:
-    value: object = field(compare=False)
-    key: object = field(init=False)
-
-    def __post_init__(self):
-        object.__setattr__(self, "key", literal_key(self.value))
-
-
-def _map_field(function, value, path=()):
-    if not isinstance(value, (tuple, list, dict)):
-        return function(path, value)
-    children, tree = jax.tree_util.tree_flatten_with_path(value, is_leaf=lambda v: v is not value)
-    if children and not children[0][0]:  # An unregistered container subclass is a leaf.
-        return function(path, value)
-    mapped = [_map_field(function, child, path + suffix) for suffix, child in children]
-    # Container-valued replacements in aliased array slots must keep their identity.
-    if all(result is child for result, (_, child) in zip(mapped, children, strict=True)):
-        return value
-    return tree.unflatten(mapped)
+jax.tree_util.register_static(_Literal)
 
 
 class JAX(Backend):
@@ -859,72 +838,17 @@ class JAX(Backend):
         jax.debug.callback(verify, status)
 
     def register(self, kind, data, static):
-        from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of
-
         if kind in _registered:
             return
+        registration = Registration(kind, data, static, jax.tree.flatten, jax.tree_util.PyTreeDef)
 
         def flatten(node):
-            layout = pytree_layout_of(node, "jax")
+            children, context = registration.flatten(node)
+            if registration.shared:
+                keys = map(jax.tree_util.FlattenedIndexKey, range(len(children)))
+            else:
+                keys = map(jax.tree_util.GetAttrKey, data)
+            return tuple(zip(keys, children, strict=True)), context
 
-            def encode(name, path, value):
-                static_leaf = is_structure(value) and (
-                    layout is None or (name, path) in layout.literals
-                )
-                return _Literal(value) if static_leaf else value
-
-            children = tuple(
-                (
-                    jax.tree_util.GetAttrKey(name),
-                    _map_field(lambda path, v: encode(name, path, v), getattr(node, name)),
-                )
-                for name in data
-            )
-            metadata = tuple(_Literal(getattr(node, name)) for name in static)
-            if getattr(kind, "_preserve_sharing", False):
-                values = tuple(value for _, value in children)
-                if layout is None:
-                    leaves, tree = jax.tree.flatten(values, is_leaf=lambda value: value is None)
-                    indices = None
-                else:
-                    # A dynamic slot can now contain a PyTree itself (including None).
-                    tree = layout.tree
-                    leaves = tree.flatten_up_to(values)
-                    indices = layout.sharing
-                leaves, indices = shared_leaves(leaves, indices)
-                children = tuple(
-                    (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)
-                )
-                metadata = metadata, tree, indices
-            return children, (metadata, RetainedLayout(pytree_layout_of(node, "torch")))
-
-        def unflatten(context, children):
-            metadata, torch_layout = context
-            # Transforms can put arbitrary placeholders in array fields. Keep only the
-            # original literals static and leave constructors to callers building operators.
-            node = object.__new__(kind)
-            tree = indices = None
-            if getattr(kind, "_preserve_sharing", False):
-                metadata, tree, indices = metadata
-                leaves = tuple(children)
-                children = tree.unflatten([leaves[i] for i in indices])
-            literals = set()
-
-            def decode(name, path, value):
-                if isinstance(value, _Literal):
-                    literals.add((name, path))
-                    return value.value
-                return value
-
-            for name, metadata_value in zip(static, metadata, strict=True):
-                object.__setattr__(node, name, metadata_value.value)
-            for name, child in zip(data, children, strict=True):
-                value = _map_field(lambda path, v: decode(name, path, v), child)
-                object.__setattr__(node, name, value)
-            if torch_layout.layout is not None:
-                attach_pytree_layout(node, "torch", torch_layout.layout)
-            attach_pytree_layout(node, "jax", PyTreeLayout(frozenset(literals), tree, indices))
-            return node
-
-        jax.tree_util.register_pytree_with_keys(kind, flatten, unflatten)
+        jax.tree_util.register_pytree_with_keys(kind, flatten, registration.unflatten)
         _registered.add(kind)

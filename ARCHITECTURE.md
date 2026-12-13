@@ -53,6 +53,23 @@ Only the original search may resume a suspended saturation iterator. A
 derivative uses a separate lookup index with the same storage identities and
 proof witnesses. Interning a derivative view cannot change the cached plan.
 
+## Transform state
+
+A compute boundary owns the builder and its binding and execution functions.
+Dynamo reads argument fields and captures as graph inputs. Never store an
+argument table or a compiled trace on the boundary. Keep error propagation
+local to a compilation. A compiled query builder must be pure. Move opaque
+state into explicit tensors, ordinary records or registered PyTrees.
+
+Each transformed `PyTreeNode` has one declared slot for its reconstruction
+layout. Static fields belong in native metadata. A dynamic field can contain
+both arrays and literals. Preserve its original literal paths, including when
+a transform substitutes zero or `None` for an array. For structures that
+preserve sharing, translate slots between native registries using a distinct
+marker per occurrence. Reject a translation that loses or duplicates a slot.
+Copy only declared fields when editing structure so a new alias pattern can
+be inferred. Keep arrays out of layout metadata.
+
 ## Execution and extension
 
 * Each backend publishes a sealed table of native routines. Each provider
