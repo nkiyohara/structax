@@ -21,6 +21,7 @@ Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
 | `scipy` | [`from_scipy_linear_operator`](#structax.interop.scipy.from_scipy_linear_operator), [`to_scipy_linear_operator`](#structax.interop.scipy.to_scipy_linear_operator) | `scipy.sparse.linalg.LinearOperator` to and from operators |
 | `lineax` | [`from_lineax`](#structax.interop.lineax.from_lineax), [`to_lineax`](#structax.interop.lineax.to_lineax) | Lineax operators to and from operators, with tags as promises |
 | `lean` | [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)`, [`Proof`](#structax.interop.lean.Proof) | Lean source for a plan's exact steps, and what it covers |
+| `lean` | [`CheckedDiagonalSolve`](#structax.interop.lean.CheckedDiagonalSolve)`(plan, *, lean_root, timeout=120)` | Check and execute a real NumPy diagonal solve with multiple columns |
 | `lean` | [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
 
 ::: structax.interop
@@ -206,6 +207,12 @@ The boundary between what Lean proves and what is checked at run time is set out
     options:
       heading_level: 3
       show_root_full_path: false
+
+::: structax.interop.lean.CheckedDiagonalSolve
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [results]
 
 ::: structax.interop.lean.Proof
     options:

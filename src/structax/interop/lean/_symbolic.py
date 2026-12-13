@@ -1,7 +1,5 @@
 """Express open primal equalities only when both sides have a symbolic meaning."""
 
-from functools import cache
-
 from ...errors import Unsupported
 from ...ir import Value
 from ...ir.layout import separate_storage
@@ -9,7 +7,7 @@ from ...operators import Factored, Guarded
 from ...planner.goals import make_query
 from ...queries import Apply, DenseEntries, DiagonalEntries, LogAbsDet, LogDet, TensorEntries, Trace
 from ._matrix import _Matrices, _matrix
-from ._ssa import _successful_value
+from ._ssa import _reduction, _ssa_reader, _successful_value
 from ._tensor import _is_complex, _number, _shape
 
 
@@ -57,6 +55,7 @@ class _SymbolicMatrices(_Matrices):
         return _function(indices, f"({_entry(name, indices)} : 𝕜)")
 
     def raw(self, value):
+        self.complex |= value.dtype.kind == "c"
         return self.variable(value, _symbolic_type(value))
 
     def read(self, operator):
@@ -100,22 +99,12 @@ class _SymbolicMatrices(_Matrices):
         raise Unsupported(f"no symbolic query semantics for {type(query).__name__}")
 
     def program(self, program, record):
-        instructions = {v: ins for ins in program.body for v in ins.outputs}
-
-        @cache
-        def read(value):
+        def lower(ins, value, read, instructions):
             kind = getattr(value.dtype, "kind", None)
             if kind is None:
                 raise Unsupported(f"no symbolic scalar type for {value.dtype}")
             self.complex |= kind == "c"
-            ins = instructions.get(value)
-            if ins is None:
-                if value not in program.inputs:
-                    raise Unsupported("unbound symbolic SSA value")
-                return self.raw(value)
             op, static = ins.op, dict(ins.static)
-            if op == "guard":
-                return read(ins.inputs[0])
             shape = _shape(value)
             indices = [f"i{i}" for i in range(len(shape))]
 
@@ -182,17 +171,16 @@ class _SymbolicMatrices(_Matrices):
                 return define(f"fun i ↦ {terms[0]} ⟨i.val + {i}, by omega⟩ ⟨i.val + {j}, by omega⟩")
             if op == "sum":
                 dims = _shape(inputs[0])
-                axes = static.get("axis")
-                axes = (
-                    range(len(dims)) if axes is None else (axes,) if isinstance(axes, int) else axes
-                )
-                reduced = {axis % len(dims) for axis in axes}
-                remaining = iter(indices)
-                source = [f"j{i}" if i in reduced else next(remaining) for i in range(len(dims))]
+                reduced, positions = _reduction(dims, static, shape)
+                source = [
+                    f"j{i}" if i in reduced else indices[positions[i]] for i in range(len(dims))
+                ]
                 body = "".join(f"∑ j{i} : Fin {dims[i]}, " for i in sorted(reduced))
                 return define(_function(indices, body + _entry(terms[0], source)))
             raise Unsupported(f"no symbolic specification for SSA kernel {op}")
 
+        bindings = {v: lambda v=v: self.raw(v) for v in program.inputs}
+        read, instructions = _ssa_reader(program.body, bindings, lower)
         value = _successful_value(record, instructions)
         if isinstance(value, tuple):
             return f"({', '.join(map(read, value))})"

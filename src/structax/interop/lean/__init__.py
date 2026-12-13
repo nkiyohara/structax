@@ -23,6 +23,7 @@ from ...planner.goals import Answer, concrete_method, uses_auto_method
 from ...planner.report import selected_steps
 from ...rules import Rule
 from ._certificates import emit_certificates
+from ._checked import CheckedDiagonalSolve
 from ._index import theorems
 from ._manifest import (
     Certificate,
@@ -344,6 +345,7 @@ __all__ = [
     "Certificate",
     "CertificateGap",
     "CertificateStep",
+    "CheckedDiagonalSolve",
     "Composition",
     "Coverage",
     "NumericalSpec",

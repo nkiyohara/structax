@@ -3,7 +3,6 @@
 import ast
 import json
 import re
-import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -539,13 +538,6 @@ def test_the_proof_of_a_plan_names_its_theorems_and_what_is_missing():
     assert proof.compositions == ()
     assert tuple(o.rule for o in proof.obligations) == plan.rules_used
     assert proof.numerical_specs == ()
-
-
-@pytest.fixture(scope="module")
-def lean_library():
-    if shutil.which("lake") is None:
-        pytest.skip("Lean is not installed")
-    subprocess.run(["lake", "--wfail", "build"], cwd=LEAN, check=True, timeout=3600)
 
 
 def check_lean(proof, path):

@@ -218,16 +218,15 @@ def _diagonal(a, offset):
     )
 
 
-def _sum_tensor(a, axes, shape, keepdims=False):
+def _sum_tensor(a, axes, shape, positions):
     axes = tuple(sorted(axes))
-    other = tuple(i for i in range(len(a.shape)) if i not in axes)
     domains = tuple(a.shape[i] for i in axes)
     if prod(domains) > 4096:
         raise Unsupported("the reduction needs a symbolic summation certificate")
 
     @cache
     def entry(index):
-        fixed = dict(zip(other, (index[i] for i in other) if keepdims else index, strict=True))
+        fixed = {i: index[j] for i, j in positions.items()}
         terms = []
         for inner in _coordinates(domains):
             coords = fixed | dict(zip(axes, inner, strict=True))
@@ -356,7 +355,7 @@ def _query_entries(query, resolve, nonzero):
         return _diagonal(matrix, query.offset)
     if isinstance(query, Trace):
         diagonal = _diagonal(matrix, 0)
-        return _sum_tensor(diagonal, (0,), ())
+        return _sum_tensor(diagonal, (0,), (), {})
     if isinstance(query, (Apply, QuadraticForm)):
         value = query.vector
         if isinstance(value, TensorNetwork):

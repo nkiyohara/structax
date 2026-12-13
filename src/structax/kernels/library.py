@@ -134,6 +134,11 @@ def current_binding():
 class KernelRef(str):
     """An IR symbol retaining its provider and, for portable calls, its resolution."""
 
+    spec: KernelSpec
+    binding: "Binding | None"
+    library: "Kernels | None"
+    deferred: bool
+
     def __new__(cls, spec, binding=None, *, library=None, deferred=False):
         name = super().__new__(cls, spec.name)
         object.__setattr__(name, "spec", spec)

@@ -29,11 +29,15 @@ def _get_item(a, index, shape):
         if item is None:
             coordinates.append(None)
             continue
+        if axis == len(a.shape):
+            raise Unsupported("too many indices for the exact tensor")
         if item == "ellipsis":
             raise Unsupported("ellipsis indexing needs an expanded index")
         if isinstance(item, tuple) and item[0] == "slice":
             coordinates.append(range(a.shape[axis])[slice(*item[1:])])
-        elif isinstance(item, int):
+        elif type(item) is int:
+            if not -a.shape[axis] <= item < a.shape[axis]:
+                raise Unsupported("index is outside the exact tensor")
             coordinates.append(item % a.shape[axis])
         else:
             raise Unsupported("exact indexing needs static slices or indices")
@@ -93,8 +97,14 @@ def _exact_divisor(tensor, nonzero):
     return _Tensor(tensor.shape, entry, tensor.complex)
 
 
-def _program_terms(body, bindings, fallback=None, *, nonzero=()):
-    instructions = {v: ins for ins in body for v in ins.outputs}
+def _ssa_reader(body, bindings, lower, fallback=None):
+    """Read each definition once, preserving operand identity across every lowering."""
+    instructions = {}
+    for ins in body:
+        for value in ins.outputs:
+            if value in instructions or value in bindings:
+                raise Unsupported("an SSA value has more than one definition")
+            instructions[value] = ins
 
     @cache
     def resolve(value):
@@ -102,14 +112,9 @@ def _program_terms(body, bindings, fallback=None, *, nonzero=()):
             return bindings[value]()
         if value in instructions:
             ins = instructions[value]
-            divisor = _protected_divisor(ins, instructions)
-            if (
-                divisor is not None
-                and divisor.dtype == value.dtype
-                and _shape(divisor) == _shape(value)
-            ):
-                return _exact_divisor(resolve(divisor), nonzero)
-            return _kernel(ins, value, resolve, nonzero)
+            if ins.op == "guard":
+                return resolve(ins.inputs[0])
+            return lower(ins, value, resolve, instructions)
         if value.source is not None:
             return resolve(value.source)
         if fallback is not None:
@@ -119,10 +124,46 @@ def _program_terms(body, bindings, fallback=None, *, nonzero=()):
     return resolve, instructions
 
 
+def _reduction(dims, static, shape):
+    """Return reduced axes and corresponding positions of surviving indices."""
+    axes = static.get("axis")
+    if axes is None:
+        axes = tuple(range(len(dims)))
+    elif isinstance(axes, int):
+        axes = (axes,)
+    if any(not -len(dims) <= axis < len(dims) for axis in axes):
+        raise Unsupported("reduction axis outside the source rank")
+    reduced = tuple(sorted(axis % len(dims) for axis in axes))
+    if len(set(reduced)) != len(reduced):
+        raise Unsupported("repeated reduction axis")
+    keep = static.get("keepdims", False)
+    surviving = tuple(i for i in range(len(dims)) if i not in reduced)
+    expected = (
+        tuple(1 if i in reduced else n for i, n in enumerate(dims))
+        if keep
+        else tuple(dims[i] for i in surviving)
+    )
+    if shape != expected:
+        raise Unsupported("reduction shape disagrees with the recorded axes")
+    return reduced, {i: i if keep else j for j, i in enumerate(surviving)}
+
+
+def _program_terms(body, bindings, fallback=None, *, nonzero=()):
+    def lower(ins, value, resolve, instructions):
+        divisor = _protected_divisor(ins, instructions)
+        if (
+            divisor is not None
+            and divisor.dtype == value.dtype
+            and _shape(divisor) == _shape(value)
+        ):
+            return _exact_divisor(resolve(divisor), nonzero)
+        return _kernel(ins, value, resolve, nonzero)
+
+    return _ssa_reader(body, bindings, lower, fallback)
+
+
 def _kernel(ins, output, resolve, nonzero):
     op, static = ins.op, dict(ins.static)
-    if op == "guard":
-        return resolve(ins.inputs[0])
     shape = _shape(output)
     if op == "map":
         region, *mapped = ins.inputs
@@ -263,14 +304,8 @@ def _kernel(ins, output, resolve, nonzero):
         )
     if op == "sum":
         (a,) = map(_scalars, args)
-        axes = static.get("axis")
-        if axes is None:
-            axes = tuple(range(len(a.shape)))
-        elif isinstance(axes, int):
-            axes = (axes,)
-        return _sum_tensor(
-            a, (i % len(a.shape) for i in axes), shape, static.get("keepdims", False)
-        )
+        axes, positions = _reduction(a.shape, static, shape)
+        return _sum_tensor(a, axes, shape, positions)
     if op == "astype":
         (a,) = args
         if ins.inputs[0].dtype.kind not in "fc" or ins.outputs[0].dtype.kind not in "fc":

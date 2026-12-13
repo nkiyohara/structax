@@ -28,12 +28,23 @@ from .operators import (
 )
 
 
+def program_fingerprint(program):
+    """Identify SSA slots, check dependencies, constants and ordered results."""
+    return sha256(_json(_program_signature(program)).encode("ascii")).hexdigest()
+
+
 def _program_signature(program):
     ids = {}
 
     def declare(value):
         index = ids.setdefault(value, len(ids))
-        return [index, _encode(value.shape), _encode(value.dtype)]
+        return [
+            index,
+            _encode(value.shape),
+            _encode(value.dtype),
+            value.per_column,
+            [ids.setdefault(guard, len(ids)) for guard in value.guards],
+        ]
 
     def input_signature(value):
         if not isinstance(value, Region):
@@ -106,7 +117,7 @@ def plan_summary(plan) -> dict:
         "queries": _encode(plan._layout.tree),
         "limits": limits,
         "verify_residuals": plan._assembled.graph.verify_residuals,
-        "program": sha256(_json(_program_signature(plan._program)).encode("ascii")).hexdigest(),
+        "program": program_fingerprint(plan._program),
         "rules": [
             {"name": rule.name, "proof": rule.proof, "reference": rule.reference}
             for rule in plan.rules_used

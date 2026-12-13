@@ -227,7 +227,7 @@ class _CertificateContext:
             raise Unsupported("tuple-valued cotangents need a product certificate")
         bar = self.input(bars[index], f"y{index}")
         pairing = _pointwise("mul", tangent.shape, _conjugate(bar), tangent)
-        pairing = _sum_tensor(pairing, tuple(range(len(expected.shape))), ())
+        pairing = _sum_tensor(pairing, tuple(range(len(expected.shape))), (), {})
         if pairing.complex:
             projection = pairing
             pairing = _Tensor((), lambda _: _unary("real", projection.at(())))

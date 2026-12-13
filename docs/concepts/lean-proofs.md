@@ -19,6 +19,57 @@ checks.
 - The mathlib Community, *The Lean Mathematical Library*, CPP 2020.
   [doi:10.1145/3372885.3373824](https://doi.org/10.1145/3372885.3373824)
 
+## Checking a solve before execution
+
+`lean.CheckedDiagonalSolve(plan, lean_root="lean")` runs Lean during construction.
+It accepts one plain NumPy diagonal solve. The diagonal has shape `(n,)` and
+the right-hand side has shape `(n, m)`. Both must have the same real float32
+or float64 dtype, with nonempty dimensions and residual checking enabled.
+Run `lake build` in the trusted `lean/` project first. From the checkout root,
+use the following example.
+
+```py
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = np.array([2.0, -4.0])
+    b = np.array([[6.0, 2.0], [4.0, 8.0]])
+    query = stx.solve(stx.diag(d), b)
+    checked = lean.CheckedDiagonalSolve(stx.plan(query), lean_root="lean")
+    result = checked.results(query)
+    np.testing.assert_array_equal(result.status, [0, 0])
+    np.testing.assert_array_equal(result.value, [[3.0, 1.0], [-1.0, -2.0]])
+```
+
+The independent specification in `Structax.CheckedSolve.Solves` requires each
+successful column to satisfy $d_i x_{ij} = b_{ij}$ over the reals. It also
+requires success exactly when the diagonal is nonsingular and the two
+numerical checks pass. The latter checks enter the theorem as arbitrary
+Boolean inputs. The translator reads the actual row expression, protected
+divisor, status joins, guards and failure mask from the final program.
+It refuses unsupported kernels and index changes. A modified arithmetic
+expression must prove the same equation. The theorem must use only standard
+Lean axioms. A missing checker, timeout or failed proof prevents construction.
+
+`checked.source` shows the proof. `checked.results` runs the same frozen program
+on each new input of the checked layout. A fingerprint covers the program,
+kernel contracts, proof text and Lean version. Local kernel identities are
+also rechecked. Save the original plan and check it again after loading.
+Treat the project, Lean toolchain, Python translator, SSA interpreter and
+NumPy primitives as trusted. This contract covers the forward computation.
+Floating-point rounding, numerical diagnostics and derivatives remain outside
+the theorem.
+
+For each successful column, the checked path also converts the original
+floating-point inputs and returned solution to exact rational numbers.
+It independently tests $\lVert D x-b\rVert_2 \leq
+\tau(\lVert D\rVert_2 \lVert x\rVert_2 + \lVert b\rVert_2)$ with the ordinary
+solve tolerance. A failed check returns `UNRESOLVED` and masks that column
+with NaNs. This extra runtime work and the offline Lean invocation are opt-in.
+Ordinary planning and `lean.prove` do not run a Lean process.
+
 ## The library
 
 `structax.interop.lean.theorems()` reads the index bundled in the wheel.

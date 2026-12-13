@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "55d7a60dd8716854c9768ef76ada24627046242d3476e1c71875e3fe6a545a02",
+  "source_sha256": "8b839b6c320210e4e96e45f6a8cc918e5e754638e8d09c80c081718ad564cd1d",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",

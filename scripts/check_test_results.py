@@ -84,6 +84,24 @@ REQUIRED = {
     },
     "lineax": {
         ("tests.backends.test_lineax", "test_to_lineax_works_under_jit_and_grad"),
+        ("tests.architecture.test_checked_solve", "test_checked_theorem_may_not_add_premises"),
+        (
+            "tests.architecture.test_checked_solve",
+            "test_checked_alternative_reciprocal_uses_original_equation",
+        ),
+        ("tests.architecture.test_checked_solve", "test_example_with_a_built_lean_project"),
+        (
+            "tests.architecture.test_checked_solve",
+            "test_checked_solve_runs_the_verified_program_after_loading",
+        ),
+        (
+            "tests.architecture.test_checked_solve",
+            "test_doubled_solve_with_original_theorem_is_rejected",
+        ),
+        (
+            "tests.architecture.test_checked_solve",
+            "test_checked_column_recomputes_error_from_returned_bits",
+        ),
     },
 }
 
