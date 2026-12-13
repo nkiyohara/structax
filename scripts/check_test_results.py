@@ -5,6 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 from xml.etree import ElementTree
 
+SSA = "tests.architecture.test_ssa_interpretation"
 VERIFIED = "tests.architecture.test_verified_planning"
 BOUNDS = "tests.architecture.test_error_bounds"
 PRODUCTS = "tests.architecture.test_product_bounds"
@@ -105,6 +106,9 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (SSA, "test_compiled_renderings_agree_with_the_index_equation"),
+        (SSA, "test_literal_uses_recorded_float32_bits_and_no_entries_of_like"),
+        (SSA, "test_finite_literal_that_overflows_its_storage_is_rejected"),
         (PRODUCTS, "test_product_example"),
         (PRODUCTS, "test_surrogate_residual_cannot_certify_the_original_solve"),
         (PRODUCTS, "test_mixed_outputs_share_observations_but_keep_every_edge"),

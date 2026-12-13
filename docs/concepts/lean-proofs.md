@@ -429,6 +429,53 @@ lake env lean Certificate.lean
 The certificate is a proof only once Lean accepts it. The exporter writes the statement
 and a proof script; Lean checks both.
 
+## Checking the statement itself
+
+A proof can still typecheck if a generator weakens the claim. Structax uses
+[Lean Comparator](https://github.com/leanprover/comparator#deprecation)
+to compare eight declarations against a fixed reference. The reference project
+loads the diagonal models and error bounds from commit `d950540`. The candidate
+uses the current library and the source emitted for the same queries. Lake
+compares the elaborated statements and follows definitions they depend on.
+Proof scripts may differ. The default Lean kernel replays the candidate proof
+with only `propext`, `Classical.choice` and `Quot.sound` permitted.
+
+| Example | What the comparison covers |
+|---|---|
+| Real diagonal solve with two right-hand sides | The selected equation, column status and conditional bound |
+| Diagonal of an inverse product sharing one input with the solve | Ordered factors, observed intermediates, status and conditional bound |
+| Product of two 2 by 2 matrices applied to a vector | The coordinate identity between the two contraction orders |
+| Matrix of size 20 by 20 applied to a vector | The symbolic equality with a witness supplied only by this check |
+
+The first two examples contribute two declarations each. The general solve and
+product bound theorems and the two matrix actions bring the total to eight.
+The symbolic action remains a gap in `lean.prove`. The comparison checks
+specific examples of the translation. The Python translator, input binding,
+and floating-point kernel implementations still need separate validation.
+
+The coordinate and symbolic forms now share one interpreter for live SSA operands,
+shape checks, reductions and scalar operations. A scalar literal is interpreted
+at its recorded dtype. For instance, `0.1` stored as `float32` denotes
+`13421773 / 134217728`. Subsequent field arithmetic in these identities is exact.
+The finite renderer can also expand static gathers and mapped regions. The
+symbolic renderer reports a gap for an operation it cannot express.
+
+To reproduce the check, use a full Git checkout containing the reference commit
+and a Linux system with `elan` and a working `bubblewrap` sandbox. From the
+repository root run
+
+```bash
+(cd lean && lake exe cache get && lake --wfail build)
+uv run --locked python -I scripts/comparator/check.py
+```
+
+The check requires three distinct rejections. One candidate adds a premise,
+one changes the failure code while preserving the success equivalence, and one
+uses a forbidden axiom. A build failure or missing sandbox fails the check.
+CI runs the comparator in a separate job that receives Lean source from the
+Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/8254202/scripts/comparator/Challenge.lean)
+and the reference definitions before changing the pinned revision.
+
 ## What a `Proof` contains
 
 | Field | Contents |

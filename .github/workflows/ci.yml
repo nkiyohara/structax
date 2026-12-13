@@ -11,6 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # Review the challenge independently before updating this revision.
+  COMPARATOR: 8254202389414fc5a2956f0964d07697298f7a35
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
@@ -101,7 +103,7 @@ jobs:
           checked=(
             src/structax/api/_objective.py
             src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
-            src/structax/interop/lean/{_checked,_diagonal,_planning}.py
+            src/structax/interop/lean/{_checked,_diagonal,_operations,_planning,_ssa,_symbolic}.py
             src/structax/planner/{differentiate,verification}.py
             src/structax/serialization/objectives.py
           )
@@ -263,6 +265,7 @@ jobs:
           -n auto --dist worksteal --durations=10 -m slow
           --ignore=tests/architecture/test_readme.py
           --ignore=tests/architecture/test_lean.py
+          --ignore=tests/architecture/test_ssa_interpretation.py
           --ignore=tests/architecture/test_checked_solve.py
           --ignore=tests/architecture/test_error_bounds.py
           --ignore=tests/architecture/test_product_bounds.py
@@ -302,8 +305,13 @@ jobs:
   lean:
     name: lean (experimental proofs)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v5
       - name: Install elan
         run: |
@@ -325,10 +333,22 @@ jobs:
         run: >-
           uv run --extra lineax pytest -n auto --dist worksteal -q -rs -m "" --junitxml=lean.xml
           tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py
+          tests/architecture/test_ssa_interpretation.py
           tests/architecture/test_checked_solve.py tests/architecture/test_error_bounds.py
           tests/architecture/test_product_bounds.py tests/architecture/test_verified_planning.py
           tests/backends/test_lineax.py tests/architecture/test_layers.py
       - run: python3 scripts/check_test_results.py lineax lean.xml
+      - name: Emit the pinned queries using the candidate Python library
+        shell: bash
+        run: |
+          git show "$COMPARATOR:scripts/comparator/emit.py" |
+            uv run --no-sync python -I - > "$RUNNER_TEMP/StructaxContracts.lean"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: generated-lean
+          path: ${{ runner.temp }}/StructaxContracts.lean
+          if-no-files-found: error
+          overwrite: true
       - name: Compare ordinary and verified diagonal kernels and costs
         run: uv run --no-sync python -m benchmarks.verified_solve >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -339,10 +359,50 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # Use a clean runner. Never import the candidate Python package here.
+  comparator:
+    needs: lean
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: lean
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: generated-lean
+          path: ${{ runner.temp }}/generated
+      - name: Check the pinned Lake project and extract the trusted comparator
+        shell: bash
+        run: |
+          git diff --exit-code "$COMPARATOR" HEAD -- scripts/comparator lean/lakefile.lean \
+            lean/lakefile.toml lean/lean-toolchain lean/lake-manifest.json
+          test ! -e lean/.lake
+          git archive "$COMPARATOR" scripts/comparator | tar -C "$RUNNER_TEMP" -xf -
+      - name: Install the sandbox and Lean toolchain
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned Lean dependencies
+        working-directory: lean
+        run: lake exe cache get
+      - name: Compare elaborated statements, replay the kernel and require negative controls
+        run: >-
+          python3 -I "$RUNNER_TEMP/scripts/comparator/check.py"
+          --candidate "$RUNNER_TEMP/generated/StructaxContracts.lean"
+
   # Keep the required check name. This runner executes only the base revision
   # of the report checker. Every expected shard is named independently of pytest.
   architecture:
-    needs: [contracts, layers, typing, py311, py312, py313, py314, py315, torch, docs, lean, slow]
+    needs: [contracts, layers, typing, py311, py312, py313, py314, py315, torch, docs, lean, comparator, slow]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
