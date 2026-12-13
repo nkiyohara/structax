@@ -17,19 +17,20 @@ env:
   XLA_FLAGS: "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
 
 jobs:
-  architecture:
+  contracts:
+    outputs:
+      base: ${{ steps.compare.outputs.base }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Compare test obligations with the base revision
+        id: compare
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -50,6 +51,16 @@ jobs:
           fi
           echo "Comparing $BASE with $GITHUB_SHA"
           git show "$BASE:$checker" | python3 -I - "$BASE" "$GITHUB_SHA"
+          git cat-file -e "$BASE:scripts/check_test_results.py"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+
+  layers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -80,6 +91,14 @@ jobs:
           -n auto --dist worksteal --durations=10 --junitxml=results.xml
       - if: matrix.suite == 'rules'
         run: python3 scripts/check_test_results.py rules results.xml
+      - if: matrix.suite == 'rules'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-rules-${{ env.UV_PYTHON }}
+          path: results.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   py312:
     runs-on: ubuntu-latest
@@ -145,6 +164,13 @@ jobs:
           uv run --no-sync pytest -n auto --dist worksteal -q -rs -m "torch and not slow"
           --ignore=tests/architecture/test_docs.py --junitxml=torch.xml
       - run: python3 scripts/check_test_results.py torch torch.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-torch
+          path: torch.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   slow:
     runs-on: ubuntu-latest
@@ -189,6 +215,13 @@ jobs:
           tests/architecture/test_public_api.py::test_every_public_name_resolves
           tests/architecture/test_public_api.py::test_no_submodule_shares_a_name_with_its_package_attribute
       - run: python3 scripts/check_test_results.py integrations integrations.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-integrations
+          path: integrations.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   lean:
     name: lean (experimental proofs)
@@ -218,3 +251,44 @@ jobs:
           tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py
           tests/backends/test_lineax.py tests/architecture/test_layers.py
       - run: python3 scripts/check_test_results.py lineax lean.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-lineax
+          path: lean.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Keep the required check name. This runner executes only the base revision
+  # of the report checker. Every expected shard is named independently of pytest.
+  architecture:
+    needs: [contracts, layers, py311, py312, py313, py314, py315, torch, docs, lean]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require all test producers and the source checks
+        env:
+          ALL_PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+          BASE: ${{ needs.contracts.outputs.base }}
+        run: test "$ALL_PASSED" = true && test -n "$BASE"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.contracts.outputs.base }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junit-*
+          path: reports
+      - name: Validate every mandatory result with the base case list
+        shell: bash
+        run: |
+          for version in 3.11 3.12 3.13 3.14 3.15; do
+            python3 -I scripts/check_test_results.py rules "reports/junit-rules-$version/results.xml"
+          done
+          python3 -I scripts/check_test_results.py torch reports/junit-torch/torch.xml
+          python3 -I scripts/check_test_results.py integrations reports/junit-integrations/integrations.xml
+          python3 -I scripts/check_test_results.py lineax reports/junit-lineax/lean.xml

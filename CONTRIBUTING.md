@@ -56,6 +56,14 @@ look like removal. Coordinate intentional contract changes with the code owner
 and keep a regression test for the original behavior. Review the workflow itself
 when it changes, since it selects the comparison revision and runs the check.
 
+Each CI producer checks its mandatory test cases against the candidate list.
+The required `architecture` job also reads eight JUnit reports on a separate
+runner using the base revision's case list. The five Python versions must each
+run the regular fuzz cases. The other reports cover PyTorch, optional integrations
+and Lineax. Missing, skipped, duplicate and unsuccessful cases fail the check.
+This establishes what the runner reported. A test still needs an independent
+expected value or a control that would fail if the behavior disappeared.
+
 For a short edit cycle, run the smoke command above and the affected modules
 or node IDs, for example `uv run --inexact pytest -qx tests/core/test_factor.py`.
 The smoke tests exercise operator laws, error handling, reuse, JIT and gradients,
