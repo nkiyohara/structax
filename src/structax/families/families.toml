@@ -79,3 +79,21 @@ requires = []
 
 [integrations.selected_diagonal]
 requires = ["families.diagonal","families.selection"]
+
+# Cross-package providers pin direct prerequisites by public ID and version.
+[providers.generic]
+version = 1
+requires = {}
+
+[providers.functions]
+version = 1
+requires = {}
+
+[providers.preconditioning]
+version = 3
+
+[providers.preconditioning.requires]
+"structax.generic" = 1
+"families.block_banded" = 1
+"families.sparse" = 1
+"families.toeplitz" = 1

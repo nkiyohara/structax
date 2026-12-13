@@ -23,6 +23,7 @@ def inspect_source(source, module="structax.planner.helper", concrete=None):
         ("from .. import kernels", "from .. import structures", "provider"),
         ("from .. import kernels", "from ..families import banded", "provider"),
         ("from .. import kernels", "from .. import integrations", "provider"),
+        ("from .. import kernels", "from .. import preconditioning", "provider"),
         ("from .. import calculus", "from ..functions.polar_wy import linearize", "provider"),
         ("from .. import calculus", "from ..generic.closure import action", "provider"),
         ("import numpy", "def local(): import torch as t", "framework"),
@@ -89,6 +90,26 @@ def test_family_manifest_needs_complete_acyclic_direct_edges():
     ("module", "allowed", "forbidden", "target"),
     [
         ("planner/search", "from .. import kernels", "import torch", "torch"),
+        (
+            "planner/search",
+            "from .. import backends",
+            "from .. import preconditioning",
+            "structax.preconditioning",
+        ),
+        (
+            "preconditioning/policy",
+            "from .. import families",
+            "from .. import functions",
+            "structax.functions",
+        ),
+        (
+            "families/leaf",
+            "from .. import calculus",
+            "from .. import preconditioning",
+            "structax.preconditioning",
+        ),
+        ("helpers", "from . import backends", "import torch", "torch"),
+        ("result", "from . import fields", "from . import backends", "torch"),
         ("planner/search", "from .. import calculus", "from .. import generic", "structax.generic"),
         (
             "planner/forward",
@@ -131,13 +152,15 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
         "rules/__init__",
         "structures",
         "integrations/__init__",
+        "preconditioning/__init__",
+        "interop/__init__",
         "api/__init__",
         "api/defaults",
     ):
         file = package / (path + ".py")
         file.parent.mkdir(exist_ok=True)
         file.touch()
-    (package / "backends.py").write_text("import torch")
+    (package / "backends.py").write_text("import torch, jax, scipy")
     for expected, source in enumerate((allowed, forbidden)):
         (package / (module + ".py")).write_text(source)
         process = subprocess.run(
@@ -171,6 +194,8 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
         "structax.calculus.example",
         "structax.preconditioning.example",
         "structax.functions.example",
+        "structax.serialization.example",
+        "structax.future.example",
     ],
 )
 @pytest.mark.parametrize(
@@ -178,6 +203,13 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
     [
         "if backend.name == 'torch': pass",
         "if backend != 'jax': pass",
+        "if backend.name in ('jax', 'torch'): pass",
+        "if backend not in {'torch', 'jax'}: pass",
+        "if backend.name == target: pass",
+        "if flavor in ['torch', 'numpy']: pass",
+        "if flavor in {'jax': handler}: pass",
+        "match backend.name:\n case 'jax' | 'torch': pass",
+        "if getattr(backend, 'name') == selected: pass",
         "if getattr(backend, 'name', None) == 'jax': pass",
         "from array_api_compat import is_torch_namespace as test; test(xp)",
         "x.at[i].set(y)",
@@ -190,6 +222,18 @@ def test_numerical_code_uses_capabilities(module, source):
     assert not inspect_source("if backend.supports_implicit_ad: pass", module)
     assert not inspect_source("if value.dtype.name == 'float64': pass", module)
     assert any(":backend:" in site for site in inspect_source(source, module))
+
+
+def test_backend_names_are_metadata_at_binding_and_serialization():
+    for module in (
+        "structax.api.entry",
+        "structax.kernels.library",
+        "structax.serialization.plans",
+    ):
+        assert not inspect_source("record(backend.name)", module)
+        assert not inspect_source("if dtype.name in ('int32', 'float32'): pass", module)
+    for module in ("structax.backends.table", "structax.interop.lineax"):
+        assert not inspect_source("if backend.name in ('jax', 'torch'): pass", module)
 
 
 def test_executable_needs_a_descriptor_and_capabilities():
@@ -252,6 +296,7 @@ def test_exact_integration_edges_and_implementation_ownership():
         "structax.generic.x",
         "structax.functions.y",
         "structax.integrations.other",
+        "structax.preconditioning.policy",
     ]:
         with pytest.raises(ValueError, match="Prohibited integration"):
             provider_graph(modules, {origin: {joint}})

@@ -32,8 +32,6 @@ def calibrate_hardware(
     """
     size = validate_count("size", size, minimum=8)
     repeats = validate_count("repeats", repeats)
-    if backend is not None and backend not in ("jax", "numpy", "torch"):
-        raise ValueError('backend must be "jax", "numpy" or "torch"')
     selected = backend_of() if backend is None else by_name(backend)
     dtype = np.dtype(selected.default_dtype if dtype is None else canonical_dtype(dtype))
     if dtype.kind not in "fc":

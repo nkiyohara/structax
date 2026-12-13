@@ -13,7 +13,10 @@ interface. New structure-specific decisions belong in rules or providers.
 initializers, type-only imports, private names and runtime cycles. The same
 graph resolves literal dynamic imports. Computed loaders, cross-package
 private imports and runtime cycles fail the check. Framework imports belong in
-the backend and interop packages, including compiler capture. The planner,
+the backend and interop packages, including compiler capture. Imports from
+the foundation cannot reach a native framework even through intermediaries.
+A consumer may call adapter operations. Native framework imports in any
+consumer and selection by backend name fail the architecture checks. The planner,
 e-graph and IR must have no import path to a concrete provider. Provider-owned
 rules supply structure-specific behavior through the selected library. The numerical domains use backend operations and
 capabilities. Kernel binding may record a backend name for identity and
@@ -147,8 +150,11 @@ rule set validates this at composition time. A rule records the promise it
 actually checks with `verify_promise`. Remove stale `verifies=` declarations.
 Use the active library explicitly when building an operator e-graph.
 
-Automatic preconditioners are numerical proposals in version 2 of the
-preconditioning provider. Use `@preconditioner` for one approximation or
+Version 3 of the preconditioning provider declares its direct dependencies on
+the generic rules, block banded, sparse and Toeplitz providers in
+`families/families.toml`. The architecture check compares every provider's
+direct imports with its declaration. Library composition requires the pinned
+versions before enabling automatic proposals. Use `@preconditioner` for one approximation or
 supply `choices=` for structural alternatives. Each accepted candidate must
 prove the method's requirements and compile an exact inverse. Price the
 factory and invariant instructions once, then charge the RHS-dependent

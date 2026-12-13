@@ -149,6 +149,23 @@ def test_optional_integration_is_a_real_extra_candidate():
             )
 
 
+def test_preconditioning_pins_its_actual_dependencies():
+    selected = {p.id: p for p in s.default_library.providers}
+    preconditioning = selected["structax.preconditioning"]
+    assert dict(preconditioning.requires) == {
+        "structax.generic": 1,
+        "families.block_banded": 1,
+        "families.sparse": 1,
+        "families.toeplitz": 1,
+    }
+    for missing, version in preconditioning.requires:
+        remaining = [p for p in selected.values() if p.id != missing]
+        with pytest.raises(ValueError, match=f"requires {missing}@{version}"):
+            Library.compose(*remaining)
+        with pytest.raises(ValueError, match=f"requires {missing}@{version}"):
+            Library.compose(*remaining, Provider(missing, version + 1))
+
+
 def test_manifest_isolated_closures():
     deps = {name: spec["requires"] for name, spec in manifest()["families"].items()}
     assert set(providers) == set(deps)

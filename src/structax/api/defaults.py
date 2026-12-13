@@ -28,17 +28,23 @@ from ..families import (
     triangular,
     wavelet,
 )
-from ..families.graph import family_providers, integration
+from ..families.graph import family_providers, integration, manifest
 from ..generic import catalog
 from ..integrations import selected_diagonal
 from ..preconditioning import policy
 from ..rules.codecs import Codecs
 from ..rules.library import Library, Provider
 
-generic_provider = Provider("structax.generic", 1, catalog.RULES, catalog.KERNELS, catalog.CODECS)
-function_provider = Provider(
-    "structax.functions", 1, functions.RULES, functions.KERNELS, functions.CODECS
-)
+
+def _provider(name, rules, kernels, codecs):
+    spec = manifest()["providers"][name]
+    return Provider(
+        f"structax.{name}", spec["version"], rules, kernels, codecs, tuple(spec["requires"].items())
+    )
+
+
+generic_provider = _provider("generic", catalog.RULES, catalog.KERNELS, catalog.CODECS)
+function_provider = _provider("functions", functions.RULES, functions.KERNELS, functions.CODECS)
 providers = family_providers(
     banded,
     block,
@@ -72,9 +78,8 @@ default_library = Library.compose(
     *providers.values(),
     integration(selected_diagonal),
     function_provider,
-    Provider(
-        "structax.preconditioning",
-        2,
+    _provider(
+        "preconditioning",
         (*preconditioning.rules, *policy.AUTOMATIC),
         preconditioning.KERNELS,
         Codecs(),
@@ -86,7 +91,7 @@ default_codecs = default_library.codecs
 
 def family_library(*names, integrations=()):
     """Compose the common query vocabulary and the named prerequisite closures."""
-    from ..families.graph import closure, integration, manifest
+    from ..families.graph import closure
 
     requires = {n: spec["requires"] for n, spec in manifest()["families"].items()}
     return Library.compose(

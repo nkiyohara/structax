@@ -77,7 +77,7 @@ exclude = ["lean/.lake"]
 testpaths = ["tests"]
 pythonpath = ["tests"]
 markers = [
-    "slow: the full fuzzer and benchmark checks; run them with -m slow",
+    "slow: extra fuzzer seeds and benchmark checks; run them with -m slow",
     "torch: requires PyTorch, including backend parameter cases",
 ]
 addopts = "--strict-markers --import-mode=importlib -m 'not slow'"
@@ -109,25 +109,27 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Foundation and generic search use no native framework"
+name = "The foundation has no path to native frameworks"
 type = "forbidden"
-source_modules = [
-    "structax.errors", "structax.fields", "structax.result", "structax.limits",
-    "structax.planner.search", "structax.egraph",
-]
-forbidden_modules = ["jax", "jaxlib", "torch", "scipy"]
-allow_indirect_imports = true
+source_modules = ["structax.errors", "structax.fields", "structax.result", "structax.limits"]
+forbidden_modules = ["jax", "jaxlib", "torch", "scipy", "cupy", "tensorflow"]
+
+[[tool.importlinter.contracts]]
+name = "Only backend and interop adapters import native frameworks"
+type = "protected"
+protected_modules = ["jax", "torch", "scipy"]
+allowed_importers = ["structax.backends", "structax.interop"]
 
 [[tool.importlinter.contracts]]
 name = "Generic planning depends on contracts and shared calculus"
 type = "forbidden"
 source_modules = ["structax.planner", "structax.egraph", "structax.ir"]
-forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.integrations"]
+forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.preconditioning", "structax.integrations"]
 
 [[tool.importlinter.contracts]]
 name = "Optional integrations sit above their providers"
 type = "forbidden"
-source_modules = ["structax.families", "structax.generic", "structax.functions", "structax.rules", "structax.structures"]
+source_modules = ["structax.families", "structax.generic", "structax.functions", "structax.rules", "structax.structures", "structax.preconditioning"]
 forbidden_modules = ["structax.integrations", "structax.api.defaults"]
 
 [[tool.importlinter.contracts]]
@@ -139,4 +141,16 @@ modules = ["structax.families", "structax.functions", "structax.generic"]
 name = "Shared calculus is independent of provider catalogs"
 type = "forbidden"
 source_modules = ["structax.calculus"]
-forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.integrations", "structax.api.defaults"]
+forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.preconditioning", "structax.integrations", "structax.api.defaults"]
+
+[[tool.importlinter.contracts]]
+name = "Only assembly and consumers may use preconditioning"
+type = "forbidden"
+source_modules = ["structax.generic", "structax.functions", "structax.families", "structax.integrations", "structax.rules"]
+forbidden_modules = ["structax.preconditioning"]
+
+[[tool.importlinter.contracts]]
+name = "Preconditioning only composes generic and family providers"
+type = "forbidden"
+source_modules = ["structax.preconditioning"]
+forbidden_modules = ["structax.functions", "structax.structures"]

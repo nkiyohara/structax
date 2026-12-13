@@ -28,21 +28,18 @@ DOMAINS = (
     "interop",
 )
 
-NUMERICAL = (
-    set(DOMAINS)
-    | LANGUAGE
-    | {
-        "kernels",
-        "api",
-        "families",
-        "functions",
-        "calculus",
-        "generic",
-        "integrations",
-        "preconditioning",
-        "serialization",
-    }
-) - BOUNDARIES
+BACKEND_NAMES = FRAMEWORKS | {"numpy"}
+
+
+def names_backend(node):
+    """Look through literal alternatives without interpreting arbitrary expressions."""
+    if isinstance(node, ast.Constant):
+        return node.value in BACKEND_NAMES
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return any(map(names_backend, node.elts))
+    if isinstance(node, ast.Dict):
+        return any(map(names_backend, node.keys))
+    return False
 
 
 def qualified(node, bindings):
@@ -143,7 +140,8 @@ class Inspection(ast.NodeVisitor):
         if self.owner in FOUNDATION and package not in FOUNDATION:
             self.record("upward", target)
         if self.owner in CORE and (
-            package in {"structures", "families", "integrations", "generic", "functions"}
+            package
+            in {"structures", "families", "integrations", "generic", "functions", "preconditioning"}
             or package == "operators"
             and path.split(".")[-1] in self.concrete
         ):
@@ -188,7 +186,7 @@ class Inspection(ast.NodeVisitor):
         if function == "sys.modules.get" and node.args:
             self.framework_lookup(node.args[0])
         if (
-            self.owner in CORE | NUMERICAL
+            self.owner not in BOUNDARIES
             and function in {"getattr", "builtins.getattr"}
             and len(node.args) >= 2
             and self.is_backend(node.args[0])
@@ -237,10 +235,9 @@ class Inspection(ast.NodeVisitor):
                 self.framework_lookup(left)
         if self.owner not in BOUNDARIES:
             for term in (node.left, *node.comparators):
-                if isinstance(term, ast.Constant) and term.value in FRAMEWORKS | {"numpy"}:
+                if names_backend(term):
                     self.record("backend", ast.unparse(node))
-        # The kernel registry uses backend names in fingerprints and diagnostics.
-        if self.owner == "kernels":
+            # Metadata is permitted at binding time. Dispatch must use capabilities.
             for part in ast.walk(node):
                 if (
                     isinstance(part, ast.Attribute)
@@ -250,6 +247,21 @@ class Inspection(ast.NodeVisitor):
                     self.record("backend", ast.unparse(part))
         if self.owner in CORE | LANGUAGE:
             self.dispatch(node)
+        self.generic_visit(node)
+
+    def visit_Match(self, node):
+        if self.owner not in BOUNDARIES:
+            subject = node.subject
+            if (
+                isinstance(subject, ast.Attribute)
+                and subject.attr == "name"
+                and self.is_backend(subject.value)
+            ):
+                self.record("backend", ast.unparse(subject))
+            for case in node.cases:
+                for part in ast.walk(case.pattern):
+                    if isinstance(part, ast.MatchValue) and names_backend(part.value):
+                        self.record("backend", ast.unparse(part))
         self.generic_visit(node)
 
     def visit_MatchClass(self, node):
@@ -300,6 +312,8 @@ def provider_graph(modules, edges):
 
     def owner(module):
         parts = module.split(".")
+        if parts[1:2] and parts[1] in {"preconditioning", "generic", "functions"}:
+            return ".".join(parts[:2])
         if len(parts) < 3:
             return None
         if parts[1] in ("families", "integrations") and parts[1:3] != ["families", "graph"]:
@@ -318,8 +332,7 @@ def provider_graph(modules, edges):
             if not dependency or origin == dependency:
                 continue
             if dependency.startswith("integrations.") and (
-                origin
-                or source.startswith(("structax.generic", "structax.functions", "structax.rules"))
+                origin or source.startswith("structax.rules")
             ):
                 raise ValueError(f"Prohibited integration import from {source}")
             if origin:

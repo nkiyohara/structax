@@ -21,10 +21,17 @@ LAYERS = (
     (("egraph.contraction", "planner.contraction"), ("algebra", "ir", "checks")),
     (("rules",), ("ir", "checks", "egraph.contraction")),
     (("calculus",), ("rules",)),
-    (("families", "functions", "generic", "integrations", "preconditioning"), ("calculus",)),
+    (("families",), ("calculus",)),
+    (("functions",), ("calculus",)),
+    (("generic",), ("calculus",)),
+    (("integrations",), ("families",)),
+    (("preconditioning",), ("families", "generic")),
     (("egraph",), ("rules", "calculus", "egraph.contraction")),
     (("planner",), ("rules", "egraph")),
-    (("api", "structure_suggestion", "serialization"), ("planner", "families")),
+    (
+        ("api", "structure_suggestion", "serialization"),
+        ("planner", "functions", "integrations", "preconditioning"),
+    ),
     (DOMAINS, ("api",)),
     (("structures", "facade"), ("api",)),
     (("structax",), ("structures", "facade", *DOMAINS)),
@@ -432,6 +439,9 @@ def test_structures_form_an_acyclic_dag():
     }
     declared.update(
         {"integrations." + k: row["requires"] for k, row in declarations["integrations"].items()}
+    )
+    declared.update(
+        {"structax." + k: list(row["requires"]) for k, row in declarations["providers"].items()}
     )
     family_order(declared, actual)
 

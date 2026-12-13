@@ -216,12 +216,14 @@ def capturing_graph() -> bool:
 
 def by_name(name: str) -> Backend:
     """The named backend. Load optional backends on first use."""
+    if not isinstance(name, str):
+        raise ValueError(f"Expected a backend name, got {name!r}")
     if name in _backends:
         return _backends[name]
     if name == "jax":
         raise Unsupported("The JAX backend needs jax and jaxlib")
     if name not in ("torch", "numpy"):
-        raise Unsupported(f"No backend for {name} arrays")
+        raise ValueError(f"Unknown backend {name!r}")
     with _registration:
         if name not in _backends:
             try:
