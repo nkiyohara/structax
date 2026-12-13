@@ -23,9 +23,9 @@ from ...planner.goals import Answer, concrete_method, uses_auto_method
 from ...planner.report import selected_steps
 from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
 from ...rules import Rule
-from ._bounds import ColumnBounds, VerifiedRun
+from ._bounds import ColumnBounds, ProductBound, VerifiedRun
 from ._certificates import emit_certificates
-from ._checked import CheckedDiagonalSolve
+from ._checked import CheckedDiagonalSolve, CheckedPlan
 from ._checked import bound_obligations as _bound_obligations
 from ._index import theorems
 from ._manifest import (
@@ -35,6 +35,7 @@ from ._manifest import (
     CertificateStep,
     Composition,
     Premise,
+    ProductObligation,
     UnvalidatedStep,
     Validation,
 )
@@ -91,7 +92,7 @@ class Coverage:
     validations: tuple[Validation, ...]
     unvalidated: tuple[UnvalidatedStep, ...]
     roots: int
-    bounds: tuple[BoundObligation, ...] = ()
+    bounds: tuple[BoundObligation | ProductObligation, ...] = ()
     bound_gaps: tuple[CertificateGap, ...] = ()
 
     @property
@@ -180,7 +181,7 @@ class Proof:
     numerical_specs: tuple[NumericalSpec, ...] = ()
     certificates: tuple[Certificate, ...] = ()
     gaps: tuple[CertificateGap, ...] = ()
-    bounds: tuple[BoundObligation, ...] = ()
+    bounds: tuple[BoundObligation | ProductObligation, ...] = ()
     bound_gaps: tuple[CertificateGap, ...] = ()
 
     @property
@@ -365,7 +366,10 @@ __all__ = [
     "CertificateGap",
     "CertificateStep",
     "CheckedDiagonalSolve",
+    "CheckedPlan",
     "ColumnBounds",
+    "ProductBound",
+    "ProductObligation",
     "Composition",
     "Coverage",
     "NumericalSpec",

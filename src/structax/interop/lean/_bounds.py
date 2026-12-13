@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from math import prod
+from typing import Literal
 
 import numpy as np
 
@@ -34,17 +35,37 @@ class ColumnBounds:
 
 
 @dataclass(frozen=True, slots=True)
+class ProductBound:
+    """Absolute induced 2-norm bounds for a real diagonal product or a factor.
+
+    For an input, `index` is its zero-based query slot. Otherwise it indexes
+    the instruction in the final shared program. `norm_upper` bounds the
+    mathematical target. `local_error` measures only this operation against
+    its observed operands. `error` includes all propagated errors. Repeated
+    operands share the same immutable evidence object.
+    """
+
+    index: int
+    operation: Literal["input", "reciprocal", "mul"]
+    operands: tuple["ProductBound", ...]
+    norm_upper: Fraction
+    local_error: Fraction
+    error: Fraction
+
+
+@dataclass(frozen=True, slots=True)
 class VerifiedRun:
     """Results and independently checked bounds from one execution.
 
     Both tuples follow query order, including for a single root. An unselected
-    output has no bounds. A selected output has one entry per RHS column,
-    with None for each failed column. The fingerprint identifies the checked
+    output has no bounds. A solve has one entry per RHS column.
+    A diagonal product has one entry for its entire vector. A failed status
+    always has None in the corresponding entry. The fingerprint identifies the checked
     program. The evidence describes the returned arrays before user mutation.
     """
 
     results: tuple[Result, ...]
-    bounds: tuple[tuple[ColumnBounds | None, ...] | None, ...]
+    bounds: tuple[tuple[ColumnBounds | ProductBound | None, ...] | None, ...]
     fingerprint: str
 
 

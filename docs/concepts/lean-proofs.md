@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals are numerical heuristics. The other
 915 default rules cite [Lean 4](https://lean-lang.org) theorems. Of these, 907 cite one of
-the 633 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
+the 634 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
 directly. The library is built on Mathlib and covers real and complex matrices. It has
 no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
 on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
@@ -93,16 +93,18 @@ Ordinary planning and `lean.prove` do not run a Lean process.
 
 `lean.prove(plan).coverage.bounds` lists emitted
 [`BoundObligation`](../reference/interop.md#structax.interop.lean.BoundObligation)
-records with the original input slots, output number, column count and
-standalone Lean source. `coverage.bound_gaps` identifies other outputs and
+records for solves and
+[`ProductObligation`](../reference/interop.md#structax.interop.lean.ProductObligation)
+records for diagonal products. Each includes original input slots, the output
+number and standalone Lean source. `coverage.bound_gaps` identifies other outputs and
 the reason each lacks a conditional guarantee. This partition is independent
 of `coverage.end_to_end`, which tracks exact equalities. Exporting source
 runs neither the checker nor the numerical tests. `lean.plan` checks the
 conditional theorem for the selected program. A call to `run` records the
-actual column evidence for that invocation.
+actual evidence for that invocation.
 
 `run.results` and `run.bounds` are tuples in output order, even for a single
-query. An unselected output has `None` in `run.bounds`. Each selected output
+query. An unselected output has `None` in `run.bounds`. Each selected solve
 has one entry per RHS column. A failed column has `None`. A successful column
 records the original input slots, the column number and exact fractions.
 The array values at the time of the call determine these numbers.
@@ -130,12 +132,69 @@ The general real and complex perturbation theorems also cover RHS-only
 and matrix-only changes. A relative RHS tolerance of $1/8$ can require
 a relative matrix change of $1/7$ for $A=b=1$ and $y=7/8$.
 
-`Structax.ErrorBounds.product` propagates absolute approximation errors on
-two factors in a submultiplicative norm. For error bounds $e_A,e_B$ and upper
-bounds $U_A,U_B$ on the exact factors it gives $e_A U_B+U_A e_B+e_A e_B$.
-That theorem covers exact multiplication of approximate factors. The checked
-diagonal path above uses exact input factors and the original residual.
-Validating arbitrary approximate product kernels remains open.
+### Products of rounded factors
+
+Use `lean.CheckedPlan` to verify an existing program. It accepts a single query
+or a flat tuple, including mixed solves and products. Check a saved plan again
+after loading. This checks the implementation you supplied and makes no claim
+about cheaper alternatives.
+
+```py
+from fractions import Fraction
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = stx.diag(np.array([3.0, 7.0]))
+    e = stx.diag(np.array([5.0, 9.0]))
+    query = stx.diagonal(stx.inv(d @ e))
+    checked = lean.CheckedPlan(stx.plan(query), lean_root="lean")
+    run = checked.run(query)
+    (bound,) = run.bounds[0]
+    assert bound is not None
+    a, b = bound.operands
+    assert a.error > 0 and b.error > 0 and bound.local_error > 0
+    y = Fraction(float(run.results[0].value[0]))
+    assert abs(y - Fraction(1, 15)) <= bound.error
+```
+
+The scope is the main diagonal of a product of two or more plain real
+NumPy diagonals or their inverses. Their vectors must have the same
+nonempty shape and float32 or float64 dtype. The final program must use
+elementwise multiplication and, for inverses, guarded reciprocals.
+Every product has a single status for the vector. A failed result has
+`(None,)` as its bound and NaNs in its value.
+
+`Structax.CheckedProduct.bounds_of_product` proves an implication for
+arbitrary vector lengths and arbitrary observed arithmetic results.
+The program must use the query's input slots, inverse flags and multiplicities.
+Its success condition must check the required nonzero diagonals and finiteness.
+The translator tracks full slices, the status joins, value guards and the
+failure mask. Lean checks the arithmetic tree with its instruction indices,
+including repeated edges. The interpreter observes those instructions during
+the same execution. Each reciprocal is compared to the exact inverse of its
+original binary input. For a multiply with observed inputs $\widehat A$,
+$\widehat B$ and output $C$, `local_error` is
+$\delta=\lVert C-\widehat A\widehat B\rVert_2$. All three are diagonal matrices,
+so this norm is the largest absolute entry of the difference.
+
+`Structax.ErrorBounds.product` supplies the propagation step. Given upper
+bounds $U_A,U_B$ on the exact factors and absolute error bounds $e_A,e_B$,
+the new `norm_upper` is $U_A U_B$ and `error` satisfies
+
+$$
+\lVert C-AB\rVert_2 \leq \delta + e_A U_B + U_A e_B + e_A e_B.
+$$
+
+A shared square uses the same observation twice in this formula.
+The execution checks the returned vector against the observed root.
+Missing or nonfinite evidence invalidates every dependent result. An upper
+bound may be large even when the status is `OK`. The product contract sets
+no accuracy threshold. As for solves, the Python translation, interpreter,
+NumPy kernels and rational checks are trusted. General matrix products,
+arbitrary compressed systems and stochastic confidence statements remain
+outside this contract.
 
 ## Selecting a plan with a proof requirement
 
@@ -165,8 +224,8 @@ with stx.use_backend("numpy"):
     print(selected.explain())
 ```
 
-The shared program runs once. Every selected output must meet the real
-NumPy diagonal solve contract above. Other outputs retain their ordinary
+The shared program runs once. Every selected output must meet one of the
+diagonal solve or product contracts above. Other outputs retain their ordinary
 checks. The full program must use the supported core array operations.
 For each selected output the proof follows all live instructions for its
 value, guards, status and diagnostics. Using a different RHS slot fails
@@ -187,8 +246,10 @@ a hardware profile. Both objectives require the same forward proof.
 The certificate makes no claim about the reverse pass.
 
 All programs pay for their own numerical checks. Each eligible program also
-reports `selected.rational_entries` as the maximum number of solution entries
-checked per execution. Identical outputs share the pass only when their
+reports `selected.rational_entries` as the total number of solution entries
+and distinct product elements to check. For a product this counts each input
+and arithmetic result once, even across multiple outputs. The final comparison
+to the returned vector is an additional pass. Identical outputs share the pass only when their
 coefficient slots, RHS, value, status and diagnostics agree. Each distinct
 coefficient also requires a pass over its factors. This count is reported separately
 because arbitrary precision time depends on the bits of the data.
@@ -197,7 +258,10 @@ because arbitrary precision time depends on the bits of the data.
 `max_attempts` (default 16) bounds the number of final programs submitted to
 the verifier, including unsupported translations. `timeout` (120 seconds)
 bounds search and checking together. Expansion and assembly check the deadline
-between stages and candidates. Each Lean process receives the remaining time,
+between stages and candidates. A large tuple can exhaust the deadline while
+ranking alternatives, before Lean starts. If you already have a suitable
+program, `lean.CheckedPlan` verifies it without enumerating alternatives.
+Each Lean process receives the remaining time,
 also capped by `attempt_timeout` when supplied. These budgets are independent
 of the planner's resource and exploration limits.
 
@@ -237,7 +301,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-633
+634
 ```
 
 ## The theorems behind a plan

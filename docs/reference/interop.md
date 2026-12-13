@@ -23,6 +23,8 @@ Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
 | `lean` | [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)`, [`Proof`](#structax.interop.lean.Proof) | Lean source for a plan's exact steps, and what it covers |
 | `lean` | [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, ...)` | Select a program under a forward proof requirement |
 | `lean` | [`VerifiedRun`](#structax.interop.lean.VerifiedRun), [`ColumnBounds`](#structax.interop.lean.ColumnBounds) | Inspect bounds and results together for each output and column |
+| `lean` | [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | Verify an existing program for a single query or a flat tuple |
+| `lean` | [`ProductObligation`](#structax.interop.lean.ProductObligation), [`ProductBound`](#structax.interop.lean.ProductBound) | Inspect the emitted theorem and the measured error for a diagonal product |
 | `lean` | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
 | `lean` | [`VerificationReport`](#structax.interop.lean.VerificationReport) | Inspect the objective, candidate counts and optimality |
 | `lean` | [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | Inspect one proposal's costs, outcome and rejection reason |
@@ -202,10 +204,12 @@ Install `structax[lineax]`.
 The boundary between what Lean proves and what is checked at run time is set out in
 [Lean proofs](../concepts/lean-proofs.md).
 
-Use [`CheckedDiagonalSolve.run`](#structax.interop.lean.CheckedDiagonalSolve.run)
+Use [`CheckedPlan`](#structax.interop.lean.CheckedPlan),
+[`CheckedDiagonalSolve.run`](#structax.interop.lean.CheckedDiagonalSolve.run)
 or [`VerifiedPlan.run`](#structax.interop.lean.VerifiedPlan.run) to retrieve
 the results and error bounds from the same call. In `run.bounds[i][j]`,
-`i` is the output index and `j` is the right-hand side column. Check
+`i` is the output index and `j` is the right-hand side column. A product
+has one bound at `run.bounds[i][0]` for its whole diagonal. Check
 `run.bounds[i]` first if some outputs were excluded from verification.
 See [reading the bounds](../concepts/lean-proofs.md#reading-the-bounds)
 for the exact inequalities.
@@ -234,6 +238,23 @@ for the exact inequalities.
       members: [outputs, source, fingerprint, rational_entries, run, results, explain]
 
 ::: structax.interop.lean.VerifiedRun
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.CheckedPlan
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      inherited_members: [run, rational_entries]
+      members: [run, rational_entries]
+
+::: structax.interop.lean.ProductObligation
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.ProductBound
     options:
       heading_level: 3
       show_root_full_path: false

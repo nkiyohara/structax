@@ -19,7 +19,7 @@ from ...result import Result
 from ...rules import Rules
 from ...rules.library import select
 from ._bounds import VerifiedRun
-from ._checked import CheckerProtocolError, _CheckedProgram, solve_targets
+from ._checked import CheckerProtocolError, _CheckedProgram, checked_targets
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,9 +27,9 @@ class VerifiedPlan:
     """A checked executable and the observations that determined its selection.
 
     `outputs` lists the certified roots in query order. `report` describes the
-    policies tried, their prices and offline checker time. The additional exact
-    residual check has a common upper workload of `rational_entries` entries per
-    execution for all policies of this query.
+    policies tried, their prices and offline checker time. `rational_entries` counts
+    the selected program's solve entries and distinct product witnesses.
+    Arbitrary-precision verification is separate from numerical kernel costs.
     """
 
     _execution: _CheckedProgram = field(repr=False)
@@ -52,7 +52,7 @@ class VerifiedPlan:
         return self._execution.rational_entries
 
     def run(self, query: Query | tuple[Query, ...], /) -> VerifiedRun:
-        """Run once, retaining exact residuals and per-column error bounds."""
+        """Run once, retaining the numerical evidence for every selected output."""
         return self._execution.run(query)
 
     @overload
@@ -62,15 +62,15 @@ class VerifiedPlan:
     def results(self, query: tuple[Query, ...], /) -> tuple[Result, ...]: ...
 
     def results(self, query: Query | tuple[Query, ...], /) -> Result | tuple[Result, ...]:
-        """Run the shared program once and revalidate the selected columns."""
+        """Run the shared program once and validate the selected results."""
         answers = self.run(query).results
         return answers if isinstance(query, tuple) else answers[0]
 
     def explain(self) -> str:
         """Show the scope, costs, rejections and conditional optimality claim."""
         return (
-            f"Exact forward diagonal solve, outputs {list(self.outputs)}, all RHS columns\n"
-            "Joint backward and squared forward bounds via rational residuals "
+            f"Checked forward diagonal outputs {list(self.outputs)}\n"
+            "Exact rational checks of solution columns and product witnesses "
             f"on up to {self.rational_entries} entries per call\n" + self.report.explain()
         )
 
@@ -92,11 +92,12 @@ def plan(
     timeout: float = 120,
     attempt_timeout: float | None = None,
 ) -> VerifiedPlan:
-    """Choose a minimum-cost program satisfying the checked diagonal solve contract.
+    """Choose a minimum-cost program satisfying the selected diagonal contracts.
 
-    Supply a single query or a flat tuple. By default all roots must be plain
-    NumPy diagonal solves with a matrix RHS. The coefficient may be a product
-    of plain diagonal factors. Use `outputs` to explicitly require
+    Supply a single query or a flat tuple. By default all roots must be
+    real NumPy diagonal solves with a matrix RHS or main diagonals of products
+    of diagonal factors and their inverses. A solve coefficient may be a
+    product of plain diagonal factors. Use `outputs` to explicitly require
     proofs for a nonempty subset of the zero-based output indices. Other outputs
     keep their ordinary statuses. All kernels must be supported. Each call
     expands alternatives afresh, ranks feasible final programs and passes
@@ -115,7 +116,7 @@ def plan(
     """
     chosen, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)
-    indices = tuple(t.output for t in solve_targets(layout, outputs))
+    indices = tuple(t.output for t in checked_targets(layout, outputs))
     if any(type(x) is not np.ndarray for x in arrays):
         raise Unsupported("Checked execution requires plain NumPy input arrays")
     if arguments is None:

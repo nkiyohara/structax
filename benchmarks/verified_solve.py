@@ -1,4 +1,4 @@
-"""Compare ordinary and Lean-constrained planning for the same NumPy solve.
+"""Compare ordinary and Lean-constrained diagonal solves and products.
 
 Run `python -m benchmarks.verified_solve` after building the Lean project.
 """
@@ -88,7 +88,39 @@ def sharing():
         )
 
 
+def products():
+    """Measure the additional passes for two distinct reciprocals and a shared square."""
+    d = np.linspace(3.0, 7.0, 64)
+    e = np.linspace(5.0, 9.0, 64)
+    print("\n### Product of rounded reciprocals, 64 rows")
+    print("Timings are medians of 20 warm executions in milliseconds.")
+    print("| Distinct inputs | Witnesses | Rational entries | Ordinary | Checked |")
+    print("| ---: | ---: | ---: | ---: | ---: |")
+    for other in (d, e):
+        query = stx.diagonal(stx.inv(stx.diag(d) @ stx.diag(other)))
+        plan = stx.plan(query)
+        checked = lean.CheckedPlan(plan, lean_root="lean")
+        first = checked.run(query)
+        (bound,) = first.bounds[0]
+        assert bound.local_error > 0 and all(f.error > 0 for f in bound.operands)
+        np.testing.assert_array_equal(first.results[0].value, plan.results(query).value)
+        distinct = 1 if other is d else 2
+        assert (bound.operands[0] is bound.operands[1]) == (distinct == 1)
+        (proof,) = lean.prove(plan).coverage.bounds
+        assert len(proof.instructions) == distinct + 1
+        assert checked.rational_entries == (distinct + len(proof.instructions)) * len(d)
+        ordinary, verified = [], []
+        for _ in range(20):
+            ordinary.append(timed(lambda: plan.results(query))[1])
+            verified.append(timed(lambda: checked.run(query))[1])
+        print(
+            f"| {distinct} | {len(proof.instructions)} | {checked.rational_entries} | "
+            f"{median(ordinary) * 1000:.3f} | {median(verified) * 1000:.3f} |"
+        )
+
+
 if __name__ == "__main__":
     with stx.use_backend("numpy"):
         compare()
         sharing()
+        products()

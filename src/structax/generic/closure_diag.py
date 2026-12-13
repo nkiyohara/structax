@@ -91,7 +91,12 @@ def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
     proof="Structax.Closure.diagonal_outer",
 )
 def diagonal_outer(query: DiagonalEntries) -> Array:
-    """Diagonal outer factors scale the corresponding entries of the inner diagonal."""
+    """Diagonal outer factors scale the corresponding entries of the inner diagonal.
+
+    For real diagonal factors, Structax.CheckedProduct.bounds_of_product
+    combines observed reciprocal and multiplication errors on the selected
+    forward program when checked execution is requested.
+    """
     parts = list(query.operator.factors)
     count = query.span()[2]
     scales = []

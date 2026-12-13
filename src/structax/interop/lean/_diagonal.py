@@ -1,4 +1,4 @@
-"""Lower a row-local solve and its column status to the independent Lean contract."""
+"""Checked diagonal solves and shared lowering for guarded diagonal programs."""
 
 from dataclasses import dataclass
 from math import isnan
@@ -18,7 +18,7 @@ from ._tensor import _number, _shape
 
 def _require(condition, message):
     if not condition:
-        raise Unsupported(f"Checked diagonal solve requires {message}")
+        raise Unsupported(f"Checked diagonal program requires {message}")
 
 
 def _fin(i: int) -> str:
@@ -170,8 +170,7 @@ def _entry(program, record):
     return "\n".join([*lines, f"  {result}"]), defs, guarded, masks
 
 
-def _status(program, record, defs, guarded, masks):
-    """Translate the actual join tree. The two numerical tests remain opaque Booleans."""
+def _solve_status(program, record, defs, guarded, masks):
     *diagonals, b = program.inputs
     d = diagonals[0]
     columns = _shape(b)[1:]
@@ -182,6 +181,12 @@ def _status(program, record, defs, guarded, masks):
         and all(_shape(x) == columns and x.dtype == d.dtype for x in diagnostics.values()),
         "per-column solve diagnostics",
     )
+    return _status(program, record, defs, guarded, masks, columns, diagnostics)
+
+
+def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None):
+    """Lower the returned status join. Numerical tests remain opaque Booleans."""
+    d = program.inputs[0]
     checks = set()
     names: dict[Value, str] = {}
     lines: list[str] = []
@@ -200,7 +205,7 @@ def _status(program, record, defs, guarded, masks):
             )
             return f"valid {_fin(masks[ins.inputs[0]])}"
         _require(_shape(value) == columns, "column checks")
-        if ins.op == "le":
+        if ins.op == "le" and diagnostics is not None:
             error, bound = ins.inputs
             _require(
                 error is diagnostics["backward_error"]
@@ -229,11 +234,19 @@ def _status(program, record, defs, guarded, masks):
             return names[value]
         _require(
             value.dtype == np.dtype("int32")
-            and value.per_column == bool(value.shape)
+            and (not columns or value.per_column == bool(value.shape))
             and _shape(value) in ((), columns),
             "scalar or per-column statuses",
         )
-        if defs[value].op == "maximum":
+        op = defs[value].op
+        if op == "constant" and not columns:
+            _require(_constant(defs, value) == Status.OK, "an initially successful status")
+            expression = "0"
+        elif op == "max" and not columns:
+            (source,) = defs[value].inputs
+            _require(not source.shape and not defs[value].static, "a scalar status reduction")
+            expression = visit(source)
+        elif op == "maximum":
             left, right = defs[value].inputs
             expression = f"max {visit(left)} {visit(right)}"
         else:
@@ -285,7 +298,7 @@ def solve_source(layout: InputLayout, program: Program) -> str:
         "a solution matrix with one status per column",
     )
     entry, defs, guarded, masks = _entry(program, record)
-    status = _status(program, record, defs, guarded, masks)
+    status = _solve_status(program, record, defs, guarded, masks)
     return (
         _SOURCE.replace("ARITY", str(len(inputs.diagonals)))
         .replace("FACTORS", inputs.indices)
@@ -294,7 +307,8 @@ def solve_source(layout: InputLayout, program: Program) -> str:
     )
 
 
-IMPORTS = """import Structax.CheckedSolve
+IMPORTS = """import Structax.CheckedProduct
+import Structax.CheckedSolve
 import Lean
 
 run_cmd IO.println s!"ready with Lean {Lean.versionString}"

@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "0fa65044a239279e242bd9a6d71af338addb2dee43eed0f0601b74326b15b7d0",
+  "source_sha256": "1d7bb5fc7822b73b7923766b07b898ae017e83e4c5f9a740afb5569029b45af5",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -111,6 +111,7 @@
     "Structax.BlockToeplitz.precision_covariance",
     "Structax.Boundary.diagonal_sandwich",
     "Structax.Boundary.spectral_form",
+    "Structax.CheckedProduct.bounds_of_product",
     "Structax.CheckedSolve.bounds_of_solve",
     "Structax.Closure.add_mulVec",
     "Structax.Closure.apply_hadamard_diagonal",

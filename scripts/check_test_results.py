@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 
 VERIFIED = "tests.architecture.test_verified_planning"
 BOUNDS = "tests.architecture.test_error_bounds"
+PRODUCTS = "tests.architecture.test_product_bounds"
 PUBLIC = "tests.architecture.test_public_api"
 JOINT = "tests.planner.test_joint_planning"
 CAPTURE = "tests.backends.test_torch_compile_contracts"
@@ -104,6 +105,24 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (PRODUCTS, "test_product_example"),
+        (PRODUCTS, "test_surrogate_residual_cannot_certify_the_original_solve"),
+        (PRODUCTS, "test_mixed_outputs_share_observations_but_keep_every_edge"),
+        (PRODUCTS, "test_cheaper_product_missing_a_factor_is_rejected"),
+        (PRODUCTS, "test_missing_or_changed_observations_cannot_pass"),
+        (PRODUCTS, "test_product_gaps_and_correlated_probes_stay_explicit"),
+        *(
+            (PRODUCTS, f"test_product_of_two_rounded_values_after_reload[{dtype}]")
+            for dtype in ("float32", "float64")
+        ),
+        *(
+            (PRODUCTS, f"test_lean_requires_original_product_and_observation_sites[{part}]")
+            for part in ("operand", "witness", "premise")
+        ),
+        *(
+            (PRODUCTS, f"test_unbound_product_is_refused_before_lean[{part}]")
+            for part in ("slice", "mask", "finite", "unit")
+        ),
         (BOUNDS, "test_bound_coverage_records_emission_and_per_root_gaps"),
         (BOUNDS, "test_solve_and_product_implications"),
         (BOUNDS, "test_shared_bounds_require_identical_operands_and_output"),

@@ -8,6 +8,7 @@ public import Structax.BlockBanded
 public import Structax.BlockBandedDeriv
 public import Structax.BlockToeplitz
 public import Structax.Boundary
+public import Structax.CheckedProduct
 public import Structax.CheckedSolve
 public import Structax.Closure
 public import Structax.CompatibleQZ

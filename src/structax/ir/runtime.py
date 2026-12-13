@@ -1,5 +1,6 @@
 """Running a program on a backend."""
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -7,7 +8,7 @@ import numpy as np
 from ..backends import Backend, snapshot
 from ..errors import Unsupported
 from ..kernels.declare import routine
-from .program import Output, Program, Region
+from .program import Instruction, Output, Program, Region
 
 Array = Any
 
@@ -93,19 +94,26 @@ def run_batch(program: Program, arrays: tuple[Array, ...], backend: Backend, *, 
     return tuple(map(read, program.results))
 
 
-def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[Any, ...]:
+def run(
+    program: Program,
+    arrays: tuple[Array, ...],
+    backend: Backend,
+    *,
+    observe: Callable[[Instruction, Array], None] | None = None,
+) -> tuple[Any, ...]:
     """The results of `program` for these input arrays.
 
     Each instruction is handed to the backend operation of its name, in order; a region
     is passed as a function of its parameters. The result is a pure function of
     `arrays` with static control flow, which the backend can compile, batch and
-    differentiate.
+    differentiate. An optional eager observer sees top-level instruction results
+    before their operands are released. It must treat all arrays as read-only.
     """
     values = dict(zip(program.inputs, arrays, strict=True))
     for slot, array in values.items():
         if isinstance(array, (np.ndarray, np.generic)):
             values[slot] = backend.bind_host_input(array, slot.dtype)
-    _execute(program.body, values, backend, program.releases)
+    _execute(program.body, values, backend, program.releases, observe)
 
     def read(result):
         value = result.value
@@ -119,7 +127,7 @@ def run(program: Program, arrays: tuple[Array, ...], backend: Backend) -> tuple[
     return tuple(read(result) for result in program.results)
 
 
-def _execute(body, values, backend, releases):
+def _execute(body, values, backend, releases, observe=None):
     def function(region):
         captures = {v: values[v] for v in region.captures}
         if backend.is_compiling():
@@ -149,6 +157,8 @@ def _execute(body, values, backend, releases):
         operands = tuple(function(v) if isinstance(v, Region) else values[v] for v in ins.inputs)
         result = routine(backend, ins.op)(*operands, **dict(ins.static))
         values.update(zip(ins.outputs, _leaves(result), strict=True))
+        if observe is not None:
+            observe(ins, result)
         del operands, result
         for value in release:
             del values[value]

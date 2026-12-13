@@ -87,6 +87,22 @@ class BoundObligation:
     source: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class ProductObligation:
+    """An emitted diagonal-product theorem, pending Lean and runtime checks.
+
+    `inverse` is parallel to `factor_slots`. `instructions` identifies the
+    distinct arithmetic witnesses in execution order in the shared program.
+    """
+
+    root: int
+    path: str | None
+    factor_slots: tuple[int, ...]
+    inverse: tuple[bool, ...]
+    instructions: tuple[int, ...]
+    source: str = field(repr=False)
+
+
 @dataclass(frozen=True)
 class CertificateGap:
     """An open obligation and the reason it could not be proved during export.

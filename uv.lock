@@ -3659,6 +3659,7 @@ torch = [
 [package.dev-dependencies]
 dev = [
     { name = "equinox" },
+    { name = "filelock" },
     { name = "import-linter" },
     { name = "mypy" },
     { name = "optax" },
@@ -3688,6 +3689,7 @@ provides-extras = ["torch", "lineax", "equinox", "flax"]
 [package.metadata.requires-dev]
 dev = [
     { name = "equinox", specifier = ">=0.13.8" },
+    { name = "filelock", specifier = ">=3.12" },
     { name = "import-linter", specifier = ">=2.17" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "optax", specifier = ">=0.2.9" },

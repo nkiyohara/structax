@@ -128,13 +128,19 @@ be inferred. Keep arrays out of layout metadata.
   distinct keys for forward and empty joint. Keep immutable request metadata
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
-  in `interop.lean` binds the diagonal solve obligation. Keep every policy
+  in `interop.lean` binds the diagonal solve or product obligations. Keep every policy
   through final assembly, including equal-price alternatives, and apply
   resource limits before checking. Rank the shared program with its checks
   and optionally price the selected reverse work. A rejection advances
   within the budget. An earlier timeout precludes an optimality claim.
   Bind evidence to the program, input layout and selected outputs. Keep
   ordinary compilation and caches independent of the verifier.
+* Bind each observed product intermediate to its instruction in the final
+  shared program. Check its operands and order against the query. Observe
+  selected arithmetic once per execution before last-use release. Account for
+  repeated operand edges separately, including the product of both error
+  bounds and the local multiplication error. Missing observations invalidate
+  dependent outputs. An emitted theorem alone cannot discharge a runtime check.
 * Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features

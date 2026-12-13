@@ -62,24 +62,30 @@ def _protected_divisor(ins, instructions):
     if ins.op != "where":
         return None
     predicate, x, fallback = ins.inputs
-    mask = instructions.get(predicate)
     unit = instructions.get(fallback)
+    if unit is None or unit.op != "constant" or dict(unit.static)["value"] != 1:
+        return None
+    return x if _finite_nonzero(predicate, instructions) is x else None
+
+
+def _finite_nonzero(predicate, instructions):
+    """Return the input whose entries both conjuncts validate."""
+    mask = instructions.get(predicate)
     if mask is None or mask.op != "logical_and":
         return None
     finite, different = map(instructions.get, mask.inputs)
     if finite is not None and finite.op == "ne":
         finite, different = different, finite
-    if finite is None or finite.op != "isfinite" or finite.inputs[0] is not x:
+    if finite is None or finite.op != "isfinite":
         return None
     if different is None or different.op != "ne":
         return None
+    (x,) = finite.inputs
     left, right = different.inputs
     if left is not x and right is not x:
         return None
     zero = instructions.get(right if left is x else left)
     if zero is None or zero.op != "constant" or dict(zero.static)["value"] != 0:
-        return None
-    if unit is None or unit.op != "constant" or dict(unit.static)["value"] != 1:
         return None
     return x
 
