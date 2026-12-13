@@ -200,14 +200,19 @@ evaluate and save work across several right-hand sides in reverse.
 |---|---|
 | `optimize="forward"` | None |
 | `optimize="joint"` | All differentiable inputs |
-| `optimize="joint", wrt=("theta",)` on a builder | Inputs that depend on the parameter named `theta` |
+| `optimize="joint", argnums=0` on a builder | Inputs that depend on its first parameter |
+| `optimize="joint", argnums=(0, 2)` on a builder | Inputs that depend on the first or third parameter |
 | `optimize="joint", wrt=(b,)` on a query | The bound array `b` |
-| `optimize="joint", wrt=()` | None, with a separate joint cache entry |
+| `optimize="joint"` and an empty tuple for the selector | None, with a separate joint cache entry |
 
-The string `"theta"` names a parameter before a call supplies its value.
-Here the diagonal depends on `theta` through an exponential. The plan
-prices the gradient for that input, and the derivative with respect to
-`b` is still available.
+`argnums` counts parameters from zero in the declared signature. A single
+integer and a one-element tuple have the same meaning. Passing keywords in
+a different order keeps their positions. A bound method starts at the first
+parameter after its receiver. Each variadic parameter counts as one container.
+
+Here the first parameter is `theta`. The diagonal depends on it through an
+exponential. The plan prices its reverse work, and the derivative with
+respect to `b` is still available.
 
 ```python
 import jax
@@ -215,7 +220,7 @@ import jax.numpy as jnp
 import structax as stx
 
 
-@stx.compute(optimize="joint", wrt=("theta",))
+@stx.compute(optimize="joint", argnums=0)
 def solve_scaled(theta, b):
     return stx.solve(stx.diag(jnp.exp(theta)), b)
 
@@ -223,6 +228,7 @@ def solve_scaled(theta, b):
 theta = jnp.log(jnp.array([2.0, 4.0]))
 b = jnp.array([6.0, 8.0])
 plan = solve_scaled.plan(theta, b)
+assert plan.objective.argnums == (0,)
 assert plan.objective.selected == (0,)
 db = jax.grad(lambda rhs: solve_scaled(theta, rhs).sum())(b)
 assert jnp.allclose(db, jnp.array([0.5, 0.25]))
@@ -233,10 +239,11 @@ assert rhs_plan.joint_cost.selected == (1,)
 ```
 
 For a query, pass an operator such as `K` or its bound array leaves.
-Matching uses object identity. An equal copy or an earlier input like
-`theta` has no link to the already constructed diagonal. Unknown names,
-selectors with no differentiable arrays and `wrt` on the forward objective
-raise `ValueError`. Keys, indices and statuses are excluded.
+A constructed query has no builder signature, so `wrt` matches operands by
+identity. An equal copy or an earlier input like `theta` has no link to the
+already constructed diagonal. Invalid positions, selectors with no
+differentiable arrays and selectors on the forward objective raise
+`ValueError`. Keys, indices and statuses are excluded.
 
 Keep builders pure. Structax traces JAX equations and observes PyTorch
 tensor operations, retaining all paths to shared arrays in nested arguments.

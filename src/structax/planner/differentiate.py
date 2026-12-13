@@ -71,8 +71,20 @@ class Origin:
 class Objective:
     optimize: str
     origins: tuple[Origin, ...]
-    wrt: frozenset[int] | None
+    requested: frozenset[int] | None
     names: tuple[str, ...] | None = None
+
+    @property
+    def argnums(self) -> tuple[int, ...] | None:
+        """Declared parameter positions for a builder, or None for all."""
+        if self.names is None or self.requested is None:
+            return None
+        return tuple(sorted(self.requested))
+
+    @property
+    def wrt(self) -> frozenset[int] | None:
+        """Bound query slots for an operand request."""
+        return self.requested if self.names is None else None
 
     @property
     def mask(self) -> tuple[int, ...] | None:
@@ -81,36 +93,38 @@ class Objective:
 
     @property
     def widened(self) -> bool:
-        return bool(self.wrt) and any(
-            o.dependencies.opaque and o.arguments.isdisjoint(self.wrt) for o in self.origins
+        return bool(self.requested) and any(
+            o.dependencies.opaque and o.arguments.isdisjoint(self.requested) for o in self.origins
         )
 
     @property
     def selected(self):
-        return tuple(o.slot.index for o in self.origins if o.selected(self.wrt))
+        return tuple(o.slot.index for o in self.origins if o.selected(self.requested))
 
     def explain(self):
         if self.optimize == "forward":
             return "optimize=forward"
-        requested = (
-            "all"
-            if self.wrt is None
-            else str([self.names[i] if self.names else i for i in sorted(self.wrt)])
-        )
+        if self.names is None:
+            request = "wrt=all" if self.requested is None else f"wrt={sorted(self.requested)}"
+        elif self.argnums is None:
+            request = "argnums=all"
+        else:
+            labels = [self.names[i] for i in self.argnums]
+            request = f"argnums={self.argnums}, parameters={labels}"
         slots = ", ".join(
-            f"slot {o.slot.index} ← {o.describe(self.wrt, self.names)}" for o in self.origins
+            f"slot {o.slot.index} ← {o.describe(self.requested, self.names)}" for o in self.origins
         )
-        return f"optimize=joint, wrt={requested}, slots={list(self.selected)}\n{slots}"
+        return f"optimize=joint, {request}, slots={list(self.selected)}\n{slots}"
 
 
 FORWARD = Objective("forward", (), None)
 
 
-def check_request(optimize, wrt):
+def check_request(optimize, selection, *, option="wrt"):
     if optimize not in ("forward", "joint"):
         raise ValueError("optimize must be forward or joint")
-    if optimize == "forward" and wrt is not None:
-        raise ValueError("wrt requires joint optimization")
+    if optimize == "forward" and selection is not None:
+        raise ValueError(f"{option} requires joint optimization")
 
 
 def slot_objective(layout, mask):
@@ -149,7 +163,7 @@ def operands(layout, arrays, optimize, wrt):
         leaves = [value for value in array_leaves(item) if inexact(value)]
         if not leaves:
             raise ValueError(
-                "wrt expects bound operands with differentiable arrays. Use names on @compute"
+                "wrt expects bound operands with differentiable arrays. Use argnums on @compute"
             )
         for value in leaves:
             if id(value) not in slots:
@@ -183,24 +197,33 @@ def _argument_paths(arguments):
     return tuple(inputs.values()), paths
 
 
-def _selection(wrt, count, sources, names=None):
-    if wrt is None:
-        return None
-    active = {p.index for deps in sources.values() for p in deps.paths}
+def argument_indices(request, count: int, option: str) -> frozenset[int]:
+    """Validate each index before deduplication. True, 1 and 1.0 compare equal."""
     try:
-        requested = tuple(wrt)
+        items = tuple(request)
     except TypeError as exc:
-        raise ValueError("wrt must be an iterable of argument indices") from exc
+        raise ValueError(f"{option} must be an iterable of argument indices") from exc
     chosen = set()
-    for i in requested:
-        # True, 1.0 and 1 compare equal. Check each item before set insertion.
+    for i in items:
         if isinstance(i, bool) or not isinstance(i, Integral) or not 0 <= int(i) < count:
-            raise ValueError(f"wrt must contain valid integer argument indices, got {i!r}")
-        if i not in active:
-            label = f"parameter {names[i]!r}" if names is not None else f"argument {i}"
-            raise ValueError(f"wrt {label} has no differentiable array leaves")
+            raise ValueError(
+                f"{option} expects zero-based integer argument indices below {count}, got {i!r}"
+            )
         chosen.add(int(i))
     return frozenset(chosen)
+
+
+def _check_active(chosen, sources, names=None):
+    if not chosen:
+        return
+    active = {p.index for deps in sources.values() for p in deps.paths}
+    missing = chosen - active
+    if missing:
+        i = min(missing)
+        if names is not None and i >= len(names):
+            raise ValueError(f"argnums index {i} is outside the bound signature")
+        label = f"wrt argument {i}" if names is None else f"argnums parameter {names[i]!r}"
+        raise ValueError(f"{label} has no differentiable array leaves")
 
 
 def _dependencies(inputs, sources):
@@ -220,7 +243,8 @@ def objective(layout, arrays, *, arguments, derived=(), optimize="forward", wrt=
     # Only immutable paths and slots survive in the report.
     arguments, derived = tuple(arguments), tuple(derived)
     _, sources = _argument_paths(arguments)
-    chosen = _selection(wrt, len(arguments), sources)
+    chosen = None if wrt is None else argument_indices(wrt, len(arguments), "wrt")
+    _check_active(chosen, sources)
     for output, inputs in derived:
         deps = _dependencies(inputs, sources)
         for leaf in array_leaves(output):
@@ -235,11 +259,11 @@ def objective(layout, arrays, *, arguments, derived=(), optimize="forward", wrt=
     return Objective(optimize, origins, chosen)
 
 
-def builder_inputs(arguments, names, wrt):
+def builder_inputs(arguments, names, argnums):
     """Snapshot paths and validate each selected parameter before running user code."""
     inputs, paths = _argument_paths(arguments)
-    indices = None if wrt is None else tuple(names.index(name) for name in wrt)
-    selected = _selection(indices, len(names), paths, names)
+    selected = None if argnums is None else frozenset(argnums)
+    _check_active(selected, paths, names)
     return inputs, tuple(paths[id(x)] for x in inputs), selected
 
 

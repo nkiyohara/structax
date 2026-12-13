@@ -115,15 +115,16 @@ be inferred. Keep arrays out of layout metadata.
   assembled program charges the entire mask and its dependencies against
   limits and includes them in its cost report.
 * Default to `optimize="forward"` and skip dependency tracing. For `joint`,
-  bind parameter names before a builder runs and operand identities at a
-  direct query boundary. Backend adapters propagate array dependencies.
+  bind zero-based `argnums` to the public signature before a builder runs.
+  Exclude a bound receiver. Use `wrt` for operand identities on direct queries.
+  Backend adapters propagate array dependencies.
   Record every source path before merging aliases. Distinguish a constant
   from an opaque dependency, widen a nonempty selection conservatively and
   keep the known paths. Only the experimental API accepts explicit edges.
 * Keep feasible contraction orders through joint and verified selection
   within the search budget. Charge shared forward work and one selected
   reverse pass under the same model and resource limits. Keep the actual
-  derivative independent of `wrt`. Key plans by the effective slots, with
+  derivative independent of the selection. Key plans by the effective slots, with
   distinct keys for forward and empty joint. Keep immutable request metadata
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
@@ -234,7 +235,7 @@ selection explicit in every execution environment.
    Every dependency must certify the combination. An unknown combination
    is ineligible. Structax sees the requested target and its own plan stages.
    Callers composing external JAX transforms must declare those requirements
-   before planning. The cost objective and `wrt` do not grant execution support.
+   before planning. The cost objective and its input hints do not grant execution support.
    A method's `required_dtypes` adds precision requirements independently of
    the final query dtype.
 

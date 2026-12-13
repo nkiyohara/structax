@@ -21,15 +21,11 @@ def selection(target: Objective) -> dict:
     """Keep external argument labels separate from the effective storage mask."""
     if target.optimize == "forward":
         return {"optimize": "forward"}
-    requested = (
-        None
-        if target.wrt is None
-        else [target.names[i] if target.names is not None else i for i in sorted(target.wrt)]
-    )
+    selector = "argnums" if target.names is not None else "wrt"
     return {
         "optimize": target.optimize,
         "names": None if target.names is None else list(target.names),
-        "wrt": requested,
+        selector: None if target.requested is None else sorted(target.requested),
         "selected": list(target.selected),
         "widened": target.widened,
         "origins": [
@@ -49,10 +45,12 @@ def _parameter_target(slots, record):
         isinstance(n, str) and n.isidentifier() for n in names
     ):
         raise ValueError("Invalid objective parameter names")
-    requested = record["wrt"]
-    if requested is not None and not set(requested).issubset(names):
-        raise ValueError("Unknown objective parameter in wrt")
-    wrt = None if requested is None else frozenset(names.index(n) for n in requested)
+    requested = record["argnums"]
+    if requested is not None and any(
+        type(i) is not int or not 0 <= i < len(names) for i in requested
+    ):
+        raise ValueError("Invalid objective argnums index")
+    chosen = None if requested is None else frozenset(requested)
     origins = []
     for slot, data in zip(slots, record["origins"], strict=True):
         paths = set()
@@ -63,7 +61,7 @@ def _parameter_target(slots, record):
         if type(data["opaque"]) is not bool:
             raise ValueError("Invalid objective opacity")
         origins.append(Origin(slot, Dependencies(frozenset(paths), data["opaque"])))
-    return Objective("joint", tuple(origins), wrt, names)
+    return Objective("joint", tuple(origins), chosen, names)
 
 
 def restore_selection(layout, assembled, record, price, tuning) -> Objective:

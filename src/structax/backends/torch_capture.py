@@ -15,7 +15,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from inspect import getclosurevars, isroutine
 from sys import stdlib_module_names
-from types import CellType, CodeType, FunctionType, ModuleType, SimpleNamespace
+from types import CellType, CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
 from typing import Any
 
 from torch import SymBool, SymFloat, SymInt
@@ -149,10 +149,14 @@ def _capture_layout(computed, select_backend):
 
 
 @nonstrict_trace
-def _evaluate(computed, args, kwargs, state):
+def _evaluate(computed, args, kwargs, state, bound):
     try:
         build = _bind(computed.build_queries, state, computed.bind_factory)
         positional = tuple(_received(value) for value in args)
+        if bound:
+            # Match the eager public signature. A bound receiver is never argument zero.
+            build = MethodType(build, positional[0])
+            positional = positional[1:]
         keywords = {name: _received(value) for name, value in kwargs.items()}
         return computed.execute(build, positional, keywords)
     except Exception as error:
@@ -297,6 +301,6 @@ def compiled_compute(computed, receiver, args, kwargs, select_backend):
     state = _read(computed.build_queries, layout)
     _begin_trial()
     try:
-        return _evaluate(computed, args, kwargs, state)
+        return _evaluate(computed, args, kwargs, state, receiver is not None)
     finally:
         _raise_failure()

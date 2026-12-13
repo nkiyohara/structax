@@ -117,13 +117,13 @@ def test_discrete_parameter_and_untracked_numpy_derivation():
         def build(theta, b, *, shift=1):
             return stx.solve(stx.diag(np.exp(theta) + shift), b)
 
-        f = stx.compute(build, optimize="joint", wrt=("b",))
+        f = stx.compute(build, optimize="joint", argnums=1)
         target = f.plan(t, b=b).objective
         assert target.widened and target.selected == (0, 1)
         assert "opaque (widened)" in f.explain(t, b=b)
-        empty = stx.compute(build, optimize="joint", wrt=()).plan(t, b)
+        empty = stx.compute(build, optimize="joint", argnums=()).plan(t, b)
         assert empty.objective.selected == () and not empty.objective.widened
-        invalid = stx.compute(build, optimize="joint", wrt=("shift",))
+        invalid = stx.compute(build, optimize="joint", argnums=2)
         with pytest.raises(ValueError, match="shift.*differentiable"):
             invalid(t, b)
 
@@ -182,13 +182,16 @@ def test_traced_builder_tracks_aliases_and_many_to_one_edges(autodiff_backend):
         return stx.solve(stx.diag(xp.exp(config["theta"][0] + x)), b)
 
     config = {"theta": [theta, theta], "steps": 3}
-    views = [stx.compute(build, optimize="joint", wrt=(key,)) for key in ("config", "x", "b")]
+    views = [stx.compute(build, optimize="joint", argnums=i) for i in range(3)]
     first, second, third = [fn.plan(config, x, b=b) for fn in views]
     assert first.objective.origins[0].arguments == {0, 1}
     assert first.objective.selected == second.objective.selected == (0,)
     assert third.objective.selected == (1,)
     assert first._assembled is second._assembled
-    assert "wrt=['config']" in first.explain() and "wrt=['x']" in second.explain()
+    assert (
+        "argnums=(0,), parameters=['config']" in first.explain()
+        and "argnums=(1,), parameters=['x']" in second.explain()
+    )
     assert "config['theta'][0]" in first.explain() and "config['theta'][1]" in first.explain()
     assert not first.objective.widened
     tied = views[-1].plan(config, b, b=b)
@@ -198,7 +201,7 @@ def test_traced_builder_tracks_aliases_and_many_to_one_edges(autodiff_backend):
 
 
 def test_known_constant_is_distinct_from_opaque_storage():
-    @stx.compute(optimize="joint", wrt=("b",))
+    @stx.compute(optimize="joint", argnums=0)
     def build(b):
         return stx.solve(stx.diag(jnp.ones(b.shape)), b)
 
@@ -214,14 +217,14 @@ def test_scaled_solve_prices_theta_and_differentiates_both_inputs(autodiff_backe
     t, rhs = np.linspace(-1.0, 1.0, 4), np.arange(1.0, 5.0)
     theta, b = case.array(t), case.array(rhs)
 
-    @stx.compute(optimize="joint", wrt=("theta",))
+    @stx.compute(optimize="joint", argnums=0)
     def solve(theta, b):
         return stx.solve(stx.diag(xp.exp(theta)), b)
 
     plan = solve.plan(theta, b)
     assert "slot 0 ← theta" in solve.explain(theta, b)
     assert solve.cost(theta, b).joint.selected == plan.objective.selected == (0,)
-    assert "wrt=" in solve.diagram(theta, b).to_mermaid()
+    assert "argnums=(0,)" in solve.diagram(theta, b).to_mermaid()
     assert not plan.objective.widened
     np.testing.assert_allclose(to_host_array(solve.results(theta, b).value), rhs * np.exp(-t))
     if case.name == "jax":
@@ -245,7 +248,7 @@ def test_public_joint_product_keeps_unselected_matrix_gradients(autodiff_backend
 
     @stx.compute(
         optimize="joint",
-        wrt=("x", "y"),
+        argnums=(2, 3),
         limits=stx.Limits(max_dense_entries=16, max_column_loops=0),
     )
     def pair(a, b, x, y):
@@ -279,7 +282,7 @@ def test_public_joint_product_keeps_unselected_matrix_gradients(autodiff_backend
 
 
 def test_jax_nesting_and_tied_inputs_keep_independent_tangent_slots():
-    @stx.compute(optimize="joint", wrt=("d",))
+    @stx.compute(optimize="joint", argnums=0)
     def f(d, b):
         return stx.solve(stx.diag(d), b)
 
@@ -336,7 +339,7 @@ def test_host_conversion_widens_even_when_the_other_operand_is_known(autodiff_ba
     theta = autodiff_backend.array(np.arange(1.0, 4.0))
     b = autodiff_backend.array(np.ones(3))
 
-    @stx.compute(optimize="joint", wrt=("theta",))
+    @stx.compute(optimize="joint", argnums=0)
     def solve(theta, b):
         return stx.solve(stx.diag(b + float(theta[0])), b)
 
@@ -352,7 +355,7 @@ def test_compiled_builder_helper_keeps_independent_dependencies():
     def inputs(t, b):
         return jnp.exp(t), 2 * b
 
-    @stx.compute(optimize="joint", wrt=("t",))
+    @stx.compute(optimize="joint", argnums=0)
     def solve(t, b):
         d, rhs = inputs(t, b)
         return stx.solve(stx.diag(d), rhs)
@@ -368,7 +371,7 @@ def test_batch_charges_every_lane_for_both_passes():
     def solve(d, b):
         return stx.solve(stx.diag(d), b)
 
-    @stx.compute(optimize="joint", wrt=("b",))
+    @stx.compute(optimize="joint", argnums=1)
     def mapped(t, b):
         return stx.batch(solve, jnp.exp(t), b)
 
@@ -389,7 +392,7 @@ def test_batch_charges_every_lane_for_both_passes():
 
 
 def test_rng_keys_cannot_be_selected_or_silently_forwarded():
-    @stx.compute(optimize="joint", wrt=("key",))
+    @stx.compute(optimize="joint", argnums=1)
     def sample(d, key):
         return stx.diag(d) @ jax.random.normal(key, d.shape)
 
@@ -400,3 +403,33 @@ def test_rng_keys_cannot_be_selected_or_silently_forwarded():
     q = stx.diag(d) @ jnp.arange(3.0)
     with pytest.raises(ValueError, match="wrt.*differentiable"):
         stx.plan(q, optimize="joint", wrt=(key,))
+
+
+@pytest.mark.parametrize("bad", [-1, 2, 1.0, True, (1, True), (0, "b"), "theta", [0]])
+def test_argnums_invalid_positions_fail_before_calling_the_builder(bad):
+    def build(theta, b):
+        pytest.fail("invalid selection reached the builder")
+
+    with pytest.raises(ValueError, match="argnums"):
+        stx.compute(build, optimize="joint", argnums=bad)
+
+
+def test_argnums_bind_signature_positions_before_arrays_and_canonicalize_order():
+    @stx.compute(optimize="joint", argnums=(2, 0, 2))
+    def scale(x, y, *, z):
+        return stx.diag(x * y) @ z
+
+    x, y, z = jnp.ones(3), jnp.arange(3.0), jnp.full(3, 2.0)
+    plan = scale.plan(z=z, y=y, x=x)
+    assert scale.plan(x, y, z=z) is plan
+    assert scale.argnums == plan.objective.argnums == (0, 2)
+    assert plan.objective.selected == (0, 1)
+    assert plan.objective.origins[0].arguments == {0, 1}
+    assert "parameters=['x', 'z']" in plan.explain()
+    assert jnp.allclose(scale(y=y, x=x, z=z), 2 * y)
+    with pytest.raises(ValueError, match="argnums requires joint"):
+        stx.compute(scale.build_queries, argnums=0)
+    with pytest.raises(ValueError, match="argnums.*builder"):
+        stx.compute(stx.diag(x) @ y, optimize="joint", argnums=0)
+    with pytest.raises(ValueError, match="wrt.*argnums"):
+        stx.compute(scale.build_queries, optimize="joint", argnums=0, wrt=(x,))

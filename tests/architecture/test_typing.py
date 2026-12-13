@@ -90,7 +90,7 @@ def test_consumer_static_result_types(tmp_path, tool):
         assert_type(answer, stx.Result[Any])
         assert_type(stx.results(rhs, optimize="joint", wrt=(b,)), stx.Result[Any])
 
-        @stx.compute(optimize="joint", wrt=("theta",))
+        @stx.compute(optimize="joint", argnums=0)
         def scaled(theta: jax.Array, y: jax.Array) -> stx.Query:
             return stx.solve(stx.diag(jnp.exp(theta)), y)
 
@@ -144,6 +144,8 @@ def test_consumer_static_result_types(tmp_path, tool):
         "answer.stauts",
         "stx.Library.compose(7)",
         'stx.compute(optimize="joint", wrt=(0,))',
+        'stx.compute(optimize="joint", argnums=("theta",))',
+        'stx.compute(rhs, optimize="joint", argnums=0)',
         'stx.plan(rhs, optimize="auto")',
         "stx.compute([1, 'bad'])",
         "stx.compute('bad')",

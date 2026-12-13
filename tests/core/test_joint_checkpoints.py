@@ -64,7 +64,7 @@ def test_disk_cache_partitions_by_mask_and_rebinds_requested_names(tmp_path, mon
 def test_named_paths_aliases_and_widening_survive_reload(tmp_path):
     with stx.use_backend("numpy"):
 
-        @stx.compute(optimize="joint", wrt=("rhs",))
+        @stx.compute(optimize="joint", argnums=1)
         def solve(config, rhs):
             return stx.solve(stx.diag(np.exp(config["theta"])), rhs)
 
@@ -77,13 +77,16 @@ def test_named_paths_aliases_and_widening_survive_reload(tmp_path):
         assert p.joint_cost == restored.joint_cost
         assert plan_summary(restored) == plan_summary(p)
         assert restored.explain() == p.explain()
-        assert plan_summary(p)["objective"]["wrt"] == ["rhs"]
+        assert plan_summary(p)["objective"]["argnums"] == [1]
+        assert plan_summary(p)["objective"]["names"] == ["config", "rhs"]
         assert "opaque (widened)" in restored.explain()
 
 
-@pytest.mark.parametrize("field", ["wrt", "opaque", "slot", "paths", "selected", "optimize"])
+@pytest.mark.parametrize(
+    "field", ["wrt", "argnums", "opaque", "slot", "paths", "selected", "optimize"]
+)
 def test_policy_corruption_with_valid_transport_checksum_fails(tmp_path, field):
-    @stx.compute(optimize="joint", wrt=("theta",))
+    @stx.compute(optimize="joint", argnums=0)
     def solve(theta, b):
         return stx.solve(stx.diag(jnp.exp(theta)), b)
 
@@ -94,6 +97,8 @@ def test_policy_corruption_with_valid_transport_checksum_fails(tmp_path, field):
     origin = objective["origins"][0]
     if field == "wrt":
         objective[field] = ["b"]
+    elif field == "argnums":
+        objective[field] = [1]
     elif field == "opaque":
         origin[field] = 1
     elif field == "slot":
@@ -110,7 +115,7 @@ def test_policy_corruption_with_valid_transport_checksum_fails(tmp_path, field):
 
 
 def test_named_selection_round_trips_across_processes(tmp_path):
-    @stx.compute(optimize="joint", wrt=("params",))
+    @stx.compute(optimize="joint", argnums=0)
     def solve(params, b):
         return stx.solve(stx.diag(jnp.exp(params["theta"])), b)
 
@@ -130,7 +135,8 @@ with jax.enable_x64(True):
     p = load_plan(sys.argv[1])
     assert p.objective.selected == (0,)
     text = p.explain()
-    assert "wrt=['params']" in text
+    assert "argnums=(0,), parameters=['params']" in text
+    assert p.objective.argnums == (0,)
     assert "params['theta']" in text and "params['tied']" in text
     def apply(t,b):
         return p(stx.solve(stx.diag(jnp.exp(t)), b))

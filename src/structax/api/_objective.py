@@ -1,4 +1,4 @@
-"""Bind parameter names before building queries and retain every shared array path."""
+"""Bind parameter positions before building queries and retain every shared array path."""
 
 from dataclasses import replace
 from inspect import BoundArguments, signature
@@ -6,22 +6,18 @@ from inspect import BoundArguments, signature
 from ..backends import backend_of
 from ..fields import map_leaves
 from ..ir.layout import bind_inputs
-from ..planner.differentiate import FORWARD, builder_inputs, builder_objective
+from ..planner.differentiate import FORWARD, argument_indices, builder_inputs, builder_objective
 from ..planner.structure import Batch, separate_inputs
 
 
-def parameter_names(signature, wrt):
-    if wrt is None:
+def parameter_numbers(function, argnums):
+    if argnums is None:
         return None
-    if not isinstance(wrt, (tuple, list)) or not all(isinstance(k, str) for k in wrt):
-        raise ValueError('On @compute use parameter names, for example wrt=("theta",)')
-    for name in wrt:
-        if name not in signature.parameters:
-            raise ValueError(f"Unknown wrt parameter {name!r} for {signature}")
-    return tuple(name for name in signature.parameters if name in wrt)
+    request = argnums if isinstance(argnums, tuple) else (argnums,)
+    return tuple(sorted(argument_indices(request, len(signature(function).parameters), "argnums")))
 
 
-def build_request(function, args, kwargs, optimize, wrt):
+def build_request(function, args, kwargs, optimize, argnums):
     """Bind the actual call, including defaults supplied by a graph compiler."""
     if optimize == "forward":
         query = function(*args, **kwargs)
@@ -32,7 +28,7 @@ def build_request(function, args, kwargs, optimize, wrt):
     bound.apply_defaults()
     names = tuple(bound.arguments)
     arguments = tuple(bound.arguments.values())
-    inputs, paths, selected = builder_inputs(arguments, names, wrt)
+    inputs, paths, selected = builder_inputs(arguments, names, argnums)
 
     def build(*values):
         replacements = {id(x): y for x, y in zip(inputs, values, strict=True)}

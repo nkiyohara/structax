@@ -33,9 +33,9 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 ## Optimization objective
 
 `compute`, `results`, `plan`, `cost` and `explain` default to
-`optimize="forward"`. For `optimize="joint"`, `wrt` selects which reverse
-work to price. Use parameter names on a decorated builder and bound operands
-on a query. The [planning guide](../guide/planning-and-limits.md#choosing-the-optimization-objective)
+`optimize="forward"`. For `optimize="joint"`, select the reverse work to
+price with `argnums=0` or `argnums=(0, 2)` on a decorated builder. Use
+`wrt=(K,)` for bound operands on a query. The [planning guide](../guide/planning-and-limits.md#choosing-the-optimization-objective)
 covers aliases, opaque dependencies and limits.
 
 `Plan.objective` records the request and selected slots. For joint plans,

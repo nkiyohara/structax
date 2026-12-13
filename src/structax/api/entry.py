@@ -32,7 +32,7 @@ from ..result import Result
 from ..rules import Rules
 from ..rules.library import Library, select
 from ._batch_cost import _batch_cost
-from ._objective import build_request, parameter_names
+from ._objective import build_request, parameter_numbers
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
 from .defaults import default_rules
@@ -76,17 +76,17 @@ class _ComputePolicy(Generic[_P]):
     limits: Limits
 
     optimize: Literal["forward", "joint"]
-    wrt: tuple[str, ...] | None
+    argnums: tuple[int, ...] | None
 
     def __init__(
-        self, function, *, errors, verify_residuals, rules, limits, optimize="forward", wrt=None
+        self, function, *, errors, verify_residuals, rules, limits, optimize="forward", argnums=None
     ):
-        check_request(optimize, wrt)
+        check_request(optimize, argnums, option="argnums")
         if optimize == "joint":
-            wrt = parameter_names(signature(function), wrt)
+            argnums = parameter_numbers(function, argnums)
 
         def execute(build, args, kwargs):
-            query, layout, arrays, objective = build_request(build, args, kwargs, optimize, wrt)
+            query, layout, arrays, objective = build_request(build, args, kwargs, optimize, argnums)
             planned = _choose(query, layout, arrays, objective, rules, limits, verify_residuals)
             return planned(query, errors=... if errors is None else errors)
 
@@ -99,7 +99,7 @@ class _ComputePolicy(Generic[_P]):
             ("rules", rules),
             ("limits", limits),
             ("optimize", optimize),
-            ("wrt", wrt),
+            ("argnums", argnums),
         ):
             object.__setattr__(self, name, value)
         for name in ("__name__", "__qualname__", "__module__", "__doc__", "__annotations__"):
@@ -131,7 +131,7 @@ class _ComputePolicy(Generic[_P]):
 
     def _build_and_plan(self, args, kwargs):
         query, layout, arrays, objective = build_request(
-            self.build_queries, args, kwargs, self.optimize, self.wrt
+            self.build_queries, args, kwargs, self.optimize, self.argnums
         )
         try:
             return query, _choose(
@@ -233,7 +233,7 @@ class ComputeFunction(_ComputePolicy[_P]):
             "rules": self.rules,
             "limits": self.limits,
             "optimize": self.optimize,
-            "wrt": self.wrt,
+            "argnums": self.argnums,
         }
 
     def __reduce__(self):
@@ -278,7 +278,7 @@ def compute(
     /,
     *,
     optimize: Literal["forward", "joint"] = ...,
-    wrt: tuple[str, ...] | None = ...,
+    argnums: int | tuple[int, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -291,7 +291,7 @@ def compute(
 def compute(
     *,
     optimize: Literal["forward", "joint"] = ...,
-    wrt: tuple[str, ...] | None = ...,
+    argnums: int | tuple[int, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -307,6 +307,7 @@ def compute(
     errors: Literal["nan", "raise"] = ...,  # type: ignore[assignment]
     verify_residuals: bool = True,
     optimize: Literal["forward", "joint"] = "forward",
+    argnums: int | tuple[int, ...] | None = None,
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
     library: Library | None = None,
@@ -346,9 +347,11 @@ def compute(
             value marked `OK` is still finite.
         optimize: Price evaluation alone (the default) or include one reverse
             pass with ``"joint"``.
-        wrt: In joint mode, price the selected inputs. Use parameter names on a
-            builder and bound operands on a query. Omit for all differentiable
-            inputs. This hint leaves supported gradients available.
+        argnums: For a joint builder, the zero-based position or tuple of
+            positions in its signature, excluding a bound receiver. Omit to
+            price all differentiable inputs. Gradients remain available for
+            unselected inputs.
+        wrt: For a joint query, a tuple of bound operands such as ``(K,)``.
         rules: The rules to plan with.
         library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use. A plan that needs more is not
@@ -376,16 +379,20 @@ def compute(
     else:
         raise ValueError('errors must be "nan" or "raise"')
     if queries is ... or _is_builder(queries):
+        if wrt is not None:
+            raise ValueError("wrt selects bound query operands. Use argnums on a builder")
         decorate = partial(
             ComputeFunction,
             optimize=optimize,
-            wrt=wrt,
+            argnums=argnums,
             errors=policy,
             verify_residuals=verify_residuals,
             rules=rules,
             limits=limits,
         )
         return decorate if queries is ... else decorate(queries)
+    if argnums is not None:
+        raise ValueError("argnums selects builder parameters. Use wrt on a bound query")
     planned = plan(
         queries,
         optimize=optimize,

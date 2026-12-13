@@ -56,6 +56,7 @@ REQUIRED = {
             "test_torch_fullgraph_many_compute_functions_and_bound_methods",
         ),
         (CAPTURE, "test_parallel_compilation_of_one_builder_keeps_inputs_separate"),
+        (CAPTURE, "test_argnums_excludes_the_bound_receiver_in_eager_and_compiled_calls"),
         (CAPTURE, "test_compiled_builder_rejects_untracked_or_cyclic_state_before_execution"),
         *(
             (CAPTURE, f"{name}[{compiler}]")

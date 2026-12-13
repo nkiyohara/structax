@@ -849,7 +849,7 @@ def test_independent_plan_compilation_budgets_are_enforced():
 def test_compiled_joint_builder_reads_current_defaults(compiler):
     initial = tensor([1, 2, 3])
 
-    @stx.compute(optimize="joint", wrt=("d",))
+    @stx.compute(optimize="joint", argnums=1)
     def scale(b, *, d=initial):
         return stx.diag(d) @ b
 
@@ -860,3 +860,23 @@ def test_compiled_joint_builder_reads_current_defaults(compiler):
     scale.build_queries.__kwdefaults__["d"] = replacement
     torch.testing.assert_close(compiled(x), replacement * x)
     torch.testing.assert_close(compiled(x, d=initial), initial * x)
+
+
+def test_argnums_excludes_the_bound_receiver_in_eager_and_compiled_calls():
+    class Model:
+        def __init__(self):
+            self.shift = 2.0
+
+        @stx.compute(optimize="joint", argnums=0)
+        def solve(self, theta, rhs):
+            return stx.solve(stx.diag(torch.exp(theta) + self.shift), rhs)
+
+    model = Model()
+    theta, rhs = tensor([0.1, 0.2]), tensor([3, 4])
+    target = model.solve.plan(theta, rhs).objective
+    assert target.names == ("theta", "rhs")
+    assert target.selected == (0,)
+    compiled = torch.compile(
+        model.solve, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+    )
+    torch.testing.assert_close(compiled(theta, rhs), rhs / (torch.exp(theta) + model.shift))
