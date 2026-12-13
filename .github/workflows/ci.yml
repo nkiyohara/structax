@@ -103,7 +103,8 @@ jobs:
           checked=(
             src/structax/api/_objective.py
             src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
-            src/structax/interop/lean/{_checked,_diagonal,_operations,_planning,_ssa,_symbolic}.py
+            src/structax/interop/lean/{_certificates,_checked,_diagonal,_operations,_planning}.py
+            src/structax/interop/lean/{_rewrites,_ssa,_symbolic,_tensor}.py
             src/structax/planner/{differentiate,verification}.py
             src/structax/serialization/objectives.py
           )
@@ -343,6 +344,7 @@ jobs:
         run: |
           git show "$COMPARATOR:scripts/comparator/emit.py" |
             uv run --no-sync python -I - > "$RUNNER_TEMP/StructaxContracts.lean"
+          (cd lean && lake env lean -DwarningAsError=true "$RUNNER_TEMP/StructaxContracts.lean")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: generated-lean

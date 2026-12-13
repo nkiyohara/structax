@@ -1,0 +1,13 @@
+module
+
+public meta import Lean.Meta.Tactic.Simp.RegisterCommand
+
+public meta section
+
+register_simp_attr structax_sum
+register_simp_attr structax_product
+register_simp_attr structax_ldu
+register_simp_attr structax_kron_add
+register_simp_attr structax_kron_mul
+register_simp_attr structax_unit_block
+register_simp_attr structax_inverse

@@ -405,29 +405,39 @@ The solve and the contraction are certified: `plan_certificate_0` and
 holds between its output and the trace; it is reported as a numerical specification
 instead, with the theorem that supports it, $\operatorname{tr} A = \mathbb E[z^{\mathsf H} A z]$.
 
-The certificate for the diagonal solve reads, in part:
+The diagonal solve generates a proposition for its input conditions and an
+equality under those conditions. Here is the start of the declaration.
 
 ```text
-theorem plan_certificate_0 {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ)
+structure plan_certificate_0_Conditions {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ) : Prop where
     (nonzero_0 : ((x0 0) : 𝕜) ≠ (0 : 𝕜))
-    (nonzero_1 : ((x0 1) : 𝕜) ≠ (0 : 𝕜)) :
+    (nonzero_1 : ((x0 1) : 𝕜) ≠ (0 : 𝕜))
+
+variable {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ)
+theorem plan_certificate_0 :
+    plan_certificate_0_Conditions (𝕜 := 𝕜) x0 x1 →
 ```
 
-`x0` is the stored diagonal and `x1` the right-hand side. The hypotheses `nonzero_0` and
-`nonzero_1` are the plan's *premises*: facts about the values in your arrays that the
-proof needs and that Lean cannot know. Each is a `Premise` with a name, its Lean
-statement and its origin, here "Exact invertibility of a diagonal entry". A premise is
-never proved; at run time, the plan checks it instead, and a zero diagonal entry gives
-the status `UNRESOLVED`, not a number.
+`x0` holds the diagonal and `x1` holds the right-hand side. Each `Premise`
+records a name, a Lean statement, its origin and the runtime evidence.
+A zero entry makes this solve return `UNRESOLVED`. Other plans may rely on
+properties supplied by the caller without checking them at run time.
 
-Save `proof.source` to a file and check it from the `lean/` directory:
+The conditions record the full domain of the selected plan. A particular
+equality can hold on a larger domain. For example, cancellation of a guarded
+divisor uses `conditions.nonzero_0` for the first entry. A property used only
+to select a plan can appear in the conditions without being used by the
+algebraic proof. When calling a generated conditional theorem from Lean,
+pass the conditions together, for example `⟨h0, h1⟩` for this solve.
+
+Save `proof.source` to a file and check it from the `lean/` directory.
 
 ```text
-lake env lean Certificate.lean
+lake env lean -DwarningAsError=true Certificate.lean
 ```
 
-The certificate is a proof only once Lean accepts it. The exporter writes the statement
-and a proof script; Lean checks both.
+The certificate is a proof only once Lean accepts the source. The tests
+compile the generated declarations with warnings promoted to errors.
 
 ## Checking the statement itself
 

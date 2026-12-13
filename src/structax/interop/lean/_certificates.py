@@ -1,22 +1,27 @@
 """Generate exact root, differential, and tensor rewrite certificates."""
 
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from math import prod
 
 from ...errors import PlanningError, Unsupported
+from ...ir import Value
 from ...operators import same
 from ...planner.differential import differentiable, primal_query
 from ...planner.goals import make_query
 from ...planner.report import output_keys
+from ...rules import Rule
 from ._manifest import Certificate, CertificateGap, Premise, Validation
-from ._matrix import _theorem
 from ._premises import _PlanPremises
 from ._provenance import _certificate_provenance, _certificate_steps, _derivative_steps
-from ._ssa import _program_terms, _scalars, _value_term
+from ._ssa import _program_terms, _scalar, _value_term
 from ._symbolic import _symbolic_obligation
 from ._tensor import (
     _conjugate,
     _coordinates,
+    _direction,
+    _dual,
     _matrix_entries,
     _pointwise,
     _query_entries,
@@ -24,21 +29,23 @@ from ._tensor import (
     _shape,
     _sum_tensor,
     _Tensor,
+    _Term,
     _unary,
 )
 
 
-def _expression(tensor, attribute="text"):
+def _expression(tensor) -> _Term:
     # The finite certificate makes every coordinate equality explicit. Large or
     # non-static index domains need a symbolic certificate rather than expansion.
     if prod(tensor.shape) > 256:
         raise Unsupported("the exact tensor certificate would expand more than 256 coordinates")
-    terms = [getattr(_scalars(tensor).at(i), attribute) for i in _coordinates(tensor.shape)]
-    if sum(map(len, terms)) > 12_000:
+    terms = [_scalar(tensor.at(i)).value for i in _coordinates(tensor.shape)]
+    if sum(len(term.text) for term in terms) > 12_000:
         raise Unsupported("the exact contraction exceeds the coordinate proof size limit")
     if not tensor.shape:
-        return f"({terms[0]} : 𝕜)"
-    return f"(![{', '.join(terms)}] : Fin {prod(tensor.shape)} → 𝕜)"
+        return _Term.combine(f"({terms[0]} : 𝕜)", *terms)
+    entries = ", ".join(map(str, terms))
+    return _Term.combine(f"(![{entries}] : Fin {prod(tensor.shape)} → 𝕜)", *terms)
 
 
 class _CertificateContext:
@@ -47,10 +54,10 @@ class _CertificateContext:
         self.assembled = plan._assembled
         self.variables = {}
         self.premises = {}
-        self.nonzero_entries = {}
-        self.real_entries = {}
-        self.arguments = {
-            v: lambda i=i, v=v: self.input(v, f"x{i}") for i, v in enumerate(plan._program.inputs)
+        self.nonzero_entries: dict[str, str] = {}
+        self.real_entries: dict[str, str] = {}
+        self.arguments: dict[Value, Callable[[], _Tensor]] = {
+            v: partial(self.input, v, f"x{i}") for i, v in enumerate(plan._program.inputs)
         }
         self.resolve, self.instructions = _program_terms(
             plan._program.body, self.arguments, nonzero=self.nonzero_entries
@@ -83,8 +90,10 @@ class _CertificateContext:
                 "Runtime singularity checks provide numerical evidence.",
             )
             self.premises[statement] = premise
-            self.nonzero_entries[value.text] = premise.name
-            self.nonzero_entries[_unary("conj", value).text] = f"(star_ne_zero.mpr {premise.name})"
+            self.nonzero_entries[value.text] = f"conditions.{premise.name}"
+            self.nonzero_entries[_unary("conj", value).text] = (
+                f"(star_ne_zero.mpr conditions.{premise.name})"
+            )
         if real and value.text not in self.real_entries:
             statement = f"starRingEnd 𝕜 {value.text} = {value.text}"
             premise = Premise(
@@ -96,40 +105,61 @@ class _CertificateContext:
             self.premises[statement] = premise
             self.real_entries[value.text] = premise.name
 
+    def _step(self, lhs, rhs, shape, reverse):
+        """Choose the normalization required by this pair of exact expressions."""
+        if lhs == rhs:
+            return "rfl"
+        tactics = []
+        if shape:
+            tactics.append("funext i")
+        guards = [
+            f"ite_eq_left {proof}"
+            for value, proof in self.nonzero_entries.items()
+            if value in lhs.divisors or value in rhs.divisors
+        ]
+        if guards:
+            tactics.append(f"simp only [{', '.join(guards)}]")
+        if shape:
+            # Only distribute tactics when case splitting creates multiple goals.
+            if prod(shape) == 1:
+                tactics.extend(("fin_cases i", "simp", "ring"))
+            else:
+                tactics.append("fin_cases i <;> simp <;> ring")
+        else:
+            if reverse and (lhs.has_star or rhs.has_star):
+                rules = [
+                    "RCLike.star_def",
+                    *(f"conditions.{p}" for p in self.real_entries.values()),
+                ]
+                tactics.append(f"simp [{', '.join(rules)}]")
+            tactics.append("ring")
+        return "\n      ".join(tactics)
+
     def theorem(self, declaration, before, expressions, shape, *, reverse=False):
         if not expressions:
             raise ValueError("an equality certificate needs a destination")
-        vector = "funext i\n      fin_cases i <;> " if shape else ""
-        normalize = "try simp"
-        proof = "first | rfl"
-        if reverse:
-            proof = "solve | rfl | ring"
-            # Expand the conjugates in the real pairing before comparing scalar terms.
-            normalize = (
-                "try simp only [RCLike.star_def, RCLike.conj_conj, RCLike.conj_ofReal, "
-                "RCLike.conj_I, map_add, map_sub, map_mul, map_div₀, map_pow, "
-                "map_neg, map_zero, map_one, map_ofNat]"
-            )
-        if reverse and self.real_entries:
-            normalize += f" <;> try simp only [{', '.join(self.real_entries.values())}]"
-        if self.nonzero_entries:
-            cases = ", ".join(f"ite_eq_left {proof}" for proof in self.nonzero_entries.values())
-            normalize = f"try simp only [{cases}] <;> {normalize}"
-        tactic = (
-            f"      {vector}{proof} | (({normalize}) <;> ring) | "
-            f"(({normalize}) <;> field_simp <;> ring)"
+        binders = "{𝕜 : Type} [RCLike 𝕜]" + "".join(
+            f" ({name} : {domain})" for name, domain in self.variables.items()
         )
-        calc = "  calc\n" + "".join(
-            f"    {before if i == 0 else '_'} = {rhs} := by\n{tactic}\n"
-            for i, rhs in enumerate(expressions)
-        )
-        return _theorem(
-            declaration,
-            {(name, t): name for name, t in self.variables.items()},
-            before,
-            expressions[-1],
-            calc,
-            tuple(self.premises.values()),
+        # Plan admission can require more than the mathematical identity.
+        # Retain the whole contract, and project only the facts each step uses.
+        prelude, requires, intro = "", "", ""
+        if self.premises:
+            domain = f"{declaration}_Conditions"
+            fields = "".join(f"    ({p.name} : {p.statement})\n" for p in self.premises.values())
+            prelude = f"structure {domain} {binders} : Prop where\n{fields}\n"
+            requires = f"{domain} (𝕜 := 𝕜) {' '.join(self.variables)} →\n    "
+            intro = "  intro conditions\n"
+        calc = []
+        lhs = before
+        for i, rhs in enumerate(expressions):
+            tactic = self._step(lhs, rhs, shape, reverse)
+            calc.append(f"    {lhs if i == 0 else '_'} = {rhs} := by\n      {tactic}\n")
+            lhs = rhs
+        return (
+            f"\nsection\n{prelude}variable {binders}\n"
+            f"theorem {declaration} :\n    {requires}{before} =\n      {expressions[-1]} := by\n"
+            f"{intro}  calc\n" + "".join(calc) + "end\n"
         )
 
     def value(self, index, goal, arguments):
@@ -193,32 +223,27 @@ class _CertificateContext:
         prefix += len(retained)
         floating = tuple(v for v in primal.inputs if differentiable(v))
         varied = program.inputs[-len(floating) :] if floating else ()
-        directions = {p: lambda p=p, i=i: self.input(p, f"d{i}") for i, p in enumerate(floating)}
-
-        def dual(a, d):
-            return _Tensor(a.shape, lambda i: _Scalar(a.at(i).text, d.at(i).text), a.complex)
+        directions = {p: partial(self.input, p, f"d{i}") for i, p in enumerate(floating)}
 
         def direction(value):
             base = self.resolve(value)
-            return dual(base, directions[value]()) if value in directions else base
+            return _dual(base, directions[value]()) if value in directions else base
 
+        bars = program.inputs[prefix : prefix + len(answer_values)]
         if mode == "forward":
             bindings.update(zip(varied, directions.values(), strict=True))
         else:
-            bars = program.inputs[prefix : prefix + len(answer_values)]
             for i, bar in enumerate(bars):
-                bindings[bar] = lambda bar=bar, i=i: self.input(bar, f"y{i}")
+                bindings[bar] = partial(self.input, bar, f"y{i}")
             prefix += len(answer_values)
             for mask in program.inputs[prefix : prefix + count]:
-                bindings[mask] = lambda mask=mask: _Tensor(_shape(mask), lambda _: True)
+                bindings[mask] = partial(_Tensor, _shape(mask), lambda _: True)
             for parameter, value in zip(varied, floating, strict=True):
-                bindings[parameter] = lambda value=value: direction(value)
+                bindings[parameter] = partial(direction, value)
         actual, instructions = _program_terms(program.body, bindings, nonzero=self.nonzero_entries)
         actual = _value_term(program.results[index], actual, instructions)
         analytic = _query_entries(make_query(goal, arguments), direction, self.nonzero)
-        tangent = _Tensor(
-            analytic.shape, lambda i: _Scalar(analytic.at(i).direction), analytic.complex
-        )
+        tangent = _direction(analytic)
         if mode == "forward":
             if tangent.shape != actual.shape:
                 raise Unsupported("the query and recorded tangent have different shapes")
@@ -231,12 +256,13 @@ class _CertificateContext:
         if pairing.complex:
             projection = pairing
             pairing = _Tensor((), lambda _: _unary("real", projection.at(())))
-        reverse = _Tensor((), lambda _: _Scalar(actual.at(()).direction))
+        reverse = _direction(actual)
         return pairing, reverse
 
 
 def emit_certificates(plan, assembled, declared, numerical, mode):
-    certificates, sources, gaps, derivative_rules = [], [], [], {}
+    certificates, sources, gaps = [], [], []
+    derivative_rules: dict[Rule, None] = {}
     promises = _PlanPremises(plan)
     paths = output_keys(plan._layout.tree)
     derivative_program, derivative_error = None, None

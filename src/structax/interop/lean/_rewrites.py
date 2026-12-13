@@ -131,6 +131,8 @@ def _block_ldu(step, index, matrices):
     if not isinstance(source, Block) or len(source.rows) != 2 or len(source.rows[0]) != 2:
         raise Unsupported("block elimination needs a two-by-two grid")
     (a, b), (c, d) = source.rows
+    if a is None or b is None or c is None or d is None:
+        raise Unsupported("block elimination requires explicit blocks")
     if a.shape[0] != a.shape[1] or d.shape[0] != d.shape[1]:
         raise Unsupported("block elimination needs square diagonal blocks")
 
@@ -139,7 +141,7 @@ def _block_ldu(step, index, matrices):
     rhs = matrices.result(step)
     upper_zero, lower_zero = isinstance(b, Zero), isinstance(c, Zero)
     if upper_zero and lower_zero:
-        tactic = "  simp only [Matrix.one_mul]\n"
+        tactic = "  rfl\n"
         return _equality(step, name, matrices, lhs, rhs, tactic)
 
     factors = step.result.factors if isinstance(step.result, Product) else (step.result,)
@@ -166,65 +168,34 @@ def _block_ldu(step, index, matrices):
     tactic = (
         "  have hldu := congrArg (Matrix.reindexLinearEquiv 𝕜 𝕜 finSumFinEquiv finSumFinEquiv)\n"
         f"      (({_BLOCK_LDU} {parts}).{projection} {premise.name})\n"
-        "  simp only [Matrix.reindexLinearEquiv_mul, Matrix.mul_assoc, Matrix.one_mul,\n"
-        "    Matrix.mul_one, Matrix.mul_zero, Matrix.zero_mul, neg_zero, add_zero, add_assoc,\n"
-        "    Matrix.fromBlocks_one, Matrix.reindexLinearEquiv_one, inv_one, sub_eq_add_neg,\n"
-        "    neg_smul, one_smul, neg_one_smul, Matrix.mul_smul, Matrix.smul_mul] at hldu ⊢\n"
+        "  simp only [structax_ldu] at hldu ⊢\n"
         "  with_reducible exact hldu\n"
     )
     return _equality(step, name, matrices, lhs, rhs, tactic, (premise,))
 
 
 _simplifiers = {
-    _MUL_ADD: (
-        f"{_MUL_ADD}.1, {_MUL_ADD}.2, Matrix.mul_assoc, Matrix.mul_smul, Matrix.smul_mul,\n"
-        "    Matrix.one_mul, Matrix.mul_one, smul_add, smul_smul"
-    ),
-    _KRON_ADD: (
-        f"Matrix.kronecker, {_KRON_ADD}.1, {_KRON_ADD}.2,\n"
-        "    Matrix.kronecker_smul, Matrix.smul_kronecker, map_add, map_smul,\n"
-        "    smul_add, smul_smul, add_assoc, add_comm, add_left_comm"
-    ),
-    _KRON_MUL: (
-        f"Matrix.kronecker, Matrix.reindexLinearEquiv_mul, {_KRON_MUL},\n"
-        "    Matrix.mul_assoc, Matrix.one_mul, Matrix.mul_one"
-    ),
-    _INV_BLOCK: (
-        f"Matrix.coe_reindexLinearEquiv, Matrix.inv_reindex, {_INV_BLOCK}.1, {_INV_BLOCK}.2,\n"
-        "    neg_one_smul, ← neg_div, ← neg_mul, ← neg_smul, neg_add_rev, neg_neg, neg_zero,\n"
-        "    add_assoc, add_comm, add_left_comm"
-    ),
+    _MUL_ADD: "structax_product",
+    _KRON_ADD: "structax_kron_add",
+    _KRON_MUL: "structax_kron_mul",
+    _INV_BLOCK: "structax_unit_block",
 }
 
 
 def _algebraic(step, index, matrices):
     lhs = matrices.read(step.source)
     rhs = matrices.result(step)
-    tactic = f"  simp only [{_simplifiers[step.rule.proof]}]"
-    if step.rule.proof == _MUL_ADD:
-        tactic += " <;> try simp only [add_assoc, add_comm, add_left_comm]"
-    tactic += "\n"
+    rules = _simplifiers[step.rule.proof]
+    if isinstance(step.source, Sum) and len(step.source.terms) > 2:
+        rules += ", structax_sum"
+    tactic = f"  simp only [{rules}]\n"
     return _equality(step, f"{step.rule.name}_step_{index}", matrices, lhs, rhs, tactic)
-
-
-_INVERSE_SIMPLIFIERS = (
-    "Matrix.mul_inv_rev",
-    "Matrix.coe_reindexLinearEquiv",
-    "Matrix.inv_reindex",
-    "Matrix.kronecker",
-    "Matrix.inv_kronecker",
-    "inv_one",
-    "Matrix.one_mul",
-    "Matrix.mul_one",
-    "Matrix.zero_mul",
-    "Matrix.mul_zero",
-    "neg_zero",
-)
 
 
 def _inverse_result(operator, matrices):
     """Interpret inverse normalization, with explicit premises for direct sums."""
-    premises, simplifiers = [], []
+    premises: list[Premise] = []
+    simplifiers = ["structax_inverse"]
 
     def invertible(part):
         name = f"pivot{len(premises)}"
@@ -245,6 +216,8 @@ def _inverse_result(operator, matrices):
             factors = part.blocks if isinstance(part, BlockDiagonal) else part.factors
             if any(rows != cols for rows, cols in (factor.shape for factor in factors)):
                 return
+            if isinstance(part, Kronecker) and "Matrix.inv_kronecker" not in simplifiers:
+                simplifiers.append("Matrix.inv_kronecker")
             if isinstance(part, BlockDiagonal):
                 if len(factors) != 2:
                     raise Unsupported("Lean direct sums need two blocks")
@@ -267,7 +240,7 @@ def _inverse_result(operator, matrices):
             raise Unsupported("no inverse normalization equality for a scaled single term")
 
     visit(operator)
-    return inv(operator), tuple(premises), (*_INVERSE_SIMPLIFIERS, *simplifiers)
+    return inv(operator), tuple(premises), tuple(simplifiers)
 
 
 def _compose(chain):
@@ -277,7 +250,8 @@ def _compose(chain):
     inverse_steps = tuple(eq.validation for eq in chain if eq.under_inverse)
     if inverse_steps:
         declaration += "_in_inverse"
-    variables, premises, calls = {}, {}, []
+    variables, calls = {}, []
+    premises: dict[str, Premise] = {}
 
     def bind(premise):
         return premises.setdefault(
@@ -299,9 +273,17 @@ def _compose(chain):
             simplifiers = re.sub(
                 r"\bpivot\d+\b", lambda match: substitutions[match[0]], simplifiers
             )
+            # Reversing three or more factors changes association. Do this
+            # after matching blocks against the original pivot hypotheses.
+            result = equality.validation.step.result
+            reassociate = (
+                "\n    simp only [Matrix.mul_assoc]"
+                if isinstance(result, Product) and len(result.factors) > 2
+                else ""
+            )
             calls.append(
                 f"(Eq.trans {call} (show ({equality.rhs}⁻¹) = {equality.normalized_rhs} from by\n"
-                f"    simp only [{simplifiers}] <;> simp only [Matrix.mul_assoc]))"
+                f"    simp only [{simplifiers}]{reassociate}))"
             )
         else:
             calls.append(call)
@@ -340,14 +322,15 @@ def _rewrite_validations(plan, candidates, rewrites, declared):
     considered_steps = set()
     index = 0
     for candidate in candidates:
-        names, chain = {}, []
+        names: dict[tuple[Value, str], str] = {}
+        chain: list[_Equality] = []
         if not candidate.rewrites:
             continue
         goal = candidate.goal
         operand = goal.operator if isinstance(goal, Answer) else goal.operators
         current = operand.read()
         for step in candidate.rewrites:
-            direct = same(current, step.source)
+            direct = current is not None and same(current, step.source)
             under_inverse = (
                 not direct and isinstance(current, Inverse) and same(current.operand, step.source)
             )
@@ -357,6 +340,7 @@ def _rewrite_validations(plan, candidates, rewrites, declared):
             considered_steps.add(id(step))
             generate = _generators.get(rule.proof)
             equality = None
+            matrices = _Matrices(names)
             try:
                 if rule.proof not in declared:
                     raise Unsupported("the equality theorem is missing")
@@ -372,7 +356,6 @@ def _rewrite_validations(plan, candidates, rewrites, declared):
                     else:
                         raise Unsupported("no equality generator")
                 else:
-                    matrices = _Matrices(names)
                     equality = generate(step, index, matrices)
             except Unsupported as exc:
                 unvalidated.append(UnvalidatedStep(rule, str(exc), step))
@@ -380,7 +363,8 @@ def _rewrite_validations(plan, candidates, rewrites, declared):
             if under_inverse:
                 current = None
                 try:
-                    matrices = _Matrices(names) if equality is None else matrices
+                    if equality is None:
+                        matrices = _Matrices(names)
                     current, premises, simplifiers = _inverse_result(step.result, matrices)
                     if equality is not None:
                         rhs = matrices.read(current)

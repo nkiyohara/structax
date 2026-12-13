@@ -10,6 +10,8 @@ from ._operations import T, Terms, interpret
 from ._tensor import (
     _broadcast,
     _diagonal,
+    _direction,
+    _dual,
     _einsum,
     _matmul,
     _number,
@@ -18,6 +20,7 @@ from ._tensor import (
     _shape,
     _sum_tensor,
     _Tensor,
+    _Term,
     _transpose,
     _unary,
 )
@@ -99,7 +102,12 @@ def _exact_divisor(tensor, nonzero):
         if not isinstance(value, _Scalar) or value.text not in nonzero:
             raise Unsupported("the guarded divisor has no nonzero premise for this entry")
         # On the open nonzero domain the branch has the input's derivative.
-        return _Scalar(f"(if {value.text} ≠ (0 : 𝕜) then {value.text} else 1)", value.direction)
+        guarded = _Term(
+            f"(if {value.text} ≠ (0 : 𝕜) then {value.text} else 1)",
+            value.value.divisors | {value.text},
+            value.value.has_star,
+        )
+        return _Scalar(guarded, value.direction)
 
     return _Tensor(tensor.shape, entry, tensor.complex)
 
@@ -219,8 +227,7 @@ def _region(ins, output, resolve, nonzero):
     bindings = {v: partial(resolve, v) for v in region.captures}
 
     def dual(point, tangent):
-        a, d = resolve(point), resolve(tangent)
-        return _Tensor(a.shape, lambda i: _Scalar(a.at(i).text, d.at(i).text), a.complex)
+        return _dual(resolve(point), resolve(tangent))
 
     bindings.update(
         (v, partial(dual, p, d)) for v, p, d in zip(region.params, points, tangents, strict=True)
@@ -228,13 +235,7 @@ def _region(ins, output, resolve, nonzero):
     read, _ = _program_terms(region.body, bindings, nonzero=nonzero)
     value = read(_region_value(ins, output, region))
 
-    def direction(index):
-        entry = value.at(index)
-        if not isinstance(entry, _Scalar):
-            raise Unsupported("directional results need scalar field entries")
-        return _Scalar(entry.direction)
-
-    return _Tensor(shape, direction, value.complex)
+    return _direction(value)
 
 
 def _indexed(ins, output, resolve):
@@ -319,12 +320,12 @@ def _static_index(index):
     return index
 
 
-def _scalars(a):
-    def entry(i):
-        value = a.at(i)
-        return value if isinstance(value, _Scalar) else _number(value)
+def _scalar(value: _Scalar | bool | int) -> _Scalar:
+    return value if isinstance(value, _Scalar) else _number(value)
 
-    return _Tensor(a.shape, entry, a.complex)
+
+def _scalars(a):
+    return _Tensor(a.shape, lambda i: _scalar(a.at(i)), a.complex)
 
 
 def _successful_value(record, instructions):

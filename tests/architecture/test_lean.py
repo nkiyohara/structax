@@ -541,10 +541,31 @@ def test_the_proof_of_a_plan_names_its_theorems_and_what_is_missing():
 
 
 def check_lean(proof, path):
+    if re.search(r"\bset_option\s+(?:linter\.|warningAsError\b)", proof.source):
+        raise ValueError("Generated proofs must preserve the checker warning policy")
     path.write_text(proof.source, encoding="utf-8")
     return subprocess.run(
-        ["lake", "env", "lean", str(path)], cwd=LEAN, capture_output=True, text=True, timeout=120
+        ["lake", "env", "lean", "-DwarningAsError=true", str(path)],
+        cwd=LEAN,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
+
+
+@pytest.mark.parametrize("option", ["linter.unusedVariables", "warningAsError"])
+def test_generated_proofs_cannot_mute_a_diagnostic(tmp_path, option):
+    source = f"import Structax\nset_option {option} false\nexample : True := trivial\n"
+    with pytest.raises(ValueError, match="warning policy"):
+        check_lean(lean().Proof((), (), source), tmp_path / "Muted.lean")
+
+
+@pytest.mark.slow
+def test_unused_premise_is_an_error(lean_library, tmp_path):
+    source = "import Structax\ntheorem weakened (extra : False) : True := trivial\n"
+    result = check_lean(lean().Proof((), (), source), tmp_path / "Unused.lean")
+    assert result.returncode != 0
+    assert "Variable name `extra` is not explicitly referenced" in result.stdout + result.stderr
 
 
 REWRITE_CASES = (
@@ -604,6 +625,28 @@ def test_the_proof_records_the_selected_algebraic_rewrite(case, rule):
     assert validation.premises == ()
     assert all(item.step is not step for item in generated.unvalidated)
     assert {item.rule for item in generated.unvalidated} == set(plan.rules_used) - {rule}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("product", ["matmul", "kronecker"])
+def test_factoring_past_an_unrelated_summand(lean_library, tmp_path, product):
+    def matrix(m, n):
+        return stx.dense(np.arange(m * n, dtype=float).reshape(m, n))
+
+    with stx.use_backend("numpy"):
+        if product == "matmul":
+            a = matrix(5, 2)
+            op = a @ matrix(2, 7) + matrix(5, 7) + a @ matrix(2, 7)
+            expected = factor_out_product
+        else:
+            a = matrix(4, 4)
+            op = stx.kron(a, matrix(3, 3)) + matrix(12, 12) + stx.kron(a, matrix(3, 3))
+            expected = factor_out_kronecker
+        proof = lean().prove(stx.plan(stx.apply(op, np.ones(op.shape[1]))), LEAN)
+    (validation,) = proof.validations
+    assert validation.step.rule is expected
+    checked = check_lean(proof, tmp_path / "NonAdjacent.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 def test_a_rewrite_with_an_unsupported_operator_stays_unvalidated():
@@ -1596,6 +1639,24 @@ def test_lean_checks_guarded_diagonal_solve(lean_library, tmp_path, mode, dtype,
     result = check_lean(proof, tmp_path / "Guarded.lean")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "warning:" not in result.stdout + result.stderr
+
+
+@pytest.mark.slow
+def test_caller_supplies_the_singleton_solve_condition(lean_library, tmp_path):
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.array([3.0])), np.ones(1))
+        proof = lean().prove(stx.plan(query), LEAN, derivative="forward")
+    (certificate,) = proof.coverage.end_to_end
+    assert certificate.derivative_declaration == "plan_certificate_0_forward"
+    assert "ite_eq_left conditions.nonzero_0" in proof.source
+    witness = """
+example (d b : Fin 1 → ℝ) (h : d 0 ≠ 0) :
+    (1 / d 0) * b 0 = b 0 / (if d 0 ≠ 0 then d 0 else 1) := by
+  have equation := plan_certificate_0 (𝕜 := ℝ) d b ⟨by simpa using h⟩
+  simpa using congrFun equation 0
+"""
+    checked = check_lean(replace(proof, source=proof.source + witness), tmp_path / "Singleton.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 # State the rule contracts in terms of the advertised properties independently

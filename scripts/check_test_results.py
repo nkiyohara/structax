@@ -6,6 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 SSA = "tests.architecture.test_ssa_interpretation"
+LEAN = "tests.architecture.test_lean"
 VERIFIED = "tests.architecture.test_verified_planning"
 BOUNDS = "tests.architecture.test_error_bounds"
 PRODUCTS = "tests.architecture.test_product_bounds"
@@ -106,6 +107,16 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (LEAN, "test_unused_premise_is_an_error"),
+        (LEAN, "test_caller_supplies_the_singleton_solve_condition"),
+        *(
+            (LEAN, f"test_generated_proofs_cannot_mute_a_diagnostic[{option}]")
+            for option in ("linter.unusedVariables", "warningAsError")
+        ),
+        *(
+            (LEAN, f"test_factoring_past_an_unrelated_summand[{product}]")
+            for product in ("matmul", "kronecker")
+        ),
         (SSA, "test_compiled_renderings_agree_with_the_index_equation"),
         (SSA, "test_literal_uses_recorded_float32_bits_and_no_entries_of_like"),
         (SSA, "test_finite_literal_that_overflows_its_storage_is_rejected"),

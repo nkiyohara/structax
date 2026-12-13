@@ -63,6 +63,7 @@ public import Structax.TensorOps
 public import Structax.TensorTrain
 public import Structax.Tiled
 public import Structax.Toeplitz
+public import Structax.Normalization
 public import Structax.Updates
 public import Structax.SymplecticAngles
 public import Structax.WaveletSketch

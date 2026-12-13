@@ -334,14 +334,7 @@ def prove(
     if goals or certificate_sources:
         source += (
             "\nopen scoped Matrix\n"
-            "\nsection\n"
-            "set_option linter.unusedSimpArgs false\n"
-            "set_option linter.unusedTactic false\n"
-            "set_option linter.unreachableTactic false\n"
-            "set_option linter.unnecessarySeqFocus false\n"
-            "set_option linter.unusedVariables false\n"
-            + "".join((*goals, *certificate_sources))
-            + "\nend\n"
+            "\nsection\n" + "".join((*goals, *certificate_sources)) + "\nend\n"
         )
     bounds, bound_gaps = _bound_obligations(plan, declared)
     return Proof(

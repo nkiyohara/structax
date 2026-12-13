@@ -4,8 +4,10 @@ from dataclasses import dataclass
 from functools import cache, reduce
 from itertools import product
 from math import isfinite, prod
-from numbers import Number
+from numbers import Complex
 from typing import Callable
+
+import numpy as np
 
 from ...algebra import TensorNetwork
 from ...backends import array_dtype
@@ -37,22 +39,51 @@ from ...queries import (
 from ._matrix import _rational
 
 
-@dataclass(frozen=True)
-class _Scalar:
+@dataclass(frozen=True, slots=True)
+class _Term:
+    """Keep the proof dependencies of a field expression through simplification."""
+
     text: str
-    direction: str = "0"
+    divisors: frozenset[str] = frozenset()
+    has_star: bool = False
+
+    def __str__(self):
+        return self.text
+
+    @classmethod
+    def combine(cls, text: str, *children: "_Term") -> "_Term":
+        divisors = frozenset(d for child in children for d in child.divisors)
+        return cls(text, divisors, any(child.has_star for child in children))
+
+
+_ZERO = _Term("0")
+_ONE = _Term("1")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class _Scalar:
+    value: _Term
+    direction: _Term
+
+    def __init__(self, value: str | _Term, direction: _Term = _ZERO):
+        object.__setattr__(self, "value", _Term(value) if isinstance(value, str) else value)
+        object.__setattr__(self, "direction", direction)
+
+    @property
+    def text(self) -> str:
+        return self.value.text
 
 
 def _binary(op, a, b):
     def add(x, y):
-        return y if x == "0" else x if y == "0" else f"({x} + {y})"
+        return y if x == _ZERO else x if y == _ZERO else _Term.combine(f"({x} + {y})", x, y)
 
     def mul(x, y):
-        if "0" in (x, y):
-            return "0"
-        return y if x == "1" else x if y == "1" else f"({x} * {y})"
+        if _ZERO in (x, y):
+            return _ZERO
+        return y if x == _ONE else x if y == _ONE else _Term.combine(f"({x} * {y})", x, y)
 
-    x, dx, y, dy = a.text, a.direction, b.text, b.direction
+    x, dx, y, dy = a.value, a.direction, b.value, b.direction
     if op == "add":
         return _Scalar(add(x, y), add(dx, dy))
     if op == "sub":
@@ -60,36 +91,45 @@ def _binary(op, a, b):
     if op == "mul":
         return _Scalar(mul(x, y), add(mul(dx, y), mul(x, dy)))
     if op == "div":
-        numerator = _binary("sub", _Scalar(mul(dx, y)), _Scalar(mul(x, dy))).text
-        derivative = "0" if numerator == "0" else f"({numerator} / ({y} ^ 2))"
-        return _Scalar(f"({x} / {y})", derivative)
+        numerator = _binary("sub", _Scalar(mul(dx, y)), _Scalar(mul(x, dy))).value
+        derivative = (
+            _ZERO
+            if numerator == _ZERO
+            else _Term.combine(f"({numerator} / ({y} ^ 2))", numerator, y)
+        )
+        return _Scalar(_Term.combine(f"({x} / {y})", x, y), derivative)
     raise Unsupported(f"no exact scalar operation {op}")
 
 
 def _unary(op, a):
     def apply(x):
-        if x == "0":
+        if x == _ZERO:
             return x
         if op == "real":
             # Embed the real projection in the scalar field for the pairing.
-            return f"(({x} + star {x}) / 2)"
-        prefix = "-" if op == "neg" else "star "
-        return f"({prefix}{x})"
+            return _Term(f"(({x} + star {x}) / 2)", x.divisors, True)
+        if op == "conj":
+            return _Term(f"(star {x})", x.divisors, True)
+        if op == "neg":
+            return _Term.combine(f"(-{x})", x)
+        raise Unsupported(f"no exact unary operation {op}")
 
-    return _Scalar(apply(a.text), apply(a.direction))
+    return _Scalar(apply(a.value), apply(a.direction))
 
 
 def _number(x):
-    if not isinstance(x, Number):
+    if isinstance(x, np.generic):
+        x = x.item()
+    if not isinstance(x, Complex):
         raise Unsupported(f"no exact scalar interpretation for {type(x).__name__}")
     if not isfinite(x.real) or not isfinite(x.imag):
         raise Unsupported("nonfinite scalar in the value computation")
     if x in (0, 1):
-        return _Scalar(str(int(x.real)))
-    real = _rational(x.real.item() if hasattr(x.real, "item") else x.real)
+        return _Scalar("1" if x == 1 else "0")
+    real = _rational(x.real)
     if not x.imag:
         return _Scalar(real)
-    imag = _rational(x.imag.item() if hasattr(x.imag, "item") else x.imag)
+    imag = _rational(x.imag)
     return _Scalar(f"({real} + {imag} * (RCLike.I : 𝕜))")
 
 
@@ -146,8 +186,24 @@ class _Tensor:
         )
 
 
+def _dual(point, tangent):
+    return _Tensor(
+        point.shape, lambda i: _Scalar(point.at(i).value, tangent.at(i).value), point.complex
+    )
+
+
+def _direction(tensor):
+    def entry(index):
+        scalar = tensor.at(index)
+        if not isinstance(scalar, _Scalar):
+            raise Unsupported("directional results need scalar field entries")
+        return _Scalar(scalar.direction)
+
+    return _Tensor(tensor.shape, entry, tensor.complex)
+
+
 def _einsum(operands, labels, output, shape):
-    sizes = {}
+    sizes: dict[str, int] = {}
     for operand, names in zip(operands, labels, strict=True):
         for name, size in zip(names, operand.shape, strict=True):
             if sizes.setdefault(name, size) != size:
@@ -159,7 +215,7 @@ def _einsum(operands, labels, output, shape):
 
     @cache
     def entry(index):
-        boundary = {}
+        boundary: dict[str, int] = {}
         for name, i in zip(output, index, strict=True):
             if boundary.setdefault(name, i) != i:
                 return _Scalar("0")
@@ -273,12 +329,14 @@ def _matrix_entries(operator, resolve, nonzero):
         )
     if isinstance(operator, Sum):
         terms = tuple(_matrix_entries(a, resolve, nonzero) for a in operator.terms)
-        weights = tuple(
-            resolve(w)
-            if isinstance(w, Value)
-            else _Tensor((), lambda _, w=w: _number(w), _is_complex(weight_dtype(w)))
-            for w in operator.weights
-        )
+
+        def weight(w):
+            if isinstance(w, Value):
+                return resolve(w)
+            scalar = _number(w)
+            return _Tensor((), lambda _: scalar, _is_complex(weight_dtype(w)))
+
+        weights = tuple(map(weight, operator.weights))
         return reduce(
             lambda a, b: _pointwise("add", shape, a, b),
             (_pointwise("mul", shape, w, a) for w, a in zip(weights, terms, strict=True)),
