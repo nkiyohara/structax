@@ -97,7 +97,7 @@ _DEFINITIONAL = frozenset(
         "Matrix.kronecker_apply",
         "Matrix.mul_apply",
         "Structax.Algebra.factored_properties",
-        "Structax.Algebra.matrix_cut_invariant",
+        "Structax.TensorCut.row_major_reshape",
         "Structax.Algebra.matrix_cut_property",
         "Structax.AxisPerm.retained_sandwich",
         "Structax.RandNLA.ic0_entry",

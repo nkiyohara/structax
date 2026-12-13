@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals are numerical heuristics. The other
 915 default rules cite [Lean 4](https://lean-lang.org) theorems. Of these, 907 cite one of
-the 610 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
+the 623 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
 directly. The library is built on Mathlib and covers real and complex matrices. It has
 no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
 on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
@@ -38,7 +38,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-610
+623
 ```
 
 ## The theorems behind a plan
@@ -82,10 +82,18 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many roots have complete certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Count a root once and check the generated Lean source. |
 
-For example, 28 rules cite `Structax.Algebra.matrix_cut_invariant`. It transports
-a property through an equality **assuming** the transformation preserves it.
-A proof about a concrete transformation still has to discharge that assumption.
-The exporter groups these references with definitional steps. A recurrence
+For one tensor generator, 26 rules use 13 [matrix laws](rules-and-theorems.md)
+in `Structax.TensorCut`. Each law states the effect of conjugation and, where
+valid, transpose and adjoint on a specific property. For example, rank is
+unchanged, so a transposed full-row-rank generator has full column rank.
+The tests ask Lean to apply the cited law to each rule's input property and
+derive its advertised output. They assume the planner has correctly identified
+a single generator with distinct ports, no contractions and no extra weights.
+They do not establish the soundness of that Python match.
+
+Two further rules reshape between the tensor and matrix coordinates.
+`Structax.TensorCut.row_major_reshape` proves the flat and paired indices round
+trip. The exporter classifies this as a coordinate definition. A recurrence
 identity such as `Structax.RandNLA.ic0_entry` alone cannot establish the accuracy
 of incomplete Cholesky.
 

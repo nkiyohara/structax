@@ -53,6 +53,7 @@ public import Structax.Spectral
 public import Structax.SpectralDeriv
 public import Structax.SpectralExtra
 public import Structax.Structured
+public import Structax.TensorCut
 public import Structax.TensorOps
 public import Structax.TensorTrain
 public import Structax.Tiled
@@ -91,6 +92,7 @@ The modules group theorems by subject.
 * `Structax.Preconditioning` ADI and graph probing
 * `Structax.PolarWY`      thin polar reductions, Sylvester tangents and compact WY panels
 * `Structax.SamplingLsq`  Perturb-and-MAP sampling and structured least-squares reductions
+* `Structax.TensorCut`    conjugation, transpose, adjoint and row-major coordinates
 * `Structax.TensorTrain`  mode and bond contractions
 * `Structax.Semiseparable` generator and triangular sweeps
 * `Structax.LTI`          causal LTI state-space recurrences, DFT and DPLR resolvents

@@ -689,6 +689,56 @@ def test_unchanged_tensor_generator_forwards_custom_properties():
     assert custom not in infer(tensor.T.H, stx.default_rules)
 
 
+@pytest.mark.parametrize(
+    "operation,rule",
+    [
+        *(
+            (op, rule)
+            for op in ("transpose", "adjoint")
+            for rule in facts.tensor_transposed_node_facts
+        ),
+        *(("conjugate", rule) for rule in facts.tensor_conjugated_node_facts),
+    ],
+    ids=lambda x: x.name if hasattr(x, "name") else x,
+)
+def test_tensor_cut_matches_the_claimed_generator_and_premise(operation, rule):
+    prop = rule.when
+    matrix = np.array([[2, 1j], [-1j, 3]])
+    if prop in (stx.isometric, stx.full_column_rank, stx.full_row_rank):
+        matrix = np.array([[0, 1j], [1, 0], [0, 0]])
+        if prop == stx.full_row_rank:
+            matrix = matrix.T
+    elif prop == stx.unitary:
+        matrix = np.array([[0, 1j], [1, 0]])
+    elif prop == stx.skew_hermitian:
+        matrix = 1j * matrix
+    elif prop == stx.symplectic:
+        matrix = np.array([[1.0, 2.0], [0.0, 1.0]])
+    elif prop == stx.symmetric:
+        matrix = np.array([[1, 1j], [1j, 3]])
+
+    rows, cols = (TensorSpace((Axis(n),)) for n in matrix.shape)
+    signature = Signature(outputs=rows, inputs=cols)
+    tensor = TensorNetwork.from_array(matrix, signature, properties=(prop,))
+    cut, expected = {
+        "conjugate": (tensor.T.H, matrix.conj()),
+        "transpose": (tensor.T, matrix.T),
+        "adjoint": (tensor.H, matrix.conj().T),
+    }[operation]
+    with stx.use_backend("numpy"):
+        np.testing.assert_array_equal(stx.to_dense(cut), expected)
+
+    (after,) = rule.implies
+    (generator,) = cut.nodes
+    provenance = {}
+    rules = Rules((rule,))
+    assert after in infer(cut, rules, provenance=provenance)
+    assert provenance[cut, after] == (rule, ((generator, prop),))
+    # A scaled generator or a contraction needs an independent justification.
+    assert after not in infer(-2 * cut, rules)
+    assert after not in infer(cut @ cut.H, rules)
+
+
 def test_reconstructed_kronecker_middle_retains_original_tensor_node_premises():
     space = TensorSpace((Axis(2),))
     wide = space * space

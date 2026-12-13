@@ -200,7 +200,7 @@ the extras are `torch`, `flax`, `equinox` and `lineax`. See
 - **Derivatives of the mathematics.** No factorization or iteration is differentiated,
   except the chosen square-root factor of a sample.
 - **Theorem references.** 915 rules cite a Lean 4 theorem. Of these, 907 cite one of
-  the 610 theorems in `lean/`, and 8 cite Mathlib directly. The other six rules
+  the 623 theorems in `lean/`, and 8 cite Mathlib directly. The other six rules
   propose numerical preconditioners. A citation can be a conditional lemma,
   including one that assumes a property is preserved by a transformation.
   The counts measure references only. The library has no `sorry`
@@ -208,7 +208,7 @@ the extras are `torch`, `flax`, `equinox` and `lineax`. See
   certificates for its exact steps, lists the premises they assume, and reports the
   iterative and randomized steps it leaves to run-time checks.
 
-[![Lean 4 library, 610 theorems](https://img.shields.io/badge/Lean%204%20library-610%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
+[![Lean 4 library, 623 theorems](https://img.shields.io/badge/Lean%204%20library-623%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
 
 The [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/) state these precisely, and
 [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) says what is proved and what is not.

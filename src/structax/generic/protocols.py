@@ -64,7 +64,7 @@ from ..rules.core import properties_of, reduction
 @reduction(
     TensorEntries,
     where=lambda a: not isinstance(a, TensorNetwork),
-    proof="Structax.Algebra.matrix_cut_invariant",
+    proof="Structax.TensorCut.row_major_reshape",
 )
 def contract_operator(a: Operator) -> Array:
     """Reshape the matrix entries to the operator's tensor coordinates."""

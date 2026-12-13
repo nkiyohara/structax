@@ -83,7 +83,7 @@ def contract_network(a: TensorNetwork, choice) -> Array:
     return emit_contraction(inline_products(a, dense_only=True), choice)
 
 
-@reduction(DenseEntries, proof="Structax.Algebra.matrix_cut_invariant")
+@reduction(DenseEntries, proof="Structax.TensorCut.row_major_reshape")
 def dense_entries_from_network(a: TensorNetwork) -> Array:
     """Read the contracted tensor in its flattened matrix coordinates."""
     return ask(TensorEntries(operator=a)).reshape(a.shape)

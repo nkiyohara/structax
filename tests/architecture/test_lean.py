@@ -1606,9 +1606,91 @@ def test_lean_checks_guarded_diagonal_solve(lean_library, tmp_path, mode, dtype,
     assert "warning:" not in result.stdout + result.stderr
 
 
+# State the rule contracts in terms of the advertised properties independently
+# of the declaration names. Use rectangular matrices for both rank directions.
+_CUT_PROPERTIES = {
+    "hermitian": "{a}ᴴ = {a}",
+    "skew_hermitian": "{a}ᴴ = -{a}",
+    "symmetric": "{a}ᵀ = {a}",
+    "normal": "{a}ᴴ * {a} = {a} * {a}ᴴ",
+    "positive_definite": "{a}.PosDef",
+    "positive_semidefinite": "{a}.PosSemidef",
+    "positive_diagonal": "∀ i, 0 < {a} i i",
+    "invertible": "IsUnit {a}",
+    "isometric": "{a}ᴴ * {a} = 1",
+    "unitary": "{a}ᴴ * {a} = 1 ∧ {a} * {a}ᴴ = 1",
+    "diagonally_dominant": "∀ i, (∑ j ∈ Finset.univ.erase i, ‖{a} i j‖) < ‖{a} i i‖",
+    "symplectic": "{a}ᵀ * Matrix.J n ℝ * {a} = Matrix.J n ℝ",
+    "full_column_rank": "{a}.rank = Fintype.card {cols}",
+    "full_row_rank": "{a}.rank = Fintype.card {rows}",
+}
+
+
+def _cut_goal(rule, operation, projection):
+    before = rule.when.name
+    (after,) = rule.implies
+    rank = before in ("full_row_rank", "full_column_rank")
+    rows, cols = ("m", "n") if rank or before == "isometric" else ("n", "n")
+    matrix = f"Matrix {rows} {cols} K"
+    if before == "symplectic":
+        matrix = "Matrix (n ⊕ n) (n ⊕ n) ℝ"
+    premise = _CUT_PROPERTIES[before].format(a="A", rows=rows, cols=cols)
+    if operation != "(A.map star)":
+        rows, cols = cols, rows
+    goal = _CUT_PROPERTIES[after.name].format(a=operation, rows=rows, cols=cols)
+    if rank:
+        proof = f"(({rule.proof} A){projection}).trans h"
+    elif before == "symplectic":
+        member = f"({rule.proof} (SymplecticGroup.mem_iff'.mpr h)){projection}"
+        proof = f"SymplecticGroup.mem_iff'.mp ({member})"
+    elif before in ("isometric", "diagonally_dominant"):
+        proof = f"{rule.proof} h"
+    else:
+        proof = f"({rule.proof} h){projection}"
+    return f"example (A : {matrix}) (h : {premise}) : {goal} := {proof}"
+
+
+def _check_cut_goals(goals, path):
+    prelude = """import Structax
+open scoped ComplexOrder Matrix
+variable {K m n : Type} [RCLike K] [Fintype m] [Fintype n] [DecidableEq n]
+"""
+    return check_lean(lean().Proof((), (), prelude + "\n".join(goals)), path)
+
+
+def test_tensor_cut_facts_follow_from_their_input_properties(lean_library, tmp_path):
+    conjugated = structural_facts.tensor_conjugated_node_facts
+    transposed = structural_facts.tensor_transposed_node_facts
+    assert {r.when.name for r in conjugated} == set(_CUT_PROPERTIES)
+    assert {r.when.name for r in transposed} == set(_CUT_PROPERTIES) - {
+        "isometric",
+        "diagonally_dominant",
+    }
+    assert set(conjugated + transposed) <= set(default_rules)
+    goals = [_cut_goal(r, "(A.map star)", ".1") for r in conjugated]
+    for rule in transposed:
+        goals.extend((_cut_goal(rule, "Aᵀ", ".2.1"), _cut_goal(rule, "Aᴴ", ".2.2")))
+    checked = _check_cut_goals(goals, tmp_path / "TensorCut.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert "warning:" not in checked.stdout + checked.stderr
+
+
+def test_lean_rejects_a_different_property_or_the_wrong_rank_direction(lean_library, tmp_path):
+    facts = {r.when.name: r for r in structural_facts.tensor_transposed_node_facts}
+    wrong = (
+        replace(facts["positive_definite"], proof=facts["hermitian"].proof),
+        replace(facts["full_row_rank"], implies=(stx.full_row_rank,)),
+    )
+    for i, rule in enumerate(wrong):
+        goal = _cut_goal(rule, "Aᵀ", ".2.1")
+        checked = _check_cut_goals([goal], tmp_path / f"WrongCut{i}.lean")
+        assert checked.returncode != 0
+        assert "mismatch" in checked.stdout.lower(), checked.stdout + checked.stderr
+
+
 def test_transport_lemmas_are_not_algebraic_rule_evidence():
     transport = {
-        "Structax.Algebra.matrix_cut_invariant",
+        "Structax.TensorCut.row_major_reshape",
         "Structax.Algebra.matrix_cut_property",
         "Structax.Algebra.factored_properties",
         "Structax.AxisPerm.retained_sandwich",
@@ -1618,7 +1700,11 @@ def test_transport_lemmas_are_not_algebraic_rule_evidence():
     obligations = tuple(
         lean().Obligation(r, r.proof) for r in default_rules if r.proof in transport
     )
-    assert sum(o.theorem.endswith("matrix_cut_invariant") for o in obligations) == 28
+    assert {o.rule.name for o in obligations if o.theorem.endswith("row_major_reshape")} == {
+        "contract_operator",
+        "dense_entries_from_network",
+    }
+    assert all(r.proof != "Structax.Algebra.matrix_cut_invariant" for r in default_rules)
     coverage = lean().Proof((), (), "", obligations=obligations).coverage
     assert coverage.definitional == obligations and not coverage.algebraic
     assert coverage.validations == ()
@@ -1626,7 +1712,7 @@ def test_transport_lemmas_are_not_algebraic_rule_evidence():
 
 
 def test_documentation_comments_are_not_rule_or_kernel_references(tmp_path):
-    theorem = "Structax.Algebra.matrix_cut_invariant"
+    theorem = "Structax.Algebra.matrix_cut_property"
     (tmp_path / "model.py").write_text(f"# {theorem}\n")
     assert not _source_theorem_citations(tmp_path, {theorem})
 

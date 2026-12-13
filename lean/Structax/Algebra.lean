@@ -285,12 +285,6 @@ theorem Structax.Algebra.isometry_through_products {p q : Type*}
   rw [Matrix.conjTranspose_kronecker, ← Matrix.mul_kronecker_mul, hA, hB,
     Matrix.one_kronecker_one]
 
-/-- A cut followed by a transformation preserves a property invariant under that map. -/
-theorem Structax.Algebra.matrix_cut_invariant {α β : Type*} {A : α} {B : β}
-    (transform : α → β) (h : transform A = B) {P : α → Prop} {Q : β → Prop}
-    (preserves : ∀ a, P a → Q (transform a)) (hA : P A) : Q B :=
-  h ▸ preserves A hA
-
 /-- Positive real scaling preserves positive definiteness of the identity. -/
 theorem Structax.Algebra.positive_scaled_identity [Fintype n] [DecidableEq n]
     (c : ℝ) (hc : 0 < c) : ((c : 𝕜) • (1 : Matrix n n 𝕜)).PosDef :=
