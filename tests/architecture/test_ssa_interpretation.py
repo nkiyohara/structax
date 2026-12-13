@@ -150,13 +150,48 @@ def test_compiled_renderings_agree_with_the_index_equation(lean_library, tmp_pat
         source += f"example (x0 : {matrix}) : {name} x0 := by\n"
         source += f"  simp [{name}, Fin.sum_univ_two]\n  ring\n"
         source += f"example (x0 : {matrix}) : {entries.at((i, j)).text} = {expected} := by ring\n"
-    file = tmp_path / "Entries.lean"
+    checked = check_lean(tmp_path / "Entries.lean", source)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+@pytest.mark.slow
+def test_symbolic_ignored_axes_after_a_multiaxis_reduction(lean_library, tmp_path):
+    a, moved = value((2, 3, 2)), value((3, 2, 2))
+    total, ones, shifted = (value((1, 2, 1)) for _ in range(3))
+    squeezed, out = value((1, 2)), value((3, 1, 2))
+    ir = program(
+        (a,),
+        [
+            ("moveaxis", (a,), {"source": (0, 2), "destination": (2, 1)}, moved),
+            ("sum", (moved,), {"axis": (-3, -1), "keepdims": True}, total),
+            ("ones", (), {"shape": (1, 2, 1)}, ones),
+            ("add", (total, ones), {}, shifted),
+            ("squeeze", (shifted,), {"axis": -1}, squeezed),
+            ("broadcast_to", (squeezed,), {"shape": (3, 1, 2)}, out),
+        ],
+    )
+    context, result = symbolic(ir)
+    expected = "(fun (_ : Fin 3) (_ : Fin 1) (k : Fin 2) ↦ (∑ j, ∑ i, x0 i j k) + 1)"
+
+    def equation(lhs):
+        source = "import Structax\n" + context.equation("sums", lhs, result, "axis order")
+        return source + "example (x : Fin 2 → Fin 3 → Fin 2 → ℝ) : sums x := by rfl\n"
+
+    checked = check_lean(tmp_path / "Reductions.lean", equation(expected))
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    # The first and last dimensions have the same size. Types alone cannot catch a swap.
+    swapped = equation(expected.replace("x0 i j k", "x0 k j i"))
+    rejected = check_lean(tmp_path / "Swapped.lean", swapped)
+    assert rejected.returncode != 0
+    assert "Tactic `rfl` failed" in rejected.stdout + rejected.stderr
+
+
+def check_lean(file, source):
     file.write_text(source)
-    checked = subprocess.run(
+    return subprocess.run(
         ["lake", "env", "lean", "-DwarningAsError=true", file],
         cwd=LEAN,
         capture_output=True,
         text=True,
         timeout=120,
     )
-    assert checked.returncode == 0, checked.stdout + checked.stderr

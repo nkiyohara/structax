@@ -37,6 +37,11 @@ def _broadcast_entry(term, shape, indices):
     return _entry(term, tuple(map(str, _broadcast(indices, shape))))
 
 
+def _varying_axes(shape, rank):
+    """A broadcast input ignores leading axes and reads singleton axes at zero."""
+    return {i for i, n in enumerate(shape, rank - len(shape)) if n != 1}
+
+
 class _SymbolicMatrices(_Matrices):
     """Matrix expressions over the program inputs, retaining storage sharing."""
 
@@ -138,16 +143,17 @@ class _Expressions:
         )
         return name
 
-    def _entries(self, out, entry):
+    def _entries(self, out, entry, *, axes=None):
         indices = [f"i{i}" for i in range(len(out.shape))]
-        return self._define(out, _function(indices, entry(indices)))
+        binders = [name if axes is None or i in axes else "_" for i, name in enumerate(indices)]
+        return self._define(out, _function(binders, entry(indices)))
 
     def literal(self, out, scalar):
         text = scalar.text if isinstance(scalar, _Scalar) else str(scalar).lower()
-        return self._entries(out, lambda _: text)
+        return self._entries(out, lambda _: text, axes=())
 
     def identity(self, out):
-        return self._entries(out, lambda _: "if i0 = i1 then 1 else 0")
+        return self._entries(out, lambda i: f"if {i[0]} = {i[1]} then 1 else 0")
 
     def binary(self, out, op, x, y, left, right):
         def entry(indices):
@@ -155,7 +161,10 @@ class _Expressions:
             b = _Scalar(_broadcast_entry(y, right, indices))
             return _binary(op, a, b).text
 
-        return self._entries(out, entry)
+        rank = len(out.shape)
+        return self._entries(
+            out, entry, axes=_varying_axes(left, rank) | _varying_axes(right, rank)
+        )
 
     def unary(self, out, op, x):
         def entry(indices):
@@ -182,7 +191,10 @@ class _Expressions:
         return self._entries(out, lambda indices: _entry(x, [indices[i] for i in inverse]))
 
     def expand(self, out, x, dimensions):
-        return self._entries(out, lambda indices: _broadcast_entry(x, dimensions, indices))
+        axes = _varying_axes(dimensions, len(out.shape))
+        return self._entries(
+            out, lambda indices: _broadcast_entry(x, dimensions, indices), axes=axes
+        )
 
     def reshape(self, out, x, dimensions):
         shape = _shape(out)
@@ -193,7 +205,7 @@ class _Expressions:
             live = iter(i for i, n in zip(indices, shape, strict=True) if n != 1)
             return _entry(x, ["0" if n == 1 else next(live) for n in dimensions])
 
-        return self._entries(out, entry)
+        return self._entries(out, entry, axes=_varying_axes(shape, len(shape)))
 
     def reduce(self, out, x, dimensions, axes, positions):
         def entry(indices):
@@ -203,7 +215,7 @@ class _Expressions:
             sums = "".join(f"∑ j{i} : Fin {dimensions[i]}, " for i in axes)
             return sums + _entry(x, source)
 
-        return self._entries(out, entry)
+        return self._entries(out, entry, axes=positions.values())
 
     def extension(self, ins, out, read, definitions):
         # Report the first unsupported producer in the live expression.

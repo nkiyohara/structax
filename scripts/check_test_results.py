@@ -118,6 +118,7 @@ REQUIRED = {
             for product in ("matmul", "kronecker")
         ),
         (SSA, "test_compiled_renderings_agree_with_the_index_equation"),
+        (SSA, "test_symbolic_ignored_axes_after_a_multiaxis_reduction"),
         (SSA, "test_literal_uses_recorded_float32_bits_and_no_entries_of_like"),
         (SSA, "test_finite_literal_that_overflows_its_storage_is_rejected"),
         (PRODUCTS, "test_product_example"),
