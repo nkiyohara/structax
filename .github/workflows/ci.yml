@@ -12,7 +12,7 @@ concurrency:
 
 env:
   # Review the challenge independently before updating this revision.
-  COMPARATOR: 5ca16bdd2ef6cc18ecff99f2c9d30d3eb775038a
+  COMPARATOR: b0b4b6cb1cd6e44211e78516b5dc33cc62316261
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
@@ -104,7 +104,7 @@ jobs:
             src/structax/api/_objective.py
             src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
             src/structax/interop/lean/{_actions,_certificates,_checked,_diagonal,_operations,_planning}.py
-            src/structax/interop/lean/{_kernel,_registers,_solve_gates,_woodbury}.py
+            src/structax/interop/lean/{_kernel,_logdet,_registers,_solve_gates,_woodbury}.py
             src/structax/interop/lean/{_rewrites,_ssa,_symbolic,_tensor}.py
             src/structax/planner/{differentiate,verification}.py
             src/structax/serialization/objectives.py

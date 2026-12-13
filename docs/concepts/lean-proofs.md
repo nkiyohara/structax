@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals are numerical heuristics. The other
 915 default rules cite [Lean 4](https://lean-lang.org) theorems. Of these, 907 cite one of
-the 637 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
+the 639 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
 directly. The library is built on Mathlib and covers real and complex matrices. It has
 no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
 on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
@@ -107,11 +107,11 @@ program must use a protected diagonal division, pivoted LU of the small core,
 two triangular solves and a residual check. A different realization, including
 a solve of a fully formed coefficient, can be rejected.
 
-The [kernel contract](https://github.com/nkiyohara/structax/blob/1f3fc96/lean/Structax/IR/Kernel.lean)
+The [kernel contract](https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/Kernel.lean)
 uses a bijection $P$ of the rows. For $C = I + W D^{-1} U$ and
 $R = W D^{-1} B$, it assumes $L T = P C$ and, on a successful column $j$,
 $L y_j = P R_j$ and $T z_j = y_j$. Lean derives $C z_j = R_j$.
-The [composition proof](https://github.com/nkiyohara/structax/blob/1f3fc96/lean/Structax/IR/Woodbury.lean)
+The [composition proof](https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/Woodbury.lean)
 uses the nonzero diagonal and these equations to prove
 
 $$
@@ -135,6 +135,61 @@ the exact equations. A successful runtime check gives the plan's ordinary
 diagnostics. It does not establish the exact premises, uniqueness or a
 floating-point error bound. This path checks an already selected plan and
 does not change `lean.prove` coverage or candidate selection.
+
+## Checking a Woodbury solve and logdet together
+
+Use `lean.CheckedWoodburyPair` on the tuple in either order. Both queries
+must have the same coefficient, including its array identities and promises.
+This example uses a positive diagonal and a Gram update. Only the small
+Cholesky factor is needed, and the two results share it.
+
+```py
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = np.arange(1.0, 9.0)
+    u = (np.arange(16.0).reshape(8, 2) % 7) / 8
+    b = np.arange(24.0).reshape(8, 3)
+    a = stx.assume(stx.diag(d), stx.positive_definite) + stx.low_rank(u)
+    queries = stx.solve(a, b), stx.logdet(a)
+    plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=4))
+    checked = lean.CheckedWoodburyPair(plan, lean_root="lean")
+    solution, logdet = checked.results(queries)
+    assert solution.ok and logdet.ok
+    reference = np.diag(d) + u @ u.T
+    np.testing.assert_allclose(reference @ solution.value, b, atol=1e-12, rtol=1e-12)
+    np.testing.assert_allclose(logdet.value, np.linalg.slogdet(reference)[1], rtol=1e-12)
+```
+
+For $D = \operatorname{diag}(d)$, the
+[determinant proof](https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/LogDet.lean)
+derives $\det(D + U W) = (\prod_i d_i)\det C$ from the actual core $C$
+prepared by the solve. Two routes are supported.
+
+* With $d_i > 0$ and $W = U^\mathsf{T}$, Lean proves that the full matrix is
+  positive definite. For the shared $C = L L^\mathsf{T}$, the answer is
+  $\sum_i \log d_i + 2 \sum_k \log |L_{kk}|$.
+* With `stx.assume(stx.diag(d) + stx.dense(u) @ stx.dense(w), stx.positive_definite)`,
+  positive definiteness of the full sum is a caller premise. For nonzero $d_i$
+  and $P C = L T$ with unit lower $L$ and upper $T$, the answer is
+  $\sum_i \log |d_i| + \sum_k \log |T_{kk}|$. The proof also derives the
+  sign from the base, the same permutation used for the RHS, and the upper
+  diagonal. A positive sign alone cannot establish positive definiteness.
+
+The [joint guarantee](https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/Joint.lean)
+uses one witness for the factors. It checks the prior status, value guard,
+reported status and failure mask of each result. A failed RHS column needs
+no substitution equations. Even if every column fails, the log determinant
+can still succeed. A failed log determinant needs no positivity premise to
+establish a successful column's equation.
+
+The same real NumPy storage and matrix RHS restrictions apply as above.
+Lean checks exact arithmetic under the local factorization and substitution
+contracts. Python binds the reductions and numerical predicates to the frozen
+SSA. A runtime success does not certify floating-point accuracy or prove a
+caller promise. This is an opt-in check of a selected program.
 
 ## Checking a solve before execution
 
@@ -418,7 +473,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-637
+639
 ```
 
 ## The theorems behind a plan
@@ -560,10 +615,10 @@ compile the generated declarations with warnings promoted to errors.
 
 A proof can still typecheck if a generator weakens the claim. Structax uses
 [Lean Comparator](https://github.com/leanprover/comparator#deprecation)
-to compare thirteen declarations against a fixed reference. The reference project
+to compare seventeen declarations against a fixed reference. The reference project
 loads the diagonal models and error bounds from commit `d950540`, the typed
-IR from `47b1191` and its pivoted kernel and Woodbury extension from
-`1f3fc96`. The candidate
+IR from `47b1191` and the Woodbury, kernel and logdet modules from
+`43b30cd`. The candidate
 uses the current library and the source emitted for the same queries. Lake
 compares the elaborated statements and follows definitions they depend on.
 Proof scripts may differ. The default Lean kernel replays the candidate proof
@@ -577,12 +632,16 @@ with only `propext`, `Classical.choice` and `Quot.sound` permitted.
 | Matrix of size 20 by 20 applied to a vector | The symbolic equality with a witness supplied only by this check |
 | Both actions in one program | The general soundness theorem and the typed query, instructions and output checks for the selected plan |
 | Rank-two update with three RHS columns | The row permutation contract, composition across the core solve, the selected SSA and conditional premises |
+| Pivoted LU shared by solve and logdet | The two input factors, parity, log magnitudes and separate status paths |
+| Cholesky shared by solve and logdet | The transpose pair, two substitutions, doubled log diagonal and conditional promises |
 
 The first two examples contribute two declarations each. The general solve
 and product bound theorems and the two original matrix action checks bring
 the total to eight. The shared actions add `Structax.IR.sound` and `Typed.checked`.
 The update adds `Structax.IR.PivotedSolve.solve`, `Structax.IR.Woodbury.sound`
-and `Update.checked`.
+and `Update.checked`. The two joint cases add
+`Structax.IR.Woodbury.Joint.logdet`, `Structax.IR.Woodbury.Joint.sound`,
+`LUPair.checked` and `GramPair.checked`.
 For the 20 by 20 action, the open equation from `lean.prove` still requires a
 witness. The separate `CheckedActions` proof uses the checker directly for both
 outputs. The Python translator, input binding and floating-point kernel
@@ -604,16 +663,17 @@ repository root run
 uv run --locked python -I scripts/comparator/check.py
 ```
 
-The check requires five distinct rejections. One candidate adds a premise,
+The check requires six distinct rejections. One candidate adds a premise,
 one changes the failure code while preserving the success equivalence, and one
 uses a forbidden axiom. The fourth reverses the order of the matrices in both
 the query and the program. Those two still agree with each other, so the
 independent statement matters. The fifth changes the Woodbury theorem to
 require exact triangular solves even on failed columns. This excludes failures
 from its guarantee and must be rejected even though its proof still compiles.
+The sixth requires a valid factorization even for a failed Gram logdet.
 A build failure or missing sandbox fails the check.
 CI runs the comparator in a separate job that receives Lean source from the
-Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/5ca16bd/scripts/comparator/Challenge.lean)
+Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean)
 and the reference definitions before changing the pinned revision.
 
 ## What a `Proof` contains

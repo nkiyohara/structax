@@ -162,6 +162,16 @@ be inferred. Keep arrays out of layout metadata.
   returned register and match the numerical predicates and their SSA inputs
   before interpreting the status joins. A numerical success code alone cannot
   certify exact kernel equations or a floating-point bound.
+* `CheckedWoodburyPair` binds a solve and logdet to the same coefficient,
+  including the identities of its input slots. One factorization witness
+  interprets both regions and the scalar reductions. Bind the permutation
+  sign to the actual LU gather. For Cholesky require a positive diagonal,
+  a transpose pair and the same lower factor in both substitutions. Validate
+  the prior checks, guards, reported statuses and masks for both outputs.
+  Logdet never depends on a successful substitution. Keep a whole-matrix
+  positive-definite promise explicit on the LU route, since determinant
+  sign alone cannot prove it. Comparator pins both joint queries and the
+  conditional scope of their premises.
 * Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
@@ -350,9 +360,10 @@ accuracy of the producers' reports. Review changes to both.
 The Lean job emits source for the pinned queries. A fresh `comparator` runner
 uses the reviewed driver, challenges and Lake configuration. It builds the
 candidate under bubblewrap and compares the elaborated statements and their
-definitions against an independent export. Require kernel replay and all five
+definitions against an independent export. Require kernel replay and all six
 negative controls, including a coordinated change to the dense action query
-and its implementation and an unconditional kernel premise on a failed solve.
+and its implementation and unconditional kernel premises on a failed solve
+or log determinant.
 Review changes to the reference, inputs, targets and permitted
 axioms before advancing the workflow pin. The generator and the correspondence
 between the selected Python execution and its Lean encoding remain trusted.
