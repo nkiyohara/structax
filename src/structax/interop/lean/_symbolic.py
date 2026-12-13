@@ -1,5 +1,7 @@
 """Express open primal equalities only when both sides have a symbolic meaning."""
 
+from functools import partial
+
 from ...errors import Unsupported
 from ...ir import Value
 from ...ir.layout import separate_storage
@@ -7,14 +9,14 @@ from ...operators import Factored, Guarded
 from ...planner.goals import make_query
 from ...queries import Apply, DenseEntries, DiagonalEntries, LogAbsDet, LogDet, TensorEntries, Trace
 from ._matrix import _Matrices, _matrix
-from ._ssa import _reduction, _ssa_reader, _successful_value
-from ._tensor import _is_complex, _number, _shape
+from ._ssa import _successful_value, _term_reader
+from ._tensor import _binary, _broadcast, _is_complex, _Scalar, _shape, _unary
 
 
 def _symbolic_type(value):
     shape = _shape(value)
     scalar = {"b": "Bool", "i": "ℤ", "u": "ℕ", "f": "𝕜", "c": "𝕜"}.get(
-        getattr(value.dtype, "kind", None)
+        getattr(value.dtype, "kind", "")
     )
     if scalar is None:
         raise Unsupported(f"no symbolic scalar type for {value.dtype}")
@@ -32,8 +34,7 @@ def _entry(term, indices):
 
 
 def _broadcast_entry(term, shape, indices):
-    offset = len(indices) - len(shape)
-    return _entry(term, ["0" if n == 1 else indices[offset + i] for i, n in enumerate(shape)])
+    return _entry(term, tuple(map(str, _broadcast(indices, shape))))
 
 
 class _SymbolicMatrices(_Matrices):
@@ -99,88 +100,8 @@ class _SymbolicMatrices(_Matrices):
         raise Unsupported(f"no symbolic query semantics for {type(query).__name__}")
 
     def program(self, program, record):
-        def lower(ins, value, read, instructions):
-            kind = getattr(value.dtype, "kind", None)
-            if kind is None:
-                raise Unsupported(f"no symbolic scalar type for {value.dtype}")
-            self.complex |= kind == "c"
-            op, static = ins.op, dict(ins.static)
-            shape = _shape(value)
-            indices = [f"i{i}" for i in range(len(shape))]
-
-            def define(expression):
-                name = f"v{len(self.definitions)}"
-                self.definitions.append(
-                    f"    let {name} : {_symbolic_type(value)} := {expression}\n"
-                )
-                return name
-
-            # A 'like' operand determines dtype and device, never the entries.
-            if op == "constant" and not shape:
-                literal = static["value"]
-                if value.dtype.kind == "b":
-                    return define("true" if literal else "false")
-                if value.dtype.kind in "iu":
-                    return define(str(int(literal)))
-                return define(_number(literal).text)
-            if value.dtype.kind not in "fc" or len(ins.outputs) != 1:
-                raise Unsupported(f"no symbolic specification for SSA kernel {op}")
-            if op in ("eye", "zeros", "ones"):
-                body = "if i0 = i1 then 1 else 0" if op == "eye" else str(int(op == "ones"))
-                return define(_function(indices, body))
-            if any(not isinstance(v, Value) for v in ins.inputs):
-                raise Unsupported(f"no symbolic specification for SSA kernel {op}")
-            inputs = ins.inputs
-            terms = tuple(map(read, inputs))
-            if op == "astype" and inputs[0].dtype.kind in "iufc":
-                if inputs[0].dtype.kind == "c" and value.dtype.kind == "f":
-                    raise Unsupported("no symbolic complex-to-real cast")
-                return define(_function(indices, f"({_entry(terms[0], indices)} : 𝕜)"))
-            if any(v.dtype.kind not in "fc" for v in inputs):
-                raise Unsupported(f"no symbolic mixed-type specification for SSA kernel {op}")
-            if op == "matmul" and len(inputs) == 2:
-                a, b = inputs
-                if len(a.shape) == 2 and len(b.shape) in (1, 2):
-                    mul = "*ᵥ" if len(b.shape) == 1 else "*"
-                    return define(f"{terms[0]} {mul} {terms[1]}")
-            if op == "transpose" and len(shape) == 2:
-                return define(f"Matrix.transpose {terms[0]}")
-            if op == "reshape" and _shape(inputs[0]) == shape:
-                return terms[0]
-            if op in ("add", "sub", "mul", "div"):
-                symbol = {"add": "+", "sub": "-", "mul": "*", "div": "/"}[op]
-                a, b = (
-                    _broadcast_entry(t, _shape(v), indices)
-                    for t, v in zip(terms, inputs, strict=True)
-                )
-                return define(_function(indices, f"{a} {symbol} {b}"))
-            if op in ("conj", "neg", "real"):
-                entry = _entry(terms[0], indices)
-                body = {
-                    "conj": f"star {entry}",
-                    "neg": f"-{entry}",
-                    "real": f"(RCLike.re {entry} : 𝕜)",
-                }
-                return define(_function(indices, body[op]))
-            if op == "diagonal":
-                rows, cols = _shape(inputs[0])
-                offset = static.get("offset", 0)
-                if rows == cols and not offset:
-                    return define(f"Matrix.diag {terms[0]}")
-                i, j = max(-offset, 0), max(offset, 0)
-                return define(f"fun i ↦ {terms[0]} ⟨i.val + {i}, by omega⟩ ⟨i.val + {j}, by omega⟩")
-            if op == "sum":
-                dims = _shape(inputs[0])
-                reduced, positions = _reduction(dims, static, shape)
-                source = [
-                    f"j{i}" if i in reduced else indices[positions[i]] for i in range(len(dims))
-                ]
-                body = "".join(f"∑ j{i} : Fin {dims[i]}, " for i in sorted(reduced))
-                return define(_function(indices, body + _entry(terms[0], source)))
-            raise Unsupported(f"no symbolic specification for SSA kernel {op}")
-
-        bindings = {v: lambda v=v: self.raw(v) for v in program.inputs}
-        read, instructions = _ssa_reader(program.body, bindings, lower)
+        bindings = {v: partial(self.raw, v) for v in program.inputs}
+        read, instructions = _term_reader(_Expressions(self), program.body, bindings)
         value = _successful_value(record, instructions)
         if isinstance(value, tuple):
             return f"({', '.join(map(read, value))})"
@@ -201,6 +122,95 @@ class _SymbolicMatrices(_Matrices):
         return f"\n-- Open equality obligation. {' '.join(reason.splitlines())}\n" + source.replace(
             "𝕜", field
         )
+
+
+class _Expressions:
+    """Share let-bound matrix terms without enumerating their coordinates."""
+
+    def __init__(self, matrices):
+        self.matrices = matrices
+
+    def _define(self, out, expression):
+        self.matrices.complex |= out.dtype.kind == "c"
+        name = f"v{len(self.matrices.definitions)}"
+        self.matrices.definitions.append(
+            f"    let {name} : {_symbolic_type(out)} := {expression}\n"
+        )
+        return name
+
+    def _entries(self, out, entry):
+        indices = [f"i{i}" for i in range(len(out.shape))]
+        return self._define(out, _function(indices, entry(indices)))
+
+    def literal(self, out, scalar):
+        text = scalar.text if isinstance(scalar, _Scalar) else str(scalar).lower()
+        return self._entries(out, lambda _: text)
+
+    def identity(self, out):
+        return self._entries(out, lambda _: "if i0 = i1 then 1 else 0")
+
+    def binary(self, out, op, x, y, left, right):
+        def entry(indices):
+            a = _Scalar(_broadcast_entry(x, left, indices))
+            b = _Scalar(_broadcast_entry(y, right, indices))
+            return _binary(op, a, b).text
+
+        return self._entries(out, entry)
+
+    def unary(self, out, op, x):
+        def entry(indices):
+            value = _entry(x, indices)
+            return _unary(op, _Scalar(value)).text
+
+        return self._entries(out, entry)
+
+    def cast(self, out, x):
+        return self._entries(out, lambda indices: f"({_entry(x, indices)} : 𝕜)")
+
+    def product(self, out, x, y, left, right):
+        mul = "⬝ᵥ" if len(left) == 1 else "*ᵥ" if len(right) == 1 else "*"
+        return self._define(out, f"{x} {mul} {y}")
+
+    def diagonal(self, out, x, dimensions, offset):
+        if dimensions[0] == dimensions[1] and not offset:
+            return self._define(out, f"Matrix.diag {x}")
+        i, j = max(-offset, 0), max(offset, 0)
+        return self._define(out, f"fun i ↦ {x} ⟨i.val + {i}, by omega⟩ ⟨i.val + {j}, by omega⟩")
+
+    def permute(self, out, x, order):
+        inverse = tuple(order.index(i) for i in range(len(order)))
+        return self._entries(out, lambda indices: _entry(x, [indices[i] for i in inverse]))
+
+    def expand(self, out, x, dimensions):
+        return self._entries(out, lambda indices: _broadcast_entry(x, dimensions, indices))
+
+    def reshape(self, out, x, dimensions):
+        shape = _shape(out)
+        if [n for n in dimensions if n != 1] != [n for n in shape if n != 1]:
+            raise Unsupported("reshaping needs an explicit symbolic index equivalence")
+
+        def entry(indices):
+            live = iter(i for i, n in zip(indices, shape, strict=True) if n != 1)
+            return _entry(x, ["0" if n == 1 else next(live) for n in dimensions])
+
+        return self._entries(out, entry)
+
+    def reduce(self, out, x, dimensions, axes, positions):
+        def entry(indices):
+            source = [
+                f"j{i}" if i in axes else indices[positions[i]] for i in range(len(dimensions))
+            ]
+            sums = "".join(f"∑ j{i} : Fin {dimensions[i]}, " for i in axes)
+            return sums + _entry(x, source)
+
+        return self._entries(out, entry)
+
+    def extension(self, ins, out, read, definitions):
+        # Report the first unsupported producer in the live expression.
+        for operand in ins.inputs:
+            if isinstance(operand, Value):
+                read(operand)
+        raise Unsupported(f"no symbolic specification for SSA kernel {ins.op}")
 
 
 def _symbolic_obligation(plan, index, goal, arguments, reason):

@@ -1,13 +1,14 @@
 """Interpret recorded SSA values as tensors and select their successful paths."""
 
-from functools import cache
+from collections.abc import Callable, Mapping
+from functools import cache, partial
 from math import isfinite
 
 from ...errors import Unsupported
 from ...ir import Value
+from ._operations import T, Terms, interpret
 from ._tensor import (
     _broadcast,
-    _conjugate,
     _diagonal,
     _einsum,
     _matmul,
@@ -23,7 +24,7 @@ from ._tensor import (
 
 
 def _get_item(a, index, shape):
-    coordinates = []
+    coordinates: list[int | range | None] = []
     axis = 0
     for item in index:
         if item is None:
@@ -119,7 +120,10 @@ def _ssa_reader(body, bindings, lower, fallback=None):
         if value in instructions:
             ins = instructions[value]
             if ins.op == "guard":
-                return resolve(ins.inputs[0])
+                source = ins.inputs[0]
+                if source.dtype != value.dtype or _shape(source) != _shape(value):
+                    raise Unsupported("a guard cannot change the value type")
+                return resolve(source)
             return lower(ins, value, resolve, instructions)
         if value.source is not None:
             return resolve(value.source)
@@ -130,47 +134,69 @@ def _ssa_reader(body, bindings, lower, fallback=None):
     return resolve, instructions
 
 
-def _reduction(dims, static, shape):
-    """Return reduced axes and corresponding positions of surviving indices."""
-    axes = static.get("axis")
-    if axes is None:
-        axes = tuple(range(len(dims)))
-    elif isinstance(axes, int):
-        axes = (axes,)
-    if any(not -len(dims) <= axis < len(dims) for axis in axes):
-        raise Unsupported("reduction axis outside the source rank")
-    reduced = tuple(sorted(axis % len(dims) for axis in axes))
-    if len(set(reduced)) != len(reduced):
-        raise Unsupported("repeated reduction axis")
-    keep = static.get("keepdims", False)
-    surviving = tuple(i for i in range(len(dims)) if i not in reduced)
-    expected = (
-        tuple(1 if i in reduced else n for i, n in enumerate(dims))
-        if keep
-        else tuple(dims[i] for i in surviving)
-    )
-    if shape != expected:
-        raise Unsupported("reduction shape disagrees with the recorded axes")
-    return reduced, {i: i if keep else j for j, i in enumerate(surviving)}
+def _term_reader(terms: Terms[T], body, bindings: Mapping[Value, Callable[[], T]], fallback=None):
+    return _ssa_reader(body, bindings, partial(interpret, terms), fallback)
 
 
 def _program_terms(body, bindings, fallback=None, *, nonzero=()):
-    def lower(ins, value, resolve, instructions):
-        divisor = _protected_divisor(ins, instructions)
-        if (
-            divisor is not None
-            and divisor.dtype == value.dtype
-            and _shape(divisor) == _shape(value)
-        ):
-            return _exact_divisor(resolve(divisor), nonzero)
-        return _kernel(ins, value, resolve, nonzero)
-
-    return _ssa_reader(body, bindings, lower, fallback)
+    return _term_reader(_Coordinates(nonzero), body, bindings, fallback)
 
 
-def _kernel(ins, output, resolve, nonzero):
-    op, static = ins.op, dict(ins.static)
-    shape = _shape(output)
+class _Coordinates:
+    """Expand tensor entries and their directional coefficients lazily."""
+
+    def __init__(self, nonzero):
+        self.nonzero = nonzero
+
+    def literal(self, out, scalar):
+        return _Tensor(_shape(out), lambda _: scalar, out.dtype.kind == "c")
+
+    def identity(self, out):
+        complex_ = out.dtype.kind == "c"
+        return _Tensor(_shape(out), lambda i: _indicator(i[0] == i[1], complex_), complex_)
+
+    def binary(self, out, op, x, y, left, right):
+        return _pointwise(op, _shape(out), _scalars(x), _scalars(y))
+
+    def unary(self, out, op, x):
+        a = _scalars(x)
+        return _Tensor(a.shape, lambda i: _unary(op, a.at(i)), out.dtype.kind == "c")
+
+    def cast(self, out, x):
+        return _Tensor(_shape(out), x.at, out.dtype.kind == "c")
+
+    def product(self, out, x, y, left, right):
+        a, b = _scalars(x), _scalars(y)
+        if len(left) == 1:
+            return _einsum((a, b), ("i", "i"), "", ())
+        return _matmul(a, b)
+
+    def diagonal(self, out, x, dimensions, offset):
+        return _diagonal(_scalars(x), offset)
+
+    def permute(self, out, x, order):
+        return _transpose(x, order)
+
+    def expand(self, out, x, dimensions):
+        return _Tensor(_shape(out), lambda i: x.at(_broadcast(i, dimensions)), x.complex)
+
+    def reshape(self, out, x, dimensions):
+        return x.reshape(_shape(out))
+
+    def reduce(self, out, x, dimensions, axes, positions):
+        return _sum_tensor(_scalars(x), axes, _shape(out), positions)
+
+    def extension(self, ins, out, read, definitions):
+        divisor = _protected_divisor(ins, definitions)
+        if divisor is not None and divisor.dtype == out.dtype and _shape(divisor) == _shape(out):
+            return _exact_divisor(read(divisor), self.nonzero)
+        if ins.op in ("map", "directional"):
+            return _region(ins, out, read, self.nonzero)
+        return _indexed(ins, out, read)
+
+
+def _region(ins, output, resolve, nonzero):
+    op, shape = ins.op, _shape(output)
     if op == "map":
         region, *mapped = ins.inputs
         arrays = tuple(map(resolve, mapped))
@@ -186,42 +212,38 @@ def _kernel(ins, output, resolve, nonzero):
             return read(result)
 
         return _Tensor(shape, lambda i: subarray(i[0]).at(i[1:]), output.dtype.kind == "c")
-    if op == "directional":
-        region, *arguments = ins.inputs
-        count = len(region.params)
-        points, tangents = arguments[:count], arguments[count:]
-        bindings = {v: lambda v=v: resolve(v) for v in region.captures}
 
-        def dual(point, tangent):
-            a, d = resolve(point), resolve(tangent)
-            return _Tensor(a.shape, lambda i: _Scalar(a.at(i).text, d.at(i).text), a.complex)
+    region, *arguments = ins.inputs
+    count = len(region.params)
+    points, tangents = arguments[:count], arguments[count:]
+    bindings = {v: partial(resolve, v) for v in region.captures}
 
-        bindings.update(
-            (v, lambda p=p, d=d: dual(p, d))
-            for v, p, d in zip(region.params, points, tangents, strict=True)
-        )
-        read, _ = _program_terms(region.body, bindings, nonzero=nonzero)
-        value = read(_region_value(ins, output, region))
-        return _Tensor(shape, lambda i: _Scalar(value.at(i).direction), value.complex)
-    if len(ins.outputs) != 1:
-        raise Unsupported(f"no exact semantics for multi-output kernel {op}")
+    def dual(point, tangent):
+        a, d = resolve(point), resolve(tangent)
+        return _Tensor(a.shape, lambda i: _Scalar(a.at(i).text, d.at(i).text), a.complex)
+
+    bindings.update(
+        (v, partial(dual, p, d)) for v, p, d in zip(region.params, points, tangents, strict=True)
+    )
+    read, _ = _program_terms(region.body, bindings, nonzero=nonzero)
+    value = read(_region_value(ins, output, region))
+
+    def direction(index):
+        entry = value.at(index)
+        if not isinstance(entry, _Scalar):
+            raise Unsupported("directional results need scalar field entries")
+        return _Scalar(entry.direction)
+
+    return _Tensor(shape, direction, value.complex)
+
+
+def _indexed(ins, output, resolve):
+    op, shape, static = ins.op, _shape(output), dict(ins.static)
     if any(not isinstance(value, Value) for value in ins.inputs):
         raise Unsupported(f"no exact region semantics for kernel {op}")
     args = tuple(map(resolve, ins.inputs))
-    if op == "constant":
-        value = static["value"]
-        complex_ = output.dtype.kind == "c"
-        scalar = value if not complex_ and isinstance(value, (bool, int)) else _number(value)
-        return _Tensor(shape, lambda _: scalar, complex_)
-    if op in ("zeros", "ones"):
-        return _Tensor(
-            shape, lambda _: _Scalar("0" if op == "zeros" else "1"), output.dtype.kind == "c"
-        )
     if op == "arange":
         return _Tensor(shape, lambda i: i[0])
-    if op == "eye":
-        complex_ = output.dtype.kind == "c"
-        return _Tensor(shape, lambda i: _indicator(i[0] == i[1], complex_), complex_)
     if op == "one_hot":
         (indices,) = args
         complex_ = output.dtype.kind == "c"
@@ -241,9 +263,6 @@ def _kernel(ins, output, resolve, nonzero):
             return array.at((selected % array.shape[0], *i[axis:]))
 
         return _Tensor(shape, entry, array.complex)
-    if op in ("add", "sub", "mul", "div"):
-        left, right = args
-        return _pointwise(op, shape, _scalars(left), _scalars(right))
     if op == "eq":
         a, b = args
 
@@ -265,41 +284,13 @@ def _kernel(ins, output, resolve, nonzero):
             return selected.at(_broadcast(i, selected.shape))
 
         return _Tensor(shape, entry, a.complex or b.complex)
-    if op in ("matmul", "dot") and len(args) == 2:
-        a, b = map(_scalars, args)
-        if len(a.shape) == len(b.shape) == 1:
-            return _einsum((a, b), ("i", "i"), "", ())
-        return _matmul(a, b)
     if op == "einsum":
         operands, out = static["subscripts"].split("->")
         if "." in operands:
             raise Unsupported("ellipsis einsum has no exact certificate")
         return _einsum(tuple(map(_scalars, args)), operands.split(","), out, shape)
-    if op in ("reshape", "expand_dims", "squeeze"):
-        return args[0].reshape(shape)
-    if op == "broadcast_to":
-        (a,) = args
-        return _Tensor(shape, lambda i: a.at(_broadcast(i, a.shape)), a.complex)
-    if op == "transpose":
-        return _transpose(args[0], tuple(reversed(range(len(shape)))))
-    if op in ("moveaxis", "swapaxes"):
-        if op == "moveaxis":
-            source, destination = static["source"], static["destination"]
-            source = (source,) if isinstance(source, int) else source
-            destination = (destination,) if isinstance(destination, int) else destination
-            source = tuple(i % len(shape) for i in source)
-            order = [i for i in range(len(shape)) if i not in source]
-            for i, axis in sorted(zip((i % len(shape) for i in destination), source, strict=True)):
-                order.insert(i, axis)
-        else:
-            order = list(range(len(shape)))
-            a, b = static["axis1"], static["axis2"]
-            order[a], order[b] = order[b], order[a]
-        return _transpose(args[0], tuple(order))
     if op == "getitem":
         return _get_item(args[0], static["index"], shape)
-    if op == "diagonal":
-        return _diagonal(_scalars(args[0]), static.get("offset", 0))
     if op == "diag" and len(args[0].shape) == 1:
         (a,) = map(_scalars, args)
         offset = static.get("k", 0)
@@ -308,24 +299,6 @@ def _kernel(ins, output, resolve, nonzero):
             lambda i: a.at((min(i),)) if i[1] - i[0] == offset else _Scalar("0"),
             a.complex,
         )
-    if op == "sum":
-        (a,) = map(_scalars, args)
-        axes, positions = _reduction(a.shape, static, shape)
-        return _sum_tensor(a, axes, shape, positions)
-    if op == "astype":
-        (a,) = args
-        if ins.inputs[0].dtype.kind not in "fc" or ins.outputs[0].dtype.kind not in "fc":
-            raise Unsupported("discrete casts have no exact field semantics")
-        if a.complex and ins.outputs[0].dtype.kind != "c":
-            raise Unsupported("complex-to-real casts have no exact field semantics")
-        return _Tensor(shape, a.at, output.dtype.kind == "c")
-    if op in ("neg", "conj", "real"):
-        (a,) = map(_scalars, args)
-        if op == "conj":
-            return _conjugate(a)
-        if op == "real" and not a.complex:
-            return a
-        return _Tensor(shape, lambda i: _unary(op, a.at(i)), a.complex and op != "real")
     raise Unsupported(f"no exact semantics for kernel {op}")
 
 
