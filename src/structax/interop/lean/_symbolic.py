@@ -55,7 +55,7 @@ class _SymbolicMatrices(_Matrices):
         return _function(indices, f"({_entry(name, indices)} : 𝕜)")
 
     def raw(self, value):
-        self.complex |= value.dtype.kind == "c"
+        self.complex |= getattr(value.dtype, "kind", None) == "c"
         return self.variable(value, _symbolic_type(value))
 
     def read(self, operator):

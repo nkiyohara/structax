@@ -71,7 +71,27 @@ def test_checked_solve_runs_the_verified_program_after_loading(
     with pytest.raises(TypeError, match="check it again"):
         pickle.dumps(checked)
     # Simulate post-check corruption. No unchecked kernel may run.
-    object.__setattr__(checked._program, "body", checked._program.body[:-1])
+    with monkeypatch.context() as patch:
+        original = _checked.routine
+        patch.setattr(
+            _checked,
+            "routine",
+            lambda backend, op: np.add if op == "div" else original(backend, op),
+        )
+        with pytest.raises(Unsupported, match="Unexpected implementation of div"):
+            checked.results(query)
+    body = checked._program.body
+    # Swap rows without changing names, shapes, kernel bindings or the graph topology.
+    reversed_rows = tuple(
+        replace(ins, static=(("index", (("slice", None, None, -1), None)),))
+        if ins.op == "getitem"
+        else ins
+        for ins in body
+    )
+    object.__setattr__(checked._program, "body", reversed_rows)
+    with pytest.raises(ValueError, match="changed"):
+        checked.results(query)
+    object.__setattr__(checked._program, "body", body[:-1])
     with pytest.raises(ValueError, match="changed"):
         checked.results(query)
     assert len(calls) == 3
@@ -109,6 +129,7 @@ def test_checked_column_recomputes_error_from_returned_bits(planned, lean_librar
     answer = checked.results(q)
     np.testing.assert_array_equal(answer.status, [2, 0])
     np.testing.assert_array_equal(answer.value, [[np.nan, 1.0]])
+    np.testing.assert_array_equal(answer.diagnostics.backward_error, [np.nan, 0.0])
     assert answer.value.dtype == np.float32
 
 

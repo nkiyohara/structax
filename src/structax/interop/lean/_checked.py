@@ -1,6 +1,7 @@
 """Check a closed forward program offline and execute only that program."""
 
 import subprocess
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -128,7 +129,7 @@ def _bindings(program):
             defined.add(value)
     if any(v not in defined for record in program.results for v in record.leaves()):
         raise ValueError("The checked program changed or contains an unbound result")
-    return functions
+    return tuple(functions.items())
 
 
 def _rational_column(diagonal, norm, rhs, answer, threshold):
@@ -203,7 +204,7 @@ class CheckedDiagonalSolve:
     fingerprint: str
     _layout: InputLayout = field(repr=False)
     _program: Program = field(repr=False)
-    _kernels: dict = field(repr=False)
+    _kernels: tuple[tuple[str, Callable], ...] = field(repr=False)
 
     def __init__(self, plan: Plan, *, lean_root: str | Path, timeout: float = 120):
         layout = deepcopy(plan._layout)

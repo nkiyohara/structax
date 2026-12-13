@@ -182,8 +182,8 @@ def _status(program, record, defs, guarded, mask):
             "scalar or per-column statuses",
         )
         if defs[value].op == "maximum":
-            a, c = defs[value].inputs
-            expression = f"max {visit(a)} {visit(c)}"
+            left, right = defs[value].inputs
+            expression = f"max {visit(left)} {visit(right)}"
         else:
             check = _definition(defs, value, "check")
             (condition,) = check.inputs
@@ -235,7 +235,6 @@ def solve_source(layout: InputLayout, program: Program) -> str:
 
 _SOURCE = """import Structax.CheckedSolve
 import Mathlib.Tactic.FieldSimp
-import Mathlib.Tactic.Ring
 import Lean
 
 open Structax.CheckedSolve
