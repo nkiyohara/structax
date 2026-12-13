@@ -28,7 +28,7 @@ def dense_expression(a: Dense, x: str, *, real: bool = False) -> str:
     return x
 
 
-def real_weight(weight, dtype: np.dtype) -> str:
+def real_ratio(weight, dtype: np.dtype) -> tuple[int, int]:
     """Embed a real literal after storage rounding, never its decimal spelling."""
     if type(weight) not in (int, float, complex) or weight.imag:
         raise Unsupported("Expected a real static scalar weight")
@@ -39,7 +39,11 @@ def real_weight(weight, dtype: np.dtype) -> str:
         raise Unsupported("Expected a finite coefficient") from error
     if not isfinite(scalar):
         raise Unsupported("Expected a finite coefficient")
-    num, den = scalar.as_integer_ratio()
+    return scalar.as_integer_ratio()
+
+
+def real_weight(weight, dtype: np.dtype) -> str:
+    num, den = real_ratio(weight, dtype)
     return f"({num} / {den})" if den != 1 else f"({num})"
 
 

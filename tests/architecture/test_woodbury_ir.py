@@ -283,3 +283,287 @@ example (ρ : Env (Val ℝ) inputs) (w : PivotedSolve 2 3 ℝ) (j : Fin 3) :
   exact ⟨h.2.1, h.2.2.1⟩
 """
     _checked._check(source + statement + _checked._audit("checked") + _checked._CONFIRM, ROOT, 120)
+
+
+def _pair(d, u, w, b):
+    if w is None:
+        a = stx.assume(stx.diag(d), stx.positive_definite) + stx.low_rank(u)
+    else:
+        a = stx.assume(stx.diag(d) + stx.dense(u) @ stx.dense(w), stx.positive_definite)
+    return stx.solve(a, b), stx.logdet(a)
+
+
+def _pair_inputs(chol, dtype=np.float64):
+    d = np.arange(1, 9, dtype=dtype)
+    b = np.arange(24, dtype=dtype).reshape(8, 3)
+    if chol:
+        return d, (np.arange(16, dtype=dtype).reshape(8, 2) % 7) / 8, None, b
+    # A is positive definite although both the base and the core have negative
+    # determinant. Pivoting is necessary to recover the correct sign.
+    d[:2] = [-1, 1]
+    u = np.eye(8, 2, dtype=dtype)
+    w = np.zeros((2, 8), dtype=dtype)
+    w[:, :2] = [[2, 2], [2, 5]]
+    return d, u, w, b
+
+
+def _pair_plan(chol):
+    return stx.plan(_pair(*_pair_inputs(chol)), limits=LIMIT)
+
+
+@pytest.mark.slow
+def test_joint_gram_example_and_independent_failures(lean_library, monkeypatch):
+    monkeypatch.chdir(ROOT.parent)
+    page = ROOT.parent / "docs/concepts/lean-proofs.md"
+    block = page.read_text().split("## Checking a Woodbury solve and logdet together", 1)[1]
+    scope = {}
+    exec(compile(block.split("```py\n", 1)[1].split("```", 1)[0], str(page), "exec"), scope)
+    checked = scope["checked"]
+    assert isinstance(checked, lean.CheckedWoodburyPair)
+    ops = [i.op for i in checked._program.body]
+    assert ops.count("cholesky") == 1 and ops.count("solve_triangular") == 2
+    assert (
+        "lu" not in ops and "Joint.sound method query program (by decide +kernel)" in checked.source
+    )
+    calls = []
+    execute = _woodbury.run
+
+    def observe(program, arrays, backend):
+        calls.append(program)
+        return execute(program, arrays, backend)
+
+    monkeypatch.setattr(_woodbury, "run", observe)
+    d, u, _, b = _pair_inputs(True)
+    b[0, 1] = np.nan
+    with np.errstate(invalid="ignore"):
+        solved, log = checked.results(_pair(d, u, None, b))
+    assert len(calls) == 1 and calls[0] is checked._program
+    assert solved.status_axes == ("column",) and log.status_axes == ()
+    np.testing.assert_array_equal(solved.status, [0, 2, 0])
+    np.testing.assert_array_equal(solved.value[:, ::2], scope["solution"].value[:, ::2])
+    assert np.isnan(solved.value[:, 1]).all()
+    assert log.status == 0 and log.value == scope["logdet"].value
+    b[0, 1] = 1
+    d[0] = -1
+    with np.errstate(invalid="ignore"):
+        solved, log = checked.results(_pair(d, u, None, b))
+    np.testing.assert_array_equal(solved.status, [3, 3, 3])
+    assert log.status == 3 and np.isnan(log.value) and np.isnan(solved.value).all()
+
+
+@pytest.mark.slow
+def test_joint_lu_parity_reversed_after_reload(lean_library, tmp_path):
+    d, u, w, b = _pair_inputs(False, np.float32)
+    queries = _pair(d, u, w, b)[::-1]
+    path = tmp_path / "pair.json"
+    stx.serialization.save_plan(stx.plan(queries, limits=LIMIT), path)
+    checked = lean.CheckedWoodburyPair(stx.serialization.load_plan(path), lean_root=ROOT)
+    ops = [i.op for i in checked._program.body]
+    assert ops.count("lu") == ops.count("permutation_sign") == ops.count("gather") == 1
+    assert ops.count("solve_triangular") == 2
+    np.testing.assert_array_equal(np.eye(2) + w @ (u / d[:, None]), [[-1, 2], [-2, 6]])
+    log, solved = checked.results(queries)
+    assert log.status == 0 and solved.value.dtype == log.value.dtype == np.float32
+    np.testing.assert_array_equal(solved.status, [0, 0, 0])
+    a = np.diag(d.astype(float)) + u @ w
+    np.testing.assert_allclose(log.value, np.linalg.slogdet(a)[1], rtol=2e-7)
+    np.testing.assert_allclose(solved.value, np.linalg.solve(a, b), rtol=2e-7)
+    # The sign check can fail independently of all three successful solves.
+    w[1, 1] = 1
+    log, solved = checked.results(_pair(d, u, w, b)[::-1])
+    a = np.diag(d.astype(float)) + u @ w
+    assert np.linalg.det(a) < 0 and log.status == 3 and np.isnan(log.value)
+    np.testing.assert_array_equal(solved.status, [0, 0, 0])
+    np.testing.assert_allclose(solved.value, np.linalg.solve(a, b), rtol=2e-7)
+    with pytest.raises(ValueError, match="query differs"):
+        checked.results(_pair(d, u, w, b))
+    # A singular core fails both paths, even with a nonsingular base.
+    w[1, 1] = 3
+    with np.errstate(divide="ignore", invalid="ignore"):
+        log, solved = checked.results(_pair(d, u, w, b)[::-1])
+    assert log.status == 3 and np.isnan(log.value)
+    np.testing.assert_array_equal(solved.status, [2, 2, 2])
+    assert np.isnan(solved.value).all()
+
+
+def _joint_mutations(p, chol):
+    defs = {v: i for i in p.body for v in i.outputs}
+    solve, log, *others = p.results
+    if chol:
+        (two,) = [
+            i
+            for i in p.body
+            if i.op == "constant"
+            and i.outputs[0].dtype == p.inputs[0].dtype
+            and dict(i.static)["value"] == 2
+        ]
+        yield (
+            "scale",
+            _edit(p, two, static=tuple((k, 1 if k == "value" else v) for k, v in two.static)),
+        )
+    else:
+        (parity,) = [i for i in p.body if i.op == "permutation_sign"]
+        (cast,) = [i for i in p.body if i.inputs == parity.outputs]
+        (signed,) = [i for i in p.body if i.op == "mul" and i.inputs[0] is cast.outputs[0]]
+        yield "sign", _edit(p, signed, op="add")
+        (total,) = [
+            i for i in p.body if i.op == "add" and not i.outputs[0].shape and i.inputs[0].guards
+        ]
+        yield "logProduct", _edit(p, total, op="mul")
+    prior = defs[log.status].inputs[0]
+    yield "status", replace(p, results=(solve, replace(log, status=prior), *others))
+    mask = defs[defs[log.value].inputs[0]]
+    yield "mask", _edit(p, mask, inputs=(prior, mask.inputs[1]))
+    yield "correction", _wrong_sign(p)
+
+
+@pytest.mark.slow
+def test_lean_rejects_joint_arithmetic_and_status_mutations(lean_library):
+    cases = [
+        "import Structax.IR.Joint\nimport Lean\n",
+        'run_cmd IO.println s!"ready with Lean {Lean.versionString}"\n',
+    ]
+    for chol in (True, False):
+        plan = _pair_plan(chol)
+        changes = dict(_joint_mutations(plan._program, chol))
+        scalar = {"scale"} if chol else {"sign", "logProduct"}
+        assert set(changes) == scalar | {"status", "mask", "correction"}
+        for name, p in {"baseline": plan._program, **changes}.items():
+            _checked._bindings(p, lean.CheckedWoodburyPair._primitives)
+            source = _woodbury._source(plan._layout, p, joint=True)
+            body = source.split("open Structax.IR\n", 1)[1].split("theorem checked", 1)[0]
+            decision = str(name == "baseline").lower()
+            cases.append(f"""
+namespace Case_{chol}_{name}
+open Structax.IR
+{body}
+example : Joint.check method query program = {decision} := by decide +kernel
+end Case_{chol}_{name}
+""")
+    _checked._check("".join(cases) + _checked._CONFIRM, ROOT, 120)
+    with pytest.raises(ProofRejected, match="Joint.check method query program"):
+        lean.CheckedWoodburyPair(_alter(plan, changes["sign"]), lean_root=ROOT)
+
+
+@pytest.mark.slow
+def test_logdet_requires_no_successful_solve(lean_library):
+    plan = _pair_plan(True)
+    source = _woodbury._source(plan._layout, plan._program, joint=True)
+    # Ask for the determinant of the original full matrix while every column
+    # fails. Only positive diagonal entries and a Cholesky relation are supplied.
+    statement = """
+open scoped Matrix
+example (d : Fin 8 → ℝ) (u : Mat 8 2 ℝ) (b : Mat 8 3 ℝ)
+    (l : Mat 2 2 ℝ) (hl : l.IsLowerTriangular) (hd : ∀ i, 0 < d i)
+    (h : l * lᵀ = 1 + uᵀ * (Matrix.diagonal (fun i => (d i)⁻¹) * u)) :
+    let a := Matrix.diagonal d + u * uᵀ
+    a.PosDef ∧ (∑ i, Real.log (d i)) + 2 * (∑ i, Real.log |l i i|) = Real.log a.det := by
+  intro a
+  let ρ : Env (Val ℝ) inputs :=
+    Env.bind (s := ⟨8, none⟩)
+      (Env.bind (s := rect 8 2) (Env.bind (s := rect 8 3) (fun r => nomatch r) b) u)
+      (Matrix.of fun i _ => d i)
+  let t : Observations 3 := ⟨fun _ => 0, fun _ => 2, fun _ => 0⟩
+  let w : PivotedSolve 2 3 ℝ := ⟨1, l, lᵀ, 0, 0⟩
+  have hs : ∀ j, code (.finiteSolve :: method.solveSites) (t.column j) = 0 →
+      Premises query program ρ w j := by
+    intro j fail
+    change 2 = (0 : ℕ) at fail
+    contradiction
+  have fact : FactorSpec method query program ρ w := by
+    refine ⟨?_, hl, hd, rfl, rfl⟩
+    rw [core_eq query program (by decide +kernel)]
+    exact h
+  have ok := (checked ρ w t hs (fun _ => fact)).2.2 (by decide +kernel)
+  refine ⟨ok.1, ?_⟩
+  have eq := ok.2.1
+  change Scalar.eval d w (.add (.add (.literal 0) .logPositive) (.mul (.literal 2) .logLower))
+    = Real.log a.det at eq
+  simpa only [Scalar.eval, Int.cast_zero, zero_add, Int.cast_ofNat, ite_eq_left (hd _)] using eq
+"""
+    _checked._check(source + statement + _checked._audit("checked") + _checked._CONFIRM, ROOT, 120)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "coefficient",
+        "factor",
+        "permutation",
+        "sign_threshold",
+        "safe_log",
+        "positive_base",
+        "finite_log",
+        "finite_guard",
+        "forward",
+        "substitution",
+        "pivot_axis",
+        "adjoint",
+    ],
+)
+def test_malformed_pair_cannot_reach_checker(fault, monkeypatch):
+    chol = fault not in ("permutation", "sign_threshold")
+    plan = _pair_plan(chol)
+    p = plan._program
+    defs = {v: i for i in p.body for v in i.outputs}
+    _, log, *_ = p.results
+
+    def one(op):
+        (ins,) = [i for i in p.body if i.op == op]
+        return ins
+
+    def unexpected(*args):
+        pytest.fail("an unbound joint query or kernel reached Lean")
+
+    monkeypatch.setattr(_checked, "_check", unexpected)
+    if fault == "coefficient":
+        # Structurally equal, with a copied update. Its separate storage can diverge.
+        d, u, _, b = _pair_inputs(True)
+        first, _ = _pair(d, u, None, b)
+        _, other = _pair(d, u.copy(), None, b)
+        unrelated = stx.plan((first, other), limits=LIMIT)
+        with pytest.raises(Unsupported, match="same coefficient"):
+            lean.CheckedWoodburyPair(unrelated, lean_root=ROOT)
+        return
+    if fault == "factor":
+        # The diagonal of the unfactored core has exactly the right shape.
+        bad = _edit(p, one("diagonal"), inputs=one("cholesky").inputs)
+    elif fault == "permutation":
+        bad = _edit(p, one("permutation_sign"), inputs=(one("lu").outputs[1],))
+    elif fault == "sign_threshold":
+        (sign,) = [i for i in p.body if i.op == "le" and not i.outputs[0].shape]
+        bad = _edit(p, sign, inputs=(sign.inputs[0], sign.inputs[0]))
+    elif fault == "safe_log":
+        base_log = next(i for i in p.body if i.op == "log")
+        bad = _edit(p, base_log, inputs=(p.inputs[0],))
+    elif fault == "positive_base":
+        positive = next(i for i in p.body if i.op == "verify")
+        bad = _edit(p, positive, static=(("otherwise", 2), ("property", "positive_definite")))
+    elif fault == "finite_log":
+        finite = [i for i in p.body if i.op == "isfinite"][-1]
+        bad = _edit(p, finite, inputs=defs[finite.inputs[0]].inputs[:1])
+    elif fault == "finite_guard":
+        final = defs[log.value]
+        bad = _edit(
+            p, final, inputs=(final.inputs[0], defs[final.inputs[1]].inputs[0], final.inputs[2])
+        )
+    elif fault == "pivot_axis":
+        (lower,) = [i for i in p.body if i.op == "abs" and i.inputs == one("tril").outputs]
+        (scale,) = [
+            i
+            for i in p.body
+            if i.op == "max" and i.inputs == lower.outputs and dict(i.static).get("axis") == 0
+        ]
+        bad = _edit(p, scale, static=(("axis", 1),))
+    else:
+        lower, adjoint = [i for i in p.body if i.op == "solve_triangular"]
+        if fault == "forward":
+            bad = _edit(p, adjoint, inputs=(adjoint.inputs[0], lower.outputs[0]))
+        elif fault == "substitution":
+            raw = adjoint.outputs[0]
+            (action,) = [i for i in p.body if i.op == "matmul" and i.inputs[1].source is raw]
+            bad = _edit(p, action, inputs=(action.inputs[0], raw))
+        else:
+            bad = _edit(p, adjoint, static=lower.static)
+    with pytest.raises(Unsupported):
+        lean.CheckedWoodburyPair(_alter(plan, bad), lean_root=ROOT)

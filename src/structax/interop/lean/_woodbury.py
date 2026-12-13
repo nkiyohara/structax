@@ -9,12 +9,14 @@ from ...api import Plan
 from ...backends import by_name
 from ...errors import Unsupported
 from ...ir import Program, Value, run
-from ...ir.layout import InputLayout, InputSlot, input_slots
+from ...ir.layout import InputLayout, InputSlot, input_slots, layout_key
 from ...operators import Dense, Diagonal, Inverse, Operator, Product, Sum
-from ...queries import Apply
+from ...properties import positive_definite
+from ...queries import Apply, LogDet
 from ...result import Diagnostics, Result
 from ._checked import _CONFIRM, _PRIMITIVES, _audit, _CheckedExecution, _result
-from ._kernel import Graph, pivoted_solve, require
+from ._kernel import Graph, cholesky_solve, pivoted_solve, require
+from ._logdet import outputs
 from ._registers import Registers, dense_expression, real_weight, shape_type
 from ._solve_gates import boundary
 from ._tensor import _shape
@@ -40,11 +42,19 @@ class _System:
     rhs: InputSlot
     rank: int
     expression: str
+    solve: int
+    method: str | None
 
 
-def _system(layout: InputLayout) -> _System:
+def _system(layout: InputLayout, *, joint: bool) -> _System:
     """Derive the specification from the query before reading any instructions."""
-    q = layout.tree
+    tree = layout.tree
+    solve = 0
+    if joint:
+        if type(tree) is not tuple or len(tree) != 2:
+            raise Unsupported("Expected a pair of solve and logdet queries")
+        solve = 1 if type(tree[0]) is LogDet else 0
+    q = tree[solve] if joint else tree
     if not (
         layout.backend == "numpy"
         and type(q) is Apply
@@ -55,23 +65,35 @@ def _system(layout: InputLayout) -> _System:
     ):
         raise Unsupported("Expected one plain NumPy solve")
     a = q.operator.operand
+    if joint:
+        det = tree[1 - solve]
+        require(
+            type(det) is LogDet
+            and det.key is None
+            and det.method is None
+            and layout_key(det.operator) == layout_key(a),
+            "a logdet of exactly the same coefficient and input slots",
+        )
     if not (
-        type(a) is Sum
-        and not a.properties
-        and len(a.terms) == 2
-        and all(type(w) is int and w == 1 for w in a.weights)
+        type(a) is Sum and len(a.terms) == 2 and all(type(w) is int and w == 1 for w in a.weights)
     ):
-        raise Unsupported("Expected an unweighted sum with no extra properties")
+        raise Unsupported("Expected an unweighted sum")
     base, update = a.terms if type(a.terms[0]) is Diagonal else a.terms[::-1]
     if not (
         type(base) is Diagonal
         and base.orientation == "plain"
-        and not base.properties
         and type(update) is Product
         and len(update.factors) == 2
         and not update.properties
     ):
         raise Unsupported("Expected a diagonal plus a product of two dense factors")
+    method = None
+    if joint and base.properties == {positive_definite} and not a.properties:
+        method = "chol"
+    elif joint and a.properties == {positive_definite} and not base.properties:
+        method = "lu"
+    elif joint or a.properties or base.properties:
+        raise Unsupported("Expected only the positive base or full-matrix promise for logdet")
     d, b = base.values, q.vector
     left, right = update.factors
     slots = input_slots(layout)
@@ -102,7 +124,7 @@ def _system(layout: InputLayout) -> _System:
         and right.shape == (r, b.shape[0]),
         "a real, nonempty matrix RHS and matching update factors",
     )
-    return _System(d, b, r, expression)
+    return _System(d, b, r, expression, solve, method)
 
 
 class _Arithmetic:
@@ -183,13 +205,16 @@ class _Arithmetic:
         self.check_action_input(right, answer)
 
 
-def _source(layout: InputLayout, program: Program) -> str:
-    spec = _system(layout)
+def _source(layout: InputLayout, program: Program, *, joint: bool = False) -> str:
+    spec = _system(layout, joint=joint)
     n, m = spec.rhs.shape
     r = spec.rank
     dtype = spec.rhs.dtype
     slots = input_slots(layout)
-    require(program.results and len(slots) == len(program.inputs), "complete input binding")
+    require(
+        len(program.results) >= (2 if joint else 1) and len(slots) == len(program.inputs),
+        "complete input binding",
+    )
     for i, (slot, v) in enumerate(zip(slots, program.inputs, strict=True)):
         require(
             slot.index == i
@@ -206,20 +231,28 @@ def _source(layout: InputLayout, program: Program) -> str:
         ),
         "a straight-line program",
     )
-    lu = pivoted_solve(graph, r, m, dtype)
+    kernel = cholesky_solve if spec.method == "chol" else pivoted_solve
+    factors = kernel(graph, r, m, dtype)
     d, b = program.inputs[spec.diagonal.index], program.inputs[spec.rhs.index]
-    output = boundary(graph, program, layout, lu, d, b)
-    arithmetic = _Arithmetic(graph, program.inputs, d, output.divisor, r)
-    arithmetic.read(lu.core)
-    arithmetic.read(lu.projected)
+    local = InputLayout(layout.tree[spec.solve], layout.backend) if joint else layout
+    output = boundary(
+        graph, program, local, factors, d, b, program.results[spec.solve], joint=joint
+    )
+    gates = output.gates
+    if joint:
+        gates = outputs(graph, program.results[1 - spec.solve], factors, d, gates)
+    arithmetic = _Arithmetic(graph, program.inputs, output.diagonal, output.divisor, r)
+    arithmetic.read(factors.core)
+    arithmetic.read(factors.projected)
     pre = arithmetic.registers
-    post = arithmetic.registers = pre.resume(lu.solution, "solved")
+    post = arithmetic.registers = pre.resume(factors.solution, "solved")
     arithmetic.read(output.answer)
     arithmetic.read(output.reapplied)
     arithmetic.check_action_input(output.reapplied, output.answer)
     require(graph.used == graph.defs.keys(), "every instruction accounted for")
     shapes = ", ".join(shape_type(x.shape) for x in slots)
-    return f"""import Structax.IR.Woodbury
+    module = "Joint" if joint else "Woodbury"
+    regions = f"""import Structax.IR.{module}
 import Lean
 
 run_cmd IO.println s!"ready with Lean {{Lean.versionString}}"
@@ -239,15 +272,40 @@ def finished : List Shape := {post.shapes()}
 def finish : Program solved finished :=
 {post.body()}
 
-def signals (t : Tests) : ℕ × ℕ × ℕ :=
-{output.gates}
+"""
+    core = pre.ref(factors.core, "prepared")
+    projection = pre.ref(factors.projected, "prepared")
+    registers = f"""prepare, {core}, {projection}, finish,
+   {post.ref(output.answer, "finished")}, {post.ref(output.reapplied, "finished")}"""
+    if joint:
+        return (
+            regions
+            + f"""open Structax.IR.Woodbury.Joint
+
+def method : Method := .{spec.method}
+def program : Selected inputs prepared finished {n} {r} {m} :=
+  ⟨{registers},
+   {gates}⟩
+
+theorem checked (ρ : Env (Val ℝ) inputs) (w : PivotedSolve {r} {m} ℝ)
+    (t : Observations {m})
+    (hs : ∀ j, code (.finiteSolve :: method.solveSites) (t.column j) = 0 →
+      Premises query program ρ w j)
+    (hd : code (.finiteLog :: method.logSites) t.scalar = 0 → FactorSpec method query program ρ w) :
+    Joint.Agrees method query program ρ w t :=
+  Joint.sound method query program (by decide +kernel) ρ w t hs hd
+"""
+        )
+    return (
+        regions
+        + f"""def signals (t : Tests) : ℕ × ℕ × ℕ :=
+{gates}
 
 def gates : Gates :=
   ⟨fun t => (signals t).1, fun t => (signals t).2.1, fun t => (signals t).2.2⟩
 
 def program : Plan inputs prepared finished {n} {r} {m} :=
-  ⟨prepare, {pre.ref(lu.core, "prepared")}, {pre.ref(lu.projected, "prepared")}, finish,
-   {post.ref(output.answer, "finished")}, {post.ref(output.reapplied, "finished")}, gates⟩
+  ⟨{registers}, gates⟩
 
 theorem checked {{K : Type}} [RCLike K] (ρ : Env (Val K) inputs)
     (w : PivotedSolve {r} {m} K) (t : Tests) (j : Fin {m})
@@ -255,6 +313,7 @@ theorem checked {{K : Type}} [RCLike K] (ρ : Env (Val K) inputs)
     Woodbury.Agrees query program ρ w t j :=
   Woodbury.sound query program (by decide +kernel) ρ w t j h
 """
+    )
 
 
 class CheckedWoodburySolve(_CheckedExecution):
@@ -284,3 +343,53 @@ example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (w : PivotedSolve _ _ K)
         """Execute the frozen program once and retain its per-column diagnostics."""
         record = run(self._program, self._inputs(query), by_name("numpy"))[0]
         return _result(record.value, record.status, Diagnostics(**dict(record.diagnostics)))
+
+
+class CheckedWoodburyPair(_CheckedExecution):
+    """Check a NumPy solve and logdet of the same real low-rank update together.
+
+    The tuple may use either order. A positive diagonal base plus U Uᵀ uses
+    Cholesky. A positive-definite promise on the whole sum uses pivoted LU.
+    The checked scalar and matrix expressions share one factorization.
+    The claims concern exact arithmetic under local kernel equations, with
+    no rounding bound or certification of a caller's positivity promise.
+    """
+
+    __slots__ = ()
+    _primitives = _ALLOWED | {
+        "astype",
+        "cholesky",
+        "ge",
+        "imag",
+        "log",
+        "logical_not",
+        "logical_or",
+        "lt",
+        "permutation_sign",
+        "prod",
+        "tril",
+        "verify",
+    }
+
+    def __init__(self, plan: Plan, *, lean_root: str | Path, timeout: float = 120):
+        deadline = self._freeze(plan._layout, plan._program, timeout)
+        source = _source(self._layout, self._program, joint=True)
+        required = """
+example (ρ : Env (Val ℝ) inputs) (w : PivotedSolve _ _ ℝ) (t : Observations _)
+    (hs : ∀ j, code (.finiteSolve :: method.solveSites) (t.column j) = 0 →
+      Premises query program ρ w j)
+    (hd : code (.finiteLog :: method.logSites) t.scalar = 0 → FactorSpec method query program ρ w) :
+    Joint.Agrees method query program ρ w t := checked ρ w t hs hd
+"""
+        self._certify(source + required + _audit("checked") + _CONFIRM, lean_root, deadline)
+
+    def results(
+        self, queries: tuple[Apply, LogDet] | tuple[LogDet, Apply], /
+    ) -> tuple[Result, Result]:
+        """Run the checked SSA once. Return results and diagnostics in query order."""
+        records = run(self._program, self._inputs(queries), by_name("numpy"))
+        a, b = records[:2]
+        return (
+            _result(a.value, a.status, Diagnostics(**dict(a.diagnostics))),
+            _result(b.value, b.status, Diagnostics(**dict(b.diagnostics))),
+        )

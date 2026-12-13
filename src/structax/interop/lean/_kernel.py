@@ -79,6 +79,12 @@ class Graph:
         )
         return x
 
+    def guarded_result(self, raw: Value) -> Value:
+        """Only the guarded solution may enter the correction region."""
+        guards = [i.outputs[0] for i in self.body if i.op == "guard" and i.inputs[0] is raw]
+        require(len(guards) == 1 and self.unguard(guards[0]) is raw, "one guarded substitution")
+        return guards[0]
+
     def match(
         self,
         trace: Builder,
@@ -125,7 +131,7 @@ class Graph:
 
 
 @dataclass(frozen=True)
-class PivotedSolve:
+class Factors:
     """The SSA operands for the exact contract of `Structax.IR.PivotedSolve.solve`."""
 
     core: Value
@@ -133,9 +139,11 @@ class PivotedSolve:
     packed: Value
     guarded: Value
     solution: Value
+    rows: Value | None
+    intermediate: Value | None
 
 
-def pivoted_solve(graph: Graph, r: int, m: int, dtype: np.dtype) -> PivotedSolve:
+def pivoted_solve(graph: Graph, r: int, m: int, dtype: np.dtype) -> Factors:
     """Require P A = L U, L Y = P B and U Z = Y to use one LU and one row map."""
     lu = graph.one("lu")
     (core,) = lu.inputs
@@ -158,4 +166,26 @@ def pivoted_solve(graph: Graph, r: int, m: int, dtype: np.dtype) -> PivotedSolve
         and all(v.dtype == np.dtype("int32") and _shape(v) == (r,) for v in (pivots, rows)),
         "square LU factors and a dimension-preserving row permutation",
     )
-    return PivotedSolve(core, projected, packed, guarded, z)
+    return Factors(core, projected, packed, guarded, graph.guarded_result(z), rows, None)
+
+
+def cholesky_solve(graph: Graph, r: int, m: int, dtype: np.dtype) -> Factors:
+    """Use the same L in L Y = B and Lᵀ Z = Y, with identity row map."""
+    factor = graph.one("cholesky")
+    (core,) = factor.inputs
+    (packed,) = factor.outputs
+    fwd = graph.one("solve_triangular", lower=True, orientation="plain", unit=False)
+    back = graph.one("solve_triangular", lower=True, orientation="adjoint", unit=False)
+    guarded, projected = fwd.inputs
+    (y,) = fwd.outputs
+    (z,) = back.outputs
+    second, forward = back.inputs
+    require(
+        graph.unguard(guarded) is packed
+        and second is guarded
+        and graph.unguard(forward) is y
+        and all(v.dtype == dtype and _shape(v) == (r, r) for v in (core, packed, guarded))
+        and all(v.dtype == dtype and _shape(v) == (r, m) for v in (projected, y, forward, z)),
+        "two compatible substitutions with one Cholesky factor",
+    )
+    return Factors(core, projected, packed, guarded, graph.guarded_result(z), None, forward)

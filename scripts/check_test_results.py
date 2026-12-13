@@ -109,6 +109,27 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (WOODBURY, "test_joint_gram_example_and_independent_failures"),
+        (WOODBURY, "test_joint_lu_parity_reversed_after_reload"),
+        (WOODBURY, "test_lean_rejects_joint_arithmetic_and_status_mutations"),
+        (WOODBURY, "test_logdet_requires_no_successful_solve"),
+        *(
+            (WOODBURY, f"test_malformed_pair_cannot_reach_checker[{fault}]")
+            for fault in (
+                "coefficient",
+                "factor",
+                "permutation",
+                "sign_threshold",
+                "safe_log",
+                "positive_base",
+                "finite_log",
+                "finite_guard",
+                "forward",
+                "substitution",
+                "pivot_axis",
+                "adjoint",
+            )
+        ),
         (WOODBURY, "test_pivoted_example_and_column_failures"),
         (WOODBURY, "test_shared_transpose_after_reload"),
         (WOODBURY, "test_lean_refuses_well_typed_woodbury_mutations"),

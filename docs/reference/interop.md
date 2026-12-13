@@ -23,6 +23,7 @@ Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
 | `lean` | [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)`, [`Proof`](#structax.interop.lean.Proof) | Lean source for a plan's exact steps, and what it covers |
 | `lean` | [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, ...)` | Select a program under a forward proof requirement |
 | `lean` | [`VerifiedRun`](#structax.interop.lean.VerifiedRun), [`ColumnBounds`](#structax.interop.lean.ColumnBounds) | Inspect bounds and results together for each output and column |
+| `lean` | [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | Check a solve and logdet using one small LU or Cholesky factorization |
 | `lean` | [`CheckedWoodburySolve`](#structax.interop.lean.CheckedWoodburySolve) | Check a NumPy low-rank solve and its residual action across a pivoted LU |
 | `lean` | [`CheckedActions`](#structax.interop.lean.CheckedActions) | Check a NumPy dense action plan and its column masks in Lean |
 | `lean` | [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | Verify an existing program for a single query or a flat tuple |
@@ -245,6 +246,12 @@ for the exact inequalities.
       show_root_full_path: false
 
 ::: structax.interop.lean.CheckedActions
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [results]
+
+::: structax.interop.lean.CheckedWoodburyPair
     options:
       heading_level: 3
       show_root_full_path: false
