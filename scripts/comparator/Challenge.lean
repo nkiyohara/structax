@@ -1,5 +1,6 @@
 import Structax.CheckedProduct
 import Structax.CheckedSolve
+import Structax.IR
 
 /-!
 These are the statements and definitions of four example outputs at d950540.
@@ -109,3 +110,35 @@ def plan_equality_obligation_1 (x0 : Matrix (Fin 20) (Fin 20) ℝ) (x1 : Fin 20 
 
 theorem symbolic_action (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
     plan_equality_obligation_1 A x := rfl
+
+/- Independent typed interpretation of the same two actions. At the input
+scope the slots are A, B, x, M, y. The final scope prepends M y, A (B x), B x.
+Each result's own register must control all three of its status edges. -/
+namespace Typed
+open Structax.IR
+
+def inputs : List Shape := [⟨2, some 2⟩, ⟨2, some 2⟩, ⟨2, none⟩, ⟨20, some 20⟩, ⟨20, none⟩]
+def result : List Shape := [⟨2, none⟩, ⟨20, none⟩]
+def query : Tuple (Expr inputs) result :=
+  .cons (.mul (.mul (.input (reg inputs 0)) (.input (reg inputs 1))) (.input (reg inputs 2)))
+    (.cons (.mul (.input (reg inputs 3)) (.input (reg inputs 4))) .nil)
+
+def scope : List Shape := [⟨20, none⟩, ⟨2, none⟩, ⟨2, none⟩] ++ inputs
+def program : Program inputs scope :=
+  let args : Program inputs inputs := .inputs
+  let bx := args.bind (.mul (reg _ 1) (reg _ 2))
+  let abx := bx.bind (.mul (reg _ 1) (reg _ 0))
+  let my := abx.bind (.mul (reg _ 5) (reg _ 6))
+  my
+
+def outputs : Tuple (Output scope) result :=
+  .cons ⟨reg scope 1, .finite .zero (reg scope 1) 2, .finite .zero (reg scope 1) 2,
+      .finite .zero (reg scope 1) 2⟩
+    (.cons ⟨reg scope 0, .finite .zero (reg scope 0) 2, .finite .zero (reg scope 0) 2,
+      .finite .zero (reg scope 0) 2⟩ .nil)
+
+theorem checked {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (tests : FiniteTests scope) :
+    Agrees program ρ tests query outputs :=
+  sound program query outputs (by decide +kernel) ρ tests
+
+end Typed

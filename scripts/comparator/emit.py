@@ -20,7 +20,9 @@ def source() -> str:
         # Distinct storage and arbitrary entries in the emitted theorems.
         dense = stx.apply(stx.dense(np.eye(2)) @ stx.dense(np.eye(2)), np.ones(2))
         symbolic = stx.apply(stx.dense(np.eye(20)), np.ones(20))
-        proof = lean.prove(stx.plan((dense, symbolic)), ROOT)
+        actions = stx.plan((dense, symbolic))
+        proof = lean.prove(actions, ROOT)
+        typed = lean.CheckedActions(actions, lean_root=ROOT)
     (gap,) = proof.gaps
     if gap.declaration != "plan_equality_obligation_1":
         raise ValueError(f"Expected a symbolic action, got {gap!r}")
@@ -34,6 +36,9 @@ theorem symbolic_action (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) 
         + checked.source
         + proof.source.removeprefix("import Structax\n")
         + witness
+        + "\nnamespace Typed\n"
+        + typed.source.removeprefix("import Structax.IR\nimport Lean\n")
+        + "\nend Typed\n"
     )
 
 

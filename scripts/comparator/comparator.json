@@ -9,7 +9,9 @@
     "Output1.checked",
     "Output1.bounded",
     "plan_certificate_0",
-    "symbolic_action"
+    "symbolic_action",
+    "Structax.IR.sound",
+    "Typed.checked"
   ],
   "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
 }

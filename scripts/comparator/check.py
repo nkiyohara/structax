@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 LEAN = Path("lean").resolve()
 REFERENCE = "d950540d936e6d75562e6c4b472128d0f9bde01a"
+IR_REFERENCE = "47b119127d66cd9d8339af4f50421c5e3c2737a1"
 MODULE = "StructaxContracts"
 CONFIG = HERE / "comparator.json"
 # Lake.Check.primitiveTargets and builtinTargets for the pinned toolchain.
@@ -40,6 +41,10 @@ def reference(project: Path) -> Path:
         path = project / name
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(data)
+    # Keep the pre-existing numerical contracts at their original revision.
+    (project / "Structax/IR.lean").write_bytes(
+        subprocess.check_output(["git", "show", f"{IR_REFERENCE}:lean/Structax/IR.lean"])
+    )
     with (project / "lakefile.toml").open("a") as file:
         file.write(f'\n[[lean_lib]]\nname = "{MODULE}"\n')
     (project / f"{MODULE}.lean").write_bytes((HERE / "Challenge.lean").read_bytes())
@@ -99,6 +104,22 @@ def compare(export: Path, source: str, rejection: str | None = None) -> None:
     raise RuntimeError(f"Unexpected Comparator result for {case} (exit {result.returncode})\n{log}")
 
 
+def reverse_factors(source: str) -> str:
+    """Change both the specified product and its two SSA applications."""
+    for original, reversed_order in (
+        (
+            "(.mul (.input (reg inputs 0)) (.input (reg inputs 1)))",
+            "(.mul (.input (reg inputs 1)) (.input (reg inputs 0)))",
+        ),
+        ("p0.bind (.mul (reg _ 1) (reg _ 2))", "p0.bind (.mul (reg _ 0) (reg _ 2))"),
+        ("p1.bind (.mul (reg _ 1) (reg _ 0))", "p1.bind (.mul (reg _ 2) (reg _ 0))"),
+    ):
+        if source.count(original) != 1:
+            raise ValueError(f"Expected exactly one occurrence of {original}")
+        source = source.replace(original, reversed_order)
+    return source
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="Lean source from the separate producer job")
@@ -134,6 +155,13 @@ def main() -> None:
                 "plan_equality_obligation_1 A x := illicit _",
             ),
             "Illegal axiom detected: 'illicit'",
+        )
+        # Reversing the two distinct factors in *both* languages still gives a
+        # valid proof of a different query. The independent reference catches it.
+        compare(
+            export,
+            reverse_factors(source),
+            "Const does not match between challenge and target 'Typed.query'",
         )
 
 
