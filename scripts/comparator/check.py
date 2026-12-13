@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 LEAN = Path("lean").resolve()
 REFERENCE = "d950540d936e6d75562e6c4b472128d0f9bde01a"
 IR_REFERENCE = "47b119127d66cd9d8339af4f50421c5e3c2737a1"
-UPDATE_REFERENCE = "1f3fc9603b29ce9b37076fdf745ff39678ae1ceb"
+UPDATE_REFERENCE = "43b30cd2ce09e4bac5f7d467af2f16907b9d6409"
 MODULE = "StructaxContracts"
 CONFIG = HERE / "comparator.json"
 # Lake.Check.primitiveTargets and builtinTargets for the pinned toolchain.
@@ -47,7 +47,7 @@ def reference(project: Path) -> Path:
         subprocess.check_output(["git", "show", f"{IR_REFERENCE}:lean/Structax/IR.lean"])
     )
     (project / "Structax/IR").mkdir()
-    for module in ("Kernel", "Woodbury"):
+    for module in ("Kernel", "Woodbury", "LogDet", "Joint"):
         path = f"Structax/IR/{module}.lean"
         (project / path).write_bytes(
             subprocess.check_output(["git", "show", f"{UPDATE_REFERENCE}:lean/{path}"])
@@ -139,6 +139,22 @@ def assume_failed_column(source: str) -> str:
     )
 
 
+def assume_failed_logdet(source: str) -> str:
+    """Require a valid factorization even when the determinant was rejected."""
+    before, marker, body = source.partition("namespace GramPair")
+    premise = "(hd : code (.finiteLog :: method.logSites) t.scalar = 0 → FactorSpec"
+    proof = "Joint.sound method query program (by decide +kernel) ρ w t hs hd"
+    if body.count(premise) != 2 or body.count(proof) != 1:
+        raise ValueError("Expected the conditional logdet premises")
+    return (
+        before
+        + marker
+        + body.replace(premise, "(hd : FactorSpec").replace(
+            proof, "Joint.sound method query program (by decide +kernel) ρ w t hs (fun _ => hd)"
+        )
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="Lean source from the separate producer job")
@@ -186,6 +202,11 @@ def main() -> None:
             export,
             assume_failed_column(source),
             "Challenge and solution theorem statement do not match: 'Update.checked'",
+        )
+        compare(
+            export,
+            assume_failed_logdet(source),
+            "Challenge and solution theorem statement do not match: 'GramPair.checked'",
         )
 
 

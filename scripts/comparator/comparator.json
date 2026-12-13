@@ -14,7 +14,11 @@
     "Typed.checked",
     "Structax.IR.PivotedSolve.solve",
     "Structax.IR.Woodbury.sound",
-    "Update.checked"
+    "Update.checked",
+    "Structax.IR.Woodbury.Joint.logdet",
+    "Structax.IR.Woodbury.Joint.sound",
+    "LUPair.checked",
+    "GramPair.checked"
   ],
   "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
 }

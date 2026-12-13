@@ -1,7 +1,7 @@
 import Structax.CheckedProduct
 import Structax.CheckedSolve
 import Structax.IR
-import Structax.IR.Woodbury
+import Structax.IR.Joint
 
 /-!
 These are the statements and definitions of four example outputs at d950540.
@@ -209,3 +209,132 @@ theorem checked {K : Type} [RCLike K] (ρ : Env (Val K) inputs)
   Woodbury.sound query program (by decide +kernel) ρ w t j h
 
 end Update
+
+/- The LU query uses the same two regions as Update. Its sign must read
+the parity of the RHS permutation. Both outputs share base and factors. -/
+namespace LUPair
+
+open Structax.IR
+open Structax.IR.Woodbury
+
+def inputs : List Shape := [⟨8, none⟩, ⟨8, some 2⟩, ⟨2, some 8⟩, ⟨8, some 3⟩]
+def query : Query inputs 8 2 3 :=
+  ⟨reg inputs 0, .input (reg inputs 1), .input (reg inputs 2), reg inputs 3⟩
+
+-- I₂, D⁻¹, D, d, U, W, B
+def start := Start inputs 8 2
+def prepared : List Shape :=
+  [⟨2, some 3⟩, ⟨8, some 3⟩, ⟨2, some 2⟩, ⟨2, some 2⟩, ⟨8, some 2⟩] ++ start
+def prepare : Program start prepared :=
+  let args : Program start start := .inputs
+  let invU := args.bind (.mul (reg _ 1) (reg _ 4))
+  let gram := invU.bind (.mul (reg _ 6) (reg _ 0))
+  let core := gram.bind (.add (reg _ 2) (reg _ 0))
+  let invB := core.bind (.mul (reg _ 4) (reg _ 9))
+  let projected := invB.bind (.mul (reg _ 9) (reg _ 0))
+  projected
+
+def solved := rect 2 3 :: prepared
+def finished : List Shape :=
+  [⟨8, some 3⟩, ⟨8, some 3⟩, ⟨2, some 3⟩, ⟨8, some 3⟩,
+   ⟨8, some 3⟩, ⟨8, some 3⟩, ⟨8, some 3⟩, ⟨8, some 3⟩] ++ solved
+def finish : Program solved finished :=
+  let args : Program solved solved := .inputs
+  let uz := args.bind (.mul (reg _ 10) (reg _ 0))
+  let correction := uz.bind (.mul (reg _ 8) (reg _ 0))
+  let neg := correction.bind (.scale (-1) (reg _ 0))
+  let x := neg.bind (.add (reg _ 5) (reg _ 0))
+  let dx := x.bind (.mul (reg _ 12) (reg _ 0))
+  let wx := dx.bind (.mul (reg _ 16) (reg _ 1))
+  let uwx := wx.bind (.mul (reg _ 16) (reg _ 0))
+  let ax := uwx.bind (.add (reg _ 2) (reg _ 0))
+  ax
+
+open Structax.IR.Woodbury.Joint
+
+def method : Method := .lu
+def program : Selected inputs prepared finished 8 2 3 :=
+  ⟨prepare, reg prepared 2, reg prepared 0, finish, reg finished 4, reg finished 0,
+   ⟨.add .logBase (.add (.literal 0) .logUpper),
+    some (.mul .phaseBase (.mul (.mul .parity (.literal 1)) .phaseUpper)),
+    ⟨[.base, .factors, .upper, .residual],
+     [.base, .factors, .upper, .residual, .finiteSolve],
+     [.base, .factors, .upper, .residual, .finiteSolve],
+     [.base, .factors, .upper, .residual, .finiteSolve]⟩,
+    ⟨[.finiteBase, .base, .factors, .finiteDiag, .domain, .positive],
+     [.finiteBase, .base, .factors, .finiteDiag, .domain, .positive, .finiteLog],
+     [.finiteBase, .base, .factors, .finiteDiag, .domain, .positive, .finiteLog],
+     [.finiteBase, .base, .factors, .finiteDiag, .domain, .positive, .finiteLog]⟩⟩⟩
+
+theorem checked (ρ : Env (Val ℝ) inputs) (w : PivotedSolve 2 3 ℝ)
+    (t : Observations 3)
+    (hs : ∀ j, code (.finiteSolve :: method.solveSites) (t.column j) = 0 →
+      Premises query program ρ w j)
+    (hd : code (.finiteLog :: method.logSites) t.scalar = 0 → FactorSpec method query program ρ w) :
+    Joint.Agrees method query program ρ w t :=
+  Joint.sound method query program (by decide +kernel) ρ w t hs hd
+
+end LUPair
+
+/- For a positive base and a Gram update the only thin input is U.
+The log determinant must read twice the log diagonal of the lower factor. -/
+namespace GramPair
+open Structax.IR
+open Structax.IR.Woodbury
+open Structax.IR.Woodbury.Joint
+
+def inputs : List Shape := [⟨8, none⟩, ⟨8, some 2⟩, ⟨8, some 3⟩]
+def query : Query inputs 8 2 3 :=
+  ⟨reg inputs 0, .input (reg inputs 1), .trans (.input (reg inputs 1)), reg inputs 2⟩
+
+def start := Start inputs 8 2
+def prepared : List Shape :=
+  [⟨2, some 3⟩, ⟨8, some 3⟩, ⟨2, some 2⟩, ⟨2, some 2⟩, ⟨8, some 2⟩, ⟨2, some 8⟩] ++ start
+def prepare : Program start prepared :=
+  let args : Program start start := .inputs
+  let ut := args.bind (.trans (reg _ 4))
+  let invU := ut.bind (.mul (reg _ 2) (reg _ 5))
+  let gram := invU.bind (.mul (reg _ 1) (reg _ 0))
+  let core := gram.bind (.add (reg _ 3) (reg _ 0))
+  let invB := core.bind (.mul (reg _ 5) (reg _ 9))
+  let projected := invB.bind (.mul (reg _ 4) (reg _ 0))
+  projected
+
+def solved := rect 2 3 :: prepared
+def finished : List Shape :=
+  [⟨8, some 3⟩, ⟨8, some 3⟩, ⟨2, some 3⟩, ⟨8, some 3⟩,
+   ⟨8, some 3⟩, ⟨8, some 3⟩, ⟨8, some 3⟩, ⟨8, some 3⟩] ++ solved
+def finish : Program solved finished :=
+  let args : Program solved solved := .inputs
+  let uz := args.bind (.mul (reg _ 11) (reg _ 0))
+  let correction := uz.bind (.mul (reg _ 9) (reg _ 0))
+  let neg := correction.bind (.scale (-1) (reg _ 0))
+  let x := neg.bind (.add (reg _ 5) (reg _ 0))
+  let dx := x.bind (.mul (reg _ 13) (reg _ 0))
+  let utx := dx.bind (.mul (reg _ 11) (reg _ 1))
+  let uutx := utx.bind (.mul (reg _ 17) (reg _ 0))
+  let ax := uutx.bind (.add (reg _ 2) (reg _ 0))
+  ax
+
+def method : Method := .chol
+def program : Selected inputs prepared finished 8 2 3 :=
+  ⟨prepare, reg prepared 2, reg prepared 0, finish, reg finished 4, reg finished 0,
+   ⟨.add (.add (.literal 0) .logPositive) (.mul (.literal 2) .logLower), none,
+    ⟨[.base, .factors, .lower, .upper, .residual],
+     [.base, .factors, .lower, .upper, .residual, .finiteSolve],
+     [.base, .factors, .lower, .upper, .residual, .finiteSolve],
+     [.base, .factors, .lower, .upper, .residual, .finiteSolve]⟩,
+    ⟨[.domain, .finiteBase, .base, .factors, .finiteDiag, .logCore, .positive],
+     [.domain, .finiteBase, .base, .factors, .finiteDiag, .logCore, .positive, .finiteLog],
+     [.domain, .finiteBase, .base, .factors, .finiteDiag, .logCore, .positive, .finiteLog],
+     [.domain, .finiteBase, .base, .factors, .finiteDiag, .logCore, .positive, .finiteLog]⟩⟩⟩
+
+theorem checked (ρ : Env (Val ℝ) inputs) (w : PivotedSolve 2 3 ℝ)
+    (t : Observations 3)
+    (hs : ∀ j, code (.finiteSolve :: method.solveSites) (t.column j) = 0 →
+      Premises query program ρ w j)
+    (hd : code (.finiteLog :: method.logSites) t.scalar = 0 → FactorSpec method query program ρ w) :
+    Joint.Agrees method query program ρ w t :=
+  Joint.sound method query program (by decide +kernel) ρ w t hs hd
+
+end GramPair
