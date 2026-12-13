@@ -249,6 +249,13 @@ class FastFourier:
         return cost.flops / (1e3 if "fft" in dict(cost.kernel_flops) else 1)
 
 
+def _selected_factory(plan):
+    (factory,) = (
+        step.preconditioner.factory for step in plan._choice.values() if step.preconditioner
+    )
+    return factory
+
+
 @pytest.mark.parametrize("model, expected", [(None, "jacobi"), (FastFourier(), "chan")])
 def test_cost_aware_selection_and_term_order(backend, model, expected):
     value = backend.array(np.exp(-np.arange(8.0)))
@@ -257,14 +264,26 @@ def test_cost_aware_selection_and_term_order(backend, model, expected):
     limits = stx.Limits(max_dense_entries=0, cost_model=model)
     query = stx.solve(a, rhs, method=stx.CG(max_iterations=20))
     plan = stx.plan(query, limits=limits)
+
     assert f"({expected})" in plan.explain()
+    assert _selected_factory(plan) == expected
     assert plan.results(query).ok
+    distances = np.abs(np.subtract.outer(np.arange(8), np.arange(8)))
+    matrix = np.exp(-distances)
+    reference = np.linalg.solve(matrix, np.ones(8))
+    np.testing.assert_allclose(to_host_array(plan(query, errors="raise")), reference, rtol=1e-8)
+    combined = matrix + np.diag(np.exp(-np.arange(8.0))) + np.eye(8)
+    combined_reference = np.linalg.solve(combined, np.ones(8))
     terms = (stx.diag(value, stx.positive_definite), a, stx.identity(8))
     for order in permutations(terms):
         op = sum(order[1:], order[0])
-        query = stx.solve(op, rhs, method=stx.CG(max_iterations=20))
+        query = stx.solve(op, rhs, method=stx.CG(max_iterations=20, rtol=1e-11))
         plan = stx.plan(query, limits=limits, rules=stx.default_rules.without("jacobi"))
         assert "(leading_terms)" in plan.explain()
+        assert _selected_factory(plan) == "leading_terms"
+        np.testing.assert_allclose(
+            to_host_array(plan(query, errors="raise")), combined_reference, rtol=1e-8
+        )
 
 
 @pytest.mark.slow

@@ -35,22 +35,28 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
-            BASE=$(git rev-parse origin/main)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != main ]]; then
+            BASE=$(git merge-base origin/main "$GITHUB_SHA")
           fi
           checker=scripts/check_test_contracts.py
           git cat-file -e "$GITHUB_SHA:$checker"
           git cat-file -e "$BASE^{commit}"
+          validator=$BASE
+          args=(--summary "$GITHUB_STEP_SUMMARY")
           if ! git cat-file -e "$BASE:$checker" 2>/dev/null; then
-            # The v0.3 base predates this check. Pin its first revision for the migration PR.
+            # The migration PR predates the guard. Report its history separately
+            # and enforce every change since introduction with a pinned checker.
             introduction=85547a0f1066846646ce29991aabc09654daa900
+            validator=377e1f8a108524057d76693b1135e2c3c758e62d
             git merge-base --is-ancestor "$BASE" "$introduction"
-            git merge-base --is-ancestor "$introduction" "$GITHUB_SHA"
-            echo "::notice::Test comparison starts at $introduction. Review earlier migration changes separately."
+            git merge-base --is-ancestor "$introduction" "$validator"
+            git merge-base --is-ancestor "$validator" "$GITHUB_SHA"
+            echo "::notice::Test comparison starts at $introduction. See the earlier migration in the summary."
+            args+=(--earlier "$BASE")
             BASE=$introduction
           fi
-          echo "Comparing $BASE with $GITHUB_SHA"
-          git show "$BASE:$checker" | python3 -I - "$BASE" "$GITHUB_SHA"
+          echo "Comparing $BASE with $GITHUB_SHA using $validator"
+          git show "$validator:$checker" | python3 -I - "$BASE" "$GITHUB_SHA" "${args[@]}"
           git cat-file -e "$BASE:scripts/check_test_results.py"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
 
@@ -262,7 +268,7 @@ jobs:
   # Keep the required check name. This runner executes only the base revision
   # of the report checker. Every expected shard is named independently of pytest.
   architecture:
-    needs: [contracts, layers, py311, py312, py313, py314, py315, torch, docs, lean]
+    needs: [contracts, layers, py311, py312, py313, py314, py315, torch, docs, lean, slow]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
