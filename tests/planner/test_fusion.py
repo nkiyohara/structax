@@ -514,7 +514,8 @@ def test_pathwise_sample_derivatives_keep_the_independent_root():
     np.testing.assert_allclose([forward, reverse], expected, rtol=1e-5)
 
 
-def test_failed_group_cannot_change_existing_goals_or_rewrite_budget(monkeypatch):
+@pytest.fixture
+def fusion_search():
     from structax.ir import Value
     from structax.planner.search import _Search
 
@@ -530,22 +531,74 @@ def test_failed_group_cannot_change_existing_goals_or_rewrite_budget(monkeypatch
         verify_residuals=True,
         dense_entry_limit=4,
     )
-    engine.refusals["existing"] = []
     source = stx.dense(slot)
-    engine.egraph.add(source)
-    before = tuple(engine.egraph._terms)
+    engine.state.egraph.add(source)
+    engine.state.refusals["finished"] = ()
+    return engine, source, slot
+
+
+def test_failed_group_cannot_change_existing_goals_or_rewrite_budget(monkeypatch, fusion_search):
+    engine, source, slot = fusion_search
+    limits = engine.limits
+    engine.state.active["existing"] = []
+    engine.state.saved_forms["retained"] = {}
+    before = tuple(engine.state.egraph._terms)
 
     def reject(trial, calls, rule, shared):
-        trial.rewrite_budget -= 1
-        trial.refusals["existing"].append("temporary")
-        trial.saved_inputs.add(slot)
-        trial.readout_limits["temporary"] = 7
-        trial.egraph.add(stx.inv(source))
+        trial.state.rewrite_budget -= 1
+        trial.state.active["existing"].append("temporary")
+        trial.state.refusals["finished"] = ("replaced",)
+        trial.state.saved_forms["retained"]["temporary"] = slot
+        trial.state.varied.add(slot)
+        trial.state.saved_inputs.add(slot)
+        trial.state.readout_limits["temporary"] = 7
+        trial.state.egraph.add(stx.inv(source))
         raise Unsupported("rejected after expansion")
 
-    monkeypatch.setattr(_Search, "_fusion_group", reject)
+    monkeypatch.setattr(type(engine), "_fusion_group", reject)
     assert engine._fusion_trial((), batched_dense_products, None) is None
-    assert engine.refusals == {"existing": []}
-    assert engine.rewrite_budget == limits.search_budget
-    assert not engine.saved_inputs and not engine.readout_limits
-    assert tuple(engine.egraph._terms) == before
+    assert engine.state.active == {"existing": []}
+    assert engine.state.refusals == {"finished": ()}
+    assert engine.state.saved_forms == {"retained": {}}
+    assert not engine.state.varied
+    assert engine.state.rewrite_budget == limits.search_budget
+    assert not engine.state.saved_inputs and not engine.state.readout_limits
+    assert tuple(engine.state.egraph._terms) == before
+
+
+def test_accepted_group_publishes_only_finished_state(monkeypatch, fusion_search):
+    engine, source, slot = fusion_search
+    limits = engine.limits
+    lookup = engine.builder().properties
+    original = engine.state.egraph
+    sentinel = object()
+
+    def accept(trial, calls, rule, shared):
+        trial.state.rewrite_budget -= 1
+        trial.state.egraph.add(stx.inv(source))
+        trial.state.saved_inputs.add(slot)
+        return sentinel
+
+    monkeypatch.setattr(type(engine), "_fusion_group", accept)
+    assert engine._fusion_trial((), batched_dense_products, None) is sentinel
+    assert engine.state.refusals["finished"] == ()
+    assert engine.state.rewrite_budget == limits.search_budget - 1
+    assert engine.state.saved_inputs == {slot}
+    assert engine.state.egraph is not original
+    assert len(original._terms) == 1
+    assert len(engine.state.egraph._terms) == 2
+    # A builder created before the commit must consult the accepted graph.
+    lookup(stx.identity(2))
+    assert len(engine.state.egraph._terms) == 3
+    assert len(original._terms) == 1
+
+    def exhaust(trial, calls, rule, shared):
+        trial.state.complete = False
+        trial.state.rewrite_budget = 0
+        return sentinel
+
+    monkeypatch.setattr(type(engine), "_fusion_group", exhaust)
+    with pytest.raises(stx.SearchBudgetExceeded):
+        engine._fusion_trial((), batched_dense_products, None)
+    assert engine.state.rewrite_budget == limits.search_budget - 1
+    assert engine.state.complete

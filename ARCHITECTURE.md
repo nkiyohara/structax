@@ -41,6 +41,18 @@ and `CyclicReduction` from `methods`. Extension code should use
 `structax.structures.sparse_direct` with `structax.families.sparse.direct`.
 The catalog is a leaf of the import graph and has no implementation submodules.
 
+## Search state
+
+A fusion proposal owns an independent expansion, including the equality graph,
+rewrite budget, retained forms and varied inputs. Commit that expansion only
+when the proposal succeeds and its search finishes. Active goals collect
+refusals locally. Completed goals expose immutable tuples. When projecting a
+group, bind the published goals to the accepted graph and saved input slots.
+
+Only the original search may resume a suspended saturation iterator. A
+derivative uses a separate lookup index with the same storage identities and
+proof witnesses. Interning a derivative view cannot change the cached plan.
+
 ## Execution and extension
 
 * Each backend publishes a sealed table of native routines. Each provider
@@ -272,7 +284,11 @@ the retired ledger and staged code. Publication runs the gate before building
 and checks the metadata, catalog and theorem index in both archives.
 Run `uv run --inexact pytest -n auto --dist worksteal -q` for the default
 suite. The optional local edit hook reads the literal paths in CODEOWNERS.
-The CI workflow checks the merged PR contents independently.
+The CI workflow compares the merged PR to the base revision and runs the
+architecture suite in `layers`. The required `architecture` job checks the
+producers and validates their JUnit reports on a separate runner with the
+base case list. These checks still rely on the workflow definition and the
+accuracy of the producers' reports. Review changes to both.
 
 Require the `architecture` job of the CI workflow on the default branch together
 with the Python, Torch, docs and Lean jobs. Configure code owner review in

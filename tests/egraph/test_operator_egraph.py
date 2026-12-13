@@ -819,3 +819,28 @@ def test_broken_constructor_propagates_its_programming_error(monkeypatch):
     monkeypatch.setattr(graph, "_canonical_constructor", broken)
     with pytest.raises(AttributeError, match="constructor defect"):
         graph._construct(graph._terms[index], ())
+
+
+def test_suspended_saturation_stays_with_its_owner():
+    visited = []
+
+    @rewrite()
+    def alternatives(a: Diagonal):
+        for i in range(3):
+            visited.append(i)
+            yield a
+
+    rules = Rules((alternatives,))
+    source = stx.diag(np.array([2.0, 3.0]))
+    graph = saturate_operators((source,), rules, stx.Limits(search_budget=1))
+    assert not graph.complete
+    assert visited == [0]
+    with pytest.raises(RuntimeError, match="suspended"):
+        graph.fork()
+    index = graph.lookup_index()
+    assert index.add(source) == graph.add(source)
+    index.add(stx.inv(source))
+    assert len(index._terms) > len(graph._terms)
+    graph.saturate(rules, stx.Limits(search_budget=5))
+    assert visited == [0, 1, 2]
+    assert graph.complete

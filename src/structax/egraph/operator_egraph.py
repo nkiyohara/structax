@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator
-from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
@@ -154,28 +153,58 @@ class OperatorEGraph:
         self._lifted: dict[int, dict[tuple[int, ...], bool]] = {}
         self._lift_versions: dict[int, tuple] = {}
 
-    def fork(self):
-        """Independent indexes over identical immutable terms and array slots.
+    def lookup_index(self):
+        """Copy congruence and proof indexes for local lookups, without a rewrite session.
 
-        A suspended saturation generator belongs to its original search. A
-        reader may still intern views in the copy without resuming that work.
+        A derivative may intern new views while its forward graph is shared or
+        suspended. The copied index owns its mutable buckets. Terms, rewrite
+        witnesses and storage identities are immutable and remain shared.
         """
-        other = copy(self)
-        for name, value in vars(self).items():
-            if isinstance(value, dict):
-                table = value.copy()
-                for key, bucket in value.items():
-                    if isinstance(bucket, (dict, list, set)):
-                        table[key] = bucket.copy()
-                setattr(other, name, table)
-            elif isinstance(value, list):
-                setattr(
-                    other, name, [item.copy() if isinstance(item, list) else item for item in value]
-                )
-            elif isinstance(value, set):
-                setattr(other, name, value.copy())
-        other._running = None
+        other = type(self)(self.rules, backend=self.backend)
+        other._terms = self._terms.copy()
+        other._parent = self._parent.copy()
+        other._members = {key: ids.copy() for key, ids in self._members.items()}
+        other._evidence = {key: proofs.copy() for key, proofs in self._evidence.items()}
+        other._ids = self._ids.copy()
+        other._slices = self._slices.copy()
+        other._exact = self._exact.copy()
+        other._nodes = {key: ids.copy() for key, ids in self._nodes.items()}
+        other._node_keys = self._node_keys.copy()
+        other._normal_forms = {key: ids.copy() for key, ids in self._normal_forms.items()}
+        other._normal_keys = self._normal_keys.copy()
+        other._sum_witness = self._sum_witness.copy()
+        other._zeros = self._zeros.copy()
+        other._sum_reads = self._sum_reads.copy()
+        other._sum_users = {key: ids.copy() for key, ids in self._sum_users.items()}
+        other._uses = {key: ids.copy() for key, ids in self._uses.items()}
+        other._dirty = self._dirty.copy()
+        other._facts = self._facts.copy()
+        other._colors = self._colors.copy()
+        other._edges = [edges.copy() for edges in self._edges]
+        other._lift_edges = [edges.copy() for edges in self._lift_edges]
+        other._memo = {key: facts.copy() for key, facts in self._memo.items()}
+        return other
+
+    def fork(self):
+        """Continue an independent search from a quiescent rewrite session."""
+        if self._running is not None:
+            raise RuntimeError(
+                "Cannot fork a suspended saturation. Resume it or use lookup_index()."
+            )
+        other = self.lookup_index()
+        other.complete = self.complete
+        other._rewrites = self._rewrites
+        other._pending = self._pending.copy()
+        other._tried = self._tried.copy()
+        other._structural = self._structural.copy()
+        other._directed = self._directed.copy()
+        other._remaining = self._remaining
+        other._lift_exhausted = self._lift_exhausted
+        other.deferred_rewrites = self.deferred_rewrites
+        other._lifted = {key: seen.copy() for key, seen in self._lifted.items()}
+        other._lift_versions = self._lift_versions.copy()
         if self._rewrites is not None:
+            other._budget = self._budget
             meter = self._incidence
             other._incidence = replace(
                 meter, incidence=meter.incidence.copy(), layouts=meter.layouts.copy()

@@ -18,7 +18,7 @@ def fuse(engine, graph, premises):
     seen = set()
     proposals = 0
     inputs = set(graph.inputs)
-    with engine.context:
+    with engine.builder(engine.inputs):
         calls, sites_at_roots = delegated_calls(graph, rules)
         for rule in rules:
             eligible = {id(call.query): call for call in calls if call.producers(rule)}
@@ -53,9 +53,9 @@ def fuse(engine, graph, premises):
                 if alternative is None:
                     continue
                 joint, options = alternative
-                engine.candidates[shared] = (joint,)
+                engine.state.candidates[shared] = (joint,)
                 for site, option in zip(sites, options, strict=True):
                     projections.setdefault(site, []).append(option)
     if not projections:
         return graph
-    return bind_projections(graph, sites_at_roots, projections)
+    return bind_projections(engine.state.publish(graph), sites_at_roots, projections)

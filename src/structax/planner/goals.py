@@ -172,7 +172,7 @@ class GoalGraph:
     inputs: tuple[Value, ...]
     roots: tuple[tuple[Answer, tuple[Value, ...]], ...]
     candidates: dict[Goal, tuple[Candidate, ...]]
-    refusals: dict[Goal, list[Refusal]]
+    refusals: dict[Goal, tuple[Refusal, ...]]
     complete: bool
     structure: InputLayout
     rules: Rules

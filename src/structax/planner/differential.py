@@ -194,7 +194,7 @@ class Held:
     def egraph(self):
         """Derivative views never intern terms in a cached forward plan."""
         original = self.graph.operator_egraph
-        return original.fork() if original is not None and self.forms else None
+        return original.lookup_index() if original is not None and self.forms else None
 
     @cached_property
     def _exact_forms(self):
