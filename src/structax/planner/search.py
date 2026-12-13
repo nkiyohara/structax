@@ -508,6 +508,9 @@ class _Search:
         if len(self.state.candidates) + len(self.state.active) >= self.limits.search_budget:
             self.state.complete = False
             return ()
+        # Diagnostics visit goals in discovery order, even when a child
+        # finishes before its parent. Publish the reasons when expansion ends.
+        self.state.refusals[goal] = ()
         self.state.active[goal] = []
         previous_limit = self.dense_entry_limit
         subject = goal.operators if isinstance(goal, Form) else goal.operator
