@@ -152,6 +152,16 @@ be inferred. Keep arrays out of layout metadata.
   the column observations. Python still validates their SSA encoding, the
   NaN sentinel, the common dtype and core kernel identity. Only a successful
   kernel check can issue an executable. Recheck the binding before every run.
+* `CheckedWoodburySolve` reuses the same scoped registers in two regions.
+  The first computes the small system and its projected RHS. One pivoted
+  solve binds the additional result available to the second. Require a
+  single packed LU, the same row map for the RHS and two linked triangular
+  solves. The Lean proof derives the original equation per successful
+  column under those kernel contracts and a nonzero diagonal. No exact
+  kernel premise is required on failure. Bind each residual term to the
+  returned register and match the numerical predicates and their SSA inputs
+  before interpreting the status joins. A numerical success code alone cannot
+  certify exact kernel equations or a floating-point bound.
 * Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
@@ -340,9 +350,10 @@ accuracy of the producers' reports. Review changes to both.
 The Lean job emits source for the pinned queries. A fresh `comparator` runner
 uses the reviewed driver, challenges and Lake configuration. It builds the
 candidate under bubblewrap and compares the elaborated statements and their
-definitions against an independent export. Require kernel replay and all four
+definitions against an independent export. Require kernel replay and all five
 negative controls, including a coordinated change to the dense action query
-and its implementation. Review changes to the reference, inputs, targets and permitted
+and its implementation and an unconditional kernel premise on a failed solve.
+Review changes to the reference, inputs, targets and permitted
 axioms before advancing the workflow pin. The generator and the correspondence
 between the selected Python execution and its Lean encoding remain trusted.
 

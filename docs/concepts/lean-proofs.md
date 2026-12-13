@@ -560,9 +560,10 @@ compile the generated declarations with warnings promoted to errors.
 
 A proof can still typecheck if a generator weakens the claim. Structax uses
 [Lean Comparator](https://github.com/leanprover/comparator#deprecation)
-to compare ten declarations against a fixed reference. The reference project
-loads the diagonal models and error bounds from commit `d950540`, and the typed
-IR and soundness theorem from `47b1191`. The candidate
+to compare thirteen declarations against a fixed reference. The reference project
+loads the diagonal models and error bounds from commit `d950540`, the typed
+IR from `47b1191` and its pivoted kernel and Woodbury extension from
+`1f3fc96`. The candidate
 uses the current library and the source emitted for the same queries. Lake
 compares the elaborated statements and follows definitions they depend on.
 Proof scripts may differ. The default Lean kernel replays the candidate proof
@@ -575,10 +576,13 @@ with only `propext`, `Classical.choice` and `Quot.sound` permitted.
 | Product of two 2 by 2 matrices applied to a vector | The coordinate identity between the two contraction orders |
 | Matrix of size 20 by 20 applied to a vector | The symbolic equality with a witness supplied only by this check |
 | Both actions in one program | The general soundness theorem and the typed query, instructions and output checks for the selected plan |
+| Rank-two update with three RHS columns | The row permutation contract, composition across the core solve, the selected SSA and conditional premises |
 
 The first two examples contribute two declarations each. The general solve
 and product bound theorems and the two original matrix action checks bring
-the total to eight. The last row adds `Structax.IR.sound` and `Typed.checked`.
+the total to eight. The shared actions add `Structax.IR.sound` and `Typed.checked`.
+The update adds `Structax.IR.PivotedSolve.solve`, `Structax.IR.Woodbury.sound`
+and `Update.checked`.
 For the 20 by 20 action, the open equation from `lean.prove` still requires a
 witness. The separate `CheckedActions` proof uses the checker directly for both
 outputs. The Python translator, input binding and floating-point kernel
@@ -591,7 +595,7 @@ at its recorded dtype. For instance, `0.1` stored as `float32` denotes
 The finite renderer can also expand static gathers and mapped regions. The
 symbolic renderer reports a gap for an operation it cannot express.
 
-To reproduce the check, use a full Git checkout containing both reference commits
+To reproduce the check, use a full Git checkout containing all reference commits
 and a Linux system with `elan` and a working `bubblewrap` sandbox. From the
 repository root run
 
@@ -600,13 +604,16 @@ repository root run
 uv run --locked python -I scripts/comparator/check.py
 ```
 
-The check requires four distinct rejections. One candidate adds a premise,
+The check requires five distinct rejections. One candidate adds a premise,
 one changes the failure code while preserving the success equivalence, and one
 uses a forbidden axiom. The fourth reverses the order of the matrices in both
 the query and the program. Those two still agree with each other, so the
-independent statement matters. A build failure or missing sandbox fails the check.
+independent statement matters. The fifth changes the Woodbury theorem to
+require exact triangular solves even on failed columns. This excludes failures
+from its guarantee and must be rejected even though its proof still compiles.
+A build failure or missing sandbox fails the check.
 CI runs the comparator in a separate job that receives Lean source from the
-Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/a89b27c/scripts/comparator/Challenge.lean)
+Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/5ca16bd/scripts/comparator/Challenge.lean)
 and the reference definitions before changing the pinned revision.
 
 ## What a `Proof` contains
