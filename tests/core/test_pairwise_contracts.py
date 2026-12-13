@@ -27,7 +27,7 @@ def test_torch_fullgraph_many_compute_functions_and_bound_methods(caplog):
     shapes = (3, 5)
 
     def build(offset):
-        @torch.compile(backend="eager", fullgraph=True)
+        @torch.compile(backend="eager", fullgraph=True, isolate_recompiles=True)
         @stx.compute
         def product(diagonal, rhs):
             return stx.diag(diagonal + offset) @ rhs
@@ -66,7 +66,7 @@ def test_torch_fullgraph_many_compute_functions_and_bound_methods(caplog):
         diagonal = torch.ones(shapes[0])
         plain, model = Plain(diagonal), Model(diagonal.clone())
         for owner, fn in ((plain, plain.apply), (model, model)):
-            compiled = torch.compile(fn, backend="eager", fullgraph=True)
+            compiled = torch.compile(fn, backend="eager", fullgraph=True, isolate_recompiles=True)
             for step, n in enumerate((*shapes, shapes[0])):
                 diagonal = torch.arange(1.0 + step, n + 1 + step)
                 if owner is model:
@@ -257,7 +257,7 @@ def test_mixed_plan_linearizes_shared_inputs_analytically(autodiff_backend, monk
 def test_torch_fullgraph_rebinds_operands(network, compiler):
     torch = pytest.importorskip("torch")
 
-    @torch.compile(fullgraph=True, backend=compiler)
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend=compiler)
     @stx.compute
     def product(a, y):
         y = y + bias

@@ -10,6 +10,7 @@ Import this module only when torch is installed; `backends.backend_of` does so w
 meets a tensor.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial, wraps
 from operator import index as integer_index
@@ -24,6 +25,7 @@ from torch.autograd import forward_ad
 from torch.utils._device import DeviceContext
 from torch.utils._pytree import (
     TreeSpec,
+    register_constant,
     register_pytree_node,
     tree_flatten,
     tree_map,
@@ -67,22 +69,6 @@ def outside_compiler(function, args, kwargs):
     return function(*args, **kwargs)
 
 
-def own_code(function):
-    """Give a closure a code object of its own.
-
-    Dynamo keys its cache on the code of a frame and guards a called closure by its
-    code alone. Closures of one definition would otherwise answer for each other:
-    the graph compiled for one plan would run for another with the same tensors.
-    """
-    function.__code__ = function.__code__.replace()
-    return function
-
-
-def nonstrict(function):
-    """Trace a function in AOT rather than Dynamo, guarded apart from every other."""
-    return own_code(torch.compiler.nonstrict_trace(function))
-
-
 @torch.compiler.disable
 def plan_outside_dynamo(make_runner, *args):
     return make_runner(*args)
@@ -109,14 +95,30 @@ def bind_tensors(layout, count):
     return bind
 
 
-def trace_flat_call(function):
-    """Keep static SSA bookkeeping outside Dynamo while AOT traces tensor operations."""
-    traced = nonstrict(function)
+class _PlanCall:
+    """The static numerical program, separate from its tensor arguments."""
 
-    def call(*arrays):
-        return traced(*arrays)
+    __slots__ = ("_function",)
 
-    return own_code(call)
+    def __init__(self, function: Callable):
+        self._function = function
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _PlanCall) and self._function is other._function
+
+    def __hash__(self) -> int:
+        return hash(self._function)
+
+    def __call__(self, *arrays):
+        return _trace_plan(self, arrays)
+
+
+register_constant(_PlanCall)
+
+
+@torch.compiler.nonstrict_trace
+def _trace_plan(plan, arrays):
+    return plan._function(*arrays)
 
 
 def _dtype(dtype):
@@ -981,7 +983,7 @@ class Torch(Backend):
 
     @staticmethod
     def prepare_binding(tree, count, call):
-        return bind_tensors(tree, count), trace_flat_call(call)
+        return bind_tensors(tree, count), _PlanCall(call)
 
     @staticmethod
     def index_bounds(indices):
@@ -1003,7 +1005,12 @@ class Torch(Backend):
             return Capability("primitive", True, True, None, None)
         return array_capability(name)
 
-    compiler = staticmethod(torch.compile)
+    @staticmethod
+    def compiler(function, **options):
+        # Each plan owns its compilation budget even when its Python entry
+        # point and all tensor metadata are shared with a different plan.
+        options.setdefault("isolate_recompiles", True)
+        return torch.compile(function, **options)
 
     @staticmethod
     def put_on_device(value, device):
@@ -1280,7 +1287,7 @@ class Torch(Backend):
     def implicit(self, value, *, vjp, jvp=None):
         # The pullback may build its static program on the first call. Trace
         # its tensor operations without asking Dynamo to trace that planning.
-        compiled_vjp = nonstrict(vjp)
+        compiled_vjp = _PlanCall(vjp)
 
         def wrapped(*args):
             leaves, inputs = tree_flatten(args)
@@ -1290,7 +1297,7 @@ class Torch(Backend):
                 outputs, *results = _EagerImplicit.apply(value, (vjp, jvp), inputs, *leaves)
             return tree_unflatten(results, outputs)
 
-        return own_code(wrapped)
+        return wrapped
 
     def vjp(self, function, x, cotangent, *, has_aux=False):
         leaves, structure = tree_flatten(x)

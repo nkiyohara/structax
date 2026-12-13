@@ -341,3 +341,18 @@ def test_framework_helpers_stay_in_backends(source):
     assert not inspect_source("from ..backends.base import Backend", "structax.api.entry")
     assert any(":framework:" in site for site in inspect_source(source, "structax.api.entry"))
     assert not inspect_source(source, "structax.backends.registration")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "fn.__code__ = fn.__code__.replace()",
+        "setattr(fn, '__code__', other.__code__)",
+        "object.__setattr__(fn, '_torchdynamo_orig_callable', target)",
+        "fn._torchdynamo_wrapper_id = id(fn)",
+    ],
+)
+def test_compiler_metadata_cannot_be_forged_even_in_an_adapter(source):
+    for module in ("structax.api.entry", "structax.backends.torch"):
+        assert not inspect_source("key = fn.__code__.co_names", module)
+        assert any(":compiler:" in site for site in inspect_source(source, module))

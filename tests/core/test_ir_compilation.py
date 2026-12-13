@@ -419,7 +419,7 @@ def test_square_solve_dimensions_without_residual_matmul():
 def test_fullgraph_compute_specializes_distinct_matrix_shapes():
     torch = pytest.importorskip("torch")
 
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute
     def spd_system(a, rhs):
         return stx.solve(stx.dense(a, stx.positive_definite), rhs)

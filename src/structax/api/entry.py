@@ -4,7 +4,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import partial, update_wrapper
+from functools import partial
 from inspect import signature
 from math import prod
 from pathlib import Path
@@ -185,20 +185,12 @@ class ComputeFunction(_ComputePolicy[_P]):
     with its instance when bound.
     """
 
+    _method: tuple["ComputeFunction", object] | None
+
     def __init__(self, function, *, _method=None, **options):
         super().__init__(function, **options)
         # A bound compute function keeps its definition and its receiver.
         object.__setattr__(self, "_method", _method)
-
-        def entry(*args, **kwargs):
-            return self._execute(*args, **kwargs)
-
-        # torch.compile caches by code object and would keep every compute function
-        # in the one cache of `__call__`. Name a function of this one's own as the
-        # compilation target, the way torch.compile names a function it wrapped.
-        entry.__code__ = entry.__code__.replace()
-        object.__setattr__(self, "_torchdynamo_orig_callable", update_wrapper(entry, function))
-        object.__setattr__(self, "_torchdynamo_wrapper_id", id(self))
 
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         return self._execute(*args, **kwargs)
@@ -312,7 +304,8 @@ def compute(
     reuse a cached plan for the same structure.
 
     Stack `@stx.compute` under the framework's compiler: `@jax.jit`,
-    `@eqx.filter_jit` or `@torch.compile` above it, or nothing on NumPy.
+    `@eqx.filter_jit` or `@torch.compile(isolate_recompiles=True)` above it,
+    or nothing on NumPy.
 
     ```python
     @jax.jit

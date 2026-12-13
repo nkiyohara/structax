@@ -191,11 +191,19 @@ arguments as the function; see [Planning and limits](planning-and-limits.md#diag
 
 ### Choosing the compilation boundary
 
-Put `@torch.compile(fullgraph=True)` above `@stx.compute` when the inputs are
+Put `@torch.compile(fullgraph=True, isolate_recompiles=True)` above
+`@stx.compute` when the inputs are
 tensors or module parameters and the function builds queries. A cold call can
 plan during capture. Use `plan.compile()` when you already have a plan and
 want to pass new queries with that structure. Different plans can have identical
 tensor signatures and still execute different code.
+
+In v0.4, give each separately compiled builder its own compilation budget.
+PyTorch shares a cache by Python code object. Without
+[`isolate_recompiles=True`](https://docs.pytorch.org/docs/stable/generated/torch.compile.html),
+different builders can exhaust the same limit and a full-graph call can fail.
+`plan.compile()` supplies that option by default. The limit still applies to
+changes in shape and configuration within a single compilation.
 
 A decorated method on a module defined at module scope follows the parameters of
 its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and reload.

@@ -12,11 +12,10 @@ description. Never save an argument or a trace on the decorated function.
 from contextvars import ContextVar, Token
 from copy import copy
 from dataclasses import dataclass, fields, is_dataclass
-from dis import get_instructions
 from enum import Enum
-from inspect import isroutine
+from inspect import getclosurevars, isroutine
 from sys import stdlib_module_names
-from types import CodeType, FunctionType, ModuleType, SimpleNamespace
+from types import CellType, CodeType, FunctionType, ModuleType, SimpleNamespace
 from typing import Any
 
 from torch import SymBool, SymFloat, SymInt
@@ -64,17 +63,17 @@ def _graphable(value):
     return all(isinstance(leaf, _LEAVES) for leaf in tree_flatten(value)[0])
 
 
-def _names(code):
-    # co_names includes attributes. For a module-level function named solve,
-    # stx.solve would spuriously capture the compiler wrapper of the function.
-    names = dict.fromkeys(
-        ins.argval
-        for ins in get_instructions(code)
-        if ins.opname in {"LOAD_GLOBAL", "LOAD_NAME", "LOAD_FROM_DICT_OR_GLOBALS"}
-    )
+def _global_names(code: CodeType, scope: dict[str, Any]) -> set[str]:
+    """Resolve globals with Python's own name lookup, including nested functions.
+
+    Nested code has no live function until the builder runs. Empty cells must
+    not prevent inspection of globals. The temporary functions are never called.
+    """
+    cells = tuple(CellType(None) for _ in code.co_freevars)
+    names = set(getclosurevars(FunctionType(code, scope, closure=cells)).globals)
     for constant in code.co_consts:
         if isinstance(constant, CodeType):
-            names |= _names(constant)
+            names.update(_global_names(constant, scope))
     return names
 
 
@@ -125,7 +124,9 @@ def _captures(fn, seen=()):
         except ValueError:  # Assigned after the function was defined.
             continue
     scope = fn.__globals__
-    found.extend(("global", name, scope[name]) for name in _names(fn.__code__) if name in scope)
+    found.extend(
+        ("global", name, scope[name]) for name in sorted(_global_names(fn.__code__, scope))
+    )
     found.extend(("default", i, value) for i, value in enumerate(fn.__defaults__ or ()))
     found.extend(("keyword", name, value) for name, value in (fn.__kwdefaults__ or {}).items())
     slots, helpers = [], []

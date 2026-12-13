@@ -154,6 +154,7 @@ def test_registered_lifecycle(backend):
         if backend == "torch":
             from structax.backends.capture import ComputeBoundary
             from structax.backends.pytree import Literal
+            from structax.backends.torch import _PlanCall
             from structax.backends.torch_capture import _Record
 
             # Compiler inputs have their own registration and must expose
@@ -166,7 +167,10 @@ def test_registered_lifecycle(backend):
             assert rebuilt.attributes["first"] is rebuilt.attributes["second"] is values
             assert _roundtrip(flatten, Literal(-0.0)) == Literal(-0.0)
             assert flatten(Literal(-0.0))[1] != flatten(Literal(0.0))[1]
-            assert expected | {ComputeBoundary, _Record, Literal} == {
+            assert flatten(_PlanCall(tuple))[0] == []
+            assert _roundtrip(flatten, _PlanCall(tuple)) == _PlanCall(tuple)
+            assert flatten(_PlanCall(tuple))[1] != flatten(_PlanCall(list))[1]
+            assert expected | {ComputeBoundary, _Record, Literal, _PlanCall} == {
                 c
                 for c in torch.utils._pytree.SUPPORTED_NODES
                 if c.__module__.startswith("structax.")

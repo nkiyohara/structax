@@ -192,7 +192,7 @@ def status_reference(codes):
 
 def run_domain(function, args, kwargs):
     """Leave a tracing compiler for a domain call that may build and execute plans."""
-    if "torch._dynamo" in modules:
+    if "torch.compiler" in modules:
         from .torch import outside_compiler
 
         return outside_compiler(function, args, kwargs)

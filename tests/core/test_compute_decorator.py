@@ -160,7 +160,7 @@ def test_filter_jit_on_module():
 def test_torch_compile():
     torch = pytest.importorskip("torch")
 
-    @torch.compile(backend="eager", fullgraph=True)
+    @torch.compile(backend="eager", fullgraph=True, isolate_recompiles=True)
     @stx.compute
     def apply(K, x):
         return K @ x
@@ -176,7 +176,7 @@ def test_torch_compile():
 def test_fullgraph_raise_checks_each_invocation():
     torch = pytest.importorskip("torch")
 
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute(errors="raise")
     def solve(d, y):
         return stx.inv(stx.diag(d)) @ y
@@ -245,7 +245,7 @@ def test_torch_compile_contraction_and_fixed_plan():
     y = torch.tensor([1.0, 2.0, 3.0])
     expected = x @ y
     for actual in (
-        torch.compile(multiply, backend="eager")(x, y),
+        torch.compile(multiply, backend="eager", isolate_recompiles=True)(x, y),
         multiply.plan(x, y).compile(backend="eager")(multiply.build_queries(x, y)),
     ):
         torch.testing.assert_close(actual, expected)
@@ -421,7 +421,7 @@ def test_torch_fullgraph_compute_entry_points():
     x = torch.tensor([2.0, 3.0])
 
     def build(offset):
-        @torch.compile(fullgraph=True, backend="eager")
+        @torch.compile(fullgraph=True, isolate_recompiles=True, backend="eager")
         @stx.compute
         def f(d):
             return _positive_diagonal(d + offset) @ d
@@ -451,7 +451,9 @@ def test_torch_fullgraph_compute_entry_points():
                 torch.testing.assert_close(fn(inputs), inputs * (inputs + offset))
         plain, model = Plain(), Model()
         for fn in (lambda y: plain.apply(y), plain.apply, model):
-            compiled = torch.compile(fn, backend="aot_eager", fullgraph=True)
+            compiled = torch.compile(
+                fn, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+            )
             for y in (x, x + 1):
                 torch.testing.assert_close(compiled(y), x * y)
         plan = plain.apply.plan(x)

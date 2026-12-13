@@ -32,11 +32,17 @@ REQUIRED = {
         *public_cases("torch"),
         (PUBLIC, "test_backends_keep_one_pytree_layout_per_backend"),
         ("tests.core.test_backend_registration_contracts", "test_registered_lifecycle[torch]"),
+        (CAPTURE, "test_independent_plan_compilation_budgets_are_enforced"),
+        (
+            "tests.core.test_pairwise_contracts",
+            "test_torch_fullgraph_many_compute_functions_and_bound_methods",
+        ),
         (CAPTURE, "test_parallel_compilation_of_one_builder_keeps_inputs_separate"),
         (CAPTURE, "test_compiled_builder_rejects_untracked_or_cyclic_state_before_execution"),
         *(
             (CAPTURE, f"{name}[{compiler}]")
             for name in (
+                "test_one_compiled_caller_switches_plans_with_the_same_signature",
                 "test_each_compilation_owns_its_opaque_inputs",
                 "test_compiled_builder_reads_changed_fields_inside_plain_records",
                 "test_compiled_builder_reads_device_dtype_and_post_init_tensors",

@@ -183,6 +183,13 @@ class Inspection(ast.NodeVisitor):
 
     def visit_Call(self, node):
         function = qualified(node.func, self.bindings)
+        if (
+            function in {"setattr", "object.__setattr__", "builtins.setattr", "delattr"}
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "__code__"
+        ):
+            self.record("compiler", ast.unparse(node))
         if function == "sys.modules.get" and node.args:
             self.framework_lookup(node.args[0])
         if (
@@ -269,7 +276,15 @@ class Inspection(ast.NodeVisitor):
             self.dispatch(node.cls)
         self.generic_visit(node)
 
+    def visit_Constant(self, node):
+        if isinstance(node.value, str) and node.value.startswith("_torchdynamo_"):
+            self.record("compiler", ast.unparse(node))
+
     def visit_Attribute(self, node):
+        if node.attr.startswith("_torchdynamo_") or (
+            node.attr == "__code__" and isinstance(node.ctx, (ast.Store, ast.Del))
+        ):
+            self.record("compiler", ast.unparse(node))
         if (
             self.owner not in BOUNDARIES
             and node.attr in {"set", "add", "multiply", "min", "max"}
