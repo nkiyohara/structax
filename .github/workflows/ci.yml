@@ -20,10 +20,36 @@ jobs:
   architecture:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     env:
       UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare test obligations with the base revision
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git rev-parse origin/main)
+          fi
+          checker=scripts/check_test_contracts.py
+          git cat-file -e "$GITHUB_SHA:$checker"
+          git cat-file -e "$BASE^{commit}"
+          if ! git cat-file -e "$BASE:$checker" 2>/dev/null; then
+            # The v0.3 base predates this check. Pin its first revision for the migration PR.
+            introduction=85547a0f1066846646ce29991aabc09654daa900
+            git merge-base --is-ancestor "$BASE" "$introduction"
+            git merge-base --is-ancestor "$introduction" "$GITHUB_SHA"
+            echo "::notice::Test comparison starts at $introduction. Review earlier migration changes separately."
+            BASE=$introduction
+          fi
+          echo "Comparing $BASE with $GITHUB_SHA"
+          git show "$BASE:$checker" | python3 -I - "$BASE" "$GITHUB_SHA"
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true

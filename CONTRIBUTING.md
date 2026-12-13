@@ -23,11 +23,11 @@ uv run --inexact python scripts/run_tests.py smoke
 |---|---|
 | The default suite, with a smoke run of the fuzzer | `uv run pytest` |
 | Lint and formatting | `uvx ruff check .` and `uvx ruff format --check .` |
-| PyTorch | `uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu`, then `uv run --no-sync pytest -k torch` |
+| PyTorch | `uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu`, then `uv run --no-sync pytest -m 'torch and not slow'` |
 | Flax | `uv run --extra flax pytest tests/backends/test_flax_interop.py` |
 | Every code block of the README and the site | see [Documentation](#documentation) |
-| The full fuzzer and the benchmark checks | `uv run pytest -m slow` |
-| More fuzzer seeds | `STRUCTAX_FUZZ=1000 uv run pytest -m slow tests/rules/test_fuzz.py` |
+| The extra fuzzer seeds and benchmark checks | `uv run pytest -m slow` |
+| More fuzzer seeds | `STRUCTAX_FUZZ=1000 uv run pytest -m "" tests/rules/test_fuzz.py` |
 | Timings against dense JAX | `uv run python -m benchmarks.run` |
 | Lean | see [Lean proofs](#lean-proofs) |
 
@@ -45,6 +45,16 @@ Full column fuzzers, large size checks, complete application examples and additi
 `slow` markers; the scheduled Nightly stress tests workflow runs them daily and can
 also be dispatched manually. Preserve the original cases when adding a smaller
 representative, and check both collections with `uv run pytest --collect-only -q -m ""`.
+
+CI compares committed tests before installing project dependencies. Reproduce it with
+`git show BASE:scripts/check_test_contracts.py | python3 -I - BASE HEAD`, replacing
+`BASE` with the base commit. The check reads Git objects and never imports the
+candidate tests. It blocks removed tests and literal cases, wider numeric tolerances,
+new skips and selected weaker assertions. It also reports changes that need context,
+including computed bounds and edits to shared test infrastructure. A rename can
+look like removal. Coordinate intentional contract changes with the code owner
+and keep a regression test for the original behavior. Review the workflow itself
+when it changes, since it selects the comparison revision and runs the check.
 
 For a short edit cycle, run the smoke command above and the affected modules
 or node IDs, for example `uv run --inexact pytest -qx tests/core/test_factor.py`.
