@@ -97,7 +97,8 @@ def _read(fn, layout):
 def _bind(fn, state, bind_factory):
     """Bind the supplied values into the function and its local helpers."""
     handed, nested = state
-    defaults, keywords = list(fn.__defaults__ or ()), dict(fn.__kwdefaults__ or {})
+    defaults: list[object] = list(fn.__defaults__ or ())
+    keywords: dict[str, object] = dict(fn.__kwdefaults__ or {})
     bindings = []
     for (kind, key), item in handed.items():
         value = _received(item)
@@ -151,7 +152,9 @@ def _capture_layout(computed, select_backend):
 def _evaluate(computed, args, kwargs, state):
     try:
         build = _bind(computed.build_queries, state, computed.bind_factory)
-        return computed.execute(build(*_received(args), **_received(kwargs)))
+        positional = tuple(_received(value) for value in args)
+        keywords = {name: _received(value) for name, value in kwargs.items()}
+        return computed.execute(build(*positional, **keywords))
     except Exception as error:
         trial = _trial.get()
         if trial is None or not is_compiling():
