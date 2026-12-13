@@ -17,6 +17,15 @@ def _status(k, like):
     return k.zeros((), dtype=np.int32, like=like)
 
 
+def _relative_tolerance(rtol, eps, dimension=1):
+    """Validate the user scalar before doing any symbolic shape arithmetic."""
+    if rtol is None:
+        return 8 * max(dimension, 1) * eps
+    if not isfinite(rtol) or rtol < 0:
+        raise ValueError("rtol must be finite and nonnegative")
+    return rtol
+
+
 def _cholesky_work(lower, u, weights, *, bandwidth=None, **_):
     return 16 * u.shape[0] * (u.shape[0] if bandwidth is None else bandwidth + 1) * u.shape[1]
 
@@ -54,9 +63,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
     if band and not 0 <= width < max(n, 1):
         raise ValueError("The bandwidth must lie between zero and n - 1")
     eps = np.finfo(k.dtype_of(k.real(lower).dtype)).eps
-    cutoff = 8 * eps if rtol is None else rtol
-    if not isfinite(cutoff) or cutoff < 0:
-        raise ValueError("rtol must be finite and nonnegative")
+    cutoff = _relative_tolerance(rtol, eps)
     indices = k.arange(u, n=n)
     if band:
         offsets = k.arange(lower, n=width + 1)
@@ -203,9 +210,7 @@ def _qr(q, r, u, v, rtol, k):
     m, n = q.shape
     scan = k.scan
     eps = np.finfo(k.dtype_of(k.real(q).dtype)).eps
-    cutoff = 8 * max(m, n, 1) * eps if rtol is None else rtol
-    if not isfinite(cutoff) or cutoff < 0:
-        raise ValueError("rtol must be finite and nonnegative")
+    cutoff = _relative_tolerance(rtol, eps, max(m, n))
     code = _status(k, q)
 
     def rank_one(state, data):

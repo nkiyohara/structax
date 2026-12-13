@@ -545,3 +545,44 @@ def test_torch_bound_qr_and_pullback_compile_in_one_graph():
     dr, du = torch.autograd.grad((left @ right).sum(), (r, u))
     torch.testing.assert_close(dr, torch.ones_like(r).triu())
     torch.testing.assert_close(du, torch.ones_like(u) * v.sum())
+
+
+@pytest.mark.torch
+def test_qr_rank_threshold_tracks_dynamic_rows_in_one_compiled_caller():
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+    from structax.kernels.factor_updates import KERNELS
+
+    operation = KERNELS.bind(by_name("torch")).table["qr_update"]
+    compiled = torch.compile(operation, backend="aot_eager", fullgraph=True, dynamic=True)
+    dtype = torch.float64
+    # With no change to the matrix, the last pivot lies between the two
+    # rank cutoffs of 8 * rows * eps. A frozen cutoff gives a false success.
+    r = torch.diag(torch.tensor([1.0, 40 * torch.finfo(dtype).eps], dtype=dtype))
+    r.requires_grad_()
+    v = torch.zeros(2, 1, dtype=dtype)
+
+    def run(rows):
+        q = torch.eye(rows, 2, dtype=dtype)
+        u = torch.zeros(rows, 1, dtype=dtype)
+        return compiled(q, r, u, v)
+
+    left, right, status = run(3)
+    assert status == stx.Status.OK
+    torch.testing.assert_close(left @ right, torch.eye(3, 2, dtype=dtype) @ r, atol=0, rtol=1e-13)
+    (dr,) = torch.autograd.grad((left @ right).sum(), r)
+    torch.testing.assert_close(dr, torch.ones_like(r).triu())
+    left, right, status = run(8)
+    assert status == stx.Status.UNRESOLVED
+    assert left.isnan().all() and right.isnan().all()
+
+
+@pytest.mark.parametrize("rtol", [-1, np.inf, np.nan])
+def test_update_tolerances_reject_invalid_scalars(rtol):
+    with stx.use_backend("numpy"):
+        a = np.eye(2)
+        u = np.ones((2, 1))
+        with pytest.raises(ValueError, match="rtol"):
+            qr_update(a, a, u, u, rtol=rtol)
+        with pytest.raises(ValueError, match="rtol"):
+            cholesky_update(a, u, np.ones(1), rtol=rtol)
