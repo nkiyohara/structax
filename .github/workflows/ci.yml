@@ -34,6 +34,8 @@ jobs:
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PREVIOUS: ${{ github.event.before }}
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != main ]]; then
             BASE=$(git merge-base origin/main "$GITHUB_SHA")
@@ -57,6 +59,12 @@ jobs:
           fi
           echo "Comparing $BASE with $GITHUB_SHA using $validator"
           git show "$validator:$checker" | python3 -I - "$BASE" "$GITHUB_SHA" "${args[@]}"
+          # Retain tests added on this branch since the enforcement baseline.
+          # The previous push provides data only. Never execute its checker.
+          if [[ -n "$PREVIOUS" && "$PREVIOUS" != "$BASE" && ! "$PREVIOUS" =~ ^0+$ ]]; then
+            echo "Checking changes since $PREVIOUS with the same validator"
+            git show "$validator:$checker" | python3 -I - "$PREVIOUS" "$CANDIDATE"
+          fi
           git cat-file -e "$BASE:scripts/check_test_results.py"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
 

@@ -56,7 +56,9 @@ look like removal. Coordinate intentional contract changes with the code owner
 and keep a regression test for the original behavior. Review the workflow itself
 when it changes, since it selects the comparison revision and runs the check.
 On version branch pushes the comparison starts at the common ancestor with
-`main`. Review notes appear in the workflow summary. For the migration from
+`main`. When GitHub supplies a previous head, the same checker also compares
+the two branch revisions to catch changes to newly added tests. The cumulative
+review notes appear in the workflow summary. For the migration from
 v0.3 the summary separately lists all changes before enforcement began.
 
 Each CI producer checks its mandatory test cases against the candidate list.
