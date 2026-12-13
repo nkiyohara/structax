@@ -224,7 +224,10 @@ class Program:
     """A straight-line program from input arrays to results.
 
     `inputs` stand for the array slots of the queries, in slot order. `results` holds
-    one `Output` for each query.
+    one `Output` for each query. For dense actions, `Structax.IR.sound` relates
+    the scoped arithmetic instructions and the three output edges (guard,
+    status, mask) to the original query at every column. The translation into
+    that fragment and the numerical finiteness observations remain external.
     """
 
     inputs: tuple[Value, ...]

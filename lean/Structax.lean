@@ -30,6 +30,7 @@ public import Structax.Hierarchical
 public import Structax.HierarchicalSelected
 public import Structax.Hypergraph
 public import Structax.InverseCancellation
+public import Structax.IR
 public import Structax.Kron
 public import Structax.KronBlock
 public import Structax.KronMulti
@@ -85,6 +86,7 @@ The modules group theorems by subject.
 * `Structax.Separable`    sums of Kronecker products
 * `Structax.Closure`      how queries pass through products, Kronecker products and sums
 * `Structax.Diagonal`     diagonal matrix roots
+* `Structax.IR`           scoped registers, dense actions and per-column validation
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
 * `Structax.Spectral`     eigendecompositions and isometric forms

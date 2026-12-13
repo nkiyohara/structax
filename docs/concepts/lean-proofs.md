@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals are numerical heuristics. The other
 915 default rules cite [Lean 4](https://lean-lang.org) theorems. Of these, 907 cite one of
-the 634 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
+the 635 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
 directly. The library is built on Mathlib and covers real and complex matrices. It has
 no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
 on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
@@ -301,7 +301,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-634
+635
 ```
 
 ## The theorems behind a plan
