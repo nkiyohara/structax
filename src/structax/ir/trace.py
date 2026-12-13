@@ -17,12 +17,13 @@ import numpy as np
 from .. import kernels
 from ..backends import backend_of, working_dtype
 from ..errors import Unsupported
-from ..fields import array_leaves, literal_key
+from ..fields import array_leaves, literal_key, map_leaves
 from ..kernels import Poly
 from ..kernels.declare import ProgramBuilder, active_builder
 from ..kernels.library import current_binding
 from ..limits import ExecutionCost, Limits, price_cost
 from ..operators import Operator
+from ..operators.guarded import diagonal_checks
 from ..properties import Property
 from ..queries import Apply, Query
 from ..result import DIAGNOSTIC_FIELDS, DiagnosticName, Status
@@ -628,6 +629,14 @@ def require(holds: Value, otherwise: Status = Status.UNRESOLVED, *, per_column=F
     """A status value that is `OK` where `holds` is true and `otherwise` elsewhere.
     With `per_column=True`, `holds` has exactly the shape of the query's columns."""
     return current().emit("check", holds, otherwise=int(otherwise), per_column=per_column)[0]
+
+
+def verify_promises(a, result):
+    """Guard every result leaf with the checks recorded for its source operator."""
+    statuses = tuple(verify_promise(prop, part, holds) for prop, part, holds in diagonal_checks(a))
+    if not statuses:
+        return result
+    return map_leaves(result, lambda _, value: guard(value, *statuses))
 
 
 def verify_promise(property: Property, of: Operator, holds: Value, *, per_column=False) -> Value:

@@ -383,19 +383,22 @@ def test_rules_do_not_import_structures():
 )
 def test_builder_modules_do_not_import_their_planner_rules(module):
     _, _, _, imports = _import_model()
-    # Eager randomized builders retain the same promise checks as planned actions.
-    allowed = (
-        {"structax.calculus.soundness"} if module == "families.sketch.randomized_ops" else set()
-    )
     violations = sorted(
         (line, target)
         for line, target in imports[f"structax.{module}"]
         if target.startswith(("structax.rules", "structax.generic", "structax.calculus"))
-        and target not in allowed
     )
     assert not violations, "\n" + "\n".join(
         f"  structax.{module}:{line} imports {target}" for line, target in violations
     )
+
+
+def test_sketch_builder_cannot_import_planner_rules(monkeypatch):
+    builder = "families.sketch.randomized_ops"
+    imports = {"structax." + builder: [(1, "structax.calculus.soundness")]}
+    monkeypatch.setitem(globals(), "_import_model", lambda: ({}, {}, set(), imports))
+    with pytest.raises(AssertionError, match="structax.calculus.soundness"):
+        test_builder_modules_do_not_import_their_planner_rules(builder)
 
 
 def test_structure_capabilities_live_outside_operator():

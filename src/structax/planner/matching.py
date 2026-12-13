@@ -6,8 +6,8 @@ from inspect import signature
 from typing import get_type_hints
 
 from .. import kernels
-from ..calculus.soundness import verify_promises
 from ..ir import Instruction, Value, guard
+from ..ir.trace import verify_promises
 from ..operators import Operator
 from ..queries import Apply, LeastSquares, QuadraticForm, Query, TensorEntries
 from ..rules import Rule

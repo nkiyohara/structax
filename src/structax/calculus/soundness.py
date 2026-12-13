@@ -4,8 +4,7 @@ from dataclasses import replace
 from numbers import Real
 
 from .. import kernels
-from ..fields import map_leaves
-from ..ir import ask, guard, verify_promise
+from ..ir import ask
 from ..operators import (
     AppliedFunction,
     Diagonal,
@@ -22,7 +21,6 @@ from ..operators import (
     inv,
     inverse_operand,
     multi_dot,
-    operators_in,
     same,
 )
 from ..properties import (
@@ -259,31 +257,6 @@ def dominant_positive_scale(a: Sum):
 def dominant_permutation(a: Product):
     """A simultaneous permutation of rows and columns preserves strict dominance."""
     return (factored_forms.congruent_product(a)[1],)
-
-
-def verify_promises(a, result):
-    """Attach cheap certificates to every candidate that reads these promised leaves."""
-    statuses = []
-    for part in operators_in(a):
-        promised = part.properties.intersection((diagonally_dominant, positive_diagonal))
-        if not promised or (margins := part.diagonal_margins()) is None:
-            continue
-        diagonal, off = margins
-        if diagonally_dominant in promised:
-            holds = kernels.all(
-                kernels.isfinite(diagonal) & kernels.isfinite(off) & (kernels.abs(diagonal) > off)
-            )
-            statuses.append(verify_promise(diagonally_dominant, part, holds))
-        if positive_diagonal in promised:
-            holds = kernels.all(
-                kernels.isfinite(diagonal)
-                & (kernels.real(diagonal) > 0)
-                & kernels.eq(kernels.imag(diagonal), 0)
-            )
-            statuses.append(verify_promise(positive_diagonal, part, holds))
-    if not statuses:
-        return result
-    return map_leaves(result, lambda _, value: guard(value, *statuses))
 
 
 rules = (
