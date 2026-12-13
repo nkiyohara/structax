@@ -44,6 +44,19 @@ def joint_backward_error_bound(a_x: Array, x: Array, b: Array, bounds):
     supplied lower endpoint may tighten that estimate. The upper endpoint
     cannot certify an upper bound on the ratio. This is an exact-arithmetic
     implication conditional on the supplied action and norm evidence.
+
+    `Structax.ErrorBounds.joint_backward` gives separate matrix and RHS
+    perturbations for a single column. Other denominators change the claim.
+    `Structax.ErrorBounds.rhs_backward` uses only the RHS norm.
+    `Structax.ErrorBounds.matrix_backward` gives a rank-one correction and
+    `Structax.ErrorBounds.matrix_relative` bounds it relative to the operator.
+    `Structax.ErrorBounds.matrix_of_rhs` gives the weaker factor ε/(1−ε)
+    when only the RHS-relative test passes.
+
+    A solution error bound also needs stability. `Structax.ErrorBounds.forward`
+    uses a bounded left inverse. `Structax.ErrorBounds.forward_coercive` uses
+    a positive lower bound on the Hermitian part. These extra premises are
+    outside this floating-point diagnostic.
     """
     directional = backward_error(a_x, x, b, None)
     if bounds.lower is None:

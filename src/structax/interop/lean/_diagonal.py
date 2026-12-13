@@ -1,5 +1,6 @@
 """Lower a row-local solve and its column status to the independent Lean contract."""
 
+from dataclasses import dataclass
 from math import isnan
 
 import numpy as np
@@ -8,7 +9,7 @@ from ...checks import tolerance
 from ...errors import Unsupported
 from ...ir import Instruction, Program, Value
 from ...ir.layout import InputLayout, InputSlot
-from ...operators import Diagonal, Inverse
+from ...operators import Diagonal, Inverse, Product
 from ...queries import Apply
 from ...result import Status
 from ._ssa import _protected_divisor, _ssa_reader, _successful_value
@@ -20,35 +21,68 @@ def _require(condition, message):
         raise Unsupported(f"Checked diagonal solve requires {message}")
 
 
-def solve_slots(layout: InputLayout) -> tuple[InputSlot, InputSlot]:
+def _fin(i: int) -> str:
+    # Bare numerals in Fin k wrap modulo k. Prove the range at every use.
+    return f"⟨{i}, by decide⟩"
+
+
+@dataclass(frozen=True, slots=True)
+class SolveInputs:
+    """Distinct local slots and the original coefficient's ordered uses of them."""
+
+    diagonals: tuple[InputSlot, ...]
+    rhs: InputSlot
+    factors: tuple[int, ...]
+
+    @property
+    def indices(self) -> str:
+        return "[" + ", ".join(map(_fin, self.factors)) + "]"
+
+
+def solve_slots(layout: InputLayout) -> SolveInputs:
     query = layout.tree
     if not (
         layout.backend == "numpy"
         and type(query) is Apply
         and query.method is None
         and query.key is None
-        and type(query.operator) is Inverse
         and not query.operator.properties
-        and type(query.operator.operand) is Diagonal
-        and not query.operator.operand.properties
-        and query.operator.operand.orientation == "plain"
     ):
-        raise Unsupported("Expected a single plain NumPy diagonal solve")
-    d, b = query.operator.operand.values, query.vector
+        raise Unsupported("Expected a plain NumPy diagonal solve")
+    op = query.operator
+    # Inverting a product reverses the order of its factors.
+    factors = tuple(reversed(op.factors)) if type(op) is Product else (op,)
+    diagonals: dict[int, InputSlot] = {}
+    uses = []
+    for factor in factors:
+        if not (
+            type(factor) is Inverse
+            and not factor.properties
+            and type(factor.operand) is Diagonal
+            and not factor.operand.properties
+            and factor.operand.orientation == "plain"
+            and type(factor.operand.values) is InputSlot
+        ):
+            raise Unsupported("Expected a plain NumPy diagonal solve")
+        slot = factor.operand.values
+        _require(diagonals.setdefault(slot.index, slot) == slot, "consistent input slots")
+        uses.append(slot.index)
+    b = query.vector
     _require(
-        type(d) is InputSlot
-        and type(b) is InputSlot
-        and (d.index, b.index) == (0, 1)
-        and not d.repeats
+        type(b) is InputSlot
         and not b.repeats
         and len(b.shape) == 2
-        and d.shape == b.shape[:1]
         and min(b.shape) > 0
-        and d.dtype == b.dtype
-        and d.dtype in (np.dtype("float32"), np.dtype("float64")),
-        "two real float32 or float64 inputs with shapes (n,) and (n, m)",
+        and b.dtype in (np.dtype("float32"), np.dtype("float64"))
+        and b.index == len(diagonals) > 0
+        and set(diagonals) == set(range(b.index))
+        and all(
+            not d.repeats and d.shape == b.shape[:1] and d.dtype == b.dtype
+            for d in diagonals.values()
+        ),
+        "real float32 or float64 diagonals (n,) and a matching RHS (n, m)",
     )
-    return d, b
+    return SolveInputs(tuple(diagonals[i] for i in range(b.index)), b, tuple(uses))
 
 
 def _definition(defs, value, op) -> Instruction:
@@ -77,17 +111,23 @@ def _unmask(record, defs):
 
 def _entry(program, record):
     """A scalar denotes the entry at arbitrary row i and column j, shared across let bindings."""
-    d, b = program.inputs
+    *diagonals, b = program.inputs
+    d = diagonals[0]
     lines: list[str] = []
-    masks = set()
+    slots = {v: i for i, v in enumerate(diagonals)}
+    masks: dict[Value, int] = {}
+
+    def index(value):
+        return f"({_fin(slots[value])} : Fin {len(slots)})"
 
     def lower(ins, out, read, defs):
         _require(len(ins.outputs) == 1 and out.dtype == d.dtype, "uniform real arithmetic")
         args = ins.inputs
-        if _protected_divisor(ins, defs) is d:
+        divisor = _protected_divisor(ins, defs)
+        if divisor in slots:
             _require(_shape(out) == _shape(d), "a row-wise divisor")
-            masks.add(args[0])
-            expression = "if d ≠ 0 then d else 1"
+            masks[args[0]] = slots[divisor]
+            expression = f"Term.protectedDiagonal {index(divisor)}"
         elif ins.op == "getitem":
             (source,) = args
             _require(
@@ -96,7 +136,7 @@ def _entry(program, record):
                 and _shape(out) == (*_shape(d), 1),
                 "the diagonal row index to be preserved",
             )
-            return read(source)
+            expression = f"Term.expand {read(source)}"
         elif ins.op in ("add", "sub", "mul", "div"):
             left, right = args
             _require(
@@ -107,24 +147,33 @@ def _entry(program, record):
             symbol = {"add": "+", "sub": "-", "mul": "*", "div": "/"}[ins.op]
             expression = f"{read(left)} {symbol} {read(right)}"
         elif ins.op == "constant":
-            expression = _number(out.dtype.type(_constant(defs, out))).text.replace("𝕜", "ℝ")
+            scalar = _number(out.dtype.type(_constant(defs, out))).text.replace("𝕜", "ℝ")
+            expression = f"Term.literal (k := {len(slots)}) ({scalar})"
         else:
             raise Unsupported(f"No checked row semantics for {ins.op}")
         name = f"v{len(lines)}"
-        lines.append(f"  let {name} : ℝ := {expression}")
+        lines.append(f"  let {name} := {expression}")
         return name
 
-    read, defs = _ssa_reader(program.body, {d: lambda: "d", b: lambda: "b"}, lower)
+    def binding(v: Value):
+        return lambda: f"(Term.diagonal {index(v)})"
+
+    bindings = {v: binding(v) for v in slots}
+    bindings[b] = lambda: "b"
+    read, defs = _ssa_reader(program.body, bindings, lower)
     guarded = _unmask(record, defs)
     result = read(guarded)
-    _require(len(masks) == 1, "one shared finite, nonzero diagonal mask")
-    (mask,) = masks
-    return "\n".join([*lines, f"  {result}"]), defs, guarded, mask
+    _require(
+        len(masks) == len(slots) and set(masks.values()) == set(slots.values()),
+        "one shared finite, nonzero diagonal mask per input",
+    )
+    return "\n".join([*lines, f"  {result}"]), defs, guarded, masks
 
 
-def _status(program, record, defs, guarded, mask):
+def _status(program, record, defs, guarded, masks):
     """Translate the actual join tree. The two numerical tests remain opaque Booleans."""
-    d, b = program.inputs
+    *diagonals, b = program.inputs
+    d = diagonals[0]
     columns = _shape(b)[1:]
     diagnostics = dict(record.diagnostics)
     _require(
@@ -143,10 +192,13 @@ def _status(program, record, defs, guarded, mask):
             raise Unsupported("Expected a Boolean check")
         if ins.op == "all":
             _require(
-                ins.inputs == (mask,) and not ins.static and not value.shape,
+                len(ins.inputs) == 1
+                and ins.inputs[0] in masks
+                and not ins.static
+                and not value.shape,
                 "all diagonal entries to be checked",
             )
-            return "valid"
+            return f"valid {_fin(masks[ins.inputs[0]])}"
         _require(_shape(value) == columns, "column checks")
         if ins.op == "le":
             error, bound = ins.inputs
@@ -213,9 +265,13 @@ def _status(program, record, defs, guarded, mask):
 
 
 def solve_source(layout: InputLayout, program: Program) -> str:
-    d, b = solve_slots(layout)
-    _require(len(program.inputs) == 2 and len(program.results) == 1, "two inputs and one output")
-    for slot, value in zip((d, b), program.inputs, strict=True):
+    inputs = solve_slots(layout)
+    b = inputs.rhs
+    _require(
+        len(program.inputs) == len(inputs.diagonals) + 1 and len(program.results) == 1,
+        "diagonal slots, one RHS and one output",
+    )
+    for slot, value in zip((*inputs.diagonals, b), program.inputs, strict=True):
         _require(
             slot.shape == _shape(value) and value.dtype == slot.dtype and not value.guards,
             "input slot identity, shape and dtype",
@@ -228,13 +284,17 @@ def solve_source(layout: InputLayout, program: Program) -> str:
         and _shape(record.status) == b.shape[1:],
         "a solution matrix with one status per column",
     )
-    entry, defs, guarded, mask = _entry(program, record)
-    status = _status(program, record, defs, guarded, mask)
-    return _SOURCE.replace("ENTRY_BODY", entry).replace("STATUS_BODY", status)
+    entry, defs, guarded, masks = _entry(program, record)
+    status = _status(program, record, defs, guarded, masks)
+    return (
+        _SOURCE.replace("ARITY", str(len(inputs.diagonals)))
+        .replace("FACTORS", inputs.indices)
+        .replace("ENTRY_BODY", entry)
+        .replace("STATUS_BODY", status)
+    )
 
 
 IMPORTS = """import Structax.CheckedSolve
-import Mathlib.Tactic.FieldSimp
 import Lean
 
 run_cmd IO.println s!"ready with Lean {Lean.versionString}"
@@ -246,21 +306,32 @@ _SOURCE = (
 open Structax.CheckedSolve
 open scoped Classical
 
-noncomputable def entry (d b : ℝ) : ℝ :=
+noncomputable def program : Term (k := ARITY) .matrix :=
+  let b := Term.rhs (k := ARITY)
 ENTRY_BODY
 
-def status (valid residual finite : Bool) : ℕ :=
+noncomputable def entry : Entry ARITY := ⟨FACTORS, program.eval⟩
+
+def status (valid : Fin ARITY → Bool) (residual finite : Bool) : ℕ :=
 STATUS_BODY
 
 theorem checked : Solves entry status := by
-  have accepts (a b c : Bool) : status a b c = 0 ↔ a ∧ b ∧ c := by
-    cases a <;> cases b <;> cases c <;> decide
-  have solves (d b : ℝ) (hd : d ≠ 0) : d * entry d b = b := by
-    simp only [entry, ite_eq_left hd]
-    field_simp
+  have accepts (a : Fin ARITY → Bool) (b c : Bool) :
+      status a b c = 0 ↔ (∀ i, a i = true) ∧ b ∧ c := by
+    simp [status, Fin.forall_fin_succ]
+    grind
+  have solves (d : Fin ARITY → ℝ) (b : ℝ) (hd : ∀ s, d s ≠ 0) :
+      coefficient entry.factors d * entry.value d b = b := by
+    dsimp only [entry, coefficient, List.map, List.prod_cons, List.prod_nil, mul_one]
+    conv => lhs; rhs; arg 1; dsimp only [program, HAdd.hAdd, HSub.hSub, HMul.hMul, HDiv.hDiv]
+    dsimp only [Term.eval]
+    simp only [ite_eq_left (hd _)]
+    field_simp [hd]
   intro n m d b residual finite j
   dsimp only
-  rw [accepts, decide_eq_true_eq]
-  exact ⟨Iff.rfl, fun h i ↦ solves _ _ (h.1 i)⟩
+  simp only [accepts, decide_eq_true_eq]
+  exact ⟨True.intro, fun h i ↦ solves _ _ (fun s => h.1 s i)⟩
+
+theorem bounded : Bounds entry status := bounds_of_solve checked
 """
 )

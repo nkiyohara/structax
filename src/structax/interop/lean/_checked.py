@@ -4,9 +4,8 @@ import subprocess
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from fractions import Fraction
 from hashlib import sha256
-from math import isfinite
+from math import isfinite, prod
 from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,30 +15,35 @@ import numpy as np
 
 from ...api import Plan
 from ...backends import by_name
-from ...checks import tolerance
 from ...errors import Unsupported
 from ...fields import map_leaves
 from ...ir import Program, Value, run
 from ...ir.layout import InputLayout, InputSlot, input_slots
-from ...ir.program import live
+from ...ir.program import Output, live
 from ...kernels import CORE
 from ...kernels.library import KernelRef, routine
+from ...planner.report import output_keys
 from ...planner.structure import separate_inputs
 from ...planner.verification import CheckerUnavailable, ProofRejected
 from ...queries import Query
-from ...result import Diagnostics, Result, Status
+from ...result import Diagnostics, Result
 from ...serialization.plans import program_fingerprint
+from ._bounds import Diagonal, VerifiedRun, validate
 from ._diagonal import IMPORTS, solve_slots, solve_source
+from ._manifest import BoundObligation, CertificateGap
 
 # Keep the required type and dependencies independent of the emitted proof.
 _VALIDATE = """
+example : entry = ⟨FACTORS, program.eval⟩ := rfl
 example : Structax.CheckedSolve.Solves entry status := checked
+example : Structax.CheckedSolve.Bounds entry status := bounded
 
 open Lean
 run_cmd do
-  for ax in ← collectAxioms ``checked do
-    unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
-      throwError "unexpected dependency {ax}"
+  for decl in #[``checked, ``bounded] do
+    for ax in ← collectAxioms decl do
+      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "unexpected dependency {ax}"
 """
 
 _CONFIRM = """
@@ -150,63 +154,28 @@ def _bindings(program):
     return tuple(functions.items())
 
 
-def _rational_column(diagonal, norm, rhs, answer, threshold):
-    """Check ||Dx-b|| ≤ τ (||D|| ||x|| + ||b||) exactly, without a rounded square root."""
-    u = tuple(Fraction(float(x)) for x in answer)
-    v = tuple(Fraction(float(x)) for x in rhs)
-    residual = sum((d * x - y) ** 2 for d, x, y in zip(diagonal, u, v, strict=True))
-    a = norm**2 * sum(x * x for x in u)
-    b = sum(y * y for y in v)
-    excess = residual - threshold**2 * (a + b)
-    return excess <= 0 or excess**2 <= 4 * threshold**4 * a * b
-
-
-def _validate(d, b, record):
-    """Conservatively invalidate a column when the returned bits fail the contract."""
-    value, status = record.value.copy(), record.status.copy()
-    if (
-        value.shape != b.shape
-        or status.shape != b.shape[1:]
-        or value.dtype != b.dtype
-        or status.dtype != np.dtype("int32")
-    ):
-        raise ValueError("Unexpected checked solve output type or shape")
-    valid = np.isfinite(d).all() and np.all(d != 0)
-    diagonal = tuple(Fraction(float(x)) for x in d) if valid else ()
-    norm = max(map(abs, diagonal), default=Fraction(0))
-    threshold = Fraction(float(tolerance(len(d), d.dtype)))
-    for j in np.flatnonzero(status == Status.OK):
-        if not (
-            valid
-            and np.isfinite(b[:, j]).all()
-            and np.isfinite(value[:, j]).all()
-            and _rational_column(diagonal, norm, b[:, j], value[:, j], threshold)
-        ):
-            status[j] = Status.UNRESOLVED
-    value[:, status != Status.OK] = np.nan
-    rejected = (record.status == Status.OK) & (status != Status.OK)
-    metrics = {name: np.where(rejected, np.nan, metric) for name, metric in record.diagnostics}
-    return Result(
-        value,
-        status,
-        Diagnostics(
-            backward_error=metrics["backward_error"],
-            residual_norm=metrics["residual_norm"],
-            rhs_norm=metrics["rhs_norm"],
-        ),
-        _masked=True,
-        status_axes=("column",),
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class SolveTarget:
-    """Positions of one diagonal and RHS in the shared input tuple."""
+    """Positions of all factors and the RHS in the shared input tuple."""
 
     output: int
-    diagonal: int
+    diagonals: tuple[int, ...]
+    factors: tuple[int, ...]
     rhs: int
     layout: InputLayout = field(repr=False)
+
+    def scope(self, program: Program) -> tuple[tuple[int, ...], int, Output]:
+        """All original operands and every SSA leaf of this returned record."""
+        return self.factors, self.rhs, program.results[self.output]
+
+
+def _groups(
+    program: Program, targets: tuple[SolveTarget, ...]
+) -> tuple[tuple[SolveTarget, ...], ...]:
+    groups: dict[tuple[tuple[int, ...], int, Output], list[SolveTarget]] = {}
+    for target in targets:
+        groups.setdefault(target.scope(program), []).append(target)
+    return tuple(tuple(group) for group in groups.values())
 
 
 def solve_targets(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[SolveTarget, ...]:
@@ -238,13 +207,14 @@ def solve_targets(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[S
 
         root = InputLayout(map_leaves(roots[index], local), layout.backend)
         try:
-            solve_slots(root)
+            spec = solve_slots(root)
         except Unsupported as error:
             raise Unsupported(
                 f"Output {index} has no checked diagonal solve contract. {error}"
             ) from error
-        diagonal, rhs = positions
-        targets.append(SolveTarget(index, diagonal, rhs, root))
+        *diagonals, rhs = positions
+        factors = tuple(diagonals[i] for i in spec.factors)
+        targets.append(SolveTarget(index, tuple(diagonals), factors, rhs, root))
     return tuple(targets)
 
 
@@ -261,21 +231,56 @@ def _proof(layout: InputLayout, program: Program, targets: tuple[SolveTarget, ..
             or slot.dtype != value.dtype
         ):
             raise Unsupported("Program input binding differs from the query")
+
+    def obligation(root, body):
+        expected = _VALIDATE.replace("FACTORS", solve_slots(root).indices)
+        return solve_source(root, body) + expected
+
     if not isinstance(layout.tree, tuple):
-        return solve_source(layout, program) + _VALIDATE + _CONFIRM
+        return obligation(layout, program) + _CONFIRM
 
     parts = [IMPORTS]
-    for target in targets:
+    for group in _groups(program, targets):
+        target = group[0]
         output = program.results[target.output]
-        inputs = (program.inputs[target.diagonal], program.inputs[target.rhs])
+        inputs = tuple(program.inputs[i] for i in (*target.diagonals, target.rhs))
         body, captures = live(program.body, tuple(output.leaves()), inputs)
         if captures:
             raise Unsupported(f"Output {target.output} depends on another query's input")
         local = Program(inputs, body, (output,))
-        source = solve_source(target.layout, local).removeprefix(IMPORTS)
-        name = f"Output{target.output}"
-        parts.extend((f"namespace {name}", source, _VALIDATE, f"end {name}"))
+        source = obligation(target.layout, local).removeprefix(IMPORTS)
+        name = "Output" + "_".join(str(t.output) for t in group)
+        parts.extend((f"namespace {name}", source, f"end {name}"))
     return "\n".join([*parts, _CONFIRM])
+
+
+def bound_obligations(
+    plan: Plan, declared: frozenset[str]
+) -> tuple[tuple[BoundObligation, ...], tuple[CertificateGap, ...]]:
+    """Export the checked execution contract separately from exact identities."""
+    layout, program = plan._layout, plan._program
+    paths = output_keys(layout.tree)
+    try:
+        if layout.backend != "numpy":
+            raise Unsupported("Checked solve bounds require the NumPy backend")
+        if "Structax.CheckedSolve.bounds_of_solve" not in declared:
+            raise Unsupported("The Lean project lacks the solve bound theorem")
+        _bindings(program)
+    except Unsupported as error:
+        return (), tuple(CertificateGap(i, path, str(error)) for i, path in enumerate(paths))
+
+    obligations = []
+    gaps = []
+    for i, path in enumerate(paths):
+        try:
+            (target,) = solve_targets(layout, (i,))
+            source = _proof(layout, program, (target,))
+        except Unsupported as error:
+            gaps.append(CertificateGap(i, path, str(error)))
+            continue
+        columns = solve_slots(target.layout).rhs.shape[1]
+        obligations.append(BoundObligation(i, path, target.factors, target.rhs, columns, source))
+    return tuple(obligations), tuple(gaps)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -332,7 +337,16 @@ class _CheckedProgram:
     def __reduce__(self):
         raise TypeError("Save the original plan and check it again after loading")
 
-    def answers(self, query: Query | tuple[Query, ...]) -> tuple[Result, ...]:
+    @property
+    def rational_entries(self) -> int:
+        """Maximum number of solution entries checked after sharing identical outputs."""
+        return sum(
+            prod(solve_slots(group[0].layout).rhs.shape)
+            for group in _groups(self._program, self.targets)
+        )
+
+    def run(self, query: Query | tuple[Query, ...], /) -> VerifiedRun:
+        """Execute once and return both results and deterministic column bounds."""
         layout, arrays = separate_inputs(query)
         if layout != self._layout or any(type(x) is not np.ndarray for x in arrays):
             raise ValueError("The query differs from the checked NumPy solve")
@@ -340,13 +354,24 @@ class _CheckedProgram:
             raise ValueError("The checked program or its kernels changed")
         inputs = tuple(x.copy() for x in arrays)
         records = run(self._program, inputs, by_name("numpy"))
+        if len(records) != len(self._program.results):
+            raise ValueError("The checked program did not return every output")
         answers = []
-        selected = {t.output: t for t in self.targets}
+        evidence = []
+        diagonals = Diagonal.products(inputs, {t.factors for t in self.targets})
+        checked = {}
+        for group in _groups(self._program, self.targets):
+            target = group[0]
+            result = validate(
+                diagonals[target.factors], target.rhs, inputs[target.rhs], records[target.output]
+            )
+            for member in group:
+                checked[member.output] = result
         for i, record in enumerate(records):
-            if i in selected:
-                target = selected[i]
-                answer = _validate(inputs[target.diagonal], inputs[target.rhs], record)
+            if i in checked:
+                answer, bounds = checked[i]
             else:
+                bounds = None
                 answer = Result(
                     record.value,
                     record.status,
@@ -355,22 +380,26 @@ class _CheckedProgram:
                     status_axes=("column",) if record.status.shape else (),
                 )
             answers.append(answer)
-        return tuple(answers)
+            evidence.append(bounds)
+        return VerifiedRun(tuple(answers), tuple(evidence), self.fingerprint)
 
 
 class CheckedDiagonalSolve(_CheckedProgram):
     """Check and bind a NumPy diagonal solve with a matrix of right-hand sides.
 
-    Pass a forward plan for a plain real diagonal and matching float32 or float64
-    matrix. Set `lean_root` to a trusted Structax Lean project after `lake build`.
+    Pass a forward plan for a plain real diagonal or a product of such
+    diagonals and a matching float32 or float64 RHS matrix. Set `lean_root`
+    to a trusted Structax Lean project after `lake build`.
     Construction runs Lean with a timeout in seconds. A missing checker or
     unsupported program raises `Unsupported`, a rejected proof raises `ValueError`,
     and a timeout raises `TimeoutError`. No unchecked plan is returned.
 
-    `source` is the exact-arithmetic theorem submitted to Lean. `fingerprint` binds
+    `source` contains the exact equation and conditional error theorem.
+    `fingerprint` binds
     it to the program, core kernels and toolchain. Use `results(query)` to run
     new values of the same layout. This path checks each successful column again
-    using exact rationals on the returned bits. It does not certify floating-point
+    using exact rationals on the returned bits. Use `run(query)` to retain the
+    resulting error bounds. It does not certify floating-point
     kernels, diagnostic estimates or derivatives. After loading a saved plan,
     construct a new checked solve.
     """
@@ -383,5 +412,5 @@ class CheckedDiagonalSolve(_CheckedProgram):
 
     def results(self, query: Query, /) -> Result[np.ndarray]:
         """Run the checked SSA. Invalid columns return UNRESOLVED and NaN."""
-        (answer,) = self.answers(query)
+        (answer,) = self.run(query).results
         return answer

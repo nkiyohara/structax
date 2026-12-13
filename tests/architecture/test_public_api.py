@@ -146,10 +146,12 @@ def test_rules_and_signatures_have_readable_repr():
 
 def test_lean_interop_declares_all():
     assert set(lean.__all__) == {
+        "BoundObligation",
         "Certificate",
         "CertificateGap",
         "CertificateStep",
         "CheckedDiagonalSolve",
+        "ColumnBounds",
         "Composition",
         "Coverage",
         "NumericalSpec",
@@ -162,6 +164,7 @@ def test_lean_interop_declares_all():
         "VerificationError",
         "VerificationReport",
         "VerifiedPlan",
+        "VerifiedRun",
         "plan",
         "prove",
         "theorems",
@@ -729,10 +732,12 @@ CURATED = {
         "to_scipy_linear_operator",
     ],
     "interop.lean": [
+        "BoundObligation",
         "Certificate",
         "CertificateGap",
         "CertificateStep",
         "CheckedDiagonalSolve",
+        "ColumnBounds",
         "Composition",
         "Coverage",
         "NumericalSpec",
@@ -745,6 +750,7 @@ CURATED = {
         "VerificationError",
         "VerificationReport",
         "VerifiedPlan",
+        "VerifiedRun",
         "plan",
         "prove",
         "theorems",

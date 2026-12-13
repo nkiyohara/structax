@@ -1,6 +1,6 @@
 """Manifest records shared by the Lean proof generators."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from ...planner.goals import RewriteStep
@@ -69,9 +69,27 @@ class Certificate:
     derivative_declaration: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class BoundObligation:
+    """Standalone Lean source for a conditional forward solve guarantee.
+
+    The factor slots preserve all uses in the original operator. The RHS
+    slot and number of columns specify the witness scope. Lean must check
+    the source and the executor must validate each returned column. Merely
+    emitting the obligation establishes neither condition.
+    """
+
+    root: int
+    path: str | None
+    factor_slots: tuple[int, ...]
+    rhs_slot: int
+    columns: int
+    source: str = field(repr=False)
+
+
 @dataclass(frozen=True)
 class CertificateGap:
-    """An open equality and the reason it could not be proved during export.
+    """An open obligation and the reason it could not be proved during export.
 
     `declaration` names the open proposition when the exporter can express both
     the query and the successful computation with their intended semantics.

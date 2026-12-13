@@ -38,6 +38,7 @@ jobs:
           uv run --locked python scripts/theorem_index.py --check
           python3 scripts/check_architecture.py
           uv run --locked pytest -q -m "" tests/architecture/test_lean.py \
+            tests/architecture/test_error_bounds.py \
             tests/architecture/test_checked_solve.py tests/architecture/test_verified_planning.py \
             tests/architecture/test_symbolic_solve.py tests/architecture/test_theorem_index.py
       - run: uv build

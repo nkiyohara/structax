@@ -18,6 +18,9 @@ public import Structax.Derivatives
 public import Structax.Diagonal
 public import Structax.ExpClosures
 public import Structax.Displacement
+public import Structax.ErrorBounds.Diagonal
+public import Structax.ErrorBounds.Product
+public import Structax.ErrorBounds.Solve
 public import Structax.Estimators
 public import Structax.FactorUpdates
 public import Structax.Functions

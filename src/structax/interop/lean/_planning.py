@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from math import prod
 from pathlib import Path
 from typing import Literal, overload
 
@@ -19,8 +18,8 @@ from ...queries import Query
 from ...result import Result
 from ...rules import Rules
 from ...rules.library import select
+from ._bounds import VerifiedRun
 from ._checked import CheckerProtocolError, _CheckedProgram, solve_targets
-from ._diagonal import solve_slots
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +49,11 @@ class VerifiedPlan:
 
     @property
     def rational_entries(self) -> int:
-        return sum(prod(solve_slots(t.layout)[1].shape) for t in self._execution.targets)
+        return self._execution.rational_entries
+
+    def run(self, query: Query | tuple[Query, ...], /) -> VerifiedRun:
+        """Run once, retaining exact residuals and per-column error bounds."""
+        return self._execution.run(query)
 
     @overload
     def results(self, query: Query, /) -> Result[np.ndarray]: ...
@@ -60,15 +63,15 @@ class VerifiedPlan:
 
     def results(self, query: Query | tuple[Query, ...], /) -> Result | tuple[Result, ...]:
         """Run the shared program once and revalidate the selected columns."""
-        answers = self._execution.answers(query)
+        answers = self.run(query).results
         return answers if isinstance(query, tuple) else answers[0]
 
     def explain(self) -> str:
         """Show the scope, costs, rejections and conditional optimality claim."""
         return (
             f"Exact forward diagonal solve, outputs {list(self.outputs)}, all RHS columns\n"
-            f"Rational residual check on up to {self.rational_entries} entries per call\n"
-            + self.report.explain()
+            "Joint backward and squared forward bounds via rational residuals "
+            f"on up to {self.rational_entries} entries per call\n" + self.report.explain()
         )
 
 
@@ -92,7 +95,8 @@ def plan(
     """Choose a minimum-cost program satisfying the checked diagonal solve contract.
 
     Supply a single query or a flat tuple. By default all roots must be plain
-    NumPy diagonal solves with a matrix RHS. Use `outputs` to explicitly require
+    NumPy diagonal solves with a matrix RHS. The coefficient may be a product
+    of plain diagonal factors. Use `outputs` to explicitly require
     proofs for a nonempty subset of the zero-based output indices. Other outputs
     keep their ordinary statuses. All kernels must be supported. Each call
     expands alternatives afresh, ranks feasible final programs and passes

@@ -23,10 +23,13 @@ from ...planner.goals import Answer, concrete_method, uses_auto_method
 from ...planner.report import selected_steps
 from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
 from ...rules import Rule
+from ._bounds import ColumnBounds, VerifiedRun
 from ._certificates import emit_certificates
 from ._checked import CheckedDiagonalSolve
+from ._checked import bound_obligations as _bound_obligations
 from ._index import theorems
 from ._manifest import (
+    BoundObligation,
     Certificate,
     CertificateGap,
     CertificateStep,
@@ -75,6 +78,10 @@ class Coverage:
     those on certified roots. Neither class measures proofs of rule implementations.
     `validations` and `unvalidated` describe selected applications. `numerical`
     identifies runtime specifications. Count complete roots against `roots`.
+
+    `bounds` and `bound_gaps` partition the forward outputs by availability
+    of a separate conditional error proof. These are emitted obligations.
+    Neither runtime evidence nor IEEE rounding guarantees follow from them.
     """
 
     end_to_end: tuple[Certificate, ...]
@@ -84,6 +91,8 @@ class Coverage:
     validations: tuple[Validation, ...]
     unvalidated: tuple[UnvalidatedStep, ...]
     roots: int
+    bounds: tuple[BoundObligation, ...] = ()
+    bound_gaps: tuple[CertificateGap, ...] = ()
 
     @property
     def certified_roots(self) -> int:
@@ -171,6 +180,8 @@ class Proof:
     numerical_specs: tuple[NumericalSpec, ...] = ()
     certificates: tuple[Certificate, ...] = ()
     gaps: tuple[CertificateGap, ...] = ()
+    bounds: tuple[BoundObligation, ...] = ()
+    bound_gaps: tuple[CertificateGap, ...] = ()
 
     @property
     def referenced_theorems(self) -> tuple[str, ...]:
@@ -190,6 +201,8 @@ class Proof:
             self.validations,
             self.unvalidated,
             len(open_roots.union(c.root for c in self.certificates)),
+            self.bounds,
+            self.bound_gaps,
         )
 
     @property
@@ -220,7 +233,7 @@ _MATHLIB_THEOREMS = frozenset(
 def _coverage(plan, declared, candidates, assembled, rewrites):
     # A joint producer has no method on its own goal. Projection edges carry
     # the methods of the queries it actually answered, including for custom fusions.
-    methods = {}
+    methods: dict[Rule, dict[type[Method], None]] = {}
     for step in candidates:
         if (
             step.rule is None
@@ -329,6 +342,7 @@ def prove(
             + "".join((*goals, *certificate_sources))
             + "\nend\n"
         )
+    bounds, bound_gaps = _bound_obligations(plan, declared)
     return Proof(
         tuple(uses),
         missing,
@@ -340,14 +354,18 @@ def prove(
         numerical_specs=numerical,
         certificates=certificates,
         gaps=gaps,
+        bounds=bounds,
+        bound_gaps=bound_gaps,
     )
 
 
 __all__ = [
+    "BoundObligation",
     "Certificate",
     "CertificateGap",
     "CertificateStep",
     "CheckedDiagonalSolve",
+    "ColumnBounds",
     "Composition",
     "Coverage",
     "NumericalSpec",
@@ -360,6 +378,7 @@ __all__ = [
     "VerificationError",
     "VerificationReport",
     "VerifiedPlan",
+    "VerifiedRun",
     "plan",
     "prove",
     "theorems",

@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals are numerical heuristics. The other
 915 default rules cite [Lean 4](https://lean-lang.org) theorems. Of these, 907 cite one of
-the 623 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
+the 633 theorems in the Structax library under `lean/`, and 8 cite a lemma of Mathlib
 directly. The library is built on Mathlib and covers real and complex matrices. It has
 no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs rest only
 on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
@@ -22,8 +22,9 @@ checks.
 ## Checking a solve before execution
 
 `lean.CheckedDiagonalSolve(plan, lean_root="lean")` runs Lean during construction.
-It accepts one plain NumPy diagonal solve. The diagonal has shape `(n,)` and
-the right-hand side has shape `(n, m)`. Both must have the same real float32
+It accepts one NumPy solve whose coefficient is a diagonal or a product
+of plain diagonals. Each diagonal has shape `(n,)` and the right-hand side
+has shape `(n, m)`. All arrays must have the same real float32
 or float64 dtype, with nonempty dimensions and residual checking enabled.
 Run `lake build` in the trusted `lean/` project first. From the checkout root,
 use the following example.
@@ -38,13 +39,23 @@ with stx.use_backend("numpy"):
     b = np.array([[6.0, 2.0], [4.0, 8.0]])
     query = stx.solve(stx.diag(d), b)
     checked = lean.CheckedDiagonalSolve(stx.plan(query), lean_root="lean")
-    result = checked.results(query)
+    run = checked.run(query)
+    (result,) = run.results
+    (columns,) = run.bounds
+    assert all(column.forward_squared == 0 for column in columns)
     np.testing.assert_array_equal(result.status, [0, 0])
     np.testing.assert_array_equal(result.value, [[3.0, 1.0], [-1.0, -2.0]])
 ```
 
+Lean checks a typed expression for each selected output. A protected vector
+must be expanded to a column before it can broadcast over the RHS. Input
+indices carry range proofs. The ordered factor list comes from the query.
+For `stx.solve(d @ e @ d, b)` the program may reuse the same check for `d`.
+The coefficient still contains `d` twice.
+
 The independent specification in `Structax.CheckedSolve.Solves` requires each
-successful column to satisfy $d_i x_{ij} = b_{ij}$ over the reals. It also
+successful column to satisfy $d_i x_{ij} = b_{ij}$ over the reals, where
+$d_i$ is the product of all factor entries at row $i$. It also
 requires success exactly when the diagonal is nonsingular and the two
 numerical checks pass. The latter checks enter the theorem as arbitrary
 Boolean inputs. The translator reads the actual row expression, protected
@@ -57,8 +68,8 @@ Lean axioms. A missing checker, timeout or failed proof prevents construction.
 on each new input of the checked layout. A fingerprint covers the program,
 kernel contracts, proof text and Lean version. Local kernel identities are
 also rechecked. Save the original plan and check it again after loading.
-Treat the project, Lean toolchain, Python translator, SSA interpreter and
-NumPy primitives as trusted. This contract covers the forward computation.
+Treat the project, Lean toolchain, Python translator, SSA interpreter,
+NumPy primitives and Python rational arithmetic as trusted. This contract covers the forward computation.
 Floating-point rounding, numerical diagnostics and derivatives remain outside
 the theorem.
 
@@ -69,6 +80,54 @@ It independently tests $\lVert D x-b\rVert_2 \leq
 solve tolerance. A failed check returns `UNRESOLVED` and masks that column
 with NaNs. This extra runtime work and the offline Lean invocation are opt-in.
 Ordinary planning and `lean.prove` do not run a Lean process.
+
+### Reading the bounds
+
+`lean.prove(plan).coverage.bounds` lists emitted
+[`BoundObligation`](../reference/interop.md#structax.interop.lean.BoundObligation)
+records with the original input slots, output number, column count and
+standalone Lean source. `coverage.bound_gaps` identifies other outputs and
+the reason each lacks a conditional guarantee. This partition is independent
+of `coverage.end_to_end`, which tracks exact equalities. Exporting source
+runs neither the checker nor the numerical tests. `lean.plan` checks the
+conditional theorem for the selected program. A call to `run` records the
+actual column evidence for that invocation.
+
+`run.results` and `run.bounds` are tuples in output order, even for a single
+query. An unselected output has `None` in `run.bounds`. Each selected output
+has one entry per RHS column. A failed column has `None`. A successful column
+records the original input slots, the column number and exact fractions.
+The array values at the time of the call determine these numbers.
+
+For a returned column $y$, let $r=b-Dy$, and let $x$ denote the exact solution.
+`Structax.CheckedSolve.bounds_of_solve` combines the exact program equation
+with the independent test on $y$. Lean checks the implication before execution.
+Python evaluates the premises on every call. It multiplies the original binary
+factors as rationals, preserving repeated uses. With `a` equal to
+$\|D\|_2^2 \|y\|_2^2$ and `b2` equal to $\|b\|_2^2$, the test accepts when
+$t=\|r\|_2^2-\tau^2(a+\mathrm{b2})$ is nonpositive or
+$t^2\leq 4\tau^4 a\,\mathrm{b2}$. Lean proves this squared test equivalent
+to the norm inequality above, including when both sides vanish.
+
+* `joint_backward` is the accepted tolerance $\tau$. There exist perturbations
+  with $(D+\Delta D)y=b+\Delta b$, $\|\Delta D\|_2\leq\tau\|D\|_2$ and
+  $\|\Delta b\|_2\leq\tau\|b\|_2$. The matrix perturbation may be unstructured
+  and may differ between columns.
+* `residual_squared` is $\|r\|_2^2$. The field `inverse_norm` is
+  $\max_i |1/d_i|$. Their combination `forward_squared` bounds
+  $\|y-x\|_2^2$ by $\|D^{-1}\|_2^2\|r\|_2^2$. Squared values avoid rounding
+  a square root. Converting these fractions to floats can lose this property.
+
+The general real and complex perturbation theorems also cover RHS-only
+and matrix-only changes. A relative RHS tolerance of $1/8$ can require
+a relative matrix change of $1/7$ for $A=b=1$ and $y=7/8$.
+
+`Structax.ErrorBounds.product` propagates absolute approximation errors on
+two factors in a submultiplicative norm. For error bounds $e_A,e_B$ and upper
+bounds $U_A,U_B$ on the exact factors it gives $e_A U_B+U_A e_B+e_A e_B$.
+That theorem covers exact multiplication of approximate factors. The checked
+diagonal path above uses exact input factors and the original residual.
+Validating arbitrary approximate product kernels remains open.
 
 ## Selecting a plan with a proof requirement
 
@@ -89,7 +148,10 @@ with stx.use_backend("numpy"):
     a = stx.diag(d)
     queries = (a @ b, stx.solve(a, b))
     selected = lean.plan(queries, outputs=(1,), lean_root="lean")
-    product, solution = selected.results(queries)
+    run = selected.run(queries)
+    product, solution = run.results
+    assert run.bounds[0] is None
+    assert run.bounds[1][0].residual_squared == 0
     np.testing.assert_array_equal(product.value, d[:, None] * b)
     np.testing.assert_array_equal(solution.value, b / d[:, None])
     print(selected.explain())
@@ -117,8 +179,10 @@ a hardware profile. Both objectives require the same forward proof.
 The certificate makes no claim about the reverse pass.
 
 All programs pay for their own numerical checks. Each eligible program also
-has the same upper workload of `selected.rational_entries` solution entries
-for exact residual validation per execution. This count is reported separately
+reports `selected.rational_entries` as the maximum number of solution entries
+checked per execution. Identical outputs share the pass only when their
+coefficient slots, RHS, value, status and diagnostics agree. Each distinct
+coefficient also requires a pass over its factors. This count is reported separately
 because arbitrary precision time depends on the bits of the data.
 `selected.report.check_seconds` measures offline checking, including translation.
 
@@ -165,7 +229,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-623
+633
 ```
 
 ## The theorems behind a plan

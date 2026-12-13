@@ -22,6 +22,7 @@ Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
 | `lineax` | [`from_lineax`](#structax.interop.lineax.from_lineax), [`to_lineax`](#structax.interop.lineax.to_lineax) | Lineax operators to and from operators, with tags as promises |
 | `lean` | [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)`, [`Proof`](#structax.interop.lean.Proof) | Lean source for a plan's exact steps, and what it covers |
 | `lean` | [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, ...)` | Select a program under a forward proof requirement |
+| `lean` | [`VerifiedRun`](#structax.interop.lean.VerifiedRun), [`ColumnBounds`](#structax.interop.lean.ColumnBounds) | Inspect bounds and results together for each output and column |
 | `lean` | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
 | `lean` | [`VerificationReport`](#structax.interop.lean.VerificationReport) | Inspect the objective, candidate counts and optimality |
 | `lean` | [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | Inspect one proposal's costs, outcome and rejection reason |
@@ -222,7 +223,23 @@ The boundary between what Lean proves and what is checked at run time is set out
     options:
       heading_level: 3
       show_root_full_path: false
-      members: [outputs, source, fingerprint, rational_entries, results, explain]
+      members: [outputs, source, fingerprint, rational_entries, run, results, explain]
+
+::: structax.interop.lean.VerifiedRun
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.BoundObligation
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.ColumnBounds
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [forward_squared]
 
 ::: structax.interop.lean.VerificationReport
     options:
@@ -244,7 +261,7 @@ The boundary between what Lean proves and what is checked at run time is set out
     options:
       heading_level: 3
       show_root_full_path: false
-      members: [results]
+      members: [run, results]
 
 ::: structax.interop.lean.Proof
     options:

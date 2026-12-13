@@ -61,6 +61,34 @@ def compare():
     )
 
 
+def sharing():
+    """Vary output reuse while keeping all factor and RHS values fixed."""
+    d = stx.diag(np.linspace(1.0, 2.0, 64))
+    e = stx.diag(np.linspace(2.0, 3.0, 64))
+    a = d @ e @ d
+    b = np.random.default_rng(12).normal(size=(64, 8))
+    print("\n### Three diagonal factors, 64 rows and 8 RHS columns")
+    print("Input edges count every instruction operand. Source sizes are UTF-8 bytes.")
+    print("| Outputs | RHS slots | Instructions | Input edges | Source | Rational entries |")
+    print("| ---: | ---: | ---: | ---: | ---: | ---: |")
+    for outputs, shared in ((1, True), (8, True), (8, False)):
+        queries = tuple(stx.solve(a, b if shared else b.copy()) for _ in range(outputs))
+        selected = lean.plan(queries, lean_root="lean")
+        run = selected.run(queries)
+        program = selected._execution._program
+        edges = sum(len(ins.inputs) for ins in program.body)
+        slots = 1 if shared else outputs
+        assert all(np.all(result.ok) for result in run.results)
+        assert all(col is not None for bounds in run.bounds for col in bounds)
+        assert len({bounds[0].rhs_slot for bounds in run.bounds}) == slots
+        assert selected.rational_entries == slots * b.size
+        print(
+            f"| {outputs} | {slots} | {len(program.body)} | {edges} | "
+            f"{len(selected.source.encode('utf-8'))} | {selected.rational_entries} |"
+        )
+
+
 if __name__ == "__main__":
     with stx.use_backend("numpy"):
         compare()
+        sharing()

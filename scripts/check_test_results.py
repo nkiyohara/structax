@@ -6,6 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 VERIFIED = "tests.architecture.test_verified_planning"
+BOUNDS = "tests.architecture.test_error_bounds"
 PUBLIC = "tests.architecture.test_public_api"
 JOINT = "tests.planner.test_joint_planning"
 CAPTURE = "tests.backends.test_torch_compile_contracts"
@@ -103,6 +104,22 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (BOUNDS, "test_bound_coverage_records_emission_and_per_root_gaps"),
+        (BOUNDS, "test_solve_and_product_implications"),
+        (BOUNDS, "test_shared_bounds_require_identical_operands_and_output"),
+        (BOUNDS, "test_diagonal_product_keeps_multiplicity_in_the_original_system"),
+        *(
+            (BOUNDS, f"test_returned_bits_bound_the_actual_error_after_reload[{dtype}]")
+            for dtype in ("float32", "float64")
+        ),
+        *(
+            (BOUNDS, f"test_lean_rejects_broken_term_or_implication[{case}]")
+            for case in ("broadcast", "premise", "implication", "index")
+        ),
+        *(
+            (BOUNDS, f"test_query_factors_and_guards_are_bound_independently[{case}]")
+            for case in ("multiplicity", "guard", "order")
+        ),
         (VERIFIED, "test_selection_matches_individually_checked_programs[forward]"),
         (VERIFIED, "test_selection_matches_individually_checked_programs[joint]"),
         (VERIFIED, "test_no_acceptable_program_cannot_fall_back"),

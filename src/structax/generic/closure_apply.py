@@ -251,7 +251,13 @@ def _inverse_of(kind: type) -> Any:
     Apply, batchable=True, where=_inverse_of(Diagonal), proof="Structax.Closure.inv_diagonal"
 )
 def solve_diagonal(a: Inverse, vector: Array) -> Array:
-    """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`."""
+    """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`.
+
+    In the opt-in verified path, `Structax.CheckedSolve.bounds_of_solve`
+    combines the exact equation for the selected program with the extra
+    rational check. `Structax.ErrorBounds.diagonal_bounds` derives the
+    perturbation and solution error bounds for the original coefficient.
+    """
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
     usable = kernels.isfinite(values) & kernels.ne(values, 0)
