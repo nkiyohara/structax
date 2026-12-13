@@ -6,6 +6,8 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 PUBLIC = "tests.architecture.test_public_api"
+CAPTURE = "tests.backends.test_torch_compile_contracts"
+PYTREES = "tests.backends.test_pytree_vmap"
 
 
 def public_cases(adapter):
@@ -29,6 +31,26 @@ REQUIRED = {
     "torch": {
         *public_cases("torch"),
         (PUBLIC, "test_backends_keep_one_pytree_layout_per_backend"),
+        ("tests.core.test_backend_registration_contracts", "test_registered_lifecycle[torch]"),
+        (CAPTURE, "test_parallel_compilation_of_one_builder_keeps_inputs_separate"),
+        (CAPTURE, "test_compiled_builder_rejects_untracked_or_cyclic_state_before_execution"),
+        *(
+            (CAPTURE, f"{name}[{compiler}]")
+            for name in (
+                "test_each_compilation_owns_its_opaque_inputs",
+                "test_compiled_builder_reads_changed_fields_inside_plain_records",
+                "test_compiled_builder_reads_device_dtype_and_post_init_tensors",
+                "test_compiled_builder_tracks_operator_literals_and_shared_storage",
+            )
+            for compiler in ("eager", "aot_eager")
+        ),
+        (PYTREES, "test_registry_order_preserves_mapping_keys_and_independent_slots"),
+        (PYTREES, "test_static_fields_stay_out_of_children_and_literal_keys_are_exact[torch]"),
+        (PYTREES, "test_registry_translation_rejects_a_missing_foreign_node"),
+        *(
+            (PYTREES, f"test_shared_slots_survive_cross_registry_placeholder_roundtrips[{source}]")
+            for source in ("jax", "torch")
+        ),
         *(
             (
                 "tests.architecture.test_kernel_tables",
