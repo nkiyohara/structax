@@ -15,8 +15,8 @@ from ..errors import Unsupported
 from ..ir.program import Region
 from ..kernels.cost import Poly
 from ..rules.library import select
+from .objectives import restore_selection, selection
 from .operators import (
-    _VERSION,
     _array_dtype,
     _atomic_write,
     _decode_scalar,
@@ -114,7 +114,8 @@ def plan_summary(plan) -> dict:
             )
         limits["cost_model"] = _encode(target)
     core = {
-        "version": _VERSION,
+        "version": _PLAN_VERSION,
+        "objective": selection(plan.objective),
         "library_version": _library_version(),
         "kernels": plan.rules.kernels.fingerprint,
         "queries": _encode(plan._layout.tree),
@@ -137,6 +138,12 @@ def plan_summary(plan) -> dict:
         },
         "explanation": plan.explain(),
     }
+    if cost.joint is not None:
+        core["cost"]["joint"] = {
+            "forward": work(cost.joint.forward),
+            "reverse": work(cost.joint.reverse) if cost.joint.reverse is not None else None,
+            "seconds": str(cost.joint.seconds) if cost.joint.seconds is not None else None,
+        }
     fingerprint = sha256(_json(core).encode("ascii")).hexdigest()
     return {**core, "backend": plan.backend.name, "fingerprint": fingerprint}
 
@@ -147,7 +154,7 @@ def save_plan_metadata(plan, path) -> None:
     _atomic_write(path, lambda stream: stream.write((summary + "\n").encode("ascii")))
 
 
-_PLAN_VERSION = 2
+_PLAN_VERSION = 3
 _GOAL_GRAPH = "structax.planner.goals.GoalGraph"
 
 
@@ -458,8 +465,8 @@ def save_plan(plan, path, *, codecs=None, library=None):
     _, codecs = select(library, plan.rules, codecs, _plan_rules(None))
     plan.rules.kernels.require_portable()
     codec = _PlanCodec(plan.rules, codecs=codecs)
-    root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning))
-    payload = {"root": root, "objects": codec.objects}
+    root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning, plan.joint_cost))
+    payload = {"root": root, "objects": codec.objects, "objective": selection(plan.objective)}
     document = {
         "schema": "structax.plan",
         "version": _PLAN_VERSION,
@@ -502,11 +509,9 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
         codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])), codecs=codecs)
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
-        if not isinstance(root, tuple):
+        if not isinstance(root, tuple) or len(root) != 5:
             raise ValueError("Invalid executable plan")
-        if len(root) == 3:
-            root = (*root, None)
-        structure, assembled, limits, tuning = root
+        structure, assembled, limits, tuning, price = root
         if (
             not isinstance(structure, InputLayout)
             or not isinstance(assembled, Assembled)
@@ -519,16 +524,18 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
         if limits != assembled.graph.limits:
             raise ValueError("Inconsistent plan limits")
         check_limits(assembled.graph, assembled.program)
-        return Plan(structure, assembled, rules, limits, tuning)
+        target = restore_selection(structure, assembled, payload["objective"], price, tuning)
+        return Plan(structure, assembled, rules, limits, tuning, target, price)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 
 
-def plan_cache_key(structure, limits, verify_residuals, rules):
+def plan_cache_key(structure, limits, verify_residuals, rules, *, mask=None):
     """Stable key for the static query structure, backend, limits, checks and rules."""
     rules = _plan_rules(rules)
     core = (
         _PLAN_VERSION,
+        mask,
         structure,
         limits,
         verify_residuals,
@@ -543,7 +550,7 @@ def plan_cache_key(structure, limits, verify_residuals, rules):
     return sha256(key.encode("ascii")).hexdigest()
 
 
-def load_or_save_plan(cache_dir, key, build_plan, *, rules=None):
+def load_or_save_plan(cache_dir, key, build_plan, *, rules=None, mask=None):
     """Load an existing cache entry or atomically publish a newly built plan.
 
     Concurrent builders may do duplicate work; readers always see a complete file.
@@ -555,11 +562,16 @@ def load_or_save_plan(cache_dir, key, build_plan, *, rules=None):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{key}.json"
     try:
-        return load_plan(path, rules=rules)
+        plan = load_plan(path, rules=rules)
     except FileNotFoundError:
         plan = build_plan()
         save_plan(plan, path)
         return plan
+    if plan.objective.mask != mask or key != plan_cache_key(
+        plan._layout, plan.limits, plan._graph.verify_residuals, plan.rules, mask=mask
+    ):
+        raise ValueError("Cached plan does not match the requested structure or objective")
+    return plan
 
 
 __all__ = ["plan_summary", "save_plan_metadata", "load_plan", "save_plan"]

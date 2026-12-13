@@ -15,7 +15,7 @@ from functools import lru_cache
 from inspect import Parameter, signature
 from itertools import chain, product
 from math import prod
-from typing import get_args, get_origin
+from typing import Literal, get_args, get_origin
 
 from .. import kernels, operators
 from ..algebra import TensorNetwork
@@ -114,12 +114,13 @@ def search(
     varied=None,
     default_dtype=None,
     held_forms=False,
-    defer_alternatives=True,
+    alternatives: Literal["defer", "expand", "preserve"] = "defer",
 ) -> GoalGraph:
     """Expand candidate rules on structure. In a derivative, `varied` gives the input
     slots being differentiated, and each asked query keeps its independent inputs.
-    An incomplete graph exhausted its expansion budget. Disable deferral for
-    selection constraints that can invalidate an otherwise feasible policy."""
+    An incomplete graph exhausted its expansion budget. The default defers
+    alternatives until a goal is missing. An ordinary retry expands them.
+    Joint and verification requests also preserve locally dominated choices."""
     inputs = tuple(
         Value(
             tuple(Poly.symbol(f"${s.index}.{axis}", int(n)) for axis, n in enumerate(s.shape)),
@@ -161,8 +162,9 @@ def search(
         verify_residuals=verify_residuals,
         dense_entry_limit=limits.dense_entry_limit(inputs, dimension=dimension),
     )
-    engine.prune_column_loops = defer_alternatives and limits.max_column_loops == 0
-    engine.defer_rewrites = defer_alternatives
+    engine.defer_rewrites = alternatives == "defer"
+    engine.prune_column_loops = engine.defer_rewrites and limits.max_column_loops == 0
+    engine.preserve_alternatives = alternatives == "preserve"
     roots = tuple(answer_call(q, structure.backend) for q in queries)
     engine.shared = discover(roots)
     with engine.builder(engine.inputs):
@@ -189,7 +191,7 @@ def search(
             varied=varied,
             default_dtype=default_dtype,
             held_forms=held_forms,
-            defer_alternatives=False,
+            alternatives="expand",
         )
     graph = GoalGraph(
         inputs,
@@ -338,6 +340,7 @@ class _Search:
         self.default_dense_entry_limit = dense_entry_limit
         self.prune_column_loops = False
         self.defer_rewrites = True
+        self.preserve_alternatives = False
         self.binding = rules.bind(by_name(backend))
         self.available = self.binding.table.keys()
         self.default_dtype = default_dtype
@@ -357,6 +360,7 @@ class _Search:
             verify_residuals=self.verify_residuals,
             limits=self.limits,
             dense_entry_limit=self.dense_entry_limit,
+            preserve_alternatives=self.preserve_alternatives,
         )
 
     def _fusion_options(self, rule, queries, identify):

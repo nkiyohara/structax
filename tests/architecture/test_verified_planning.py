@@ -358,3 +358,19 @@ def test_joint_never_silently_drops_the_derivative_requirement(system):
     report = error.value.report
     assert report.feasible == 1 and report.priced == 0
     assert not report.attempts and not report.optimal
+
+
+@pytest.mark.slow
+def test_bound_operand_pricing_is_independent_of_the_forward_proof(system, lean_library):
+    d, b, q = system
+    hardware = stx.api.HardwareProfile("cpu", flops_per_second=1e9, bytes_per_second=1e9)
+    options = dict(optimize="joint", wrt=(b,), limits=stx.Limits(cost_model=hardware))
+    ordinary = stx.plan(q, **options)
+    checked = lean.plan(q, lean_root=ROOT, **options)
+    assert checked.report.objective == ordinary.objective
+    assert checked.report.objective.selected == (1,)
+    (attempt,) = checked.report.attempts
+    assert attempt.outcome == "accepted"
+    assert attempt.estimated_seconds == ordinary.joint_cost.seconds > 0
+    assert attempt.reverse_flops == ordinary.joint_cost.reverse.flops.value > 0
+    np.testing.assert_array_equal(checked.results(q).value, b / d[:, None])

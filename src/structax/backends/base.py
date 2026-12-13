@@ -42,6 +42,13 @@ class Backend(Protocol):
     shared_input_hint: str = ""
 
     @staticmethod
+    def trace_inputs(build, inputs):
+        """Run a pure query builder and report its storage dependencies."""
+        from .provenance import direct_inputs
+
+        return direct_inputs(build, inputs)
+
+    @staticmethod
     def plan_static(plan, *args):
         return plan(*args)
 

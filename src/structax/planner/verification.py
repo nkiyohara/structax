@@ -12,10 +12,11 @@ from typing import Literal, TypeVar
 from ..backends import by_name
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..ir.layout import InputLayout
+from ..kernels.cost import JointCost
 from ..limits import Limits
 from ..rules import Rules
 from .assemble import Assembled
-from .differentiate import Objective, reverse_cost
+from .differentiate import Objective, joint_cost, joint_score
 from .extract import DAGScore, dag_score, feasible_candidates
 from .goals import GoalGraph
 from .report import rules_used
@@ -120,19 +121,23 @@ class VerificationError(PlanningError):
 class _Policy:
     assembled: Assembled
     score: DAGScore
-    reverse: _Number
+    joint: JointCost | None
 
     def record(self, outcome: _Outcome, reason: str, elapsed: float) -> VerificationAttempt:
         primary, forward, stored, size = self.score
         target = self.assembled.graph.limits.cost_model
+        seconds = Fraction(primary) if target is not None else None
+        if self.joint is not None:
+            seconds = self.joint.seconds
+        reverse = self.joint.reverse if self.joint is not None else None
         return VerificationAttempt(
             tuple(rule.name for rule in rules_used(self.assembled)),
             forward,
-            self.reverse,
+            reverse.flops.value if reverse is not None else 0,
             stored,
             size,
             primary if target is None else None,
-            Fraction(primary) if target is not None else None,
+            seconds,
             outcome,
             reason,
             elapsed,
@@ -163,16 +168,16 @@ class _Selection:
             self.feasible += 1
             self.remaining()
             score = dag_score(graph, assembled)
-            reverse = 0
+            price = None
             if self.objective.optimize == "joint":
                 try:
-                    reverse, _ = reverse_cost(assembled, backend, self.objective.selected)
+                    price = joint_cost(assembled, backend, self.objective.selected)
                 except SearchBudgetExceeded:
                     raise
                 except (Unsupported, PlanningError):
                     continue
             self.priced += 1
-            yield _Policy(assembled, score, reverse)
+            yield _Policy(assembled, score, price)
 
     def attempt(
         self,
@@ -233,8 +238,6 @@ def select_verified(
         raise ValueError("max_attempts must be a positive integer")
     timeout = _seconds("timeout", timeout)
     per_check = timeout if attempt_timeout is None else _seconds("attempt_timeout", attempt_timeout)
-    if objective.optimize == "joint" and limits.cost_model is not None:
-        raise ValueError("The joint prototype only prices FLOPs")
     engine = _Selection(objective, timeout)
     backend = by_name(layout.backend)
     with rules.bind(backend).use():
@@ -244,13 +247,13 @@ def select_verified(
             limits,
             verify_residuals=True,
             default_dtype=backend.default_dtype,
-            defer_alternatives=False,
+            alternatives="preserve",
         )
         engine.remaining()
 
         def rank(policy: _Policy):
-            if objective.optimize == "joint":
-                return (policy.score.flops + policy.reverse,)
+            if policy.joint is not None:
+                return (joint_score(policy.joint),)
             return policy.score
 
         first = nsmallest(int(max_attempts), engine.policies(graph), key=rank)

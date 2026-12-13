@@ -480,6 +480,29 @@ class Work:
 
 
 @dataclass(frozen=True)
+class JointCost:
+    """Selection estimate, independent of any requested derivative report."""
+
+    selected: tuple[int, ...]
+    forward: Work
+    reverse: Work | None
+    seconds: Fraction | None = None
+
+    @property
+    def total(self) -> Work:
+        return self.forward if self.reverse is None else self.forward + self.reverse
+
+    def __str__(self) -> str:
+        rev = 0 if self.reverse is None else self.reverse.flops.value
+        model = "" if self.seconds is None else f", estimated {float(self.seconds):.6g} s"
+        return (
+            f"Joint objective for slots {list(self.selected)}  "
+            f"{self.forward.flops.value} forward + {rev} reverse = "
+            f"{self.total.flops.value} FLOPs{model}"
+        )
+
+
+@dataclass(frozen=True)
 class Cost:
     """The cost of a plan.
 
@@ -494,6 +517,11 @@ class Cost:
     queries: Mapping[str, Work]
     checks: Work
     sizes: Mapping[str, int]
+    joint: JointCost | None = None
+
+    @property
+    def optimize(self) -> str:
+        return "joint" if self.joint is not None else "forward"
 
     @property
     def dominant(self) -> tuple[str, Work] | None:
@@ -549,6 +577,8 @@ class Cost:
         ]
         if self.sizes:
             table.append(self._size_bindings())
+        if self.joint is not None:
+            table.append(str(self.joint))
         return "\n".join(table)
 
     def _repr_html_(self) -> str:
@@ -560,6 +590,8 @@ class Cost:
             for name, flops, stored_entries, depth in self._rows()
         )
         sizes = f"<p>Sizes <code>{escape(self._size_bindings())}</code></p>" if self.sizes else ""
+        if self.joint is not None:
+            sizes += f"<p>{escape(str(self.joint))}</p>"
         return (
             '<div><table style="border-collapse:collapse;text-align:right">'
             '<thead style="border-bottom:1px solid currentColor"><tr>'
@@ -570,4 +602,4 @@ class Cost:
         )
 
 
-PLAN_TYPES = (_Log2,)
+PLAN_TYPES = (_Log2, JointCost)

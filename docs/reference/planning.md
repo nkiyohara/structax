@@ -30,6 +30,20 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 | [`Rules`](#structax.Rules), [`default_rules`](#structax.default_rules), [`rewrite`](#structax.rules.rewrite), [`factorization`](#structax.rules.factorization), [`reduction`](#structax.rules.reduction) | Rule sets and the decorators that declare a rule |
 | [`save_plan`](#structax.serialization.save_plan), [`load_plan`](#structax.serialization.load_plan) | A plan on disk, restored without searching again |
 
+## Optimization objective
+
+`compute`, `results`, `plan`, `cost` and `explain` default to
+`optimize="forward"`. For `optimize="joint"`, `wrt` selects which reverse
+work to price. Use parameter names on a decorated builder and bound operands
+on a query. The [planning guide](../guide/planning-and-limits.md#choosing-the-optimization-objective)
+covers aliases, opaque dependencies and limits.
+
+`Plan.objective` records the request and selected slots. For joint plans,
+`Plan.joint_cost` and `Plan.cost().joint` report forward, reverse and total
+work plus estimated seconds when a hardware profile is supplied. For forward
+plans both are `None`. Supply `derivative` independently to inspect the
+derivative program.
+
 ## Answering queries
 
 `stx.compute` takes a query, a tuple, list or dict of queries, or a function that

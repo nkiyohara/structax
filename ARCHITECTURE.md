@@ -114,15 +114,18 @@ be inferred. Keep arrays out of layout metadata.
   Ordinary `where` branches still contribute to the numerical score. The
   assembled program charges the entire mask and its dependencies against
   limits and includes them in its cost report.
-* The experimental planner in `api/experimental.py` prices explicit argument
-  dependencies. Its `wrt` indices refer to positions in `arguments` and
-  affect cost only. The default forward pass skips dependency traversal.
-  For joint pricing, record all paths to each array before merging aliases.
-  An empty dependency set identifies a constant. An opaque dependency
-  widens a nonempty selection and preserves any known paths in the report.
-  Cache the plan by effective slots and render each request separately.
-  The standard API still prices forward work. Argument names, automatic
-  provenance and persistent objective metadata remain part of #42.
+* Default to `optimize="forward"` and skip dependency tracing. For `joint`,
+  bind parameter names before a builder runs and operand identities at a
+  direct query boundary. Backend adapters propagate array dependencies.
+  Record every source path before merging aliases. Distinguish a constant
+  from an opaque dependency, widen a nonempty selection conservatively and
+  keep the known paths. Only the experimental API accepts explicit edges.
+* Keep feasible contraction orders through joint and verified selection
+  within the search budget. Charge shared forward work and one selected
+  reverse pass under the same model and resource limits. Keep the actual
+  derivative independent of `wrt`. Key plans by the effective slots, with
+  distinct keys for forward and empty joint. Keep immutable request metadata
+  separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
   in `interop.lean` binds the diagonal solve obligation. Keep every policy
   through final assembly, including equal-price alternatives, and apply
@@ -278,9 +281,10 @@ The development version uses a single representation for each extension contract
   sequentially when their stopping conditions can differ.
 * A cost model implements `price(cost)`, taking one `ExecutionCost` record.
   Every planning pass rejects negative, nonnumeric and nonfinite prices.
-* Regenerate saved operators and plans from the original inputs. Both formats
-  require schema version 2. Sparse ordering uses the provider's qualified
-  name. Tensor networks must explicitly record their scalar storage.
+* Regenerate older saved plans from the original queries. Plan schema 3
+  records objective, source paths, effective slots and prices. Operators
+  keep schema 2. Sparse ordering uses the provider's qualified name.
+  Tensor networks must explicitly record their scalar storage.
 
 ### Scope of the five examples
 
@@ -297,8 +301,8 @@ interfaces for the five open feature issues.
 | #19 | A triangle supplies signed incidence data with an exact zero boundary composition and adjoint actions. | Weighted complexes, Hodge projectors and proofs |
 
 Continue the independently scheduled work on higher derivatives (#4), precision
-and execution targets (#7), mapping (#10), numerical evidence (#31), domain
-isolation (#41) and joint optimization (#42). The ordinary objective is forward.
+and execution targets (#7), mapping (#10), numerical evidence (#31) and domain
+isolation (#41). The ordinary objective is forward.
 
 ## Running and protecting the checks
 

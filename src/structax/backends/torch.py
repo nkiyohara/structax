@@ -978,6 +978,13 @@ class Torch(Backend):
     name = "torch"
 
     @staticmethod
+    def trace_inputs(build, inputs):
+        """Run a pure query builder and report its storage dependencies."""
+        from .torch_provenance import trace_inputs
+
+        return trace_inputs(build, inputs)
+
+    @staticmethod
     def plan_static(plan, *args):
         return plan_outside_dynamo(plan, *args)
 

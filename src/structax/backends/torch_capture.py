@@ -154,7 +154,7 @@ def _evaluate(computed, args, kwargs, state):
         build = _bind(computed.build_queries, state, computed.bind_factory)
         positional = tuple(_received(value) for value in args)
         keywords = {name: _received(value) for name, value in kwargs.items()}
-        return computed.execute(build(*positional, **keywords))
+        return computed.execute(build, positional, keywords)
     except Exception as error:
         trial = _trial.get()
         if trial is None or not is_compiling():

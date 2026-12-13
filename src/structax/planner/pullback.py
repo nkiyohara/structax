@@ -254,6 +254,15 @@ class Reverse:
             3 * amount.flops, 2 * amount.stored_entries, 2 * amount.depth
         )
 
+    def estimated_seconds(self, target):
+        """Price the fixed prefix once and three traversals of each active region."""
+        from ..ir.trace import target_time
+
+        prefix, _, _ = self._partition((True,) * self.count)
+        return target_time(target, prefix.body, prefix.work) + 3 * sum(
+            target_time(target, part.body, part.work) for part, *_ in self._contributions
+        )
+
     @property
     def _contributions(self):
         return self._project((True,) * self.count)

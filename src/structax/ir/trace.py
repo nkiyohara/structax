@@ -82,6 +82,7 @@ class Builder:
         verify_residuals: bool = True,
         limits: Limits = Limits(),
         dense_entry_limit: int | None = None,
+        preserve_alternatives: bool = False,
     ):
         self.symbolic = symbolic
         self.binding = (
@@ -94,6 +95,7 @@ class Builder:
         self.verify_residuals = verify_residuals
         self.limits = limits
         self.dense_entry_limit = dense_entry_limit
+        self.preserve_alternatives = preserve_alternatives
         self.body: list[Instruction] = []
         self.holes: list[tuple[Query, Value | tuple[Value, ...], bool, int | Poly]] = []
         self.verified: list[tuple[Operator, Property]] = []
@@ -148,6 +150,7 @@ class Builder:
                 limits=self.limits,
                 binding=self.binding,
                 dense_entry_limit=self.dense_entry_limit,
+                preserve_alternatives=self.preserve_alternatives,
                 verify_residuals=self.verify_residuals,
             )
             child.outlines = self.outlines
@@ -318,6 +321,7 @@ class Builder:
             verify_residuals=self.verify_residuals,
             limits=self.limits,
             dense_entry_limit=self.dense_entry_limit,
+            preserve_alternatives=self.preserve_alternatives,
         )
         child._outer = self
         with child:
@@ -446,7 +450,9 @@ def project(program, results):
 
 def operand_bytes(value):
     """Logical bytes in an array operand. Keys have backend-specific opaque storage."""
-    return 0 if value.dtype == "key" else prod(map(int, value.shape)) * value.dtype.itemsize
+    return (
+        0 if value.dtype == "key" else prod(map(int, value.shape)) * np.dtype(value.dtype).itemsize
+    )
 
 
 def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):

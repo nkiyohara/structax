@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 
 VERIFIED = "tests.architecture.test_verified_planning"
 PUBLIC = "tests.architecture.test_public_api"
+JOINT = "tests.planner.test_joint_planning"
 CAPTURE = "tests.backends.test_torch_compile_contracts"
 PYTREES = "tests.backends.test_pytree_vmap"
 
@@ -31,6 +32,22 @@ REQUIRED = {
     },
     "torch": {
         *public_cases("torch"),
+        (JOINT, "test_traced_builder_tracks_aliases_and_many_to_one_edges[torch]"),
+        *(
+            (
+                JOINT,
+                f"test_scaled_solve_prices_theta_and_differentiates_both_inputs[torch-{compiled}]",
+            )
+            for compiled in (False, True)
+        ),
+        *(
+            (
+                JOINT,
+                f"test_public_joint_product_keeps_unselected_matrix_gradients[torch-{compiled}-{tensor}]",
+            )
+            for compiled in (False, True)
+            for tensor in (False, True)
+        ),
         (PUBLIC, "test_backends_keep_one_pytree_layout_per_backend"),
         ("tests.core.test_backend_registration_contracts", "test_registered_lifecycle[torch]"),
         (CAPTURE, "test_independent_plan_compilation_budgets_are_enforced"),
@@ -48,6 +65,7 @@ REQUIRED = {
                 "test_compiled_builder_reads_changed_fields_inside_plain_records",
                 "test_compiled_builder_reads_device_dtype_and_post_init_tensors",
                 "test_compiled_builder_tracks_operator_literals_and_shared_storage",
+                "test_compiled_joint_builder_reads_current_defaults",
             )
             for compiler in ("eager", "aot_eager")
         ),
@@ -95,6 +113,7 @@ REQUIRED = {
         (VERIFIED, "test_expired_global_deadline_cannot_issue_a_plan"),
         (VERIFIED, "test_joint_never_silently_drops_the_derivative_requirement"),
         (VERIFIED, "test_verified_planning_example"),
+        (VERIFIED, "test_bound_operand_pricing_is_independent_of_the_forward_proof"),
         ("tests.backends.test_lineax", "test_to_lineax_works_under_jit_and_grad"),
         ("tests.architecture.test_checked_solve", "test_checked_theorem_may_not_add_premises"),
         (

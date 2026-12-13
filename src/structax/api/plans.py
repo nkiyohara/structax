@@ -20,7 +20,7 @@ from ..fields import map_container
 from ..ir import Diagram, Program, Value, run
 from ..ir.layout import input_slots
 from ..ir.runtime import run_batch, validate_execution
-from ..kernels.cost import Cost
+from ..kernels.cost import Cost, JointCost
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator
@@ -32,6 +32,7 @@ from ..planner.autotune import (
     TuningResult,
 )
 from ..planner.diagnose import planning_error
+from ..planner.differentiate import FORWARD, Objective, joint, slot_objective
 from ..planner.extract import assemble_feasible, extract
 from ..planner.forward import Forward
 from ..planner.goals import Candidate, Goal, GoalGraph, RewriteStep, operand
@@ -58,14 +59,45 @@ from .recording import _inspection, _promises_html
 def clear_plan_caches():
     """Discard cached plans."""
     _compile_plan.cache_clear()
+    _requested_plan.cache_clear()
 
 
 @lru_cache(maxsize=128)
-def _compile_plan(structure, rules, limits, verify_residuals, default_dtype, binding=None):
+def _compile_plan(
+    structure, rules, limits, verify_residuals, default_dtype, binding=None, mask=None
+):
     """Include the immutable execution environment in the static cache key."""
     environment = binding or rules.bind(by_name(structure.backend))
     with environment.use():
+        if mask is not None:
+            graph = search(
+                structure,
+                rules,
+                limits,
+                verify_residuals=verify_residuals,
+                default_dtype=default_dtype,
+                alternatives="preserve",
+            )
+            assembled, price = joint(graph, by_name(structure.backend), mask)
+            return Plan(
+                structure,
+                assembled,
+                rules,
+                limits,
+                objective=slot_objective(structure, mask),
+                joint_cost=price,
+            )
         return _build_plan(structure, rules, limits, verify_residuals, default_dtype)
+
+
+@lru_cache(maxsize=128)
+def _requested_plan(plan, objective):
+    """Share an assembly by mask and keep each caller's explanation immutable."""
+    if plan.objective == objective:
+        return plan
+    if plan.objective.mask != objective.mask:
+        raise ValueError("The cached plan has a different optimization objective")
+    return replace(plan, objective=objective)
 
 
 def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
@@ -138,6 +170,8 @@ class Plan:
     rules: Rules
     limits: Limits
     tuning: TuningResult | None = None
+    objective: Objective = FORWARD
+    joint_cost: JointCost | None = None
     _backend: Backend = field(init=False)
     _reverse: Reverse = field(init=False)
     _forward: Forward = field(init=False)
@@ -245,7 +279,7 @@ class Plan:
         if self.limits.max_flops is None and self.limits.max_stored_entries is None:
             return
         if work is None:
-            work = self._program.work
+            work = self.joint_cost.total if self.joint_cost is not None else self._program.work
         for name in ("flops", "stored_entries"):
             limit = self.limits.max_flops if name == "flops" else self.limits.max_stored_entries
             measured = count * getattr(work, name)
@@ -379,6 +413,7 @@ class Plan:
             output_names = outputs if output_names is None else output_names
         return render_diagram(
             program,
+            objective=self._objective_label(),
             format=format,
             checks=checks,
             input_names=input_names,
@@ -535,6 +570,11 @@ class Plan:
                 return self._forward.program
         return None
 
+    def _objective_label(self):
+        if self.joint_cost is None:
+            return ""
+        return f"{self.objective.explain()}\n{self.joint_cost}"
+
     def _explain(self, names=None, *, brief=False, derivative=None):
         program = self._derivative_program(derivative)
         primal = report.explain(
@@ -544,6 +584,8 @@ class Plan:
             cancellations=self._cancellations,
             extra_relied_on=self.relied_on,
         )
+        if label := self._objective_label():
+            primal = f"{label}\n{primal}"
         if program is None:
             return primal
         heading = (
@@ -611,7 +653,7 @@ class Plan:
         ):
             raise TypeError("To name operands, use stx.cost(queries, names={A: 'm'}).")
         program = self._derivative_program(derivative)
-        return report.cost(
+        cost = report.cost(
             self._assembled,
             paths,
             labels=labels,
@@ -619,6 +661,7 @@ class Plan:
             mode=derivative,
             derivative_work=self._reverse.work if derivative == "reverse" else None,
         )
+        return replace(cost, joint=self.joint_cost) if self.joint_cost is not None else cost
 
     @property
     def relied_on(self) -> tuple[tuple[str, Property], ...]:

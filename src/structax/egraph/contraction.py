@@ -209,6 +209,7 @@ def wire_contraction_paths(network, vector=None, *, allow_output=False):
         columns=_action_columns(vector),
         dense_entry_limit=_formation_limit(network, builder),
         ssa=True,
+        preserve_alternatives=builder.preserve_alternatives,
         allow_output=allow_output,
     )
 

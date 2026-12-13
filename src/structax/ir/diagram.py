@@ -145,6 +145,7 @@ def render_diagram(
     checks: _Checks = "summary",
     input_names: Sequence[str] | None = None,
     output_names: Sequence[str] | None = None,
+    objective: str = "",
 ) -> Diagram:
     """Draw dependencies between inputs, instructions, region results and outputs."""
     if format not in ("mermaid", "dot"):
@@ -155,6 +156,9 @@ def render_diagram(
     printer = ProgramPrinter(program.inputs, body=program.body)
     mermaid = ["flowchart LR"]
     dot = ["digraph program {", "  rankdir=LR;", "  node [shape=box];"]
+    if objective:
+        mermaid.append('  objective["' + escape(objective).replace("\n", "<br/>") + '"]')
+        dot.append("  graph [labelloc=t, label=" + json.dumps(objective, ensure_ascii=False) + "];")
     edges = []
     nodes = {}
     ids, regions = count(), count()

@@ -12,7 +12,7 @@ from ...api import Library, default_rules
 from ...errors import Unsupported
 from ...limits import Limits
 from ...planner.assemble import Assembled
-from ...planner.differentiate import objective
+from ...planner.differentiate import objective, operands
 from ...planner.structure import separate_inputs
 from ...planner.verification import CheckerUnavailable, VerificationReport, select_verified
 from ...queries import Query
@@ -80,7 +80,7 @@ def plan(
     outputs: Iterable[int] | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     arguments: Iterable[object] | None = None,
-    wrt: Iterable[int] | None = None,
+    wrt: tuple[object, ...] | None = None,
     derived: Iterable[tuple[object, object]] = (),
     limits: Limits = Limits(),
     rules: Rules | None = None,
@@ -98,9 +98,10 @@ def plan(
     expands alternatives afresh, ranks feasible final programs and passes
     them to Lean in cost order. A missing proof never enables ordinary execution.
 
-    `optimize="joint"` prices reverse work too, using the experimental positional
-    `arguments`, `derived` and `wrt` convention. The certificate covers the forward
-    result only. Omit `wrt` for all differentiable inputs.
+    `optimize="joint"` also prices reverse work. Select bound operands with
+    `wrt=(b,)`, or omit `wrt` for all differentiable inputs. When supplying
+    experimental `arguments` and `derived` edges explicitly, select argument
+    indices instead. The certificate covers the forward result only.
 
     `max_attempts` includes unsupported translations. The overall `timeout` and
     optional per-candidate `attempt_timeout` are seconds. A timeout on an earlier
@@ -113,16 +114,14 @@ def plan(
     indices = tuple(t.output for t in solve_targets(layout, outputs))
     if any(type(x) is not np.ndarray for x in arrays):
         raise Unsupported("Checked execution requires plain NumPy input arrays")
-    if wrt is not None and arguments is None:
-        raise ValueError("Supply arguments explicitly when selecting wrt indices")
-    target = objective(
-        layout,
-        arrays,
-        arguments=arrays if arguments is None else arguments,
-        derived=derived,
-        optimize=optimize,
-        wrt=wrt,
-    )
+    if arguments is None:
+        if tuple(derived):
+            raise ValueError("Supply arguments explicitly when declaring derived inputs")
+        target = operands(layout, arrays, optimize, wrt)
+    else:
+        target = objective(
+            layout, arrays, arguments=arguments, derived=derived, optimize=optimize, wrt=wrt
+        )
 
     def verify(assembled: Assembled, remaining: float) -> _CheckedProgram:
         try:

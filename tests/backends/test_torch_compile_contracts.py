@@ -843,3 +843,20 @@ def test_independent_plan_compilation_budgets_are_enforced():
     ]
     for run, query, expected in zip(runs, queries, [a @ b, torch.linalg.solve(a, b)], strict=True):
         torch.testing.assert_close(run(query), expected)
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_compiled_joint_builder_reads_current_defaults(compiler):
+    initial = tensor([1, 2, 3])
+
+    @stx.compute(optimize="joint", wrt=("d",))
+    def scale(b, *, d=initial):
+        return stx.diag(d) @ b
+
+    x = tensor([1, -2, 3])
+    compiled = torch.compile(scale, backend=compiler, fullgraph=True, isolate_recompiles=True)
+    torch.testing.assert_close(compiled(x), initial * x)
+    replacement = tensor([10, 20, 30])
+    scale.build_queries.__kwdefaults__["d"] = replacement
+    torch.testing.assert_close(compiled(x), replacement * x)
+    torch.testing.assert_close(compiled(x, d=initial), initial * x)

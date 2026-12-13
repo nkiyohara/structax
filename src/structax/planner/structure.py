@@ -56,8 +56,13 @@ class _Factory(PyTreeNode):
     def __name__(self):
         return self.function.__name__
 
+    @property
+    def __wrapped__(self):
+        """Expose the current signature, including rebound positional and keyword defaults."""
+        return _rebind(self.function, self.bindings)
+
     def __call__(self, *args, **kwargs):
-        return _rebind(self.function, self.bindings)(*args, **kwargs)
+        return self.__wrapped__(*args, **kwargs)
 
 
 def _rebind(fn, bindings):

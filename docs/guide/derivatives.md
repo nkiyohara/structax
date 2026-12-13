@@ -8,6 +8,12 @@ the mathematical derivative contract, though forward and reverse mode remain tra
 on every direction and derivative rules never apply an operand's promise to its
 variation.
 
+The default [planning objective](planning-and-limits.md#choosing-the-optimization-objective)
+is `optimize="forward"`. You can still use `jax.grad`, `jax.jvp` and PyTorch
+`backward()` on supported plans. Use `optimize="joint"` to include a reverse
+pass when choosing the plan. In a report, `derivative="forward"` requests a
+directional derivative (JVP).
+
 ## Reverse and forward mode
 
 For $x = K^{-1} b$ and $\ell = \log\det K$,

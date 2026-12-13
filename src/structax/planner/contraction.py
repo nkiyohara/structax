@@ -11,7 +11,7 @@ from numbers import Number
 import numpy as np
 
 from ..algebra import Axis
-from ..errors import PlanningError
+from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import array_leaves
 from ..kernels.cost import Work
 from ..limits import ExecutionCost, Limits, price_cost
@@ -199,6 +199,7 @@ def contraction_paths(
     dense_entry_limit=None,
     columns=None,
     ssa=False,
+    preserve_alternatives=False,
     allow_output=False,
 ):
     """Pareto frontier for joint extraction. Memory counts stored intermediate entries.
@@ -208,6 +209,8 @@ def contraction_paths(
     ports: the intermediate carrying that input can be a vector at form=0.
 
     Up to ten tensor operands (including wire weights), use exact subset DP.
+    A joint or verified search keeps feasible orders through final scoring
+    within the search budget. Ordinary forward search prunes dominated orders.
     Larger contractions choose the cheapest feasible step, breaking ties by size.
     SSA clients delegate matrix formation to child goals and enforce their work
     limits on the assembled program. `allow_output` exempts the final result from
@@ -405,6 +408,7 @@ def contraction_paths(
             return ()
         states[mask] = [t]
     if count - int(action) <= 10:
+        remaining = limits.search_budget
         for mask in range(1, full + 1):
             if mask in states:
                 continue
@@ -416,9 +420,24 @@ def contraction_paths(
                     for left in states.get(a, ()):
                         for r in states.get(b, ()):
                             for t in join(a, b, left, r):
-                                if feasible(t) and not any(_dominates(s, t) for s in frontier):
+                                if not feasible(t):
+                                    continue
+                                if preserve_alternatives:
+                                    # Local forward dominance says nothing about reuse in
+                                    # the pullback or evidence for the final program.
+                                    if remaining == 0:
+                                        raise SearchBudgetExceeded(
+                                            "plan",
+                                            "preserving contraction paths",
+                                            (f"search budget {limits.search_budget} exhausted",),
+                                            ("increase Limits.search_budget",),
+                                        )
+                                    remaining -= 1
+                                else:
+                                    if any(_dominates(s, t) for s in frontier):
+                                        continue
                                     frontier = [s for s in frontier if not _dominates(t, s)]
-                                    frontier.append(t)
+                                frontier.append(t)
                 a = (a - 1) & mask
             states[mask] = frontier
     else:

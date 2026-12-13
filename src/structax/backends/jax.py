@@ -481,6 +481,13 @@ class JAX(Backend):
     )
 
     @staticmethod
+    def trace_inputs(build, inputs):
+        """Run a pure query builder and report its storage dependencies."""
+        from .jax_provenance import trace_inputs
+
+        return trace_inputs(build, inputs)
+
+    @staticmethod
     def sum_dtype(dtype):
         return np.dtype(jax.dtypes.canonicalize_dtype(Backend.sum_dtype(dtype)))
 

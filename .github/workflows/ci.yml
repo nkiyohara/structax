@@ -98,8 +98,15 @@ jobs:
           git archive "$BASE" src/structax | tar -xf - -C "$RUNNER_TEMP/before"
           echo "Source diagnostics against $BASE" >> "$GITHUB_STEP_SUMMARY"
           uv run --no-sync python scripts/check_typing.py --base "$RUNNER_TEMP/before" --reports typing | tee -a "$GITHUB_STEP_SUMMARY"
-          uv run --no-sync mypy --check-untyped-defs src/structax/{fields,result}.py src/structax/backends/{capture,torch_capture,pytree}.py src/structax/interop/lean/{_checked,_diagonal,_planning}.py src/structax/planner/verification.py
-          uv run --no-sync pyright src/structax/backends/torch_capture.py src/structax/interop/lean/{_checked,_diagonal,_planning}.py src/structax/planner/verification.py
+          checked=(
+            src/structax/api/_objective.py
+            src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
+            src/structax/interop/lean/{_checked,_diagonal,_planning}.py
+            src/structax/planner/{differentiate,verification}.py
+            src/structax/serialization/objectives.py
+          )
+          uv run --no-sync mypy --check-untyped-defs "${checked[@]}" src/structax/{fields,result}.py src/structax/backends/{capture,pytree}.py
+          uv run --no-sync pyright "${checked[@]}"
         shell: bash
       - name: Report full-source Pyright diagnostics
         if: always()

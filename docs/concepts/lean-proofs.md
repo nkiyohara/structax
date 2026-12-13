@@ -109,10 +109,12 @@ The search enumerates feasible policies within `limits.search_budget` and
 prices the final instructions after sharing and fusion. The default forward
 order uses action calls, FLOPs, stored entries and instruction count.
 A hardware cost model replaces the first criterion with estimated seconds.
-For `optimize="joint", arguments=(d, b), wrt=(1,)` the cost is forward FLOPs
-plus the FLOPs of the reverse pass for `b`. Omit `wrt` to price every
-differentiable input. Joint pricing requires the FLOP model. Both objectives
-require the same forward proof. Reverse work is priced only.
+For `optimize="joint", wrt=(b,)` the cost includes one reverse pass for
+the bound right-hand side `b`. Omit `wrt` to price every differentiable input.
+As in [ordinary planning](../guide/planning-and-limits.md#choosing-the-optimization-objective),
+the joint objective uses combined FLOPs or the sum of estimated times under
+a hardware profile. Both objectives require the same forward proof.
+The certificate makes no claim about the reverse pass.
 
 All programs pay for their own numerical checks. Each eligible program also
 has the same upper workload of `selected.rational_entries` solution entries

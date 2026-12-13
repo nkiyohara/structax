@@ -88,6 +88,13 @@ def test_consumer_static_result_types(tmp_path, tool):
         rhs, determinant = stx.solve(K, b), stx.logdet(K)
         answer = stx.results(rhs, library=library)
         assert_type(answer, stx.Result[Any])
+        assert_type(stx.results(rhs, optimize="joint", wrt=(b,)), stx.Result[Any])
+
+        @stx.compute(optimize="joint", wrt=("theta",))
+        def scaled(theta: jax.Array, y: jax.Array) -> stx.Query:
+            return stx.solve(stx.diag(jnp.exp(theta)), y)
+
+        assert_type(scaled.plan(b, b), stx.api.Plan)
         answer.value
         answer.status
         answer.unwrap()
@@ -136,6 +143,8 @@ def test_consumer_static_result_types(tmp_path, tool):
     invalid = [
         "answer.stauts",
         "stx.Library.compose(7)",
+        'stx.compute(optimize="joint", wrt=(0,))',
+        'stx.plan(rhs, optimize="auto")',
         "stx.compute([1, 'bad'])",
         "stx.compute('bad')",
         "stx.compute({'nested': [['bad']]})",

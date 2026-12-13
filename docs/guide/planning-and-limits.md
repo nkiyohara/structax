@@ -186,6 +186,86 @@ calls run through `jax.jit` or `torch.compile`. Operators pass through the `jax.
 boundary like any pytree, so a function can take `K` as an argument, as above, or build
 it inside from arrays.
 
+## Choosing the optimization objective
+
+By default, `optimize="forward"` chooses a plan for evaluating your function.
+Structax plans derivatives on demand and can reuse the chosen factors. This
+keeps ordinary inference free of derivative planning and dependency tracing.
+
+If you expect a backward pass, `optimize="joint"` prices evaluation plus one
+reverse pass. A plan that forms a shared product once can cost more to
+evaluate and save work across several right-hand sides in reverse.
+
+| Request | Reverse work included in plan selection |
+|---|---|
+| `optimize="forward"` | None |
+| `optimize="joint"` | All differentiable inputs |
+| `optimize="joint", wrt=("theta",)` on a builder | Inputs that depend on the parameter named `theta` |
+| `optimize="joint", wrt=(b,)` on a query | The bound array `b` |
+| `optimize="joint", wrt=()` | None, with a separate joint cache entry |
+
+The string `"theta"` names a parameter before a call supplies its value.
+Here the diagonal depends on `theta` through an exponential. The plan
+prices the gradient for that input, and the derivative with respect to
+`b` is still available.
+
+```python
+import jax
+import jax.numpy as jnp
+import structax as stx
+
+
+@stx.compute(optimize="joint", wrt=("theta",))
+def solve_scaled(theta, b):
+    return stx.solve(stx.diag(jnp.exp(theta)), b)
+
+
+theta = jnp.log(jnp.array([2.0, 4.0]))
+b = jnp.array([6.0, 8.0])
+plan = solve_scaled.plan(theta, b)
+assert plan.objective.selected == (0,)
+db = jax.grad(lambda rhs: solve_scaled(theta, rhs).sum())(b)
+assert jnp.allclose(db, jnp.array([0.5, 0.25]))
+
+K = stx.diag(jnp.exp(theta))
+rhs_plan = stx.plan(stx.solve(K, b), optimize="joint", wrt=(b,))
+assert rhs_plan.joint_cost.selected == (1,)
+```
+
+For a query, pass an operator such as `K` or its bound array leaves.
+Matching uses object identity. An equal copy or an earlier input like
+`theta` has no link to the already constructed diagonal. Unknown names,
+selectors with no differentiable arrays and `wrt` on the forward objective
+raise `ValueError`. Keys, indices and statuses are excluded.
+
+Keep builders pure. Structax traces JAX equations and observes PyTorch
+tensor operations, retaining all paths to shared arrays in nested arguments.
+A derived slot can depend on several parameters. For opaque calculations,
+including derived NumPy arrays, a nonempty request expands to include
+potentially affected slots. Inspect `plan.explain()` for the request, paths,
+widening and effective slots. A JAX builder that needs concrete host values
+may run again in eager mode. For compiled code, use traceable array operations.
+
+The joint score uses combined FLOPs or estimated seconds with a hardware
+profile. It counts shared work once and charges the selected reverse work
+against FLOP, storage and column-loop limits. The derivative estimate covers
+the Structax program beginning at its input slots. Outer operations like
+`exp` remain in the framework. A request for a derivative report, such as
+`plan.cost(derivative="forward")` for a JVP, is independent of this score.
+The hint never stops a supported gradient. An unselected derivative may
+need more resources than the selected one.
+
+Selection compares generated feasible programs. For up to ten tensor operands
+the joint search retains feasible contraction orders within the search budget.
+Larger networks use greedy contraction. Exhausting the budget raises
+`SearchBudgetExceeded`. If no generated plan can serve the selected reverse
+pass within limits, planning fails. Measured tuning (`tune=True`) is available
+only for the forward objective.
+
+Plans with the same effective slots can share a compiled program while
+retaining their own explanations. Saved plans use schema 3. Recreate older
+plan files from the original queries. Saved operators still use schema 2.
+
 ## Reading `explain`
 
 [`plan.explain()`](../reference/planning.md) prints the rule tree, then each rule's

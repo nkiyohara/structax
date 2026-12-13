@@ -1,12 +1,17 @@
-"""Experimental joint pricing. The selected slots affect cost, never gradient semantics."""
+"""Forward and joint pricing. Selected slots affect costs, never gradient semantics."""
 
 from dataclasses import dataclass
+from fractions import Fraction
 from numbers import Integral
 
 from ..backends import canonical_dtype
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import array_leaves, map_leaves
 from ..ir.layout import InputSlot, input_slots
+from ..ir.program import column_loops
+from ..ir.trace import target_time
+from ..kernels.cost import JointCost
+from .assemble import exceeds_work_limits, resource_limit_error
 from .differential import differentiable
 from .extract import _number, feasible_candidates
 from .pullback import Reverse
@@ -51,10 +56,14 @@ class Origin:
             return bool(self.dependencies.paths)
         return not self.arguments.isdisjoint(wrt)
 
-    def describe(self, wrt):
-        terms = [str(path) for path in sorted(self.dependencies.paths)]
+    def describe(self, wrt, names=()):
+        terms = [
+            f"{names[path.index]}{path.path}" if names else str(path)
+            for path in sorted(self.dependencies.paths)
+        ]
         if self.dependencies.opaque:
-            terms.append("opaque (widened), missing input dependency" if wrt else "opaque")
+            widened = wrt and self.arguments.isdisjoint(wrt)
+            terms.append("opaque (widened), missing input dependency" if widened else "opaque")
         return ", ".join(terms) or "constant"
 
 
@@ -63,6 +72,18 @@ class Objective:
     optimize: str
     origins: tuple[Origin, ...]
     wrt: frozenset[int] | None
+    names: tuple[str, ...] | None = None
+
+    @property
+    def mask(self) -> tuple[int, ...] | None:
+        """The policy key. An empty joint mask is distinct from forward."""
+        return self.selected if self.optimize == "joint" else None
+
+    @property
+    def widened(self) -> bool:
+        return bool(self.wrt) and any(
+            o.dependencies.opaque and o.arguments.isdisjoint(self.wrt) for o in self.origins
+        )
 
     @property
     def selected(self):
@@ -71,12 +92,73 @@ class Objective:
     def explain(self):
         if self.optimize == "forward":
             return "optimize=forward"
-        requested = "all" if self.wrt is None else sorted(self.wrt)
-        slots = ", ".join(f"slot {o.slot.index} ← {o.describe(self.wrt)}" for o in self.origins)
+        requested = (
+            "all"
+            if self.wrt is None
+            else str([self.names[i] if self.names else i for i in sorted(self.wrt)])
+        )
+        slots = ", ".join(
+            f"slot {o.slot.index} ← {o.describe(self.wrt, self.names)}" for o in self.origins
+        )
         return f"optimize=joint, wrt={requested}, slots={list(self.selected)}\n{slots}"
 
 
-def _inexact(leaf):
+FORWARD = Objective("forward", (), None)
+
+
+def check_request(optimize, wrt):
+    if optimize not in ("forward", "joint"):
+        raise ValueError("optimize must be forward or joint")
+    if optimize == "forward" and wrt is not None:
+        raise ValueError("wrt requires joint optimization")
+
+
+def slot_objective(layout, mask):
+    """Canonical input paths for a query whose operands are already bound."""
+    if mask is None:
+        return FORWARD
+    slots = tuple(s for s in input_slots(layout) if differentiable(s))
+    paths: dict[int, set[ArgumentPath]] = {s.index: set() for s in slots}
+
+    def record(path, value):
+        if isinstance(value, InputSlot) and value.index in paths:
+            paths[value.index].add(ArgumentPath(value.index, path))
+        return value
+
+    map_leaves(layout.tree, record)
+    origins = tuple(Origin(s, Dependencies(frozenset(paths[s.index]))) for s in slots)
+    return Objective("joint", origins, frozenset(mask))
+
+
+def operands(layout, arrays, optimize, wrt):
+    """Match direct requests at the query boundary, by reference only."""
+    check_request(optimize, wrt)
+    if optimize == "forward":
+        return FORWARD
+    slots = {
+        id(value): slot.index
+        for slot, value in zip(input_slots(layout), arrays, strict=True)
+        if differentiable(slot)
+    }
+    if wrt is None:
+        return Objective("joint", slot_objective(layout, slots.values()).origins, None)
+    if not isinstance(wrt, (tuple, list)):
+        raise ValueError("wrt must be a tuple of bound query operands, for example wrt=(b,)")
+    chosen = set()
+    for item in wrt:
+        leaves = [value for value in array_leaves(item) if inexact(value)]
+        if not leaves:
+            raise ValueError(
+                "wrt expects bound operands with differentiable arrays. Use names on @compute"
+            )
+        for value in leaves:
+            if id(value) not in slots:
+                raise ValueError("wrt operand is not a bound differentiable input of these queries")
+            chosen.add(slots[id(value)])
+    return slot_objective(layout, chosen)
+
+
+def inexact(leaf):
     """Return None for an opaque object, distinct from a known discrete input."""
     if not hasattr(leaf, "dtype") or not hasattr(leaf, "shape"):
         return None
@@ -86,19 +168,22 @@ def _inexact(leaf):
 def _argument_paths(arguments):
     # Visit before deduplication. A shared leaf can occur at several paths
     # both within a single argument and across distinct arguments.
-    sources = {}
+    inputs = {}
+    sources: dict[int, set[ArgumentPath]] = {}
     for i, arg in enumerate(arguments):
 
         def visit(path, leaf):
-            if _inexact(leaf):
+            if inexact(leaf):
+                inputs[id(leaf)] = leaf
                 sources.setdefault(id(leaf), set()).add(ArgumentPath(i, path))
             return leaf
 
         map_leaves(arg, visit)
-    return {key: Dependencies(frozenset(paths)) for key, paths in sources.items()}
+    paths = {key: Dependencies(frozenset(group)) for key, group in sources.items()}
+    return tuple(inputs.values()), paths
 
 
-def _selection(wrt, count, sources):
+def _selection(wrt, count, sources, names=None):
     if wrt is None:
         return None
     active = {p.index for deps in sources.values() for p in deps.paths}
@@ -109,10 +194,11 @@ def _selection(wrt, count, sources):
     chosen = set()
     for i in requested:
         # True, 1.0 and 1 compare equal. Check each item before set insertion.
-        if isinstance(i, bool) or not isinstance(i, Integral) or not 0 <= i < count:
+        if isinstance(i, bool) or not isinstance(i, Integral) or not 0 <= int(i) < count:
             raise ValueError(f"wrt must contain valid integer argument indices, got {i!r}")
         if i not in active:
-            raise ValueError(f"wrt argument {i} has no differentiable array leaves")
+            label = f"parameter {names[i]!r}" if names is not None else f"argument {i}"
+            raise ValueError(f"wrt {label} has no differentiable array leaves")
         chosen.add(int(i))
     return frozenset(chosen)
 
@@ -120,28 +206,25 @@ def _selection(wrt, count, sources):
 def _dependencies(inputs, sources):
     known = Dependencies()
     for leaf in array_leaves(inputs):
-        if _inexact(leaf) is not False:
+        if inexact(leaf) is not False:
             known = known.union(sources.get(id(leaf), _UNKNOWN))
     return known
 
 
 def objective(layout, arrays, *, arguments, derived=(), optimize="forward", wrt=None):
     """Resolve origins before cache lookup. Pass (output, inputs) in dataflow order."""
-    if optimize not in ("forward", "joint"):
-        raise ValueError("optimize must be forward or joint")
+    check_request(optimize, wrt)
     if optimize == "forward":
-        if wrt is not None:
-            raise ValueError("wrt requires joint optimization")
-        return Objective(optimize, (), None)
+        return FORWARD
     # Keep every intermediate alive until all identity lookups are complete.
     # Only immutable paths and slots survive in the report.
     arguments, derived = tuple(arguments), tuple(derived)
-    sources = _argument_paths(arguments)
+    _, sources = _argument_paths(arguments)
     chosen = _selection(wrt, len(arguments), sources)
     for output, inputs in derived:
         deps = _dependencies(inputs, sources)
         for leaf in array_leaves(output):
-            if _inexact(leaf):
+            if inexact(leaf):
                 previous = sources.get(id(leaf))
                 sources[id(leaf)] = deps if previous is None else previous.union(deps)
     origins = tuple(
@@ -152,25 +235,73 @@ def objective(layout, arrays, *, arguments, derived=(), optimize="forward", wrt=
     return Objective(optimize, origins, chosen)
 
 
-def reverse_cost(candidate, backend, selected):
-    """Price the selected reverse work for a fixed forward policy."""
-    backward = Reverse(candidate, backend, wrt=selected).work if selected else None
-    return (0 if backward is None else _number(backward.flops)), backward
+def builder_inputs(arguments, names, wrt):
+    """Snapshot paths and validate each selected parameter before running user code."""
+    inputs, paths = _argument_paths(arguments)
+    indices = None if wrt is None else tuple(names.index(name) for name in wrt)
+    selected = _selection(indices, len(names), paths, names)
+    return inputs, tuple(paths[id(x)] for x in inputs), selected
+
+
+def builder_objective(layout, names, selected, paths, dependencies):
+    """Translate native dataflow edges back to all aliased parameter paths."""
+    origins = []
+    for slot, sources in zip(input_slots(layout), dependencies, strict=True):
+        if not differentiable(slot):
+            continue
+        deps = Dependencies(opaque=sources.opaque)
+        for i in sources.indices:
+            deps = deps.union(paths[i])
+        origins.append(Origin(slot, deps))
+    return Objective("joint", tuple(origins), selected, names)
+
+
+def joint_cost(candidate, backend, selected):
+    """Charge one selected reverse pass and the retained forward program together."""
+    graph = candidate.graph
+    limits = graph.limits
+    forward = candidate.program
+    reverse = Reverse(candidate, backend, wrt=selected) if selected else None
+    backward = reverse.work if reverse is not None else None
+    combined = forward.work if backward is None else forward.work + backward
+    if exceeds_work_limits(limits, combined):
+        raise resource_limit_error(graph, work=combined)
+    if reverse is not None and limits.max_column_loops is not None:
+        count = column_loops(candidate.program) + column_loops(reverse.scalar_program)
+        if count > limits.max_column_loops:
+            raise resource_limit_error(graph, column_loops=count)
+    seconds = None
+    if limits.cost_model is not None:
+        seconds = Fraction(target_time(limits.cost_model, forward.body, forward.work))
+        if reverse is not None:
+            seconds += Fraction(reverse.estimated_seconds(limits.cost_model))
+    return JointCost(selected, forward.work, backward, seconds)
+
+
+def joint_score(cost):
+    return cost.seconds if cost.seconds is not None else _number(cost.total.flops)
 
 
 def joint(graph, backend, selected):
-    """Price feasible checked programs plus their requested reverse work in FLOPs."""
-    best = None
+    """Price feasible final programs plus the requested reverse work under one cost model."""
+    best = refusal = None
     for candidate in feasible_candidates(graph):
         try:
-            reverse, backward = reverse_cost(candidate, backend, selected)
+            cost = joint_cost(candidate, backend, selected)
         except SearchBudgetExceeded:
             raise
-        except (Unsupported, PlanningError):
+        except (Unsupported, PlanningError) as error:
+            if refusal is None:
+                refusal = error
             continue
-        score = _number(candidate.program.work.flops) + reverse
+        score = joint_score(cost)
         if best is None or score < best[0]:
-            best = (score, candidate, backward)
+            best = (score, candidate, cost)
     if best is None:
-        raise Unsupported("No feasible joint plan for the requested inputs")
+        raise PlanningError(
+            "plan",
+            "joint optimization",
+            (f"No feasible joint plan for slots {list(selected)}. {refusal}",),
+            ("check derivative support and the combined forward and reverse limits",),
+        ) from refusal
     return best[1:]
