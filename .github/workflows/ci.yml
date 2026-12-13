@@ -12,7 +12,7 @@ concurrency:
 
 env:
   # Review the challenge independently before updating this revision.
-  COMPARATOR: 8254202389414fc5a2956f0964d07697298f7a35
+  COMPARATOR: a89b27cdf2766d7397b24c6e4809ed0fd521bb4b
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"

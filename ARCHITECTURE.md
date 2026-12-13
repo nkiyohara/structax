@@ -145,6 +145,13 @@ be inferred. Keep arrays out of layout metadata.
   result type and axes before choosing a representation. Keep query semantics
   independent. A symbolic equation without a proof remains a gap. The checked
   diagonal contracts also require evidence about status and observation sites.
+* `CheckedActions` lowers the input layout and the frozen final program
+  independently. `Structax.IR` owns the dense operator laws, register types,
+  normalization and soundness proof. Keep the tested arithmetic register
+  explicit on every guard, status and output mask. The checker quantifies over
+  the column observations. Python still validates their SSA encoding, the
+  NaN sentinel, the common dtype and core kernel identity. Only a successful
+  kernel check can issue an executable. Recheck the binding before every run.
 * Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
@@ -333,8 +340,9 @@ accuracy of the producers' reports. Review changes to both.
 The Lean job emits source for the pinned queries. A fresh `comparator` runner
 uses the reviewed driver, challenges and Lake configuration. It builds the
 candidate under bubblewrap and compares the elaborated statements and their
-definitions against an independent export. Require kernel replay and all three
-negative controls. Review changes to the reference, inputs, targets and permitted
+definitions against an independent export. Require kernel replay and all four
+negative controls, including a coordinated change to the dense action query
+and its implementation. Review changes to the reference, inputs, targets and permitted
 axioms before advancing the workflow pin. The generator and the correspondence
 between the selected Python execution and its Lean encoding remain trusted.
 

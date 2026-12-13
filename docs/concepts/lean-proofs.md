@@ -19,6 +19,62 @@ checks.
 - The mathlib Community, *The Lean Mathematical Library*, CPP 2020.
   [doi:10.1145/3372885.3373824](https://doi.org/10.1145/3372885.3373824)
 
+## Checking dense actions before execution
+
+`lean.CheckedActions` checks a NumPy plan against the original query using
+the [typed SSA semantics](https://github.com/nkiyohara/structax/blob/47b1191/lean/Structax/IR.lean).
+Build the trusted Lean project with `cd lean && lake --wfail build` first.
+Run the following example from the repository root. The second output
+reuses the intermediate `B x` of the first.
+
+```py
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    a = np.array([[2.0, 1.0, 0.0], [0.0, 3.0, 1.0]])
+    b = np.array([[2.0, 1.0], [3.0, 4.0], [5.0, 7.0]])
+    x = np.array([[1.0, 2.0], [3.0, 4.0]])
+    A, B = stx.dense(a), stx.dense(b)
+    queries = stx.apply(A @ B, x), stx.apply(B, x)
+    checked = lean.CheckedActions(stx.plan(queries), lean_root="lean")
+    first, second = checked.results(queries)
+    np.testing.assert_array_equal(first.value, (a @ b) @ x)
+    np.testing.assert_array_equal(second.value, b @ x)
+    np.testing.assert_array_equal(first.status, [0, 0])
+```
+
+The query uses only the original input slots. The final program binds each
+arithmetic instruction once. A register can refer only to an input or an
+earlier result of the required shape. A vector and a one-column matrix have
+distinct types. The checker compares the normalized query to the expression
+for each output in order. It pushes a right operand through products, sums
+and real scalar multiples. For instance, it accepts `(A B) x` and `A (B x)`
+as equal without expanding any coordinates.
+
+`Structax.IR.sound` proves that acceptance implies both of the following
+for every input and every pattern of per-column finite-result observations.
+
+* Each unmasked result equals its query in exact arithmetic.
+* The guard, status and failure mask use the observation of that result.
+  A passing column has code 0 and carries its value. A failing column has
+  code 2 and no usable value. The NumPy execution masks it with NaNs.
+
+The checker is conservative. It accepts plain dense actions, including
+transposes and conjugates, in this grammar. Use nonempty vectors or matrices
+with one common float32, float64, complex64 or complex128 dtype. Static real
+weights denote their exact values after storage rounding. Construction checks
+the complete program for one query or a flat tuple and runs Lean. Unsupported
+instructions and failed proofs stop construction. Reuse `results` with new
+arrays of the same layout and sharing pattern. It always returns a tuple.
+
+The Python lowering, binding of kernels, and the actual numerical observations
+remain trusted. No floating-point accuracy bound follows from equality in
+exact arithmetic. The separate diagonal contracts below can provide such
+bounds after checking the returned values. The generic `lean.prove` exporter
+keeps its own coverage accounting.
+
 ## Checking a solve before execution
 
 `lean.CheckedDiagonalSolve(plan, lean_root="lean")` runs Lean during construction.
@@ -443,8 +499,9 @@ compile the generated declarations with warnings promoted to errors.
 
 A proof can still typecheck if a generator weakens the claim. Structax uses
 [Lean Comparator](https://github.com/leanprover/comparator#deprecation)
-to compare eight declarations against a fixed reference. The reference project
-loads the diagonal models and error bounds from commit `d950540`. The candidate
+to compare ten declarations against a fixed reference. The reference project
+loads the diagonal models and error bounds from commit `d950540`, and the typed
+IR and soundness theorem from `47b1191`. The candidate
 uses the current library and the source emitted for the same queries. Lake
 compares the elaborated statements and follows definitions they depend on.
 Proof scripts may differ. The default Lean kernel replays the candidate proof
@@ -456,12 +513,15 @@ with only `propext`, `Classical.choice` and `Quot.sound` permitted.
 | Diagonal of an inverse product sharing one input with the solve | Ordered factors, observed intermediates, status and conditional bound |
 | Product of two 2 by 2 matrices applied to a vector | The coordinate identity between the two contraction orders |
 | Matrix of size 20 by 20 applied to a vector | The symbolic equality with a witness supplied only by this check |
+| Both actions in one program | The general soundness theorem and the typed query, instructions and output checks for the selected plan |
 
-The first two examples contribute two declarations each. The general solve and
-product bound theorems and the two matrix actions bring the total to eight.
-The symbolic action remains a gap in `lean.prove`. The comparison checks
-specific examples of the translation. The Python translator, input binding,
-and floating-point kernel implementations still need separate validation.
+The first two examples contribute two declarations each. The general solve
+and product bound theorems and the two original matrix action checks bring
+the total to eight. The last row adds `Structax.IR.sound` and `Typed.checked`.
+For the 20 by 20 action, the open equation from `lean.prove` still requires a
+witness. The separate `CheckedActions` proof uses the checker directly for both
+outputs. The Python translator, input binding and floating-point kernel
+implementations still need separate validation.
 
 The coordinate and symbolic forms now share one interpreter for live SSA operands,
 shape checks, reductions and scalar operations. A scalar literal is interpreted
@@ -470,7 +530,7 @@ at its recorded dtype. For instance, `0.1` stored as `float32` denotes
 The finite renderer can also expand static gathers and mapped regions. The
 symbolic renderer reports a gap for an operation it cannot express.
 
-To reproduce the check, use a full Git checkout containing the reference commit
+To reproduce the check, use a full Git checkout containing both reference commits
 and a Linux system with `elan` and a working `bubblewrap` sandbox. From the
 repository root run
 
@@ -479,11 +539,13 @@ repository root run
 uv run --locked python -I scripts/comparator/check.py
 ```
 
-The check requires three distinct rejections. One candidate adds a premise,
+The check requires four distinct rejections. One candidate adds a premise,
 one changes the failure code while preserving the success equivalence, and one
-uses a forbidden axiom. A build failure or missing sandbox fails the check.
+uses a forbidden axiom. The fourth reverses the order of the matrices in both
+the query and the program. Those two still agree with each other, so the
+independent statement matters. A build failure or missing sandbox fails the check.
 CI runs the comparator in a separate job that receives Lean source from the
-Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/8254202/scripts/comparator/Challenge.lean)
+Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/a89b27c/scripts/comparator/Challenge.lean)
 and the reference definitions before changing the pinned revision.
 
 ## What a `Proof` contains
