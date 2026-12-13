@@ -31,6 +31,15 @@ class _Origin(Flag):
     COEFFICIENT = auto()
     BASIS = auto()
     COORDINATES = auto()
+    BASIS_ACTION = auto()
+
+
+def _applies_to_basis(ins, source):
+    return (
+        _Origin.BASIS in source
+        and _Origin.COEFFICIENT in source
+        and ins.op in {"matmul", "mul", "einsum", "where", "broadcast_to"}
+    )
 
 
 def _forms_matrix(ins, inputs, origins, target, source):
@@ -40,7 +49,7 @@ def _forms_matrix(ins, inputs, origins, target, source):
         return True
     if not source & _Origin.COEFFICIENT:
         return False
-    if source & _Origin.BASIS and ins.op in {"matmul", "mul", "einsum", "where", "broadcast_to"}:
+    if _applies_to_basis(ins, source):
         return True
     # A Gram contraction on rank axes is not a new coefficient merely
     # because rank and a fixed output dimension coincide.
@@ -61,15 +70,20 @@ def _forms_matrix(ins, inputs, origins, target, source):
     )
 
 
-def _output_origin(ins, source):
+def _output_origin(ins, source, origins):
+    if ins.op == "guard":
+        return origins[0]
     if ins.op == "arange":
         return _Origin.COORDINATES
     if ins.op == "eye" or (ins.op == "one_hot" and source & _Origin.COORDINATES):
         return _Origin.BASIS
     # A change of representation preserves a basis. A computed
     # eigenvector matrix that happened to start at an identity need not.
-    if ins.op in {"astype", "transpose", "conj", "guard", "reshape"}:
+    if ins.op in {"astype", "transpose", "conj", "reshape"}:
         return source
+    if _applies_to_basis(ins, source):
+        # One action fits the budget. Stacking its results can form the full matrix.
+        return _Origin.COEFFICIENT | _Origin.BASIS_ACTION
     return source & _Origin.COEFFICIENT
 
 
@@ -82,6 +96,21 @@ def _assembles(body, target, coefficients):
         if any(Poly.constant(dim).terms in axes for dim in value.shape)
     }
     summaries = {}
+
+    def region_results(ins, scope):
+        """Return each region's output origins, or None on a nested violation."""
+        results = []
+        for spec in declaration(ins.op).regions(*ins.inputs, **dict(ins.static)):
+            if spec.position >= len(ins.inputs):
+                continue
+            region = ins.inputs[spec.position]
+            child = {v: scope.get(v, _Origin.OTHER) for v in region.captures}
+            for param, (actual, _) in zip(region.params, spec.parameters, strict=True):
+                child[param] = scope.get(actual, _Origin.OTHER)
+            if visit(region.body, child):
+                return None
+            results.extend(child.get(v, _Origin.OTHER) for v in region.results)
+        return results
 
     def visit(body, scope):
         for ins in body:
@@ -103,20 +132,21 @@ def _assembles(body, target, coefficients):
             for origin in origins:
                 source |= origin
             if any(isinstance(v, Region) for v in ins.inputs):
-                for spec in declaration(ins.op).regions(*ins.inputs, **dict(ins.static)):
-                    if spec.position >= len(ins.inputs):
-                        continue
-                    region = ins.inputs[spec.position]
-                    child = {v: scope.get(v, _Origin.OTHER) for v in region.captures}
-                    for param, (actual, _) in zip(region.params, spec.parameters, strict=True):
-                        child[param] = scope.get(actual, _Origin.OTHER)
-                    if visit(region.body, child):
-                        return True
-                    for v in region.results:
-                        source |= child.get(v, _Origin.OTHER) & _Origin.COEFFICIENT
+                results = region_results(ins, scope)
+                if results is None:
+                    return True
+                if ins.op == "map":
+                    # Each result is stacked independently. The last output is status.
+                    for value, origin in zip(ins.outputs[:-1], results, strict=True):
+                        if origin & _Origin.BASIS_ACTION and _matrix(value.shape, target):
+                            return True
+                        scope[value] = origin
+                    continue
+                for origin in results:
+                    source |= origin & _Origin.COEFFICIENT
             if _forms_matrix(ins, inputs, origins, target, source):
                 return True
-            scope.update(dict.fromkeys(ins.outputs, _output_origin(ins, source)))
+            scope.update(dict.fromkeys(ins.outputs, _output_origin(ins, source, origins)))
         return False
 
     formed = visit(body, outer)

@@ -159,6 +159,9 @@ def test_outlined_variation_follows_only_moving_operands_and_outputs():
         "returned_basis",
         "passed_basis",
         "other_result",
+        "mapped_basis",
+        "mapped_rows",
+        "mapped_pair",
     ],
 )
 def test_formation_limit_detects_undeclared_matrix_construction(implementation):
@@ -196,7 +199,18 @@ def test_formation_limit_detects_undeclared_matrix_construction(implementation):
             basis = coordinates(d)
         if implementation == "other_result":
             basis, _ = identity_pair(d)
-        if implementation == "passed_basis":
+        n = d.shape[0]
+
+        def coordinate(i):
+            return k.one_hot(i, n=n, dtype=d.dtype)
+
+        if implementation == "mapped_basis":
+            basis = k.map(coordinate, k.arange(n=n), count=n)
+        if implementation == "mapped_pair":
+            basis, _ = k.map(lambda i: (coordinate(i), i), k.arange(n=n), count=n)
+        if implementation == "mapped_rows":
+            matrix = k.map(lambda i: coordinate(i) * d, k.arange(n=n), count=n)
+        elif implementation == "passed_basis":
             matrix = apply_basis(d, basis)
         elif implementation == "identity_action":
             matrix = ask(stx.apply(a, basis))
@@ -268,3 +282,44 @@ def test_one_outline_preserves_the_distinct_origins_of_two_calls(basis_first):
         calls = [ins.outlined for ins in program.body if ins.outlined is not None]
         assert len(calls) == 2 and calls[0] is calls[1]
         assert forms_coefficient(op, program.body, (), 15) is (not basis_first)
+
+
+def test_map_keeps_coordinate_actions_separate_from_rhs_and_reduced_outputs():
+    import structax as stx
+    from structax.operators import Diagonal
+    from structax.queries import Apply, Trace
+    from structax.rules import Rules, reduction
+
+    @k.subprogram
+    def project(d, i):
+        return d * k.one_hot(i, n=d.shape[0], dtype=d.dtype)
+
+    @reduction(Trace)
+    def trace_diagonal(a: Diagonal):
+        d = a.values
+        n = d.shape[0]
+        entries = k.map(lambda i: k.sum(project(d, i)), k.arange(n=n), count=n)
+        return k.sum(entries)
+
+    @reduction(Apply)
+    def apply_diagonal(a: Diagonal, vector):
+        d = a.values
+        n = d.shape[0]
+        _, rhs = k.map(
+            lambda i, row: (k.one_hot(i, n=n, dtype=d.dtype), row),
+            (k.arange(n=n), vector),
+            count=n,
+        )
+        return d[:, None] * rhs
+
+    with use_backend("numpy"):
+        d = np.array([2.0, -4.0, 7.0])
+        rhs = np.arange(9.0).reshape(3, 3)
+        op = stx.diag(d)
+        trace, action = stx.compute(
+            (stx.trace(op), stx.apply(op, rhs)),
+            rules=Rules((trace_diagonal, apply_diagonal)),
+            limits=stx.Limits(max_dense_entries=0),
+        )
+        assert trace == d.sum()
+        np.testing.assert_array_equal(action, d[:, None] * rhs)
