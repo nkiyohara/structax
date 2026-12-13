@@ -208,6 +208,13 @@ def static_union(existing, additions):
     return existing.union(additions)
 
 
+def run_captured(boundary, receiver, args, kwargs):
+    """Load the graph adapter only inside the compiler that requested it."""
+    from .torch_capture import compiled_compute
+
+    return compiled_compute(boundary, receiver, args, kwargs, by_name)
+
+
 def capturing_graph() -> bool:
     """Detect Dynamo before a query has inputs, without importing an optional runtime."""
     compiler = modules.get("torch.compiler")

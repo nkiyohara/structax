@@ -152,7 +152,18 @@ def test_registered_lifecycle(backend):
         }
         assert expected == {c for c in registered if c.__module__.startswith("structax.")}
         if backend == "torch":
-            assert expected == {
+            from structax.backends.capture import ComputeBoundary
+            from structax.backends.torch_capture import _Record
+
+            # Compiler inputs have their own registration and must expose
+            # exactly the tensors in the record, including repeated arguments.
+            boundary = ComputeBoundary(tuple, dict, list)
+            record = _Record(dict, {"first": values, "second": values})
+            assert flatten(boundary)[0] == []
+            assert _roundtrip(flatten, boundary) == boundary
+            rebuilt = _roundtrip(flatten, record)
+            assert rebuilt.attributes["first"] is rebuilt.attributes["second"] is values
+            assert expected | {ComputeBoundary, _Record} == {
                 c
                 for c in torch.utils._pytree.SUPPORTED_NODES
                 if c.__module__.startswith("structax.")

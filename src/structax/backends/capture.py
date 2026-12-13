@@ -4,14 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True)
 class ComputeBoundary:
     build_queries: Callable
     bind_factory: Callable
     execute: Callable
-    trace: object | None = None
-
-    def __call__(self, receiver, args, kwargs):
-        from .torch_capture import compiled_compute
-
-        return compiled_compute(self, receiver, args, kwargs)

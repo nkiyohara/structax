@@ -653,29 +653,151 @@ def test_loop_capture_is_local_and_resets_on_failure():
         assert not torch_loops._capturing.get()
 
 
-def test_each_compilation_owns_its_opaque_inputs():
+@stx.compute
+def _offset_product(d, config):
+    return stx.diag(config.scale * d + config.offset) @ d
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_each_compilation_owns_its_opaque_inputs(compiler):
     import gc
     import weakref
 
-    from structax.backends import torch_capture as capture
-    from structax.backends.capture import ComputeBoundary
-    from structax.planner.structure import bind_factory
-
+    @dataclass(frozen=True)
     class Argument:
-        pass
+        offset: torch.Tensor
+        scale: float
 
-    def identity(value):
-        return value
+    compiled = torch.compile(_offset_product, fullgraph=True, backend=compiler)
+    d = tensor([2.0, 3.0])
+    for scale in (2.0, 3.0, 2.0):
+        value = Argument(tensor([1.0, -1.0], requires_grad=True), scale)
+        ref = weakref.ref(value)
+        storage = weakref.ref(value.offset)
+        result = compiled(d, value)
+        torch.testing.assert_close(result, (scale * d + value.offset) * d)
+        torch.testing.assert_close(torch.autograd.grad(result.sum(), value.offset)[0], d)
+        del result, value
+        gc.collect()
+        assert ref() is None
+        assert storage() is None
+    torch.testing.assert_close(compiled(d, Argument(d, 1.0)), 2 * d**2)
 
-    boundary = ComputeBoundary(identity, bind_factory, identity)
-    capture.prepare_compute(boundary)
-    first = boundary.trace
-    value = Argument()
-    ref = weakref.ref(value)
-    capture._remember(first, value)
-    capture.prepare_compute(boundary)
-    assert boundary.trace.objects == {}
-    assert first.objects[id(value)] is value
-    del value, first
-    gc.collect()
-    assert ref() is None
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_compiled_builder_reads_changed_fields_inside_plain_records(compiler):
+    class Settings:
+        def __init__(self, **kwargs):
+            vars(self).update(kwargs)
+
+    @dataclass(frozen=True, slots=True)
+    class Input:
+        settings: Settings
+
+    @stx.compute
+    def product(d, *, arg):
+        options = arg.settings.inner
+        return stx.diag(d * options.scale + options.bias) @ d
+
+    compiled = torch.compile(product, fullgraph=True, backend=compiler)
+    d = tensor([2.0, 3.0])
+    inner = Settings(scale=1.0, bias=tensor([2.0, 5.0]))
+    arg = Input(Settings(inner=inner))
+    for scale, shift in ((1.0, 0.0), (3.0, 0.0), (3.0, 2.0)):
+        inner.scale = scale
+        inner.bias = tensor([2.0 + shift, 5.0 + shift], requires_grad=True)
+        actual = compiled(d, arg=arg)
+        torch.testing.assert_close(actual, (d * scale + inner.bias) * d)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), inner.bias)[0], d)
+
+
+def test_compiled_builder_rejects_untracked_or_cyclic_state_before_execution():
+    class Opaque:
+        __slots__ = ("scale",)
+
+    @stx.compute
+    def product(d, settings):
+        return stx.diag(d * settings.scale) @ d
+
+    compiled = torch.compile(product, fullgraph=True, backend="eager")
+    d = tensor([2.0, 3.0])
+    opaque = Opaque()
+    opaque.scale = 2.0
+    with pytest.raises(Exception, match="Cannot capture .*Opaque.*registered PyTree"):
+        compiled(d, opaque)
+    cyclic = SimpleNamespace(scale=3.0)
+    cyclic.other = cyclic
+    with pytest.raises(Exception, match="Cyclic inputs"):
+        compiled(d, cyclic)
+    torch.testing.assert_close(compiled(d, SimpleNamespace(scale=4.0)), 4.0 * d**2)
+
+
+def test_parallel_compilation_of_one_builder_keeps_inputs_separate():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    @stx.compute
+    def product(d, config):
+        return stx.diag(_configured(d, config)) @ d
+
+    rendezvous = Barrier(2, timeout=20)
+
+    def trial(compiler, shift):
+        run = torch.compile(product, backend=compiler, fullgraph=True)
+        d = tensor([2.0, 3.0])
+        rendezvous.wait()
+        for offset in (shift, shift + 1, shift):
+            torch.testing.assert_close(run(d, _Config(offset)), (d + offset) * d)
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(trial, "aot_eager", 1.0)
+        second = pool.submit(trial, "eager", -1.0)
+        first.result()
+        second.result()
+
+
+@pytest.mark.parametrize("compiler", ["aot_eager", "eager"])
+def test_compiled_builder_reads_device_dtype_and_post_init_tensors(compiler):
+    @dataclass
+    class Config:
+        bias: torch.Tensor
+
+        def __post_init__(self):
+            self.shift = 2 * self.bias
+
+    device = torch.device("cpu")
+    dtype = torch.float64
+
+    @stx.compute
+    def scale(d, config):
+        values = d.to(dtype=dtype, device=device)
+        return stx.diag(values + config.shift) @ values
+
+    run = torch.compile(scale, backend=compiler, fullgraph=True)
+    d = torch.tensor([2.0, 3.0])
+    for dtype in (torch.float64, torch.float32, torch.float64):
+        bias = torch.tensor([1.0, -2.0], dtype=dtype, requires_grad=True)
+        config = Config(bias)
+        actual = run(d, config)
+        torch.testing.assert_close(actual, (d.to(dtype) + 2 * bias) * d)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), bias)[0], 2 * d.to(dtype))
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_compiled_builder_tracks_operator_literals_and_shared_storage(compiler):
+    @stx.compute
+    def product(operator, vector):
+        return operator @ vector
+
+    run = torch.compile(product, fullgraph=True, backend=compiler)
+    d = tensor([2.0, 3.0], requires_grad=True)
+    y = tensor([1.0, -2.0])
+    for weight in (2.0, 3.0, 2.0):
+        scaled = stx.diag(d, stx.positive_definite) * weight
+        actual = run(scaled, y)
+        torch.testing.assert_close(actual, weight * d * y)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), d)[0], weight * y)
+    square = stx.diag(d) @ stx.diag(d)
+    actual = run(square, y)
+    torch.testing.assert_close(actual, d**2 * y)
+    torch.testing.assert_close(torch.autograd.grad(actual.sum(), d)[0], 2 * d * y)

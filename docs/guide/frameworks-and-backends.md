@@ -202,6 +202,19 @@ its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and relo
 This holds before and after its first call. Standard Python serialization rules
 for the surrounding class and any captured functions still apply.
 
+Keep compiled builders pure. Pass changing values as tensors, module parameters
+or buffers, dataclass fields, or entries of a registered PyTree. Plain records
+with instance attributes and `SimpleNamespace` also work. Each call reads the
+fields again, including nested tensors. Keep class definitions, helper functions
+and enum members fixed. Avoid relying on the identity of a Python container or
+on side effects during planning.
+
+In v0.4, a cyclic record or an opaque argument such as an unregistered class
+with slots fails during capture. To migrate, use a dataclass, register a PyTree
+with its tensor fields as leaves, or build queries outside the compiled region
+and use `plan.compile()`. The decorated builder keeps no table of previous
+arguments. Its own defaults and closure still have their usual Python lifetime.
+
 ### Solver loops and derivatives
 
 | Execution | Krylov iterations | Implicit roots and optimization |

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
-from ..backends import by_name, capturing_graph, storage_backend
+from ..backends import by_name, capturing_graph, run_captured, storage_backend
 from ..backends.capture import ComputeBoundary
 from ..errors import PlanningError
 from ..ir import Diagram
@@ -74,13 +74,15 @@ class _ComputePolicy(Generic[_P]):
     limits: Limits
 
     def __init__(self, function, *, errors, verify_residuals, rules, limits):
-        execute = partial(
-            compute,
-            errors=... if errors is None else errors,
-            verify_residuals=verify_residuals,
-            rules=rules,
-            limits=limits,
-        )
+        def execute(queries):
+            return compute(
+                queries,
+                errors=... if errors is None else errors,
+                verify_residuals=verify_residuals,
+                rules=rules,
+                limits=limits,
+            )
+
         for name, value in (
             ("_capture", ComputeBoundary(function, bind_factory, execute)),
             ("build_queries", function),
@@ -101,7 +103,7 @@ class _ComputePolicy(Generic[_P]):
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         if capturing_graph():
-            return self._capture(None, args, kwargs)
+            return run_captured(self._capture, None, args, kwargs)
         query = self.build_queries(*args, **kwargs)
         planned = self._builder_plan(query, args, kwargs)
         return planned(
@@ -208,7 +210,7 @@ class ComputeFunction(_ComputePolicy[_P]):
         return super()._execute(*args, **kwargs)
 
     def _bound(self, instance, /, *args, **kwargs):
-        return self._capture(instance, args, kwargs)
+        return run_captured(self._capture, instance, args, kwargs)
 
     def __set_name__(self, owner, name):
         object.__setattr__(self, "_attribute", name)

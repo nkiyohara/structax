@@ -1,44 +1,40 @@
 """PyTorch graph boundaries for structural planning and numerical execution.
 
-Dynamo cannot build queries: it has no rule for `K @ x` on an operator, and an
-operator's static structure cannot enter its graph. A compute function's builder
-therefore runs under `nonstrict_trace`, where AOT traces only its tensor
-operations and planning stays ordinary Python. Dynamo is shown instead what the
-builder can read: its arguments and receiver, its closure, the globals it names
-and its defaults. Dynamo guards each of those reads, so a changed value compiles
-again, and makes each tensor among them an input of the graph.
+AOT traces the tensor operations of a query builder under `nonstrict_trace`.
+Before that boundary, Dynamo reads the arguments, receiver and captures so
+it can guard their structure and track the tensors as graph inputs. The
+builder must be pure. Its code, classes and helper definitions stay fixed.
 
-Dynamo follows tensors, numbers, strings and `None`; lists, tuples and
-dictionaries; dataclasses, namespaces and modules; and the attributes of an
-argument, receiver or captured object itself. Any other object is taken as it
-is: replacing it compiles again, and changing it in place does not.
+A record contributes only its type and the structure of its fields to the graph
+description. Never save an argument or a trace on the decorated function.
 """
 
 from contextvars import ContextVar, Token
 from copy import copy
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from dis import get_instructions
 from enum import Enum
 from inspect import isroutine
 from sys import stdlib_module_names
 from types import CodeType, FunctionType, ModuleType, SimpleNamespace
+from typing import Any
 
-from torch import Tensor
-from torch.compiler import assume_constant_result, is_compiling
+from torch import SymBool, SymFloat, SymInt
+from torch.compiler import assume_constant_result, is_compiling, nonstrict_trace
+from torch.fx.experimental.symbolic_shapes import guard_scalar
+from torch.fx.node import base_types
 from torch.nn import Module
-from torch.utils._pytree import tree_flatten
+from torch.utils._pytree import register_pytree_node, tree_flatten
 
-from . import by_name
-from .torch import nonstrict
+from ..fields import PyTreeNode
+from .capture import ComputeBoundary
 
 # Functions of these packages are not followed as helpers of a builder, nor their objects.
 _LIBRARIES = frozenset({"structax", "torch", "numpy", *stdlib_module_names})
 # What Dynamo can pass into a traced call, alone or as the leaves of a PyTree.
-_LEAVES = (Tensor, int, float, complex, str, type(None))
+_LEAVES = (*base_types, type(None))
 # What PyTorch keeps of a module, which Dynamo passes with the module.
 _MODULE_STATE = frozenset(vars(Module())) - {"training", "_modules"}
-# A copy of one of these is the same object, or no longer the one a builder tests for.
-_ATOMIC = (ModuleType, type, Enum)
 
 
 @dataclass
@@ -82,48 +78,43 @@ def _names(code):
     return names
 
 
-@dataclass(frozen=True)
-class _Captures:
-    """What a function reads from outside its arguments, and its helpers likewise."""
+def _get(fn, kind, key):
+    if kind == "cell":
+        return fn.__closure__[key].cell_contents
+    if kind == "global":
+        return fn.__globals__[key]
+    return fn.__defaults__[key] if kind == "default" else fn.__kwdefaults__[key]
 
-    function: FunctionType
-    slots: tuple
-    helpers: tuple
 
-    def _get(self, kind, key):
-        fn = self.function
-        if kind == "cell":
-            return fn.__closure__[key].cell_contents
-        if kind == "global":
-            return fn.__globals__[key]
-        return fn.__defaults__[key] if kind == "default" else fn.__kwdefaults__[key]
+def _read(fn, layout):
+    """Read captured values in Dynamo so it guards replacements and tracks tensors."""
+    slots, helpers = layout
+    return (
+        {(kind, key): _hand(_get(fn, kind, key)) for kind, key in slots},
+        {(kind, key): _read(_get(fn, kind, key), inner) for kind, key, inner in helpers},
+    )
 
-    def read(self, trace):
-        """Read every capture where Dynamo traces, which guards it."""
-        handed = [_hand(trace, self._get(*slot)) for slot in self.slots]
-        return handed, tuple(helper.read(trace) for _, _, helper in self.helpers)
 
-    def bind(self, objects, state, bind_factory):
-        """The function, reading the traced values in place of the ones it captured."""
-        handed, nested = state
-        fn = self.function
-        defaults, keywords = list(fn.__defaults__ or ()), dict(fn.__kwdefaults__ or {})
-        bindings = []
-        for (kind, key), value in zip(self.slots, handed, strict=True):
-            value = _received(objects, *value)
-            if kind == "default":
-                defaults[key] = value
-            elif kind == "keyword":
-                keywords[key] = value
-            else:
-                bindings.append((kind, key, value))
-        for (kind, key, helper), inner in zip(self.helpers, nested, strict=True):
-            bindings.append((kind, key, helper.bind(objects, inner, bind_factory)))
-        if fn.__defaults__:
-            bindings.append(("defaults", None, tuple(defaults)))
-        if fn.__kwdefaults__:
-            bindings.append(("keywords", None, keywords))
-        return bind_factory(fn, bindings) if bindings else fn
+def _bind(fn, state, bind_factory):
+    """Bind the supplied values into the function and its local helpers."""
+    handed, nested = state
+    defaults, keywords = list(fn.__defaults__ or ()), dict(fn.__kwdefaults__ or {})
+    bindings = []
+    for (kind, key), item in handed.items():
+        value = _received(item)
+        if kind == "default":
+            defaults[key] = value
+        elif kind == "keyword":
+            keywords[key] = value
+        else:
+            bindings.append((kind, key, value))
+    for (kind, key), inner in nested.items():
+        bindings.append((kind, key, _bind(_get(fn, kind, key), inner, bind_factory)))
+    if fn.__defaults__:
+        bindings.append(("defaults", None, tuple(defaults)))
+    if fn.__kwdefaults__:
+        bindings.append(("keywords", None, keywords))
+    return bind_factory(fn, bindings) if bindings else fn
 
 
 def _captures(fn, seen=()):
@@ -145,42 +136,27 @@ def _captures(fn, seen=()):
                 helpers.append((kind, key, _captures(value, (*seen, fn))))
         elif not (isinstance(value, (ModuleType, type)) or isroutine(value)):
             slots.append((kind, key))
-    return _Captures(fn, tuple(slots), tuple(helpers))
-
-
-@dataclass(frozen=True)
-class _Trace:
-    captures: _Captures
-    evaluate: FunctionType
-    objects: dict
+    return tuple(slots), tuple(helpers)
 
 
 @assume_constant_result
-def prepare_compute(computed):
-    """Keep captured objects with their graph, independent of earlier compilations."""
-    by_name("torch")
-    captures = _captures(computed.build_queries)
-    # The objects a trace names stay alive for as long as its graph may run.
-    objects = {}
-    execute, bind_factory = computed.execute, computed.bind_factory
+def _capture_layout(computed, select_backend):
+    """Discover only the names a builder reads. All argument values stay in Dynamo."""
+    select_backend("torch")
+    return _captures(computed.build_queries)
 
-    def evaluate(args, kwargs, state):
-        try:
-            build = captures.bind(objects, state, bind_factory)
-            args = tuple(_received(objects, *arg) for arg in args)
-            kwargs = {name: _received(objects, *arg) for name, arg in kwargs.items()}
-            return execute(build(*args, **kwargs))
-        except Exception as error:
-            # A compiled graph that calls this function, and AOT, raise as usual.
-            trial = _trial.get()
-            if trial is None or not is_compiling():
-                raise
-            trial.error = error
-            return None
 
-    evaluate.__name__ = getattr(computed.build_queries, "__name__", "compute")
-    computed.trace = _Trace(captures, nonstrict(evaluate), objects)
-    return True
+@nonstrict_trace
+def _evaluate(computed, args, kwargs, state):
+    try:
+        build = _bind(computed.build_queries, state, computed.bind_factory)
+        return computed.execute(build(*_received(args), **_received(kwargs)))
+    except Exception as error:
+        trial = _trial.get()
+        if trial is None or not is_compiling():
+            raise
+        trial.error = error
+        return None
 
 
 @assume_constant_result
@@ -194,81 +170,129 @@ def _raise_failure():
     return True
 
 
-@assume_constant_result
-def _remember(trace, value):
-    trace.objects[id(value)] = value
-    return True
+@dataclass(frozen=True)
+class _Record:
+    """A record type and the graph inputs needed to reconstruct one instance."""
+
+    kind: type | Enum
+    attributes: dict[str, Any] | tuple[Any, ...] | None
+    module: Module | None = None
+
+
+# A boundary contributes only its three functions. Captured data crosses
+# separately via _read. An invocation never mutates the policy of a builder.
+register_pytree_node(
+    ComputeBoundary,
+    lambda b: ([], (b.build_queries, b.bind_factory, b.execute)),
+    lambda _, context: ComputeBoundary(*context),
+)
+register_pytree_node(
+    _Record,
+    lambda record: ([record.attributes, record.module], record.kind),
+    lambda children, kind: _Record(kind, *children),
+)
 
 
 @assume_constant_result
-def _followed(value, nested):
-    """Whether Dynamo reads an object's attributes, or only which object it is."""
-    if isinstance(value, _ATOMIC) or isroutine(value) or not hasattr(value, "__dict__"):
-        return False
-    if isinstance(value, (Module, SimpleNamespace)):
-        return True
-    if type(value).__module__.partition(".")[0] in _LIBRARIES:
-        return False
-    return not nested or is_dataclass(value)
+def _attributes(kind):
+    if is_dataclass(kind):
+        return tuple(field.name for field in fields(kind))
+    if kind is SimpleNamespace or (
+        kind.__module__.partition(".")[0] not in _LIBRARIES
+        and any("__dict__" in vars(base) for base in kind.__mro__)
+        and not any(base.__dict__.get("__slots__") for base in kind.__mro__)
+    ):
+        return ()
+    raise TypeError(
+        f"Cannot capture {kind.__qualname__} in a compiled query builder. "
+        "Pass tensors, a dataclass or a registered PyTree."
+    )
 
 
-def _hand(trace, value, path=()):
-    """A value as Dynamo can pass it, beside what a builder may read through it."""
-    module = isinstance(value, Module)
-    if not module and _graphable(value):
-        return "value", value, None
-    if type(value) in (list, tuple):
-        kind = "list" if type(value) is list else "tuple"
-        return kind, None, [_hand(trace, item, path) for item in value]
+@assume_constant_result
+def _cyclic_input():
+    raise ValueError("Cyclic inputs cannot be captured in a compiled query builder")
+
+
+def _hand(value, path=()):
+    """Expose fields to Dynamo without keeping the source object as a constant."""
+    if isinstance(value, (Enum, type)):
+        return _Record(value, None)
+    if isinstance(value, _LEAVES):
+        return value
+    if type(value) is tuple:
+        return tuple(_hand(item, path) for item in value)
+    if any(value is seen for seen in path):
+        _cyclic_input()
+    nested = (*path, value)
+    if type(value) is list:
+        return [_hand(item, nested) for item in value]
     if type(value) is dict:
-        items = {name: _hand(trace, item, path) for name, item in value.items()}
-        return "dict", None, items
-    if not module:
-        _remember(trace, value)
-    key = value if module else id(value)
-    if any(value is seen for seen in path) or not _followed(value, bool(path)):
-        return "object", id(value), None
-    fields = {
-        name: _hand(trace, item, (*path, value))
-        for name, item in vars(value).items()
-        if not (module and name in _MODULE_STATE)
+        return {name: _hand(item, nested) for name, item in value.items()}
+    if isinstance(value, Module):
+        attributes = {
+            name: _hand(item, nested)
+            for name, item in vars(value).items()
+            if name not in _MODULE_STATE
+        }
+        return _Record(type(value), attributes, value)
+    if type(value) is frozenset:
+        return _Record(frozenset, tuple(_hand(child, nested) for child in value))
+    # The native registry keeps static fields in tree metadata. FX cannot
+    # represent arbitrary dataclasses there, so expose our record fields here.
+    if not isinstance(value, PyTreeNode) and _graphable(value):
+        return value
+    names = _attributes(type(value))
+    # A dataclass can declare slots and also set attributes in __post_init__.
+    attributes = {
+        name: _hand(getattr(value, name), nested) for name in names if hasattr(value, name)
     }
-    # Dynamo passes a module's parameters and buffers itself.
-    return "module" if module else "object", key, fields
+    if not isinstance(value, PyTreeNode) and hasattr(value, "__dict__"):
+        for name, child in vars(value).items():
+            if name not in attributes:
+                attributes[name] = _hand(child, nested)
+    return _Record(type(value), attributes)
 
 
-def _received(objects, kind, value, fields):
-    """Inside the trace, what a builder reads where `_hand` read a value."""
-    if kind == "value":
-        return value
-    if kind in ("list", "tuple"):
-        items = [_received(objects, *item) for item in fields]
-        return items if kind == "list" else tuple(items)
-    if kind == "dict":
-        return {name: _received(objects, *item) for name, item in fields.items()}
-    if kind == "object":
-        value = objects[value]
-    if fields is None:
-        return value
-    # The builder reads the traced attributes through a shallow copy.
-    twin = copy(value)
-    vars(twin).update({name: _received(objects, *field) for name, field in fields.items()})
-    return twin
+def _received(item, *, structural=False):
+    # Dynamo can generalize a changed numeric literal to a symbolic scalar.
+    # Structural numbers are part of the plan key. Guard their actual value.
+    if structural and isinstance(item, (SymBool, SymFloat, SymInt)):
+        return guard_scalar(item)
+    if type(item) is tuple:
+        return tuple(_received(v, structural=structural) for v in item)
+    if type(item) is list:
+        return [_received(v, structural=structural) for v in item]
+    if type(item) is dict:
+        return {name: _received(v, structural=structural) for name, v in item.items()}
+    if not isinstance(item, _Record):
+        return item
+    if item.attributes is None or isinstance(item.kind, Enum):
+        return item.kind
+    if isinstance(item.attributes, tuple):
+        return item.kind(_received(x, structural=structural) for x in item.attributes)
+    node: Any
+    if item.module is not None:
+        node = copy(item.module)
+    elif item.kind is SimpleNamespace:
+        node = SimpleNamespace()
+    else:
+        node = object.__new__(item.kind)
+    structural = structural or isinstance(node, PyTreeNode)
+    for name, value in item.attributes.items():
+        object.__setattr__(node, name, _received(value, structural=structural))
+    return node
 
 
-def compiled_compute(computed, receiver, args, kwargs):
+def compiled_compute(computed, receiver, args, kwargs, select_backend):
     """Run a compute function where Dynamo is tracing."""
-    prepare_compute(computed)
-    trace = computed.trace
+    layout = _capture_layout(computed, select_backend)
     if receiver is not None:
         args = (receiver, *args)
-    handed = (
-        tuple(_hand(trace, arg) for arg in args),
-        {name: _hand(trace, arg) for name, arg in kwargs.items()},
-    )
-    state = trace.captures.read(trace)
+    args, kwargs = _hand(args), _hand(kwargs)
+    state = _read(computed.build_queries, layout)
     _begin_trial()
     try:
-        return trace.evaluate(*handed, state)
+        return _evaluate(computed, args, kwargs, state)
     finally:
         _raise_failure()
