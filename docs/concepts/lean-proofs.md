@@ -75,6 +75,67 @@ exact arithmetic. The separate diagonal contracts below can provide such
 bounds after checking the returned values. The generic `lean.prove` exporter
 keeps its own coverage accounting.
 
+## Checking a Woodbury solve
+
+Use `lean.CheckedWoodburySolve` to check a selected NumPy solve with coefficient
+$D + U W$, where $D$ is diagonal. The following rank-two example has a zero
+first pivot in the small system. Its LU decomposition must exchange rows.
+The dense reference in the last assertion is outside the plan.
+
+```py
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = np.ones(6)
+    u = np.eye(6, 2)
+    w = np.array([[-1.0, 1.0, 1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
+    b = np.arange(18.0).reshape(6, 3)
+    q = stx.solve(stx.diag(d) + stx.dense(u) @ stx.dense(w), b)
+    plan = stx.plan(q, limits=stx.Limits(max_dense_entries=4))
+    checked = lean.CheckedWoodburySolve(plan, lean_root="lean")
+    answer = checked.results(q)
+    np.testing.assert_array_equal(answer.status, [0, 0, 0])
+    np.testing.assert_array_equal(answer.value, np.linalg.solve(np.diag(d) + u @ w, b))
+```
+
+Start with a built Lean project as above. The query must have a nonempty
+matrix right-hand side and plain inputs of one real float32 or float64 dtype.
+The update can also share a factor, as in `stx.low_rank(u)`. The selected
+program must use a protected diagonal division, pivoted LU of the small core,
+two triangular solves and a residual check. A different realization, including
+a solve of a fully formed coefficient, can be rejected.
+
+The [kernel contract](https://github.com/nkiyohara/structax/blob/1f3fc96/lean/Structax/IR/Kernel.lean)
+uses a bijection $P$ of the rows. For $C = I + W D^{-1} U$ and
+$R = W D^{-1} B$, it assumes $L T = P C$ and, on a successful column $j$,
+$L y_j = P R_j$ and $T z_j = y_j$. Lean derives $C z_j = R_j$.
+The [composition proof](https://github.com/nkiyohara/structax/blob/1f3fc96/lean/Structax/IR/Woodbury.lean)
+uses the nonzero diagonal and these equations to prove
+
+$$
+(D + U W) x_j = b_j, \qquad x_j = D^{-1} b_j - D^{-1} U z_j.
+$$
+
+It also checks the original coefficient action used by the residual.
+The first region prepares the two operands of the core solve. The second
+can read the core solution and reuse earlier registers. The program never
+needs a dense diagonal matrix for either action.
+
+For all 32 patterns of the five tests, Lean checks the guard, status and
+mask. An invalid diagonal, nonfinite LU or unresolved pivot fails every
+column. A failed residual or nonfinite result fails the affected column.
+A failed column requires no exact triangular equations.
+
+Python binds the observations to the final SSA, including the pivot gather,
+norm calculation and failure sentinel. This translation and the numerical
+kernels remain trusted. Floating-point LU and substitution need not satisfy
+the exact equations. A successful runtime check gives the plan's ordinary
+diagnostics. It does not establish the exact premises, uniqueness or a
+floating-point error bound. This path checks an already selected plan and
+does not change `lean.prove` coverage or candidate selection.
+
 ## Checking a solve before execution
 
 `lean.CheckedDiagonalSolve(plan, lean_root="lean")` runs Lean during construction.

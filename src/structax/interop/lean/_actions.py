@@ -1,6 +1,6 @@
 """Bind a dense action query and its whole final SSA to Structax.IR.sound."""
 
-from math import isfinite, isnan
+from math import isnan
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +15,7 @@ from ...operators import Dense, Product, Sum
 from ...queries import Apply
 from ...result import Diagnostics, Result
 from ._checked import _CONFIRM, _audit, _CheckedExecution, _result
+from ._registers import Registers, dense_expression, real_weight, shape_type
 from ._tensor import _shape
 
 _ARITHMETIC = frozenset({"matmul", "transpose", "conj", "add", "mul", "neg"})
@@ -43,26 +44,6 @@ def _require(ok, reason: str) -> None:
         raise Unsupported(f"Checked actions require {reason}")
 
 
-def _type(shape: tuple[int, ...]) -> str:
-    _require(len(shape) in (1, 2) and min(shape) > 0, "nonempty vectors or matrices")
-    columns = f"some {shape[1]}" if len(shape) == 2 else "none"
-    return f"⟨{shape[0]}, {columns}⟩"
-
-
-def _weight(weight, dtype: np.dtype) -> str:
-    """Embed a real literal after storage rounding, never its decimal spelling."""
-    _require(type(weight) in (int, float, complex), "static scalar weights")
-    _require(not weight.imag, "real coefficients")
-    try:
-        with np.errstate(over="ignore"):
-            scalar = dtype.type(weight.real).real
-    except OverflowError as error:
-        raise Unsupported("Checked actions require finite coefficients") from error
-    _require(isfinite(scalar), "finite coefficients")
-    num, den = scalar.as_integer_ratio()
-    return f"({num} / {den})" if den != 1 else f"({num})"
-
-
 def _combine(op: str, items: list[str]) -> str:
     _require(items, "nonempty products and sums")
     expression = items[0]
@@ -89,21 +70,12 @@ def _query(query, slots: tuple[InputSlot, ...], dtype: np.dtype) -> tuple[str, s
             parts = []
             for weight, part in zip(a.weights, a.terms, strict=True):
                 x = operator(part)
-                c = _weight(weight, dtype)
+                c = real_weight(weight, dtype)
                 parts.append(x if weight == 1 else f"(.scale {c} {x})")
             return _combine("add", parts)
         if type(a) is not Dense:
             raise Unsupported(f"No checked dense action for {type(a).__name__}")
-        _require(
-            a.orientation in ("plain", "conjugate", "transpose", "adjoint"),
-            "a known matrix orientation",
-        )
-        x = read(a.matrix)
-        if a.orientation in ("transpose", "adjoint"):
-            x = f"(.trans {x})"
-        if a.orientation in ("conjugate", "adjoint"):
-            x = f"(.conj {x})"
-        return x
+        return dense_expression(a, read(a.matrix))
 
     _require(
         type(query) is Apply and query.method is None and query.key is None,
@@ -111,7 +83,7 @@ def _query(query, slots: tuple[InputSlot, ...], dtype: np.dtype) -> tuple[str, s
     )
     op, rhs = operator(query.operator), read(query.vector)
     shape = (int(query.operator.shape[0]), *query.vector.shape[1:])
-    return _type(shape), f"(.mul {op} {rhs})"
+    return shape_type(shape), f"(.mul {op} {rhs})"
 
 
 class _Lowering:
@@ -121,10 +93,7 @@ class _Lowering:
         self.dtype = dtype
         self.defs: dict[Value, Instruction] = {}
         self.used: set[Value] = set()
-        # The distance from the latest SSA binding gives a scoped register.
-        self.positions = {v: -i for i, v in enumerate(program.inputs)}
-        self.types: list[str] = []
-        self.body = ["  let p0 : Program inputs inputs := .inputs"]
+        self.registers = Registers(program.inputs, "inputs")
         for ins in program.body:
             _require(len(ins.outputs) == 1, "single-result operations")
             (v,) = ins.outputs
@@ -135,11 +104,11 @@ class _Lowering:
                 _require(not v.guards, "guards only on returned arithmetic")
             self.defs[v] = ins
             if ins.op in _ARITHMETIC:
-                self._bind(ins, v)
-
-    def _ref(self, v: Value, scope="_") -> str:
-        _require(v in self.positions, "an arithmetic register in scope")
-        return f"(reg {scope} {len(self.types) - self.positions[v]})"
+                _require(v.dtype == dtype, "uniform arithmetic")
+                self.used.add(v)
+                self.registers.arithmetic(
+                    ins, lambda x: real_weight(self._literal(x, dtype), dtype)
+                )
 
     def _take(self, v: Value, name: str, arity: int, dtype, shape, /, **attributes):
         ins = self.defs.get(v)
@@ -162,24 +131,6 @@ class _Lowering:
         value = dict(self.defs[v].static).get("value")
         self._take(v, "constant", 0, dtype, (), value=value, dtype=dtype)
         return value
-
-    def _bind(self, ins: Instruction, v: Value) -> None:
-        op = ins.op
-        arity = 2 if op in ("matmul", "add", "mul") else 1
-        args = self._take(v, op, arity, self.dtype, _shape(v))
-        if op == "mul":
-            scalar, x = args
-            c = _weight(self._literal(scalar, self.dtype), self.dtype)
-            term = f".scale {c} {self._ref(x)}"
-        elif op == "neg":
-            term = f".scale (-1) {self._ref(args[0])}"
-        else:
-            name = {"matmul": "mul", "transpose": "trans", "conj": "conj", "add": "add"}[op]
-            term = f".{name} " + " ".join(map(self._ref, args))
-        n = len(self.types)
-        self.types.append(_type(_shape(v)))
-        self.positions[v] = n + 1
-        self.body.append(f"  let p{n + 1} := p{n}.bind ({term})")
 
     def _success(self, condition: Value, columns: tuple[int, ...]) -> Value:
         status, zero = self._take(condition, "eq", 2, _BOOL, columns)
@@ -218,7 +169,9 @@ class _Lowering:
         (all_rows,) = self._take(reduced, "all", 1, _BOOL, columns, axis=(0,))
         (tested,) = self._take(all_rows, "isfinite", 1, _BOOL, shape)
         _require(_shape(tested) == shape, "finite checks on the indicated shape")
-        return f"(.finite {self._status(prior, shape)} {self._ref(tested, 'scope')} {code})"
+        return (
+            f"(.finite {self._status(prior, shape)} {self.registers.ref(tested, 'scope')} {code})"
+        )
 
     def output(self, record: Output) -> str:
         v = record.value
@@ -239,7 +192,7 @@ class _Lowering:
         )
         mask = self._success(valid, shape[1:])
         edges = [self._status(x, shape) for x in (guard, record.status, mask)]
-        return "⟨" + ", ".join([self._ref(raw, "scope"), *edges]) + "⟩"
+        return "⟨" + ", ".join([self.registers.ref(raw, "scope"), *edges]) + "⟩"
 
 
 def _tuple(parts: list[str]) -> str:
@@ -272,11 +225,9 @@ def _source(layout: InputLayout, program: Program) -> str:
     lowering = _Lowering(program, dtype)
     outputs = [lowering.output(record) for record in program.results]
     _require(lowering.used == lowering.defs.keys(), "every instruction to be accounted for")
-    inputs = ", ".join(_type(slot.shape) for slot in slots)
-    scope = ", ".join(reversed(lowering.types))
+    inputs = ", ".join(shape_type(slot.shape) for slot in slots)
     result = ", ".join(s for s, _ in specs)
     query = _tuple([x for _, x in specs])
-    body = "\n".join([*lowering.body, f"  p{len(lowering.types)}"])
     return f"""import Structax.IR
 import Lean
 
@@ -289,9 +240,9 @@ def result : List Shape := [{result}]
 def query : Tuple (Expr inputs) result :=
 {query}
 
-def scope : List Shape := [{scope}] ++ inputs
+def scope : List Shape := {lowering.registers.shapes()}
 def program : Program inputs scope :=
-{body}
+{lowering.registers.body()}
 
 def outputs : Tuple (Output scope) result :=
 {_tuple(outputs)}

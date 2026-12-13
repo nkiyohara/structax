@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 
 SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
+WOODBURY = "tests.architecture.test_woodbury_ir"
 LEAN = "tests.architecture.test_lean"
 VERIFIED = "tests.architecture.test_verified_planning"
 BOUNDS = "tests.architecture.test_error_bounds"
@@ -108,6 +109,26 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (WOODBURY, "test_pivoted_example_and_column_failures"),
+        (WOODBURY, "test_shared_transpose_after_reload"),
+        (WOODBURY, "test_lean_refuses_well_typed_woodbury_mutations"),
+        (WOODBURY, "test_kernel_contracts_imply_the_original_column_equation"),
+        *(
+            (WOODBURY, f"test_malformed_solve_cannot_reach_checker[{fault}]")
+            for fault in (
+                "permutation",
+                "triangular",
+                "diagonal",
+                "diagnostic",
+                "threshold",
+                "sentinel",
+                "finite",
+                "pivot",
+                "residual_input",
+                "recomputed",
+                "columns",
+            )
+        ),
         (TYPED_IR, "test_dense_action_example"),
         (TYPED_IR, "test_reloaded_shared_program_preserves_column_failures"),
         (TYPED_IR, "test_complex_orientation_and_rounded_weight"),

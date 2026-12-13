@@ -104,6 +104,7 @@ jobs:
             src/structax/api/_objective.py
             src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
             src/structax/interop/lean/{_actions,_certificates,_checked,_diagonal,_operations,_planning}.py
+            src/structax/interop/lean/{_kernel,_registers,_solve_gates,_woodbury}.py
             src/structax/interop/lean/{_rewrites,_ssa,_symbolic,_tensor}.py
             src/structax/planner/{differentiate,verification}.py
             src/structax/serialization/objectives.py
@@ -268,6 +269,7 @@ jobs:
           --ignore=tests/architecture/test_lean.py
           --ignore=tests/architecture/test_ssa_interpretation.py
           --ignore=tests/architecture/test_typed_ir.py
+          --ignore=tests/architecture/test_woodbury_ir.py
           --ignore=tests/architecture/test_checked_solve.py
           --ignore=tests/architecture/test_error_bounds.py
           --ignore=tests/architecture/test_product_bounds.py
@@ -337,6 +339,7 @@ jobs:
           tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py
           tests/architecture/test_ssa_interpretation.py
           tests/architecture/test_typed_ir.py
+          tests/architecture/test_woodbury_ir.py
           tests/architecture/test_checked_solve.py tests/architecture/test_error_bounds.py
           tests/architecture/test_product_bounds.py tests/architecture/test_verified_planning.py
           tests/backends/test_lineax.py tests/architecture/test_layers.py

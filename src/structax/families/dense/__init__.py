@@ -53,7 +53,12 @@ def cholesky(a: Operator, stored: Any) -> Operator:
     reference="Golub & Van Loan, §3.4",
 )
 def lu(a: Operator, stored: Any) -> Operator:
-    """A = P L U with partial pivoting, for a square matrix."""
+    """A = P L U with partial pivoting, for a square matrix.
+
+    The solve gathers rows by Pᵀ. `Structax.IR.PivotedSolve.solve` derives
+    the unpermuted equation from Pᵀ A = L U and both substitution equations
+    for one RHS column, using the same bijection for the matrix and RHS.
+    """
     (form,) = stored
     (matrix,) = factored_forms.dense.parts(form)
     packed, pivots = kernels.lu(matrix.matrix)

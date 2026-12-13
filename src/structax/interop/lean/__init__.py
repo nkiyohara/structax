@@ -43,6 +43,7 @@ from ._manifest import (
 from ._planning import VerifiedPlan, plan
 from ._provenance import _NUMERICAL_RULES, _numerical
 from ._rewrites import _rewrite_validations
+from ._woodbury import CheckedWoodburySolve
 
 
 @dataclass(frozen=True)
@@ -362,6 +363,7 @@ __all__ = [
     "CheckedActions",
     "CheckedDiagonalSolve",
     "CheckedPlan",
+    "CheckedWoodburySolve",
     "ColumnBounds",
     "ProductBound",
     "ProductObligation",
