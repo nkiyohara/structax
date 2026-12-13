@@ -6,6 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 SSA = "tests.architecture.test_ssa_interpretation"
+TYPED_IR = "tests.architecture.test_typed_ir"
 LEAN = "tests.architecture.test_lean"
 VERIFIED = "tests.architecture.test_verified_planning"
 BOUNDS = "tests.architecture.test_error_bounds"
@@ -107,6 +108,19 @@ REQUIRED = {
         ),
     },
     "lineax": {
+        (TYPED_IR, "test_dense_action_example"),
+        (TYPED_IR, "test_reloaded_shared_program_preserves_column_failures"),
+        (TYPED_IR, "test_complex_orientation_and_rounded_weight"),
+        (TYPED_IR, "test_symbolic_size_needs_no_coordinate_expansion"),
+        (TYPED_IR, "test_lean_decides_false_on_modified_final_programs"),
+        (TYPED_IR, "test_wrong_output_order_cannot_issue_an_executable"),
+        (TYPED_IR, "test_consume_agreement_as_matrix_and_column_equalities"),
+        (TYPED_IR, "test_out_of_scope_and_wrong_rank_cannot_elaborate"),
+        (TYPED_IR, "test_unsupported_input_contracts_have_no_fallback"),
+        *(
+            (TYPED_IR, f"test_malformed_boundary_is_rejected_before_lean[{mutation}]")
+            for mutation in ("column", "nan", "guard", "constant", "dtype", "scope")
+        ),
         (LEAN, "test_unused_premise_is_an_error"),
         (LEAN, "test_caller_supplies_the_singleton_solve_condition"),
         *(

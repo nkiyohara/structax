@@ -23,6 +23,7 @@ from ...planner.goals import Answer, concrete_method, uses_auto_method
 from ...planner.report import selected_steps
 from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
 from ...rules import Rule
+from ._actions import CheckedActions
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
 from ._certificates import emit_certificates
 from ._checked import CheckedDiagonalSolve, CheckedPlan
@@ -358,6 +359,7 @@ __all__ = [
     "Certificate",
     "CertificateGap",
     "CertificateStep",
+    "CheckedActions",
     "CheckedDiagonalSolve",
     "CheckedPlan",
     "ColumnBounds",

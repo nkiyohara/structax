@@ -10,6 +10,7 @@ from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import ClassVar
 
 import numpy as np
 
@@ -48,14 +49,19 @@ example : Structax.CheckedProduct.Implements query program status := checked
 example : Structax.CheckedProduct.Bounds query program status := bounded
 """
 
-_AUDIT = """
+
+def _audit(*declarations: str) -> str:
+    """Apply one dependency policy to every checked execution contract."""
+    names = ", ".join(f"``{decl}" for decl in declarations)
+    return f"""
 open Lean
 run_cmd do
-  for decl in #[``checked, ``bounded] do
+  for decl in #[{names}] do
     for ax in ← collectAxioms decl do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
-        throwError "unexpected dependency {ax}"
+        throwError "unexpected dependency {{ax}}"
 """
+
 
 _CONFIRM = """
 run_cmd IO.println s!"checked with Lean {Lean.versionString}"
@@ -67,9 +73,7 @@ class CheckerProtocolError(ValueError):
 
 
 def _check(source: str, root: Path, timeout: float) -> str:
-    if not all(
-        (root / f"Structax/{name}.lean").is_file() for name in ("CheckedSolve", "CheckedProduct")
-    ):
+    if not (root / "Structax.lean").is_file():
         raise CheckerUnavailable("Expected a built Structax Lean project at lean_root")
     try:
         version = (root / "lean-toolchain").read_text().strip().split(":v")[-1]
@@ -133,7 +137,7 @@ _PRIMITIVES = frozenset(
 )
 
 
-def _bindings(program):
+def _bindings(program: Program, primitives: frozenset[str] = _PRIMITIVES):
     """Reject substitutions, callback execution and region boundaries before lowering."""
     backend = by_name("numpy")
     defined = set(program.inputs)
@@ -144,7 +148,7 @@ def _bindings(program):
         op = ins.op
         spec = CORE.specs.get(op)
         if (
-            op not in _PRIMITIVES
+            op not in primitives
             or spec is None
             or spec.body is not None
             or spec.region
@@ -165,6 +169,19 @@ def _bindings(program):
     if any(v not in defined for record in program.results for v in record.leaves()):
         raise ValueError("The checked program changed or contains an unbound result")
     return tuple(functions.items())
+
+
+def _result(
+    value: np.ndarray | tuple[np.ndarray, ...], status: np.ndarray, diagnostics: Diagnostics
+) -> Result:
+    """Preserve the kernel's own diagnostics and per-column failure mask."""
+    return Result(
+        value,
+        status,
+        diagnostics,
+        _masked=True,
+        status_axes=("column",) if status.shape else (),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,7 +284,7 @@ def _proof(layout: InputLayout, program: Program, targets: tuple[Target, ...]) -
             source, step = product_source(query, local, program)
             required = _PRODUCT.replace("FACTORS", query).replace("TERM", step.term())
             products.append((target.output, step))
-        checked = source.removeprefix(IMPORTS) + required + _AUDIT
+        checked = source.removeprefix(IMPORTS) + required + _audit("checked", "bounded")
         if isinstance(layout.tree, tuple):
             name = "Output" + "_".join(str(t.output) for t in group)
             parts.extend((f"namespace {name}", checked, f"end {name}"))
@@ -319,17 +336,71 @@ def bound_obligations(
 
 
 @dataclass(frozen=True, slots=True, init=False)
-class _CheckedProgram:
-    """One frozen execution, with an independent obligation for each selected output."""
+class _CheckedExecution:
+    """Freeze once before lowering. Recheck the same binding before each execution."""
 
-    targets: tuple[Target, ...]
-    _products: tuple[tuple[int, Step], ...] = field(repr=False)
+    _primitives: ClassVar[frozenset[str]]
     source: str = field(repr=False)
     lean_version: str
     fingerprint: str
     _layout: InputLayout = field(repr=False)
     _program: Program = field(repr=False)
     _kernels: tuple[tuple[str, Callable], ...] = field(repr=False)
+
+    def _freeze(self, layout: InputLayout, program: Program, timeout: float) -> float:
+        if not isfinite(timeout) or timeout <= 0:
+            raise ValueError("Lean timeout must be finite and positive")
+        deadline = monotonic() + timeout
+        frozen = replace(deepcopy(program))
+        object.__setattr__(self, "_layout", deepcopy(layout))
+        object.__setattr__(self, "_program", frozen)
+        object.__setattr__(self, "_kernels", _bindings(frozen, self._primitives))
+        return deadline
+
+    def _certify(self, source: str, lean_root: str | Path, deadline: float) -> None:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Lean verification timed out while preparing the proof")
+        version = _check(source, Path(lean_root), remaining)
+        object.__setattr__(self, "source", source)
+        object.__setattr__(self, "lean_version", version)
+        object.__setattr__(self, "fingerprint", self._digest())
+
+    def _witnesses(self) -> tuple[str, ...]:
+        return ()
+
+    def _digest(self):
+        parts = (
+            self.lean_version,
+            CORE.fingerprint,
+            *self._witnesses(),
+            program_fingerprint(self._program, layout=self._layout),
+            self.source,
+        )
+        return sha256("\0".join(parts).encode()).hexdigest()
+
+    def _inputs(self, query: Query | tuple[Query, ...]) -> tuple[np.ndarray, ...]:
+        layout, arrays = separate_inputs(query)
+        if layout != self._layout or any(type(x) is not np.ndarray for x in arrays):
+            raise ValueError("The query differs from the checked NumPy program")
+        if (
+            _bindings(self._program, self._primitives) != self._kernels
+            or self._digest() != self.fingerprint
+        ):
+            raise ValueError("The checked program or its kernels changed")
+        return tuple(x.copy() for x in arrays)
+
+    def __reduce__(self):
+        raise TypeError("Save the original plan and check it again after loading")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class _CheckedProgram(_CheckedExecution):
+    """One frozen execution with a conditional bound for each selected output."""
+
+    _primitives = _PRIMITIVES
+    targets: tuple[Target, ...]
+    _products: tuple[tuple[int, Step], ...] = field(repr=False)
 
     def __init__(
         self,
@@ -340,41 +411,15 @@ class _CheckedProgram:
         lean_root: str | Path,
         timeout: float,
     ):
-        if not isfinite(timeout) or timeout <= 0:
-            raise ValueError("Lean timeout must be finite and positive")
-        start = monotonic()
-        layout = deepcopy(layout)
-        program = replace(deepcopy(program))
-        targets = checked_targets(layout, outputs)
-        functions = _bindings(program)
-        proof = _proof(layout, program, targets)
-        source = proof.source
-        remaining = timeout - (monotonic() - start)
-        if remaining <= 0:
-            raise TimeoutError("Lean verification timed out while preparing the proof")
-        version = _check(source, Path(lean_root), remaining)
+        deadline = self._freeze(layout, program, timeout)
+        targets = checked_targets(self._layout, outputs)
+        proof = _proof(self._layout, self._program, targets)
         object.__setattr__(self, "targets", targets)
         object.__setattr__(self, "_products", proof.products)
-        object.__setattr__(self, "_layout", layout)
-        object.__setattr__(self, "_program", program)
-        object.__setattr__(self, "_kernels", functions)
-        object.__setattr__(self, "source", source)
-        object.__setattr__(self, "lean_version", version)
-        object.__setattr__(self, "fingerprint", self._digest())
+        self._certify(proof.source, lean_root, deadline)
 
-    def _digest(self):
-        parts = (
-            self.lean_version,
-            CORE.fingerprint,
-            repr(self.targets),
-            repr(self._products),
-            program_fingerprint(self._program, layout=self._layout),
-            self.source,
-        )
-        return sha256("\0".join(parts).encode()).hexdigest()
-
-    def __reduce__(self):
-        raise TypeError("Save the original plan and check it again after loading")
+    def _witnesses(self) -> tuple[str, ...]:
+        return repr(self.targets), repr(self._products)
 
     @property
     def rational_entries(self) -> int:
@@ -398,12 +443,7 @@ class _CheckedProgram:
 
     def run(self, query: Query | tuple[Query, ...], /) -> VerifiedRun:
         """Execute once and return results and deterministic bounds."""
-        layout, arrays = separate_inputs(query)
-        if layout != self._layout or any(type(x) is not np.ndarray for x in arrays):
-            raise ValueError("The query differs from the checked NumPy program")
-        if _bindings(self._program) != self._kernels or self._digest() != self.fingerprint:
-            raise ValueError("The checked program or its kernels changed")
-        inputs = tuple(x.copy() for x in arrays)
+        inputs = self._inputs(query)
         products = dict(self._products)
         backend = by_name("numpy")
         observations = Observations(self._program, inputs, tuple(products.values()))
@@ -433,12 +473,8 @@ class _CheckedProgram:
                 answer, bounds = checked[i]
             else:
                 bounds = None
-                answer = Result(
-                    record.value,
-                    record.status,
-                    Diagnostics(**dict(record.diagnostics)),
-                    _masked=True,
-                    status_axes=("column",) if record.status.shape else (),
+                answer = _result(
+                    record.value, record.status, Diagnostics(**dict(record.diagnostics))
                 )
             answers.append(answer)
             evidence.append(bounds)
