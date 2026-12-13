@@ -1,0 +1,141 @@
+"""Compare real generated obligations to independently built, pinned Lean statements."""
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+LEAN = Path("lean").resolve()
+REFERENCE = "d950540d936e6d75562e6c4b472128d0f9bde01a"
+MODULE = "StructaxContracts"
+CONFIG = HERE / "comparator.json"
+# Lake.Check.primitiveTargets and builtinTargets for the pinned toolchain.
+# Lean refuses an incomplete challenge export, even for unrelated primitives.
+PRIMITIVES = """
+Quot Quot.mk Quot.lift Quot.ind Nat.add Nat.sub Nat.mul Nat.pow Nat.gcd Nat.div Nat.mod
+Nat.beq Nat.ble Nat.land Nat.lor Nat.xor Nat.shiftLeft Nat.shiftRight String.ofList
+Char.ofNat List eagerReduce Nat String String.mk Char optParam autoParam semiOutParam outParam
+""".split()
+
+
+def reference(project: Path) -> Path:
+    """Export the trusted project before judging the candidate in Lake's sandbox."""
+    config = json.loads(CONFIG.read_text())
+    for name in (
+        "lean-toolchain",
+        "lake-manifest.json",
+        "lakefile.toml",
+        "Structax/CheckedProduct.lean",
+        "Structax/CheckedSolve.lean",
+        "Structax/ErrorBounds/Diagonal.lean",
+        "Structax/ErrorBounds/Product.lean",
+        "Structax/ErrorBounds/Solve.lean",
+    ):
+        data = subprocess.check_output(["git", "show", f"{REFERENCE}:lean/{name}"])
+        if name in ("lean-toolchain", "lake-manifest.json") and data != (LEAN / name).read_bytes():
+            raise ValueError(f"Review the comparison baseline before changing {name}")
+        path = project / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(data)
+    with (project / "lakefile.toml").open("a") as file:
+        file.write(f'\n[[lean_lib]]\nname = "{MODULE}"\n')
+    (project / f"{MODULE}.lean").write_bytes((HERE / "Challenge.lean").read_bytes())
+    (project / ".lake").mkdir()
+    (project / ".lake/packages").symlink_to((LEAN / ".lake/packages").resolve(strict=True))
+    subprocess.run(["lake", "--wfail", "build", MODULE], cwd=project, check=True, timeout=900)
+    export = project / "reference.ndjson"
+    with export.open("wb") as output:
+        subprocess.run(
+            [
+                "lake",
+                "env",
+                "leanexport",
+                MODULE,
+                "--",
+                *PRIMITIVES,
+                *config["theorem_names"],
+                *config["permitted_axioms"],
+            ],
+            cwd=project,
+            check=True,
+            stdout=output,
+            timeout=300,
+        )
+    return export
+
+
+def compare(export: Path, source: str, rejection: str | None = None) -> None:
+    case = "real plans" if rejection is None else f"negative control ({rejection})"
+    print(f"Running Lean Comparator for {case}", flush=True)
+    path = LEAN / ".lake/comparator" / f"{MODULE}.lean"
+    path.parent.mkdir(exist_ok=True)
+    with path.open("x") as file:
+        file.write(source)
+    try:
+        result = subprocess.run(
+            ["lake", "comparator", f"--config={CONFIG}", f"--challenge-from-export={export}"],
+            cwd=LEAN,
+            text=True,
+            capture_output=True,
+            timeout=900,
+        )
+    finally:
+        path.unlink()
+    log = result.stdout + result.stderr
+    if rejection is None:
+        if (
+            result.returncode == 0
+            and "Lean default kernel accepts the solution" in log
+            and "Your solution is okay!" in log
+        ):
+            print("Kernel replay accepted all targets.", flush=True)
+            return
+    elif result.returncode == 1 and f"error: {rejection}" in result.stderr.splitlines():
+        print(f"Confirmed rejection: {rejection}", flush=True)
+        return
+    raise RuntimeError(f"Unexpected Comparator result for {case} (exit {result.returncode})\n{log}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate", type=Path, help="Lean source from the separate producer job")
+    args = parser.parse_args()
+    if args.candidate is None:
+        source = subprocess.check_output(
+            [sys.executable, "-I", HERE / "emit.py"], text=True, timeout=300
+        )
+    else:
+        source = args.candidate.read_text()
+    with TemporaryDirectory() as directory:
+        export = reference(Path(directory))
+        compare(export, source)
+        compare(
+            export,
+            source.replace("theorem symbolic_action ", "theorem symbolic_action (_extra : True) "),
+            "Challenge and solution theorem statement do not match: 'symbolic_action'",
+        )
+        # Code 1 and code 2 both fail the success equivalence. The definition
+        # itself must remain fixed, even though the same Lean proof still works.
+        compare(
+            export,
+            source.replace("then 0 else 2", "then 0 else 1", 1),
+            "Const does not match between challenge and target 'Output0.status'",
+        )
+        compare(
+            export,
+            source.replace(
+                "theorem symbolic_action ",
+                "axiom illicit : ∀ p : Prop, p\ntheorem symbolic_action ",
+            ).replace(
+                "plan_equality_obligation_1 A x := rfl",
+                "plan_equality_obligation_1 A x := illicit _",
+            ),
+            "Illegal axiom detected: 'illicit'",
+        )
+
+
+if __name__ == "__main__":
+    main()

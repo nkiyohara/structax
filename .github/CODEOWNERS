@@ -10,6 +10,7 @@
 /scripts/run_tests.py @nkiyohara
 /scripts/theorem_index.py @nkiyohara
 /scripts/theorem_index.lean @nkiyohara
+/scripts/comparator/ @nkiyohara
 /lean/ @nkiyohara
 /src/structax/interop/lean/ @nkiyohara
 /scripts/check_distribution.py @nkiyohara

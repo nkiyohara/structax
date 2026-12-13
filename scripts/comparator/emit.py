@@ -1,0 +1,41 @@
+"""Emit the actual candidate in a separate process from the comparator driver."""
+
+from pathlib import Path
+
+import numpy as np
+
+import structax as stx
+from structax.interop import lean
+
+ROOT = Path("lean")
+
+
+def source() -> str:
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([3.0, 7.0]))
+        e = stx.diag(np.array([5.0, 8.0]))
+        b = np.array([[2.0, 3.0], [4.0, 5.0]])
+        queries = stx.solve(d, b), stx.diagonal(stx.inv(d @ e))
+        checked = lean.CheckedPlan(stx.plan(queries), lean_root=ROOT)
+        # Distinct storage and arbitrary entries in the emitted theorems.
+        dense = stx.apply(stx.dense(np.eye(2)) @ stx.dense(np.eye(2)), np.ones(2))
+        symbolic = stx.apply(stx.dense(np.eye(20)), np.ones(20))
+        proof = lean.prove(stx.plan((dense, symbolic)), ROOT)
+    (gap,) = proof.gaps
+    if gap.declaration != "plan_equality_obligation_1":
+        raise ValueError(f"Expected a symbolic action, got {gap!r}")
+    # A witness in this challenge does not promote a gap in the library.
+    witness = """
+theorem symbolic_action (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
+    plan_equality_obligation_1 A x := rfl
+"""
+    return (
+        "import Structax\n"
+        + checked.source
+        + proof.source.removeprefix("import Structax\n")
+        + witness
+    )
+
+
+if __name__ == "__main__":
+    print(source())
