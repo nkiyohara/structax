@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "818297a07004e205c883692a590fcfb84d8550042c60ac5038c415bcb414f0dd",
+  "source_sha256": "53ade01151334acfeae217fe33aef8581535f52394cdc79222917672546efb1d",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -314,6 +314,8 @@
     "Structax.Hypergraph.unitary_cancel",
     "Structax.Hypergraph.weighted_spider_fuse",
     "Structax.IR.PivotedSolve.solve",
+    "Structax.IR.Woodbury.Joint.logdet",
+    "Structax.IR.Woodbury.Joint.sound",
     "Structax.IR.Woodbury.sound",
     "Structax.IR.sound",
     "Structax.InverseCancellation.cancel_inverse_product",

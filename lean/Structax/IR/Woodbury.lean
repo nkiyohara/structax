@@ -51,14 +51,16 @@ def Gates.check (g : Gates) : Bool :=
 /-- The first three slots are symbolic actions, never formed n × n arrays. -/
 abbrev Start (Γ : List Shape) (n r : ℕ) := rect r r :: rect n n :: rect n n :: Γ
 
-structure Plan (Γ Δ Ω : List Shape) (n r m : ℕ) where
+structure Plan (Γ Δ Ω : List Shape) (n r m : ℕ) (G : Type := Gates) where
   prepare : Program (Start Γ n r) Δ
   core : Ref Δ (rect r r)
   projected : Ref Δ (rect r m)
   finish : Program (rect r m :: Δ) Ω
   answer : Ref Ω (rect n m)
   reapplied : Ref Ω (rect n m)
-  gates : Gates
+  gates : G
+
+variable {G : Type}
 
 def original : Env (Expr (Start Γ n r)) Γ :=
   fun x => .input (.prev (.prev (.prev x)))
@@ -66,11 +68,11 @@ def original : Env (Expr (Start Γ n r)) Γ :=
 def liftExpr {s : Shape} : Env (Expr (s :: Γ)) Γ := fun x => .input (.prev x)
 
 /-- Reuse the expressions from the first region below a fresh solve result. -/
-def Plan.after (p : Plan Γ Δ Ω n r m) :
+def Plan.after (p : Plan Γ Δ Ω n r m G) :
     Env (Expr (rect r m :: Start Γ n r)) (rect r m :: Δ) :=
   Env.bind (fun x => (p.prepare.expand x).subst liftExpr) (.input .here)
 
-def check (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m) : Bool :=
+def arithmetic (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m G) : Bool :=
   let eye : Expr (Start Γ n r) (rect r r) := .input .here
   let inv : Expr (Start Γ n r) (rect n n) := .input (.prev .here)
   let base : Expr (Start Γ n r) (rect n n) := .input (.prev (.prev .here))
@@ -87,8 +89,10 @@ def check (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m) : Bool :=
   decide ((p.prepare.expand p.core).normalize = core.normalize) &&
     decide ((p.prepare.expand p.projected).normalize = (w.mul rhs).normalize) &&
     decide (x.normalize = expected.normalize) &&
-    decide (ax.normalize = ((coefficient.subst liftExpr).mul x).normalize) &&
-    p.gates.check
+    decide (ax.normalize = ((coefficient.subst liftExpr).mul x).normalize)
+
+def check (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m) : Bool :=
+  arithmetic q p && p.gates.check
 
 abbrev diagonal (q : Query Γ n r m) (ρ : Env (Val K) Γ) := fun i => ρ q.diagonal i 0
 
@@ -102,12 +106,12 @@ noncomputable def initial (q : Query Γ n r m) (ρ : Env (Val K) Γ) :
 noncomputable def coefficient (q : Query Γ n r m) (ρ : Env (Val K) Γ) : Mat n n K :=
   Matrix.diagonal (diagonal q ρ) + q.left.eval ρ * q.right.eval ρ
 
-noncomputable def finalEnv (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m)
+noncomputable def finalEnv (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m G)
     (ρ : Env (Val K) Γ) (w : PivotedSolve r m K) : Env (Val K) Ω :=
   p.finish.run (Env.bind (s := rect r m) (p.prepare.run (initial q ρ)) w.solution)
 
 /-- No assumption about a failed column's arithmetic is needed. -/
-def Premises (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m) (ρ : Env (Val K) Γ)
+def Premises (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m G) (ρ : Env (Val K) Γ)
     (w : PivotedSolve r m K) (j : Fin m) : Prop :=
   let pre : Env (Val K) Δ := p.prepare.run (initial q ρ)
   (∀ i, diagonal q ρ i ≠ 0) ∧ w.Contracts (pre p.core) (pre p.projected) j
@@ -120,7 +124,7 @@ def Agrees (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m) (ρ : Env (Val K) Γ)
     coefficient q ρ * col (env p.answer) j = col (ρ q.rhs) j ∧
     col (env p.reapplied) j = col (ρ q.rhs) j)
 
-private lemma region (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m)
+private lemma region (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m G)
     (ρ : Env (Val K) Γ) (w : PivotedSolve r m K) {s : Shape} (x : Ref Ω s) :
     ((p.finish.expand x).subst p.after).eval
       (Env.bind (s := rect r m) (initial q ρ) w.solution) = finalEnv q p ρ w x := by
@@ -149,21 +153,29 @@ private lemma correction (d e : Mat n n K) (u : Mat n r K) (v : Mat r n K)
     inverse, Matrix.one_mul, ← Matrix.mul_assoc d, ← Matrix.mul_assoc d, inverse,
     Matrix.one_mul, sub_add_cancel]
 
-private lemma solve_column (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m)
-    (accepted : check q p = true) (ρ : Env (Val K) Γ)
+lemma core_eq (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m G)
+    (accepted : arithmetic q p = true) (ρ : Env (Val K) Γ) :
+    p.prepare.run (initial q ρ) p.core =
+      1 + q.right.eval ρ * (Matrix.diagonal (fun i => (diagonal q ρ i)⁻¹) * q.left.eval ρ) := by
+  simp only [arithmetic, Bool.and_eq_true, decide_eq_true_eq] at accepted
+  have c := Expr.match_sound _ _ accepted.1.1.1 (initial q ρ)
+  rw [congrFun (congrFun (p.prepare.eval_expand (initial q ρ)) _) p.core] at c
+  simpa only [Expr.eval, Expr.eval_subst, original, initial, Env.bind] using c
+
+lemma solve_column (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m G)
+    (accepted : arithmetic q p = true) (ρ : Env (Val K) Γ)
     (w : PivotedSolve r m K) (j : Fin m) (h : Premises q p ρ w j) :
     coefficient q ρ * col (finalEnv q p ρ w p.answer) j = col (ρ q.rhs) j ∧
     col (finalEnv q p ρ w p.reapplied) j = col (ρ q.rhs) j := by
-  simp only [check, Bool.and_eq_true, decide_eq_true_eq] at accepted
-  obtain ⟨⟨⟨⟨core, rhs⟩, answer⟩, action⟩, _⟩ := accepted
+  have c := core_eq q p accepted ρ
+  simp only [arithmetic, Bool.and_eq_true, decide_eq_true_eq] at accepted
+  obtain ⟨⟨⟨_, rhs⟩, answer⟩, action⟩ := accepted
   obtain ⟨hd, lu⟩ := h
-  have c := Expr.match_sound _ _ core (initial q ρ)
   have b := Expr.match_sound _ _ rhs (initial q ρ)
   have a := Expr.match_sound _ _ answer (Env.bind (s := rect r m) (initial q ρ) w.solution)
   have y := Expr.match_sound _ _ action (Env.bind (s := rect r m) (initial q ρ) w.solution)
   rw [region] at a
   rw [region, Expr.eval, region] at y
-  rw [congrFun (congrFun (p.prepare.eval_expand (initial q ρ)) _) p.core] at c
   rw [congrFun (congrFun (p.prepare.eval_expand (initial q ρ)) _) p.projected] at b
   simp only [c, b] at lu
   simp only [Expr.eval_subst, Expr.eval, original, liftExpr, initial, Env.bind,
@@ -186,12 +198,12 @@ the returned value solves the original system and the residual uses its RHS. -/
 theorem sound (q : Query Γ n r m) (p : Plan Γ Δ Ω n r m) (accepted : check q p = true)
     (ρ : Env (Val K) Γ) (w : PivotedSolve r m K) (t : Tests) (j : Fin m)
     (h : t.code = 0 → Premises q p ρ w j) : Agrees q p ρ w t j := by
-  have status := (Bool.and_eq_true _ _ |>.mp accepted).2
+  obtain ⟨equations, status⟩ := Bool.and_eq_true _ _ |>.mp accepted
   unfold Gates.check at status
   have wires := of_decide_eq_true status t.base t.factors t.pivots t.residual t.finite
   change p.gates.matches t = true at wires
   simp only [Gates.matches, Bool.and_eq_true, beq_iff_eq] at wires
   exact ⟨wires.1.1, wires.1.2, wires.2, fun ok =>
-    solve_column q p accepted ρ w j (h (wires.1.2.symm.trans ok))⟩
+    solve_column q p equations ρ w j (h (wires.1.2.symm.trans ok))⟩
 
 end Structax.IR.Woodbury

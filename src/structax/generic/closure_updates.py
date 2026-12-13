@@ -82,7 +82,9 @@ _HAYNSWORTH = (
 def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
     """For positive definite A, put G = Uᴴ A⁻¹ U. Then A + U C Uᴴ is positive definite
     exactly when I + G¹ᐟ² C G¹ᐟ² is. Their log determinants differ by log det A.
-    For C = s I the small matrix simplifies to I + s G."""
+    For C = s I the small matrix simplifies to I + s G.
+    For a positive diagonal base and C = I, `Structax.IR.Woodbury.Joint.logdet`
+    derives this value from the lower triangle of the solve's Cholesky factor."""
     base, basis, middle, right, weight = weighted_lowrank_parts(a, choice)
     _require_positive_base(base, basis, right)
     small = positive_capacitance(base, basis, middle, right, weight)
@@ -114,7 +116,12 @@ def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
     proof="Structax.Updates.matrix_determinant_lemma",
 )
 def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
-    """Use the determinant lemma for a positive definite sum with separate thin factors."""
+    """Use the determinant lemma for a positive definite sum with separate thin factors.
+
+    On the shared diagonal-base LU route, `Structax.IR.Woodbury.Joint.sound`
+    checks the reductions and permutation used with the solve. The sign test
+    cannot establish the full positive-definite promise.
+    """
     base, left, middle, right, weight = weighted_lowrank_parts(a, choice)
     if adjoint_update_bases(left, right) and positive_definite in core.properties_of(base):
         raise Unsupported("matching adjoints use the Hermitian capacitance matrix")
