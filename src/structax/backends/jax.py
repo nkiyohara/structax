@@ -447,7 +447,7 @@ class _TangentTree:
         )
 
 
-_registered = set()
+_registered: set[type] = set()
 _bands = Recurrences(jnp, jax.lax.scan, asarray=jnp.asarray)
 _krylov = Krylov(
     jnp,

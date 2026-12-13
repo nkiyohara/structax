@@ -117,7 +117,7 @@ def _bind(fn, state, bind_factory):
 
 
 def _captures(fn, seen=()):
-    found = []
+    found: list[tuple[str, str | int, Any]] = []
     for index, cell in enumerate(fn.__closure__ or ()):
         try:
             found.append(("cell", index, cell.cell_contents))

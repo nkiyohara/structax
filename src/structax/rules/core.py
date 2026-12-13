@@ -85,8 +85,8 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
     saved = (
         memo.setdefault(rules._memo_token, {}) if memo is not None and provenance is None else {}
     )
-    known = {}
-    active = set()
+    known: dict[Operator, frozenset[Property]] = {}
+    active: set[Operator] = set()
     cyclic = False
 
     def visit(operator, parent=None):

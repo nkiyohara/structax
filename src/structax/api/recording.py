@@ -167,7 +167,7 @@ class PlanRecording:
     @property
     def duplicate_factorizations(self) -> tuple[DuplicateFactorization, ...]:
         """Repeated forms whose operands share the same input array objects and structure."""
-        locations = {}
+        locations: dict[tuple, list[str]] = {}
         for call, identities in self._runs:
             plan = call.plan
             # Form operands use the assembled program's SSA values. Input slot

@@ -16,9 +16,11 @@ import numpy as np
 from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
-from ..result import Diagnostics, Result, ResultRuntime
+from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
 from .base import Backend, array_namespace, is_torch_array, working_dtype
 
+_backends: dict[str, Backend] = {}
+prng_key: type | None
 try:
     from .jax import JAX, physical_dtype
 except ModuleNotFoundError as exc:
@@ -26,15 +28,16 @@ except ModuleNotFoundError as exc:
         raise
     prng_key = None
     physical_dtype = np.dtype
-    _backends = {}
 else:
-    from jax.dtypes import prng_key
+    from jax import dtypes
+
+    prng_key = dtypes.prng_key
 
     # Register JAX pytrees before callers pass them to a JAX transformation.
     _backends = {"jax": JAX()}
 
-_selected = ContextVar("structax_backend", default=None)
-_roots = set()
+_selected: ContextVar[str | None] = ContextVar("structax_backend", default=None)
+_roots: set[type] = set()
 _registration = RLock()
 
 
@@ -233,6 +236,7 @@ def by_name(name: str) -> Backend:
         raise ValueError(f"Unknown backend {name!r}")
     with _registration:
         if name not in _backends:
+            backend: Backend
             try:
                 if name == "torch":
                     from .torch import Torch
@@ -387,13 +391,13 @@ def _checkify(status, message):
     checkify.check(jnp.all(jnp.asarray(status) == 0), message)
 
 
-ResultRuntime.native_backend_of = staticmethod(native_backend_of)
-ResultRuntime.canonical_dtype = staticmethod(canonical_dtype)
-ResultRuntime.array_namespace = staticmethod(array_namespace)
-ResultRuntime.status_reference = staticmethod(status_reference)
 if "jax" in _backends:
     from jax import tree_util
 
-    ResultRuntime.tree = tree_util
-    ResultRuntime.checkify = staticmethod(_checkify)
+    _results = ResultRuntime(
+        native_backend_of, array_namespace, canonical_dtype, status_reference, tree_util, _checkify
+    )
+else:
+    _results = ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
+install_result_runtime(_results)
 register_kinds(Result, Diagnostics)

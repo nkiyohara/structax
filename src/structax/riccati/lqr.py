@@ -95,7 +95,7 @@ def finite_horizon_lqr(
     Returns:
         A `FiniteHorizonLQR`, or its checked `Result` with `.results(...)`.
     """
-    values = (
+    arguments = (
         a,
         b,
         q,
@@ -108,8 +108,8 @@ def finite_horizon_lqr(
         offset,
         x0,
     )
-    backend = backend_of(*values)
-    values = tuple(None if v is None else backend.asarray(v) for v in values)
+    backend = backend_of(*arguments)
+    values = tuple(None if v is None else backend.asarray(v) for v in arguments)
     (
         a,
         b,

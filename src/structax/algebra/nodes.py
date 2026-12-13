@@ -85,6 +85,11 @@ class TensorNode(PyTreeNode):
             raise ValueError("an isometric map needs at least as many rows as columns")
 
     @property
+    def dtype(self):
+        """The scalar type of the stored generator is unchanged by orientation."""
+        return self.value.dtype
+
+    @property
     def promises(self):
         return self.properties
 

@@ -26,48 +26,83 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 """
 
 import enum
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from dataclasses import field as dataclass_field
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, Protocol, TypeVar
 
 import numpy as np
 from array_api_compat import numpy as np_api
 
 from .errors import NumericalError
-from .fields import PyTreeNode, copy_structure, is_structure, map_container, static, status_metadata
+from .fields import (
+    PyTreeNode,
+    copy_structure,
+    dataclass_fields,
+    is_structure,
+    map_container,
+    static,
+    status_metadata,
+)
 
 Array = Any
 T = TypeVar("T")
 
 
-class ResultRuntime:
-    """Array operations supplied by the executing backend package.
-
-    Plain NumPy results also work before a backend has been imported.
-    """
-
-    tree = None
-    array_namespace = staticmethod(lambda *args: np_api)
-    canonical_dtype = staticmethod(np.dtype)
-    status_reference = staticmethod(lambda codes: None)
-    is_concrete = staticmethod(lambda x: True)
-    is_compiling = staticmethod(lambda: False)
-    asarray = staticmethod(lambda x, *, like: np.asarray(x))
+class _Host:
+    """Operations needed before backend registration for plain NumPy results."""
 
     @staticmethod
-    def native_backend_of(value):
-        return ResultRuntime
+    def is_concrete(value):
+        return True
 
     @staticmethod
-    def checkify(status, message):
-        raise RuntimeError("checkify requires the JAX backend")
+    def is_compiling():
+        return False
+
+    @staticmethod
+    def asarray(x, *, like):
+        return np.asarray(x)
 
     @staticmethod
     def assert_status(status, message, fail):
         code = np.max(status, initial=0)
         if code:
             fail(code)
+
+
+def _no_checkify(status, message):
+    raise RuntimeError("checkify requires the JAX backend")
+
+
+class _Trees(Protocol):
+    def tree_leaves(self, tree: Any, is_leaf: Callable | None = None) -> list[Any]: ...
+    def tree_flatten_with_path(
+        self, tree: Any, is_leaf: Callable | None = None
+    ) -> tuple[list[tuple[Any, Any]], Any]: ...
+    def keystr(self, keys: Any) -> str: ...
+    def tree_unflatten(self, treedef: Any, leaves: Any) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ResultRuntime:
+    """Backend operations installed as a single immutable result policy."""
+
+    native_backend_of: Callable[[Any], Any] = lambda value: _Host
+    array_namespace: Callable[..., Any] = lambda *args: np_api
+    canonical_dtype: Callable[[Any], np.dtype | str] = np.dtype
+    status_reference: Callable[[Any], Any] = lambda codes: None
+    tree: _Trees | None = None
+    checkify: Callable[[Any, str], None] = _no_checkify
+
+
+_runtime = ResultRuntime()
+
+
+def install_result_runtime(runtime: ResultRuntime) -> None:
+    """Publish a complete policy when loading the backend registry."""
+    global _runtime
+    _runtime = runtime
 
 
 class Status(enum.IntEnum):
@@ -103,7 +138,7 @@ def _failed_status(code, diagnostics=None, path=None):
 
 
 def _dtype(value):
-    return ResultRuntime.canonical_dtype(value if hasattr(value, "dtype") else type(value))
+    return _runtime.canonical_dtype(value if hasattr(value, "dtype") else type(value))
 
 
 def _summary(value):
@@ -119,15 +154,15 @@ def _summary(value):
             + "("
             + ", ".join(
                 f"{field.name}={_summary(getattr(value, field.name))}"
-                for field in fields(value)
+                for field in dataclass_fields(type(value))
                 if not field.metadata.get("static")
             )
             + ")"
         )
     if isinstance(value, tuple):
         return "(" + ", ".join(map(_summary, value)) + ("," if len(value) == 1 else "") + ")"
-    if not hasattr(value, "shape") and not is_structure(value) and ResultRuntime.tree is not None:
-        leaves = ResultRuntime.tree.tree_leaves(value, is_leaf=lambda v: isinstance(v, Result))
+    if not hasattr(value, "shape") and not is_structure(value) and _runtime.tree is not None:
+        leaves = _runtime.tree.tree_leaves(value, is_leaf=lambda v: isinstance(v, Result))
         if any(leaf is not value for leaf in leaves):
             return type(value).__name__ + "(" + ", ".join(map(_summary, leaves)) + ")"
     return f"{tuple(getattr(value, 'shape', ()))} {_dtype(value)}"
@@ -136,7 +171,7 @@ def _summary(value):
 def _is_concrete(value):
     if isinstance(value, (int, float, complex, np.generic)):
         return True
-    return ResultRuntime.native_backend_of(value).is_concrete(value)
+    return _runtime.native_backend_of(value).is_concrete(value)
 
 
 def _concrete_reduction(value, reduce):
@@ -327,18 +362,18 @@ class Result(PyTreeNode, Generic[T]):
         if self.diagnostics.origin:
             message += f" at {self.diagnostics.origin}"
         if mode == "checkify":
-            ResultRuntime.checkify(self.status, message)
+            _runtime.checkify(self.status, message)
             return self.value
         if mode == "assert":
             diagnostics = self.diagnostics._concrete()
-            ResultRuntime.native_backend_of(self.status).assert_status(
+            _runtime.native_backend_of(self.status).assert_status(
                 self.status, message, lambda code: _failed_status(code, diagnostics, path)
             )
             return self.value
         if not _is_concrete(self.status):
             if mode == "auto":
                 diagnostics = self.diagnostics._concrete()
-                ResultRuntime.native_backend_of(self.status).check_traced_status(
+                _runtime.native_backend_of(self.status).check_traced_status(
                     self.status, lambda code: _failed_status(code, diagnostics, path)
                 )
                 return self.value
@@ -370,7 +405,7 @@ def worst_status(tree, /):
                 codes.append(code.max() if getattr(code, "shape", ()) else code)
             visit(node.value)
         elif isinstance(node, PyTreeNode):
-            for item in fields(node):
+            for item in dataclass_fields(type(node)):
                 if not item.metadata.get("static"):
                     visit(getattr(node, item.name))
         elif isinstance(node, Mapping):
@@ -381,20 +416,20 @@ def worst_status(tree, /):
                 visit(child)
         elif not is_structure(node) and not hasattr(node, "shape"):
             # Honor user-defined JAX pytree containers as well as Structured records.
-            if ResultRuntime.tree is None:
+            if _runtime.tree is None:
                 return
 
-            for child in ResultRuntime.tree.tree_leaves(
+            for child in _runtime.tree.tree_leaves(
                 node, is_leaf=lambda value: isinstance(value, Result)
             ):
                 if child is not node:
                     visit(child)
 
     visit(tree)
-    like = ResultRuntime.status_reference(codes)
+    like = _runtime.status_reference(codes)
     if like is not None:
-        xp = ResultRuntime.array_namespace(like)
-        backend = ResultRuntime.native_backend_of(like)
+        xp = _runtime.array_namespace(like)
+        backend = _runtime.native_backend_of(like)
         return xp.max(xp.stack([backend.asarray(c, like=like) for c in codes]))
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
 
@@ -430,19 +465,19 @@ def _nan_leaf(value, result, path):
     is_array = hasattr(value, "dtype")
     if not is_array and not isinstance(value, (float, int, complex)):
         return value
-    xp = ResultRuntime.array_namespace(value) if is_array else np_api
+    xp = _runtime.array_namespace(value) if is_array else np_api
     dtype = value.dtype if is_array else _dtype(value)
     if xp.isdtype(dtype, ("bool", "integral")):
         result._unwrap(
-            "assert" if ResultRuntime.native_backend_of(status).is_compiling() else "auto", path
+            "assert" if _runtime.native_backend_of(status).is_compiling() else "auto", path
         )
         return value
     if result._masked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
     arrays = [v for v in (value, status) if hasattr(v, "shape")]
-    xp = ResultRuntime.array_namespace(*arrays) if arrays else np
+    xp = _runtime.array_namespace(*arrays) if arrays else np
     like = arrays[0] if arrays else None
-    ok = ResultRuntime.native_backend_of(like).asarray(status == 0, like=like)
+    ok = _runtime.native_backend_of(like).asarray(status == 0, like=like)
     # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
         shape = tuple(value.shape)
@@ -479,9 +514,7 @@ def _map_results(tree, errors):
         if isinstance(node, Result):
             if errors == "raise":
                 mode = (
-                    "assert"
-                    if ResultRuntime.native_backend_of(node.status).is_compiling()
-                    else "auto"
+                    "assert" if _runtime.native_backend_of(node.status).is_compiling() else "auto"
                 )
                 return visit(node._unwrap(mode, path), path=path)
             if errors == "validate_nan":
@@ -496,7 +529,7 @@ def _map_results(tree, errors):
             return node
         if isinstance(node, PyTreeNode):
             result = node
-            for field in fields(node):
+            for field in dataclass_fields(type(node)):
                 if field.metadata.get("static"):
                     continue
                 old = getattr(node, field.name)
@@ -516,7 +549,7 @@ def _map_results(tree, errors):
                 return node
             return map_container(node, child_at)
         if not is_structure(node) and not hasattr(node, "shape"):
-            tree_api = ResultRuntime.tree
+            tree_api = _runtime.tree
             if tree_api is None:
                 return node
             leaves, definition = tree_api.tree_flatten_with_path(

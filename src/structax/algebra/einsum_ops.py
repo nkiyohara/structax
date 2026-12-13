@@ -22,6 +22,7 @@ from ..operators.base import as_tensor_network
 from ..properties import hermitian
 from .canonical import merge_axis, sum_space
 from .network import TensorNetwork
+from .nodes import TensorNode, Wire
 from .space import Axis, Signature, TensorSpace, normalize_axis_positions
 from .topology import Partition
 
@@ -228,7 +229,9 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
     if not operands or len(terms) != len(operands):
         raise ValueError(f"expected {len(terms)} operands for {lhs!r}, got {len(operands)}")
 
-    factors, wires, occurrences = [], [], defaultdict(list)
+    factors: list[TensorNode] = []
+    wires: list[Wire] = []
+    occurrences: defaultdict[str | int, list[int]] = defaultdict(list)
     scalar = 1
     for term, operand in zip(terms, operands, strict=True):
         width = len(term.replace("...", ""))
@@ -239,7 +242,7 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
         ports = g.output_ports + g.input_ports
         labels = _labels(term, rank=len(ports))
         offset = len(wires)
-        local_sizes = {}
+        local_sizes: dict[str | int, int] = {}
         for label, w in zip(labels, ports, strict=True):
             size = g.wires[w].axis.size
             if local_sizes.setdefault(label, size) != size:

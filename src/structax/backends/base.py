@@ -8,6 +8,7 @@ from typing import Any, Protocol
 import numpy as np
 from array_api_compat import array_namespace as compat_namespace
 
+from ..errors import Unsupported
 from .array_api import component_abs as component_abs
 from .array_api import inexact_routine as inexact_routine
 from .array_api import sum_squares as sum_squares
@@ -99,6 +100,7 @@ class Backend(Protocol):
     @staticmethod
     def require_storage_dtype(dtype):
         """Reject a cast if the runtime would silently choose a different dtype."""
+        return None
 
     @staticmethod
     def put_on_device(value, device):
@@ -108,6 +110,7 @@ class Backend(Protocol):
     @staticmethod
     def synchronize(value):
         """Wait for the computation producing this value, if asynchronous."""
+        return None
 
     @staticmethod
     def no_grad():
@@ -119,7 +122,7 @@ class Backend(Protocol):
         """The default real floating dtype of this backend."""
 
     @staticmethod
-    def stop_gradient(x: Array) -> Array:
+    def stop_gradient(x: Array, /) -> Array:
         """Return the same value with zero derivative through this operation."""
         return x
 
@@ -163,22 +166,22 @@ class Backend(Protocol):
         return indices
 
     @staticmethod
-    def polygamma(order: int, x: Array) -> Array:
+    def polygamma(order: int, x: Array, /) -> Array:
         """Return an integer-order derivative of the digamma function."""
 
     @staticmethod
-    def gammaln(x: Array) -> Array:
+    def gammaln(x: Array, /) -> Array:
         """Return the log of the absolute value of gamma, elementwise."""
 
     @staticmethod
-    def while_loop(predicate: Callable, body: Callable, state: Any) -> Any:
+    def while_loop(predicate: Callable, body: Callable, state: Any, /) -> Any:
         """Apply `body` while `predicate(state)` holds."""
         while predicate(state):
             state = body(state)
         return state
 
     @staticmethod
-    def cond(predicate: Array, yes: Callable, no: Callable) -> Any:
+    def cond(predicate: Array, yes: Callable, no: Callable, /) -> Any:
         """Evaluate one branch of a conditional on an array scalar."""
         return yes() if predicate else no()
 
@@ -190,32 +193,32 @@ class Backend(Protocol):
     @staticmethod
     def tree_flatten(tree: Any):
         """Return native leaves and a structure with an unflatten method."""
-        raise NotImplementedError
+        raise Unsupported("This backend has no native tree registry")
 
     @staticmethod
-    def tree_map(function: Callable, tree: Any, *rest: Any):
+    def tree_map(function: Callable, tree: Any, /, *rest: Any):
         """Transform corresponding leaves in the native registry's order."""
-        raise NotImplementedError
+        raise Unsupported("This backend has no native tree map")
 
     @staticmethod
     def state_array(value: Any):
         """Accept one state leaf without converting arrays from a different backend."""
-        raise NotImplementedError
+        raise Unsupported("This backend cannot transform state leaves")
 
     def map_leading(self, function, arguments, axes, *, count, like):
         """Map independent calls over specified leading axes, preserving shared arguments."""
-        raise NotImplementedError
+        raise Unsupported(f"No native mapping on {self.name}")
 
     def split_args(self, tree: Any) -> tuple[Callable, tuple[Any, ...]]:
         """Return a restorer and the dynamic leaves of an argument tree."""
-        raise NotImplementedError(f"Cannot split differentiable arguments on {self.name}")
+        raise Unsupported(f"Cannot split differentiable arguments on {self.name}")
 
     def cotangent_fill(self, tree: Any, fill: float) -> Any:
         """Fill inexact cotangents and supply the native zeros for exact leaves."""
-        raise NotImplementedError(f"Cannot build cotangents on {self.name}")
+        raise Unsupported(f"Cannot build cotangents on {self.name}")
 
     @staticmethod
-    def associative_scan(combine: Callable, elements: tuple[Array, ...]) -> tuple[Array, ...]:
+    def associative_scan(combine: Callable, elements: tuple[Array, ...], /) -> tuple[Array, ...]:
         """Inclusive prefixes along the leading axis, with a balanced reduction tree."""
         xp = array_namespace(elements[0])
 
@@ -343,7 +346,8 @@ class Backend(Protocol):
         """The derivative of `function` at `x` along `tangent`, by the backend's own
         forward mode. `like` provides the result structure for a zero derivative."""
 
-    def grad(self, function: Callable) -> Callable:
+    @staticmethod
+    def grad(function: Callable, /) -> Callable:
         """Return a function differentiating a scalar result with respect to argument zero."""
 
     def output_spec(

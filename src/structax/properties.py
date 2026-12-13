@@ -11,7 +11,7 @@ of positive definite maps is positive definite.
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
     from .operators import Operator
@@ -88,7 +88,10 @@ def require_operator(name: str, x: object) -> None:
         )
 
 
-def assume(a: "Operator", *properties: Property) -> "Operator":
+_Operator = TypeVar("_Operator", bound="Operator")
+
+
+def assume(a: _Operator, *properties: Property) -> _Operator:
     """`a` with the promise that it has `properties`.
 
     The promise belongs to this expression, not to its parts: `assume(A + B,

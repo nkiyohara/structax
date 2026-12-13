@@ -6,6 +6,7 @@
 /pyproject.toml @nkiyohara
 /scripts/check_test_contracts.py @nkiyohara
 /scripts/check_test_results.py @nkiyohara
+/scripts/check_typing.py @nkiyohara
 /scripts/run_tests.py @nkiyohara
 /scripts/theorem_index.py @nkiyohara
 /scripts/theorem_index.lean @nkiyohara

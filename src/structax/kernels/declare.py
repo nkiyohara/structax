@@ -6,7 +6,7 @@ from functools import partial, wraps
 from inspect import signature
 from math import prod
 from numbers import Number
-from typing import Any, Literal, NamedTuple, Protocol
+from typing import Any, Literal, NamedTuple, Protocol, cast
 
 import numpy as np
 
@@ -158,6 +158,25 @@ def _validate_keys(name, inputs, positions):
             raise TypeError(f"{name} cannot use a random key as a numerical operand")
 
 
+class DeclaredKernel(Protocol):
+    """A kernel after decoration, including its dispatch and work contracts."""
+
+    result: Callable
+    flops: Callable
+    memory: Callable | None
+    kind: Literal["factorization", "iteration"] | None
+    depth: Callable | None
+    kernel_class: str | Callable[..., str]
+    key_positions: tuple[int, ...]
+    regions: Callable[..., tuple[RegionArgument, ...]]
+    per_column_status: bool
+    describe: Callable
+    tracing: Callable[[], bool]
+    spec: KernelSpec
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any: ...
+
+
 def kernel(
     *,
     name: str | None = None,
@@ -177,7 +196,7 @@ def kernel(
     portable: bool = True,
     combinations: tuple[tuple[str, ...], ...] = (),
     _portable: bool = False,
-) -> Callable[[Callable], Callable]:
+) -> Callable[[Callable], DeclaredKernel]:
     """Declare the function below as a kernel, using its function name by default.
 
     `result` gives the shapes and dtypes of the outputs from those of the arguments;
@@ -198,14 +217,14 @@ def kernel(
     if kind not in (None, "factorization", "iteration"):
         raise ValueError(f"Unknown kernel kind {kind!r}")
 
-    def declare(function: Callable) -> Callable:
+    def declare(function: Callable) -> DeclaredKernel:
         op = name or function.__name__
         parameters = tuple(signature(function).parameters)
 
         key_positions = tuple(i for i, arg in enumerate(parameters) if arg == "key")
 
         @wraps(function)
-        def call(*inputs, **static):
+        def dispatch(*inputs, **static):
             # Numerical promises unwrap here, before symbolic dispatch, so their
             # checks remain ordinary kernel instructions without upward imports.
             data = inputs[1:] if op == "where" else inputs
@@ -256,6 +275,7 @@ def kernel(
                 return values[0] if len(values) == 1 else tuple(values)
             return implementation(*inputs, **static)
 
+        call = cast(DeclaredKernel, dispatch)
         call.result, call.flops, call.memory, call.kind = result, flops, memory, kind
         call.depth, call.kernel_class = depth, kernel_class
         call.key_positions = key_positions

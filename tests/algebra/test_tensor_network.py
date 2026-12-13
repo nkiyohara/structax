@@ -32,6 +32,15 @@ def matrix(x, **kwargs):
     return atom(x, Signature(inputs=space(n), outputs=space(m)), **kwargs)
 
 
+def test_generator_dtype_tracks_storage_in_both_orientations():
+    stored = np.array([[1 + 2j, 3]], dtype=np.complex64)
+    network = matrix(stored)
+    for view in (network, network.H):
+        (generator,) = view.generators
+        assert generator.value is stored
+        assert generator.dtype == np.dtype(np.complex64)
+
+
 def test_tensor_space_size_is_the_product_of_axis_sizes():
     assert TensorSpace().size == 1
     assert space(2, 3).size == 6

@@ -887,23 +887,23 @@ def shifted_solves(
         methods = (method,) * len(shifts)
     if len(shifts) != len(methods):
         raise ValueError("specify one method for every shift")
-    group = tuple(
-        i
+    group = {
+        i: m
         for i, m in enumerate(methods)
         if type(m) is CG and m.preconditioner is None and b.ndim == 1 and int(b.shape[0])
-    )
+    }
 
     family = {}
     if len(group) > 1:
         shared_shifts = tuple(shifts[i] for i in group)
-        shared_methods = tuple(methods[i] for i in group)
+        shared_methods = tuple(group.values())
         family = {
             i: ShiftedSolve(
                 operator=a, vector=b, shifts=shared_shifts, methods=shared_methods, index=j
             )
             for j, i in enumerate(group)
         }
-    result = []
+    result: list[Query] = []
     for i, (shift, m) in enumerate(zip(shifts, methods, strict=True)):
         if i in family:
             result.append(family[i])

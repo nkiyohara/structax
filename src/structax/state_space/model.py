@@ -132,11 +132,13 @@ class LinearGaussianStateSpace(PyTreeNode):
             for a in (transitions, process_noise, observation_matrices, observation_noise)
         ]
         initial_covariance = form_entries(initial_covariance)
-        stationary = isinstance(initial_covariance, str)
-        if stationary:
+        if isinstance(initial_covariance, str):
             if initial_covariance != "stationary":
                 raise ValueError("the only named initial covariance is 'stationary'")
             initial_covariance = None
+            stationary = True
+        else:
+            stationary = False
         backend = backend_of(*values, initial_mean, initial_covariance)
         values = list(map(backend.asarray, values))
         xp = array_namespace(*values)

@@ -1,8 +1,10 @@
 """The public query entry points and an optional shape-checking example."""
 
+import runpy
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from textwrap import dedent
 
 import jax.numpy as jnp
@@ -50,7 +52,7 @@ def test_consumer_static_result_types(tmp_path, tool):
     if executable is None:
         pytest.skip(f"{tool} is needed for the consumer type check")
     if tool == "mypy":
-        checker = [executable, "--python-executable", sys.executable, "--follow-imports=silent"]
+        checker = [executable, "--python-executable", sys.executable]
     else:
         checker = [executable, "--pythonpath", sys.executable]
 
@@ -181,3 +183,16 @@ def test_query_containers_accept_mappings_and_preserve_namedtuples():
         assert type(results["both"]) is pair
         np.testing.assert_array_equal(results["both"].product.unwrap(), [2, 3])
         assert results["both"].trace.unwrap() == 5
+
+
+def test_source_comparison_preserves_new_errors_and_multiplicity():
+    root = Path(__file__).resolve().parents[2]
+    errors = runpy.run_path(str(root / "scripts/check_typing.py"))["errors"]
+    old = dict(file="a.py", line=1, code="assignment", message="expected int", severity="error")
+    moved = dict(old, line=42)
+    before = errors([old, dict(old, severity="note")])
+    assert errors([moved]) == before
+    assert errors([old, moved]) - before == before
+    for change in (dict(file="b.py"), dict(code="return-value"), dict(message="expected str")):
+        after = errors([old | change])
+        assert after - before == after

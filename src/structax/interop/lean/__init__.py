@@ -275,7 +275,7 @@ def prove(
     candidates = tuple(selected_steps(assembled))
     rewrites = plan.rewrite_steps
     obligations, numerical = _coverage(plan, declared, candidates, assembled, rewrites)
-    uses = {}
+    uses: dict[str, list[str]] = {}
     for o in obligations:
         if o.theorem is not None:
             uses.setdefault(o.theorem, []).append(" ".join(o.rule.name.splitlines()))

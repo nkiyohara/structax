@@ -224,7 +224,7 @@ def save_operator(operator: Operator, path, *, codecs=None, library=None) -> Non
     if not isinstance(operator, Operator):
         raise TypeError("save_operator expects a Structax operator")
     arrays = {}
-    seen = {}
+    seen: dict[int, int] = {}
 
     def store(value):
         identity = id(value)

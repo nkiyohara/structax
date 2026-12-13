@@ -74,7 +74,7 @@ class TensorNetwork(Operator):
     wires: tuple[Wire, ...]
     output_ports: tuple[int, ...] = static()
     input_ports: tuple[int, ...] = static()
-    coefficient: Number = static(default=1)
+    coefficient: int | float | complex | Number = static(default=1)
     joins: InitVar[tuple[tuple[int, int], ...]] = ()
 
     _coefficients: tuple[_Coefficient, ...] = field(default=(), kw_only=True, repr=False)

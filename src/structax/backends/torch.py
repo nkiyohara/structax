@@ -947,7 +947,7 @@ class _EagerImplicit(_Implicit):
         return (outputs, *results), (None, *(0 for _ in results))
 
 
-_registered = set()
+_registered: set[type] = set()
 _bands = Recurrences(xp, scan, asarray=torch.as_tensor)
 # PyTorch's while_loop has no batching rule. Quadrature also streams its
 # Jacobi matrices, because only one projected matrix is budgeted at a time.

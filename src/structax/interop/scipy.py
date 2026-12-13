@@ -8,6 +8,7 @@ JAX-traceable nor differentiable; explicit converters can copy their outputs to 
 
 from collections.abc import Callable
 from dataclasses import fields, replace
+from typing import Protocol, TypeGuard
 
 import numpy as np
 from scipy import sparse as sp
@@ -28,6 +29,7 @@ from ..operators import (
     Identity,
     Inverse,
     Kronecker,
+    Leaf,
     Linear,
     Operator,
     Permutation,
@@ -49,6 +51,16 @@ def _concrete(value):
     return np.array(value, copy=True)
 
 
+class _SparseInput(Protocol):
+    @property
+    def ndim(self) -> int: ...
+    def tocoo(self) -> sp.coo_array | sp.coo_matrix: ...
+
+
+def _is_sparse(value: object) -> TypeGuard[_SparseInput]:
+    return sp.issparse(value)
+
+
 def from_scipy_sparse(
     matrix: sp.spmatrix | sp.sparray,
     *properties: Property,
@@ -63,15 +75,18 @@ def from_scipy_sparse(
     as `np.asarray` or `torch.as_tensor`. Set `static_pattern=True` to build a
     `StaticSparse` operator for sparse direct plans.
     """
-    if not sp.issparse(matrix):
+    if not _is_sparse(matrix):
         raise TypeError("from_scipy_sparse expects a SciPy sparse matrix or array")
     if matrix.ndim != 2:
         raise ValueError("from_scipy_sparse expects a two-dimensional sparse matrix or array")
     coo = matrix.tocoo()
+    rows, cols = coo.shape
     if asarray is None:
-        from jax.numpy import asarray
+        import jax.numpy as jnp
 
-    # An explicitly supplied JAX converter needs the same precision verify_residuals, but
+        asarray = jnp.asarray
+
+    # An explicitly supplied JAX converter needs the same precision checks, but
     # NumPy and Torch conversion must never require importing JAX.
     if getattr(asarray, "__module__", "").startswith("jax"):
         import jax
@@ -91,10 +106,10 @@ def from_scipy_sparse(
             asarray(coo.data),
             tuple(coo.row.tolist()),
             tuple(coo.col.tolist()),
-            coo.shape,
+            (rows, cols),
             *properties,
         )
-    return sparse(asarray(coo.data), asarray(coo.row), asarray(coo.col), coo.shape, *properties)
+    return sparse(asarray(coo.data), asarray(coo.row), asarray(coo.col), (rows, cols), *properties)
 
 
 class _ScipyLinear(Linear):
@@ -231,7 +246,10 @@ def _save_inverse_factors(operator, limits, rules):
     return visit(operator)
 
 
-def to_scipy_sparse(a: Operator, *, format: str = "coo") -> sp.sparray:
+_SparseOutput = sp.coo_array | sp.csr_array | sp.csc_array
+
+
+def to_scipy_sparse(a: Operator, *, format: str = "coo") -> _SparseOutput:
     """Copy stored sparse structure to a SciPy array without forming a dense matrix.
 
     Supports Sparse, StaticSparse, Diagonal, Identity, Zero, Banded, Permutation,
@@ -239,14 +257,15 @@ def to_scipy_sparse(a: Operator, *, format: str = "coo") -> sp.sparray:
     expressions, in every orientation. Duplicate entries add. Torch tensors are
     detached and copied to the CPU. ``format`` is "coo", "csr" or "csc".
     """
+    result: _SparseOutput
     if format not in ("coo", "csr", "csc"):
         raise ValueError('format must be "coo", "csr" or "csc"')
     if isinstance(a, BlockDiagonal):
         result = sp.block_diag([to_scipy_sparse(block) for block in a.blocks])
     elif isinstance(a, Kronecker):
-        parts = iter(a.factors)
-        result = to_scipy_sparse(next(parts))
-        for part in parts:
+        factors = iter(a.factors)
+        result = to_scipy_sparse(next(factors))
+        for part in factors:
             result = sp.kron(result, to_scipy_sparse(part), format="coo")
     elif isinstance(a, Sum):
         parts = [
@@ -255,13 +274,20 @@ def to_scipy_sparse(a: Operator, *, format: str = "coo") -> sp.sparray:
         result = parts[0]
         for part in parts[1:]:
             result = result + part
-    else:
+    elif isinstance(a, Leaf):
         result = _sparse_leaf(a)
         if a.orientation in ("transpose", "adjoint"):
             result = result.T
         if a.orientation in ("adjoint", "conjugate"):
             result = result.conj()
-    return sp.coo_array(result).asformat(format)
+    else:
+        raise _unsupported_sparse(a)
+    coo = sp.coo_array(result)
+    if format == "csr":
+        return coo.tocsr()
+    if format == "csc":
+        return coo.tocsc()
+    return coo
 
 
 def _sparse_leaf(a):
@@ -310,7 +336,11 @@ def _sparse_leaf(a):
             (np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
             shape=(a.blocks[0] * p, a.blocks[1] * q),
         )
-    raise TypeError(
+    raise _unsupported_sparse(a)
+
+
+def _unsupported_sparse(a):
+    return TypeError(
         f"to_scipy_sparse cannot export {type(a).__name__} as stored sparse entries; "
         "use stx.to_dense(a) for dense conversion or to_scipy_linear_operator(a) for its action"
     )
