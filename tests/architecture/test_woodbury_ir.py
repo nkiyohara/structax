@@ -312,6 +312,63 @@ def _pair_plan(chol):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("chol", [False, True], ids=["lu", "cholesky"])
+def test_pair_rebinds_factors_and_checks_aliases(chol, lean_library):
+    d, u, w, b = _pair_inputs(chol)
+    queries = _pair(d, u, w, b)
+    plan = stx.plan(queries, limits=LIMIT)
+    checked = lean.CheckedWoodburyPair(plan, lean_root=ROOT)
+    # Change the coefficient and RHS in the same buffers. The checked program
+    # can be reused, but neither the old factors nor old observations can.
+    for shift in (0.0, 0.5):
+        d += shift
+        b += shift
+        a = np.diag(d) + u @ (u.T if chol else w)
+        solution, logdet = checked.results(queries)
+        np.testing.assert_array_equal(solution.status, [0, 0, 0])
+        assert logdet.status == 0
+        np.testing.assert_allclose(solution.value, np.linalg.solve(a, b), rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(logdet.value, np.linalg.slogdet(a)[1], rtol=1e-12, atol=1e-12)
+
+    # A second, currently equal buffer breaks the original sharing contract.
+    _, other_logdet = _pair(d, u.copy(), w, b)
+    with pytest.raises(ValueError, match="query differs"):
+        checked.results((queries[0], other_logdet))
+
+
+def test_lu_does_not_infer_positive_definiteness_from_determinant_sign():
+    d = np.ones(8)
+    u = np.eye(8, 2)
+    w = -2 * u.T
+    a = np.diag(d) + u @ w
+    assert np.linalg.slogdet(a)[0] == 1
+    assert np.count_nonzero(np.linalg.eigvalsh(a) < 0) == 2
+    plan = stx.plan(_pair(d, u, w, np.ones((8, 3))), limits=LIMIT)
+    assert ("K", stx.positive_definite) in plan.relied_on
+    assert ("K", stx.positive_definite) not in plan.verified
+
+
+def test_changed_residual_failure_code_is_rejected(monkeypatch):
+    plan = _pair_plan(False)
+    program = plan._program
+    definitions = {v: ins for ins in program.body for v in ins.outputs}
+    (residual,) = [
+        ins
+        for ins in program.body
+        if ins.op == "check" and ins.outputs[0].per_column and definitions[ins.inputs[0]].op == "le"
+    ]
+    assert dict(residual.static)["otherwise"] == 2
+    changed = _edit(program, residual, static=(("otherwise", 3),))
+
+    def unexpected(*args):
+        pytest.fail("a changed residual failure code reached Lean")
+
+    monkeypatch.setattr(_checked, "_check", unexpected)
+    with pytest.raises(Unsupported, match="Expected check with 1 operands"):
+        lean.CheckedWoodburyPair(_alter(plan, changed), lean_root=ROOT)
+
+
+@pytest.mark.slow
 def test_joint_gram_example_and_independent_failures(lean_library, monkeypatch):
     monkeypatch.chdir(ROOT.parent)
     page = ROOT.parent / "docs/concepts/lean-proofs.md"

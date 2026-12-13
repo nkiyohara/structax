@@ -13,6 +13,8 @@ concurrency:
 env:
   # Review the challenge independently before updating this revision.
   COMPARATOR: b0b4b6cb1cd6e44211e78516b5dc33cc62316261
+  # Keep the original execution requirements even when the PR base predates them.
+  LEAN_BASELINE: ca243bb16162fa1fbd478f66cc566301c556836f
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
@@ -61,6 +63,11 @@ jobs:
           fi
           echo "Comparing $BASE with $GITHUB_SHA using $validator"
           git show "$validator:$checker" | python3 -I - "$BASE" "$GITHUB_SHA" "${args[@]}"
+          # The migration base predates the verified cases. Compare the test
+          # obligations as well as checking their JUnit outcomes below.
+          if ! git merge-base --is-ancestor "$LEAN_BASELINE" "$BASE"; then
+            git show "$validator:$checker" | python3 -I - "$LEAN_BASELINE" "$GITHUB_SHA"
+          fi
           # Retain tests added on this branch since the enforcement baseline.
           # The previous push provides data only. Never execute its checker.
           if [[ -n "$PREVIOUS" && "$PREVIOUS" != "$BASE" && ! "$PREVIOUS" =~ ^0+$ ]]; then
@@ -383,6 +390,15 @@ jobs:
         with:
           name: generated-lean
           path: ${{ runner.temp }}/generated
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: junit-lineax
+          path: ${{ runner.temp }}/results
+      - name: Require the pinned execution cases independently of the candidate
+        shell: bash
+        run: |
+          git show "$LEAN_BASELINE:scripts/check_test_results.py" |
+            python3 -I - lineax "$RUNNER_TEMP/results/lean.xml"
       - name: Check the pinned Lake project and extract the trusted comparator
         shell: bash
         run: |

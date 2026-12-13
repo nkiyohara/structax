@@ -10,6 +10,7 @@ TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
 LEAN = "tests.architecture.test_lean"
 VERIFIED = "tests.architecture.test_verified_planning"
+CHECKED = "tests.architecture.test_checked_solve"
 BOUNDS = "tests.architecture.test_error_bounds"
 PRODUCTS = "tests.architecture.test_product_bounds"
 PUBLIC = "tests.architecture.test_public_api"
@@ -108,7 +109,13 @@ REQUIRED = {
             "test_space_round_trips_selected_state_and_complete_model",
         ),
     },
-    "lineax": {
+    "lean": {
+        (WOODBURY, "test_changed_residual_failure_code_is_rejected"),
+        (WOODBURY, "test_lu_does_not_infer_positive_definiteness_from_determinant_sign"),
+        *(
+            (WOODBURY, f"test_pair_rebinds_factors_and_checks_aliases[{route}]")
+            for route in ("lu", "cholesky")
+        ),
         (WOODBURY, "test_joint_gram_example_and_independent_failures"),
         (WOODBURY, "test_joint_lu_parity_reversed_after_reload"),
         (WOODBURY, "test_lean_rejects_joint_arithmetic_and_status_mutations"),
@@ -214,6 +221,12 @@ REQUIRED = {
         (VERIFIED, "test_selection_matches_individually_checked_programs[forward]"),
         (VERIFIED, "test_selection_matches_individually_checked_programs[joint]"),
         (VERIFIED, "test_no_acceptable_program_cannot_fall_back"),
+        (VERIFIED, "test_joint_rejects_all_unverified_forward_candidates"),
+        (VERIFIED, "test_scope_is_bound_even_when_the_program_is_identical"),
+        *(
+            (VERIFIED, f"test_no_checker_or_timeout_never_executes[{failure}]")
+            for failure in ("missing", "not_ready", "no_confirmation", "timeout")
+        ),
         (VERIFIED, "test_equal_cost_distinct_obligations_survive"),
         (VERIFIED, "test_shared_execution_checks_each_output_once"),
         (VERIFIED, "test_selected_output_keeps_shared_rhs_in_its_original_slot"),
@@ -223,26 +236,22 @@ REQUIRED = {
         (VERIFIED, "test_joint_never_silently_drops_the_derivative_requirement"),
         (VERIFIED, "test_verified_planning_example"),
         (VERIFIED, "test_bound_operand_pricing_is_independent_of_the_forward_proof"),
-        ("tests.backends.test_lineax", "test_to_lineax_works_under_jit_and_grad"),
-        ("tests.architecture.test_checked_solve", "test_checked_theorem_may_not_add_premises"),
-        (
-            "tests.architecture.test_checked_solve",
-            "test_checked_alternative_reciprocal_uses_original_equation",
-        ),
-        ("tests.architecture.test_checked_solve", "test_example_with_a_built_lean_project"),
-        (
-            "tests.architecture.test_checked_solve",
-            "test_checked_solve_runs_the_verified_program_after_loading",
-        ),
-        (
-            "tests.architecture.test_checked_solve",
-            "test_doubled_solve_with_original_theorem_is_rejected",
-        ),
-        (
-            "tests.architecture.test_checked_solve",
-            "test_checked_column_recomputes_error_from_returned_bits",
+        (CHECKED, "test_checked_theorem_may_not_add_premises"),
+        (CHECKED, "test_checked_alternative_reciprocal_uses_original_equation"),
+        (CHECKED, "test_example_with_a_built_lean_project"),
+        (CHECKED, "test_checked_solve_runs_the_verified_program_after_loading"),
+        (CHECKED, "test_doubled_solve_with_original_theorem_is_rejected"),
+        (CHECKED, "test_checked_column_recomputes_error_from_returned_bits"),
+        *(
+            (CHECKED, f"test_checker_failure_cannot_issue_an_executable[{failure}]")
+            for failure in ("missing", "timeout", "empty", "rejected")
         ),
     },
+}
+# CI also exercises the optional adapter. Publishing requires the same Lean
+# cases without introducing a dependency on a particular integration.
+REQUIRED["lineax"] = REQUIRED["lean"] | {
+    ("tests.backends.test_lineax", "test_to_lineax_works_under_jit_and_grad")
 }
 
 

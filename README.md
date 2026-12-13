@@ -204,9 +204,13 @@ the extras are `torch`, `flax`, `equinox` and `lineax`. See
   propose numerical preconditioners. A citation can be a conditional lemma,
   including one that assumes a property is preserved by a transformation.
   The counts measure references only. The library has no `sorry`
-  and no axioms of its own. For a plan, `interop.lean.prove(plan, root)` writes Lean
-  certificates for its exact steps, lists the premises they assume, and reports the
-  iterative and randomized steps it leaves to run-time checks.
+  and no axioms of its own. `interop.lean.prove(plan, root)` exports Lean source
+  and lists open obligations. Checking the source requires a separate Lean run.
+- **Optional checked execution.** With a built Lean project, `interop.lean.plan`
+  selects a verified implementation for supported real NumPy diagonal solves
+  and products. Dedicated checkers cover selected dense actions and Woodbury
+  programs, including a solve and log determinant sharing one factorization.
+  Ordinary planning and execution require no Lean installation.
 
 [![Lean 4 library, 639 theorems](https://img.shields.io/badge/Lean%204%20library-639%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
 

@@ -134,6 +134,25 @@ def test_no_acceptable_program_cannot_fall_back(system, lean_library):
 
 
 @pytest.mark.slow
+def test_joint_rejects_all_unverified_forward_candidates(system, lean_library):
+    _, b, query = system
+    with pytest.raises(lean.VerificationError) as error:
+        lean.plan(
+            query,
+            rules=_rules(unprotected, wrong),
+            lean_root=ROOT,
+            optimize="joint",
+            wrt=(b,),
+        )
+    assert error.value.reason == "exhausted"
+    report = error.value.report
+    assert report.objective.selected == (1,)
+    assert not report.optimal and report.priced == 2
+    assert all(attempt.reverse_flops > 0 for attempt in report.attempts)
+    assert {a.outcome for a in report.attempts} == {"unsupported", "rejected"}
+
+
+@pytest.mark.slow
 def test_selected_output_keeps_shared_rhs_in_its_original_slot(system, lean_library):
     d, b, q = system
     product = stx.diag(d + 1) @ b

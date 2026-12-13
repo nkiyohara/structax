@@ -177,6 +177,56 @@ be inferred. Keep arrays out of layout metadata.
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
 
+### Verification requirements for v0.4.0
+
+Use the [ca243bb workloads](https://github.com/nkiyohara/structax/tree/ca243bb/tests/architecture)
+as the baseline for [release review](https://github.com/nkiyohara/structax/issues/41).
+Ordinary planning and execution must work without Lean. An explicit verification
+request succeeds only if every requested output meets every requested condition.
+Distinguish an unsupported translation, a rejected proof, a missing checker,
+a timeout and exhausted candidates. Never fall back to ordinary execution.
+
+| Path | Required evidence |
+|---|---|
+| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. |
+| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve and both shared solve/logdet pairs. Bind the exact final program, including status, guard and mask for each output. |
+| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
+
+Record one entry per requested public output and verification path. Keep
+internal values separate. Report references, exported obligations, Lean
+acceptance, executable binding, caller premises, runtime evidence, arithmetic,
+error bounds and derivative scope independently. Publish unsupported cases
+with reasons. At the baseline each Woodbury pair passed its dedicated check
+for both outputs. The generic exporter emitted zero complete certificates for
+each pair and the selector did not support the query. Preserve the successful
+checks and record future improvements on the path that made them.
+
+Track the original query independently of lowering. Preserve input aliases,
+types, constants, kernels, shared factor definitions and uses, and dependencies
+of each status. An unchecked saved value needs an explicit premise before it
+can support a conclusion. Recheck restored programs against the verification
+environment, including Lean, Mathlib and the permitted axioms. Re-evaluate
+value-dependent conditions on every call. Never persist an execution's
+success as evidence for new data. The IR, specialized checker APIs and
+evidence formats remain experimental. A checked execution freezes its own
+program. Future derivative programs can choose different methods or recompute
+values without inheriting forward proofs.
+
+The fixed examples use reference statements written from the queries
+independently of the Python translator and register emitter. Review changes to
+these statements and their dependencies. Keep the comparison and rejection
+checks automatic. The Woodbury verifier matches residuals using the same
+`checks.backward_error_metrics` and `checks.tolerance` as the execution
+path. Their numerical correctness remains a trust assumption.
+
+Track shared factorization contracts and block elimination in
+[#50](https://github.com/nkiyohara/structax/issues/50), Woodbury selection in
+[#51](https://github.com/nkiyohara/structax/issues/51), Kronecker pencils in
+[#52](https://github.com/nkiyohara/structax/issues/52) and mixed tensor plans in
+[#53](https://github.com/nkiyohara/structax/issues/53) after v0.4.0. General
+derivative and rounding proofs have no target release. The AD requirements
+and the five extension checks stay in force.
+
 ### Adding a portable kernel
 
 Give every operation a stable, namespaced ID and a positive integer version.
@@ -357,10 +407,21 @@ producers and validates their JUnit reports on a separate runner with the
 base case list. These checks still rely on the workflow definition and the
 accuracy of the producers' reports. Review changes to both.
 
-The Lean job emits source for the pinned queries. A fresh `comparator` runner
-uses the reviewed driver, challenges and Lake configuration. It builds the
-candidate under bubblewrap and compares the elaborated statements and their
-definitions against an independent export. Require kernel replay and all six
+When the comparison base predates the verification cases, CI also compares
+test obligations against `ca243bb`. The Lean job emits source for the pinned
+queries. A fresh `comparator` runner checks the JUnit results with the case
+list at `ca243bb`. It uses the reviewed driver, challenges and Lake
+configuration. Publication checks the current
+mandatory Lean cases in its own report before building. Keep all eight
+selection and Woodbury checks and the twelve malformed pairs, including their
+inputs and expected outcomes. Reject a wrong factor of the same shape, a
+residual on a recomputed copy, swapped columns or outputs, exchanged failure
+codes 2 and 3, stale bindings and a disabled verifier. Accept valid new values
+with fresh checks. The number of executed cases alone cannot establish this.
+
+The comparator builds the candidate under bubblewrap and compares the
+elaborated statements and their definitions against an independent export.
+Require kernel replay and all six
 negative controls, including a coordinated change to the dense action query
 and its implementation and unconditional kernel premises on a failed solve
 or log determinant.

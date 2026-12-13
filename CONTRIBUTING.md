@@ -141,7 +141,7 @@ how to write one.
 - When a rule can apply to one of several parts, such as which term of a sum is the
   update, declare `choices`. Each choice is costed like any other candidate, and
   `explain` names the part it took.
-- Give the rule a `proof` (a Lean theorem name) and, for a published method, a
+- Give an algebraic rule a `proof` (a Lean theorem name) and, for a published method, a
   `reference` in the form "Author, *Title*, venue year", with a DOI or arXiv link.
 - The first paragraph of the rule's docstring is its statement: `explain` prints it,
   and the rules page lists its first sentence. State the fact, not the code.
@@ -169,9 +169,10 @@ end on one case, with its tests green, before adding rules on top of it.
 
 ## Lean proofs
 
-Every default rule cites a Lean 4 theorem, in the library under `lean/` or in Mathlib;
-the README and the Lean proofs page give the counts. `interop.lean.prove(plan)`
-uses the packaged index. To inspect changed Lean sources directly, pass
+The [rule inventory](docs/concepts/rules-and-theorems.md) distinguishes
+theorem references from numerical proposals. `interop.lean.prove(plan)`
+uses the packaged index to emit source and identify gaps. Compile the
+source separately to check it. To inspect changed Lean sources directly, pass
 `lean_root=Path("lean")`. After editing the library, regenerate the index and
 check the source a plan emits.
 
@@ -192,6 +193,16 @@ only the installed wheel and its dependencies.
 The library stays free of `sorry`, `admit` and new axioms. The
 [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) page
 explains what the theorems state.
+
+For [release verification](ARCHITECTURE.md#verification-requirements-for-v040),
+retain the inputs, conclusions and failure cases of the fixed workloads.
+Write reference statements from the original queries independently of the
+translator. Review changes to the comparator, premises, toolchain and
+allowed axioms. Record the evidence for each public output and path using
+the [verification table](docs/concepts/lean-proofs.md#verification-paths).
+Include the reason for any gap. Only claim the derivative or error bound
+that was checked. CI and publication require successful JUnit results for
+each mandatory Lean case, including controls with a broken or absent checker.
 
 ## Documentation
 
@@ -263,7 +274,8 @@ Write for people: short sentences, plain names, and no claim that something work
       touched those parts.
 - [ ] `uvx ruff check .` and `uvx ruff format --check .` are clean.
 - [ ] New behaviour has a test against an independent computation.
-- [ ] New rules have a `proof`, and a `reference` for a published method.
+- [ ] New algebraic rules name their supporting theorem. Numerical proposals
+      state their assumptions and checks. Published methods have a `reference`.
 - [ ] The README, the guides and the API reference match the public API.
 - [ ] The rules page and the figures are regenerated if they changed.
 - [ ] The change keeps the [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/).

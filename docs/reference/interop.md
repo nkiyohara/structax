@@ -204,8 +204,11 @@ Install `structax[lineax]`.
 
 ## Lean
 
-The boundary between what Lean proves and what is checked at run time is set out in
-[Lean proofs](../concepts/lean-proofs.md).
+The [verification paths](../concepts/lean-proofs.md#verification-paths)
+distinguish exporting a proof, checking a selected program and selecting a
+program under a proof requirement. The specialized checkers, internal
+representation and evidence formats are experimental. Save the ordinary
+plan and check it again after loading.
 
 Use [`CheckedPlan`](#structax.interop.lean.CheckedPlan),
 [`CheckedDiagonalSolve.run`](#structax.interop.lean.CheckedDiagonalSolve.run)

@@ -8,16 +8,43 @@ no `sorry` and no `admit`, and it declares no axioms of its own, so its proofs r
 on the standard axioms Mathlib uses. CI builds it and checks for `sorry`, `admit` and
 `axiom` on every change.
 
-For a plan, `structax.interop.lean.prove(plan)` goes one step further. It writes
-Lean source that restates the plan's exact steps for the shapes of your problem and
-proves them, and it reports which parts of the plan it could not certify and why. This
-page shows what that source proves, what it assumes, and what it leaves to run-time
-checks.
+Ordinary Structax execution works without Lean. With
+`from structax.interop import lean`, you can inspect proof obligations,
+check a chosen program or ask the planner to find one that meets an explicit
+requirement.
 
 - Leonardo de Moura and Sebastian Ullrich, *The Lean 4 Theorem Prover and Programming
   Language*, CADE 2021. [doi:10.1007/978-3-030-79876-5_37](https://doi.org/10.1007/978-3-030-79876-5_37)
 - The mathlib Community, *The Lean Mathematical Library*, CPP 2020.
   [doi:10.1145/3372885.3373824](https://doi.org/10.1145/3372885.3373824)
+
+## Verification paths
+
+| Request | What it establishes | Scope in v0.4.0 |
+|---|---|---|
+| `lean.prove(plan)` | Exports Lean source, premises and gaps. Compile the source to establish acceptance. | Supported exact expressions and separate numerical specifications |
+| `lean.plan(query, ...)` | Checks candidates in cost order and executes the selected frozen program on request. | Supported real NumPy diagonal solves with matrix right-hand sides and diagonal products |
+| `lean.CheckedActions(plan, ...)` | Checks the selected dense actions against the original queries. | Supported NumPy actions, including shared intermediate values |
+| `lean.CheckedWoodburySolve` and `lean.CheckedWoodburyPair` | Check the selected solve or shared solve and log determinant under explicit kernel equations. | Real NumPy diagonal bases with supported low-rank updates |
+
+For each requested output, look at the path you used. For example, in the
+[two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py),
+the dedicated checker accepted both outputs in each pair. The generic
+exporter emitted zero complete output certificates for either pair.
+Automatic selection could not check these queries. These results describe
+different operations on the same inputs. Counting them together would
+obscure which guarantee you received.
+
+An explicit request must meet every requested condition. An unsupported
+operation, a rejected proof, an unavailable verifier and a timeout have
+distinct outcomes. If no acceptable program is found, selection fails.
+Ordinary execution remains available through a separate request.
+
+The checked program is fixed for each execution. Save the ordinary plan,
+recheck it after loading and evaluate data-dependent conditions afresh.
+The specialized checker APIs, IR and evidence formats are experimental.
+The [release requirements](https://github.com/nkiyohara/structax/issues/41)
+track these examples separately from extensions to other programs.
 
 ## Checking dense actions before execution
 
@@ -190,6 +217,12 @@ Lean checks exact arithmetic under the local factorization and substitution
 contracts. Python binds the reductions and numerical predicates to the frozen
 SSA. A runtime success does not certify floating-point accuracy or prove a
 caller promise. This is an opt-in check of a selected program.
+
+The Python checker matches the residual to the returned register and its
+original operands. It uses the same `checks.backward_error_metrics` and
+`checks.tolerance` helpers as execution. The agreement checks the wiring.
+A mistake in a shared helper could affect both paths. The numerical
+definitions and their floating-point evaluation remain trusted.
 
 ## Checking a solve before execution
 
@@ -515,7 +548,11 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 | Does a reference resolve? | 915 of 921 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
-| How many roots have complete certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Count a root once and check the generated Lean source. |
+| How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
+| What did Lean accept? | Check the statement, hypotheses and permitted axioms in the selected Lean environment. | A caller promise such as positive definiteness of the full LU example remains a premise. |
+| Which computation ran? | Bind the accepted program, inputs, aliases, kernels, results, guards and masks. | Report each requested public output separately. Internal factors can serve several outputs. |
+| What numerical bound holds? | Inspect the conditional theorem and evidence for this execution and column. | A successful status alone gives no general rounding guarantee. |
+| Which derivatives were checked? | Record the differentiated program, active slots, mode and assumptions. | `joint` prices a reverse pass. A forward certificate leaves the derivative unproved. |
 
 For one tensor generator, 26 rules use 13 [matrix laws](rules-and-theorems.md)
 in `Structax.TensorCut`. Each law states the effect of conjugation and, where
@@ -719,6 +756,6 @@ translation from Python operator trees to Lean matrices, the meaning of each sup
 kernel, the indexing conventions of Kronecker products and block matrices, and the
 numerical kernels themselves.
 
-A plan that `prove` cannot certify still runs, and every answer still carries the status
-of its run-time checks. The certificate is an extra assurance for the exact steps, not
-a condition for running them.
+An ordinary plan can run with gaps reported by `prove`. Every answer carries
+its runtime status. Explicit verified selection and checked execution refuse
+to substitute an unchecked answer.

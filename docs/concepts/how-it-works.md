@@ -223,8 +223,8 @@ These names recur in every plan:
 `[shared by ...]`, `[shared]`
 :   Work that several queries use and that runs once.
 
-Every rule name is a row of the [rules and theorems](rules-and-theorems.md) table, with
-its statement and its Lean theorem.
+The [rules and theorems](rules-and-theorems.md) table lists each default rule,
+its statement and any supporting Lean reference.
 
 When no choice answers a query, planning fails with what is missing and what would
 work. [Planning and limits](../guide/planning-and-limits.md) shows these messages.
@@ -246,7 +246,8 @@ Everything Structax reports is read from this program.
 | `stx.explain` | The rules whose calls are in the program |
 | `Plan.diagram()` | The instructions of the program, their costs and their checks |
 | Limits | A program that forms a matrix over `Limits.max_dense_entries`, or costs more than `Limits.max_flops`, is refused |
-| `interop.lean.prove` | The exact steps of the program, stated and proved for its shapes |
+| `interop.lean.prove` | Lean source for supported steps and the remaining proof obligations |
+| `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal outputs |
 
 A plan depends only on the structure of the queries, so it is cached. Calling
 `stx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
