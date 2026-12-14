@@ -338,6 +338,8 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
         return rhs, rhs.new_zeros(values.shape[2:], dtype=torch.int32)
     solution = np.zeros((m, n, values.size // (m * n)), dtype=values.dtype)
     values = values.reshape(solution.shape)
+    left = np.triu(left, 0 if left_triangular else -1)
+    right = np.triu(right, -1)
     scale = np.max(np.abs(left))
     relative = 8 * max(m, n) * max(np.finfo(values.dtype).eps, factor_roundoff)
 
@@ -375,9 +377,7 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
         return True
 
     try:
-        separated = (
-            np.isfinite(left).all() and np.isfinite(np.triu(right, -1)).all() and substitute()
-        )
+        separated = np.isfinite(left).all() and np.isfinite(right).all() and substitute()
     except np.linalg.LinAlgError:
         separated = False
     ok = separated & np.isfinite(solution).all(axis=(0, 1))

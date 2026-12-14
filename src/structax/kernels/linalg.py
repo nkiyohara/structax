@@ -195,6 +195,7 @@ def _sylvester_memory(left, right, rhs, **_):
 
 
 @kernel(
+    version=2,
     result=_sylvester_types,
     flops=_sylvester_flops,
     memory=_sylvester_memory,
@@ -208,9 +209,18 @@ def sylvester_triangular(
     left_triangular: bool = False,
     factor_roundoff: float = 0.0,
 ) -> tuple[Array, Array]:
-    """Solve L X + X R = C column by column. L is upper Hessenberg or Schur,
-    and R is upper Schur. Include weights in L and R and the factorization's
-    machine epsilon in factor_roundoff when it exceeds the solve precision's."""
+    """Solve L X + X R = C for each right-hand side.
+
+    L is upper Hessenberg (upper triangular if left_triangular) and R is
+    upper Schur. The first subdiagonal of R identifies real 2×2 blocks.
+    Ignore storage below these bands, including for scaling and finiteness.
+    Nonfinite active factors fail every RHS. A nonfinite RHS fails only its
+    own column. Dense inputs must be finite before reduction to these forms.
+    Triangular operators project their named triangle before this call.
+
+    Include weights in L and R and the factorization's machine epsilon in
+    factor_roundoff when it exceeds the solve precision's.
+    """
 
 
 @kernel(

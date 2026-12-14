@@ -1,4 +1,4 @@
-"""Schur and Hessenberg kernels on JAX CPU and eager PyTorch CPU."""
+"""Schur and Hessenberg kernels on NumPy, JAX CPU and eager PyTorch CPU."""
 
 import jax
 import jax.numpy as jnp
@@ -392,3 +392,65 @@ def test_schur_substitution_uses_only_upper_hessenberg_storage(block):
     solution, status = _sylvester_triangular(left, right, rhs, left_triangular=True)
     assert int(status) == 0
     torch.testing.assert_close(solution, expected, atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.parametrize("row, col", [(2, 0), (1, 0), (0, 2)])
+def test_sylvester_right_storage(backend, row, col):
+    right = np.eye(3)
+    right[row, col] = np.nan
+    args = backend.array((np.eye(2), right, np.ones((2, 3))))
+    solution, status = kernels.sylvester_triangular(*args)
+    if (row, col) == (2, 0):
+        assert int(status) == stx.Status.OK
+        np.testing.assert_array_equal(solution, np.full((2, 3), 0.5))
+    else:
+        assert int(status) == stx.Status.UNRESOLVED
+        assert np.isnan(np.asarray(solution)).all()
+
+
+@pytest.mark.parametrize("triangular", [False, True])
+def test_sylvester_left_storage_and_column_status(backend, triangular):
+    left = np.eye(3)
+    left[2, 0] = np.inf
+    if triangular:
+        left[1, 0] = np.nan
+    rhs = np.ones((3, 2, 2))
+    rhs[0, 0, 1] = np.nan
+
+    def solve(left):
+        args = backend.array((left, np.eye(2), rhs))
+        return kernels.sylvester_triangular(*args, left_triangular=triangular)
+
+    solution, status = solve(left)
+    np.testing.assert_array_equal(status, [stx.Status.OK, stx.Status.UNRESOLVED])
+    np.testing.assert_array_equal(np.asarray(solution)[:, :, 0], 0.5)
+    assert np.isnan(np.asarray(solution)[:, :, 1]).all()
+
+    left[0 if triangular else 1, 0] = np.nan
+    solution, status = solve(left)
+    np.testing.assert_array_equal(status, [stx.Status.UNRESOLVED] * 2)
+    assert np.isnan(np.asarray(solution)).all()
+
+
+@pytest.mark.parametrize("triangular", [False, True])
+def test_sylvester_public_storage(backend, triangular):
+    def axis(matrix):
+        return stx.triangular(matrix, lower=False) if triangular else stx.dense(matrix)
+
+    def query(right):
+        a, b, rhs = backend.array((np.eye(2), right, np.ones(6)))
+        return stx.solve(stx.kron_sum(axis(a), axis(b).T), rhs)
+
+    rules = BARTELS_STEWART.without("solve_kron_multi", "solve_one_sided_schur")
+    plan = stx.plan(query(np.eye(3)), rules=rules, limits=stx.Limits(max_dense_entries=9))
+    assert "solve_sylvester_schur" in plan.explain()
+    for row, col in ((2, 0), (1, 0), (0, 2)):
+        right = np.eye(3)
+        right[row, col] = np.nan
+        result = plan.results(query(right))
+        if triangular and row > col:
+            assert int(result.status) == stx.Status.OK
+            np.testing.assert_array_equal(result.value, np.full(6, 0.5))
+        else:
+            assert int(result.status) == stx.Status.UNRESOLVED
+            assert np.isnan(np.asarray(result.value)).all()

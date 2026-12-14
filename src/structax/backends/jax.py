@@ -174,6 +174,8 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
     if single_rhs:
         rhs = rhs[..., None]
 
+    left = jnp.triu(left, 0 if left_triangular else -1)
+    right = jnp.triu(right, -1)
     scale = jnp.max(jnp.abs(left))
     relative = 8 * max(m, n) * max(jnp.finfo(rhs.dtype).eps, factor_roundoff)
 
