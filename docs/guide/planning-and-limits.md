@@ -320,7 +320,7 @@ stage       |  flops | stored entries | depth
 factor      | 373335 |          30005 |     7
 solve(K, y) |  51204 |          21507 |    23
 logdet(K)   |    508 |            312 |    13
-checks      |  32055 |          11374 |    78
+checks      |  32055 |          11375 |    78
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it

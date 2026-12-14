@@ -1,5 +1,6 @@
 """The same scaled residual arithmetic for traced rules and native solves."""
 
+from math import sqrt
 from typing import Any
 
 import numpy as np
@@ -17,27 +18,34 @@ class Accuracy:
         self.dtype = dtype
         self.default_dtype = default_dtype
 
-    def tolerance(self, n: int, dtype: Any, c: float = 8.0) -> float:
-        """`c · n · ε` for the working precision of `dtype`."""
+    def _precision(self, dtype: Any) -> np.finfo:
         dtype = self.dtype(dtype)
         if dtype.kind in "biu":
             dtype = working_dtype(dtype)
             if dtype == "real":
                 dtype = self.default_dtype()
-        return c * int(n) * np.finfo(dtype).eps
+        return np.finfo(dtype)
+
+    def tolerance(self, n: int, dtype: Any, c: float = 8.0) -> float:
+        """`c · n · ε` for the working precision of `dtype`."""
+        return float(c * int(n) * self._precision(dtype).eps)
 
     def solve_tolerance(self, n: int, dtype: Any) -> float:
-        """Backward-error threshold for a direct solve in the returned dtype.
+        """Smooth relative residual budget for the returned precision.
 
-        At 8 n ε ≥ 1 the usual test accepts x = 0 for every nonzero RHS.
-        Fall back to one rounding of the exact solution x to y. For binary
-        round-to-nearest without underflow or overflow, ‖y − x‖ ≤ (ε/2) ‖y‖,
-        so ‖b − A y‖ ≤ (ε/2) ‖A‖ ‖y‖. A lower norm estimate or rounding in
-        the residual can make this conservative test fail.
+        Require η/(8 n ε) + η/√ε ≤ 1. The first term budgets accumulated
+        roundoff. The second reserves half the significand for accuracy in
+        the measured residual (η² ≤ ε). The policy screens residuals and
+        gives no forward-error guarantee.
         """
-        # Scale by n in host precision. Even 8 * n can overflow in float16.
-        budget = int(n) * float(self.tolerance(1, dtype))
-        return budget if budget < 1 else float(self.tolerance(1, dtype, c=0.5))
+        info = self._precision(dtype)
+        eps = float(info.eps)
+        # Only the denominator varies, so rounding cannot reverse the
+        # ordering even when the dimension loses bits in host precision.
+        scale = 8 * int(n)
+        cutoff = eps / (sqrt(eps) + 1 / scale) if scale else 0.0
+        # Execution, the SSA check and the exact audit use the same literal.
+        return float(info.dtype.type(cutoff))
 
     def backward_error(self, a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
         """‖b − A x‖ / (norm ‖x‖ + ‖b‖) per column, in the 2-norm, with 0/0 = 0,

@@ -66,7 +66,9 @@ def test_large_float32_solve_rejects_a_stale_unit_threshold(update):
     error = dict(program.results[0].diagnostics)["backward_error"]
     bound = next(i.inputs[1] for i in program.body if i.op == "le" and i.inputs[0] is error)
     literal = next(i for i in program.body if bound in i.outputs)
-    assert dict(literal.static)["value"] == 2**-24
+    # At 8 n ε = 1 the reciprocal budget is 1 + 1/√ε.
+    expected = np.float32(1 / (1 + 2**11.5))
+    assert dict(literal.static)["value"] == float(expected)
     stale = _edit(
         program, literal, static=tuple((k, 1.0 if k == "value" else v) for k, v in literal.static)
     )

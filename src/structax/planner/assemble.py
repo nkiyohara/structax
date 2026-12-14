@@ -583,6 +583,9 @@ class Fragments:
                 ("rhs_norm", rhs_norm),
             )
         if query.method is None:
+            # Least squares tests stationarity with Aᴴr/‖A‖ or the retained
+            # Uᴴr. Both have the scale of a residual and vanish at a minimizer,
+            # even when r itself is nonzero. Only the relative cutoff is shared.
             cutoff = checks.solve_tolerance(max(a.shape, key=int), output_dtype)
             valid = require(error <= cutoff, per_column=True)
         else:

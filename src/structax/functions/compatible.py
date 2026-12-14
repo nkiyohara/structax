@@ -245,8 +245,11 @@ def _verify_solution(a, vector, x, method):
     if method is None:
         cutoff, failure = rounding, Status.UNRESOLVED
         if current().verify_residuals:
-            accurate = checks.backward_error(_act(a.coefficient, x), x, vector, bound) <= cutoff
-            statuses.append(require(accurate, failure, per_column=True))
+            error = checks.backward_error(
+                _act(a.coefficient, x), x, vector, a.coefficient.norm_bounds().lower
+            )
+            residual_limit = checks.solve_tolerance(a.shape[0], x.dtype)
+            statuses.append(require(error <= residual_limit, failure, per_column=True))
     else:
         cutoff, failure = max(rounding, tolerance(method, x.dtype)), Status.NOT_CONVERGED
         accurate = checks.within_tolerance(_act(a.coefficient, x), vector, cutoff, method.atol)

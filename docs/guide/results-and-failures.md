@@ -63,18 +63,40 @@ A computed Frobenius norm of an $m \times n$ matrix supplies
 $\|A\|_F/\sqrt{\min(m,n)}$. If the lower endpoint is unknown the check reuses
 $\|Ax\|_2$ in place of $M\|x\|_2$. These implications assume exact arithmetic
 and the stated structural promises. A loose upper bound cannot justify acceptance.
-A zero numerator and denominator give zero. The default direct check measures
-the returned solution in working precision. It uses the machine epsilon
-$\epsilon$ of the returned dtype. When $8n\epsilon < 1$, the check requires
-$\eta \leq 8n\epsilon$.
+A zero numerator and denominator give zero.
 
-At $8n\epsilon \geq 1$, that test would accept a zero solution for any nonzero
-right-hand side. The check then requires $\eta \leq \epsilon/2$, the unit
-roundoff for binary round-to-nearest. Rounding an exact solution $x$ to $y$
-without underflow or overflow gives
-$\|b-Ay\|_2 \leq (\epsilon/2)\|A\|_2\|y\|_2$. This is a conservative fallback.
-A loose lower bound on the operator norm or extra rounding in the solve or
-residual can lead to `UNRESOLVED` even for an accurate column.
+The default direct check measures the **returned** solution in working
+precision. Let $n$ be the larger matrix dimension and $\epsilon$ the machine
+epsilon of the returned dtype. For $n>0$ the acceptance policy is
+
+$$
+\frac{\eta}{8n\epsilon}+\frac{\eta}{\sqrt{\epsilon}}\leq 1
+\quad\Longleftrightarrow\quad
+\eta \leq \tau(n) = \frac{8n\epsilon}{1+8n\sqrt{\epsilon}}.
+$$
+
+The first term allows for roundoff accumulating with dimension. The
+second asks for about half the significand bits of relative accuracy in
+the measured residual. At this scale $\eta^2\leq\epsilon$. Adding the two
+fractions enforces both requirements and avoids switching policies at
+a particular dimension. The cutoff is close to $8n\epsilon$ when
+$8n\sqrt{\epsilon}\ll1$ and increases smoothly toward $\sqrt{\epsilon}$.
+At $n=0$ it is zero.
+
+Execution and the program check use the same cutoff rounded to the real
+component dtype. Adjacent dimensions can share a cutoff. The limit stays
+well below one, so a zero solution for a nonzero right-hand side fails
+with $\eta=1$. This is an acceptance policy. It neither bounds the
+roundoff of every solver nor predicts the forward error. A loose lower
+norm estimate or cancellation may still leave a column unresolved.
+
+Direct least squares uses the same dimensionless cutoff for **stationarity**.
+It compares $\|B r\|_2/(M\|x\|_2+\|b\|_2)$ to the cutoff. Ordinarily
+$B=A^\mathsf{H}/M$ with $M$ the operator norm estimate. With a singular
+value cutoff, $B=U_\mathrm{kept}^\mathsf{H}$ and $M=\sigma_\mathrm{max}$.
+Both tests measure the part of the residual relevant to the fit, in
+residual units. They can vanish for a nonzero residual and do not give
+the square solve's joint backward-error bound.
 
 For CG the independent check requires
 $\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.

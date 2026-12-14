@@ -267,6 +267,23 @@ def test_dense_bilinear_step(size):
     assert_close(dense_b, dt * np.linalg.solve(unit - dt / 2 * full, b), rtol=5e-13, atol=5e-13)
 
 
+def test_dplr_residual_rejects_lost_solutions_and_cancelling_scales():
+    from structax.families.lti_state_space.operators import _dplr_resolved
+
+    with use_backend("numpy"):
+        d = np.ones(128, np.float16)
+        u = np.zeros((128, 1), np.float16)
+        assert _dplr_resolved(d, u, u.T, d, d)
+        assert not _dplr_resolved(d, u, u.T, np.zeros_like(d), d)
+
+        # D − U Uᵀ = diag(0, 1). The separate terms can mask a unit residual.
+        d = np.array([2.0**60, 1.0])
+        u = np.array([[2.0**30], [0.0]])
+        rhs = np.array([0.0, 1.0])
+        assert _dplr_resolved(d, u, u.T, np.ones(2), rhs)
+        assert not _dplr_resolved(d, u, u.T, np.array([1.0, 0.0]), rhs)
+
+
 @pytest.mark.parametrize("rank", [1, 2])
 def test_dplr_removable_base_poles(rank):
     with use_backend("numpy"), np.errstate(divide="raise", invalid="raise"):

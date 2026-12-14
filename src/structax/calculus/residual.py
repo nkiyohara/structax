@@ -4,7 +4,7 @@ from typing import Any
 
 from .. import kernels
 from ..algebra import TensorNetwork
-from ..checks import backward_error, tolerance
+from ..checks import backward_error, solve_tolerance
 from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..ir.trace import current
@@ -40,7 +40,7 @@ def original_action(a: Operator, vector: Array) -> Array:
             inner = part.operand
             restored = image(inner, value)
             error = backward_error(restored, value, x, inner.norm_bounds().lower)
-            holds = error <= tolerance(max(inner.shape, key=int), value.dtype)
+            holds = error <= solve_tolerance(max(inner.shape, key=int), value.dtype)
             status = require(holds if aligned else kernels.all(holds), per_column=aligned)
             value = guard(value, status)
         return value

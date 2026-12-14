@@ -18,6 +18,25 @@ def circulant_dense(column):
     return np.column_stack([np.roll(column, i) for i in range(len(column))])
 
 
+def test_large_float32_circulant_accepts_accumulated_fft_roundoff():
+    n = 2**20
+    column = np.zeros(n, dtype=np.float32)
+    column[:2] = [1, -15 / 16]
+    rhs = np.random.default_rng(42).standard_normal(n, dtype=np.float32)
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.circulant(column), rhs)
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
+
+    assert result.status == stx.Status.OK
+    assert result.value.dtype == np.float32
+    # Apply I − (15/16) P directly in float64, independently of both FFTs.
+    x = result.value.astype(np.float64)
+    residual = x - (15 / 16) * np.roll(x, 1) - rhs
+    eps = np.finfo(np.float32).eps
+    assert np.linalg.norm(residual) < 16 * eps * np.linalg.norm(rhs)
+    assert result.diagnostics.backward_error < 16 * eps
+
+
 @pytest.mark.parametrize("scale", [1e-20, 1.0, 1e20])
 def test_rounded_hermitian_circulant_solve(backend, scale):
     convert = backend.array

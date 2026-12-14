@@ -1747,6 +1747,21 @@ def test_torch_binary_scaling_batches_values_and_exponents_without_warnings(dtyp
         torch.testing.assert_close(gradient, torch.tensor(expected_gradient).to(x.dtype))
 
 
+def test_core_solve_checks_the_returned_subnormal_solution():
+    from structax.backends.numpy import NumPy
+
+    core = 1024 * np.eye(16, dtype=np.float32)
+    rhs = np.zeros(16, dtype=np.float32)
+    solve = NumPy().kernels["_core_solve"]
+    # Both solutions round to 2^14 subnormal units. An extra half unit
+    # in the exact answer gives a relative backward error of 1/65537.
+    for fraction, expected in ((0, True), (0.5, False)):
+        rhs[0] = np.ldexp(2**14 + fraction, -139)
+        value, valid = solve(core, rhs)
+        assert value[0] == 2**-135
+        assert bool(valid) is expected
+
+
 @pytest.mark.usefixtures("jax_x64_disabled")
 def test_jax_composite_routines_use_physical_precision():
 

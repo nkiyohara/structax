@@ -53,7 +53,7 @@ def register_core_solve(backend, dtype_of):
         # Every entry magnitude lower-bounds the spectral norm. An upper
         # bound in the denominator would make the acceptance test too loose.
         error = accuracy.backward_error(k.matmul(core, value), value, rhs, scale)
-        return value, valid & k.all(error <= accuracy.tolerance(size, core.dtype))
+        return value, valid & k.all(error <= accuracy.solve_tolerance(size, core.dtype))
 
     if backend.name == "jax":
         from jax.lax import custom_linear_solve, stop_gradient

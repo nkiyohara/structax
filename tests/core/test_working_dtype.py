@@ -378,9 +378,10 @@ def test_rounded_zero_fails_even_when_the_dimension_budget_reaches_one(backend, 
     np.testing.assert_array_equal(to_host_array(result.diagnostics.residual_norm), [0, 2**-14])
 
 
-def test_large_solve_accepts_normal_rounding_but_rejects_partial_underflow():
-    d = np.full(128, 3 * 1024, np.float16)
-    b = np.zeros((128, 2), np.float16)
+@pytest.mark.parametrize("n", (127, 128, 129))
+def test_large_solve_accepts_normal_rounding_but_rejects_partial_underflow(n):
+    d = np.full(n, 3 * 1024, np.float16)
+    b = np.zeros((n, 2), np.float16)
     b[0] = [1024, 2**-13]
     with stx.use_backend("numpy"):
         result = stx.results(stx.solve(stx.diag(d), b), limits=stx.Limits(working_dtype="float32"))
@@ -395,9 +396,51 @@ def test_large_solve_accepts_normal_rounding_but_rejects_partial_underflow():
 
 def test_float32_solve_tolerance_at_the_first_vacuous_budget():
     n = 2**20
-    assert solve_tolerance(n - 1, np.float32) == 1 - 2**-20
+    before, at, after = (solve_tolerance(k, np.float32) for k in (n - 1, n, n + 1))
     assert tolerance(n, np.float32) == 1
-    assert solve_tolerance(n, np.float32) == solve_tolerance(n + 1, np.float32) == 2**-24
+    # All three real thresholds round to the same float32.
+    assert before == at == after == float(np.float32(1 / (1 + 2**11.5)))
+    assert 4 * np.finfo(np.float32).eps < at < 2**-11.5
+
+
+def test_float16_solve_tolerance_is_monotone_and_never_rounds_to_one():
+    cuts = [solve_tolerance(n, np.float16) for n in (127, 128, 129)]
+    # With ε = 2^-10 the reciprocal budget is 128/n + 32.
+    assert cuts == [float(np.float16(1 / (128 / n + 32))) for n in (127, 128, 129)]
+    assert 0 < cuts[0] <= cuts[1] <= cuts[2] < 1 / 5
+    assert cuts[2] - cuts[0] == np.spacing(np.float16(cuts[0]))
+    for n in (8192, 2**30, 2**62):
+        assert cuts[-1] <= np.float16(solve_tolerance(n, np.float16)) <= 2**-5
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_solve_tolerance_is_monotone_across_binary_exponent_changes(dtype):
+    # Around 2^53 even the host can lose bits when rounding the dimension.
+    sizes = sorted({2**k + i for k in range(3, 63) for i in range(-8, 9)})
+    cuts = [solve_tolerance(n, dtype) for n in sizes]
+    assert cuts[0] == 0
+    assert cuts == sorted(cuts)
+    assert cuts[-1] <= np.sqrt(np.finfo(dtype).eps) < 1
+
+
+@pytest.mark.parametrize("rtol", [None, 1e-3])
+@pytest.mark.parametrize("rows", [127, 128, 129])
+def test_least_squares_checks_only_the_residual_in_the_range(rows, rtol):
+    a = np.zeros((rows, 1), np.float16)
+    a[0, 0] = 3072
+    b = np.zeros((rows, 3), np.float16)
+    b[0, :2] = [1024, 2**-13]
+    b[1, 2] = 1  # Orthogonal to the range. Zero is the correct minimizer.
+    with stx.use_backend("numpy"):
+        q = stx.lstsq(stx.dense(a, stx.full_column_rank), b, rtol=rtol)
+        result = stx.results(q, limits=stx.Limits(working_dtype="float32"))
+
+    np.testing.assert_array_equal(
+        result.status, [stx.Status.OK, stx.Status.UNRESOLVED, stx.Status.OK]
+    )
+    np.testing.assert_array_equal(result.value, [[1365 / 4096, np.nan, 0]])
+    # For a single singular direction the two normalized tests coincide.
+    np.testing.assert_allclose(result.diagnostics.backward_error, [1 / 8191, 1 / 5, 0], rtol=2e-6)
 
 
 def test_typed_random_keys_cannot_be_matrix_entries():
