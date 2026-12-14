@@ -40,11 +40,14 @@ $$
 \qquad 0 \leq M \leq \lVert K \rVert_2 .
 $$
 
-$M$ is a rigorous lower bound on the spectral norm derived from the structure and
-stored entries of $K$, for example the larger of the largest stored entry and
-$\lVert A \rVert_F / \sqrt{\min(m, n)}$ for a stored matrix. Since $M$ does not exceed
-$\lVert K \rVert_2$, $\eta$ is an upper bound on the normwise joint backward error.
-When no lower bound is known, $\lVert Kx \rVert_2$ replaces $M \lVert x \rVert_2$.
+$M$ is derived from the structure and stored entries of $K$, for example as the larger
+of the largest stored entry and $\lVert A \rVert_F / \sqrt{\min(m, n)}$ for a stored
+matrix. In exact arithmetic, and under the structural promises of $K$, these formulas
+are lower bounds on $\lVert K \rVert_2$, so $\eta$ is an upper bound on the normwise
+joint backward error of the computed $x$. The values of $M$ and $\eta$ are themselves
+evaluated in floating point and carry rounding errors, so this relation is not a
+rigorous bound on the computed quantities. When no lower bound is known,
+$\lVert Kx \rVert_2$ replaces $M \lVert x \rVert_2$.
 The column is `OK` only when
 
 $$
@@ -56,9 +59,11 @@ returned dtype. The tolerance increases monotonically with $n$, is close to
 $8 n \epsilon$ for small $n$ and stays below $\sqrt{\epsilon}$. If the planner cannot
 check the residual against the original operator, it refuses the checked solve.
 
-This is a backward-error test. For an ill-conditioned $K$ the forward error
-$\lVert x - K^{-1} b \rVert$ can be larger by up to a factor of the condition number,
-and `OK` does not bound it. With `verify_residuals=False`, `OK` reports the retained
+This is a backward-error test, and `OK` does not bound the forward error
+$\lVert x - K^{-1} b \rVert$. Perturbation theory relates the two through the
+condition number of $K$: for an ill-conditioned $K$, a backward error at the level of
+rounding can correspond to a forward error that is larger by a factor that grows with
+the condition number. With `verify_residuals=False`, `OK` reports the retained
 kernel checks and does not certify the backward error. A named iteration is held to
 its own stopping tolerance on the same operator. Probe estimators report sampling
 diagnostics such as `standard_error`, and the error of SLQ also includes the error of
