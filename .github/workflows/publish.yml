@@ -51,7 +51,9 @@ jobs:
             tests/architecture/test_theorem_index.py
           python3 -I scripts/check_test_results.py lean "$RUNNER_TEMP/lean.xml"
       - run: uv build
-      - run: python3 scripts/check_distribution.py dist
+      - run: |
+          UV_PYTHON="$(uv run --locked python -c 'import os, sys; print(os.path.realpath(sys.executable))')" \
+            uv run --locked python scripts/check_distribution.py dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: python-distributions
