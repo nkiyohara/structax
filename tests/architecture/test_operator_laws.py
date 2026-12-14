@@ -193,3 +193,64 @@ def test_conditional_solve_bounds_keep_column_failures():
             assert np.isnan(
                 solve_error_bounds(result, inverse_norm_upper=invalid).forward_error_upper
             ).all()
+
+
+def test_solve_bounds_use_residual_backend_dtype_and_shape(backend):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([7.0, 11.0], dtype=np.float32))
+    rhs = backend.array(np.array([[31.0, 1.0], [2.0, 26.0]], dtype=np.float32))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+    residual = result.diagnostics.residual_norm
+    assert residual.shape == (2,)
+    assert np.all(np.asarray(residual) > 0)
+    for upper in (
+        np.float32(2),
+        np.float64(2),
+        np.int32(2),
+        np.array([2.0, 2.0]),
+        backend.array(np.array([2.0, 2.0])),
+    ):
+        bound = solve_error_bounds(result, inverse_norm_upper=upper).forward_error_upper
+        assert type(bound) is type(residual)
+        assert bound.dtype == residual.dtype == rhs.dtype
+        assert bound.shape == residual.shape
+        np.testing.assert_array_equal(bound, 2 * residual)
+    for wrong in (np.ones((2, 1)), np.ones((2, 2)), np.ones(3)):
+        with pytest.raises(ValueError, match="shape"):
+            solve_error_bounds(result, inverse_norm_upper=wrong)
+
+
+def test_solve_bounds_reject_non_real_evidence(backend):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([2.0, 3.0]))
+    rhs = backend.array(np.ones((2, 2)))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+    for invalid in (
+        True,
+        False,
+        np.bool_(True),
+        1j,
+        1 + 0j,
+        np.complex64(2),
+        backend.array(np.array([True, False])),
+        backend.array(np.array([2j, 1j])),
+    ):
+        with pytest.raises(TypeError, match="real"):
+            solve_error_bounds(result, inverse_norm_upper=invalid)
+
+
+def test_solve_bounds_report_unmeasured_residual(backend):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([2.0, 3.0]))
+    rhs = backend.array(np.ones(2))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs), verify_residuals=False)
+    for residual in (None, float("nan"), result.diagnostics.residual_norm):
+        unmeasured = replace(
+            result, diagnostics=replace(result.diagnostics, residual_norm=residual)
+        )
+        report = solve_error_bounds(unmeasured, inverse_norm_upper=1.0)
+        assert report.forward_error_upper is None
+        assert report.missing == "missing residual norm"

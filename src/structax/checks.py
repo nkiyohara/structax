@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from . import kernels as k
-from .backends import canonical_dtype
+from .backends import array_dtype, canonical_dtype, native_backend_of
 from .backends.accuracy import Accuracy
 
 Array = Any
@@ -50,14 +50,23 @@ def solve_error_bounds(result, *, inverse_norm_upper=None) -> SolveErrorBounds:
     ‖A‖₂ nor a condition estimate supplies that premise. The implication
     assumes an exact residual norm and exact arithmetic, without bounding
     rounding in the measured residual or the product. Failed columns and
-    invalid numerical premises yield NaN.
+    invalid numerical premises yield NaN. A real scalar or array may
+    broadcast to the measured residual shape without adding any axes
+    or columns. The residual determines the device and precision.
     """
     residual = result.diagnostics.residual_norm
-    if inverse_norm_upper is None:
-        return SolveErrorBounds(residual, None, "missing inverse norm upper bound")
     upper = inverse_norm_upper
-    if type(upper) in (int, float):
-        upper = k.ones((), dtype=canonical_dtype(residual), like=residual) * upper
+    if upper is not None:
+        source = upper if hasattr(upper, "dtype") else np.asarray(upper)
+        if array_dtype(source).kind not in "iuf":
+            raise TypeError("inverse_norm_upper must be a real number or a real numeric array")
+    if residual is None or (isinstance(residual, (float, np.floating)) and np.isnan(residual)):
+        return SolveErrorBounds(residual, None, "missing residual norm")
+    if upper is None:
+        return SolveErrorBounds(residual, None, "missing inverse norm upper bound")
+    upper = native_backend_of(residual).asarray(upper, like=residual, dtype=array_dtype(residual))
+    if np.broadcast_shapes(upper.shape, residual.shape) != residual.shape:
+        raise ValueError("inverse_norm_upper must broadcast to the residual shape")
     valid = k.logical_and(k.eq(result.status, 0), k.isfinite(residual))
     valid = k.logical_and(valid, k.logical_and(k.isfinite(upper), k.gt(upper, 0)))
     bound = k.mul(residual, k.where(valid, upper, 1.0))

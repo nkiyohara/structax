@@ -90,6 +90,7 @@ def check_gradients(build, args, d, a, x, selection):
 
 
 def exercise(mode, integrated):
+    route = "integrated" if integrated else "generic"
     lib = library()
     if not integrated:
         lib = stx.Library(*(p for p in lib.providers if query_selected_diagonal not in p.rules))
@@ -118,6 +119,7 @@ def exercise(mode, integrated):
         assert unconnected.objective.selected == ()
         with pytest.raises(AssertionError):
             check_dependencies(unconnected)
+        print(f"completed save {route}")
         return
 
     without_kernel = stx.Library(
@@ -128,6 +130,11 @@ def exercise(mode, integrated):
     )
     with pytest.raises(ValueError, match="fingerprint"):
         load_plan("pair.json", library=without_kernel)
+    incomplete = stx.compute(
+        queries, library=without_kernel, limits=LIMITS, optimize="joint", argnums=0
+    )
+    with pytest.raises(stx.PlanningError):
+        incomplete.plan(*args)
     plan = load_plan("pair.json", library=lib)
     check_plan(plan, integrated)
     pair = queries(*args)
@@ -137,8 +144,7 @@ def exercise(mode, integrated):
     close(action.unwrap(), selection @ (d * np.asarray(b)))
     # Re-evaluate the original action in its original order, without Woodbury factors.
     residual = jnp.linalg.norm(b - (jnp.exp(theta) * actual + u @ (u.T @ actual)))
-    inverse_upper = pair[0].operator.norm_bounds().upper
-    report = solve_error_bounds(solution, inverse_norm_upper=inverse_upper)
+    report = solve_error_bounds(solution)
     assert report.forward_error_upper is None
     assert report.missing == "missing inverse norm upper bound"
     assert 0 < float(residual) < 1e-12
@@ -150,6 +156,7 @@ def exercise(mode, integrated):
     np.testing.assert_allclose(
         supported.forward_error_upper, residual / d.min(), rtol=1e-12, atol=0
     )
+    print(f"completed restore {route}")
 
 
 if __name__ == "__main__":
