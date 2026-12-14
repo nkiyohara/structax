@@ -46,7 +46,7 @@ def release_plans_and_executables():
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config):
-    """Share CPU compilation artifacts between workers, starting cold each run."""
+    """Reuse CPU compilation artifacts within each worker, starting cold each run."""
     import tempfile
 
     jax.config.update("jax_enable_x64", True)
@@ -62,7 +62,10 @@ def pytest_configure(config):
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node):
-    node.workerinput["compilation_cache"] = node.config._compilation_cache.name
+    # Unbounded JAX caches write entries in place without a lock. A concurrent
+    # reader of the same key can otherwise decompress a partially written file.
+    root = Path(node.config._compilation_cache.name)
+    node.workerinput["compilation_cache"] = str(root / node.gateway.id)
 
 
 def pytest_sessionfinish(session):
