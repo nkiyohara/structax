@@ -13,6 +13,8 @@ VERIFIED = "tests.architecture.test_verified_planning"
 CHECKED = "tests.architecture.test_checked_solve"
 BOUNDS = "tests.architecture.test_error_bounds"
 PRODUCTS = "tests.architecture.test_product_bounds"
+OPERATORS = "tests.architecture.test_operator_laws"
+EXTENSIONS = "tests.architecture.test_out_of_tree_extensions"
 PUBLIC = "tests.architecture.test_public_api"
 JOINT = "tests.planner.test_joint_planning"
 CAPTURE = "tests.backends.test_torch_compile_contracts"
@@ -29,6 +31,13 @@ def public_cases(adapter):
 
 # This minimum is independent of the pytest collection and the installed packages.
 REQUIRED = {
+    "extensions": {
+        (OPERATORS, "test_minimal_non_self_adjoint_operator"),
+        (OPERATORS, "test_conditional_solve_bounds_keep_column_failures"),
+        (EXTENSIONS, "test_external_update_and_original_residual"),
+        (EXTENSIONS, "test_external_joint_solve_and_selection[integrated]"),
+        (EXTENSIONS, "test_external_joint_solve_and_selection[generic]"),
+    },
     "rules": {
         ("tests.rules.test_fuzz", f"{name}[{seed}]")
         for name in (

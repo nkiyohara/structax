@@ -338,10 +338,18 @@ jobs:
         run: lake exe cache get
       - name: Build Lean and verify the bundled theorem index
         run: uv run --locked python scripts/theorem_index.py --check
-      - name: Check the sdist, wheel and isolated proof lookup
+      - name: Check the sdist, isolated proof lookup and external providers on the wheel
         run: |
           uv build
-          python3 scripts/check_distribution.py dist
+          python3 scripts/check_distribution.py dist --extensions-report extensions.xml
+          python3 scripts/check_test_results.py extensions extensions.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-extensions
+          path: extensions.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - name: The library has no sorry, admit or new axioms
         run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
       - name: Run Lean, Lineax and layer verification
@@ -459,3 +467,21 @@ jobs:
           python3 -I scripts/check_test_results.py torch reports/junit-torch/torch.xml
           python3 -I scripts/check_test_results.py integrations reports/junit-integrations/integrations.xml
           python3 -I scripts/check_test_results.py lineax reports/junit-lineax/lean.xml
+      - name: Require installed-wheel cases even when the base predates the group
+        run: |
+          python3 -I - <<'PYTHON'
+          import runpy
+          checker = runpy.run_path("scripts/check_test_results.py")
+          operators = "tests.architecture.test_operator_laws"
+          external = "tests.architecture.test_out_of_tree_extensions"
+          required = checker["REQUIRED"].get("extensions", {
+              (operators, "test_minimal_non_self_adjoint_operator"),
+              (operators, "test_conditional_solve_bounds_keep_column_failures"),
+              (external, "test_external_update_and_original_residual"),
+              (external, "test_external_joint_solve_and_selection[integrated]"),
+              (external, "test_external_joint_solve_and_selection[generic]"),
+          })
+          errors = list(checker["violations"]("reports/junit-extensions/extensions.xml", required))
+          if errors:
+              raise SystemExit("\n".join(errors))
+          PYTHON
