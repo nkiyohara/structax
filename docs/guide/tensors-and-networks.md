@@ -137,12 +137,12 @@ stage       |  flops | stored entries | depth
 factor      |  40337 |           7509 |    14
 solve(K, y) | 176349 |          10728 |    47
 logdet(K)   |    365 |            231 |    25
-checks      | 118149 |          21972 |   111
+checks      | 118165 |          21996 |   127
 stage       |  flops | stored entries | depth
 factor      |  40337 |           7509 |    14
 solve(K, y) | 176349 |          10728 |    47
 logdet(K)   |    365 |            231 |    25
-checks      | 118149 |          21972 |   111
+checks      | 118165 |          21996 |   127
 ```
 
 Each plan factors the 30 × 30 and 40 × 40 factors and never the 1200 × 1200 product.

@@ -62,11 +62,16 @@ For a stored $m \times n$ matrix the check uses
 $M=\max(\max_{ij}|a_{ij}|,\|A\|_F/\sqrt{\min(m,n)})$.
 Each entry is a component of $A e_j$, and the sum of squared singular values
 is at most $\min(m,n)\|A\|_2^2$. The check scales entries before squaring
-and keeps the entry bound if the stronger endpoint would overflow.
+and keeps the largest entry magnitude if it is subnormal or if the
+stronger endpoint would overflow. Rounding a subnormal norm to the
+nearest representable value can substantially overstate the lower bound.
 The same estimates apply to disjoint subsets of stored entries, including
 the main diagonal blocks of a block-banded matrix. Direct sums take the
 largest available block bound and Kronecker products multiply factor bounds
-when all the necessary endpoints are known.
+when all the necessary endpoints are known. Products of independent
+factors combine binary exponents before rescaling. If the final product
+exceeds the finite range, the largest finite value is still a valid
+lower bound. The corresponding upper bound is positive infinity.
 If the lower endpoint is unknown the check reuses
 $\|Ax\|_2$ in place of $M\|x\|_2$. These implications assume exact arithmetic
 and the stated structural promises. A loose upper bound cannot justify acceptance.

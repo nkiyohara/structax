@@ -267,7 +267,7 @@ def test_dense_bilinear_step(size):
     assert_close(dense_b, dt * np.linalg.solve(unit - dt / 2 * full, b), rtol=5e-13, atol=5e-13)
 
 
-@pytest.mark.parametrize("legacy_version", [1, 2])
+@pytest.mark.parametrize("legacy_version", [1, 2, 3])
 def test_lti_checkpoint_rejects_the_old_core_solve_contract(tmp_path, legacy_version):
     from structax import kernels
     from structax.families.lti_state_space import operators
@@ -303,7 +303,7 @@ def test_lti_checkpoint_rejects_the_old_core_solve_contract(tmp_path, legacy_ver
             round_trip(old_rules, legacy_version)
         with pytest.raises(ValueError, match="Incompatible plan rule-set fingerprint"):
             load_plan(path)
-        round_trip(RULES, 3)
+        round_trip(RULES, 4)
 
 
 def test_dplr_residual_rejects_lost_solutions_and_cancelling_scales():

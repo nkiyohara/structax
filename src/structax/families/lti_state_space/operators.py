@@ -410,7 +410,7 @@ def _eye(n, like):
 
 
 @k.kernel(
-    version=3,
+    version=4,
     result=lambda core, rhs: ((rhs.shape, core.dtype), ((), "bool")),
     # Allow for a separate checked factorization and implicit solve on Torch.
     flops=lambda core, rhs: (

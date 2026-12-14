@@ -19,7 +19,14 @@ def stored_norm_lower_bound(k, magnitude, peak, rank_bound, dtype):
     """
     if not magnitude.shape:
         return peak
-    divisor = k.where(k.logical_and(k.isfinite(peak), k.ne(peak, 0)), peak, 1)
+    info = np.finfo(dtype)
+    # A subnormal endpoint can round up by a large relative amount (e.g.
+    # √3 times the smallest subnormal rounds to twice that value). Keep
+    # the entry itself and avoid a division by a subnormal or zero.
+    # In a backend's default precision the float64 threshold can become zero.
+    tiny = k.constant(peak, value=float(info.tiny), dtype=dtype)
+    normal = k.logical_and(k.isfinite(peak), k.ge(peak, tiny))
+    divisor = k.where(normal, peak, 1)
     unit = magnitude / divisor
     # Even a sum of unit squares can exceed the range of half precision.
     if dtype == np.float16:
@@ -27,9 +34,11 @@ def stored_norm_lower_bound(k, magnitude, peak, rank_bound, dtype):
     energy = k.sum(k.sum_squares(unit))
     gain = k.sqrt(k.maximum(energy / rank_bound, 1))
     # If the improved endpoint would overflow, keep the entry witness.
-    gain = k.where(k.lt(peak, float(np.finfo(dtype).max) / gain), gain, 1)
+    gain = k.where(k.lt(peak, float(info.max) / gain), gain, 1)
     result = peak * gain
-    return k.astype(result, dtype=dtype) if dtype == np.float16 else result
+    if dtype == np.float16:
+        result = k.astype(result, dtype=dtype)
+    return k.where(normal, result, peak)
 
 
 class Accuracy:

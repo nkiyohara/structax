@@ -42,8 +42,7 @@ def tensor_product_lower_bound(network):
             for side in (rows, cols)
         )
         bounds.append(stored_matrix_lower_bound(data, shape))
-    lower = product_bound(bounds)
-    return lower if network.coefficient == 1 else abs(network.coefficient) * lower
+    return product_bound(bounds, lower=True, scale=abs(network.coefficient))
 
 
 def network_norm_bound(network):

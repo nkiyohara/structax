@@ -83,6 +83,69 @@ def test_stored_lower_bound_preserves_half_precision_without_overflow(backend):
     assert lower == 2048
 
 
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_subnormal_entries_keep_the_peak_lower_bound(backend, dtype):
+    # The row has norm √3 u. Rounding it to the nearest subnormal gives
+    # 2 u, which is too large to serve as a lower bound.
+    u = np.finfo(dtype).smallest_subnormal
+    entries = backend.array(np.full((1, 3), u, dtype))
+    # A backend that flushes subnormal inputs to zero also sees a zero peak.
+    peak = to_host_array(entries.max())
+    for op in (stx.dense(entries), stx.einsum("ij->ji", entries)):
+        lower = to_host_array(op.norm_bounds().lower)
+        np.testing.assert_array_equal(lower, peak, strict=True)
+        assert 0 <= float(lower) <= float(u)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_subnormal_norm_product_rounds_down(dtype):
+    u = np.finfo(dtype).smallest_subnormal
+    with stx.use_backend("numpy"):
+        left = stx.diag(np.array([u], dtype))
+        right = stx.diag(np.array([1.875], dtype))
+        bounds = stx.kron(left, right).norm_bounds()
+    # The exact product lies strictly between the first two subnormals.
+    np.testing.assert_array_equal(bounds.lower, u, strict=True)
+    np.testing.assert_array_equal(bounds.upper, dtype(2) * u, strict=True)
+
+
+@pytest.mark.parametrize("network", [False, True], ids=["kronecker", "einsum"])
+def test_overflowing_norm_product_keeps_a_resolved_solve(backend, network):
+    h = np.array([[1, 1], [1, -1]], np.float32)
+    a = backend.array(h * (1.5 * 2**63))
+    b = backend.array(h * float(2**64))
+    rhs = backend.array(np.full(4, 2**64, np.float32))
+    op = stx.einsum("ij,kl->ik|jl", a, b) if network else stx.kron(stx.dense(a), stx.dense(b))
+    # ‖H ⊗ H‖₂ = 2. The norm 1.5 · 2^128 exceeds the float32 range
+    # although every matrix entry and the rounded solution fit in float32.
+    with np.errstate(over="raise", invalid="raise"):
+        bounds = op.norm_bounds()
+        result = stx.results(stx.solve(op, rhs))
+    assert float(bounds.lower) == np.finfo(np.float32).max
+    assert np.isposinf(to_host_array(bounds.upper))
+    assert result.status == stx.Status.OK
+    assert result.diagnostics.backward_error == 0
+    expected = np.array([1 / (1.5 * 2**63), 0, 0, 0], np.float32)
+    np.testing.assert_array_equal(to_host_array(result.value), expected, strict=True)
+
+
+def test_norm_product_checks_range_after_all_factors(backend):
+    a = backend.array(np.array([[2.0**64]], np.float32))
+    d = stx.dense(a)
+    with np.errstate(over="raise", invalid="raise"):
+        # The implicit identity may have a wider default dtype.
+        lower = stx.kron(d, d, stx.identity(2)).norm_bounds().lower
+        np.testing.assert_array_equal(to_host_array(lower), np.finfo(np.float32).max, strict=True)
+        # A final factor or network coefficient can bring the product back in range.
+        quarter = stx.diag(backend.array(np.array([0.25], np.float32)))
+        for op in (stx.kron(d, d, quarter), 0.25 * stx.einsum("ij,kl->ik|jl", a, a)):
+            bounds = op.norm_bounds()
+            assert float(bounds.lower) == float(bounds.upper) == 2.0**126
+        zero = stx.diag(backend.array(np.zeros(1, np.float32)))
+        bounds = stx.kron(d, d, zero).norm_bounds()
+        assert float(bounds.lower) == float(bounds.upper) == 0
+
+
 def test_empty_stored_lower_bounds():
     with stx.use_backend("numpy"):
         empty = stx.dense(np.empty((0, 0), np.float32))
