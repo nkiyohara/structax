@@ -262,3 +262,32 @@ with s.use_backend(backend):
         for a,c in zip(jax.vjp(f,*args)[1](d),jax.vjp(exact,*args)[1](d),strict=True):
             np.testing.assert_allclose(a,c,rtol=2e-5,atol=1e-6)
 """
+
+
+@pytest.mark.parametrize("route", ["integrated", "generic"])
+def test_external_joint_solve_and_selection(tmp_path, route):
+    package = Path(__file__).parents[1] / "fixtures" / "foreign_update"
+    shutil.copytree(package, tmp_path / package.name)
+    for mode in ("save", "restore"):
+        _run_joint(tmp_path, mode, route)
+
+
+def _run_joint(directory, mode, route):
+    run = subprocess.run(
+        [sys.executable, "-m", "foreign_update.joint", mode, route],
+        cwd=directory,
+        check=True,
+        timeout=120,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert f"completed {mode} {route}" in run.stdout.splitlines(), run.stdout
+
+
+def test_joint_driver_rejects_successful_no_op(tmp_path):
+    package = tmp_path / "foreign_update"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "joint.py").write_text("def exercise(mode, integrated): pass\n")
+    with pytest.raises(AssertionError, match="completed"):
+        _run_joint(tmp_path, "save", "integrated")

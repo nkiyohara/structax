@@ -1,6 +1,7 @@
 """Check the sdist and wheel, then exercise proof discovery outside the checkout."""
 
 import argparse
+import os
 import subprocess
 import tarfile
 import tempfile
@@ -94,7 +95,9 @@ with stx.use_backend("numpy"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    wheel = check_archives(parser.parse_args().directory.resolve())
+    parser.add_argument("--extensions-report", type=Path)
+    args = parser.parse_args()
+    wheel = check_archives(args.directory.resolve())
     with tempfile.TemporaryDirectory() as work:
         env = Path(work) / "env"
         subprocess.run(["uv", "venv", str(env)], cwd=work, check=True)
@@ -103,6 +106,31 @@ def main():
             ["uv", "pip", "install", "--python", str(python), str(wheel)], cwd=work, check=True
         )
         subprocess.run([str(python), "-I", "-c", OFFLINE_PROOF], cwd=work, check=True)
+        if args.extensions_report:
+            subprocess.run(
+                ["uv", "pip", "install", "--python", str(python), "pytest>=8", "filelock>=3.12"],
+                cwd=work,
+                check=True,
+            )
+            # The copied external packages spawn fresh interpreters outside the checkout.
+            tests = ROOT / "tests/architecture"
+            subprocess.run(
+                [
+                    str(python),
+                    "-I",
+                    "-m",
+                    "pytest",
+                    "-q",
+                    f"--junitxml={args.extensions_report.resolve()}",
+                    f"{tests}/test_operator_laws.py::test_minimal_non_self_adjoint_operator",
+                    f"{tests}/test_operator_laws.py::test_conditional_solve_bounds_keep_column_failures",
+                    f"{tests}/test_out_of_tree_extensions.py::test_external_update_and_original_residual",
+                    f"{tests}/test_out_of_tree_extensions.py::test_external_joint_solve_and_selection",
+                ],
+                cwd=work,
+                env={**os.environ, "PYTHONPATH": "", "JAX_PLATFORMS": "cpu"},
+                check=True,
+            )
 
 
 if __name__ == "__main__":

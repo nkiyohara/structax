@@ -171,3 +171,107 @@ def test_storage_orientation_is_distinct_from_operator_orientation():
     np.testing.assert_array_equal(a.H.in_orientation(a.matrix), a.matrix.conj().T)
     with pytest.raises(TypeError, match="orientation"):
         a.oriented(a.matrix)
+
+
+def test_conditional_solve_bounds_keep_column_failures():
+    from structax.checks import solve_error_bounds
+
+    with stx.use_backend("numpy"):
+        rhs = np.array([[1.0, np.nan], [2.0, 1.0]], dtype=np.float32)
+        diagonal = np.array([3.0, 5.0], dtype=rhs.dtype)
+        result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+        assert result.status[0] == 0 and result.status[1] != 0
+        missing = solve_error_bounds(result)
+        assert missing.forward_error_upper is None and missing.missing
+        assert missing.residual_norm is result.diagnostics.residual_norm
+        report = solve_error_bounds(result, inverse_norm_upper=1.0)
+        assert report.missing is None
+        assert report.forward_error_upper.dtype == report.residual_norm.dtype == rhs.dtype
+        assert report.forward_error_upper[0] == report.residual_norm[0]
+        assert np.isnan(report.forward_error_upper[1])
+        for invalid in (-1.0, np.inf, np.nan):
+            assert np.isnan(
+                solve_error_bounds(result, inverse_norm_upper=invalid).forward_error_upper
+            ).all()
+
+
+def test_solve_bounds_use_residual_backend_dtype_and_shape(backend):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([7.0, 11.0], dtype=np.float32))
+    rhs = backend.array(np.array([[31.0, 1.0], [2.0, 26.0]], dtype=np.float32))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+    residual = result.diagnostics.residual_norm
+    assert residual.shape == (2,)
+    assert np.all(np.asarray(residual) > 0)
+    for upper in (
+        np.float32(2),
+        np.float64(2),
+        np.int32(2),
+        np.array([2.0, 2.0]),
+        backend.array(np.array([2.0, 2.0])),
+    ):
+        bound = solve_error_bounds(result, inverse_norm_upper=upper).forward_error_upper
+        assert type(bound) is type(residual)
+        assert bound.dtype == residual.dtype == rhs.dtype
+        assert bound.shape == residual.shape
+        np.testing.assert_array_equal(bound, 2 * residual)
+    for wrong in (np.ones((2, 1)), np.ones((2, 2)), np.ones(3)):
+        with pytest.raises(ValueError, match="shape"):
+            solve_error_bounds(result, inverse_norm_upper=wrong)
+
+
+def test_solve_bounds_reject_non_real_evidence(backend):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([2.0, 3.0]))
+    rhs = backend.array(np.ones((2, 2)))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+    for invalid in (
+        True,
+        False,
+        np.bool_(True),
+        1j,
+        1 + 0j,
+        np.complex64(2),
+        backend.array(np.array([True, False])),
+        backend.array(np.array([2j, 1j])),
+    ):
+        with pytest.raises(TypeError, match="real"):
+            solve_error_bounds(result, inverse_norm_upper=invalid)
+
+
+def test_solve_bounds_report_unmeasured_residual(backend):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([2.0, 3.0]))
+    rhs = backend.array(np.ones(2))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs), verify_residuals=False)
+    for residual in (None, float("nan"), result.diagnostics.residual_norm):
+        unmeasured = replace(
+            result, diagnostics=replace(result.diagnostics, residual_norm=residual)
+        )
+        report = solve_error_bounds(unmeasured, inverse_norm_upper=1.0)
+        assert report.forward_error_upper is None
+        assert report.missing == "missing residual norm"
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("columns", [(), (1,)], ids=["vector", "single-column"])
+def test_solve_bounds_keep_measured_failure(backend, dtype, columns):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([7, 11], dtype=dtype))
+    rhs = backend.array(np.array([np.nan, 3], dtype=dtype).reshape(2, *columns))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+    assert result.status.shape == columns
+    np.testing.assert_array_equal(result.status, stx.Status.UNRESOLVED)
+
+    report = solve_error_bounds(result, inverse_norm_upper=2)
+    assert report.missing is None
+    assert report.residual_norm is result.diagnostics.residual_norm
+    assert report.forward_error_upper is not None
+    for value in (report.residual_norm, report.forward_error_upper):
+        assert value.shape == columns
+        assert value.dtype == rhs.dtype
+        assert np.isnan(np.asarray(value)).all()
