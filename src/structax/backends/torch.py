@@ -623,6 +623,10 @@ class _ScalarOperations(torch.overrides.TorchFunctionMode):
     """Distinguish unsupported tensor operations from errors in the region itself."""
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
+        # array-api-compat uses conj_physical, which has no vmap rule. Materialize
+        # the lazy conjugate with a batched clone to retain independent storage.
+        if func is torch.conj_physical and len(args) == 1 and not kwargs and args[0].is_complex():
+            return args[0].conj().clone()
         # Reading the imaginary component of a conjugate view can request an
         # unbatchable negative view in the native finite check.
         if func is torch.isfinite and args and args[0].is_complex():
@@ -665,6 +669,10 @@ def _map(function, *arrays, count, column_loop=False, sequential=False):
     # those columns streamed, so diagonal queries do not form the operator.
     indexed = any(x.ndim == 1 and not _differentiable(x) for x in arrays)
     chunk = 1 if count and (indexed or column_loop) else None
+    # A one-column chunk has no lanes to vectorize. In eager mode a BatchedTensor
+    # would only force a retry for scalar guards and Krylov stopping conditions.
+    if chunk == 1 and not torch.compiler.is_compiling():
+        return _map_rows(function, *arrays, count=count)
     mapped = torch.func.vmap(function, chunk_size=chunk)
     if torch.compiler.is_compiling() or not count:
         return mapped(*arrays)

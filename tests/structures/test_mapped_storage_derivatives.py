@@ -1,5 +1,6 @@
 """Mapped storage, selected inverse contractions and diagonal state recurrences."""
 
+from contextlib import nullcontext
 from math import factorial
 
 import jax
@@ -373,7 +374,15 @@ def test_two_leading_axes_symmetric_band_derivatives(backend):
         stx.cost(query(diagonal), derivative=mode, limits=LIMITS)
     if name != "numpy":
         direction = array(np.broadcast_to(np.eye(2), diagonal.shape).copy())
-        (_, tangent), grad = derivatives(name, objective, diagonal, direction)
+        expected = (
+            pytest.warns(
+                RuntimeWarning, match="PyTorch leading-batch forward mode executes scalar slices"
+            )
+            if name == "torch"
+            else nullcontext()
+        )
+        with expected:
+            (_, tangent), grad = derivatives(name, objective, diagonal, direction)
         h = 1e-5
         assert_close(
             tangent,

@@ -121,6 +121,21 @@ def test_indexed_map_streams_implicit_columns():
     assert mapped(entry, torch.arange(0), count=0).shape == (0,)
 
 
+def test_streamed_scalar_guard_visits_each_column_once():
+    mapped = by_name("torch").kernels["map"]
+    calls = []
+
+    def guarded(x):
+        calls.append(x.shape)
+        return x.square() if x > 0 else -x
+
+    x = torch.tensor([-2.0, 3.0], requires_grad=True)
+    y = mapped(guarded, x, count=2, column_loop=True)
+    assert calls == [(), ()]
+    torch.testing.assert_close(y, x.new_tensor([2.0, 9.0]))
+    torch.testing.assert_close(torch.autograd.grad(y.sum(), x)[0], x.new_tensor([-1.0, 6.0]))
+
+
 def _compiled_answers(queries, *, explain=False, limits=stx.Limits()):
     plan = stx.plan(queries, limits=limits)
     _, arrays = separate_inputs(queries)
