@@ -254,3 +254,24 @@ def test_solve_bounds_report_unmeasured_residual(backend):
         report = solve_error_bounds(unmeasured, inverse_norm_upper=1.0)
         assert report.forward_error_upper is None
         assert report.missing == "missing residual norm"
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("columns", [(), (1,)], ids=["vector", "single-column"])
+def test_solve_bounds_keep_measured_failure(backend, dtype, columns):
+    from structax.checks import solve_error_bounds
+
+    diagonal = backend.array(np.array([7, 11], dtype=dtype))
+    rhs = backend.array(np.array([np.nan, 3], dtype=dtype).reshape(2, *columns))
+    result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+    assert result.status.shape == columns
+    np.testing.assert_array_equal(result.status, stx.Status.UNRESOLVED)
+
+    report = solve_error_bounds(result, inverse_norm_upper=2)
+    assert report.missing is None
+    assert report.residual_norm is result.diagnostics.residual_norm
+    assert report.forward_error_upper is not None
+    for value in (report.residual_norm, report.forward_error_upper):
+        assert value.shape == columns
+        assert value.dtype == rhs.dtype
+        assert np.isnan(np.asarray(value)).all()

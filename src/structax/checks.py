@@ -60,7 +60,9 @@ def solve_error_bounds(result, *, inverse_norm_upper=None) -> SolveErrorBounds:
         source = upper if hasattr(upper, "dtype") else np.asarray(upper)
         if array_dtype(source).kind not in "iuf":
             raise TypeError("inverse_norm_upper must be a real number or a real numeric array")
-    if residual is None or (isinstance(residual, (float, np.floating)) and np.isnan(residual)):
+    # Diagnostics uses a plain Python NaN for an unmeasured norm. A measured
+    # NumPy scalar can also be NaN, and np.float64 is a subclass of float.
+    if residual is None or (type(residual) is float and np.isnan(residual)):
         return SolveErrorBounds(residual, None, "missing residual norm")
     if upper is None:
         return SolveErrorBounds(residual, None, "missing inverse norm upper bound")
