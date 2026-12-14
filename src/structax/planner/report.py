@@ -1,9 +1,8 @@
 """Explaining a plan in the terms of the user's expression."""
 
-import re
 from collections import Counter, defaultdict, deque
 from collections.abc import Mapping
-from dataclasses import fields
+from dataclasses import dataclass, fields, replace
 from functools import partial
 from itertools import chain
 from numbers import Number
@@ -103,7 +102,32 @@ def solve_source(graph, query):
         return coefficient(query.operator)
 
 
+@dataclass(frozen=True)
+class QueryCall:
+    """Keep positional arguments separate when suggesting a replacement method."""
+
+    name: str
+    arguments: tuple[str, ...]
+    method: str | None
+    occurrence: int | None = None
+
+    def label(self) -> str:
+        args = self.arguments
+        if self.method is not None:
+            args = (*args, f"method={self.method}")
+        suffix = f" [{self.occurrence}]" if self.occurrence is not None else ""
+        return f"{self.name}({', '.join(args)}){suffix}"
+
+    def remedy(self, method: str, suffix: str = "") -> str:
+        return f"stx.{self.name}({', '.join(self.arguments)}, method={method}{suffix})"
+
+
 def questions(graph, names=None):
+    for query, root, path, call in question_calls(graph, names):
+        yield query, root, path, call.label()
+
+
+def question_calls(graph, names=None):
     """The user's queries with their original operator, path and display label, in order."""
     entries, indices = [], {}
     known = set(graph.inputs)
@@ -131,22 +155,23 @@ def questions(graph, names=None):
         path = "K" if len(indices) == 1 else f"K[{index}]"
         name = "solve" if solve else query_name(type(query))
         inverse = query.operator.inverse_source is not None and not solve
-        display = _display_path(path, names)
+        display = display_path(path, names)
         args = [f"inv({display})" if inverse else display]
         if hasattr(query, "vector"):
             vector = query.vector
             key = (
                 operand(vector, graph.structure.backend) if isinstance(vector, Operator) else vector
             )
-            args.append(_display_path(vectors.get(key, "y"), names))
-        if query.method is not None:
-            args.append(f"method={query.method.describe()}")
-        named.append((query, root, path, f"{name}({', '.join(args)})"))
-    repeats = Counter(label for _, _, _, label in named)
+            args.append(display_path(vectors.get(key, "y"), names))
+        method = query.method.describe() if query.method is not None else None
+        named.append((query, root, path, QueryCall(name, tuple(args), method)))
+    repeats = Counter(call for _, _, _, call in named)
     seen = Counter()
-    for query, root, path, label in named:
-        seen[label] += 1
-        yield query, root, path, f"{label} [{seen[label]}]" if repeats[label] > 1 else label
+    for query, root, path, call in named:
+        if repeats[call] > 1:
+            seen[call] += 1
+            call = replace(call, occurrence=seen[call])
+        yield query, root, path, call
 
 
 def _walk(value, path, blocks=None):
@@ -173,7 +198,7 @@ def locations(graph: GoalGraph, *, original_questions=None) -> dict[str, Operato
     return dict(_locations(graph, original_questions=original_questions))
 
 
-def _display_path(path, names):
+def display_path(path, names):
     if names:
         for prefix in sorted(names, key=len, reverse=True):
             if path == prefix or path.startswith((prefix + ".", prefix + "[", prefix + " (")):
@@ -221,8 +246,8 @@ def input_labels(graph, names=None):
         map_leaves(operator, collect)
         for value, suffix in storage.items():
             label = path if len(storage) == 1 else path + suffix
-            labels[value] = _display_path(label, names)
-    labels.update((v, _display_path(p, names)) for p, v in right_hand_sides(graph).items())
+            labels[value] = display_path(label, names)
+    labels.update((v, display_path(p, names)) for p, v in right_hand_sides(graph).items())
     return [labels.get(v, f"input {i}") for i, v in enumerate(graph.inputs)]
 
 
@@ -381,7 +406,7 @@ class _FormPaths:
         self.properties = partial(infer, rules=assembled.graph.rules)
         self.blocks = _block_slices(assembled.choice)
         self.names = {
-            operator: _display_path(path, names)
+            operator: display_path(path, names)
             for operator, path in _plan_paths(assembled, places, self.blocks).items()
         }
         self.depths = dict.fromkeys(self.names, -1)
@@ -493,48 +518,7 @@ def with_key_options(graph, error):
         reasons,
         options,
         details=error.details() | {"options": list(options)},
-    )
-
-
-def named_error(graph, error, names):
-    """Apply display names to an error's text and its structured task."""
-    labels = {
-        old: new
-        for (*_, old), (*_, new) in zip(questions(graph), questions(graph, names), strict=True)
-    }
-    paths = {
-        path: names[path] for path in (*locations(graph), *right_hand_sides(graph)) if path in names
-    }
-    changed = labels | paths
-    # Method remedies insert or replace the last argument of a query.
-    for label in labels:
-        if error.query == label:
-            old = label.rpartition(")")[0].split(", method=")[0]
-            new = labels[label].rpartition(")")[0].split(", method=")[0]
-            changed[old + ", method"] = new + ", method"
-    if not changed:
-        return error
-    alternatives = "|".join(map(re.escape, sorted(changed, key=len, reverse=True)))
-    pattern = re.compile(rf"(?:(?<![\w.])|(?<=\bstx\.))(?:{alternatives})(?!\w)")
-
-    def rename(value):
-        if isinstance(value, str):
-            return pattern.sub(lambda m: changed[m[0]], value)
-        if isinstance(value, list):
-            return [rename(part) for part in value]
-        if isinstance(value, dict):
-            return {
-                key: part if key in {"output", "outputs"} else rename(part)
-                for key, part in value.items()
-            }
-        return value
-
-    return type(error)(
-        rename(error.query),
-        rename(error.where),
-        [rename(reason) for reason in error.missing],
-        [rename(option) for option in error.options],
-        details=rename(error.details()),
+        context=error.context,
     )
 
 
@@ -587,7 +571,7 @@ def derivative_tree(assembled, program, rules_used, names):
         if root != previous:
             lines.append(label)
             previous = root
-        lines.append(f"{'  ' * (len(parents) + 1)}{rule.name}  ({_display_path(path, names)})")
+        lines.append(f"{'  ' * (len(parents) + 1)}{rule.name}  ({display_path(path, names)})")
 
     # The derivative's input layout starts with primal inputs, then retained arrays.
     used = set(project(program, program.results).inputs)
@@ -606,7 +590,7 @@ def derivative_tree(assembled, program, rules_used, names):
                 .removeprefix("an ")
                 .removeprefix("the ")
             )
-            factors.add(f"{name} of {_display_path(path, names)}" if path else name)
+            factors.add(f"{name} of {display_path(path, names)}" if path else name)
     contractions = {
         name
         for group in assembled.held
@@ -636,11 +620,11 @@ def explain(
     forms = _FormPaths(assembled, places, names)
     paths = forms.names
     originals = {
-        operator: tuple(dict.fromkeys(_display_path(path, names) for path in paths))
+        operator: tuple(dict.fromkeys(display_path(path, names) for path in paths))
         for operator, paths in choice_paths(graph, places).items()
     }
     roots = [
-        (f"{key} = {label}" if key is not None else label, _display_path(path, names), root)
+        (f"{key} = {label}" if key is not None else label, display_path(path, names), root)
         for key, (_, _, path, label), (root, _) in zip(
             output_keys(graph.structure.tree), questions(graph, names), graph.roots, strict=True
         )
@@ -658,7 +642,7 @@ def explain(
             if isinstance(goal, Form) or goal.query is JointQuery:
                 owners[goal].append(label)
     lines = [
-        f"{_display_path(p, names)} = {_scale(terms[0][0])}"
+        f"{display_path(p, names)} = {_scale(terms[0][0])}"
         for p, a in places.items()
         if isinstance(a, Operator)
         and (terms := a.weighted_terms) is not None
@@ -742,12 +726,11 @@ def explain(
     for label, pairs in (("verified", verified), ("relied on", relied)):
         entries = []
         for path, prop in pairs:
-            entry = f"{_display_path(path, names)} {prop.name}"
+            entry = f"{display_path(path, names)} {prop.name}"
             if origins := derivations.get((path, prop)):
                 display_origins = []
-                for origin in sorted(origins):
-                    source, _, fact = origin.partition(" ")
-                    display_origins.append(f"{_display_path(source, names)} {fact}")
+                for source, fact in sorted(origins):
+                    display_origins.append(f"{display_path(source, names)} {fact}")
                 entry += "  (" + ", ".join(display_origins) + ")"
             entries.append(entry)
         if entries:
@@ -841,7 +824,7 @@ def _promise_report(assembled):
         pending = []
         for prop in sorted(required, key=lambda p: p.name, reverse=True):
             proof = provenance.get((a, prop))
-            origin = f"{path} {prop.name} by {proof[0].name}" if path and proof else None
+            origin = (path, f"{prop.name} by {proof[0].name}") if path and proof else None
             pending.append((a, prop, path, origin))
 
         seen = set()

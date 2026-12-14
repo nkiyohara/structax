@@ -47,6 +47,10 @@ _KRYLOV_OPTION = re.compile(
 )
 
 
+class PlanningContext:
+    """Internal evidence for diagnosis, kept separate from the public task data."""
+
+
 class PlanningError(StructaxError):
     """No plan answers the queries under the given rules, limits and promises.
 
@@ -67,13 +71,21 @@ class PlanningError(StructaxError):
         options: Sequence[str],
         *,
         details: Mapping[str, Any] | None = None,
+        context: PlanningContext | None = None,
     ) -> None:
+        self.context = context
         self.query = query
         self.where = where
         self.missing = tuple(missing)
         self.options = tuple(options)
         self._details = dict(details or {})
         super().__init__(query, where, self.missing, self.options)
+
+    def __reduce__(self):
+        """Keep the local search graph and its rule functions out of pickles."""
+        state = vars(self).copy()
+        state.pop("context", None)
+        return type(self), self.args, state
 
     def details(self) -> Mapping[str, Any]:
         """The failure as plain data: the structure, shapes, dtypes and promises of the

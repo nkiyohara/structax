@@ -33,7 +33,7 @@ def test_assembly_carries_measurements_and_api_explains_limits(resource):
     limited = replace(graph, limits=stx.Limits(**{field: 0}))
     with pytest.raises(stx.PlanningError) as signal:
         assemble(limited, choice)
-    assert signal.value._work == work
+    assert signal.value.context.work == work
     assert signal.value.details()["column_loops"] is None
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(query, limits=limited.limits)
@@ -58,7 +58,7 @@ def test_column_loop_limit_is_structured_and_keeps_its_remedy():
     with pytest.raises(stx.PlanningError) as signal:
         assemble(limited, plan._choice)
     assert signal.value.details()["column_loops"] == 1
-    assert signal.value._work is None
+    assert signal.value.context.work is None
     with pytest.raises(stx.PlanningError, match="column_loops requires 1, limit 0") as failed:
         stx.plan(query, limits=limited.limits)
     assert failed.value.options == (
@@ -193,3 +193,23 @@ def test_auto_trial_budget_exhaustion_is_not_a_fallback(monkeypatch):
     query = stx.solve(a, np.ones(4), method=stx.CG(preconditioner="auto"))
     with pytest.raises(stx.SearchBudgetExceeded, match="budget exhausted"):
         stx.plan(query)
+
+
+def test_assembly_planning_and_batch_failures_never_patch_exceptions(monkeypatch):
+    def check_assignment(error, name, value):
+        assert name not in {"_graph", "_work"}
+        object.__setattr__(error, name, value)
+
+    monkeypatch.setattr(stx.PlanningError, "__setattr__", check_assignment)
+    query = stx.diag(np.ones(4)) @ np.ones(4)
+    scalar = stx.plan(query)
+    flops = int(scalar._program.work.flops)
+    batch = stx.batch(lambda d, x: stx.diag(d) @ x, np.ones((2, 4)), np.ones((2, 4)))
+    for request, cap, expected in ((query, 0, flops), (batch, flops, 2 * flops)):
+        with pytest.raises(stx.PlanningError) as failed:
+            stx.plan(request, limits=stx.Limits(max_flops=cap))
+        error = failed.value
+        assert type(error) is stx.PlanningError
+        assert not hasattr(error, "_graph") and not hasattr(error, "_work")
+        assert error.details()["required_limits"] == {"max_flops": expected}
+        assert error.args == ("apply(K, y)", "K", error.missing, error.options)

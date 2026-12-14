@@ -13,7 +13,6 @@ from typing import Any, Generic, Literal, ParamSpec, overload
 from ..algebra import TensorNetwork
 from ..backends import by_name, capturing_graph, run_captured, storage_backend
 from ..backends.capture import ComputeBoundary
-from ..errors import PlanningError
 from ..ir import Diagram, ProgramText
 from ..ir.pretty import unique_input_names
 from ..kernels.cost import Cost
@@ -37,7 +36,7 @@ from ._objective import build_request, parameter_numbers
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
 from .defaults import default_rules
-from .plans import Plan, _compile_plan, _named_paths, _requested_plan
+from .plans import Plan, _compile_plan, _diagnose_plan, _named_paths, _requested_plan
 
 
 def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
@@ -140,15 +139,16 @@ class _ComputePolicy(Generic[_P]):
         query, layout, arrays, objective = build_request(
             self.build_queries, args, kwargs, self.optimize, self.argnums
         )
-        try:
-            return query, _choose(
-                query, layout, arrays, objective, self.rules, self.limits, self.verify_residuals
-            )
-        except PlanningError as error:
-            if (graph := getattr(error, "_graph", None)) is not None:
-                paths = _named_paths(graph, arrays, self._arguments(args, kwargs), builder=True)
-                raise report.named_error(graph, error, paths) from None
-            raise
+        return query, _choose(
+            query,
+            layout,
+            arrays,
+            objective,
+            self.rules,
+            self.limits,
+            self.verify_residuals,
+            builder_arguments=lambda: self._arguments(args, kwargs),
+        )
 
     def _inspect(self, args, kwargs):
         query, planned = self._build_and_plan(args, kwargs)
@@ -679,6 +679,7 @@ def _choose(
     verify_residuals,
     *,
     names=(),
+    builder_arguments=None,
     tune=False,
     cache=None,
     tune_candidates=5,
@@ -688,29 +689,32 @@ def _choose(
     if tune and mask is not None:
         raise ValueError("tune=True measures forward execution only and cannot rank joint plans")
 
+    def resolve_names(graph):
+        if builder_arguments is not None:
+            return _named_paths(graph, arrays, builder_arguments(), builder=True)
+        return _named_paths(graph, arrays, names)
+
     def checked(planned):
         if mask is not None:
             planned = _requested_plan(planned, objective)
         if isinstance(queries, Batch):
-            planned._check_batch_work(prod(queries.shape))
+            planned._check_batch_work(prod(queries.shape), resolve_names=resolve_names)
         return planned
 
-    try:
-        if not tune:
-            if cache is not None:
-                from ..serialization.plans import load_or_save_plan, plan_cache_key
+    if not tune:
 
-                key = plan_cache_key(structure, limits, verify_residuals, rules, mask=mask)
-                return checked(
-                    load_or_save_plan(
-                        cache,
-                        key,
-                        lambda: _static_plan(structure, rules, limits, verify_residuals, mask),
-                        rules=rules,
-                        mask=mask,
-                    )
-                )
-            return checked(_static_plan(structure, rules, limits, verify_residuals, mask))
+        def build():
+            return _static_plan(
+                structure, rules, limits, verify_residuals, mask, resolve_names=resolve_names
+            )
+
+        if cache is not None:
+            from ..serialization.plans import load_or_save_plan, plan_cache_key
+
+            key = plan_cache_key(structure, limits, verify_residuals, rules, mask=mask)
+            return checked(load_or_save_plan(cache, key, build, rules=rules, mask=mask))
+        return checked(build())
+    with _diagnose_plan(resolve_names):
         return tune_plan(
             structure,
             arrays,
@@ -722,16 +726,13 @@ def _choose(
             make_runner=_compile_plan.__wrapped__,
             calibrate_hardware=calibrate_hardware,
         )
-    except PlanningError as error:
-        if names and (graph := getattr(error, "_graph", None)) is not None:
-            raise report.named_error(graph, error, _named_paths(graph, arrays, names)) from None
-        raise
 
 
-def _static_plan(structure, rules, limits, verify_residuals, mask=None):
-    return by_name(structure.backend).plan_static(
-        _bound_plan, structure, rules, limits, verify_residuals, mask
-    )
+def _static_plan(structure, rules, limits, verify_residuals, mask=None, *, resolve_names=None):
+    with _diagnose_plan(resolve_names):
+        return by_name(structure.backend).plan_static(
+            _bound_plan, structure, rules, limits, verify_residuals, mask
+        )
 
 
 def _bound_plan(structure, rules, limits, verify_residuals, mask):

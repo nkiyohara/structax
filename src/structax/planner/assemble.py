@@ -6,7 +6,7 @@ from .. import checks, kernels, methods
 from ..backends import by_name
 from ..calculus import update_parts as updates
 from ..calculus.spectral import kept_singular_values, singular_parts
-from ..errors import PlanningError, Unsupported
+from ..errors import PlanningContext, PlanningError, Unsupported
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution
@@ -310,6 +310,11 @@ def exceeds_work_limits(limits, work):
     )
 
 
+@dataclass(frozen=True)
+class ResourceLimit(PlanningContext):
+    work: kernels.Work | None
+
+
 def resource_limit_error(graph, *, work=None, column_loops=None):
     """Report the resource cap and retain symbolic work for the diagnostic pass."""
     if column_loops is not None:
@@ -329,9 +334,14 @@ def resource_limit_error(graph, *, work=None, column_loops=None):
             if limit is not None and getattr(work, name) > limit
         )
         options = ("increase the exceeded Limits",)
-    error = PlanningError("plan", where, reasons, options, details={"column_loops": column_loops})
-    error._work = work
-    return error
+    return PlanningError(
+        "plan",
+        where,
+        reasons,
+        options,
+        details={"column_loops": column_loops},
+        context=ResourceLimit(work),
+    )
 
 
 def check_limits(graph, program):

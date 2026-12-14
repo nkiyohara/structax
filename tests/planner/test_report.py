@@ -1,4 +1,5 @@
 import json
+import pickle
 
 import jax
 import numpy as np
@@ -629,4 +630,89 @@ def test_key_remedy_uses_structured_refusal_and_method_contract():
     assert any(f"method={method.describe()}, key=..." in s for s in exact.value.options)
     np.testing.assert_allclose(
         stx.compute(stx.trace(operator, method=method, key=jax.random.key(4)), rules=rules), 10
+    )
+
+
+@pytest.mark.parametrize("method", [None, stx.CG()])
+def test_method_remedies_keep_operand_names_and_output_keys(method):
+    a = stx.linear(lambda x: 2 * x, (4, 4), np.float64)
+    b = np.ones(4)
+    names = [(a, "A, method=custom()"), (b, "rhs[0]")]
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(
+            {"solve(K, y)": stx.solve(a, b, method=method)},
+            names=names,
+            limits=stx.Limits(max_dense_entries=0),
+        )
+    error = failed.value
+    assert type(error) is stx.PlanningError
+    assert not hasattr(error, "_graph") and not hasattr(error, "_work")
+    if method is None:
+        assert error.query == "solve(A, method=custom(), rhs[0])"
+        assert error.options[0] == "stx.solve(A, method=custom(), rhs[0], method=stx.Auto())"
+    else:
+        assert error.query == "solve(A, method=custom(), rhs[0], method=stx.CG())"
+        assert error.options[0] == "stx.assume(A, method=custom(), stx.positive_definite)"
+    assert "stx.solve(A, method=custom(), rhs[0], method=stx.GMRES())" in error.options
+    task = json.loads(json.dumps(error.details()))
+    assert task["output"] == "solve(K, y)"
+    assert task["options"] == list(error.options)
+    assert task["where"] == task["operators"][0]["path"] == "A, method=custom()"
+
+
+def test_method_remedies_do_not_parse_the_query_label(monkeypatch):
+    monkeypatch.setattr(report.QueryCall, "label", lambda call: "custom display")
+    a = stx.linear(lambda x: 2 * x, (4, 4), np.float64)
+
+    @stx.compute(limits=stx.Limits(max_dense_entries=0))
+    def solve(matrix, rhs):
+        return stx.solve(matrix, rhs)
+
+    with pytest.raises(stx.PlanningError) as failed:
+        solve.plan(a, np.ones(4))
+    error = failed.value
+    assert error.query == error.details()["query"] == "custom display"
+    assert error.options[0] == "stx.solve(matrix, rhs, method=stx.Auto())"
+    assert "stx.solve(matrix, rhs, method=stx.GMRES())" in error.options
+
+
+@pytest.mark.parametrize("entry", ["named", "compute"])
+def test_planning_error_pickle_preserves_public_diagnostics(entry):
+    matrix = stx.diag(np.ones(4))
+    rhs = np.ones(4)
+    limits = stx.Limits(max_flops=0)
+
+    @stx.compute(limits=limits)
+    def apply(matrix, rhs):
+        return matrix @ rhs
+
+    with pytest.raises(stx.PlanningError) as failed:
+        if entry == "named":
+            stx.plan(matrix @ rhs, names=[(matrix, "matrix"), (rhs, "rhs")], limits=limits)
+        else:
+            apply(matrix, rhs)
+
+    error = failed.value
+    assert error.query == "apply(matrix, rhs)"
+    assert error.details()["exceeded"]["flops"]["limit"] == 0
+    context = error.context
+    restored = pickle.loads(pickle.dumps(error))
+    assert context is not None and error.context is context
+    assert restored.context is None
+    assert type(restored) is type(error)
+    assert restored.args == error.args
+    assert restored.details() == error.details()
+    assert str(restored) == str(error)
+
+
+def test_work_bindings_come_from_symbolic_cost_even_with_custom_format(monkeypatch):
+    from structax.ir.pretty import ProgramPrinter
+
+    monkeypatch.setattr(ProgramPrinter, "polynomial", lambda self, poly: "custom cost")
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.diag(np.ones(4)) @ np.ones(4), limits=stx.Limits(max_flops=0))
+    error = failed.value
+    value = error.details()["exceeded"]["flops"]["value"]
+    assert error.missing == (
+        f"the plan needs custom cost = {value} flops (n = 4); Limits.max_flops is 0",
     )

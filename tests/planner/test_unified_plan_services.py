@@ -327,7 +327,7 @@ def test_contract_formation_limit_identifies_tensor_generator_and_guarded_source
         assert locations["Guarded"]["path"] == "K.nodes[0].value"
 
         # A contraction path can refuse before it creates a dense form request.
-        graph = failure.value._graph
+        graph = failure.value.context.graph
         unmeasured = {
             goal: tuple(
                 replace(r, entries=None, reason="no feasible contraction path")
