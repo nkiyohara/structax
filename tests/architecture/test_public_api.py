@@ -896,6 +896,32 @@ def test_top_level_all_is_the_curated_list():
     } == {("rules", "Rules")}
 
 
+def test_root_exports_match_facade_and_definitions_in_a_clean_process():
+    source = f"""
+from importlib import import_module
+import sys
+import structax as stx
+
+assert stx.__all__ == {TOP_LEVEL!r}
+assert not stx._EXPORTS.keys() & stx._NAMESPACES.keys()
+assert stx._EXPORTS.keys() | stx._NAMESPACES.keys() == set(stx.__all__)
+exports = {{name: getattr(stx, name) for name in stx.__all__}}
+assert "structax.facade" not in sys.modules
+public = stx.facade
+from structax import facade
+assert facade is public is import_module("structax.facade")
+for name, obj in exports.items():
+    assert obj is vars(stx)[name] is getattr(facade, name), name
+    if name in {tuple(name for name in CURATED if "." not in name)!r}:
+        assert obj is import_module("structax." + name), name
+    else:
+        owner = ("structax.api.defaults" if name in
+                 ("default_rules", "default_library", "default_codecs") else obj.__module__)
+        assert obj is getattr(import_module(owner), name), (owner, name)
+"""
+    subprocess.run([sys.executable, "-c", source], check=True)
+
+
 def namespace(name):
     if name in {f"interop.{adapter}" for adapter in stx.interop.__all__ if adapter != "lean"}:
         pytest.importorskip(name.split(".")[-1])

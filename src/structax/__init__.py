@@ -217,6 +217,91 @@ except _PackageNotFoundError:
     __version__ = "0+unknown"
 
 
+def _prepare_results() -> None:
+    _import_module(".backends", __name__).prepare_results()
+
+
+def _result_module():
+    module = _import_module(".result", __name__)
+    module.defer_result_runtime(_prepare_results)
+    return module
+
+
+# Keep imports literal so the architecture checks can follow every lazy edge.
+_EXPORTS = {
+    name: load
+    for load, names in (
+        (
+            lambda: _import_module(".algebra", __name__),
+            "Axis TensorSpace Signature TensorNetwork as_operator einsum sum mean tensordot "
+            "inner outer broadcast_to concatenate stack expand_dims squeeze moveaxis swapaxes "
+            "reshape repeat tile flip roll pad diff cumsum ones ones_like zeros zeros_like",
+        ),
+        (
+            lambda: _import_module(".algebra.axis_ops", __name__),
+            "reversal cyclic_shift zero_padding finite_difference prefix_sum",
+        ),
+        (lambda: _import_module(".algebra.builders", __name__), "axis_permutation rowwise_kron"),
+        (lambda: _import_module(".algebra.numpy_ops", __name__), "multiply"),
+        (lambda: _import_module(".rules.library", __name__), "Library Provider"),
+        (
+            lambda: _import_module(".api", __name__),
+            "compute results plan explain cost factor to_dense batch record_plans "
+            "calibrate_hardware default_rules default_library default_codecs",
+        ),
+        (lambda: _import_module(".backends", __name__), "use_backend"),
+        (
+            lambda: _import_module(".errors", __name__),
+            "StructaxError NumericalError PlanningError SearchBudgetExceeded Unsupported",
+        ),
+        (
+            lambda: _import_module(".families.tensor_network.tensor_ops", __name__),
+            "partial_trace cp_unfold tucker_unfold",
+        ),
+        (lambda: _import_module(".families.wavelet.operators", __name__), "wavelet"),
+        (
+            lambda: _import_module(".functions", __name__),
+            "expm logm sqrtm inv_sqrtm fractional_matrix_power sinm cosm sinhm coshm tanhm "
+            "matrix_function singular_value_function compatible_solve eigenpairs "
+            "singular_triplets generalized_schur generalized_eigenpairs principal_angles "
+            "krylov_projection phi_action chebyshev_action chebyshev_actions",
+        ),
+        (lambda: _import_module(".limits", __name__), "Limits"),
+        (
+            lambda: _import_module(".methods", __name__),
+            "Method Auto CG MINRES GMRES BiCGSTAB LSMR Chebyshev FlexibleCG FlexibleGMRES "
+            "BlockCG BlockGMRES ADI CirculantEmbedding QRCholesky Lanczos LOBPCG Arnoldi "
+            "RandomizedSVD LanczosFunction ArnoldiFunction TaylorExp Hutchinson HutchPP XTrace "
+            "XDiag SLQ HagerHigham",
+        ),
+        (
+            lambda: _import_module(".operators", __name__),
+            "Operator dense diag identity identity_like triangular orthonormal permutation "
+            "selection sparse low_rank positive_scalar banded toeplitz circulant hankel "
+            "tridiagonal_toeplitz reflective_tridiagonal symplectic_form dft dct dst kron "
+            "kron_sum multi_dot block block_diag mapped_direct_sum linear jacobian hessian inv "
+            "pinv null_space orth_complement polar",
+        ),
+        (
+            lambda: _import_module(".properties", __name__),
+            "Property assume hermitian symmetric positive_definite positive_semidefinite "
+            "positive_diagonal diagonally_dominant invertible full_column_rank full_row_rank "
+            "unitary isometric normal skew_hermitian symplectic",
+        ),
+        (
+            lambda: _import_module(".queries", __name__),
+            "Query apply solve lstsq shifted_solves quadratic_form dense_entries entries "
+            "diagonal trace norm cond rcond logdet logabsdet slogdet det_polynomial inertia "
+            "sqrt_factor sample eigvals svdvals",
+        ),
+        (lambda: _import_module(".result", __name__), "Status"),
+        (_result_module, "values Result Diagnostics"),
+        (lambda: _import_module(".rules", __name__), "Rules"),
+        (lambda: _import_module(".structure_suggestion", __name__), "suggest_structure"),
+    )
+    for name in names.split()
+}
+
 _NAMESPACES = {
     "api": lambda: _import_module(".api", __name__),
     "rules": lambda: _import_module(".rules", __name__),
@@ -458,13 +543,16 @@ __all__ = [
 
 
 def __getattr__(name: str):
-    if name in _NAMESPACES:
-        return _NAMESPACES[name]()
-    if name in __all__:
-        public = _import_module(".facade", __name__)
-        globals().update({k: v for k, v in vars(public).items() if k in __all__})
-        return getattr(public, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    if name == "facade":
+        obj = _import_module(".facade", __name__)
+    elif name in _NAMESPACES:
+        obj = _NAMESPACES[name]()
+    elif name in _EXPORTS:
+        obj = getattr(_EXPORTS[name](), name)
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = obj
+    return obj
 
 
 def __dir__():

@@ -97,6 +97,13 @@ class ResultRuntime:
 
 
 _runtime = ResultRuntime()
+_prepare: Callable[[], None] | None = None
+
+
+def defer_result_runtime(prepare: Callable[[], None]) -> None:
+    """Let the public API register hand-built results without a backend dependency here."""
+    global _prepare
+    _prepare = prepare
 
 
 def install_result_runtime(runtime: ResultRuntime) -> None:
@@ -219,6 +226,10 @@ class Diagnostics(PyTreeNode):
     stability_margin: Any = None
     origin: str | None = static(default=None)
 
+    def __post_init__(self):
+        if _runtime.tree is None and _prepare is not None:
+            _prepare()
+
     def _parts(self):
         parts = []
         for field in fields(self):
@@ -293,6 +304,8 @@ class Result(PyTreeNode, Generic[T]):
     status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)
 
     def __post_init__(self):
+        if _runtime.tree is None and _prepare is not None:
+            _prepare()
         # Mapped transforms prepend axes and retain the original static roles.
         shape = tuple(getattr(self.status, "shape", ()))
         axes = self.status_axes

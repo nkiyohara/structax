@@ -95,9 +95,9 @@ class Method(PyTreeNode):
             elif value != field.default:
                 settings.append(f"{field.name}={value!r}")
         kind = type(self)
-        namespace = vars(modules[__package__])
-        public = kind.__name__ in namespace.get("__all__", ())
-        prefix = "stx." if public and namespace.get(kind.__name__) is kind else ""
+        package = modules[__package__]
+        public = kind.__name__ in package.__all__
+        prefix = "stx." if public and getattr(package, kind.__name__) is kind else ""
         if kind.__module__ == __name__ and (domain := getattr(kind, "_public_namespace", None)):
             prefix = f"stx.{domain}."
         return f"{prefix}{kind.__name__}({', '.join(settings)})"
