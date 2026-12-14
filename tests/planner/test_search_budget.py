@@ -93,3 +93,28 @@ def test_rewritten_readout_keeps_outer_budget_during_trial(readouts, interrupt):
             assert [step.rule for step in candidate.rewrites] == [unwrap]
     assert engine.builder().dense_entry_limit == 3
     assert seen == [(9, 3)]
+
+
+def test_rewritten_choices_share_refusals_and_readout_allowance(readouts):
+    delegated, requested = readouts
+
+    @rewrite(equivalent_when=lambda _: False)
+    def unwrap(a: Product):
+        yield a.factors[0]
+
+    @reduction(DenseEntries, choices=lambda a: ((("unavailable", a), False), (("stored", a), True)))
+    def form(a: Diagonal, *, choice):
+        assert current().dense_entry_limit == 9
+        if not choice:
+            raise stx.Unsupported("missing representation")
+        return stx.kernels.diag(a.values)
+
+    engine = _engine(requested, unwrap, form)
+    goal, _ = answer_call(delegated, "numpy")
+    with engine.builder(engine.inputs):
+        (candidate,) = engine.expand(goal)
+    (refusal,) = engine.state.refusals[goal]
+    assert refusal.reason == "missing representation"
+    assert refusal.choice_label[0] == "unavailable"
+    assert candidate.choice_label[0] == "stored"
+    assert engine.builder().dense_entry_limit == 3
