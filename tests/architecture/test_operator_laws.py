@@ -171,3 +171,25 @@ def test_storage_orientation_is_distinct_from_operator_orientation():
     np.testing.assert_array_equal(a.H.in_orientation(a.matrix), a.matrix.conj().T)
     with pytest.raises(TypeError, match="orientation"):
         a.oriented(a.matrix)
+
+
+def test_conditional_solve_bounds_keep_column_failures():
+    from structax.checks import solve_error_bounds
+
+    with stx.use_backend("numpy"):
+        rhs = np.array([[1.0, np.nan], [2.0, 1.0]], dtype=np.float32)
+        diagonal = np.array([3.0, 5.0], dtype=rhs.dtype)
+        result = stx.results(stx.solve(stx.diag(diagonal), rhs))
+        assert result.status[0] == 0 and result.status[1] != 0
+        missing = solve_error_bounds(result)
+        assert missing.forward_error_upper is None and missing.missing
+        assert missing.residual_norm is result.diagnostics.residual_norm
+        report = solve_error_bounds(result, inverse_norm_upper=1.0)
+        assert report.missing is None
+        assert report.forward_error_upper.dtype == report.residual_norm.dtype == rhs.dtype
+        assert report.forward_error_upper[0] == report.residual_norm[0]
+        assert np.isnan(report.forward_error_upper[1])
+        for invalid in (-1.0, np.inf, np.nan):
+            assert np.isnan(
+                solve_error_bounds(result, inverse_norm_upper=invalid).forward_error_upper
+            ).all()

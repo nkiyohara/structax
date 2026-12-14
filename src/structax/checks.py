@@ -6,7 +6,7 @@ number, so rescaling the inputs does not change a status. These functions are wr
 with kernels, so they become instructions of the program like everything else.
 """
 
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -35,6 +35,33 @@ def hermitian(a: Array) -> Array:
     scaled = k.ldexp(a, -exponent)
     error = k.component_abs(scaled - k.conj(scaled).T)
     return k.all(error <= tolerance(a.shape[0], a.dtype) * k.max(k.component_abs(scaled)))
+
+
+class SolveErrorBounds(NamedTuple):
+    residual_norm: Array
+    forward_error_upper: Array | None
+    missing: str | None
+
+
+def solve_error_bounds(result, *, inverse_norm_upper=None) -> SolveErrorBounds:
+    """Report a conditional absolute solution error for a checked solve.
+
+    The caller supplies an upper bound on ‖A⁻¹‖₂ for this system. Neither
+    ‖A‖₂ nor a condition estimate supplies that premise. The implication
+    assumes an exact residual norm and exact arithmetic, without bounding
+    rounding in the measured residual or the product. Failed columns and
+    invalid numerical premises yield NaN.
+    """
+    residual = result.diagnostics.residual_norm
+    if inverse_norm_upper is None:
+        return SolveErrorBounds(residual, None, "missing inverse norm upper bound")
+    upper = inverse_norm_upper
+    if type(upper) in (int, float):
+        upper = k.ones((), dtype=canonical_dtype(residual), like=residual) * upper
+    valid = k.logical_and(k.eq(result.status, 0), k.isfinite(residual))
+    valid = k.logical_and(valid, k.logical_and(k.isfinite(upper), k.gt(upper, 0)))
+    bound = k.mul(residual, k.where(valid, upper, 1.0))
+    return SolveErrorBounds(residual, k.where(valid, bound, float("nan")), None)
 
 
 def joint_backward_error_bound(a_x: Array, x: Array, b: Array, bounds):
