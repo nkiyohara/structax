@@ -4,11 +4,90 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
+from structax.families.block_banded import block_banded
 from structax.families.displacement import cauchy_like
 from structax.families.tensor_network.tensor_ops import cp_unfold
 from structax.families.tensor_train import TensorTrain
+
+
+@pytest.mark.parametrize("n", [3000, pytest.param(5000, marks=pytest.mark.slow)])
+def test_large_dense_lu_checks_both_float32_columns(n):
+    rng = np.random.default_rng(1)
+    a = rng.standard_normal((n, n)).astype(np.float32)
+    b = rng.standard_normal((n, 2)).astype(np.float32)
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.dense(a), b)
+        plan = stx.plan(query)
+        assert "lu" in {rule.name for rule in plan.rules_used}
+        result = plan.results(query)
+    np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.OK])
+    assert result.value.dtype == np.float32
+
+    # Check the returned columns independently in double precision, without
+    # allocating another dense coefficient or relying on a particular BLAS.
+    x = result.value.astype(np.float64)
+    residual = b - np.einsum("ij,jk->ik", a, x, dtype=np.float64)
+    lower = np.sqrt(np.einsum("ij,ij->", a, a, dtype=np.float64) / n)
+    denominator = lower * np.linalg.norm(x, axis=0) + np.linalg.norm(b.astype(float), axis=0)
+    eps = np.finfo(np.float32).eps
+    cutoff = 8 * n * eps / (1 + 8 * n * np.sqrt(eps))
+    assert np.all(np.linalg.norm(residual, axis=0) / denominator < cutoff)
+    measured = np.linalg.norm((a @ result.value - b).astype(float), axis=0)
+    np.testing.assert_allclose(result.diagnostics.backward_error, measured / denominator, rtol=2e-6)
+
+
+@pytest.mark.parametrize("scale", [1e-30, 1.0, 1e30])
+def test_stored_matrix_lower_bound_scales_before_squaring(backend, scale):
+    # Both cuts have rank bound 2 and Frobenius norm 5√6 times the scale.
+    a = backend.array(np.full((2, 3), (3 + 4j) * scale, np.complex64))
+    for op in (stx.dense(a), stx.dense(a).H, stx.einsum("ij->ji", a)):
+        np.testing.assert_allclose(op.norm_bounds().lower, 5 * np.sqrt(3) * scale, rtol=2e-6)
+    spike = backend.array(np.array([[scale, 0], [0, 0]], np.float32))
+    assert float(stx.dense(spike).norm_bounds().lower) == float(np.float32(scale))
+
+
+def test_stored_lower_bounds_for_structured_dense_blocks(backend):
+    a = backend.array(np.array([[1, -1], [1, 1]], np.float32))
+    blocks = backend.array(np.array([[[1, -1], [1, 1]], [[1, 1], [-1, 1]]], np.float32))
+    d = stx.dense(a)
+    for op in (
+        stx.block_diag(d, d),
+        stx.block([[d, None], [None, d]]),
+        stx.mapped_direct_sum(stx.dense, blocks),
+        block_banded((blocks,), (0,)),
+        stx.kron(d, stx.identity(2)),
+        stx.einsum("ij,kl->ik|jl", a, stx.identity(2)),
+    ):
+        lower = to_host_array(op.norm_bounds().lower)
+        assert lower.dtype == np.float32
+        np.testing.assert_allclose(lower, np.sqrt(2), rtol=2e-6)
+    np.testing.assert_allclose(stx.kron(d, d).norm_bounds().lower, 2, rtol=2e-6)
+    np.testing.assert_allclose(stx.einsum("ij,kl->il|jk", a, a).norm_bounds().lower, 2, rtol=2e-6)
+
+
+def test_stored_lower_bound_excludes_contracted_and_repeated_axes(backend):
+    a = backend.array(np.ones((2, 2), np.float32))
+    b = backend.array(np.array([[1], [-1]], np.float32))
+    assert stx.einsum("ij,jk->ik", a, b).norm_bounds().lower is None
+    assert stx.einsum("ii->i", a).norm_bounds().lower is None
+
+
+def test_stored_lower_bound_preserves_half_precision_without_overflow(backend):
+    # Even after dividing by the peak, 2^16 unit squares overflow float16.
+    a = backend.array(np.full((256, 256), 128, np.float16))
+    lower = to_host_array(stx.dense(a).norm_bounds().lower)
+    assert lower.dtype == np.float16
+    assert lower == 2048
+
+
+def test_empty_stored_lower_bounds():
+    with stx.use_backend("numpy"):
+        empty = stx.dense(np.empty((0, 0), np.float32))
+        for op in (empty, stx.kron(empty, empty), stx.block_diag(empty, empty)):
+            assert op.norm_bounds().lower == 0
 
 
 def _operators(scale, vector):

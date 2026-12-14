@@ -20,7 +20,7 @@ from ..operators.helpers import Array, promote_dtypes, transposed_properties, we
 from .canonical import canonicalize, sum_space
 from .evaluate import evaluate_dense, permute_action
 from .nodes import TensorNode, Wire, _Coefficient, operator_entries
-from .norms import network_norm_bound
+from .norms import network_norm_bound, tensor_product_lower_bound
 from .space import Axis, Signature, TensorSpace, normalize_axis_positions, reshape_axes
 from .star import StarIncidence, apply_gram, apply_star, star_norm_bound
 from .topology import boundary_order, connectivity
@@ -717,22 +717,7 @@ class TensorNetwork(Operator):
         return connectivity(self)
 
     def norm_bounds(self):
-        # A bijective recut of one stored tensor preserves every entry.
-        boundary = self.output_ports + self.input_ports
-        if (
-            len(self.nodes) == 1
-            and not self._coefficients
-            and len(set(boundary)) == len(boundary) == len(self.wires)
-            and sorted(self.nodes[0].ports) == sorted(boundary)
-            and all(w.weight is None for w in self.wires)
-            and not isinstance(self.nodes[0].value, Operator)
-        ):
-            data = self.nodes[0].value
-            lower = (
-                abs(self.coefficient) * kernels.max(kernels.abs(data))
-                if all(map(int, data.shape))
-                else 0
-            )
+        if not self._coefficients and (lower := tensor_product_lower_bound(self)) is not None:
             return NormBounds(lower, self.norm_bound())
         if self.shape[0] == self.shape[1] and len(self.nodes) in (2, 3):
             network = self.with_wire_weight()

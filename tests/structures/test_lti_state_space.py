@@ -267,7 +267,8 @@ def test_dense_bilinear_step(size):
     assert_close(dense_b, dt * np.linalg.solve(unit - dt / 2 * full, b), rtol=5e-13, atol=5e-13)
 
 
-def test_lti_checkpoint_rejects_the_old_core_solve_contract(tmp_path):
+@pytest.mark.parametrize("legacy_version", [1, 2])
+def test_lti_checkpoint_rejects_the_old_core_solve_contract(tmp_path, legacy_version):
     from structax import kernels
     from structax.families.lti_state_space import operators
     from structax.ir.program import instructions
@@ -276,7 +277,7 @@ def test_lti_checkpoint_rejects_the_old_core_solve_contract(tmp_path):
     # Keep the source, rules and all other declarations fixed across the two saves.
     current = operators._core_solve
     legacy = kernels.kernel(
-        version=1, result=current.result, flops=current.flops, memory=current.memory
+        version=legacy_version, result=current.result, flops=current.flops, memory=current.memory
     )(current)
     specs = RULES.kernels.specs.values()
     old_table = kernels.Kernels(*(legacy if s is current.spec else s.declaration for s in specs))
@@ -299,10 +300,10 @@ def test_lti_checkpoint_rejects_the_old_core_solve_contract(tmp_path):
     with use_backend("numpy"):
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(operators, "_core_solve", legacy)
-            round_trip(old_rules, 1)
+            round_trip(old_rules, legacy_version)
         with pytest.raises(ValueError, match="Incompatible plan rule-set fingerprint"):
             load_plan(path)
-        round_trip(RULES, 2)
+        round_trip(RULES, 3)
 
 
 def test_dplr_residual_rejects_lost_solutions_and_cancelling_scales():

@@ -13,12 +13,14 @@ import numpy as np
 from .. import kernels
 from ..backends import (
     arithmetic_dtype,
+    array_dtype,
     backend_of,
     canonical_dtype,
     is_device_array,
     native_backend_of,
     working_dtype,
 )
+from ..backends.accuracy import stored_norm_lower_bound
 from ..fields import (
     array_leaves,
     literal_one,
@@ -170,6 +172,20 @@ def action_input(operator, x):
     source = canonical_dtype(x)
     dtype = promote_dtypes(operator.dtype, source)
     return x if dtype == source else kernels.astype(x, dtype=dtype)
+
+
+def stored_matrix_lower_bound(entries, shape):
+    """Use each stored coordinate once, irrespective of the matrix cut."""
+    rank_bound = min(map(int, shape))
+    if not rank_bound or not all(map(int, entries.shape)):
+        return 0
+    dtype = array_dtype(entries)
+    if dtype.kind in "biu":
+        entries = kernels.astype(entries, dtype=working_dtype(dtype))
+    magnitude = kernels.abs(entries)
+    return stored_norm_lower_bound(
+        kernels, magnitude, kernels.max(magnitude), rank_bound, array_dtype(magnitude)
+    )
 
 
 def _matrix_bound(matrix, diagonal=0):

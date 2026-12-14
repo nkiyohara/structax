@@ -320,7 +320,7 @@ stage       |  flops | stored entries | depth
 factor      | 373335 |          30005 |     7
 solve(K, y) |  51204 |          21507 |    23
 logdet(K)   |    508 |            312 |    13
-checks      |  32055 |          11375 |    78
+checks      |  52166 |          21489 |    92
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
@@ -516,8 +516,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 12·n² + 37·n + 69 = 457,102 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=457103)
+  missing  the plan needs 1/3·n³ + 14·n² + 38·n + 80 = 477,213 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=477214)
 ```
 
 ??? note "Advanced limits"

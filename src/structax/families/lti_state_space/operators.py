@@ -410,15 +410,16 @@ def _eye(n, like):
 
 
 @k.kernel(
-    version=2,
+    version=3,
     result=lambda core, rhs: ((rhs.shape, core.dtype), ((), "bool")),
     # Allow for a separate checked factorization and implicit solve on Torch.
     flops=lambda core, rhs: (
         4 * core.shape[0] ** 3 / 3
-        + 8 * core.shape[0] ** 2
+        + 10 * core.shape[0] ** 2
+        + core.shape[0]
         + (3 * core.shape[0] + 32) * prod(rhs.shape)
     ),
-    memory=lambda core, rhs: 5 * prod(core.shape) + 10 * prod(rhs.shape),
+    memory=lambda core, rhs: 7 * prod(core.shape) + 10 * prod(rhs.shape),
 )
 def _core_solve(core, rhs):
     """Solve a stored system with an equation-based derivative and residual check."""

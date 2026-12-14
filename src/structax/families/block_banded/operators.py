@@ -32,7 +32,7 @@ from ...operators.capabilities import (
     principal_slice,
     stored_frobenius_parts,
 )
-from ...operators.helpers import array_input, promote_dtypes, static_size
+from ...operators.helpers import array_input, promote_dtypes, static_size, stored_matrix_lower_bound
 from ...properties import Property, assume, hermitian
 from ...queries import Query, working_precision
 
@@ -118,7 +118,7 @@ class BlockBanded(Leaf):
         if self.offsets.count(0) != 1:
             return super().norm_bounds()
         main = self.bands[self.offsets.index(0)]
-        lower = k.max(k.abs(main)) if all(map(int, main.shape)) else 0
+        lower = stored_matrix_lower_bound(main, self.shape)
         return NormBounds(lower, self.norm_bound())
 
     def norm_bound(self):

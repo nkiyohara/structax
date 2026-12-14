@@ -10,6 +10,28 @@ from .array_api import working_dtype
 Array = Any
 
 
+def stored_norm_lower_bound(k, magnitude, peak, rank_bound, dtype):
+    """Lower-bound ‖A‖₂ from disjoint stored entries of A (possibly a subset).
+
+    Both the largest entry and ‖A‖_F / √rank_bound are lower bounds, since
+    each singular value is at most ‖A‖₂. Normalize before squaring and divide
+    before rescaling so even an unrepresentable Frobenius norm can be used.
+    """
+    if not magnitude.shape:
+        return peak
+    divisor = k.where(k.logical_and(k.isfinite(peak), k.ne(peak, 0)), peak, 1)
+    unit = magnitude / divisor
+    # Even a sum of unit squares can exceed the range of half precision.
+    if dtype == np.float16:
+        unit = k.astype(unit, dtype=np.float32)
+    energy = k.sum(k.sum_squares(unit))
+    gain = k.sqrt(k.maximum(energy / rank_bound, 1))
+    # If the improved endpoint would overflow, keep the entry witness.
+    gain = k.where(k.lt(peak, float(np.finfo(dtype).max) / gain), gain, 1)
+    result = peak * gain
+    return k.astype(result, dtype=dtype) if dtype == np.float16 else result
+
+
 class Accuracy:
     """Bind per-column checks to symbolic kernels or one native operation table."""
 

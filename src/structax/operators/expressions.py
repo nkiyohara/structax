@@ -36,6 +36,7 @@ from .helpers import (
     orientations,
     promote_dtypes,
     spectral_rank,
+    stored_matrix_lower_bound,
     transposed_properties,
     weight_dtype,
 )
@@ -91,7 +92,8 @@ def column_norm_product(columns, *, divisor=None, exponent=0):
     return _scaled_product(lengths, exponent=exponent, divisor=divisor)
 
 
-def _product_bound(bounds):
+def product_bound(bounds):
+    """Multiply norm endpoints without overflowing partial products."""
     # A single multiply cannot overflow before its final result.
     if len(bounds) <= 2:
         return prod(bounds)
@@ -101,6 +103,23 @@ def _product_bound(bounds):
         kernels.constant(value=float(b), dtype=getattr(b, "dtype", dtype)) if np.isscalar(b) else b
         for b in bounds
     )
+
+
+def _combined_norm_bounds(parts, dtype, lower, upper):
+    bounds = tuple(part.norm_bounds() for part in parts)
+    lows = tuple(b.lower for b in bounds)
+    highs = tuple(b.upper for b in bounds)
+    low = None if any(x is None for x in lows) else lower(lows)
+    # Implicit zero and identity blocks use the backend's default real type.
+    # Keep the residual diagnostic in the actual coefficient precision.
+    if hasattr(low, "dtype") and isinstance(dtype, np.dtype) and dtype.kind in "fc":
+        if canonical_dtype(low) != real_dtype(dtype):
+            low = kernels.astype(low, dtype=real_dtype(dtype))
+    return NormBounds(low, None if any(x is None for x in highs) else upper(highs))
+
+
+def _max_bound(bounds):
+    return reduce(kernels.maximum, bounds)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -269,7 +288,7 @@ class Product(Operator):
                 bound = grid.norm_bound()
                 picks = int(left.shape[0]) * int(right.shape[1])
                 bounds.extend((scalar_sqrt(picks), bound))
-        return None if any(bound is None for bound in bounds) else _product_bound(bounds)
+        return None if any(bound is None for bound in bounds) else product_bound(bounds)
 
     def _apply_parts(self, x, action):
         for group in reversed(tuple(self._action_groups())):
@@ -322,8 +341,12 @@ class Kronecker(Operator):
     def dtype(self):
         return promote_dtypes(*(part.dtype for part in self.factors))
 
+    def norm_bounds(self):
+        # Singular values of a Kronecker product are pairwise products.
+        return _combined_norm_bounds(self.factors, self.dtype, product_bound, product_bound)
+
     def norm_bound(self):
-        return _combine_bounds(self.factors, _product_bound)
+        return _combine_bounds(self.factors, product_bound)
 
     def matvec(self, x):
         if not all(isinstance(p, Diagonal) for p in self.factors):
@@ -461,8 +484,11 @@ class BlockDiagonal(Operator):
     def dtype(self):
         return promote_dtypes(*(part.dtype for part in self.blocks))
 
+    def norm_bounds(self):
+        return _combined_norm_bounds(self.blocks, self.dtype, _max_bound, _max_bound)
+
     def norm_bound(self):
-        return _combine_bounds(self.blocks, lambda bounds: reduce(kernels.maximum, bounds))
+        return _combine_bounds(self.blocks, _max_bound)
 
     variation_from_operands: ClassVar[bool] = True
 
@@ -503,6 +529,11 @@ class Block(Operator):
     @property
     def dtype(self):
         return promote_dtypes(*(part.dtype for row in self.rows for part in row))
+
+    def norm_bounds(self):
+        # Restrict the input to one column block and project onto one row block.
+        parts = (part for row in self.rows for part in row)
+        return _combined_norm_bounds(parts, self.dtype, _max_bound, _euclidean_bound)
 
     def norm_bound(self):
         return _combine_bounds((part for row in self.rows for part in row), _euclidean_bound)
@@ -572,6 +603,13 @@ class MappedDirectSum(Operator):
         if arrays is not None and isinstance(block, Inverse) and not block.properties:
             return self._syntax.inverse(block.operand)
         return block
+
+    def norm_bounds(self):
+        # Each stacked entry occurs once in the direct sum.
+        entries = self.block.stored_matrix
+        if entries is None:
+            return super().norm_bounds()
+        return NormBounds(stored_matrix_lower_bound(entries, self.shape), self.norm_bound())
 
     def norm_bound(self):
         if not bounded(self.block):
