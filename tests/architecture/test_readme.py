@@ -3,10 +3,12 @@
 import re
 import tomllib
 
+import numpy as np
 import pytest
 from support.doc_blocks import ROOT, blocks, run
 
 import structax as stx
+from structax import checks
 from structax.interop import lean
 
 README_PATH = ROOT / "README.md"
@@ -40,19 +42,45 @@ def test_the_rule_and_theorem_counts_are_current():
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
     cited = local + mathlib
-    assert f"assembled from {len(rules)} small rules" in README
+    prose = " ".join(README.split())
+    assert f"Of the {len(rules)} default rules, {cited} cite a Lean 4 theorem." in prose
     assert (
-        f"{cited} rules cite a Lean 4 theorem. Of these, {local} cite one of\n"
-        f"  the {len(theorems)} theorems in `lean/`, and {mathlib} cite Mathlib directly."
-    ) in README
-    assert f"Lean%204%20library-{len(theorems)}%20theorems" in README
-    assert "The counts measure references only." in README
+        f"Of these, {local} cite one of the {len(theorems)} theorems in `lean/`, "
+        f"and {mathlib} cite Mathlib directly."
+    ) in prose
+    assert f"The other {len(rules) - cited} rules propose numerical preconditioners" in prose
+    assert "The counts measure references only" in prose
+    assert "small rules" not in README and "img.shields.io/badge/Lean" not in README
     assert cited == len(rules) - 6 and "915/921" not in README
     lean_page = (DOCS / "concepts" / "lean-proofs.md").read_text(encoding="utf-8")
     assert " ".join(lean_page.split()).count(
         f"{local} cite one of the {len(theorems)} theorems in the Structax library under "
         f"`lean/`, and {mathlib} cite a lemma of Mathlib directly"
     )
+
+
+def test_the_solve_check_is_stated_as_implemented():
+    """The README states the default residual check and its cutoff as `checks` computes it."""
+    prose = " ".join(README.split())
+    assert "With the default `verify_residuals=True`, a direct square solve applies K" in prose
+    assert "η = ‖b − K x‖₂ / (M ‖x‖₂ + ‖b‖₂), 0 ≤ M ≤ ‖K‖₂." in prose
+    assert "η ≤ τ(n) = 8nε / (1 + 8n√ε)," in prose
+    assert "With `verify_residuals=False` the residual checks are skipped" in prose
+    assert "is necessary for `OK` but not sufficient. A column is `OK` only when" in prose
+    assert "The column is `OK` when" not in prose
+    example = "`stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite)`"
+    assert f"For example, {example} gives a solve with zero backward error" in prose
+    K = stx.diag(np.array([-1.0, 2.0]), stx.positive_definite)
+    result = stx.results(stx.inv(K) @ np.ones(2))
+    assert result.status_name == "VIOLATED" and float(result.diagnostics.backward_error) == 0.0
+    for dtype in (np.float32, np.float64):
+        eps = float(np.finfo(dtype).eps)
+        cutoffs = [checks.solve_tolerance(n, dtype) for n in range(4097)]
+        assert cutoffs[0] == 0.0
+        assert cutoffs == sorted(cutoffs)
+        for n in (1, 10, 1000, 4096):
+            stated = float(dtype(8 * n * eps / (1 + 8 * n * np.sqrt(eps))))
+            assert cutoffs[n] == pytest.approx(stated, rel=4 * eps)
 
 
 def test_the_badges_match_the_project():

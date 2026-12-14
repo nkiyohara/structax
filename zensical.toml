@@ -1,6 +1,6 @@
 [project]
 site_name = "Structax"
-site_description = "Structured linear algebra in JAX, planned from the structure of the problem."
+site_description = "Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy."
 site_url = "https://nkiyohara.github.io/structax/"
 repo_url = "https://github.com/nkiyohara/structax"
 repo_name = "nkiyohara/structax"
