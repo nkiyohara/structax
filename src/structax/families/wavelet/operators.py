@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal
 
 from ... import kernels
-from ...backends import arithmetic_dtype
+from ...backends import arithmetic_dtype, register_kinds
 from ...fields import static
 from ...operators import DType, Leaf, Operator
 from ...operators.helpers import action_input, static_size
@@ -149,3 +149,6 @@ def wavelet(
     if scalar_type != "real" and scalar_type.kind not in "fc":
         raise TypeError("wavelet dtype must be floating or complex")
     return Wavelet(n, family, levels, scalar_type=scalar_type)
+
+
+register_kinds()

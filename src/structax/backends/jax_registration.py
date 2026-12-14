@@ -65,8 +65,9 @@ class _AfterJaxImport:
 
     def find_spec(self, fullname, path=None, target=None):
         # If JAX had already chosen its loader, its first child import is our
-        # first chance to see the parent after create_module.
-        if fullname.startswith("jax.") and self.spec is None:
+        # first chance to see the parent after create_module. A find_spec probe
+        # may have supplied a different spec, so compare identities in observe.
+        if fullname.startswith("jax."):
             self.observe()
         if fullname != "jax" or target is not None or getattr(self.state, "finding", False):
             return None

@@ -227,6 +227,23 @@ def _result_module():
     return module
 
 
+def _prepare_tensor_network() -> None:
+    _import_module(".algebra.einsum_ops", __name__)
+
+
+def _operator_exports(module):
+    # Plain operators only need algebra's dispatch registrations when a caller
+    # uses a tensor method such as op.sum(axis=0).
+    _import_module(".operators.base", __name__).defer_tensor_network(_prepare_tensor_network)
+    return module
+
+
+def _prefix_sum_module():
+    # The integral dispatch belongs to the family that builds the triangle.
+    _import_module(".families.semiseparable", __name__)
+    return _import_module(".algebra.axis_ops", __name__)
+
+
 # Keep imports literal so the architecture checks can follow every lazy edge.
 _EXPORTS = {
     name: load
@@ -235,12 +252,13 @@ _EXPORTS = {
             lambda: _import_module(".algebra", __name__),
             "Axis TensorSpace Signature TensorNetwork as_operator einsum sum mean tensordot "
             "inner outer broadcast_to concatenate stack expand_dims squeeze moveaxis swapaxes "
-            "reshape repeat tile flip roll pad diff cumsum ones ones_like zeros zeros_like",
+            "reshape repeat tile flip roll pad diff ones ones_like zeros zeros_like",
         ),
         (
             lambda: _import_module(".algebra.axis_ops", __name__),
-            "reversal cyclic_shift zero_padding finite_difference prefix_sum",
+            "reversal cyclic_shift zero_padding finite_difference",
         ),
+        (_prefix_sum_module, "prefix_sum cumsum"),
         (lambda: _import_module(".algebra.builders", __name__), "axis_permutation rowwise_kron"),
         (lambda: _import_module(".algebra.numpy_ops", __name__), "multiply"),
         (lambda: _import_module(".rules.library", __name__), "Library Provider"),
@@ -258,7 +276,7 @@ _EXPORTS = {
             lambda: _import_module(".families.tensor_network.tensor_ops", __name__),
             "partial_trace cp_unfold tucker_unfold",
         ),
-        (lambda: _import_module(".families.wavelet.operators", __name__), "wavelet"),
+        (lambda: _operator_exports(_import_module(".families.wavelet", __name__)), "wavelet"),
         (
             lambda: _import_module(".functions", __name__),
             "expm logm sqrtm inv_sqrtm fractional_matrix_power sinm cosm sinhm coshm tanhm "
@@ -275,7 +293,7 @@ _EXPORTS = {
             "XDiag SLQ HagerHigham",
         ),
         (
-            lambda: _import_module(".operators", __name__),
+            lambda: _operator_exports(_import_module(".operators", __name__)),
             "Operator dense diag identity identity_like triangular orthonormal permutation "
             "selection sparse low_rank positive_scalar banded toeplitz circulant hankel "
             "tridiagonal_toeplitz reflective_tridiagonal symplectic_form dft dct dst kron "
@@ -309,7 +327,7 @@ _NAMESPACES = {
     "sparsity": lambda: _import_module(".sparsity", __name__),
     "state_space": lambda: _import_module(".state_space", __name__),
     "preconditioning": lambda: _import_module(".preconditioning", __name__),
-    "randomized": lambda: _import_module(".randomized", __name__),
+    "randomized": lambda: _operator_exports(_import_module(".randomized", __name__)),
     "factor_updates": lambda: _import_module(".factor_updates", __name__),
     "serialization": lambda: _import_module(".serialization", __name__),
     "distributions": lambda: _import_module(".distributions", __name__),

@@ -123,6 +123,8 @@ for name in {names.split()!r}:
 if {owner!r} in ("limits", "result", "errors", "properties"):
     heavy = {{"structax.backends", "structax.operators", "structax.planner"}}
     assert heavy.isdisjoint(sys.modules)
+if {owner!r} == "operators":
+    assert "structax.algebra" not in sys.modules
 """
     )
     subprocess.run([sys.executable, "-c", source], check=True)
@@ -344,11 +346,12 @@ assert not type(jax.__loader__).__module__.startswith("structax.")
     )
 
 
-@pytest.mark.parametrize("phase", ["create_module", "exec_module"])
+@pytest.mark.parametrize("phase", ["create_module", "exec_module", "create_module_with_probe"])
 def test_first_method_during_jax_import_is_registered_after_execution(phase):
     source = """
 import sys
 from importlib.machinery import PathFinder
+from importlib.util import find_spec
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import structax as stx
@@ -364,7 +367,7 @@ class PausedImport:
             return spec
 
     def pause(self, stage):
-        if phase == stage:
+        if phase.removesuffix("_with_probe") == stage:
             started.set()
             assert resume.wait(30)
 
@@ -385,6 +388,8 @@ with ThreadPoolExecutor(1) as pool:
     assert started.wait(30)
     try:
         method = stx.CG()
+        if phase.endswith("_with_probe"):
+            assert find_spec("jax") is not None
     finally:
         resume.set()
     jax = future.result()
@@ -462,3 +467,70 @@ assert jax.tree.leaves(method) == []
         check=True,
         timeout=90,
     )
+
+
+@pytest.mark.parametrize(
+    "expression, expected",
+    [
+        ("stx.cumsum(x)", "[1., 4., 11.]"),
+        ("stx.prefix_sum(3) @ x", "[1., 4., 11.]"),
+        ("stx.flip(x)", "[7., 3., 1.]"),
+        ("stx.roll(x, 1)", "[7., 1., 3.]"),
+        ("stx.diff(x)", "[2., 4.]"),
+        ("stx.pad(x, 1)", "[0., 1., 3., 7., 0.]"),
+        ("stx.dense(a).sum(axis=0)", "a.sum(axis=0)"),
+        ("stx.diag(x).mean(axis=1)", "np.diag(x).mean(axis=1)"),
+        ("stx.dense(a).transpose((1, 0))", "a.T"),
+    ],
+)
+def test_first_builder_call_has_its_dispatch_implementations(expression, expected):
+    prefix = expression.startswith(("stx.cumsum(", "stx.prefix_sum("))
+    expected_families = {"semiseparable"} if prefix else set()
+    source = f"""
+import sys
+import numpy as np
+import structax as stx
+
+x = np.array([1., 3., 7.], dtype=np.float32)
+a = np.arange(6., dtype=np.float32).reshape(2, 3)
+query = {expression}
+assert "structax.api.defaults" not in sys.modules
+assert "structax.facade" not in sys.modules
+families = {{m.split(".")[2] for m in sys.modules if m.startswith("structax.families.")}}
+assert families == {expected_families!r}
+np.testing.assert_allclose(stx.compute(query), {expected}, rtol=1e-6)
+"""
+    subprocess.run([sys.executable, "-c", source], check=True, timeout=120)
+
+
+@pytest.mark.parametrize(
+    "imports, builder, expected",
+    [
+        ("", "stx.wavelet(4)", "()"),
+        ("", "stx.principal_angles(u, v)", "(u, v)"),
+        (
+            "from structax.families.block_banded import block_banded",
+            "block_banded((band,), (0,))",
+            "(band,)",
+        ),
+        (
+            "from structax.planner.internal_queries import JointQuery",
+            "JointQuery(operator=stx.dense(u))",
+            "(u,)",
+        ),
+    ],
+)
+def test_first_builder_registers_new_kinds_when_jax_is_already_loaded(imports, builder, expected):
+    source = f"""
+import jax
+import numpy as np
+import structax as stx
+{imports}
+
+u, v = np.eye(3), np.eye(3)[:, :2]
+band = u[:, None, :1]
+obj = {builder}
+leaves = jax.tree.leaves(obj)
+assert all(a is b for a, b in zip(leaves, {expected}, strict=True))
+"""
+    subprocess.run([sys.executable, "-c", source], check=True, timeout=120)
