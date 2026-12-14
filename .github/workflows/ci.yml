@@ -6,8 +6,9 @@ on:
   pull_request:
 
 concurrency:
-  # A branch push can also synchronize a PR. Share the run for that branch.
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  # Test the branch tip and the PR merge independently. Supersede only
+  # earlier runs for the same ref, never the other run for this commit.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -47,6 +48,7 @@ jobs:
           checker=scripts/check_test_contracts.py
           git cat-file -e "$GITHUB_SHA:$checker"
           git cat-file -e "$BASE^{commit}"
+          baseline=$BASE
           validator=$BASE
           args=(--summary "$GITHUB_STEP_SUMMARY")
           if ! git cat-file -e "$BASE:$checker" 2>/dev/null; then
@@ -54,18 +56,20 @@ jobs:
             # and enforce every change since introduction with a pinned checker.
             introduction=85547a0f1066846646ce29991aabc09654daa900
             validator=377e1f8a108524057d76693b1135e2c3c758e62d
-            git merge-base --is-ancestor "$BASE" "$introduction"
+            # A merge can preserve the entire pre-migration tree under a
+            # new commit. Refuse any base-side edits since the common ancestor.
+            git diff --exit-code "$introduction...$BASE" --
             git merge-base --is-ancestor "$introduction" "$validator"
             git merge-base --is-ancestor "$validator" "$GITHUB_SHA"
             echo "::notice::Test comparison starts at $introduction. See the earlier migration in the summary."
             args+=(--earlier "$BASE")
-            BASE=$introduction
+            baseline=$introduction
           fi
-          echo "Comparing $BASE with $GITHUB_SHA using $validator"
-          git show "$validator:$checker" | python3 -I - "$BASE" "$GITHUB_SHA" "${args[@]}"
+          echo "Comparing $baseline with $GITHUB_SHA using $validator"
+          git show "$validator:$checker" | python3 -I - "$baseline" "$GITHUB_SHA" "${args[@]}"
           # The migration base predates the verified cases. Compare the test
           # obligations as well as checking their JUnit outcomes below.
-          if ! git merge-base --is-ancestor "$LEAN_BASELINE" "$BASE"; then
+          if ! git merge-base --is-ancestor "$LEAN_BASELINE" "$baseline"; then
             git show "$validator:$checker" | python3 -I - "$LEAN_BASELINE" "$GITHUB_SHA"
           fi
           # Retain tests added on this branch since the enforcement baseline.
@@ -74,8 +78,8 @@ jobs:
             echo "Checking changes since $PREVIOUS with the same validator"
             git show "$validator:$checker" | python3 -I - "$PREVIOUS" "$CANDIDATE"
           fi
-          git cat-file -e "$BASE:scripts/check_test_results.py"
-          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          git cat-file -e "$baseline:scripts/check_test_results.py"
+          echo "base=$baseline" >> "$GITHUB_OUTPUT"
 
   typing:
     runs-on: ubuntu-latest
@@ -100,7 +104,7 @@ jobs:
             BASE=$(git merge-base origin/main "$GITHUB_SHA")
           fi
           start=e5e40cdce478496777474b95d21100ca943db2d0
-          if git merge-base --is-ancestor "$BASE" "$start" && git merge-base --is-ancestor "$start" HEAD; then
+          if git merge-base --is-ancestor "$start" HEAD && git diff --quiet "$start...$BASE" --; then
             BASE=$start
           fi
           mkdir -p "$RUNNER_TEMP/before"
