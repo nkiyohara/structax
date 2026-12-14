@@ -9,6 +9,7 @@ SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
 LEAN = "tests.architecture.test_lean"
+EVIDENCE = "tests.architecture.test_verification_evidence"
 VERIFIED = "tests.architecture.test_verified_planning"
 CHECKED = "tests.architecture.test_checked_solve"
 BOUNDS = "tests.architecture.test_error_bounds"
@@ -119,6 +120,23 @@ REQUIRED = {
         ),
     },
     "lean": {
+        (EVIDENCE, "test_per_output_evidence"),
+        (EVIDENCE, "test_require_measured_baseline"),
+        *(
+            (EVIDENCE, f"test_refuse_altered_evidence[{mutation}]")
+            for mutation in (
+                "missing",
+                "duplicate",
+                "reuse",
+                "swap",
+                "aggregate",
+                "binding",
+                "column",
+                "bound",
+                "assumption",
+                "markdown",
+            )
+        ),
         (WOODBURY, "test_changed_residual_failure_code_is_rejected"),
         (WOODBURY, "test_lu_does_not_infer_positive_definiteness_from_determinant_sign"),
         *(

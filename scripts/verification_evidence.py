@@ -1,0 +1,504 @@
+"""Measure the ca243bb queries. --check replays all routes in the same environment."""
+
+import argparse
+import json
+import subprocess
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+import structax as stx
+from structax.errors import Unsupported
+from structax.interop import lean
+
+LEAN = Path(__file__).resolve().parents[1] / "lean"
+LIMIT = stx.Limits(max_dense_entries=4)
+ROUTES = ("lean.plan", "checked", "lean.prove")
+
+# Independent minimum, including public output order. A new proof can close a gap.
+BASELINE = {
+    "diagonal": ("solve", "inverse product"),
+    "actions": ("apply product", "apply large"),
+    "update": ("solve",),
+    "Comparator LU": ("solve", "logdet"),
+    "Comparator Cholesky": ("solve", "logdet"),
+    "LU": ("solve", "logdet"),
+    "Cholesky": ("solve", "logdet"),
+    "pivoted": ("solve",),
+}
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    inputs: str
+    query: object
+    checker: type
+    limits: stx.Limits = stx.Limits()
+    assumptions: tuple = ()
+
+
+def cases():
+    """Mirror scripts/comparator/emit.py without importing or modifying the pinned driver."""
+    d = stx.diag(np.array([3.0, 7.0]))
+    e = stx.diag(np.array([5.0, 8.0]))
+    b = np.array([[2.0, 3.0], [4.0, 5.0]])
+    yield Case(
+        "diagonal",
+        "D=diag(3,7), E=diag(5,8), B=[[2,3],[4,5]]",
+        (stx.solve(d, b), stx.diagonal(stx.inv(d @ e))),
+        lean.CheckedPlan,
+    )
+    yield Case(
+        "actions",
+        "I2 @ I2 (distinct buffers), I20, ones vectors",
+        (
+            stx.apply(stx.dense(np.eye(2)) @ stx.dense(np.eye(2)), np.ones(2)),
+            stx.apply(stx.dense(np.eye(20)), np.ones(20)),
+        ),
+        lean.CheckedActions,
+    )
+    base = stx.diag(np.arange(1.0, 9.0))
+    u = stx.dense(np.arange(16.0).reshape(8, 2))
+    rhs = np.ones((8, 3))
+    inputs = "D=diag(1..8), U=arange(16).reshape(8,2), B=ones(8,3)"
+    w = stx.dense(np.arange(16.0).reshape(2, 8))
+    yield Case(
+        "update",
+        inputs + ", W=arange(16).reshape(2,8)",
+        stx.solve(base + u @ w, rhs),
+        lean.CheckedWoodburySolve,
+        LIMIT,
+    )
+    right = stx.dense(np.arange(16.0).reshape(8, 2).T.copy())
+    full = stx.assume(base + u @ right, stx.positive_definite)
+    gram = stx.assume(base, stx.positive_definite) + stx.low_rank(np.arange(16.0).reshape(8, 2))
+    for name, a, w, promise in (
+        ("LU", full, "independent copy of Uᵀ", "D + UW positive definite"),
+        ("Cholesky", gram, "Uᵀ (shared Gram factor)", "D positive definite"),
+    ):
+        yield Case(
+            "Comparator " + name,
+            inputs + ", W=" + w,
+            (stx.solve(a, rhs), stx.logdet(a)),
+            lean.CheckedWoodburyPair,
+            LIMIT,
+            (promise,),
+        )
+
+    # ca243bb tests/architecture/test_woodbury_ir.py::_pair_inputs
+    b = np.arange(24.0).reshape(8, 3)
+    d = np.arange(1.0, 9.0)
+    d[:2] = [-1, 1]
+    w = np.zeros((2, 8))
+    w[:, :2] = [[2, 2], [2, 5]]
+    a = stx.assume(stx.diag(d) + stx.dense(np.eye(8, 2)) @ stx.dense(w), stx.positive_definite)
+    yield Case(
+        "LU",
+        "D=diag(-1,1,3..8), U=eye(8,2), W=[[2,2],[2,5]] padded with zeros, "
+        "B=arange(24).reshape(8,3)",
+        (stx.solve(a, b), stx.logdet(a)),
+        lean.CheckedWoodburyPair,
+        LIMIT,
+        ("D + UW positive definite",),
+    )
+    a = stx.assume(base, stx.positive_definite) + stx.low_rank(
+        (np.arange(16.0).reshape(8, 2) % 7) / 8
+    )
+    yield Case(
+        "Cholesky",
+        "D=diag(1..8), U=(arange(16).reshape(8,2) % 7)/8, W=Uᵀ, B=arange(24).reshape(8,3)",
+        (stx.solve(a, b), stx.logdet(a)),
+        lean.CheckedWoodburyPair,
+        LIMIT,
+        ("D positive definite",),
+    )
+
+    # test_woodbury_ir.test_pivoted_example_and_column_failures
+    b = np.arange(18.0).reshape(6, 3)
+    b[0, 1] = np.nan
+    w = np.array([[-1.0, 1.0, 1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
+    a = stx.diag(np.ones(6)) + stx.dense(np.eye(6, 2)) @ stx.dense(w)
+    yield Case(
+        "pivoted",
+        "D=I6, U=eye(6,2), W=[[-1,1,1],[2,0,0]] padded with zeros, "
+        "B=arange(18).reshape(6,3) with B[0,1]=NaN",
+        stx.solve(a, b),
+        lean.CheckedWoodburySolve,
+        LIMIT,
+    )
+
+
+def observations(result, bounds):
+    status = np.asarray(result.status)
+    value = np.asarray(result.value)
+    finite = np.isfinite(value)
+    if status.ndim:
+        finite = finite.all(axis=0)
+    else:
+        finite = finite.all()
+    np.testing.assert_array_equal(finite, status == 0)
+    if not np.all(np.isnan(value) == (status != 0)):
+        raise ValueError("Missing NaN mask")
+    runtime = dict(
+        status=status.tolist(),
+        axes=result.status_axes,
+        finite=finite.tolist(),
+        dtype=str(value.dtype),
+        shape=value.shape,
+    )
+    for name in ("backward_error", "residual_norm", "rhs_norm"):
+        metric = np.asarray(getattr(result.diagnostics, name))
+        if metric.ndim:
+            runtime[name] = [float(x) if np.isfinite(x) else None for x in metric]
+    if bounds is not None:
+        runtime["bounds"] = []
+        for code, bound in zip(status.flat, bounds, strict=True):
+            if (code == 0) != (bound is not None):
+                raise ValueError("Bound and status disagree")
+            record = asdict(bound) if bound is not None else None
+            if isinstance(bound, lean.ColumnBounds):
+                record["forward_squared"] = bound.forward_squared
+            runtime["bounds"].append(record)
+    return runtime
+
+
+def execute(checked, case):
+    """Only a successfully constructed checker can reach this point."""
+    if isinstance(checked, (lean.VerifiedPlan, lean.CheckedPlan)):
+        run = checked.run(case.query)
+        if run.fingerprint != checked.fingerprint:
+            raise ValueError("Wrong execution binding")
+        results, bounds = run.results, run.bounds
+    else:
+        with np.errstate(invalid="ignore"):
+            result = checked.results(case.query)
+        results = result if isinstance(result, tuple) else (result,)
+        bounds = [None] * len(results)
+    trust = ["Python translation, SSA binding, NumPy kernels, status and mask observations"]
+    if isinstance(checked, (lean.CheckedWoodburySolve, lean.CheckedWoodburyPair)):
+        trust.append("Residual metrics and tolerance share the execution implementation")
+    if isinstance(checked, lean.CheckedWoodburyPair):
+        method = ".lu" if case.name.endswith("LU") else ".chol"
+        if f"def method : Method := {method}" not in checked.source:
+            raise ValueError("Wrong shared factorization")
+    for i, (result, bound) in enumerate(zip(results, bounds, strict=True)):
+        output = BASELINE[case.name][i]
+        premises = []
+        if bound is not None:
+            module, lemma = (
+                ("CheckedSolve", "solve") if output == "solve" else ("CheckedProduct", "product")
+            )
+            citation = f"Structax.{module}.bounds_of_{lemma}"
+        elif isinstance(checked, lean.CheckedActions):
+            citation = "Structax.IR.sound"
+        else:
+            pair = isinstance(checked, lean.CheckedWoodburyPair)
+            citation = "Structax.IR.Woodbury." + ("Joint." if pair else "") + "sound"
+            premises = ["On success, nonzero base diagonal and exact factorization"]
+            if output == "solve":
+                premises.append("Exact triangular equations for each successful column")
+        if citation.rsplit(".", 1)[-1] + " " not in checked.source:
+            raise ValueError(f"Missing citation {citation}")
+        yield dict(
+            checker=type(checked).__name__,
+            citation=[citation],
+            generated=bool(checked.source),
+            # The public constructors issue an executable only after Lean acceptance.
+            accepted=True,
+            executed_binding=checked.fingerprint,
+            source_sha256=sha256(checked.source.encode()).hexdigest(),
+            runtime=observations(result, bound),
+            trust=trust,
+            premises=premises,
+            arithmetic="exact rational conditional bound on returned bits"
+            if bound is not None
+            else "exact algebra, floating diagnostics only",
+            reason=None,
+        )
+
+
+def selection(case):
+    try:
+        selected = lean.plan(case.query, limits=case.limits, lean_root=LEAN, optimize="joint")
+    except Unsupported as exc:
+        # One request for the entire tuple. A refusal applies to every requested root.
+        for _ in BASELINE[case.name]:
+            yield dict(
+                checker="lean.plan",
+                citation=[],
+                generated=False,
+                accepted=False,
+                executed_binding=None,
+                runtime=None,
+                trust=[],
+                premises=[],
+                arithmetic=None,
+                reason=f"Unsupported (whole request): {exc}",
+            )
+        return
+    if selected.outputs != tuple(range(len(BASELINE[case.name]))) or not selected.report.optimal:
+        raise ValueError("Incomplete verified selection")
+    for row in execute(selected, case):
+        yield dict(row, attempts=[a.outcome for a in selected.report.attempts])
+
+
+def compile_export(proof):
+    """Check complete declarations only. Compiling a symbolic gap cannot certify it."""
+    declarations = [c.declaration for c in proof.coverage.end_to_end]
+    if not declarations:
+        return set()
+    audit = """
+open Lean
+run_cmd do
+  for decl in #[DECLS] do
+    for ax in ← collectAxioms decl do
+      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "unexpected dependency {ax}"
+  IO.println "export checked"
+""".replace("DECLS", ", ".join("``" + d for d in declarations))
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "Export.lean"
+        path.write_text(proof.source + audit, encoding="utf8")
+        result = subprocess.run(
+            ["lake", "env", "lean", "-DwarningAsError=true", str(path)],
+            cwd=LEAN,
+            stdout=subprocess.PIPE,
+            text=True,
+            timeout=120,
+        )
+        if result.returncode or not result.stdout.rstrip().endswith("export checked"):
+            raise ValueError(f"Lean export failed: {result.stdout}")
+    return set(declarations)
+
+
+def export(plan, count):
+    proof = lean.prove(plan)
+    accepted = compile_export(proof)
+    complete = {c.root: c for c in proof.coverage.end_to_end}
+    if proof.coverage.roots != count:
+        raise ValueError("Wrong root count")
+    for i in range(count):
+        cert = complete.get(i)
+        gaps = [g for g in proof.gaps if g.root == i]
+        reason = [g.reason for g in gaps] + list(proof.missing)
+        if bool(cert) == bool(reason):
+            raise ValueError("Expected a certificate or a documented gap")
+        yield dict(
+            checker="lean.prove",
+            generated=bool(cert),
+            accepted=cert is not None and cert.declaration in accepted,
+            declaration=cert.declaration if cert else None,
+            open_obligations=[g.declaration for g in gaps if g.declaration],
+            citation=sorted({s.rule.theorem for s in cert.steps if s.rule.theorem}) if cert else [],
+            plan_references=proof.referenced_theorems,
+            source_sha256=sha256(proof.source.encode()).hexdigest(),
+            executed_binding=None,
+            runtime=None,
+            trust=proof.trusted,
+            premises=[p.statement for p in cert.premises] if cert else [],
+            arithmetic="exact equality" if cert else None,
+            bound_export=[type(b).__name__ for b in proof.bounds if b.root == i],
+            reason="; ".join(reason) or None,
+        )
+
+
+def measure():
+    rows = []
+    with stx.use_backend("numpy"):
+        for case in cases():
+            outputs = BASELINE[case.name]
+            plan = stx.plan(case.query, limits=case.limits)
+            checked = case.checker(plan, lean_root=LEAN)
+            routes = {
+                "lean.plan": selection(case),
+                "checked": execute(checked, case),
+                "lean.prove": export(plan, len(outputs)),
+            }
+            for route, evidence in routes.items():
+                for i, (output, record) in enumerate(zip(outputs, evidence, strict=True)):
+                    rows.append(
+                        dict(
+                            case=case.name,
+                            inputs=case.inputs,
+                            max_dense_entries=case.limits.max_dense_entries,
+                            request=outputs,
+                            output=output,
+                            root=i,
+                            route=route,
+                            objective="joint" if route == "lean.plan" else "forward",
+                            derivative_scope="forward only, no reverse proof",
+                            caller_assumptions=case.assumptions,
+                            **record,
+                        )
+                    )
+    validate(rows)
+    return rows
+
+
+def validate(rows):
+    expected = {
+        (case, i, output, route)
+        for case, outputs in BASELINE.items()
+        for i, output in enumerate(outputs)
+        for route in ROUTES
+    }
+    for row in rows:
+        case, i, route = row["case"], row["root"], row["route"]
+        key = case, i, row["output"], route
+        if key not in expected:
+            raise ValueError(f"Duplicate or unexpected row {key}")
+        expected.remove(key)
+        required = (
+            route == "checked"
+            or case == "diagonal"
+            or (route == "lean.prove" and case == "actions" and i == 0)
+        )
+        accepted = row["accepted"]
+        if route == "lean.plan":
+            checker = "VerifiedPlan" if accepted else "lean.plan"
+        elif route == "lean.prove":
+            checker = "lean.prove"
+        elif case == "diagonal":
+            checker = "CheckedPlan"
+        elif case == "actions":
+            checker = "CheckedActions"
+        else:
+            checker = "CheckedWoodburyPair" if len(BASELINE[case]) == 2 else "CheckedWoodburySolve"
+        if row["checker"] != checker:
+            raise ValueError(f"Wrong checker {key}")
+        if required and not accepted:
+            raise ValueError(f"Lost ca243bb proof {key}")
+        if accepted != row["generated"] or accepted == bool(row["reason"]):
+            raise ValueError(f"Inconsistent proof {key}")
+        if not accepted and route == "lean.plan" and not row["reason"].startswith("Unsupported"):
+            raise ValueError(f"Unexpected selection failure {key}")
+        executed = accepted and route != "lean.prove"
+        if bool(row["executed_binding"]) != executed or (row["runtime"] is not None) != executed:
+            raise ValueError(f"Wrong execution route {key}")
+        if executed:
+            runtime = row["runtime"]
+            if case == "diagonal" and not runtime.get("bounds"):
+                raise ValueError(f"Missing bound {key}")
+            if case == "pivoted":
+                np.testing.assert_array_equal(runtime["status"], [0, 2, 0])
+            elif case == "update":
+                # This residual is sensitive to the BLAS implementation.
+                if len(runtime["status"]) != 3 or set(runtime["status"]) - {0, 2}:
+                    raise ValueError("Unexpected standalone solve status")
+            elif np.any(runtime["status"]):
+                raise ValueError(f"Unexpected runtime failure {key}")
+    if expected:
+        raise ValueError(f"Missing rows {sorted(expected)}")
+
+
+def markdown(rows):
+    lines = [
+        "# Verification evidence for ca243bb workloads",
+        "",
+        "Each row covers one requested output on one route. All inputs are NumPy float64. "
+        "Joint prices reverse work. All proofs cover only the forward computation.",
+        "",
+        "Generated and accepted refer to complete proofs. Binding identifies the frozen "
+        "execution in JSON. Status 0 means OK and 2 means unresolved. An em dash means "
+        "no execution. A proof may cover the response to a failed column.",
+        "",
+        "Case | Root | Output | Route | Checker | Generated | Accepted | Bound SSA | "
+        "Status | Error evidence or gap",
+        "---|---|---|---|---|---|---|---|---|---",
+    ]
+    for row in rows:
+        run = row["runtime"]
+        detail = row["reason"] or row["arithmetic"]
+        if run and "bounds" in run:
+            detail += (
+                " ("
+                + ", ".join(
+                    f"forward² ≤ {b['forward_squared']}"
+                    if "forward_squared" in b
+                    else f"error ≤ {b['error']}"
+                    for b in run["bounds"]
+                    if b is not None
+                )
+                + ")"
+            )
+        if run and "residual_norm" in run:
+            detail += f" (residual norms {run['residual_norm']})"
+        cells = [
+            row["case"],
+            row["root"],
+            row["output"],
+            row["route"],
+            row["checker"],
+            row["generated"],
+            row["accepted"],
+            bool(row["executed_binding"]),
+            run["status"] if run else "—",
+            detail,
+        ]
+        lines.append(" | ".join(str(x).replace("|", r"\|").replace("\n", " ") for x in cells))
+    lines.extend(
+        [
+            "",
+            "## Inputs and caller assumptions",
+            "",
+            "Solve uses DX=B or (D+UW)X=B. The inverse product is diag((DE)⁻¹). "
+            "Each pair shares its coefficient and has max_dense_entries=4, "
+            "as do both standalone Woodbury solves.",
+            "",
+        ]
+    )
+    for name in BASELINE:
+        row = next(r for r in rows if r["case"] == name)
+        lines.append(
+            f"- **{name}** {row['inputs']}. Caller promises "
+            + (", ".join(row["caller_assumptions"]) or "none")
+            + "."
+        )
+    lines.extend(
+        [
+            "",
+            "The JSON records citations, exact rational bounds, premises, diagnostics "
+            "and trust assumptions per row. Generic plan references are scoped to the "
+            "whole export. A bound obligation alone supplies no runtime bound. "
+            "Woodbury assumes exact kernel equations on success. Floating residuals "
+            "give no rounding proof.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def artifacts(rows):
+    return {
+        "verification.json": json.dumps(
+            rows, indent=2, ensure_ascii=False, allow_nan=False, default=str
+        )
+        + "\n",
+        "verification.md": markdown(rows),
+    }
+
+
+def check(directory, measured):
+    # Exact replay also rejects duplicate JSON keys, score fields and stale Markdown.
+    for name, expected in artifacts(measured).items():
+        if (directory / name).read_bytes() != expected.encode():
+            raise ValueError(f"{name} differs from fresh per-output measurements")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    rows = measure()
+    if args.check:
+        check(args.directory, rows)
+    else:
+        args.directory.mkdir(parents=True, exist_ok=True)
+        for name, content in artifacts(rows).items():
+            (args.directory / name).write_bytes(content.encode())
+    print(f"{len(rows)} evidence rows")
