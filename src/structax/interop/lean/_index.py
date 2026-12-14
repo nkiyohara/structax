@@ -13,7 +13,7 @@ _headers = re.compile(
     r"^[ \t]*(?:namespace\s+([\w'.]+)"
     # Look ahead for an optional end name without consuming the next command.
     r"|end(?=\s+([\w'.]+))"
-    r"|((?:(?:private|protected|noncomputable)\s+)*)theorem\s+([\w'.]+))",
+    r"|((?:(?:private|public|protected|noncomputable)\s+)*)theorem\s+([\w'.]+))",
     re.MULTILINE,
 )
 

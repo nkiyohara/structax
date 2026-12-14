@@ -65,6 +65,20 @@ end Structax
     assert lean.theorems(tmp_path) == {"Structax.visible", "Structax.attributed"}
 
 
+def test_source_index_reads_explicit_public_theorems_in_a_module(tmp_path):
+    (tmp_path / "Structax.lean").write_text(
+        """module
+namespace Structax
+public theorem plain : True := trivial
+@[simp] public theorem visible : True := trivial
+private theorem hidden : True := trivial
+end Structax
+""",
+        encoding="utf-8",
+    )
+    assert lean.theorems(tmp_path) == {"Structax.plain", "Structax.visible"}
+
+
 def test_source_index_recognizes_only_public_theorems_with_attributes(tmp_path):
     (tmp_path / "Structax.lean").write_text(
         """namespace Structax
