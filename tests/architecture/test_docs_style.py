@@ -26,6 +26,8 @@ def _handwritten(path):
 
 
 PAGES = (ROOT / "README.md", *sorted(p for p in DOCS.rglob("*.md") if _handwritten(p)))
+FRONT_PAGES = (ROOT / "README.md", DOCS / "index.md", DOCS / "getting-started.md")
+OTHER_PAGES = tuple(p for p in PAGES if p not in FRONT_PAGES)
 
 PHRASES = (
     "nothing else",
@@ -101,8 +103,15 @@ def findings(text):
     return sorted(found, key=lambda f: f[1])
 
 
-@pytest.mark.parametrize("path", PAGES, ids=lambda p: p.relative_to(ROOT).as_posix())
+@pytest.mark.parametrize("path", FRONT_PAGES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_front_page_style(path):
+    text = path.read_text(encoding="utf-8")
+    assert text.strip(), path
+    assert findings(text) == []
+
+
+@pytest.mark.parametrize("path", OTHER_PAGES, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_page_style(path):
     text = path.read_text(encoding="utf-8")
     assert text.strip(), path
     assert findings(text) == []
@@ -148,7 +157,8 @@ def test_paired_controls(allowed, forbidden, rule):
 
 
 def test_every_handwritten_page_is_checked():
-    checked = {p.relative_to(ROOT).as_posix() for p in PAGES}
+    assert set(FRONT_PAGES) <= set(PAGES)
+    checked = {p.relative_to(ROOT).as_posix() for p in (*FRONT_PAGES, *OTHER_PAGES)}
     pages = {p.relative_to(ROOT).as_posix() for p in DOCS.rglob("*.md")}
     examples = {p.relative_to(ROOT).as_posix() for p in (DOCS / "examples").glob("*.md")}
     assert {"README.md", "docs/examples/index.md"} <= checked
