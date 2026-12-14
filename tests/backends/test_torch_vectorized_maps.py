@@ -121,16 +121,24 @@ def test_indexed_map_streams_implicit_columns():
     assert mapped(entry, torch.arange(0), count=0).shape == (0,)
 
 
-def test_streamed_scalar_guard_visits_each_column_once():
+@pytest.mark.parametrize("column_loop", [False, True], ids=["indexed", "column_loop"])
+def test_streamed_scalar_guard_visits_each_column_once(column_loop):
     mapped = by_name("torch").kernels["map"]
-    calls = []
+    attempts = []
 
-    def guarded(x):
-        calls.append(x.shape)
+    def guarded(x, *indices):
+        attempts.append(x.shape)
         return x.square() if x > 0 else -x
 
     x = torch.tensor([-2.0, 3.0], requires_grad=True)
-    y = mapped(guarded, x, count=2, column_loop=True)
+    arrays = (x,) if column_loop else (x, torch.arange(2))
+    with pytest.warns(
+        RuntimeWarning, match="needs scalar tensor operations; executing sequentially"
+    ):
+        y = mapped(guarded, *arrays, count=2, column_loop=column_loop)
+    # The first vmap attempt fails at the guard, then each column runs once.
+    probe, *calls = attempts
+    assert probe == ()
     assert calls == [(), ()]
     torch.testing.assert_close(y, x.new_tensor([2.0, 9.0]))
     torch.testing.assert_close(torch.autograd.grad(y.sum(), x)[0], x.new_tensor([-1.0, 6.0]))
