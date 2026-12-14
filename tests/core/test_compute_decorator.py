@@ -3,6 +3,7 @@
 import inspect
 from collections import namedtuple
 from dataclasses import dataclass
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -53,6 +54,28 @@ def test_execution_and_inspection(backend, configured):
             return stx.solve(K, b)
 
         assert isinstance(checked_solve.results(K, rhs), stx.Result)
+
+
+def test_compute_callable_repr():
+    def build(diagonal, x):
+        return stx.diag(diagonal) @ x
+
+    class Apply:
+        def __call__(self, x):
+            return build(diagonal, x)
+
+    diagonal = np.array([2.0, 4.0])
+    x = np.array([3.0, 5.0])
+    with stx.use_backend("numpy"):
+        for builder, args, display in (
+            (build, (diagonal, x), "build(diagonal, x)"),
+            (partial(build, diagonal), (x,), "partial(x)"),
+            (Apply(), (x,), "Apply(x)"),
+            (Apply().__call__, (x,), "__call__(x)"),
+        ):
+            run = stx.compute(builder)
+            np.testing.assert_allclose(run(*args), [6.0, 20.0])
+            assert repr(run) == f"<compute function {display}>"
 
 
 def test_cache_under_jit_and_grad():

@@ -105,6 +105,8 @@ class _ComputePolicy(Generic[_P]):
         for name in ("__name__", "__qualname__", "__module__", "__doc__", "__annotations__"):
             if hasattr(function, name):
                 object.__setattr__(self, name, getattr(function, name))
+            elif name in ("__name__", "__qualname__"):
+                object.__setattr__(self, name, getattr(type(function), name))
         object.__setattr__(self, "__wrapped__", function)
 
     def __repr__(self):
