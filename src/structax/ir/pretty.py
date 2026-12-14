@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
+from html import escape
 from itertools import count
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -387,6 +391,42 @@ def program_view(program, show_checks):
         v: "residual" for r in program.results for k, v in r.diagnostics if k == "backward_error"
     }
     return _View(program.body, results, diagnostics, show_checks)
+
+
+@dataclass(frozen=True, repr=False)
+class ProgramText:
+    """Experimental, display-only SSA from `Plan.program()` or `ComputeFunction.program(...)`.
+
+    The text has no stable syntax, parser or round-trip guarantee. Never use a hash
+    of the displayed SSA as a verification fingerprint. The saved header identifies
+    the original plan for reference only.
+    """
+
+    source: str
+    _version: str
+    _fingerprint: str
+
+    def __str__(self) -> str:
+        return self.source
+
+    def __repr__(self) -> str:
+        return f"ProgramText(lines={len(self.source.splitlines())})"
+
+    def _repr_html_(self) -> str:
+        return f"<pre>{escape(self.source)}</pre>"
+
+    def _repr_markdown_(self) -> str:
+        fence = "```"
+        while fence in self.source:
+            fence += "`"
+        return f"{fence}text\n{self.source}\n{fence}"
+
+    def save(self, path: str | os.PathLike[str]) -> Path:
+        """Write UTF-8 text with a reference header to any path and return it."""
+        dest = Path(path)
+        header = f"// structax {self._version}\n// plan fingerprint: {self._fingerprint}\n"
+        dest.write_text(header + self.source + "\n", encoding="utf-8")
+        return dest
 
 
 def format_program(

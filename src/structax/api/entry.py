@@ -14,7 +14,7 @@ from ..algebra import TensorNetwork
 from ..backends import by_name, capturing_graph, run_captured, storage_backend
 from ..backends.capture import ComputeBoundary
 from ..errors import PlanningError
-from ..ir import Diagram
+from ..ir import Diagram, ProgramText
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..operators import Dense, Operator
@@ -175,12 +175,24 @@ class _ComputePolicy(Generic[_P]):
 
     def diagram(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Diagram:
         """Draw the builder's plan, naming input slots from its arguments."""
+        planned, names = self._display_inputs(args, kwargs)
+        return planned.diagram(input_names=names)
+
+    def program(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ProgramText:
+        """Show experimental, display-only SSA with the builder's argument names.
+
+        All arguments go to the builder. Use `self.plan(...).program(...)` for display
+        options. No parser or round trip is promised. Never use a hash of the SSA
+        text as a verification fingerprint.
+        """
+        planned, names = self._display_inputs(args, kwargs)
+        return planned.program(input_names=names)
+
+    def _display_inputs(self, args, kwargs):
         _, planned, paths, slots, arguments = self._inspect(args, kwargs)
         labels = {id(value): name for value, name in arguments}
         defaults = report.input_labels(planned._assembled.graph, paths)
-        return planned.diagram(
-            input_names=[labels.get(id(v), name) for v, name in zip(slots, defaults, strict=True)]
-        )
+        return planned, [labels.get(id(v), name) for v, name in zip(slots, defaults, strict=True)]
 
 
 def _restore(function, options):
@@ -192,7 +204,7 @@ class ComputeFunction(_ComputePolicy[_P]):
     """A query builder that runs its queries when called.
 
     It keeps the builder's name, signature and documentation, and exposes the
-    builder's results, plan, explanation, cost and diagram for the same arguments.
+    builder's results, plan, explanation, cost, diagram and program for the same arguments.
     In a class it binds to an instance like a function. It copies and pickles
     like one as well: by name where it is defined in a module or class, and
     with its instance when bound.
