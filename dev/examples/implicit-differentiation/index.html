@@ -3110,57 +3110,73 @@ node per array operation and its cost in the diagram's own size symbols: here
 <span class="arithmatex">\(n = 200\)</span> and <span class="arithmatex">\(m = 40\)</span>. Paste it into a Mermaid viewer to see the graph. The one
 factorization is the <code>cholesky</code> of the <span class="arithmatex">\(m \times m\)</span> core, <span class="arithmatex">\(m^3/3\)</span> flops, and the
 costliest node, the product <span class="arithmatex">\(U^{\mathsf T} \Lambda^{-1} U\)</span> that forms the core, is
-marked <code>hot</code>. Nothing of size <span class="arithmatex">\(n \times n\)</span> appears.</p>
+marked <code>hot</code>. A <code>where</code> on the diagonal keeps zero or nonfinite entries out
+of the divisor. The solve still fails if any such entry occurs. Nothing of
+size <span class="arithmatex">\(n \times n\)</span> appears.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nb">print</span><span class="p">(</span><span class="n">newton_direction</span><span class="o">.</span><span class="n">diagram</span><span class="p">(</span><span class="o">*</span><span class="n">stand_in</span><span class="p">))</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>flowchart LR
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  v0["lam: f64[n]"]
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>  v1["U: f64[n, m]"]
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>  v2["g: f64[n]"]
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  v3["div&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>  v4["constant&lt;br/&gt;-1"]
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>  v5["transpose"]
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>  v6["matmul&lt;br/&gt;m·n FLOPs"]
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>  v7["eye"]
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>  v8["getitem"]
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>  v9["div&lt;br/&gt;m·n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>  v10["matmul&lt;br/&gt;m²·n FLOPs"]:::hot
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>  v11["add&lt;br/&gt;m² FLOPs"]
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>  v12["cholesky&lt;br/&gt;1/3·m³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>  v13["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
-<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>  v14["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
-<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>  v15["matmul&lt;br/&gt;m·n FLOPs"]
-<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>  v16["div&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>  v17["mul&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>  v18["add&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! residual"]
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>  v19["output 0"]
-<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>  v2 --&gt; v3
-<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>  v0 --&gt; v3
-<a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>  v1 --&gt; v5
-<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>  v5 --&gt; v6
-<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>  v3 --&gt; v6
-<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>  v0 --&gt; v8
-<a id="__codelineno-3-28" name="__codelineno-3-28" href="#__codelineno-3-28"></a>  v1 --&gt; v9
-<a id="__codelineno-3-29" name="__codelineno-3-29" href="#__codelineno-3-29"></a>  v8 --&gt; v9
-<a id="__codelineno-3-30" name="__codelineno-3-30" href="#__codelineno-3-30"></a>  v5 --&gt; v10
-<a id="__codelineno-3-31" name="__codelineno-3-31" href="#__codelineno-3-31"></a>  v9 --&gt; v10
-<a id="__codelineno-3-32" name="__codelineno-3-32" href="#__codelineno-3-32"></a>  v7 --&gt; v11
-<a id="__codelineno-3-33" name="__codelineno-3-33" href="#__codelineno-3-33"></a>  v10 --&gt; v11
-<a id="__codelineno-3-34" name="__codelineno-3-34" href="#__codelineno-3-34"></a>  v11 --&gt; v12
-<a id="__codelineno-3-35" name="__codelineno-3-35" href="#__codelineno-3-35"></a>  v12 --&gt; v13
-<a id="__codelineno-3-36" name="__codelineno-3-36" href="#__codelineno-3-36"></a>  v6 --&gt; v13
-<a id="__codelineno-3-37" name="__codelineno-3-37" href="#__codelineno-3-37"></a>  v12 --&gt; v14
-<a id="__codelineno-3-38" name="__codelineno-3-38" href="#__codelineno-3-38"></a>  v13 --&gt; v14
-<a id="__codelineno-3-39" name="__codelineno-3-39" href="#__codelineno-3-39"></a>  v1 --&gt; v15
-<a id="__codelineno-3-40" name="__codelineno-3-40" href="#__codelineno-3-40"></a>  v14 --&gt; v15
-<a id="__codelineno-3-41" name="__codelineno-3-41" href="#__codelineno-3-41"></a>  v15 --&gt; v16
-<a id="__codelineno-3-42" name="__codelineno-3-42" href="#__codelineno-3-42"></a>  v0 --&gt; v16
-<a id="__codelineno-3-43" name="__codelineno-3-43" href="#__codelineno-3-43"></a>  v4 --&gt; v17
-<a id="__codelineno-3-44" name="__codelineno-3-44" href="#__codelineno-3-44"></a>  v16 --&gt; v17
-<a id="__codelineno-3-45" name="__codelineno-3-45" href="#__codelineno-3-45"></a>  v3 --&gt; v18
-<a id="__codelineno-3-46" name="__codelineno-3-46" href="#__codelineno-3-46"></a>  v17 --&gt; v18
-<a id="__codelineno-3-47" name="__codelineno-3-47" href="#__codelineno-3-47"></a>  v18 --&gt; v19
-<a id="__codelineno-3-48" name="__codelineno-3-48" href="#__codelineno-3-48"></a>  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  v3["isfinite&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>  v4["constant&lt;br/&gt;0"]
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>  v5["ne&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>  v6["logical_and&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>  v7["constant&lt;br/&gt;1"]
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>  v8["where&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>  v9["div&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>  v10["constant&lt;br/&gt;-1"]
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>  v11["transpose"]
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>  v12["matmul&lt;br/&gt;m·n FLOPs"]
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>  v13["eye"]
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>  v14["getitem"]
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>  v15["div&lt;br/&gt;m·n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>  v16["matmul&lt;br/&gt;m²·n FLOPs"]:::hot
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>  v17["add&lt;br/&gt;m² FLOPs"]
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>  v18["cholesky&lt;br/&gt;1/3·m³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>  v19["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
+<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>  v20["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
+<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>  v21["matmul&lt;br/&gt;m·n FLOPs"]
+<a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>  v22["div&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>  v23["mul&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>  v24["add&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! residual"]
+<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>  v25["output 0"]
+<a id="__codelineno-3-28" name="__codelineno-3-28" href="#__codelineno-3-28"></a>  v0 --&gt; v3
+<a id="__codelineno-3-29" name="__codelineno-3-29" href="#__codelineno-3-29"></a>  v0 --&gt; v5
+<a id="__codelineno-3-30" name="__codelineno-3-30" href="#__codelineno-3-30"></a>  v4 --&gt; v5
+<a id="__codelineno-3-31" name="__codelineno-3-31" href="#__codelineno-3-31"></a>  v3 --&gt; v6
+<a id="__codelineno-3-32" name="__codelineno-3-32" href="#__codelineno-3-32"></a>  v5 --&gt; v6
+<a id="__codelineno-3-33" name="__codelineno-3-33" href="#__codelineno-3-33"></a>  v6 --&gt; v8
+<a id="__codelineno-3-34" name="__codelineno-3-34" href="#__codelineno-3-34"></a>  v0 --&gt; v8
+<a id="__codelineno-3-35" name="__codelineno-3-35" href="#__codelineno-3-35"></a>  v7 --&gt; v8
+<a id="__codelineno-3-36" name="__codelineno-3-36" href="#__codelineno-3-36"></a>  v2 --&gt; v9
+<a id="__codelineno-3-37" name="__codelineno-3-37" href="#__codelineno-3-37"></a>  v8 --&gt; v9
+<a id="__codelineno-3-38" name="__codelineno-3-38" href="#__codelineno-3-38"></a>  v1 --&gt; v11
+<a id="__codelineno-3-39" name="__codelineno-3-39" href="#__codelineno-3-39"></a>  v11 --&gt; v12
+<a id="__codelineno-3-40" name="__codelineno-3-40" href="#__codelineno-3-40"></a>  v9 --&gt; v12
+<a id="__codelineno-3-41" name="__codelineno-3-41" href="#__codelineno-3-41"></a>  v8 --&gt; v14
+<a id="__codelineno-3-42" name="__codelineno-3-42" href="#__codelineno-3-42"></a>  v1 --&gt; v15
+<a id="__codelineno-3-43" name="__codelineno-3-43" href="#__codelineno-3-43"></a>  v14 --&gt; v15
+<a id="__codelineno-3-44" name="__codelineno-3-44" href="#__codelineno-3-44"></a>  v11 --&gt; v16
+<a id="__codelineno-3-45" name="__codelineno-3-45" href="#__codelineno-3-45"></a>  v15 --&gt; v16
+<a id="__codelineno-3-46" name="__codelineno-3-46" href="#__codelineno-3-46"></a>  v13 --&gt; v17
+<a id="__codelineno-3-47" name="__codelineno-3-47" href="#__codelineno-3-47"></a>  v16 --&gt; v17
+<a id="__codelineno-3-48" name="__codelineno-3-48" href="#__codelineno-3-48"></a>  v17 --&gt; v18
+<a id="__codelineno-3-49" name="__codelineno-3-49" href="#__codelineno-3-49"></a>  v18 --&gt; v19
+<a id="__codelineno-3-50" name="__codelineno-3-50" href="#__codelineno-3-50"></a>  v12 --&gt; v19
+<a id="__codelineno-3-51" name="__codelineno-3-51" href="#__codelineno-3-51"></a>  v18 --&gt; v20
+<a id="__codelineno-3-52" name="__codelineno-3-52" href="#__codelineno-3-52"></a>  v19 --&gt; v20
+<a id="__codelineno-3-53" name="__codelineno-3-53" href="#__codelineno-3-53"></a>  v1 --&gt; v21
+<a id="__codelineno-3-54" name="__codelineno-3-54" href="#__codelineno-3-54"></a>  v20 --&gt; v21
+<a id="__codelineno-3-55" name="__codelineno-3-55" href="#__codelineno-3-55"></a>  v21 --&gt; v22
+<a id="__codelineno-3-56" name="__codelineno-3-56" href="#__codelineno-3-56"></a>  v8 --&gt; v22
+<a id="__codelineno-3-57" name="__codelineno-3-57" href="#__codelineno-3-57"></a>  v10 --&gt; v23
+<a id="__codelineno-3-58" name="__codelineno-3-58" href="#__codelineno-3-58"></a>  v22 --&gt; v23
+<a id="__codelineno-3-59" name="__codelineno-3-59" href="#__codelineno-3-59"></a>  v9 --&gt; v24
+<a id="__codelineno-3-60" name="__codelineno-3-60" href="#__codelineno-3-60"></a>  v23 --&gt; v24
+<a id="__codelineno-3-61" name="__codelineno-3-61" href="#__codelineno-3-61"></a>  v24 --&gt; v25
+<a id="__codelineno-3-62" name="__codelineno-3-62" href="#__codelineno-3-62"></a>  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 </code></pre></div>
 <p>The same model in JAX and in PyTorch. <code>validation_loss</code> solves the inner problem to
 a gradient norm of <span class="arithmatex">\(10^{-10}\)</span> and returns the outer loss; twelve steps of gradient

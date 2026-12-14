@@ -4493,7 +4493,7 @@ iteration is held to its tolerance on the operator as written, or its status is
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 
@@ -6284,7 +6284,11 @@ The derivative holds the sketch basis fixed and estimates tr(dA).</p>
 
 
         <p>Exchangeable trace estimation with <code>num_probes // 2</code> sign probes (<code>num_probes &gt;= 4</code>).</p>
-<p>Each leave-one-out range basis is formed from the QR factor of <code>A Ω</code>, using
+<p>A complete coordinate sweep has zero sampling error when the budget
+covers every coordinate and column loops are allowed. Otherwise the
+sketch uses at most max(1, n - 1) columns. Its correlated samples have
+no independent standard error estimate, so the diagnostic is NaN.
+Each leave-one-out range basis is formed from the QR factor of <code>A Ω</code>, using
 normalized columns of <code>R⁻ᴴ</code> when the sketch is full rank and a small SVD when
 rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
 The derivative holds the sketch bases fixed. <code>inner_method</code> is as for <code>Hutchinson</code>.</p>
@@ -6354,7 +6358,11 @@ The derivative holds the sketch bases fixed. <code>inner_method</code> is as for
 
 
         <p>Exchangeable main-diagonal estimation with <code>num_probes // 2</code> sign probes (<code>num_probes &gt;= 4</code>).</p>
-<p>Each leave-one-out range basis is formed from the QR factor of <code>A Ω</code>, using
+<p>A complete coordinate sweep has zero sampling error when the budget
+covers every coordinate and column loops are allowed. Otherwise the
+sketch uses at most max(1, n - 1) columns. Its correlated samples have
+no independent standard error estimate, so the diagnostic is NaN.
+Each leave-one-out range basis is formed from the QR factor of <code>A Ω</code>, using
 normalized columns of <code>R⁻ᴴ</code> when the sketch is full rank and a small SVD when
 rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
 The derivative holds the sketch bases fixed. <code>inner_method</code> is as for <code>Hutchinson</code>.</p>
@@ -7215,9 +7223,9 @@ sibling couplings.</p>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">sparse_sketch</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">shape</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">,</span> <span class="n"><span title="int">int</span></span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">key</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">key</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">num_nonzeros_per_column</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">dtype</span><span class="p">:</span> <span class="n"><span title="structax.operators.DType">DType</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
@@ -7267,6 +7275,7 @@ operator can be reused inside transformations.</p>
                 <code>key</code>
             </td>
             <td>
+                  <code><span title="int">int</span> | <span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7299,6 +7308,7 @@ follow the key's backend, or the selected backend for an integer seed.</p>
                 <code>dtype</code>
             </td>
             <td>
+                  <code><span title="structax.operators.DType">DType</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">

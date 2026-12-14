@@ -3077,6 +3077,11 @@ solve is an adjoint solve with the factors the plan already holds. Directions th
 the mathematical derivative contract, though forward and reverse mode remain transposes
 on every direction and derivative rules never apply an operand's promise to its
 variation.</p>
+<p>The default <a href="../planning-and-limits/#choosing-the-optimization-objective">planning objective</a>
+is <code>optimize="forward"</code>. You can still use <code>jax.grad</code>, <code>jax.jvp</code> and PyTorch
+<code>backward()</code> on supported plans. Use <code>optimize="joint"</code> to include a reverse
+pass when choosing the plan. In a report, <code>derivative="forward"</code> requests a
+directional derivative (JVP).</p>
 <h2 id="reverse-and-forward-mode">Reverse and forward mode<a class="headerlink" href="#reverse-and-forward-mode" title="Permanent link">&para;</a></h2>
 <p>For <span class="arithmatex">\(x = K^{-1} b\)</span> and <span class="arithmatex">\(\ell = \log\det K\)</span>,</p>
 <div class="arithmatex">\[

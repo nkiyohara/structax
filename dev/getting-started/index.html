@@ -3284,8 +3284,8 @@ share; <code>.cost(...)</code> gives the work of each stage, counted from the sh
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>          cholesky  (intermediate of K)  [shared by solve(K, y), logdet(K), diagonal(inv(K))]
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>            materialize_dense  (intermediate of K)  [shared by solve(K, y), logdet(K), diagonal(inv(K))]
 <a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>stage            |  flops | stored entries | depth
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>factor           | 240839 |          36612 |    25
-<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>solve(K, y)      |  48624 |          10370 |    29
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>factor           | 242839 |          38613 |    26
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>solve(K, y)      |  48624 |          10369 |    29
 <a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>logdet(K)        |  10074 |           4063 |    34
 <a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>diagonal(inv(K)) | 452000 |          74000 |    10
 <a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>checks           | 168089 |          48113 |   110

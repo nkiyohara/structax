@@ -3199,6 +3199,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#structaxpreconditioningpolicy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.preconditioning.policy</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -4920,6 +4931,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#structaxpreconditioningpolicy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.preconditioning.policy</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5004,11 +5026,13 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 915 default rules, each one fact of numerical linear algebra,
-and the planner combines them. Every name in a plan tree printed by <code>stx.explain</code> is a
-row of this page. Each rule cites a Lean 4 theorem: 907 cite one of the
-610 theorems in the Structax library under <code>lean/</code>, and 8 cite
-Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
+<p>Structax has 921 default rules. The 6 automatic
+preconditioner proposals are numerical heuristics. The remaining rules cite
+Lean 4 theorems. Of these, 907 cite one of the
+639 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Mathlib directly. These are reference counts. A lemma may assume the
+property the implementation needs. The library has no <code>sorry</code> and
+no new axioms. See
 <a href="../lean-proofs/">Lean proofs</a>.</p>
 <p>This page is generated from <code>structax.default_rules</code> and the Lean library.</p>
 <table>
@@ -5020,6 +5044,16 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>equivalence</code></td>
+<td>17</td>
+<td>Equates two storage-preserving operator representations</td>
+</tr>
+<tr>
+<td><code>preconditioner</code></td>
+<td>6</td>
+<td>Proposes an approximation whose inverse must have an exact plan</td>
+</tr>
 <tr>
 <td><code>rewrite</code></td>
 <td>31</td>
@@ -5063,7 +5097,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tbody>
 <tr>
 <td><code>Structax.Algebra</code></td>
-<td>35</td>
+<td>34</td>
 </tr>
 <tr>
 <td><code>Structax.AlgebraExtra</code></td>
@@ -5092,6 +5126,14 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>Structax.Boundary</code></td>
 <td>2</td>
+</tr>
+<tr>
+<td><code>Structax.CheckedProduct</code></td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>Structax.CheckedSolve</code></td>
+<td>1</td>
 </tr>
 <tr>
 <td><code>Structax.Closure</code></td>
@@ -5126,6 +5168,10 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>8</td>
 </tr>
 <tr>
+<td><code>Structax.ErrorBounds</code></td>
+<td>9</td>
+</tr>
+<tr>
 <td><code>Structax.Estimators</code></td>
 <td>4</td>
 </tr>
@@ -5152,6 +5198,10 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>Structax.Hypergraph</code></td>
 <td>13</td>
+</tr>
+<tr>
+<td><code>Structax.IR</code></td>
+<td>5</td>
 </tr>
 <tr>
 <td><code>Structax.InverseCancellation</code></td>
@@ -5272,6 +5322,10 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>Structax.SymplecticAngles</code></td>
 <td>15</td>
+</tr>
+<tr>
+<td><code>Structax.TensorCut</code></td>
+<td>14</td>
 </tr>
 <tr>
 <td><code>Structax.TensorOps</code></td>
@@ -5714,85 +5768,85 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>tensor_conjugated_node_diagonally_dominant</code></td>
 <td>fact</td>
 <td>Conjugation preserves diagonally dominant at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.diagonally_dominant</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_full_column_rank</code></td>
 <td>fact</td>
 <td>Conjugation preserves full column rank at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.rank</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_full_row_rank</code></td>
 <td>fact</td>
 <td>Conjugation preserves full row rank at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.rank</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_hermitian</code></td>
 <td>fact</td>
 <td>Conjugation preserves hermitian at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.hermitian</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_invertible</code></td>
 <td>fact</td>
 <td>Conjugation preserves invertible at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.invertible</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_isometric</code></td>
 <td>fact</td>
 <td>Conjugation preserves isometric at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.isometric</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_normal</code></td>
 <td>fact</td>
 <td>Conjugation preserves normal at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.normal</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_positive_definite</code></td>
 <td>fact</td>
 <td>Conjugation preserves positive definite at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.positive_definite</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_positive_diagonal</code></td>
 <td>fact</td>
 <td>Conjugation preserves positive diagonal at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.positive_diagonal</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_positive_semidefinite</code></td>
 <td>fact</td>
 <td>Conjugation preserves positive semidefinite at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.positive_semidefinite</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_skew_hermitian</code></td>
 <td>fact</td>
 <td>Conjugation preserves skew hermitian at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.skew_hermitian</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_symmetric</code></td>
 <td>fact</td>
 <td>Conjugation preserves symmetric at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.symmetric</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_symplectic</code></td>
 <td>fact</td>
 <td>Conjugation preserves symplectic at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.symplectic</code></td>
 </tr>
 <tr>
 <td><code>tensor_conjugated_node_unitary</code></td>
 <td>fact</td>
 <td>Conjugation preserves unitary at the generator cut.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.unitary</code></td>
 </tr>
 <tr>
 <td><code>tensor_diagonal_normal</code></td>
@@ -5917,74 +5971,74 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <tr>
 <td><code>tensor_transposed_node_full_column_rank</code></td>
 <td>fact</td>
-<td>The transpose inherits full column rank from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit full column rank.</td>
+<td><code>Structax.TensorCut.rank</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_full_row_rank</code></td>
 <td>fact</td>
-<td>The transpose inherits full row rank from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit full row rank.</td>
+<td><code>Structax.TensorCut.rank</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_hermitian</code></td>
 <td>fact</td>
-<td>The transpose inherits hermitian from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit hermitian.</td>
+<td><code>Structax.TensorCut.hermitian</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_invertible</code></td>
 <td>fact</td>
-<td>The transpose inherits invertible from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit invertible.</td>
+<td><code>Structax.TensorCut.invertible</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_normal</code></td>
 <td>fact</td>
-<td>The transpose inherits normal from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit normal.</td>
+<td><code>Structax.TensorCut.normal</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_positive_definite</code></td>
 <td>fact</td>
-<td>The transpose inherits positive definite from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit positive definite.</td>
+<td><code>Structax.TensorCut.positive_definite</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_positive_diagonal</code></td>
 <td>fact</td>
-<td>The transpose inherits positive diagonal from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit positive diagonal.</td>
+<td><code>Structax.TensorCut.positive_diagonal</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_positive_semidefinite</code></td>
 <td>fact</td>
-<td>The transpose inherits positive semidefinite from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit positive semidefinite.</td>
+<td><code>Structax.TensorCut.positive_semidefinite</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_skew_hermitian</code></td>
 <td>fact</td>
-<td>The transpose inherits skew hermitian from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit skew hermitian.</td>
+<td><code>Structax.TensorCut.skew_hermitian</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_symmetric</code></td>
 <td>fact</td>
-<td>The transpose inherits symmetric from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit symmetric.</td>
+<td><code>Structax.TensorCut.symmetric</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_symplectic</code></td>
 <td>fact</td>
-<td>The transpose inherits symplectic from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit symplectic.</td>
+<td><code>Structax.TensorCut.symplectic</code></td>
 </tr>
 <tr>
 <td><code>tensor_transposed_node_unitary</code></td>
 <td>fact</td>
-<td>The transpose inherits unitary from its generator.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td>Transpose and adjoint inherit unitary.</td>
+<td><code>Structax.TensorCut.unitary</code></td>
 </tr>
 <tr>
 <td><code>unitary_leaf</code></td>
@@ -8451,7 +8505,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>dense_entries_from_network</code></td>
 <td>reduction</td>
 <td>Read the contracted tensor in its flattened matrix coordinates.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.row_major_reshape</code></td>
 </tr>
 <tr>
 <td><code>diagonal_rowwise_gram</code></td>
@@ -11455,7 +11509,7 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td><code>contract_operator</code></td>
 <td>reduction</td>
 <td>Reshape the matrix entries to the operator's tensor coordinates.</td>
-<td><code>Structax.Algebra.matrix_cut_invariant</code></td>
+<td><code>Structax.TensorCut.row_major_reshape</code></td>
 </tr>
 <tr>
 <td><code>entries_apply</code></td>
@@ -12017,6 +12071,55 @@ Mathlib directly. The library has no <code>sorry</code> and no new axioms; see
 <td>reduction</td>
 <td>Solve a weighted Kronecker sum by alternating shifted axis solves.</td>
 <td><code>Structax.Preconditioning.adi_step</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="structaxpreconditioningpolicy"><code>structax.preconditioning.policy</code><a class="headerlink" href="#structaxpreconditioningpolicy" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>block_jacobi</code></td>
+<td>preconditioner</td>
+<td>Stored diagonal blocks, with inherited positive-definite promises.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>chan</code></td>
+<td>preconditioner</td>
+<td>For a Toeplitz matrix, the circulant nearest in the Frobenius norm (T.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>incomplete_cholesky</code></td>
+<td>preconditioner</td>
+<td>Zero-fill factorization on a declared positive-definite sparse pattern.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>jacobi</code></td>
+<td>preconditioner</td>
+<td>The diagonal of the coefficient, when it has a structured exact plan.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>leading_terms</code></td>
+<td>preconditioner</td>
+<td>A proper structural prefix of a sum, preserving weights and tied groups.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>nearest_kronecker</code></td>
+<td>preconditioner</td>
+<td>Thin nearest-product approximation for compatible Kronecker summands.</td>
+<td></td>
 </tr>
 </tbody>
 </table>

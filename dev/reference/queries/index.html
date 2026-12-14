@@ -4115,7 +4115,7 @@ with no exact route fails to plan rather than silently approximating.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 
@@ -6593,8 +6593,8 @@ min(m, n) of them.</p>
   
       dataclass
    (structax.methods.Lanczos)" href="../methods/#structax.Lanczos">Lanczos</a></span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">steps</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">steps</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.functions.spectral.queries.KrylovProjection">KrylovProjection</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -6685,6 +6685,7 @@ returns Ritz pairs rather than this projection.</p>
                 <code>steps</code>
             </td>
             <td>
+                  <code><span title="int">int</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6711,6 +6712,7 @@ or iteration count.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
+                  <code><span title="structax.functions.spectral.queries.KrylovProjection">KrylovProjection</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7284,7 +7286,10 @@ but unresolved positive pivots and nonfinite inputs produce UNRESOLVED.
     <div class="doc doc-contents first">
 
         <p>Factor <code>A + U V.H</code> from a saved square or tall thin QR form.</p>
-<p>A banded R retains its envelope, or the explicitly enlarged <code>bandwidth</code>.
+<p>Only the upper triangle of R contributes to the update and its derivatives.
+The differential uses the updated factors, including when U vanishes or
+lies in the span of Q. A banded R retains its envelope, or the explicitly
+enlarged <code>bandwidth</code>.
 The orthonormal Q remains dense, so this path costs O(m n k), including the
 rotations of Q. The temporary n-by-n R is subject to Limits.max_dense_entries; fill
 outside the requested envelope fails with VIOLATED instead of being dropped.</p>

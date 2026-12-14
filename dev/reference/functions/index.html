@@ -3821,12 +3821,14 @@ Supply it for analytic evaluation on clusters and defective matrices.</p>
 
 
 <a href="#structax.singular_value_function" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">singular_value_function</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">singular_value_function</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">fn</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">fn</span><span class="p">:</span> <span class="n"><span title="structax.operators.MatrixFunction">MatrixFunction</span></span> <span class="o">|</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
@@ -3880,6 +3882,7 @@ on the retained singular values.</p>
                 <code>fn</code>
             </td>
             <td>
+                  <code><span title="structax.operators.MatrixFunction">MatrixFunction</span> | <span title="collections.abc.Callable">Callable</span></code>
             </td>
             <td>
               <div class="doc-md-description">

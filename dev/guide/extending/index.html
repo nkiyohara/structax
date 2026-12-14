@@ -2126,6 +2126,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#migrating-extensions-to-v04" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Migrating extensions to v0.4
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3128,6 +3139,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#migrating-extensions-to-v04" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Migrating extensions to v0.4
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3392,7 +3414,7 @@ and nothing is registered globally. <code>stx.default_rules.extend(rule)</code> 
 <td>Supplies directions for an independent least-squares check</td>
 </tr>
 <tr>
-<td><code>estimate(flops, operand_bytes, instructions)</code></td>
+<td><code>price(cost)</code></td>
 <td>A <code>Limits(cost_model=...)</code> object</td>
 <td>Ranks plans by your own cost model</td>
 </tr>
@@ -3616,13 +3638,13 @@ the matrix once beats reading it twice.</p>
 <a id="__codelineno-8-32" name="__codelineno-8-32" href="#__codelineno-8-32"></a>
 <a id="__codelineno-8-33" name="__codelineno-8-33" href="#__codelineno-8-33"></a><span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-8-34" name="__codelineno-8-34" href="#__codelineno-8-34"></a><span class="k">class</span><span class="w"> </span><span class="nc">MemoryBound</span><span class="p">:</span>
-<a id="__codelineno-8-35" name="__codelineno-8-35" href="#__codelineno-8-35"></a><span class="w">    </span><span class="sd">"""Estimated seconds: bytes read and written, at a fixed bandwidth."""</span>
+<a id="__codelineno-8-35" name="__codelineno-8-35" href="#__codelineno-8-35"></a><span class="w">    </span><span class="sd">"""Estimate seconds from the bytes transferred at a fixed bandwidth."""</span>
 <a id="__codelineno-8-36" name="__codelineno-8-36" href="#__codelineno-8-36"></a>
 <a id="__codelineno-8-37" name="__codelineno-8-37" href="#__codelineno-8-37"></a>    <span class="n">bytes_per_second</span><span class="p">:</span> <span class="nb">float</span>
 <a id="__codelineno-8-38" name="__codelineno-8-38" href="#__codelineno-8-38"></a>    <span class="n">name</span> <span class="o">=</span> <span class="s2">"memory-bound"</span>
 <a id="__codelineno-8-39" name="__codelineno-8-39" href="#__codelineno-8-39"></a>
-<a id="__codelineno-8-40" name="__codelineno-8-40" href="#__codelineno-8-40"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">estimate</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">flops</span><span class="p">,</span> <span class="n">operand_bytes</span><span class="p">,</span> <span class="n">instructions</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">kernel_flops</span><span class="o">=</span><span class="p">()):</span>
-<a id="__codelineno-8-41" name="__codelineno-8-41" href="#__codelineno-8-41"></a>        <span class="k">return</span> <span class="n">Fraction</span><span class="p">(</span><span class="n">operand_bytes</span><span class="p">)</span> <span class="o">/</span> <span class="n">Fraction</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">bytes_per_second</span><span class="p">)</span>
+<a id="__codelineno-8-40" name="__codelineno-8-40" href="#__codelineno-8-40"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">price</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cost</span><span class="p">):</span>
+<a id="__codelineno-8-41" name="__codelineno-8-41" href="#__codelineno-8-41"></a>        <span class="k">return</span> <span class="n">Fraction</span><span class="p">(</span><span class="n">cost</span><span class="o">.</span><span class="n">operand_bytes</span><span class="p">)</span> <span class="o">/</span> <span class="n">Fraction</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">bytes_per_second</span><span class="p">)</span>
 <a id="__codelineno-8-42" name="__codelineno-8-42" href="#__codelineno-8-42"></a>
 <a id="__codelineno-8-43" name="__codelineno-8-43" href="#__codelineno-8-43"></a>
 <a id="__codelineno-8-44" name="__codelineno-8-44" href="#__codelineno-8-44"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
@@ -3689,24 +3711,25 @@ bound its norm from below. Renaming or replacing a reduction keeps that check.</
 <p><code>stx.api.HardwareProfile</code> estimates seconds from arithmetic rates, bandwidth and
 latency, and <code>stx.calibrate_hardware()</code> measures one (see
 <a href="../planning-and-limits/#ranking-by-estimated-time">ranking by estimated time</a>). Any
-object with a <code>name</code> and a method <code>estimate(flops, operand_bytes, instructions)</code> that
+object with a <code>name</code> and a method <code>price(cost)</code> that
 returns a nonnegative duration can take its place in <code>stx.Limits(cost_model=...)</code>, as
-<code>MemoryBound</code> does above. The planner calls it for each fragment of a candidate plan and
-adds the estimates. Make the cost model immutable and hashable, since plans are cached on
+<code>MemoryBound</code> does above. The planner passes a <code>structax.limits.ExecutionCost</code> for each fragment.
+The record includes <code>flops</code>, <code>operand_bytes</code>, <code>instructions</code>, <code>depth</code> and a breakdown
+by kernel class in <code>kernel_flops</code>. The planner adds the fragment prices. Make the cost model immutable and hashable, since plans are cached on
 their limits; a frozen dataclass with serializable fields also lets <code>stx.serialization.plan_summary</code>
 record it.</p>
 <h2 id="updating-a-sparse-factor-step-by-step">Updating a sparse factor step by step<a class="headerlink" href="#updating-a-sparse-factor-step-by-step" title="Permanent link">&para;</a></h2>
 <p>Some building blocks work on factors directly rather than on operators. When a
 rank-one change arrives at each step, as in a sequential filter,
 <code>stx.sparsity.update_sparse_cholesky</code> updates the lower-triangular factor of a fixed sparsity pattern, given as a
-<code>structax.structures.sparse_direct.SparseTriangular</code>, instead of factoring again. Its plan depends
+<code>structax.families.sparse.direct.SparseTriangular</code>, instead of factoring again. Its plan depends
 only on the pattern, so it runs inside <code>lax.scan</code>, carrying the factor's values.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>
 <a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.structures.sparse_direct</span><span class="w"> </span><span class="kn">import</span> <span class="n">SparseTriangular</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.families.sparse.direct</span><span class="w"> </span><span class="kn">import</span> <span class="n">SparseTriangular</span>
 <a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>
 <a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">rows</span><span class="p">,</span> <span class="n">cols</span> <span class="o">=</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>  <span class="c1"># a lower bidiagonal pattern</span>
@@ -3738,6 +3761,43 @@ bidiagonal pattern.</p>
 rule, the <a href="../../reference/planning/#rules">planning reference</a> documents the decorators, and
 <a href="https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md">contributing</a> explains
 how to propose a rule for the library.</p>
+<h2 id="migrating-extensions-to-v04">Migrating extensions to v0.4<a class="headerlink" href="#migrating-extensions-to-v04" title="Permanent link">&para;</a></h2>
+<p>The top-level API now lists <code>stx.Library</code>, <code>stx.Provider</code>, <code>stx.default_library</code>
+and <code>stx.default_codecs</code> in <code>__all__</code> and in the reference. They used to be
+available only by attribute lookup.</p>
+<table>
+<thead>
+<tr>
+<th>Earlier code</th>
+<th>v0.4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.serialization.default_codecs</code></td>
+<td>Use <code>stx.default_codecs</code> or <code>library.codecs</code>.</td>
+</tr>
+<tr>
+<td><code>structax.rules.core_rules</code></td>
+<td>Use <code>stx.default_rules</code> for the installed selection. For isolated extensions compose the required providers with <code>stx.Library.compose</code> and use the resulting <code>.rules</code>.</td>
+</tr>
+<tr>
+<td><code>EGraph()</code> or <code>OperatorEGraph()</code></td>
+<td>Pass <code>rules=library.rules</code> explicitly so the graph sees the same providers as planning.</td>
+</tr>
+<tr>
+<td><code>@factorization(..., verifies=...)</code></td>
+<td>Call <code>verify_promise</code> with the measured predicate in the rule body. An unused declaration never checked a promise.</td>
+</tr>
+<tr>
+<td>Previously saved plans</td>
+<td>Rebuild with the new rule and provider contracts. Source locations are excluded from executable fingerprints.</td>
+</tr>
+</tbody>
+</table>
+<p>Choosing a library explicitly keeps the planner independent of installed
+provider implementations. A reduced library can refuse queries that need an
+omitted provider.</p>
 
 
 

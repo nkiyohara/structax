@@ -3378,9 +3378,13 @@ domain functions, such as <code>Gaussian.log_prob</code>. Derivatives of a NaN a
 <a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>[nan nan nan]
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>Structax result failed at output with UNRESOLVED, rhs_norm=1.73. Use higher precision or reformulate the operator.
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>Structax result failed at output with UNRESOLVED, backward_error=0.211, residual_norm=1, rhs_norm=1.73. Use higher precision or reformulate the operator.
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>output has dtype int32, which cannot represent errors="nan". Use stx.results(...) or errors="raise".
 </code></pre></div>
+<p>The diagonal solve substitutes one for the zero divisor so it can finish
+the checks. The residual and backward error describe that trial vector
+against the original matrix. The zero still makes the solve <code>UNRESOLVED</code>,
+so the returned value is NaN even if the residual happens to be zero.</p>
 <p><code>stx.inertia</code> counts eigenvalues, so its answer is integral. An explicit
 <code>errors="nan"</code> on it is refused before anything runs, since an integer cannot be NaN.</p>
 <h2 id="inside-jit-vmap-and-grad">Inside <code>jit</code>, <code>vmap</code> and <code>grad</code><a class="headerlink" href="#inside-jit-vmap-and-grad" title="Permanent link">&para;</a></h2>

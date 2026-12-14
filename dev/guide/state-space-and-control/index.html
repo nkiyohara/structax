@@ -3189,9 +3189,12 @@ dense Gaussian over <span class="arithmatex">\(y\)</span>:</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>OK
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>(50, 1) (50, 1, 1)
 </code></pre></div>
-<p><code>filter(y)</code> returns a <code>FilteringState</code> with the filtered moments and <span class="arithmatex">\(\log p(y)\)</span>;
-<code>filter(y, parallel=True)</code> runs the same filter as an associative scan of depth
-<span class="arithmatex">\(O(\log T)\)</span>. <code>smooth(y)</code> returns a <code>SmoothingState</code> whose <code>cross_covariances[t]</code> is
+<p><code>filter(y)</code> returns a <code>FilteringState</code> with the filtered moments and <span class="arithmatex">\(\log p(y)\)</span>.
+<code>filter(y, parallel=True)</code> combines time intervals in a balanced scan of depth
+<span class="arithmatex">\(O(\log T)\)</span>. Each merge checks both linear solves and carries the worst status
+from the two intervals. Use <code>filter.results</code> to inspect that status. A failed
+trajectory returns NaNs while independent trajectories retain their own results.</p>
+<p><code>smooth(y)</code> returns a <code>SmoothingState</code> whose <code>cross_covariances[t]</code> is
 <span class="arithmatex">\(\operatorname{Cov}(x_t, x_{t+1} \mid y)\)</span>. A boolean <code>mask</code> of shape <code>(T,)</code> or
 <code>(T, m)</code> marks observed entries with <code>True</code>; missing entries, NaNs included, are
 marginalized. <code>sample(key, num_samples=None)</code> draws <code>(states, observations)</code>, and
@@ -3231,7 +3234,11 @@ returns it with a status.</p>
 <p><code>solve_lyapunov_factor</code> uses a Schur–Hammarling square-root solve for a stored dense
 <span class="arithmatex">\(A\)</span> and low-rank ADI or Smith iteration, with only shifted solves and products, for a
 structured one. The two Riccati solvers run Newton iterations in which every step is
-a Lyapunov or Stein solve; an unstable <span class="arithmatex">\(A\)</span> needs a stabilizing <code>x0</code>.</p>
+a Lyapunov or Stein solve. An unstable <span class="arithmatex">\(A\)</span> needs a stabilizing <code>x0</code>.</p>
+<p>For PyTorch, plans using Schur, Hessenberg or triangular Sylvester kernels require
+eager CPU execution and SciPy. This includes dense Riccati solves that select
+the Schur path. Passing CUDA tensors to that path raises <code>stx.Unsupported</code>.
+Structax keeps the inputs on their original device.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>

@@ -3425,15 +3425,33 @@ structure:</p>
 <code>.plan(...)</code>, <code>.explain(...)</code>, <code>.cost(...)</code> and <code>.diagram(...)</code>, which take the same
 arguments as the function; see <a href="../planning-and-limits/#diagrams">Planning and limits</a>.</p>
 <h3 id="choosing-the-compilation-boundary">Choosing the compilation boundary<a class="headerlink" href="#choosing-the-compilation-boundary" title="Permanent link">&para;</a></h3>
-<p>Put <code>@torch.compile(fullgraph=True)</code> above <code>@stx.compute</code> when the inputs are
+<p>Put <code>@torch.compile(fullgraph=True, isolate_recompiles=True)</code> above
+<code>@stx.compute</code> when the inputs are
 tensors or module parameters and the function builds queries. A cold call can
 plan during capture. Use <code>plan.compile()</code> when you already have a plan and
 want to pass new queries with that structure. Different plans can have identical
 tensor signatures and still execute different code.</p>
+<p>In v0.4, give each separately compiled builder its own compilation budget.
+PyTorch shares a cache by Python code object. Without
+<a href="https://docs.pytorch.org/docs/stable/generated/torch.compile.html"><code>isolate_recompiles=True</code></a>,
+different builders can exhaust the same limit and a full-graph call can fail.
+<code>plan.compile()</code> supplies that option by default. The limit still applies to
+changes in shape and configuration within a single compilation.</p>
 <p>A decorated method on a module defined at module scope follows the parameters of
 its receiver after <code>copy.deepcopy</code>, a pickle round trip or <code>torch.save</code> and reload.
 This holds before and after its first call. Standard Python serialization rules
 for the surrounding class and any captured functions still apply.</p>
+<p>Keep compiled builders pure. Pass changing values as tensors, module parameters
+or buffers, dataclass fields, or entries of a registered PyTree. Plain records
+with instance attributes and <code>SimpleNamespace</code> also work. Each call reads the
+fields again, including nested tensors. Keep class definitions, helper functions
+and enum members fixed. Avoid relying on the identity of a Python container or
+on side effects during planning.</p>
+<p>In v0.4, a cyclic record or an opaque argument such as an unregistered class
+with slots fails during capture. To migrate, use a dataclass, register a PyTree
+with its tensor fields as leaves, or build queries outside the compiled region
+and use <code>plan.compile()</code>. The decorated builder keeps no table of previous
+arguments. Its own defaults and closure still have their usual Python lifetime.</p>
 <h3 id="solver-loops-and-derivatives">Solver loops and derivatives<a class="headerlink" href="#solver-loops-and-derivatives" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3949,7 +3967,7 @@ and Lyapunov solves, and generalized Schur pencils therefore run on CPU under JA
 Cholesky, Hermitian eigensolvers, Krylov iterations, sketches, transforms, sparse
 factorizations, parallel scans, sampling and derivatives run natively on GPU.</p>
 <h2 id="lean">Lean<a class="headerlink" href="#lean" title="Permanent link">&para;</a></h2>
-<p><code>structax.interop.lean.prove(plan, root)</code> assembles a Lean 4 certificate for a plan,
+<p><code>structax.interop.lean.prove(plan)</code> assembles a Lean 4 certificate for a plan,
 with the theorems of its rules and the premises it rests on.
 <a href="../../concepts/lean-proofs/">Lean proofs</a> shows how to check one.</p>
 

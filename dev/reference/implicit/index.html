@@ -3344,12 +3344,12 @@ Only first derivatives are supported.</p>
 
   
       dataclass
-   (structax.implicit._solvers.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            LBFGS
+   (structax.implicit.quasi_newton.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            LBFGS
 
 
   
       dataclass
-   (structax.implicit._solvers.LBFGS)" href="./#structax.implicit.LBFGS">LBFGS</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.implicit.quasi_newton.LBFGS)" href="./#structax.implicit.LBFGS">LBFGS</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">inner_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
@@ -3551,7 +3551,7 @@ DOI: 10.1145/321296.321305.</p>
 
 
 
-        <p>BFGS primal iterations; implicit derivatives use the exact final Hessian.</p>
+        <p>BFGS forward iterations with implicit derivatives of the exact final Hessian.</p>
 <p><code>scale</code> is the positive initial inverse-Hessian scale. <code>inner_method</code> optionally
 names the linear method used for implicit derivatives, such as <code>stx.CG()</code>.
 The full history is retained, bounded by <code>max_iterations</code>.</p>
@@ -3617,7 +3617,7 @@ The full history is retained, bounded by <code>max_iterations</code>.</p>
 
   
       dataclass
-   (structax.implicit._solvers.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></code></p>
+   (structax.implicit.quasi_newton.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></code></p>
 
 
 
