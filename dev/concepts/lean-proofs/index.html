@@ -3501,7 +3501,7 @@ SSA. A runtime success does not certify floating-point accuracy or prove a
 caller promise. This is an opt-in check of a selected program.</p>
 <p>The Python checker matches the residual to the returned register and its
 original operands. It uses the same <code>checks.backward_error_metrics</code> and
-<code>checks.tolerance</code> helpers as execution. The agreement checks the wiring.
+<code>checks.solve_tolerance</code> helpers as execution. The agreement checks the wiring.
 A mistake in a shared helper could affect both paths. The numerical
 definitions and their floating-point evaluation remain trusted.</p>
 <h2 id="checking-a-solve-before-execution">Checking a solve before execution<a class="headerlink" href="#checking-a-solve-before-execution" title="Permanent link">&para;</a></h2>
