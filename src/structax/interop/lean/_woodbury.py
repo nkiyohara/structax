@@ -329,7 +329,14 @@ class CheckedWoodburySolve(_CheckedExecution):
     __slots__ = ()
     _primitives = _ALLOWED
 
-    def __init__(self, plan: Plan, *, lean_root: str | Path, timeout: float = 120):
+    def __init__(
+        self,
+        plan: Plan,
+        *,
+        lean_root: str | Path,
+        timeout: float = 120,
+        evidence: str | Path | None = None,
+    ):
         deadline = self._freeze(plan._layout, plan._program, timeout)
         source = _source(self._layout, self._program)
         required = """
@@ -337,7 +344,9 @@ example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (w : PivotedSolve _ _ K)
     (t : Tests) (j : Fin _) (h : t.code = 0 → Premises query program ρ w j) :
     Woodbury.Agrees query program ρ w t j := checked ρ w t j h
 """
-        self._certify(source + required + _audit("checked") + _CONFIRM, lean_root, deadline)
+        self._certify(
+            source + required + _audit("checked") + _CONFIRM, lean_root, deadline, evidence
+        )
 
     def results(self, query: Apply, /) -> Result[np.ndarray]:
         """Execute the frozen program once and retain its per-column diagnostics."""
@@ -371,7 +380,14 @@ class CheckedWoodburyPair(_CheckedExecution):
         "verify",
     }
 
-    def __init__(self, plan: Plan, *, lean_root: str | Path, timeout: float = 120):
+    def __init__(
+        self,
+        plan: Plan,
+        *,
+        lean_root: str | Path,
+        timeout: float = 120,
+        evidence: str | Path | None = None,
+    ):
         deadline = self._freeze(plan._layout, plan._program, timeout)
         source = _source(self._layout, self._program, joint=True)
         required = """
@@ -381,7 +397,9 @@ example (ρ : Env (Val ℝ) inputs) (w : PivotedSolve _ _ ℝ) (t : Observations
     (hd : code (.finiteLog :: method.logSites) t.scalar = 0 → FactorSpec method query program ρ w) :
     Joint.Agrees method query program ρ w t := checked ρ w t hs hd
 """
-        self._certify(source + required + _audit("checked") + _CONFIRM, lean_root, deadline)
+        self._certify(
+            source + required + _audit("checked") + _CONFIRM, lean_root, deadline, evidence
+        )
 
     def results(
         self, queries: tuple[Apply, LogDet] | tuple[LogDet, Apply], /

@@ -46,6 +46,41 @@ The specialized checker APIs, IR and evidence formats are experimental.
 The [release requirements](https://github.com/nkiyohara/structax/issues/41)
 track these examples separately from extensions to other programs.
 
+## Rechecking a saved plan
+
+Save the ordinary plan and its verification record separately. For example,
+given a NumPy diagonal solve plan and a trusted, built Lean project, use
+the same checker before and after loading.
+
+```py
+checked = lean.CheckedDiagonalSolve(plan, lean_root="lean")
+stx.serialization.save_plan(plan, "plan.json")
+checked.save_evidence("evidence.json")
+
+restored = stx.serialization.load_plan("plan.json")
+fresh = lean.CheckedDiagonalSolve(restored, lean_root="lean", evidence="evidence.json")
+answer = fresh.results(query)
+```
+
+The same `save_evidence` and `evidence=` interface applies to `CheckedPlan`,
+`CheckedActions`, `CheckedWoodburySolve` and `CheckedWoodburyPair`. Supply the
+same selected `outputs` to `CheckedPlan` on both calls. The experimental
+`structax.lean.evidence` version 1 record binds the frozen SSA and input layout,
+kernel contracts, proof source and witnesses to the full Lean toolchain,
+Lean version, Mathlib revision and permitted axioms (`propext`,
+`Classical.choice`, `Quot.sound`). Keep the file byte-for-byte intact.
+The checker compares it with a fresh record and rejects any difference.
+It still runs Lean, audits the proof dependencies and checks the Mathlib Git
+checkout against `lake-manifest.json`. The project and build artifacts must
+be trusted. The record is unsigned.
+
+Ordinary plan schema 3 stays unchanged. Loading a plan alone confers no
+checked status. Omit `evidence=` for an independent new verification, including
+when migrating a plan without a record. Rebuild incompatible ordinary plans
+from their queries. Selection with `lean.plan` still requires a new search.
+No array values, success flags or runtime bounds are saved in the record.
+Each call checks the new values and preserves independent column failures.
+
 ## Checking dense actions before execution
 
 `lean.CheckedActions` checks a NumPy plan against the original query using
@@ -279,7 +314,7 @@ Lean axioms. A missing checker, timeout or failed proof prevents construction.
 
 `checked.source` shows the proof. `checked.results` runs the same frozen program
 on each new input of the checked layout. A fingerprint covers the program,
-kernel contracts, proof text and Lean version. Local kernel identities are
+kernel contracts, proof text and verification environment. Local kernel identities are
 also rechecked. Save the original plan and check it again after loading.
 Treat the project, Lean toolchain, Python translator, SSA interpreter,
 NumPy primitives and Python rational arithmetic as trusted. This contract covers the forward computation.

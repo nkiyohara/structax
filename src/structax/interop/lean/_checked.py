@@ -1,5 +1,7 @@
 """Check a closed forward program offline and execute only that program."""
 
+import json
+import re
 import subprocess
 from collections.abc import Callable, Iterable
 from copy import deepcopy
@@ -50,15 +52,19 @@ example : Structax.CheckedProduct.Bounds query program status := bounded
 """
 
 
+_ALLOWED_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
+
+
 def _audit(*declarations: str) -> str:
     """Apply one dependency policy to every checked execution contract."""
+    axioms = ", ".join(f"``{ax}" for ax in _ALLOWED_AXIOMS)
     names = ", ".join(f"``{decl}" for decl in declarations)
     return f"""
 open Lean
 run_cmd do
   for decl in #[{names}] do
     for ax in ← collectAxioms decl do
-      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      unless #[{axioms}].contains ax do
         throwError "unexpected dependency {{ax}}"
 """
 
@@ -72,13 +78,38 @@ class CheckerProtocolError(ValueError):
     """The checker did not confirm the pinned toolchain and dependency audit."""
 
 
-def _check(source: str, root: Path, timeout: float) -> str:
+@dataclass(frozen=True, slots=True)
+class _Environment:
+    toolchain: str
+    mathlib_revision: str
+    allowed_axioms: tuple[str, ...]
+    mathlib: Path
+
+    @property
+    def version(self) -> str:
+        return self.toolchain.split(":v")[-1]
+
+
+def _environment(root: Path) -> _Environment:
+    """Read the trusted project's pins afresh, including on every reload."""
+    try:
+        toolchain = (root / "lean-toolchain").read_text(encoding="utf-8").strip()
+        manifest = json.loads((root / "lake-manifest.json").read_bytes())
+        mathlib = root / manifest["packagesDir"] / "mathlib"
+        (revision,) = (p["rev"] for p in manifest["packages"] if p["name"] == "mathlib")
+        if not toolchain or not re.fullmatch("[0-9a-f]{40}", revision):
+            raise ValueError("Invalid Lean or Mathlib pin")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise CheckerUnavailable("Cannot read Lean and Mathlib pins at lean_root") from error
+    return _Environment(toolchain, revision, _ALLOWED_AXIOMS, mathlib)
+
+
+def _check(source: str, root: Path, timeout: float) -> None:
+    deadline = monotonic() + timeout
     if not (root / "Structax.lean").is_file():
         raise CheckerUnavailable("Expected a built Structax Lean project at lean_root")
-    try:
-        version = (root / "lean-toolchain").read_text().strip().split(":v")[-1]
-    except OSError as error:
-        raise CheckerUnavailable("Cannot read the Lean toolchain at lean_root") from error
+    environment = _environment(root)
+    version = environment.version
     with TemporaryDirectory() as directory:
         path = Path(directory) / "Check.lean"
         path.write_text(source, encoding="utf-8")
@@ -102,7 +133,22 @@ def _check(source: str, root: Path, timeout: float) -> str:
         if result.returncode == 1 and ready in messages:
             raise ProofRejected(f"Lean verification failed\n{log}")
         raise CheckerProtocolError(f"Missing Lean kernel and dependency confirmation\n{log}")
-    return version
+    # A manifest alone does not identify a stale checkout in a built project.
+    try:
+        revision = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=environment.mathlib,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=deadline - monotonic(),
+        ).stdout.strip()
+    except subprocess.TimeoutExpired as error:
+        raise TimeoutError("Mathlib revision check timed out") from error
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise CheckerUnavailable("Cannot verify the Mathlib checkout") from error
+    if revision != environment.mathlib_revision:
+        raise CheckerProtocolError("Mathlib checkout differs from the pinned revision")
 
 
 # Only side-effect-free arithmetic used by the value, status and scaled norm paths.
@@ -341,7 +387,7 @@ class _CheckedExecution:
 
     _primitives: ClassVar[frozenset[str]]
     source: str = field(repr=False)
-    lean_version: str
+    _environment: _Environment
     fingerprint: str
     _layout: InputLayout = field(repr=False)
     _program: Program = field(repr=False)
@@ -357,37 +403,64 @@ class _CheckedExecution:
         object.__setattr__(self, "_kernels", _bindings(frozen, self._primitives))
         return deadline
 
-    def _certify(self, source: str, lean_root: str | Path, deadline: float) -> None:
+    @property
+    def lean_version(self) -> str:
+        return self._environment.version
+
+    def _certify(
+        self, source: str, lean_root: str | Path, deadline: float, evidence: str | Path | None
+    ) -> None:
+        root = Path(lean_root)
+        environment = _environment(root)
+        object.__setattr__(self, "_environment", environment)
+        object.__setattr__(self, "source", source)
+        binding = self._evidence()
+        if evidence is not None and Path(evidence).read_bytes() != binding:
+            raise ValueError("Saved evidence differs from the program or verification environment")
         remaining = deadline - monotonic()
         if remaining <= 0:
             raise TimeoutError("Lean verification timed out while preparing the proof")
-        version = _check(source, Path(lean_root), remaining)
-        object.__setattr__(self, "source", source)
-        object.__setattr__(self, "lean_version", version)
-        object.__setattr__(self, "fingerprint", self._digest())
+        _check(source, root, remaining)
+        if _environment(root) != environment:
+            raise CheckerProtocolError("Verification environment changed during checking")
+        object.__setattr__(self, "fingerprint", sha256(binding).hexdigest())
 
     def _witnesses(self) -> tuple[str, ...]:
         return ()
 
-    def _digest(self):
-        parts = (
-            self.lean_version,
-            CORE.fingerprint,
-            *self._witnesses(),
-            program_fingerprint(self._program, layout=self._layout),
-            self.source,
-        )
-        return sha256("\0".join(parts).encode()).hexdigest()
+    def _evidence(self) -> bytes:
+        """Canonical static binding. Never deserialize proof text or runtime observations."""
+        record = {
+            "schema": "structax.lean.evidence",
+            "version": 1,
+            "toolchain": self._environment.toolchain,
+            "lean_version": self.lean_version,
+            "mathlib_revision": self._environment.mathlib_revision,
+            "allowed_axioms": self._environment.allowed_axioms,
+            "ssa_sha256": program_fingerprint(self._program, layout=self._layout),
+            "kernels": CORE.fingerprint,
+            "source_sha256": sha256(self.source.encode()).hexdigest(),
+            "witnesses_sha256": sha256(json.dumps(self._witnesses()).encode()).hexdigest(),
+        }
+        return (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()
+
+    def _validate_binding(self) -> bytes:
+        if _bindings(self._program, self._primitives) != self._kernels:
+            raise ValueError("The checked program or its kernels changed")
+        binding = self._evidence()
+        if sha256(binding).hexdigest() != self.fingerprint:
+            raise ValueError("The checked program or its kernels changed")
+        return binding
+
+    def save_evidence(self, path: str | Path) -> None:
+        """Save a static binding for comparison via `evidence=` on fresh verification."""
+        Path(path).write_bytes(self._validate_binding())
 
     def _inputs(self, query: Query | tuple[Query, ...]) -> tuple[np.ndarray, ...]:
         layout, arrays = separate_inputs(query)
         if layout != self._layout or any(type(x) is not np.ndarray for x in arrays):
             raise ValueError("The query differs from the checked NumPy program")
-        if (
-            _bindings(self._program, self._primitives) != self._kernels
-            or self._digest() != self.fingerprint
-        ):
-            raise ValueError("The checked program or its kernels changed")
+        self._validate_binding()
         return tuple(x.copy() for x in arrays)
 
     def __reduce__(self):
@@ -410,13 +483,14 @@ class _CheckedProgram(_CheckedExecution):
         *,
         lean_root: str | Path,
         timeout: float,
+        evidence: str | Path | None = None,
     ):
         deadline = self._freeze(layout, program, timeout)
         targets = checked_targets(self._layout, outputs)
         proof = _proof(self._layout, self._program, targets)
         object.__setattr__(self, "targets", targets)
         object.__setattr__(self, "_products", proof.products)
-        self._certify(proof.source, lean_root, deadline)
+        self._certify(proof.source, lean_root, deadline, evidence)
 
     def _witnesses(self) -> tuple[str, ...]:
         return repr(self.targets), repr(self._products)
@@ -503,11 +577,19 @@ class CheckedPlan(_CheckedProgram):
         lean_root: str | Path,
         outputs: Iterable[int] | None = None,
         timeout: float = 120,
+        evidence: str | Path | None = None,
     ):
         if not plan._assembled.graph.verify_residuals:
             raise Unsupported("Checked execution requires runtime checks")
         indices = tuple(t.output for t in checked_targets(plan._layout, outputs))
-        super().__init__(plan._layout, plan._program, indices, lean_root=lean_root, timeout=timeout)
+        super().__init__(
+            plan._layout,
+            plan._program,
+            indices,
+            lean_root=lean_root,
+            timeout=timeout,
+            evidence=evidence,
+        )
 
 
 class CheckedDiagonalSolve(CheckedPlan):
@@ -532,9 +614,16 @@ class CheckedDiagonalSolve(CheckedPlan):
 
     __slots__ = ()
 
-    def __init__(self, plan: Plan, *, lean_root: str | Path, timeout: float = 120):
+    def __init__(
+        self,
+        plan: Plan,
+        *,
+        lean_root: str | Path,
+        timeout: float = 120,
+        evidence: str | Path | None = None,
+    ):
         solve_slots(plan._layout)
-        super().__init__(plan, lean_root=lean_root, timeout=timeout)
+        super().__init__(plan, lean_root=lean_root, timeout=timeout, evidence=evidence)
 
     def results(self, query: Query, /) -> Result[np.ndarray]:
         """Run the checked SSA. Invalid columns return UNRESOLVED and NaN."""
