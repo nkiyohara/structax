@@ -3001,6 +3001,10 @@ shows the signature, the mathematical statement and the conditions under which i
 holds. Builders return operators whose concrete classes live in their defining
 modules; these classes are needed only to match on types, as a
 <a href="../guide/extending/">rule</a> does.</p>
+<p>The examples in an entry assume <code>import numpy as np</code> and <code>import structax as stx</code>. NumPy
+inputs run on JAX by default, in 32-bit precision unless <code>jax_enable_x64</code> is set, which
+is why most printed results are float32. The test suite runs every example and compares
+what it prints.</p>
 
 
 

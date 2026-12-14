@@ -3925,10 +3925,10 @@
 
 <h1 id="structured-families">Structured families<a class="headerlink" href="#structured-families" title="Permanent link">&para;</a></h1>
 <p>Operators with factorizations of their own. Each builder returns an ordinary operator,
-so every query and combinator applies, and each query costs what the structure allows:
-a block-tridiagonal solve is <span class="arithmatex">\(O(N b^3)\)</span>, a positive definite Toeplitz solve
-<span class="arithmatex">\(O(n \log^2 n)\)</span>, a HODLR solve <span class="arithmatex">\(O(n r^2 \log^2 n)\)</span>, never the <span class="arithmatex">\(n^3\)</span> of the dense
-matrix.</p>
+so every query and combinator applies, and the cost of a query follows from the
+structure: a block-tridiagonal solve is <span class="arithmatex">\(O(N b^3)\)</span>, a positive definite Toeplitz solve
+<span class="arithmatex">\(O(n \log^2 n)\)</span> and a HODLR solve <span class="arithmatex">\(O(n r^2 \log^2 n)\)</span>, against <span class="arithmatex">\(O(n^3)\)</span> for a dense
+factorization.</p>
 <p>Guide → <a href="../../guide/operators-and-queries/">Operators and queries</a> ·
 <a href="../../guide/state-space-and-control/">State space and control</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
@@ -3986,7 +3986,7 @@ matrix.</p>
 </tr>
 <tr>
 <td><a href="#structax.structures.tiled_kernel"><code>tiled_kernel</code></a></td>
-<td><span class="arithmatex">\(K_{ij} = k(x_i, y_j)\)</span>, evaluated tile by tile and never stored</td>
+<td><span class="arithmatex">\(K_{ij} = k(x_i, y_j)\)</span>, evaluated tile by tile and not stored</td>
 </tr>
 <tr>
 <td><a href="#structax.structures.convolution"><code>convolution</code></a></td>
@@ -4002,7 +4002,7 @@ matrix.</p>
 </tr>
 <tr>
 <td><a href="#structax.structures.tensor_train_round"><code>tensor_train_round</code></a></td>
-<td>Explicit TT-SVD compression, never applied as an equality</td>
+<td>Explicit TT-SVD compression, not applied as an equality</td>
 </tr>
 <tr>
 <td><a href="../state_space/#structax.state_space.semiseparable"><code>semiseparable</code></a>, <a href="../state_space/#structax.state_space.causal_state_space"><code>causal_state_space</code></a></td>

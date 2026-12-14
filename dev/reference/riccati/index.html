@@ -3174,8 +3174,8 @@
 <h1 id="riccati-and-lyapunov-equations">Riccati and Lyapunov equations<a class="headerlink" href="#riccati-and-lyapunov-equations" title="Permanent link">&para;</a></h1>
 <p><code>stx.riccati</code> solves the matrix equations of linear control: Lyapunov equations for
 Gramian factors, the continuous and discrete algebraic Riccati equations, and the
-finite-horizon linear-quadratic regulator. Every solve is a sequence of Structax
-queries, so a structured <span class="arithmatex">\(A\)</span> keeps its cost, the answers carry a status, and first
+finite-horizon linear-quadratic regulator. Each solver is built from Structax queries,
+so it is planned from the structure of <span class="arithmatex">\(A\)</span>, each answer carries a status, and first
 derivatives are implicit.</p>
 <p>Guide → <a href="../../guide/state-space-and-control/">State space and control</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>

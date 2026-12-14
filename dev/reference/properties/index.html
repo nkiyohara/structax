@@ -3380,13 +3380,13 @@
 
 
 <h1 id="properties">Properties<a class="headerlink" href="#properties" title="Permanent link">&para;</a></h1>
-<p>Promises about an operator. A plan depends on the promises, never on array values: one
-<code>stx.positive_definite</code> turns a general solve into a Cholesky factorization and makes
+<p>Promises about an operator. A plan depends on the promises and not on the array values.
+A <code>stx.positive_definite</code> promise lets a solve use a Cholesky factorization and makes
 <code>stx.logdet</code> and <code>stx.sample</code> answerable. The planner takes a promise on trust, checks
-it where its own work makes that free, and reports a false one as <code>VIOLATED</code>. Pass
-properties as trailing arguments of a builder, as in
-<code>stx.dense(M, stx.positive_definite)</code>, or attach them to any expression with
-<code>stx.assume</code>.</p>
+it where the selected work already tests it, as a Cholesky factorization does, and
+reports a promise found false as <code>VIOLATED</code>. Pass properties as trailing arguments of a
+builder, as in <code>stx.dense(M, stx.positive_definite)</code>, or attach them to any expression
+with <code>stx.assume</code>.</p>
 <p>Guide → <a href="../../guide/results-and-failures/">Results and failures</a> ·
 <a href="../../concepts/contracts/">Contracts</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>

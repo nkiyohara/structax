@@ -2990,11 +2990,16 @@ describes. The same decorators work under <code>torch.compile</code> for PyTorch
 <a href="guide/frameworks-and-backends/">frameworks and backends</a> shows.</p>
 <p><img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-light.svg#only-light" />
 <img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-dark.svg#only-dark" /></p>
+<p>A plan can be inspected before it runs. <code>plan.explain()</code> prints the rule chosen for
+each query, <code>plan.cost()</code> the work of each stage, <code>plan.diagram()</code> draws the program as
+a graph of kernels, and <code>plan.program()</code> prints it as experimental, display-only SSA
+text, as described in
+<a href="guide/planning-and-limits/#the-program-as-text">planning and limits</a>.</p>
 <h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
-<p>Measured with Structax 0.2.0 on one NVIDIA RTX 6000 Ada (48 GB), JAX with CUDA, in
-float64. Each time is the median of 15 calls after compilation, with the residual checks
-of that version enabled. Version 0.4 adds work to the residual checks, and these times
-have not been remeasured.</p>
+<p>Measured with Structax 0.2.0 (commit <code>dacbd63</code>) on one NVIDIA RTX 6000 Ada (48 GB),
+JAX with CUDA, in float64. Each time is the median of 15 calls after compilation, with
+the residual checks of that version enabled. Version 0.4 adds work to the residual
+checks, and these times have not been remeasured.</p>
 <table>
 <thead>
 <tr>
@@ -3056,7 +3061,8 @@ existing array and suggests builders and promises to check.</p>
   <a href="guide/tensors-and-networks/">tensors and networks</a>: the builders, queries and
   contractions.</li>
 <li><a href="guide/planning-and-limits/">Planning and limits</a>: <code>plan.explain()</code>,
-  <code>plan.cost()</code>, <code>plan.diagram()</code> and the limits on formed matrices and work.</li>
+  <code>plan.cost()</code>, <code>plan.diagram()</code>, <code>plan.program()</code> and the limits on formed matrices
+  and work.</li>
 <li><a href="guide/derivatives/">Derivatives</a> and
   <a href="guide/results-and-failures/">results and failures</a>: derivative plans, statuses and
   the residual checks.</li>

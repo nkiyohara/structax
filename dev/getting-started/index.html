@@ -3298,7 +3298,11 @@ and the variances. A dense Cholesky factorization of <span class="arithmatex">\(
 <span class="arithmatex">\(n^3 / 3 \approx 2.7 \times 10^9\)</span> flops. Most of the <code>checks</code> stage is the residual check
 of the solve, which the default <code>verify_residuals=True</code> enables and
 <a href="../guide/results-and-failures/#what-a-solve-checks">results and failures</a> defines.
-<code>.diagram(...)</code> draws the program, and
+<code>.diagram(...)</code> draws the program as a graph of kernels, and <code>.program(...)</code> prints it
+as SSA text, one kernel instruction per line, with the check instructions omitted;
+<code>gaussian_terms.plan(K, y).program(checks="full")</code> includes them.
+<a href="../guide/planning-and-limits/#the-program-as-text">Planning and limits</a> shows an
+example and states the scope of this experimental display, and
 <a href="../concepts/how-it-works/">how it works</a> explains how the plan is chosen.</p>
 <h2 id="when-there-is-no-cheap-plan">When there is no cheap plan<a class="headerlink" href="#when-there-is-no-cheap-plan" title="Permanent link">&para;</a></h2>
 <p>By default a plan may form no matrix with more entries than the largest input array.
@@ -3332,7 +3336,7 @@ A sparse matrix with no promises can be applied, but not factored without formin
 add jitter or form the matrix unless the call requests it.
 <a href="../guide/planning-and-limits/">Planning and limits</a> follows the fourth option.</p>
 <h2 id="statuses-of-failed-answers">Statuses of failed answers<a class="headerlink" href="#statuses-of-failed-answers" title="Permanent link">&para;</a></h2>
-<p><code>stx.compute</code> returns a floating-point answer whose checks fail as NaN. <code>stx.results</code>
+<p><code>stx.compute</code> returns NaN for a floating-point answer that fails its checks. <code>stx.results</code>
 returns each value with a status that says why it failed, and <code>errors="raise"</code> raises
 <code>stx.NumericalError</code> instead. Here the promise of a positive definite diagonal is
 false, and the factorization that would rely on it detects that:</p>

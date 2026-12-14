@@ -3170,8 +3170,8 @@ finding positive <span class="arithmatex">\(u\)</span> and <span class="arithmat
 <p>by alternating normalization in the log domain (Sinkhorn–Knopp). With
 <span class="arithmatex">\(K_{ij} = e^{-C_{ij}/\varepsilon}\)</span> this is entropic optimal transport. The kernel may be
 a structured operator, stored log entries, or a callable that evaluates blocks of log
-entries, so it is never formed, and the derivative is one implicit solve rather than a
-pass back through every iteration.</p>
+entries, and it is not formed. The derivative is one implicit solve; the iterations are
+not differentiated.</p>
 <p>Guide → <a href="../../guide/state-space-and-control/">State space and control</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
 <table>
