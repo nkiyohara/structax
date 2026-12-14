@@ -261,6 +261,9 @@ class CheckedActions(_CheckedExecution):
     `Structax.IR.sound` proves exact-arithmetic agreement and the response
     to each column's finite-result observation. The translation, observation
     and numerical kernels are trusted. No rounding bound is computed.
+
+    Experimental in v0.4.0: the scope, signature and evidence format may change.
+    The check is exact agreement of the frozen forward program with the query.
     """
 
     __slots__ = ()

@@ -61,6 +61,14 @@ def factor(
     `F.status` is not `OK` when a factor broke
     down or a promise was refuted, and every later answer inherits it; solves on `F`
     still measure their backward error against `a` as written.
+
+    Examples:
+        >>> K = stx.dense(np.array([[4.0, 2.0], [2.0, 2.0]]), stx.positive_definite)
+        >>> F = stx.factor(K, for_queries=(stx.solve, stx.logdet))
+        >>> print(stx.compute(stx.solve(F, np.array([6.0, 4.0]))))
+        [1. 1.]
+        >>> print(round(float(stx.compute(stx.logdet(F))), 4))
+        1.3863
     """
     rules, _ = select(library, rules, None, default_rules)
     if not isinstance(a, Operator):

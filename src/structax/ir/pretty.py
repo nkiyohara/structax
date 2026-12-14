@@ -427,9 +427,21 @@ def program_view(program, show_checks):
 class ProgramText:
     """Experimental, display-only SSA from `Plan.program()` or `ComputeFunction.program(...)`.
 
-    The text has no stable syntax, parser or round-trip guarantee. Never use a hash
-    of the displayed SSA as a verification fingerprint. The saved header identifies
-    the original plan for reference only.
+    `str` gives the text, and notebooks show it as preformatted text. The text has no
+    stable syntax, parser or round trip, and a hash of it is not a verification
+    fingerprint. `save` writes the text after a header that names the Structax
+    version and the plan fingerprint, for reference only.
+
+    Attributes:
+        source: The SSA text.
+
+    Examples:
+        >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+        >>> text = stx.plan(stx.solve(K, np.ones(2))).program()
+        >>> print(repr(text))
+        ProgramText(lines=11)
+        >>> print(text.save("solve.ssa").read_text().splitlines()[:3])
+        ['// structax ...', '// plan fingerprint: ...', '// checks omitted: use checks="full"']
     """
 
     source: str

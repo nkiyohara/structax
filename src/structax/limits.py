@@ -151,6 +151,23 @@ class Limits:
     `search_budget` bounds operator saturation, goal expansion, fusion proposals, extraction
     assignments and candidate policies tried against work limits. Exhaustion raises
     `SearchBudgetExceeded`.
+
+    Examples:
+        The Woodbury solve of ``I + u uᵀ`` forms only a 1 × 1 matrix, so it plans
+        under a limit of one formed entry, and the dense readout of the 3 × 3 sum
+        does not:
+
+        >>> K = stx.diag(np.ones(3), stx.positive_definite) + stx.low_rank(np.ones((3, 1)))
+        >>> small = stx.Limits(max_dense_entries=1)
+        >>> print(stx.compute(stx.solve(K, np.ones(3)), limits=small))
+        [0.25 0.25 0.25]
+        >>> stx.to_dense(K, limits=small)
+        Traceback (most recent call last):
+        ...
+        structax.errors.PlanningError: cannot answer  dense_entries(K)
+          at       K
+          missing  dense_entries_from_dense: forming the matrix needs 9 entries; ...
+          options  limits=stx.Limits(max_dense_entries=9)
     """
 
     max_dense_entries: int | None = None

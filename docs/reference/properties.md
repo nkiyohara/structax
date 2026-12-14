@@ -1,12 +1,12 @@
 # Properties
 
-Promises about an operator. A plan depends on the promises, never on array values: one
-`stx.positive_definite` turns a general solve into a Cholesky factorization and makes
+Promises about an operator. A plan depends on the promises and not on the array values.
+A `stx.positive_definite` promise lets a solve use a Cholesky factorization and makes
 `stx.logdet` and `stx.sample` answerable. The planner takes a promise on trust, checks
-it where its own work makes that free, and reports a false one as `VIOLATED`. Pass
-properties as trailing arguments of a builder, as in
-`stx.dense(M, stx.positive_definite)`, or attach them to any expression with
-`stx.assume`.
+it where the selected work already tests it, as a Cholesky factorization does, and
+reports a promise found false as `VIOLATED`. Pass properties as trailing arguments of a
+builder, as in `stx.dense(M, stx.positive_definite)`, or attach them to any expression
+with `stx.assume`.
 
 Guide → [Results and failures](../guide/results-and-failures.md) ·
 [Contracts](../concepts/contracts.md)

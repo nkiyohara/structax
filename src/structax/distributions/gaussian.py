@@ -115,6 +115,18 @@ class Gaussian(PyTreeNode):
     Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
     Samples hold their events on the same axis, so `log_prob(sample(...))` reads
     each draw as one event.
+
+    Examples:
+        >>> from structax.distributions import Gaussian
+        >>> cov = stx.diag(np.array([1.0, 4.0]), stx.positive_definite)
+        >>> model = Gaussian.from_covariance(cov, np.zeros(2))
+        >>> print(f"{float(model.log_prob(np.zeros(2))):.4f}")
+        -2.5310
+
+        Three events of dimension two, held in the columns:
+
+        >>> print(model.log_prob.results(np.zeros((2, 3))))
+        Result(value=(3,) float32, status=(3,) (worst OK))
     """
 
     # A model encapsulates its checked parameters across transformations.

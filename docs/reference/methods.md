@@ -4,9 +4,9 @@ Named algorithms for a query: Krylov solvers, eigensolvers, function actions,
 randomized estimators, and the preconditioners and randomized approximations they use.
 A method runs only when a query names it, as in `stx.solve(A, b, method=stx.CG())`, or
 when `method=stx.Auto()` lets the planner choose one. A query that names no method is
-answered exactly or not at all: Structax never swaps in an iteration on its own. A named
-iteration is held to its tolerance on the operator as written, or its status is
-`NOT_CONVERGED`.
+answered by an exact plan or refused at planning time; the planner does not substitute
+an iterative method. A named iteration is held to its tolerance on the operator as
+written, or its status is `NOT_CONVERGED`.
 
 Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 [Planning and limits](../guide/planning-and-limits.md) ·
@@ -280,8 +280,8 @@ as `diagnostics.standard_error`, and gives the same estimate for the same key.
       heading_level: 3
       members: false
 
-These return an operator that approximates their argument. They run only where you call
-them, and the planner never uses one as an equality.
+These return an operator that approximates their argument. They run only where they
+are called, and the planner does not use one as an equality.
 
 ::: structax.randomized.randomized_svd_operator
     options:

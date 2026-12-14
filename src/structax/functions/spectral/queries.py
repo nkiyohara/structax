@@ -119,6 +119,16 @@ def eigenpairs(
     For ordinary Hermitian or normal eigenpairs, the columns form an orthonormal
     basis. First derivatives are available for full exact ordinary Hermitian
     spectra with separated eigenvalues and a locally fixed column phase.
+
+    Examples:
+        >>> K = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.hermitian)
+        >>> values, vectors = stx.compute(stx.eigenpairs(K))
+        >>> print(np.round(values, 4), np.abs(np.asarray(vectors)).round(4))
+        [1. 3.] [[0.7071 0.7071]
+         [0.7071 0.7071]]
+        >>> values, vectors = stx.compute(stx.eigenpairs(K, k=1))
+        >>> print(np.round(values, 4), vectors.shape)
+        [3.] (2, 1)
     """
     require_operator("eigenpairs", a)
     is_square(a)

@@ -335,6 +335,15 @@ def save_plan(plan, path, *, codecs=None, library=None):
     compiled instructions, selected candidates, rewrite proofs and derivative
     metadata. The live operator e-graph is transient search state. Loading
     restores the recorded program and policy without running planner search.
+
+    Examples:
+        >>> from structax.serialization import load_plan, save_plan
+        >>> plan = stx.plan(stx.logdet(stx.diag(np.ones(3), stx.positive_definite)))
+        >>> save_plan(plan, "logdet.json")
+        >>> restored = load_plan("logdet.json")
+        >>> K = stx.diag(np.full(3, 2.0), stx.positive_definite)
+        >>> print(round(float(restored(stx.logdet(K))), 4))
+        2.0794
     """
     from ..api.plans import Plan
 
@@ -359,7 +368,10 @@ def save_plan(plan, path, *, codecs=None, library=None):
 
 
 def load_plan(path, *, rules=None, codecs=None, library=None):
-    """Restore a Plan without search, rejecting incompatible schema or installed rules."""
+    """Restore a Plan without search, rejecting incompatible schema or installed rules.
+
+    `save_plan` shows a round trip.
+    """
     from ..api.plans import Plan
     from ..ir import Program
     from ..planner.assemble import Assembled, check_limits

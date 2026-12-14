@@ -2,8 +2,8 @@
 
 `stx.implicit` finds roots, stationary points and fixed points by iterations whose
 linear steps are Structax solves with a structured Jacobian or Hessian. The iterations
-are never differentiated: the first derivative is one more planned solve at the
-solution, by the implicit function theorem, so memory does not grow with the number of
+are not differentiated. By the implicit function theorem the first derivative is one
+more planned solve at the solution, so memory does not grow with the number of
 iterations.
 
 Guide → [Derivatives](../guide/derivatives.md)

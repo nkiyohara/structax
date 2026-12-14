@@ -165,6 +165,12 @@ def kfac(a: Any, g: Any, *, damping: Any = 0.0, properties: tuple[Property, ...]
     Array factors are promised positive semidefinite. Operator factors retain
     their properties. `properties` gives additional promises about the result.
     See Martens and Grosse (2015), https://proceedings.mlr.press/v37/martens15.html.
+
+    Examples:
+        >>> from structax import curvature
+        >>> H = curvature.kfac(np.eye(2), np.diag([1.0, 3.0]), damping=1.0)
+        >>> print(stx.compute(stx.solve(H, np.ones(4))))
+        [0.5  0.25 0.5  0.25]
     """
     a = _square_factor(a, "a", _psd_dense)
     g = _square_factor(g, "g", _psd_dense)

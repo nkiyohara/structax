@@ -414,6 +414,16 @@ class Plan:
         Returns:
             A `Diagram`, which renders in notebooks and saves as Mermaid, DOT, SVG,
             PNG or PDF.
+
+        Examples:
+            >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+            >>> diagram = stx.plan(stx.solve(K, np.ones(2))).diagram()
+            >>> print(repr(diagram))
+            Diagram(format='mermaid', nodes=10)
+            >>> print(diagram.source.splitlines()[:3])
+            ['flowchart LR', '  v0["K: f32[n]"]', '  v1["y: f32[n]"]']
+            >>> print(diagram.save("solve.mmd"))
+            solve.mmd
         """
         from ..ir import render_diagram
 
@@ -437,19 +447,45 @@ class Plan:
         input_names: Sequence[str] | None = None,
         output_names: Sequence[str] | None = None,
     ) -> ProgramText:
-        """Show the plan as experimental, display-only SSA without executing it.
+        """Show the plan's program as experimental, display-only SSA text.
+
+        Nothing is executed. Each line assigns one kernel instruction to a register,
+        with its work in the input sizes as a trailing comment. The options are those
+        of `diagram`, without ``format``.
 
         Args:
-            checks: ``"summary"`` omits check instructions. ``"full"`` includes checks,
-                diagnostics and statuses.
+            checks: ``"summary"`` omits the check instructions and marks each value
+                with the checks that guard it, after a first line
+                ``// checks omitted: use checks="full"``. ``"full"`` includes the
+                checks, diagnostics and statuses.
             derivative: ``"reverse"`` or ``"forward"`` to show the derivative program.
             input_names: Labels for the inputs, including derivative seeds, in order.
                 Repeated labels receive numeric suffixes. Internal registers skip input names.
             output_names: Labels for the outputs, in order.
 
         Returns:
-            A `ProgramText` for notebooks or text files. No parser or round trip is
-            promised. Never use a hash of the SSA text as a verification fingerprint.
+            A `ProgramText` for notebooks or text files. The text has no stable
+            syntax, parser or round trip, and a hash of it is not a verification
+            fingerprint.
+
+        Examples:
+            >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+            >>> plan = stx.plan(stx.solve(K, np.ones(2)))
+            >>> print(plan.program(output_names=["x"]))
+            // checks omitted: use checks="full"
+            program(K: f32[n], y: f32[n]) {  # n=2
+              %0 = isfinite(K)  # n
+              %1 = constant(dtype=f32, value=0)
+              %2 = ne(K, %1)  # n
+              %3 = logical_and(%0, %2)  # n
+              %4 = constant(dtype=f32, value=1)
+              %5 = where(%3, K, %4)  # n
+              %6 = div(y, %5)  ! unresolved, positive_definite, residual, finite  # n
+              return (x=%6)
+            }
+            >>> full = plan.program(checks="full")
+            >>> print("backward_error=" in full.source)
+            True
         """
         if checks not in ("summary", "full"):
             raise ValueError('checks must be "summary" or "full"')
@@ -633,11 +669,31 @@ class Plan:
     def explain(
         self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
     ) -> str:
-        """The rules chosen, as an indented tree, with what the queries share, each
-        rule's statement and source, the promises relied on, and the cost.
-        With `brief=True`, show only the tree. `derivative` compiles a reverse or
-        forward derivative IR without executing arrays; its factors are retained
-        from the primal plan."""
+        """The rules chosen, as an indented tree, with the statement and source of
+        each rule, the promises relied on, and the cost.
+
+        Args:
+            brief: Show only the tree.
+            derivative: ``"reverse"`` or ``"forward"`` to add the derivative
+                program, compiled without executing arrays. Its factors are
+                retained from the primal plan.
+
+        Returns:
+            The explanation.
+
+        Examples:
+            >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+            >>> print(stx.plan(stx.solve(K, np.ones(2))).explain())
+            solve(K, y)
+              solve_diagonal  (K)
+            <BLANKLINE>
+            Rules
+            solve_diagonal  diag(d)⁻¹ x = x / d. ...  [Structax.Closure.inv_diagonal]
+            verified  K positive_definite
+            stage       | flops | stored entries | depth
+            solve(K, y) |    27 |             27 |    15
+            checks      |   101 |            100 |    74
+        """
         return self._explain(brief=brief, derivative=derivative)
 
     def _derivative_program(self, derivative):
@@ -712,6 +768,12 @@ class Plan:
 
         Args:
             derivative: ``"reverse"`` or ``"forward"`` to add the derivative stages.
+
+        Examples:
+            >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+            >>> cost = stx.plan(stx.solve(K, np.ones(2))).cost()
+            >>> print(repr(cost))
+            Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=101 flops)
         """
         return self._cost(derivative=derivative)
 

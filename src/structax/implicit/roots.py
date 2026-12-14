@@ -375,6 +375,18 @@ def find_root(
     point, including when no Newton steps are needed, and never refactor in AD.
     Iterative derivatives retain the operator. Diagnostics are nondifferentiable.
     Only first derivatives are supported.
+
+    Examples:
+        Square roots, and the derivative of a root with respect to its argument:
+
+        >>> import jax
+        >>> from structax.implicit import find_root
+        >>> def residual(x, c):
+        ...     return x**2 - c
+        >>> print(find_root(residual, np.ones(2), np.array([4.0, 9.0])))
+        [2. 3.]
+        >>> print(jax.grad(lambda c: find_root(residual, np.ones(1), c)[0])(np.array([4.0])))
+        [0.25]
     """
     if inner_method is not None and not isinstance(inner_method, Method):
         raise TypeError("inner_method must be a Method or None")

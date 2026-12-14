@@ -168,6 +168,20 @@ def pytree_coordinates(tree: Any, filter_spec: Any = None) -> PyTreeCoordinates:
 
     The default selects every inexact array. All other leaves remain frozen.
     A mask must have exactly the input tree's structure and select only inexact arrays.
+
+    Examples:
+        The coordinates follow JAX's key order, here ``b`` before ``w``:
+
+        >>> import jax.numpy as jnp
+        >>> from structax.interop.jax import pytree_coordinates
+        >>> params = {"w": np.array([1.0, 2.0]), "b": np.array(3.0), "name": "fixed"}
+        >>> coords = pytree_coordinates(params)
+        >>> print(coords.vector, coords.unravel(2 * coords.vector)["w"])
+        [3. 1. 2.] [2. 4.]
+        >>> H = coords.hessian(lambda p: jnp.sum(p["w"] ** 2) + p["b"] ** 2)
+        >>> limits = stx.Limits(max_dense_entries=9)
+        >>> print(stx.compute(stx.solve(H, np.array([2.0, 2.0, 4.0])), limits=limits))
+        [1. 1. 2.]
     """
     leaves, definition = jax.tree.flatten(tree)
     if filter_spec is None or callable(filter_spec):

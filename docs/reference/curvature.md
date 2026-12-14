@@ -2,8 +2,9 @@
 
 `stx.curvature` builds the curvature matrices of second-order optimization and Laplace
 approximations as operators, so `stx.solve`, `stx.logdet`, `stx.diagonal(stx.inv(H))`
-and `stx.sample` apply to them directly. A K-FAC solve costs one eigendecomposition of each
-Kronecker factor instead of a factorization of order $p$, and a Gauss–Newton matrix is applied through its Jacobian
+and `stx.sample` apply to them. A K-FAC solve costs one eigendecomposition of each
+Kronecker factor instead of a factorization of the $p \times p$ matrix, where $p$ is
+the number of parameters, and a Gauss–Newton matrix is applied through its Jacobian
 without being formed.
 
 Guide → [Curvature](../guide/curvature.md)

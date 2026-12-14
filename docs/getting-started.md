@@ -291,7 +291,11 @@ and the variances. A dense Cholesky factorization of $K$ alone would take
 $n^3 / 3 \approx 2.7 \times 10^9$ flops. Most of the `checks` stage is the residual check
 of the solve, which the default `verify_residuals=True` enables and
 [results and failures](guide/results-and-failures.md#what-a-solve-checks) defines.
-`.diagram(...)` draws the program, and
+`.diagram(...)` draws the program as a graph of kernels, and `.program(...)` prints it
+as SSA text, one kernel instruction per line, with the check instructions omitted;
+`gaussian_terms.plan(K, y).program(checks="full")` includes them.
+[Planning and limits](guide/planning-and-limits.md#the-program-as-text) shows an
+example and states the scope of this experimental display, and
 [how it works](concepts/how-it-works.md) explains how the plan is chosen.
 
 ## When there is no cheap plan
@@ -334,7 +338,7 @@ add jitter or form the matrix unless the call requests it.
 
 ## Statuses of failed answers
 
-`stx.compute` returns a floating-point answer whose checks fail as NaN. `stx.results`
+`stx.compute` returns NaN for a floating-point answer that fails its checks. `stx.results`
 returns each value with a status that says why it failed, and `errors="raise"` raises
 `stx.NumericalError` instead. Here the promise of a positive definite diagonal is
 false, and the factorization that would rely on it detects that:

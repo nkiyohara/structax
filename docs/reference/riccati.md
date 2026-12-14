@@ -2,8 +2,8 @@
 
 `stx.riccati` solves the matrix equations of linear control: Lyapunov equations for
 Gramian factors, the continuous and discrete algebraic Riccati equations, and the
-finite-horizon linear-quadratic regulator. Every solve is a sequence of Structax
-queries, so a structured $A$ keeps its cost, the answers carry a status, and first
+finite-horizon linear-quadratic regulator. Each solver is built from Structax queries,
+so it is planned from the structure of $A$, each answer carries a status, and first
 derivatives are implicit.
 
 Guide → [State space and control](../guide/state-space-and-control.md)

@@ -86,12 +86,18 @@ describes. The same decorators work under `torch.compile` for PyTorch tensors, a
 ![Two queries on one expression, the rule chosen for each, and the work they share](figures/plan-light.svg#only-light)
 ![Two queries on one expression, the rule chosen for each, and the work they share](figures/plan-dark.svg#only-dark)
 
+A plan can be inspected before it runs. `plan.explain()` prints the rule chosen for
+each query, `plan.cost()` the work of each stage, `plan.diagram()` draws the program as
+a graph of kernels, and `plan.program()` prints it as experimental, display-only SSA
+text, as described in
+[planning and limits](guide/planning-and-limits.md#the-program-as-text).
+
 ## Performance
 
-Measured with Structax 0.2.0 on one NVIDIA RTX 6000 Ada (48 GB), JAX with CUDA, in
-float64. Each time is the median of 15 calls after compilation, with the residual checks
-of that version enabled. Version 0.4 adds work to the residual checks, and these times
-have not been remeasured.
+Measured with Structax 0.2.0 (commit `dacbd63`) on one NVIDIA RTX 6000 Ada (48 GB),
+JAX with CUDA, in float64. Each time is the median of 15 calls after compilation, with
+the residual checks of that version enabled. Version 0.4 adds work to the residual
+checks, and these times have not been remeasured.
 
 | Problem | Size | Structax | Baseline |
 |---|---|---|---|
@@ -130,7 +136,8 @@ existing array and suggests builders and promises to check.
   [tensors and networks](guide/tensors-and-networks.md): the builders, queries and
   contractions.
 - [Planning and limits](guide/planning-and-limits.md): `plan.explain()`,
-  `plan.cost()`, `plan.diagram()` and the limits on formed matrices and work.
+  `plan.cost()`, `plan.diagram()`, `plan.program()` and the limits on formed matrices
+  and work.
 - [Derivatives](guide/derivatives.md) and
   [results and failures](guide/results-and-failures.md): derivative plans, statuses and
   the residual checks.

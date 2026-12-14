@@ -144,8 +144,8 @@ and limits match. Array values can change without a new search. Replacing a
 shared array by two independent arrays changes the input layout. A cached plan
 still evaluates its numerical factors on the supplied arrays.
 Under `jax.jit` planning runs while JAX traces the function. The compiled program
-contains only the array operations of the chosen factorizations and checks, so a warm
-call runs neither Python code nor the planner.
+contains only the array operations of the chosen factorizations, query evaluation and
+checks, so a warm call runs neither Python code nor the planner.
 
 ```python
 import jax
@@ -432,6 +432,72 @@ file in the format its suffix names. `Plan.diagram(derivative="reverse")` draws 
 reverse-mode program instead, and `checks="full"` expands every check into its own
 instruction. [How it works](../concepts/how-it-works.md#4-program-assembly) shows the
 diagram of a larger plan.
+
+## The program as text
+
+`Plan.program()` prints the same program as SSA text without executing it, and a
+function decorated with `@stx.compute` has a `.program(...)` method that names the
+inputs after its arguments. Each line assigns one kernel call to a register `%k`. The
+comment after `#` gives its flops as a formula in the input sizes, whose values are
+listed on the first line of the program, and the list after `!` names the checks that
+guard the value.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+
+
+@stx.compute
+def gaussian_terms(K, y):
+    return stx.inv(K) @ y, stx.logdet(K)
+
+
+G = np.random.default_rng(0).standard_normal((4, 4))
+K = stx.dense(G @ G.T + 4 * np.eye(4), stx.positive_definite)
+print(gaussian_terms.program(K, jnp.ones(4)))
+
+plan = gaussian_terms.plan(K, jnp.ones(4))
+full = plan.program(checks="full", output_names=["x", "logdet"])
+print(len(full.source.splitlines()), "lines")
+print(full.source.splitlines()[-2].strip())
+```
+
+```text
+// checks omitted: use checks="full"
+program(K: f64[n, n], y: f64[n]) {  # n=4
+  %0 = cholesky(K)  ! positive_definite, finite  # 1/3·n³
+  %1 = solve_triangular(%0, y, lower=True, orientation='plain', unit=False)  ! unresolved  # n²
+  %2 = diagonal(%0)  ! finite
+  %3 = solve_triangular(%0, %1, lower=True, orientation='adjoint', unit=False)  ! positive_definite, finite, unresolved, residual  # n²
+  %4 = constant(dtype=f64, value=2)
+  %5 = abs(%2)  # n
+  %6 = log(%5)  # n
+  %7 = sum(%6)  # n
+  %8 = mul(%4, %7)  ! positive_definite, finite, unresolved  # 1
+  return (%3, %8)
+}
+160 lines
+return (x=output(%151, status=%149, backward_error=%131, residual_norm=%132, rhs_norm=%133), logdet=output(%161, status=%159))
+```
+
+With the default `checks="summary"` the check instructions are left out, and the first
+line says so. `checks="full"` includes every check, diagnostic and status; the full
+program of this plan has 160 lines and returns each output with its status, and the
+solve with its backward error and the norms it is computed from. The options are those
+of `diagram` without `format`: `derivative="reverse"` or `"forward"` shows a derivative
+program, and `input_names` and `output_names` label the inputs and outputs.
+
+`str(text)` and `text.source` give the text, and notebooks show it as preformatted
+text. `text.save(path)` writes it to a file after two comment lines that name the
+Structax version and the plan fingerprint. The text is an experimental display: its
+syntax may change, it has no parser, and a hash of it is not a verification
+fingerprint. The checked executables of [Lean proofs](../concepts/lean-proofs.md)
+compute their own fingerprints from the program, the kernels and the toolchain.
 
 ## Cost estimates
 

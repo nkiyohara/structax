@@ -304,6 +304,9 @@ class CheckedWoodburySolve(_CheckedExecution):
     `Structax.IR.PivotedSolve.solve` with the actual base solves, correction
     and residual action. Exact LU and triangular equations on a passing
     column are premises. No floating-point accuracy bound is inferred.
+
+    Experimental in v0.4.0: the scope, signature and evidence format may change.
+    The check is exact agreement of the frozen forward program with the query.
     """
 
     __slots__ = ()
@@ -340,6 +343,9 @@ class CheckedWoodburyPair(_CheckedExecution):
     The checked scalar and matrix expressions share one factorization.
     The claims concern exact arithmetic under local kernel equations, with
     no rounding bound or certification of a caller's positivity promise.
+
+    Experimental in v0.4.0: the scope, signature and evidence format may change.
+    The check is exact agreement of the frozen forward program with the query.
     """
 
     __slots__ = ()

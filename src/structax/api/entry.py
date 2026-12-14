@@ -56,6 +56,15 @@ def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1)
     Mapping is not chunked, and shared coefficients are factored per element.
     ``cost`` and ``explain`` aggregate the scalar plan's work over the batch;
     they do not choose a different algorithm or promise a speedup for batching.
+
+    Examples:
+        Two diagonal log determinants, one per row of ``d``:
+
+        >>> import jax.numpy as jnp
+        >>> d = jnp.array([[1.0, 2.0], [4.0, 8.0]])
+        >>> queries = stx.batch(lambda d: stx.logdet(stx.diag(d, stx.positive_definite)), d)
+        >>> print(np.round(stx.compute(queries), 4))
+        [0.6931 3.4657]
     """
     return batch_queries(function, arrays, ndims)
 
@@ -125,10 +134,15 @@ class _ComputePolicy(Generic[_P]):
         )
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
+        """Answer the builder's queries for these arguments, keeping each status.
+
+        The plan is the one a call would use; see `stx.results`.
+        """
         query, planned = self._build_and_plan(args, kwargs)
         return planned.results(query)
 
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
+        """The `Plan` of the builder's queries for these arguments, without running it."""
         return self._build_and_plan(args, kwargs)[1]
 
     def _arguments(self, args, kwargs):
@@ -158,6 +172,10 @@ class _ComputePolicy(Generic[_P]):
         return query, planned, paths, slots, arguments
 
     def explain(self, /, *args: _P.args, **kwargs: _P.kwargs) -> str:
+        """The rule tree of the plan for these arguments; see `stx.explain`.
+
+        Operands are named after the builder's parameters.
+        """
         query, planned, paths, _, _ = self._inspect(args, kwargs)
         if isinstance(query, Batch):
             scalar = planned._explain(paths, brief=True)
@@ -166,6 +184,7 @@ class _ComputePolicy(Generic[_P]):
         return planned._explain(paths)
 
     def cost(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Cost:
+        """Flops, stored entries and depth of the plan for these arguments; see `stx.cost`."""
         query, planned, paths, _, _ = self._inspect(args, kwargs)
         cost = planned._cost(labels=paths)
         return (
@@ -182,9 +201,27 @@ class _ComputePolicy(Generic[_P]):
     def program(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ProgramText:
         """Show experimental, display-only SSA with the builder's argument names.
 
-        All arguments go to the builder. Use `self.plan(...).program(...)` for display
-        options. No parser or round trip is promised. Never use a hash of the SSA
-        text as a verification fingerprint.
+        All arguments go to the builder, and the inputs are labelled with the names of
+        its parameters. For the ``checks``, ``derivative`` and label options, call
+        `Plan.program` on the plan, ``self.plan(...).program(...)``, which also states
+        what the text does and does not promise.
+
+        Examples:
+            >>> @stx.compute
+            ... def solve(d, y):
+            ...     return stx.solve(stx.diag(d, stx.positive_definite), y)
+            >>> print(solve.program(np.ones(2), np.ones(2)))
+            // checks omitted: use checks="full"
+            program(d: f32[n], y: f32[n]) {  # n=2
+              %0 = isfinite(d)  # n
+              %1 = constant(dtype=f32, value=0)
+              %2 = ne(d, %1)  # n
+              %3 = logical_and(%0, %2)  # n
+              %4 = constant(dtype=f32, value=1)
+              %5 = where(%3, d, %4)  # n
+              %6 = div(y, %5)  ! unresolved, positive_definite, residual, finite  # n
+              return (%6)
+            }
         """
         planned, names = self._display_inputs(args, kwargs)
         return planned.program(input_names=names)
@@ -345,15 +382,6 @@ def compute(
     `@eqx.filter_jit` or `@torch.compile(isolate_recompiles=True)` above it,
     or nothing on NumPy.
 
-    ```python
-    @jax.jit
-    @stx.compute
-    def posterior(d, U, y):
-        K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
-        K_inv = stx.inv(K)
-        return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
-    ```
-
     Args:
         queries (QueryTree | Batch | Callable): A query, a tree of queries,
             a `stx.batch` or a function that returns one.
@@ -362,9 +390,17 @@ def compute(
             ``"raise"`` raises `NumericalError` for any failure. ``"nan"`` asks for
             NaN everywhere, so a query with an integer or boolean value, which
             cannot hold NaN, is rejected with `ValueError` whatever its status.
-        verify_residuals: Check each direct solve's backward error against the
-            operator as written. Turning it off skips only this check: an inexact
-            value marked `OK` is still finite.
+        verify_residuals: Check each direct solve against the operator as written.
+            For each right-hand-side column the plan evaluates
+            η = ‖b − Kx‖₂ / (M ‖x‖₂ + ‖b‖₂), where M ≤ ‖K‖₂ is a lower bound
+            taken from the structure and stored entries, such as
+            M = max(max |aᵢⱼ|, ‖A‖_F / √min(p, q)) for a stored p × q matrix.
+            The column passes when η ≤ τ(n, dtype) = 8nε / (1 + 8n√ε), where n is
+            the larger dimension and ε the machine epsilon of the returned dtype;
+            τ increases with n and stays below √ε. Passing is a necessary condition
+            for `OK`. The test concerns the backward error and gives no bound on
+            the forward error. With `False` only this test is skipped, and an
+            inexact value marked `OK` is still finite.
         optimize: Price evaluation alone (the default) or include one reverse
             pass with ``"joint"``.
         argnums: For a joint builder, the zero-based position or tuple of
@@ -390,6 +426,35 @@ def compute(
             answer.
         ValueError: With ``errors="nan"`` and a query with an integer or boolean
             value.
+
+    Examples:
+        Queries answered in one call share their factorizations:
+
+        >>> K = stx.diag(np.array([1.0, 2.0, 4.0]), stx.positive_definite)
+        >>> x, logdet = stx.compute((stx.solve(K, np.ones(3)), stx.logdet(K)))
+        >>> print(x, round(float(logdet), 4))
+        [1.   0.5  0.25] 2.0794
+
+        A decorated builder takes and returns arrays, and composes with `jax.jit`:
+
+        >>> import jax
+        >>> @jax.jit
+        ... @stx.compute
+        ... def terms(d, U, y):
+        ...     K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+        ...     return stx.inv(K) @ y, stx.logdet(K)
+        >>> x, logdet = terms(np.ones(3), np.ones((3, 1)), np.ones(3))
+        >>> print(x, round(float(logdet), 4))
+        [0.25 0.25 0.25] 1.3863
+
+        ``optimize="joint"`` ranks plans by the forward work plus one reverse pass
+        with respect to the arguments in ``argnums``:
+
+        >>> @stx.compute(optimize="joint", argnums=0)
+        ... def log_volume(d):
+        ...     return stx.logdet(stx.diag(d, stx.positive_definite))
+        >>> print(jax.grad(log_volume)(np.array([1.0, 2.0, 4.0])))
+        [1.   0.5  0.25]
     """
     rules, _ = select(library, rules, None, default_rules)
     if errors is ...:
@@ -563,7 +628,7 @@ def results(
             `stx.batch`. For a function decorated with `@stx.compute`, call its
             `results` method instead.
         verify_residuals: Check each direct solve's backward error against the
-            operator as written.
+            operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
             pass with ``"joint"``.
         wrt: In joint mode, price the selected inputs. Pass a tuple of bound
@@ -579,6 +644,16 @@ def results(
     Raises:
         PlanningError: When no plan answers the queries within `limits`.
         TypeError: If `queries` is a function.
+
+    Examples:
+        A zero pivot leaves the solve `UNRESOLVED`, and its value is NaN:
+
+        >>> answer = stx.results(stx.solve(stx.diag(np.array([2.0, 0.0])), np.ones(2)))
+        >>> print(answer.status_name, answer.value)
+        UNRESOLVED [nan nan]
+        >>> answer = stx.results(stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2)))
+        >>> print(answer)
+        Result(value=(2,) float32, status=OK, backward_error=0, residual_norm=0, rhs_norm=1.41)
     """
     rules, _ = select(library, rules, None, default_rules)
     if _is_builder(queries):
@@ -618,7 +693,7 @@ def plan(
     Args:
         queries: A query, a tree of queries, or a `stx.batch`.
         verify_residuals: Check each direct solve's backward error against the
-            operator as written.
+            operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
             pass with ``"joint"``.
         wrt: In joint mode, price the selected inputs. Pass a tuple of bound
@@ -639,12 +714,23 @@ def plan(
         cache: A directory in which static plans persist as versioned JSON.
 
     Returns:
-        The plan. Its `results`, `explain`, `cost` and `diagram` methods answer and
-        describe queries of this structure.
+        The plan. Its `results` method answers queries of this structure, and its
+        `explain`, `cost`, `diagram` and `program` methods describe the computation.
 
     Raises:
         PlanningError: When no plan answers the queries within `limits`.
         SearchBudgetExceeded: When the search stops at `Limits.search_budget`.
+
+    Examples:
+        A plan made for one diagonal answers another of the same shape and dtype:
+
+        >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+        >>> plan = stx.plan(stx.solve(K, np.ones(2)))
+        >>> K2 = stx.diag(np.array([4.0, 8.0]), stx.positive_definite)
+        >>> print(plan(stx.solve(K2, np.ones(2))))
+        [0.25  0.125]
+        >>> print(plan.results(stx.solve(K2, np.ones(2))).status_name)
+        OK
     """
     rules, _ = select(library, rules, None, default_rules)
     if not isinstance(tune, bool):
@@ -758,6 +844,12 @@ def to_dense(
     A stored dense array retains its native backend and precision unless a backend
     was selected. Under JAX transformations a failed status raises on execution.
     Use `results(dense_entries(a))` to work with the status as an array.
+
+    Examples:
+        >>> M = stx.kron(stx.diag(np.array([1.0, 2.0])), stx.dense(np.ones((1, 2))))
+        >>> print(stx.to_dense(M))
+        [[1. 1. 0. 0.]
+         [0. 0. 2. 2.]]
     """
     with storage_backend(a.matrix if isinstance(a, Dense) else None):
         return compute(
@@ -798,7 +890,7 @@ def explain(
         derivative: ``"reverse"`` or ``"forward"`` to include the derivative
             program, compiled without numerical execution.
         verify_residuals: Check each direct solve's backward error against the
-            operator as written.
+            operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
             pass with ``"joint"``.
         wrt: In joint mode, price the selected inputs. Pass a tuple of bound
@@ -810,6 +902,22 @@ def explain(
 
     Returns:
         The explanation.
+
+    Examples:
+        >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
+        >>> y = np.ones(2)
+        >>> print(stx.explain((stx.solve(K, y), stx.logdet(K)), brief=True))
+        solve(K, y)
+          solve_diagonal  (K)
+        logdet(K)
+          logdet_congruent  (K)
+            logabsdet_unitary  (the basis of K)
+
+        Arrays are unhashable, so name them with ``(object, name)`` pairs:
+
+        >>> print(stx.explain(stx.solve(K, y), names=[(K, "D"), (y, "b")], brief=True))
+        solve(D, b)
+          solve_diagonal  (D)
     """
     planned = plan(
         queries,
@@ -864,7 +972,8 @@ def cost(
         derivative: ``"reverse"`` or ``"forward"`` to add the derivative stages,
             compiled without execution. Reverse work uses the same three-times
             estimate as forward directional regions.
-        verify_residuals: Count the residual checks of direct solves.
+        verify_residuals: Count the residual checks of direct solves, as described
+            for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
             pass with ``"joint"``.
         wrt: In joint mode, price the selected inputs. Pass a tuple of bound
@@ -876,6 +985,17 @@ def cost(
 
     Returns:
         The cost, printable as a table.
+
+    Examples:
+        Naming an operator by a dimension gives each entry as a formula in it:
+
+        >>> K = stx.diag(np.ones(1000), stx.positive_definite)
+        >>> y = np.ones(1000)
+        >>> print(stx.cost(stx.solve(K, y), names=[(K, "n"), (y, "b")]))
+        stage       |     flops | stored entries | depth
+        solve(K, b) |  12 n + 3 |       10 n + 7 |    15
+        checks      | 27 n + 47 |      17 n + 66 |    74
+        n = 1000
     """
     planned = plan(
         queries,

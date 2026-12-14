@@ -277,6 +277,25 @@ class CG(_Krylov):
 
     Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
     `x0` is an optional runtime array with the solution shape.
+    `preconditioner` is ``"auto"`` by default, so the planner may propose one; pass
+    an operator close to K, or a function that builds one from K, to fix it, or
+    `None` to use none.
+
+    Examples:
+        >>> A = stx.toeplitz(np.array([2.0, -1.0, 0.0, 0.0]), stx.positive_definite)
+        >>> answer = stx.results(stx.solve(A, np.ones(4), method=stx.CG(rtol=1e-6)))
+        >>> print(answer.status_name, np.round(answer.value, 4))
+        OK [2. 3. 3. 2.]
+
+        A Jacobi preconditioner given as an operator, and an iteration cap that is
+        too small:
+
+        >>> jacobi = stx.CG(rtol=1e-6, preconditioner=stx.diag(np.full(4, 2.0)))
+        >>> print(stx.results(stx.solve(A, np.ones(4), method=jacobi)).status_name)
+        OK
+        >>> short = stx.CG(rtol=1e-6, max_iterations=1)
+        >>> print(stx.results(stx.solve(A, np.ones(4), method=short)).status_name)
+        NOT_CONVERGED
     """
 
     preconditioner_requirement: ClassVar[Property] = positive_definite
@@ -341,6 +360,13 @@ class GMRES(_Krylov):
     Stops when the residual is at most `rtol · ‖b‖ + atol`, per column.
     `x0` is an optional runtime array with the solution shape.
     Y. Saad and M. H. Schultz, SIAM J. Sci. Stat. Comput. 7 (1986).
+
+    Examples:
+        >>> A = stx.dense(np.array([[3.0, 1.0], [0.0, 2.0]]))
+        >>> gmres = stx.GMRES(rtol=1e-6)
+        >>> answer = stx.results(stx.solve(A, np.array([4.0, 2.0]), method=gmres))
+        >>> print(answer.status_name, np.round(answer.value, 4))
+        OK [1. 1.]
     """
 
     restart: int = static(default=30)

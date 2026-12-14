@@ -1,16 +1,33 @@
 """Lean 4 evidence for a plan: what is proved, and what is checked at run time.
 
-`prove(plan)` exports Lean source for the exact steps of a plan. Each exact
-rule cites a theorem of the Structax Lean library or of Mathlib, and each root whose
-computation the exporter supports gets an end-to-end certificate that the recorded
-computation equals the query. Compiling the source checks those goals.
-`Proof.coverage` says which roots are certified and which steps rest on a rule's
-theorem alone.
+Ordinary planning and execution do not use Lean. This module gives three kinds of
+evidence, each with its own scope.
 
-Numerical algorithms are not proved correct in floating point. Each one is listed in
-`Proof.numerical_specs` with its statement and literature reference, and its answer
-is guarded at run time by the residual and status checks that `Result.status`
-reports.
+1. Offline audit. `prove(plan)` exports Lean source for the supported exact steps of
+   a plan. Each exact rule cites a theorem of the Structax Lean library or of
+   Mathlib, and each root whose computation the exporter supports gets an end-to-end
+   certificate that the recorded computation equals the query. A certificate is a
+   proof once Lean compiles the source. No program is executed or bound to an
+   execution. `Proof.coverage` says which roots are certified and which steps rest on
+   a rule's theorem alone.
+2. Exact agreement of a frozen SSA program. `CheckedActions`, `CheckedWoodburySolve`,
+   `CheckedWoodburyPair`, `CheckedDiagonalSolve`, `CheckedPlan` and `plan` have Lean
+   prove, before execution, that the selected final program computes each requested
+   output of the query in exact arithmetic. Later calls run that frozen program.
+3. Conditional runtime error bounds. `CheckedDiagonalSolve.run`, `CheckedPlan.run`
+   and `VerifiedPlan.run` evaluate, in exact rational arithmetic on the inputs and
+   outputs of one call, the premises of an implication that Lean proved before
+   execution, and return a bound for each successful column or product of that call.
+
+The second and third kinds cover the forward result only. Numerical algorithms are
+not proved correct in floating point. Each one is listed in `Proof.numerical_specs`
+with its statement and literature reference, and its answer is guarded at run time by
+the residual and status checks that `Result.status` reports.
+
+`plan`, `VerifiedPlan`, `CheckedPlan`, `CheckedDiagonalSolve`, `CheckedActions`,
+`CheckedWoodburySolve` and `CheckedWoodburyPair`, the typed SSA they check and the
+`structax.lean.evidence` record format are experimental in v0.4.0. Their scope,
+signatures and formats may change.
 """
 
 from dataclasses import dataclass
@@ -286,6 +303,10 @@ def prove(
 
     With `derivative`, also compare the recorded tangent or reverse scalar
     program to the derivative of the query at the same symbolic inputs.
+
+    This is the offline audit. Nothing is executed, and the exported source is not
+    bound to an execution of the plan. Its certificates are proofs once Lean compiles
+    the source.
     """
     if derivative not in (None, "forward", "reverse"):
         raise ValueError('derivative must be "reverse", "forward", or None')

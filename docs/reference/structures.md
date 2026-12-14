@@ -1,10 +1,10 @@
 # Structured families
 
 Operators with factorizations of their own. Each builder returns an ordinary operator,
-so every query and combinator applies, and each query costs what the structure allows:
-a block-tridiagonal solve is $O(N b^3)$, a positive definite Toeplitz solve
-$O(n \log^2 n)$, a HODLR solve $O(n r^2 \log^2 n)$, never the $n^3$ of the dense
-matrix.
+so every query and combinator applies, and the cost of a query follows from the
+structure: a block-tridiagonal solve is $O(N b^3)$, a positive definite Toeplitz solve
+$O(n \log^2 n)$ and a HODLR solve $O(n r^2 \log^2 n)$, against $O(n^3)$ for a dense
+factorization.
 
 Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 [State space and control](../guide/state-space-and-control.md)
@@ -24,11 +24,11 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`cauchy_like`](#structax.structures.cauchy_like), [`loewner`](#structax.structures.loewner) | $(U V^{\mathsf H})_{ij} / (\omega_i - \lambda_j)$, factored by pivoted GKO |
 | [`toeplitz_to_cauchy_like`](#structax.structures.toeplitz_to_cauchy_like) | $F T D_0^{-1} F^{\mathsf H}$, a Toeplitz matrix in Cauchy-like form |
 | [`hodlr`](#structax.structures.hodlr), [`hss`](#structax.structures.hss) | Hierarchical low-rank off-diagonal blocks, with hierarchical Cholesky and ULV |
-| [`tiled_kernel`](#structax.structures.tiled_kernel) | $K_{ij} = k(x_i, y_j)$, evaluated tile by tile and never stored |
+| [`tiled_kernel`](#structax.structures.tiled_kernel) | $K_{ij} = k(x_i, y_j)$, evaluated tile by tile and not stored |
 | [`convolution`](#structax.structures.convolution) | Multidimensional convolution with a boundary rule |
 | [`tensor_train`](#structax.structures.tensor_train), [`tensor_train_vector`](#structax.structures.tensor_train_vector) | A matrix product operator; a tensor-train vector |
 | [`tensor_train_add`](#structax.structures.tensor_train_add), [`tensor_train_matmul`](#structax.structures.tensor_train_matmul) | Exact sum and product, adding or multiplying bond ranks |
-| [`tensor_train_round`](#structax.structures.tensor_train_round) | Explicit TT-SVD compression, never applied as an equality |
+| [`tensor_train_round`](#structax.structures.tensor_train_round) | Explicit TT-SVD compression, not applied as an equality |
 | [`semiseparable`](state_space.md#structax.state_space.semiseparable), [`causal_state_space`](state_space.md#structax.state_space.causal_state_space) | Semiseparable and causal state-space operators, with linear-time scans |
 | [`static_sparse`](#structax.sparsity.static_sparse) | Coordinate sparse with a fixed pattern: sparse Cholesky, $LDL^{\mathsf H}$, sparse QR |
 | [`analyze_sparse`](#structax.sparsity.analyze_sparse), [`analyze_sparse_qr`](#structax.sparsity.analyze_sparse_qr) | A fill-reducing ordering and factor pattern, computed once per pattern |

@@ -76,6 +76,17 @@ class LinearGaussianStateSpace(PyTreeNode):
             infinite-time covariance.
         limits: Resource limits applied to every constituent plan.
         rules: The rules every constituent plan may use.
+
+    Examples:
+        A scalar random walk observed with unit noise:
+
+        >>> from structax.state_space import LinearGaussianStateSpace
+        >>> model = LinearGaussianStateSpace(np.eye(1), np.eye(1), np.eye(1), np.eye(1))
+        >>> y = np.array([[0.5], [1.0], [0.0]])
+        >>> print(f"{float(model.log_likelihood(y)):.4f}")
+        -4.3085
+        >>> print(np.round(np.asarray(model.smooth(y).means[:, 0]), 4))
+        [0.3462 0.5385 0.2692]
     """
 
     _result_tree_leaf = True

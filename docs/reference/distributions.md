@@ -1,10 +1,9 @@
 # Distributions
 
 `stx.distributions` gives Gaussian and Student-t distributions whose covariance,
-precision or scale is any Structax operator. Densities, moments, draws and
-conditioning become queries on that operator, so a Kronecker, banded or
-diagonal-plus-low-rank covariance keeps its cost all the way through
-`log_prob`, `condition` and `sample`.
+precision or scale is a Structax operator. Densities, moments, draws and conditioning
+are queries on that operator, so `log_prob`, `condition` and `sample` are planned from
+the structure of a Kronecker, banded or diagonal-plus-low-rank covariance.
 
 Guide → [Distributions](../guide/distributions.md)
 
