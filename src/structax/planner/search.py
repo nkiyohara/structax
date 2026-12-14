@@ -1334,9 +1334,9 @@ class _Search:
         _, domain = rule_signature(rule)
         subject = query if isinstance(query, domain) else query.operator
         if rule.shares and not self.shared.values:
-            return
+            return ()
         if not self._matches(rule, subject):
-            return
+            return ()
         match = RuleMatch(
             route.goal,
             rule,
@@ -1349,7 +1349,7 @@ class _Search:
             factory=route.factory,
             settings=route.settings,
         )
-        yield from self._answer_choices(match)
+        return self._answer_choices(match)
 
     def _answer_choices(self, match: RuleMatch):
         """Check promises per choice and label only that choice's refusals."""
@@ -1358,6 +1358,7 @@ class _Search:
             if self._promises(goal, rule, operator):
                 yield from self._trials(match)
             return
+        assert match.boundary is not None
         refusals = self.state.active[goal]
         for index, (label, value) in enumerate(
             self._choices(rule, operator, query=match.boundary.query)
@@ -1392,14 +1393,15 @@ class _Search:
                     )
                     self.state.active[goal].append(Refusal(goal, None, reason))
                     return None
-        setting = getattr(query.method, "preconditioner", None)
-        if setting is not None and not isinstance(setting, Operator):
+        method = query.method
+        setting = getattr(method, "preconditioner", None)
+        if method is not None and setting is not None and not isinstance(setting, Operator):
             try:
                 with prefix_builder:
-                    prepared, factory_choice = self._preconditioner(
-                        matrix, query.method, prefix_builder
-                    )
-                query = replace(query, method=replace(query.method, preconditioner=prepared))
+                    prepared, factory_choice = self._preconditioner(matrix, method, prefix_builder)
+                # The concrete method supplies this field, including external methods.
+                updates = {"preconditioner": prepared}
+                query = replace(query, method=replace(method, **updates))
             except Unsupported as exc:
                 self.state.active[goal].append(Refusal(goal, None, str(exc)))
                 return None
@@ -1435,13 +1437,12 @@ class _Search:
                 prefix=(*route.prefix, *prefix),
             )
             scoped = self._with_budget(self._readout_budget(rewritten, rewrites))
-            routes = (
-                candidate
+            # Return trial iterators directly and flatten them without keeping
+            # a Python delegation frame alive for every recursive subgoal.
+            routes = chain.from_iterable(
+                scoped._answer_trials(current, rule, rewrites, from_saved_form=from_saved_form)
                 for rule in reductions
                 if rule in matching
-                for candidate in scoped._answer_trials(
-                    current, rule, rewrites, from_saved_form=from_saved_form
-                )
             )
             yield from self._after_rewrites(goal, rewrites, routes)
 

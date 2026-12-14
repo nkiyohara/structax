@@ -32,6 +32,21 @@ def _numeric_work(plan):
     return cost.factor + sum(cost.queries.values(), kernels.Work())
 
 
+def test_deep_recursive_reduction():
+    @reduction(Trace)
+    def peel(a: Diagonal):
+        head = a.values[0]
+        if a.shape[0] == 1:
+            return head
+        return head + ask(stx.trace(stx.diag(a.values[1:])))
+
+    with stx.use_backend("numpy"):
+        values = np.arange(1.0, 106.0)
+        query = stx.trace(stx.diag(values))
+        plan = stx.plan(query, rules=Rules((peel,)))
+        np.testing.assert_array_equal(plan(query), values.sum())
+
+
 def test_reduction_choices_have_their_own_subqueries_cost_and_refusals():
     @reduction(
         Trace, choices=lambda a: ((("unit columns", a), True), (("stored diagonal", a), False))
