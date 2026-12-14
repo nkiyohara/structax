@@ -5,14 +5,14 @@ import pytest
 
 import structax as stx
 from structax.algebra import TensorNetwork
-from structax.operators import BlockDiagonal, Dense, Diagonal, Product, guard_operator
-from structax.queries import Trace
-from structax.rules import Rules, reduction, rewrite
-from structax.rules.tensor_network import (
+from structax.families.tensor_network.tensor_network import (
     apply_wire_contraction,
     norm_star_wires,
     norm_tensor_network,
 )
+from structax.operators import BlockDiagonal, Dense, Diagonal, Product, guard_operator
+from structax.queries import Trace
+from structax.rules import Rules, reduction, rewrite
 
 
 @pytest.fixture(autouse=True)

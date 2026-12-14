@@ -14,6 +14,7 @@ from ..backends import by_name
 from ..errors import Unsupported
 from ..ir.program import Region
 from ..kernels.cost import Poly
+from ..rules.library import select
 from .operators import (
     _VERSION,
     _array_dtype,
@@ -101,6 +102,7 @@ def plan_summary(plan) -> dict:
     core = {
         "version": _VERSION,
         "library_version": _library_version(),
+        "kernels": plan.rules.kernels.fingerprint,
         "queries": _encode(plan._layout.tree),
         "limits": limits,
         "verify_residuals": plan._assembled.graph.verify_residuals,
@@ -136,7 +138,7 @@ _GOAL_GRAPH = "structax.planner.goals.GoalGraph"
 
 
 def _plan_rules(rules):
-    from ..api.registry import default_rules
+    from ..api.defaults import default_rules
 
     return default_rules if rules is None else rules
 
@@ -222,6 +224,14 @@ def _dynamic_rules_fingerprint(rules):
                     function.__kwdefaults__,
                 )
                 signatures.append((_json(_code_signature(code)), _json(_encode(captured))))
+    if hasattr(rules, "kernels"):
+        rules.kernels.require_portable()
+        target = rules.mode
+        signatures.append(
+            (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.providers)))
+        )
+        if rules.codecs:
+            signatures.append(("codecs", _json(rules.codecs.contract)))
     return _fingerprint(tuple(rules), tuple(signatures))
 
 
@@ -237,28 +247,27 @@ def _fingerprint(rules, signatures):
     return digest.hexdigest()
 
 
-def _plan_symbols(rules):
+def _plan_symbols(rules, codecs):
     """Allow only already installed record types and explicitly supplied rule objects.
 
     A JSON document never selects a module to import or a callable to execute.
     Shapes and rules are trusted local objects, referenced by stable names.
     """
-    import sys
-
     from ..egraph.operator_egraph import collect_literal_sum
     from ..rules import forms
+    from .records import PLAN_TYPES
 
     symbols = {"rule:builtin:collect_literal_sum": collect_literal_sum}
-    for name, module in tuple(sys.modules.items()):
-        if module is None or not name.startswith("structax."):
-            continue
-        for value in tuple(vars(module).values()):
-            if isinstance(value, type) and (is_dataclass(value) or issubclass(value, Enum)):
-                symbols[_type_name(value)] = value
-            elif isinstance(value, forms.FactoredForm):
-                symbols[f"shape:{value.name}"] = value
+    for kind in (*PLAN_TYPES, *codecs.builtin, *codecs.plan_types):
+        symbols[_type_name(kind)] = kind
+    for form in forms.CHECKPOINT_FORMS:
+        symbols[f"shape:{form.id}@{form.version}"] = form
     for i, rule in enumerate(rules):
-        symbols[f"rule:{i}:{rule.name}"] = rule
+        symbols[f"rule:{i}:{rule.id}"] = rule
+        if rule.kind in ("factorization", "recognition"):
+            for form in rule.gives if isinstance(rule.gives, tuple) else (rule.gives,):
+                if form.element is None:
+                    symbols[f"shape:{form.id}@{form.version}"] = form
     symbols["rules"] = rules
     return symbols
 
@@ -266,8 +275,12 @@ def _plan_symbols(rules):
 class _PlanCodec:
     """Data-only object table preserving the identity of SSA values and shared goals."""
 
-    def __init__(self, rules):
-        self.symbols = _plan_symbols(rules)
+    def __init__(self, rules, binding=None, *, codecs=None):
+        if codecs is None:
+            codecs = rules.codecs or _plan_rules(None).codecs
+        self.binding = binding
+        self.symbols = _plan_symbols(rules, codecs)
+        self.symbols.update(codecs.records)
         self.names = {id(value): name for name, value in self.symbols.items()}
         self.objects = []
         self.ids = {}
@@ -277,8 +290,11 @@ class _PlanCodec:
     def encode(self, value):
         from fractions import Fraction
 
+        from ..kernels.library import KernelRef
         from ..rules.forms import FactoredForm
 
+        if isinstance(value, KernelRef):
+            return {"kernel": str(value)}
         if id(value) in self.names:
             return {"symbol": self.names[id(value)]}
         if value is None or type(value) in (bool, int, str):
@@ -318,8 +334,8 @@ class _PlanCodec:
                 "container": "dict",
                 "items": [[self.encode(k), self.encode(v)] for k, v in value.items()],
             }
-        elif is_dataclass(value) and _type_name(type(value)) in self.symbols:
-            name = _type_name(type(value))
+        elif is_dataclass(value) and id(type(value)) in self.names:
+            name = self.names[id(type(value))]
             record = {
                 "record": name,
                 "fields": {
@@ -338,6 +354,8 @@ class _PlanCodec:
         return {"ref": index}
 
     def decode(self, value):
+        if isinstance(value, dict) and set(value) == {"kernel"}:
+            return self.binding.resolve(value["kernel"])
         from fractions import Fraction
 
         from ..rules.forms import each
@@ -386,7 +404,11 @@ class _PlanCodec:
                     self.decode(v) for v in items
                 )
         elif set(record) == {"record", "fields"}:
-            kind = self.symbols[record["record"]]
+            kind = self.symbols.get(record["record"])
+            if kind is None:
+                raise ValueError(
+                    f"Unknown plan record {record['record']!r}. Check the supplied codecs."
+                )
             if not isinstance(kind, type) or not is_dataclass(kind):
                 raise ValueError("Invalid plan record")
             name = _type_name(kind)
@@ -410,7 +432,7 @@ class _PlanCodec:
         return result
 
 
-def save_plan(plan, path):
+def save_plan(plan, path, *, codecs=None, library=None):
     """Atomically store an executable plan and its selected policy as versioned JSON.
 
     Arrays and arbitrary Python callables are unsupported. The checkpoint retains
@@ -422,7 +444,9 @@ def save_plan(plan, path):
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
-    codec = _PlanCodec(plan.rules)
+    _, codecs = select(library, plan.rules, codecs, _plan_rules(None))
+    plan.rules.kernels.require_portable()
+    codec = _PlanCodec(plan.rules, codecs=codecs)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning))
     payload = {"root": root, "objects": codec.objects}
     document = {
@@ -431,20 +455,21 @@ def save_plan(plan, path):
         "library_version": _library_version(),
         "backend": plan.backend.name,
         "rules_fingerprint": _rules_fingerprint(plan.rules),
+        "codec_fingerprint": sha256(_json(codecs.contract).encode()).hexdigest(),
         "payload": payload,
         "checksum": sha256(_json(payload).encode("ascii")).hexdigest(),
     }
     _atomic_write(path, lambda stream: stream.write((_json(document) + "\n").encode("ascii")))
 
 
-def load_plan(path, *, rules=None):
+def load_plan(path, *, rules=None, codecs=None, library=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules."""
     from ..api.plans import Plan
     from ..ir import Program
     from ..planner.assemble import Assembled, check_limits
     from ..planner.structure import InputLayout
 
-    rules = _plan_rules(rules)
+    rules, codecs = select(library, rules, codecs, _plan_rules(None))
     try:
         with open(path, encoding="ascii") as stream:
             document = json.load(stream)
@@ -456,10 +481,13 @@ def load_plan(path, *, rules=None):
             raise ValueError("Incompatible plan schema/version")
         if document.get("rules_fingerprint") != _rules_fingerprint(rules):
             raise ValueError("Incompatible plan rule-set fingerprint")
+        if document.get("codec_fingerprint") != sha256(_json(codecs.contract).encode()).hexdigest():
+            raise ValueError("Incompatible plan codec fingerprint")
         payload = document["payload"]
         if document["checksum"] != sha256(_json(payload).encode("ascii")).hexdigest():
             raise ValueError("Plan checksum mismatch")
-        codec = _PlanCodec(rules)
+
+        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])), codecs=codecs)
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
         if not isinstance(root, tuple):
@@ -494,7 +522,13 @@ def plan_cache_key(structure, limits, verify_residuals, rules):
         verify_residuals,
         by_name(structure.backend).default_dtype,
     )
-    return sha256((_json(_encode(core)) + _rules_fingerprint(rules)).encode("ascii")).hexdigest()
+    # A callable record can carry configuration. Inspect only the records
+    # explicitly selected by this binding, leaving opaque callbacks alone.
+    codecs = rules.codecs or _plan_rules(None).codecs
+    records = dict(codecs.records)
+    records.update((kind.__name__, kind) for kind in codecs.plan_types)
+    key = _json(_encode(core, records=records)) + _rules_fingerprint(rules)
+    return sha256(key.encode("ascii")).hexdigest()
 
 
 def load_or_save_plan(cache_dir, key, build_plan, *, rules=None):

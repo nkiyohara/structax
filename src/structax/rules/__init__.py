@@ -7,6 +7,9 @@ catalog lists every built-in one. Each decorator declares one kind of rule:
     rewrite         another expression for the same map
     equivalence     an equality between tensor-network representations
     factorization   an equal operator of a named form, such as A = L Lᴴ
+    recognition     existing parts of a named form without numerical work
+    preconditioner  a scoped candidate for an iterative method
+    variation       one real-linear rule for both differentiation directions
     reduction       a query answered from smaller queries
     fusion          several queries answered by one computation
     fact            a property that follows from structure
@@ -19,39 +22,7 @@ passing `rules=stx.default_rules.extend(my_rule)`.
 """
 
 from ..ir import ask, guard, measure, norm_witness, require, verify_promise
-from . import (
-    banded_spectral,
-    cancellation,
-    closure,
-    condition,
-    derivatives,
-    factorizations,
-    facts,
-    identities,
-    kron_block,
-    kronecker_exponential,
-    least_squares,
-    lowrank,
-    lowrank_complement,
-    named,
-    norms,
-    periodic_circulant,
-    polar_wy,
-    protocols,
-    randnla,
-    sampling,
-    schur,
-    shifted_spectral,
-    soundness,
-    spectral,
-    structured,
-    tangents,
-    unitary_algebra,
-)
-from . import factor_updates as factor_updates
 from . import forms as forms
-from . import selection as selection
-from . import symplectic as symplectic
 from .core import (
     Pullback,
     Rule,
@@ -65,49 +36,33 @@ from .core import (
     reduction,
     rewrite,
     tangent,
+    variation,
 )
 from .core import Rules as Rules
+from .core import derivative as pullback
+from .core import preconditioner as preconditioner
+from .core import recognition as recognition
+from .forms import FactoredForm as FactoredForm
+from .forms import Factorization as Factorization
 
-core_rules = Rules(
-    identities.rules
-    + factorizations.rules
-    + closure.rules
-    + structured.rules
-    + schur.rules
-    + spectral.rules
-    + named.rules
-    + facts.rules
-    + derivatives.rules
-    + tangents.rules
-    + kron_block.rules
-    + unitary_algebra.rules
-    + kronecker_exponential.rules
-    + periodic_circulant.rules
-    + lowrank_complement.rules
-    + polar_wy.rules
-    + sampling.rules
-    + least_squares.rules
-    + shifted_spectral.rules
-    + selection.rules
-    + lowrank.rules
-    + norms.rules
-    + soundness.rules
-    + symplectic.rules
-    + cancellation.rules
-    + condition.rules
-    + randnla.rules
-    + protocols.rules
-    + banded_spectral.rules
-    + factor_updates.rules
-)
-"""The rules for dense, diagonal, low-rank, Kronecker, block and other core operators.
-`stx.default_rules` extends them with the structured families (tensor networks,
-semiseparable, block-banded, hierarchical, sparse, Toeplitz and others) and the
-preconditioners. Plan with `core_rules` only to restrict a plan to core algorithms."""
+
+def __getattr__(name):
+    if name == "core_rules":
+        from ..generic.catalog import core_rules
+
+        globals()[name] = core_rules
+        return core_rules
+    raise AttributeError(name)
+
 
 __all__ = [
     "Rule",
     "Pullback",
+    "pullback",
+    "recognition",
+    "preconditioner",
+    "Factorization",
+    "FactoredForm",
     "core_rules",
     "fact",
     "factorization",
@@ -117,6 +72,7 @@ __all__ = [
     "fusion",
     "derivative",
     "tangent",
+    "variation",
     "infer",
     "properties_of",
     "ask",

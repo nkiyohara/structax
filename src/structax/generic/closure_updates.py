@@ -1,0 +1,293 @@
+"""Solves, determinants and samples through low-rank updates."""
+
+from typing import Any
+
+from .. import kernels
+from ..calculus.closure_parts import Array, determinant_of_part, weighted_dense_parts
+from ..calculus.closure_parts import selected_principal as _selected_principal
+from ..calculus.update_parts import (
+    LowRankChoice,
+    adjoint_update_bases,
+    hermitian_update_core,
+    lowrank_choices,
+    lowrank_core,
+    lowrank_factors,
+    lowrank_gram_root,
+    positive_capacitance,
+    weighted_lowrank_parts,
+)
+from ..checks import tolerance
+from ..errors import Unsupported
+from ..fields import literal_one
+from ..ir import ask, guard, require, verify_promise
+from ..operators import (
+    Inverse,
+    Product,
+    Selection,
+    Sum,
+    diag,
+    inv,
+)
+from ..properties import hermitian, positive_definite
+from ..queries import (
+    Apply,
+    LogDet,
+    Sample,
+    SLogDet,
+    apply,
+    diagonal,
+    logdet,
+    solve,
+    working_precision,
+)
+from ..result import Status
+from ..rules import core
+from ..rules import forms as factored_forms
+from ..rules.core import reduction
+from ..rules.forwarding import as_original
+
+
+@reduction(
+    SLogDet,
+    choices=lowrank_choices,
+    proof="Structax.Updates.matrix_determinant_lemma",
+    reference="D. A. Harville, Matrix Algebra From a Statistician's Perspective, Thm 18.1.1",
+)
+def determinant_lemma(a: Sum, *, choice: LowRankChoice) -> tuple[Array, Array]:
+    """det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update."""
+    return _factored_update_determinant(a, *weighted_lowrank_parts(a, choice))
+
+
+def _factored_update_determinant(a, base, left, middle, right, weight):
+    left, right = lowrank_factors(left, middle, right)
+    phase, magnitude = determinant_of_part(base, a)
+    core = lowrank_core(base, left, right, weight, a.dtype)
+    small_phase, small_magnitude = determinant_of_part(core, a)
+    valid = require(kernels.abs(phase) > 0)
+    return guard(phase * small_phase, valid), guard(magnitude + small_magnitude, valid)
+
+
+_HAYNSWORTH = (
+    "E. V. Haynsworth, Determination of the inertia of a partitioned Hermitian matrix, 1968"
+)
+
+
+@reduction(
+    LogDet,
+    when=hermitian,
+    choices=lowrank_choices,
+    proof="Structax.Updates.logdet_update",
+    reference=_HAYNSWORTH,
+)
+def logdet_lowrank_update(a: Sum, *, choice: LowRankChoice) -> Array:
+    """For positive definite A, put G = Uᴴ A⁻¹ U. Then A + U C Uᴴ is positive definite
+    exactly when I + G¹ᐟ² C G¹ᐟ² is. Their log determinants differ by log det A.
+    For C = s I the small matrix simplifies to I + s G."""
+    base, basis, middle, right, weight = weighted_lowrank_parts(a, choice)
+    _require_positive_base(base, basis, right)
+    small = positive_capacitance(base, basis, middle, right, weight)
+    dtype = logdet(a).output_spec(frozenset())[1]
+    base_magnitude = as_original(ask(logdet(base)), dtype)
+    if small is None:
+        small = hermitian_update_core(
+            base,
+            basis,
+            middle,
+            weight,
+            a.dtype,
+            definite=positive_definite in core.properties_of(a),
+        )
+    else:
+        base_magnitude = base_magnitude + as_original(ask(logdet(middle)), dtype)
+    magnitude = as_original(ask(logdet(small)), dtype)
+    return guard(
+        base_magnitude + magnitude,
+        verify_promise(positive_definite, a, kernels.isfinite(magnitude)),
+        *_selection_hermitian_status(a, base, basis, middle, weight),
+    )
+
+
+@reduction(
+    LogDet,
+    when=positive_definite,
+    choices=lowrank_choices,
+    proof="Structax.Updates.matrix_determinant_lemma",
+)
+def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
+    """Use the determinant lemma for a positive definite sum with separate thin factors."""
+    base, left, middle, right, weight = weighted_lowrank_parts(a, choice)
+    if adjoint_update_bases(left, right) and positive_definite in core.properties_of(base):
+        raise Unsupported("matching adjoints use the Hermitian capacitance matrix")
+    phase, magnitude = _factored_update_determinant(a, base, left, middle, right, weight)
+    valid = kernels.abs(phase - 1) <= tolerance(a.shape[0], magnitude.dtype)
+    return guard(magnitude, require(valid, Status.VIOLATED))
+
+
+def _require_positive_base(base, basis, right):
+    if not adjoint_update_bases(basis, right):
+        raise Unsupported("the update needs matching left and right factors")
+    if positive_definite not in core.properties_of(base):
+        raise Unsupported("the update needs a positive definite base")
+
+
+def _diagonal_selection_gram(base, basis):
+    return (
+        isinstance(basis, Selection)
+        and basis.orientation in ("plain", "conjugate")
+        and factored_forms.diagonal_expression(base)
+    )
+
+
+def _selection_hermitian_status(a, base, basis, middle, weight):
+    """A stored middle matrix lets us check Hermitian symmetry on the picked entries."""
+    if not _diagonal_selection_gram(base, basis):
+        return ()
+    stored = weighted_dense_parts(middle)
+    if stored is None:
+        return ()
+    middle, scale_weight = stored
+    entries = (weight * scale_weight) * middle.oriented(middle.matrix)
+    adjoint = kernels.conj(kernels.transpose(entries))
+    scale = kernels.maximum(kernels.abs(entries), kernels.abs(adjoint))
+    close = kernels.abs(entries - adjoint) <= tolerance(entries.shape[0], scale.dtype) * scale
+    used = ask(diagonal(basis.H @ basis)) > 0
+    active = used[:, None] & used[None, :]
+    holds = kernels.all(kernels.where(active, close, True))
+    return (verify_promise(hermitian, a, holds),)
+
+
+def _inverse_diagonal_root(root):
+    """Reciprocate the diagonal square root on its active coordinates."""
+    scale = kernels.real(ask(diagonal(root)))
+    nonzero = scale > 0
+    reciprocal = kernels.where(nonzero, 1 / kernels.where(nonzero, scale, 1), 0)
+    return diag(reciprocal)
+
+
+def _selection_update_choices(a):
+    if not isinstance(a, Sum):
+        return
+    updates = [i for i, term in enumerate(a.terms) if not factored_forms.diagonal_expression(term)]
+    if len(updates) != 1:
+        return
+    (update,) = updates
+    term = a.terms[update]
+    if not isinstance(term, Product) or not _selected_principal(term):
+        return
+    for label, i in lowrank_choices(a):
+        if i == update:
+            yield label, i
+
+
+def _selection_update(a, choice):
+    base, basis, middle, right, weight = weighted_lowrank_parts(a, choice)
+    _require_positive_base(base, basis, right)
+    return base, basis, middle, weight, hermitian_update_core(base, basis, middle, weight, a.dtype)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    when=positive_definite,
+    choices=lambda a: _selection_update_choices(a.operand),
+    proof="Structax.Closure.solve_whitened_update",
+    reference=_HAYNSWORTH,
+)
+def solve_whitened_update(a: Inverse, vector: Array, *, choice: int) -> Array:
+    """Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal.
+    The zero columns of U are inactive. On the other columns I + H² C = H M H⁻¹."""
+    coefficient = a.operand
+    base, basis, middle, weight, small = _selection_update(coefficient, choice)
+    root = lowrank_gram_root(base, basis)
+    reciprocal = _inverse_diagonal_root(root)
+    solution = ask(solve(base, vector), per_column=True)
+    coordinates = ask(apply(reciprocal @ basis.H, solution), per_column=True)
+    solved = ask(solve(small, coordinates), per_column=True)
+    correction = ask(apply(inv(base) @ basis @ middle @ root, solved), per_column=True)
+    return guard(
+        solution - (correction if literal_one(weight) else weight * correction),
+        verify_promise(positive_definite, coefficient, kernels.isfinite(ask(logdet(small)))),
+        require(kernels.isfinite(ask(logdet(base)))),
+        *_selection_hermitian_status(coefficient, base, basis, middle, weight),
+    )
+
+
+def _selection_sample_forms(a):
+    for _, choice in _selection_update_choices(a):
+        base, basis, middle, _, weight = weighted_lowrank_parts(a, choice)
+        small = hermitian_update_core(base, basis, middle, weight, a.dtype)
+        yield (
+            factored_forms.FormRequest(base, factored_forms.sqrt_factor),
+            factored_forms.FormRequest(small, factored_forms.sqrt_factor),
+        )
+
+
+def _sample_selection_update(a, forms, key, count, choice, *, inverse):
+    if key is None:
+        raise Unsupported("a sample needs a random key")
+    base, basis, middle, weight, small = _selection_update(a, choice)
+    reciprocal = _inverse_diagonal_root(lowrank_gram_root(base, basis))
+    (base_root,), (core_root,) = (factored_forms.sqrt_factor.parts(form) for form in forms)
+    dtype = working_precision(a)
+    base_key, core_key = kernels.split_key(key, count=2)
+    initial = _standard_draw(base_key, base.shape[0], count, dtype)
+    noise = _standard_draw(core_key, small.shape[0], count, dtype)
+    whitened = inv(base_root) @ basis @ reciprocal
+    coordinates = ask(apply(whitened.H, initial), per_column=True)
+    draw = ask(apply(inv(core_root.H) if inverse else core_root, noise), per_column=True)
+    updated = initial + ask(apply(whitened, draw - coordinates), per_column=True)
+    value = ask(apply(inv(base_root.H) if inverse else base_root, updated), per_column=True)
+    return guard(
+        value,
+        verify_promise(positive_definite, a, kernels.isfinite(ask(logdet(small)))),
+        *_selection_hermitian_status(a, base, basis, middle, weight),
+    )
+
+
+def _standard_draw(key, n, count, dtype):
+    return kernels.normal(key, shape=(n,) if count is None else (n, count), dtype=dtype)
+
+
+_PATHWISE_CONDITIONING = "J. T. Wilson et al., Pathwise Conditioning of Gaussian Processes, 2021"
+
+
+@reduction(
+    Sample,
+    when=positive_definite,
+    choices=_selection_update_choices,
+    forms=_selection_sample_forms,
+    proof="Structax.Updates.sample_whitened",
+    reference=_PATHWISE_CONDITIONING,
+)
+def sample_whitened_update(
+    a: Sum, forms: Any, key: Array, num_samples: int | None, *, choice: int
+) -> Array:
+    """Replace the sampled base coordinates along the whitened update by an independent
+    draw from the small covariance. The independent orthogonal complement stays standard."""
+    return _sample_selection_update(a, forms, key, num_samples, choice, inverse=False)
+
+
+@reduction(
+    Sample,
+    when=positive_definite,
+    choices=lambda a: _selection_update_choices(a.operand),
+    forms=lambda a: _selection_sample_forms(a.operand),
+    proof="Structax.Updates.sample_whitened_inverse",
+    reference=_PATHWISE_CONDITIONING,
+)
+def sample_inverse_whitened_update(
+    a: Inverse, forms: Any, key: Array, num_samples: int | None, *, choice: int
+) -> Array:
+    """Replace the sampled inverse-base coordinates along the whitened update by an
+    independent draw from the inverse of the small core."""
+    return _sample_selection_update(a.operand, forms, key, num_samples, choice, inverse=True)
+
+
+rules = (
+    sample_whitened_update,
+    sample_inverse_whitened_update,
+    logdet_lowrank_update,
+    logdet_factored_update,
+    solve_whitened_update,
+    determinant_lemma,
+)

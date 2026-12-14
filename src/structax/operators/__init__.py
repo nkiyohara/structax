@@ -47,6 +47,7 @@ Building an expression never touches array values, apart from arithmetic on scal
 from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
 
+from ..backends import register_kinds as _register_kinds
 from .base import Entrywise, Leaf, Orientation
 from .base import Operator as Operator
 from .base import bounded as bounded
@@ -150,6 +151,9 @@ from .leaves import (
 )
 from .positive_scalars import PositiveScalar
 from .positive_scalars import positive_scalar as positive_scalar
+from .syntax import Syntax as _Syntax
+from .traversal import ActionCost as ActionCost
+from .traversal import NormBounds as NormBounds
 
 if TYPE_CHECKING:
     from .guarded import Guarded as Guarded
@@ -209,3 +213,7 @@ def __getattr__(name: str):
         globals().update(Guarded=module.Guarded, guard_operator=module.guard_operator)
         return getattr(module, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+Operator._syntax = _Syntax
+_register_kinds(Operator)

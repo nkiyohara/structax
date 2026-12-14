@@ -8,13 +8,13 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import kernels
+from structax.generic.named import logdet_slq
 from structax.ir import guard, require, run
 from structax.methods import Method
 from structax.operators import Diagonal
 from structax.planner.structure import separate_inputs
 from structax.queries import Apply
 from structax.rules import Rules, reduction
-from structax.rules.named import logdet_slq
 
 
 def test_inverse_quadratic_offers_the_solvers_that_work_without_forming():

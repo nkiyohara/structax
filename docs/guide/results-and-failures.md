@@ -30,14 +30,14 @@ x, logdet = stx.compute((K_inv @ y, stx.logdet(K)))
 print(x.shape, logdet.shape)
 
 x, logdet = stx.results((K_inv @ y, stx.logdet(K)))
-print(x.status_name, x.ok, bool(x.diagnostics.backward_error < 1e-15))
+print(x.status_name, x.ok, bool(x.diagnostics.backward_error < 1e-13))
 print(x)
 ```
 
 ```text
 (200,) ()
 OK True True
-Result(value=(200,) float64, status=OK, backward_error=8.39e-18, residual_norm=1e-13, rhs_norm=15.1)
+Result(value=(200,) float64, status=OK, backward_error=4.33e-17, residual_norm=1e-13, rhs_norm=15.1)
 ```
 
 `result.ok` is true when every entry of the status is `OK`, and `result.status_name`
@@ -46,12 +46,43 @@ raises `stx.NumericalError` with the status, the diagnostics and a remedy.
 `stx.values(results)` turns a tree of results into the tree of arrays that
 `stx.compute` would have returned.
 
-By default a direct solve checks that its backward error
-$\lVert b - K x \rVert / (\lVert K \rVert \lVert x \rVert + \lVert b \rVert)$ is at the
-level of rounding, with $K$ applied as you wrote it, not through the factors the plan
-used. Pass `verify_residuals=False` to `stx.compute`, `stx.results` or `stx.plan` to
-skip that independent check. Every other check stays on, including the one that an
-answer marked `OK` is finite.
+### What a solve checks
+
+For an ordinary square solve, verification applies the original operator once
+more to the computed $x$. The independent residual is $r=b-Ax$. A direct
+solve reports the per-column diagnostic
+
+$$
+\eta = \frac{\|r\|_2}{M\|x\|_2 + \|b\|_2},
+\qquad 0 \leq M \leq \|A\|_2 .
+$$
+
+A lower bound $M$ makes this an upper estimate of joint backward error.
+For example, every stored entry supplies a lower bound through its magnitude.
+A computed Frobenius norm of an $m \times n$ matrix supplies
+$\|A\|_F/\sqrt{\min(m,n)}$. If the lower endpoint is unknown the check reuses
+$\|Ax\|_2$ in place of $M\|x\|_2$. These implications assume exact arithmetic
+and the stated structural promises. A loose upper bound cannot justify acceptance.
+A zero numerator and denominator give zero. The default direct check compares
+the diagnostic with $8n\epsilon$ in working precision. For CG the independent
+check instead requires $\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.
+The absolute term matters for a small or zero right-hand side. Least squares
+can additionally apply $A^\mathsf{H}$ to test stationarity.
+
+`verify_residuals=False` on `stx.compute`, `stx.results` or `stx.plan` skips the
+independent verification actions and their measurements. The solver still
+checks its own stopping condition. Factorization failures, detected promise
+violations and nonfinite output checks still contribute to the status.
+A passing floating-point check records runtime acceptance. It gives no general
+forward-error guarantee for an ill-conditioned matrix. Exact-arithmetic
+implications and bounds for rounded arithmetic require separate proofs.
+
+`result.status_axes` labels independent batch axes and a possible final
+`"column"` axis. For a batched solve with $k$ right-hand sides the status
+has shape `(*batch_shape, k)`. With `errors="nan"` a failed column masks
+that column in its batch item. A scalar failure applies to the whole answer.
+For accuracy-sensitive float32 inputs, see
+[working precision](planning-and-limits.md#precision-and-search-limits).
 
 ## Status
 

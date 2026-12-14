@@ -39,8 +39,9 @@ from .helpers import (
     transposed_properties,
     weight_dtype,
 )
-from .leaves import DFT, DST, Dense, Diagonal, Identity, Permutation, Selection, Zero
+from .leaves import Dense, Diagonal, Identity, Zero
 from .positive_scalars import PositiveScalar, checked_positive
+from .traversal import NormBounds
 
 
 def _binary_parts(value):
@@ -123,6 +124,53 @@ class Sum(Operator):
             *(weight_dtype(w) for w in self.weights),
         )
 
+    def norm_bounds(self):
+        # For I + Xᴴ D X a diagonal entry can be read without forming the Gram.
+        if len(self.terms) == 2 and all(type(w) is int and w == 1 for w in self.weights):
+            for unit, update in (self.terms, self.terms[::-1]):
+                if (
+                    not isinstance(unit, Identity)
+                    or not isinstance(update, Product)
+                    or len(update.factors) != 3
+                ):
+                    continue
+                left, middle, right = update.factors
+                if (
+                    isinstance(right, Dense)
+                    and isinstance(middle, Diagonal)
+                    and same(left, right.H)
+                    and int(right.shape[1])
+                ):
+                    entries = right.in_orientation(right.matrix)
+                    diagonal = middle.checked_values()
+                    if middle.orientation in ("adjoint", "conjugate"):
+                        diagonal = kernels.conj(diagonal)
+                    terms = kernels.conj(entries) * diagonal[:, None] * entries
+                    lower = kernels.max(kernels.abs(1 + kernels.sum(terms, axis=0)))
+                    if int(right.shape[0]) and canonical_dtype(entries).kind in "fc":
+                        # If Re D ≥ 0, the Hermitian part dominates each
+                        # I + Re(dᵢ) xᵢᴴ xᵢ. Its largest Rayleigh quotient
+                        # bounds the original spectral norm from below.
+                        rows = kernels.max(kernels.real(kernels.sum(terms, axis=1)))
+                        positive = kernels.all(kernels.real(diagonal) >= 0)
+                        lower = kernels.maximum(lower, kernels.where(positive, 1 + rows, 0))
+                    return NormBounds(lower, self.norm_bound())
+            # Reverse triangle inequality for a diagonal shift. Both
+            # endpoints must be on the correct side of their own norms.
+            for shift, update in (self.terms, self.terms[::-1]):
+                if not isinstance(shift, Diagonal):
+                    continue
+                bounds = update.norm_bounds()
+                if bounds.lower is not None:
+                    size = shift.norm_bound()
+                    lower = kernels.maximum(bounds.lower - size, 0)
+                    # Either summand may dominate, including in a highly
+                    # anisotropic prior added to a thin Gram.
+                    if bounds.upper is not None:
+                        lower = kernels.maximum(lower, size - bounds.upper)
+                    return NormBounds(lower, self.norm_bound())
+        return super().norm_bounds()
+
     def norm_bound(self):
         return _combine_bounds(
             self.terms,
@@ -156,6 +204,13 @@ class Sum(Operator):
             properties=transposed_properties(self.properties),
         )
 
+    @property
+    def weighted_terms(self):
+        return self.weights, self.terms
+
+    def labelled_parts(self):
+        return "term", self.terms
+
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Product(Operator):
@@ -178,6 +233,29 @@ class Product(Operator):
     @property
     def dtype(self):
         return promote_dtypes(*(part.dtype for part in self.factors))
+
+    def norm_bounds(self):
+        # For U Uᴴ, test U and Uᴴ on coordinate vectors and U on the
+        # normalized all-ones vector. Each squared length bounds ‖U‖₂²
+        # from below, without forming either Gram matrix.
+        if len(self.factors) == 2:
+            left, right = self.factors
+            entries = left.stored_matrix
+            if (
+                entries is not None
+                and canonical_dtype(entries).kind in "fc"
+                and all(map(int, left.shape))
+                and same(left, right.H)
+            ):
+                u = left.in_orientation(entries)
+                squared = kernels.sum_squares(u)
+                columns = kernels.max(squared)
+                rows = kernels.max(kernels.sum_squares(kernels.transpose(u)))
+                probe = kernels.sum(u, axis=1) / scalar_sqrt(int(left.shape[1]))
+                lower = kernels.maximum(kernels.maximum(rows, columns), kernels.sum_squares(probe))
+                # The trace bounds the largest eigenvalue from above.
+                return NormBounds(lower, kernels.sum(squared))
+        return super().norm_bounds()
 
     def norm_bound(self):
         groups = self._action_groups()
@@ -215,6 +293,16 @@ class Product(Operator):
     def _transform(self, adjoint):
         factors = tuple(part.H if adjoint else part.T for part in reversed(self.factors))
         return Product(factors, properties=transposed_properties(self.properties))
+
+    @property
+    def composition(self):
+        return self.factors
+
+    def canonical(self):
+        return self._syntax.product(self.factors)
+
+    def labelled_parts(self):
+        return "factor", self.factors
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -313,15 +401,21 @@ class Kronecker(Operator):
             properties=transposed_properties(self.properties),
         )
 
+    def canonical(self):
+        return self._syntax.kronecker(*self.factors)
+
+    def labelled_parts(self):
+        return "factor", self.factors
+
 
 def selected_kronecker_positions(factors):
     """Start positions of a row selection, a Kronecker product, and a column selection."""
     for i, (left, middle, right) in enumerate(zip(factors, factors[1:], factors[2:])):
         if (
-            isinstance(left, Selection)
+            left.axis_support is not None
             and left.orientation in ("plain", "conjugate")
             and isinstance(middle, Kronecker)
-            and isinstance(right, Selection)
+            and right.axis_support is not None
             and right.orientation in ("adjoint", "transpose")
         ):
             yield i
@@ -370,6 +464,11 @@ class BlockDiagonal(Operator):
     def norm_bound(self):
         return _combine_bounds(self.blocks, lambda bounds: reduce(kernels.maximum, bounds))
 
+    variation_from_operands: ClassVar[bool] = True
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        return self._apply_parts(x, vary_operand, storage_tangent)
+
     def _apply_parts(self, vector, action, *aligned):
         """Apply each block to its input slice, optionally alongside matching blocks."""
         pieces = split_block_inputs(self.blocks, vector)
@@ -383,6 +482,12 @@ class BlockDiagonal(Operator):
             tuple(p.H if adjoint else p.T for p in self.blocks),
             properties=transposed_properties(self.properties),
         )
+
+    def canonical(self):
+        return self._syntax.direct_sum(*self.blocks)
+
+    def labelled_parts(self):
+        return "block", self.blocks
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -401,6 +506,11 @@ class Block(Operator):
 
     def norm_bound(self):
         return _combine_bounds((part for row in self.rows for part in row), _euclidean_bound)
+
+    variation_from_operands: ClassVar[bool] = True
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        return self._apply_parts(x, vary_operand, storage_tangent)
 
     def _apply_parts(self, vector, action, *aligned):
         """Sum the block actions in each row, optionally alongside matching blocks."""
@@ -450,8 +560,6 @@ class MappedDirectSum(Operator):
     def bind_block(self, arrays: tuple[Array, ...] | None = None) -> Operator:
         """The block rebuilt on one slice of each of its arrays. Without arrays, only
         the block's shapes and dtypes are available."""
-        from .builders import inv
-
         inputs = self.arrays()
         slices = (
             tuple(_Slice(a.shape[1:], canonical_dtype(a)) for a in inputs)
@@ -462,7 +570,7 @@ class MappedDirectSum(Operator):
         block = map_leaves(self.block, lambda _, a: replacements[id(a)])
         block = in_orientation(block, self.orientation)
         if arrays is not None and isinstance(block, Inverse) and not block.properties:
-            return inv(block.operand)
+            return self._syntax.inverse(block.operand)
         return block
 
     def norm_bound(self):
@@ -493,6 +601,13 @@ class MappedDirectSum(Operator):
             orientation=orientations[adjoint][self.orientation],
             properties=transposed_properties(self.properties),
         )
+
+    @property
+    def mapped_blocks(self):
+        return self
+
+    def with_block(self, block):
+        return MappedDirectSum(block, self.num_blocks)
 
 
 @dataclass(frozen=True, eq=False)
@@ -582,6 +697,8 @@ class AppliedFunction(Operator):
             properties=transposed_properties(self.properties),
         )
 
+    variation_basis = "spectral"
+
 
 @dataclass(frozen=True, eq=False)
 class FixedExpression(Structured):
@@ -655,6 +772,7 @@ class Inverse(Operator):
 
     bounded = False
 
+    requires_domain_check: ClassVar[bool] = True
     operand: Operator
 
     @property
@@ -671,11 +789,19 @@ class Inverse(Operator):
             properties=transposed_properties(self.properties),
         )
 
+    @property
+    def inverse_source(self):
+        return self.operand
+
+    def canonical(self):
+        return self._syntax.inverse(self.operand)
+
 
 @dataclass(frozen=True, repr=False, eq=False)
 class Pseudoinverse(Operator):
     """The Moore–Penrose pseudoinverse, applied by a minimum-norm least-squares query."""
 
+    requires_domain_check: ClassVar[bool] = True
     operand: Operator
     rtol: float | None = static(default=None)
     rank: int | None = static(default=None)
@@ -699,6 +825,11 @@ class Pseudoinverse(Operator):
             operand=self.operand.H if adjoint else self.operand.T,
             properties=transposed_properties(self.properties),
         )
+
+    variation_basis = "singular"
+
+    def canonical(self):
+        return self._syntax.pseudoinverse(self.operand, rtol=self.rtol, rank=self.rank)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -729,6 +860,8 @@ class NullSpace(Operator):
         return replace(
             self, operand=self.operand.T.H, properties=transposed_properties(self.properties)
         )
+
+    variation_basis = "singular"
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -798,11 +931,12 @@ class Factored(Operator):
             properties=transposed_properties(self.properties),
         )
 
+    @property
+    def retained_factor(self):
+        return self.factorization
+
 
 _part_fields = {Sum: "terms", Product: "factors", Kronecker: "factors", BlockDiagonal: "blocks"}
-
-
-_typeless_leaves = (Identity, Selection, Permutation, DFT, DST)
 
 
 def _promote_identities(operator, field_name):
@@ -814,7 +948,7 @@ def _promote_identities(operator, field_name):
     def promote(part):
         nonlocal dtype
         nested_field = _part_fields.get(type(part))
-        if nested_field is None and not isinstance(part, _typeless_leaves):
+        if nested_field is None and not part.implicit_coefficients:
             return part
         current = part.dtype
         if isinstance(current, np.dtype):
@@ -823,7 +957,7 @@ def _promote_identities(operator, field_name):
             dtype = operator.dtype
         if dtype is None or isinstance(dtype, str) and current == dtype:
             return part
-        if isinstance(part, _typeless_leaves):
+        if part.implicit_coefficients:
             return replace(part, scalar_type=dtype)
         children = getattr(part, nested_field)
         promoted = tuple(map(promote, children))
@@ -939,9 +1073,7 @@ def _complex_part(a, imaginary):
     if isinstance(a, Block):
         return Block(tuple(tuple(_complex_part(p, imaginary) for p in row) for row in a.rows))
     if isinstance(a, (Product, Kronecker)):
-        from .builders import kron
-
-        multiply = (lambda x, y: x @ y) if isinstance(a, Product) else kron
+        multiply = (lambda x, y: x @ y) if isinstance(a, Product) else a._syntax.kronecker
         real, imag = a.factors[0].real, a.factors[0].imag
         for part in a.factors[1:]:
             real, imag = (
@@ -976,3 +1108,13 @@ class SingularValueFunction(Operator):
             operand=self.operand.H if adjoint else self.operand.T,
             properties=transposed_properties(self.properties),
         )
+
+
+def raw_inverse(coefficient):
+    """An inverse node without distributing the inverse into the coefficient."""
+    return Inverse(coefficient)
+
+
+def retain_factor(*args, **kwargs):
+    """Keep the defining expression alongside its evaluated representation."""
+    return Factored(*args, **kwargs)

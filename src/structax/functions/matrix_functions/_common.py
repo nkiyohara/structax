@@ -3,7 +3,6 @@
 from typing import Any
 
 from ... import kernels
-from ...backends import providing
 from ...ir import ask
 from ...operators import Operator
 from ...queries import apply
@@ -29,11 +28,3 @@ def _square(a: Operator) -> None:
     """Require a square argument for a matrix-function query."""
     if int(a.shape[0]) != int(a.shape[1]):
         raise ValueError(f"expected a square operator, got {a.shape}")
-
-
-def _register_action_kernel(operation) -> None:
-    """Bind this package's region actions through the public backend registry."""
-    for backend in providing("lanczos"):
-        if operation.__name__ not in backend.kernels:
-            implementation = getattr(backend.kernels["lanczos"].__self__, operation.__name__)
-            backend.kernels.setdefault(operation.__name__, implementation)

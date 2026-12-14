@@ -189,6 +189,38 @@ The decorated function keeps the `ComputeFunction` methods `.results(...)`,
 `.plan(...)`, `.explain(...)`, `.cost(...)` and `.diagram(...)`, which take the same
 arguments as the function; see [Planning and limits](planning-and-limits.md#diagrams).
 
+### Choosing the compilation boundary
+
+Put `@torch.compile(fullgraph=True)` above `@stx.compute` when the inputs are
+tensors or module parameters and the function builds queries. A cold call can
+plan during capture. Use `plan.compile()` when you already have a plan and
+want to pass new queries with that structure. Different plans can have identical
+tensor signatures and still execute different code.
+
+A decorated method on a module defined at module scope follows the parameters of
+its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and reload.
+This holds before and after its first call. Standard Python serialization rules
+for the surrounding class and any captured functions still apply.
+
+### Solver loops and derivatives
+
+| Execution | Krylov iterations | Implicit roots and optimization |
+|---|---|---|
+| JAX under `jit` | Native `lax.while_loop` for data-dependent stopping, with scans for fixed sweeps | Native loops for convergence and line search |
+| PyTorch eager | Python loop over tensor state | Python loop over tensor state |
+| PyTorch compiled | `torch.while_loop` for captured data-dependent loops | The domain function can run outside capture under plain `torch.compile`. Full-graph and batched implicit loops are tracked in [#10](https://github.com/nkiyohara/structax/issues/10). |
+
+Full-graph tests with `aot_eager` cover CG, FlexibleCG, MINRES, BiCGSTAB, GMRES
+and LSMR on small dense inputs. Inductor tests compile CG, BiCGSTAB and GMRES
+in sequence. A user callback must itself support the requested transformation.
+
+For $Ax=b$, the tangent solves $A\,dx=db-dA\,x$. For a real loss with output
+cotangent $g$, the adjoint solve is $A^\mathsf{H}u=g$ and the contribution from
+the matrix is $-u x^\mathsf{H}$, projected onto its parameterization. A root
+$F(x,\theta)=0$ uses the same idea with $F_x$ as the coefficient and
+$-F_\theta\,d\theta$ as the right-hand side. These rules differentiate the
+equations. They require a valid solution and do not retain an iteration tape.
+
 ## Adapters at a glance
 
 | Framework | Use | What it gives you | Install |

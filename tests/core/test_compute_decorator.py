@@ -443,8 +443,8 @@ def test_torch_fullgraph_compute_entry_points():
 
     with warnings.catch_warnings(record=True) as seen:
         for offset, fn in enumerate([build(i) for i in range(10)]):
-            for values in (x, torch.tensor([1.0, 2.0, 4.0])):
-                torch.testing.assert_close(fn(values), values * (values + offset))
+            for inputs in (x, torch.tensor([1.0, 2.0, 4.0])):
+                torch.testing.assert_close(fn(inputs), inputs * (inputs + offset))
         plain, model = Plain(), Model()
         for fn in (lambda y: plain.apply(y), plain.apply, model):
             compiled = torch.compile(fn, backend="aot_eager", fullgraph=True)

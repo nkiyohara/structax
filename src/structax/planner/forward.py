@@ -25,16 +25,17 @@ from functools import cached_property
 
 from .. import kernels
 from ..algebra import TensorNetwork
+from ..calculus.derivatives import has_nested_action
+from ..calculus.network import network_entries_tangent
 from ..errors import Unsupported
+from ..functions.polar_wy import linearize_nested_singular_maps
 from ..ir import Builder, Value, guard, run
+from ..ir.runtime import validate_execution
 from ..ir.trace import current, live, variation
 from ..operators import Operator
 from ..queries import dense_entries
 from ..rules import infer
-from ..rules.closure import as_original
-from ..rules.derivatives import has_nested_action
-from ..rules.polar_wy import linearize_nested_singular_maps
-from ..rules.tensor_network_ad import network_entries_tangent
+from ..rules.forwarding import as_original
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import (
@@ -94,6 +95,8 @@ class Forward:
         return Builder(
             inputs,
             properties=lambda op: infer(op, self.graph.rules),
+            binding=self.graph.rules.bind(self.backend),
+            symbolic=True,
             default_dtype=self.graph.default_dtype,
             verify_residuals=self.graph.verify_residuals,
         )
@@ -224,9 +227,15 @@ class Forward:
                 value = parts if multiple else parts[0]
                 d = self._differential(goal, actuals, rule, directions, held)
                 try:
-                    result = self.saved.invoke(
-                        rule, query, fixed, (value, d), held, index, rules_used=rules_used
-                    )
+                    if rule.kind == "variation":
+                        delta = varied_query(goal, tuple(directions.get(v, v) for v in actuals))
+                        result = self.saved.invoke(
+                            rule, query, query, (value, delta), held, index, rules_used=rules_used
+                        )
+                    else:
+                        result = self.saved.invoke(
+                            rule, query, fixed, (value, d), held, index, rules_used=rules_used
+                        )
                 except Unsupported as error:
                     raise derivative_error(
                         self.graph, str(error), mode="forward", root=index, works=works
@@ -261,6 +270,9 @@ class Forward:
         else:
             with trace:
                 program = finish_derivatives(trace, roots, primal.results[:n])
+        validate_execution(
+            program, self.graph.rules.bind(self.backend), mode=self.graph.rules.mode, symbolic=True
+        )
         check_limits(self.graph, program)
         return program
 

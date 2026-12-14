@@ -25,10 +25,11 @@ from ._domain import equation_operator as _equation_operator
 from ._domain import stability_status as _stability_status
 from ._domain import stop_gradient as _stop
 from .api import results as execute_results
+from .api.defaults import default_rules
 from .api.domain_functions import domain_function
-from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .errors import Unsupported
+from .families.lti_state_space.algorithms import time_scan
 from .fields import Structured, array_leaves, map_leaves
 from .limits import Limits
 from .methods import ADI, Method
@@ -38,7 +39,6 @@ from .queries import apply, dense_entries, working_precision
 from .queries import solve as linear_solve
 from .result import Diagnostics, Result, Status
 from .rules import Rules
-from .structures.lti_state_space.algorithms import time_scan
 
 
 def _checked_solve(a, b, limits, rules):
@@ -121,7 +121,9 @@ def _solve(
             f = x - _adjoint(a) @ x @ a + _adjoint(a) @ x @ b @ gain - q
         else:
             f = _adjoint(a) @ x + x @ a - x @ b @ gain + q
-        return replace(solved, value=f.reshape(-1) / scale, status=xp.max(solved.status))
+        return replace(
+            solved, value=f.reshape(-1) / scale, status=xp.max(solved.status), status_axes=()
+        )
 
     def jacobian(flat, a, b, q, r, scale):
         x = flat.reshape(n, n) * scale
@@ -438,7 +440,7 @@ def _factor_residual(a, b, z, continuous, limits, rules):
 def _iteration_stability(a, b, continuous):
     """Certify stability of unforced modes from structural bounds."""
     xp = array_namespace(b)
-    margins = a._diagonal_margins()
+    margins = a.diagonal_margins()
     if margins is not None:
         center, radius = margins
         gap = (

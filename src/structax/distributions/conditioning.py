@@ -290,7 +290,7 @@ def _verify_exact(model: Gaussian, observation, updated, target, design, project
     if projected:
         (support_image,) = projected
         parts += (
-            replace(support_image, status=_worst(support_image.status)),
+            replace(support_image, status=_worst(support_image.status), status_axes=()),
             _residual_result(
                 support_image.value,
                 adjoint,

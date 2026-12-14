@@ -1,10 +1,6 @@
 """Block-banded operators, constructors, and planning rules."""
 
-from ...backends import (
-    register_kinds,
-)
 from ...methods import CyclicReduction as CyclicReduction
-from . import rules as rules
 from .operators import (
     BandedQ,
     BlockBanded,
@@ -83,4 +79,5 @@ __all__ = [
     "trace_block_bidiagonal",
 ]
 
-register_kinds()
+
+from . import rules as rules

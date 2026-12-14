@@ -393,19 +393,22 @@ def _bound_cases(large, small):
     """Scalar witnesses whose bounds are known independently of the implementation."""
     from structax import operators as op
     from structax.algebra.network import TensorSlice
+    from structax.families.chain import triangle
+    from structax.families.hierarchical.operators import _SymmetricNode
+    from structax.families.sparse.direct.factor import _SparsePermutation
+    from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
+    from structax.families.tiled import tiled
     from structax.functions.compatible import _KernelShift
+    from structax.operators.base import Oriented
     from structax.structures import _semiseparable as semi
     from structax.structures import hierarchical as hier
     from structax.structures import sparse_direct as sparse
-    from structax.structures import tensor_ops, tiled, toeplitz
+    from structax.structures import tensor_ops, toeplitz
     from structax.structures.block_bands.operators import BandedQ, BlockBanded, BlockBidiagonal
     from structax.structures.boundary import BoundaryConvolution
     from structax.structures.displacement import GKOFactor, cauchy_like
-    from structax.structures.hierarchical.operators import _SymmetricNode
     from structax.structures.lti_state_space import lti_state_space
     from structax.structures.sketch import SparseSketch
-    from structax.structures.sparse_direct.factor import _SparsePermutation
-    from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
     from structax.structures.tensor_trains import TensorTrain
     from structax.structures.wavelet import Wavelet
 
@@ -426,6 +429,7 @@ def _bound_cases(large, small):
     grid = tiled.tiled_kernel(lambda a, b: a[:, None] * b, z + 1, bound=1)
     mask = op.Sparse(x, i, i, (1, 1))
     # These bounds are fixed by an isometry, a projector or a user-supplied promise.
+    yield 2.0, (triangle().edges,)
     yield (
         1,
         (
@@ -452,6 +456,7 @@ def _bound_cases(large, small):
         large,
         (
             op.Dense(m),
+            Oriented(op.Dense(m), "adjoint"),
             TensorSlice(np.stack((one, m), axis=1), axis=1, index=1),
             stx.einsum("ij->ij", m),
             d,
@@ -698,6 +703,14 @@ def _method_queries(rtol, atol, iterations):
 
     b = np.ones(4, np.float32)
     dense = stx.dense(np.diag(b), stx.positive_definite)
+    from structax.api.experimental import IterativeRefinement
+
+    yield (
+        IterativeRefinement,
+        stx.solve(
+            dense, b, method=IterativeRefinement(rtol=rtol, atol=atol, corrections=iterations)
+        ),
+    )
     for cls in (
         stx.CG,
         stx.GMRES,
@@ -739,13 +752,22 @@ def _method_queries(rtol, atol, iterations):
 
 
 def test_method_controls():
+    from structax.api import experimental as ex
+
     with stx.use_backend("numpy"):
         for rtol, atol, count in [(0.03125, 0.0078125, 2), (0.015625, 0.00390625, 3)]:
             covered = set()
             for cls, q in _method_queries(rtol, atol, count):
                 covered.add(cls)
                 limits = stx.Limits(max_dense_entries=0) if cls is stx.Auto else stx.Limits()
-                p = stx.plan(q, limits=limits, verify_residuals=cls is CyclicReduction)
+                library = ex.library if cls is ex.IterativeRefinement else stx.default_library
+                p = stx.plan(
+                    q, limits=limits, verify_residuals=cls is CyclicReduction, library=library
+                )
+                if cls is ex.IterativeRefinement:
+                    assert sum(i.op == "solve_triangular" for i in p._program.body) == 2 * (
+                        1 + count
+                    )
                 body = list(_instructions(p._program))
                 attrs = [dict(ins.static) for ins in body]
                 constants = [dict(ins.static)["value"] for ins in body if ins.op == "constant"]

@@ -1,14 +1,15 @@
 """Trace selected rules and distinguish exact contracts from numerical specifications."""
 
+from ..calculus import derivatives, tangents
 from ..errors import Unsupported
+from ..families.block_banded.rules import solve_cyclic_reduction
 from ..functions import probing
 from ..functions.compatible import iterative_kernel_solve
 from ..functions.matrix_functions.taylor import phi_action_pullback, phi_action_tangent
+from ..generic import randnla, shifted_spectral
 from ..methods import Method
 from ..planner.differential import primal_query
 from ..preconditioning import adi_pullback
-from ..rules import derivatives, randnla, shifted_spectral, tangents
-from ..structures.block_bands.rules import solve_cyclic_reduction
 from ._lean_manifest import CertificateStep
 
 # These algorithms get their settings from query fields or specialized dispatch

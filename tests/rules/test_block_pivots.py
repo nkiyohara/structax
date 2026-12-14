@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.rules.identities import eliminate_block
+from structax.generic.identities import eliminate_block
 
 
 @pytest.mark.parametrize("zero_first", [False, True])

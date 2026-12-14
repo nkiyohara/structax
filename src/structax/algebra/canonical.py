@@ -210,7 +210,7 @@ def _label_component(
 
 def incidence_order(network, node_colors, wire_colors):
     """Return the colored incidence encoding and its order of generator indices."""
-    nodes, wires = network._generators, network.wires
+    nodes, wires = network.generators, network.wires
     output_ports, input_ports = network.output_ports, network.input_ports
     parts = [
         _label_component(
@@ -234,7 +234,7 @@ def _coefficient(nodes, weights=(), retained=(), *, zero=False, cancellations=()
     dtype = promote_dtypes(
         *(v.dtype if isinstance(v, Operator) else canonical_dtype(v) for v in values)
     )
-    statuses = {id(code): code for op in operators_in(values) for code in op._stored_statuses}
+    statuses = {id(code): code for op in operators_in(values) for code in op.stored_statuses}
     for f in nodes:
         if isinstance(f, _Coefficient):
             statuses.update((id(code), code) for code in f._statuses)

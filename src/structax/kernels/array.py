@@ -8,6 +8,7 @@ import numpy as np
 from ..backends import canonical_dtype
 from .cost import Poly
 from .declare import broadcast, elementwise, inexact, kernel, real_inexact
+from .library import Kernels
 
 add = elementwise("add", 2)
 sub = elementwise("sub", 2)
@@ -282,6 +283,7 @@ def _creator(name):
         inputs = () if like is None else (like,)
         return operation(*inputs, shape=tuple(shape), dtype=dtype)
 
+    create.spec = operation.spec
     return create
 
 
@@ -513,3 +515,77 @@ def pow(x, y): ...
 @kernel(result=lambda seed: ((), "key"), flops=lambda seed: 0)
 def random_key(seed):
     """Construct the backend's scalar-seed random key."""
+
+
+KERNELS = Kernels(
+    frexp,
+    ldexp,
+    component_abs,
+    sum_squares,
+    power,
+    sort,
+    argsort,
+    astype,
+    all,
+    sum,
+    prod,
+    max,
+    transpose,
+    flip,
+    pad,
+    diagonal,
+    diag,
+    inverse_permutation,
+    permutation_sign,
+    gather,
+    tril,
+    triu,
+    constant,
+    eye,
+    normal,
+    rademacher,
+    getitem,
+    guard,
+    check,
+    verify,
+    reshape,
+    moveaxis,
+    outer,
+    arange,
+    one_hot,
+    expand_dims,
+    pow,
+    random_key,
+    add,
+    sub,
+    mul,
+    div,
+    neg,
+    conj,
+    abs,
+    real,
+    imag,
+    log,
+    sqrt,
+    cos,
+    exp,
+    lt,
+    le,
+    gt,
+    ge,
+    eq,
+    ne,
+    logical_or,
+    logical_not,
+    logical_and,
+    isfinite,
+    where,
+    maximum,
+    scatter_add,
+    split_key,
+    ones,
+    zeros,
+    broadcast_to,
+    concatenate,
+    stack,
+)

@@ -184,7 +184,7 @@ print(tree)
 apply(M, y)
   apply_product  (M)
     through_a_form  (B)
-      through_banded_expression  (B)  [shared by apply(M, y), logdet(B)]
+      through_combined_leaf  (B)  [shared by apply(M, y), logdet(B)]
         combine_terms  (B)  [shared by apply(M, y), logdet(B)]
         banded_cholesky  (the combination of B)  [shared by apply(M, y), logdet(B)]
       apply_product  (B)
@@ -193,7 +193,7 @@ apply(M, y)
     apply_leaf  (M.factors[0])
 logdet(B)
   through_a_form  (B)
-    through_banded_expression  (B)  [shared]
+    through_combined_leaf  (B)  [shared]
     logdet_congruent  (B)
       logabsdet_banded_triangular  (the basis of B)
         diagonal_structured  (the basis of B)
@@ -221,9 +221,10 @@ g, c, ds, dc = (jnp.asarray(rng.standard_normal((4, 4))) for _ in range(4))
 s, x = (g + g.T) / 4, jnp.asarray(rng.standard_normal(4))
 
 
+@stx.compute
 def structured(s, c):
     E = stx.expm(stx.dense(s, stx.hermitian))
-    return stx.compute(stx.dense(c) @ E @ x)
+    return stx.dense(c) @ E @ x
 
 
 def dense(s, c):
@@ -306,8 +307,9 @@ base, bump = jnp.asarray(g @ g.T + 5 * np.eye(5)), jnp.asarray(h @ h.T)
 key, w = jax.random.key(0), jnp.asarray(rng.standard_normal(5))
 
 
+@stx.compute
 def draw(t):
-    return stx.compute(stx.sample(stx.dense(base + t * bump, stx.positive_definite), key))
+    return stx.sample(stx.dense(base + t * bump, stx.positive_definite), key)
 
 
 def dense_draw(t):

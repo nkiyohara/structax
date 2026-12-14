@@ -165,13 +165,25 @@ def precision(lam):
 
 
 # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
+@stx.compute
+def log_precision(lam):
+    return stx.logdet(precision(lam))
+
+
+trace_inverse = jax.jit(jax.grad(log_precision))
 lam = jnp.asarray(1.0)
 for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
     lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
 H_inv = stx.inv(precision(lam))
-variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
+
+
+@stx.compute
+def uncertainty(inverse, gradients):
+    return stx.diagonal(inverse), inverse @ gradients
+
+
+variances, solved = uncertainty(H_inv, g_new)
 predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
 print(f"prior precision {lam:.2f}")
 print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -186,19 +198,29 @@ stationary = theta @ theta + np.trace(np.linalg.inv(dense))
 np.testing.assert_allclose(p / lam, stationary, rtol=1e-8)
 
 # %% [markdown] tab="JAX"
-# **For the figures.** The predictive spread on a grid from $-6$ to $6$ is the same
-# solve with 241 right-hand sides. The log evidence along $\lambda$ costs one log
-# determinant per value, each through the $64 \times 64$ core; MacKay's iterates are
-# replayed on it to show where they go.
+# **For the figures.** On the grid we need only the scalar variance at each
+# point. If the gradient $g$ is nearly in the span of $G$, the Woodbury solve
+# subtracts two nearly equal vectors. We can evaluate the same quadratic form
+# as a sum of squares:
+#
+# $$
+# g^\mathsf{T} H^{-1} g = \|c\|^2 + \|g-Gc\|^2 / \lambda,\qquad
+# (G^\mathsf{T}G+\lambda I)c=G^\mathsf{T}g.
+# $$
+#
+# All 241 right-hand sides share one $64 \times 64$ Cholesky factor. The log
+# evidence along $\lambda$ costs one log determinant per value.
 
 # %% tab="JAX"
 jax_grid = np.linspace(-6, 6, 241)
 g_grid = gradients(jnp.asarray(jax_grid)[:, None]).T
-solved_grid = stx.compute(H_inv @ g_grid)
+core = stx.dense(G.T @ G + lam * jnp.eye(G.shape[1]), stx.positive_definite)
+c = stx.compute(stx.solve(core, G.T @ g_grid), errors="raise")
+variance_grid = jnp.sum(c**2, axis=0) + jnp.sum((g_grid - G @ c) ** 2, axis=0) / lam
 jax_mean = np.asarray(f(params, jnp.asarray(jax_grid)[:, None]))
-jax_spread = np.asarray(jnp.sqrt(jnp.sum(g_grid * solved_grid, axis=0) + sigma**2))
+jax_spread = np.asarray(jnp.sqrt(variance_grid + sigma**2))
 
-logdet = jax.jit(lambda lam: stx.compute(stx.logdet(precision(lam))))
+logdet = jax.jit(log_precision)
 
 
 def log_evidence(lam):  # the terms of the Laplace evidence that depend on λ
@@ -217,6 +239,10 @@ jax_iterate_evidence = np.array([log_evidence(value) for value in jax_iterates])
 inside = np.abs(jax_grid) <= 3
 print(f"largest predictive std on [-3, 3]: {jax_spread[inside].max():.2f}")
 print(f"predictive std at x = -6 and 6: {jax_spread[0]:.2f} and {jax_spread[-1]:.2f}")
+
+# %% tab="JAX" check="Check all grid variances against the full precision matrix"
+reference_grid = np.sum(g_grid * np.linalg.solve(dense, g_grid), axis=0)
+np.testing.assert_allclose(variance_grid, reference_grid, rtol=1e-8, atol=1e-12)
 
 # %% [markdown] tab="Flax NNX"
 # `nnx.Optimizer` trains the model in place under `nnx.jit`. For the per-example
@@ -282,13 +308,25 @@ def precision(lam):
 
 
 # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
+@stx.compute
+def log_precision(lam):
+    return stx.logdet(precision(lam))
+
+
+trace_inverse = jax.jit(jax.grad(log_precision))
 lam = jnp.asarray(1.0)
 for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
     lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
 H_inv = stx.inv(precision(lam))
-variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
+
+
+@stx.compute
+def uncertainty(inverse, gradients):
+    return stx.diagonal(inverse), inverse @ gradients
+
+
+variances, solved = uncertainty(H_inv, g_new)
 predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
 print(f"prior precision {lam:.2f}")
 print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -361,13 +399,25 @@ def precision(lam):
 
 
 # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
+@stx.compute
+def log_precision(lam):
+    return stx.logdet(precision(lam))
+
+
+trace_inverse = jax.jit(jax.grad(log_precision))
 lam = jnp.asarray(1.0)
 for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
     lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
 H_inv = stx.inv(precision(lam))
-variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
+
+
+@stx.compute
+def uncertainty(inverse, gradients):
+    return stx.diagonal(inverse), inverse @ gradients
+
+
+variances, solved = uncertainty(H_inv, g_new)
 predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
 print(f"prior precision {lam:.2f}")
 print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -428,13 +478,25 @@ def precision(lam):
 
 
 # d log det H / dλ = tr(H⁻¹): the derivative Structax gives for a log determinant.
-trace_inverse = jax.jit(jax.grad(lambda lam: stx.compute(stx.logdet(precision(lam)))))
+@stx.compute
+def log_precision(lam):
+    return stx.logdet(precision(lam))
+
+
+trace_inverse = jax.jit(jax.grad(log_precision))
 lam = jnp.asarray(1.0)
 for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed point
     lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
 H_inv = stx.inv(precision(lam))
-variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
+
+
+@stx.compute
+def uncertainty(inverse, gradients):
+    return stx.diagonal(inverse), inverse @ gradients
+
+
+variances, solved = uncertainty(H_inv, g_new)
 predictive = jnp.sqrt(jnp.sum(g_new * solved, axis=0) + sigma**2)
 print(f"prior precision {lam:.2f}")
 print(f"weight std from {jnp.sqrt(variances).min():.2g} to {jnp.sqrt(variances).max():.2g}")
@@ -502,9 +564,14 @@ def precision(lam):
     return stx.diag(lam * ones, stx.positive_definite) + stx.low_rank(G)
 
 
+@stx.compute
+def log_precision(lam):
+    return stx.logdet(precision(lam))
+
+
 def trace_inverse(lam):  # d log det H / dλ = tr(H⁻¹), through torch.autograd
     lam = lam.clone().requires_grad_()
-    logdet = stx.compute(stx.logdet(precision(lam)))
+    logdet = log_precision(lam)
     return torch.autograd.grad(logdet, lam)[0]
 
 
@@ -513,7 +580,14 @@ for _ in range(10):  # MacKay's update: the evidence is stationary at its fixed 
     lam = (p - lam * trace_inverse(lam)) / (theta @ theta)
 
 H_inv = stx.inv(precision(lam))
-variances, solved = stx.compute((stx.diagonal(H_inv), H_inv @ g_new))
+
+
+@stx.compute
+def uncertainty(inverse, gradients):
+    return stx.diagonal(inverse), inverse @ gradients
+
+
+variances, solved = uncertainty(H_inv, g_new)
 predictive = torch.sqrt(torch.sum(g_new * solved, dim=0) + sigma**2)
 print(f"prior precision {lam:.2f}")
 print(f"weight std from {variances.sqrt().min():.2g} to {variances.sqrt().max():.2g}")

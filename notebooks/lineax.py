@@ -92,8 +92,13 @@ print(f"K is {y.size:,} × {y.size:,}; its factors store {Ks.size + Kt.size:,} n
 
 
 # %% tab="JAX"
+@stx.compute(limits=no_dense)
+def solve_covariance(noise, rhs):
+    return stx.inv(covariance(noise)) @ rhs
+
+
 def data_fit(noise):
-    alpha = stx.compute(stx.inv(covariance(noise)) @ y, limits=no_dense)
+    alpha = solve_covariance(noise, y)
     return y @ alpha / 2, y - noise * alpha  # the data fit, and the posterior mean
 
 
@@ -193,7 +198,14 @@ import lineax as lx
 from structax.interop.lineax import to_lineax
 
 K = covariance(0.1)
-direct = stx.compute(stx.inv(K) @ y, limits=no_dense)
+
+
+@stx.compute(limits=no_dense)
+def solve_operator(operator, rhs):
+    return stx.inv(operator) @ rhs
+
+
+direct = solve_operator(K, y)
 operator = to_lineax(K, limits=no_dense)
 cg_steps = list(range(10, 201, 10))
 cg_errors = []

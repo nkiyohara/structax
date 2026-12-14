@@ -34,7 +34,7 @@ from ..ir.layout import bind_inputs as bind_inputs
 from ..ir.layout import input_slots, layout_key, separate_storage
 from ..ir.layout import strong_arrays as strong_arrays
 from ..methods import Method
-from ..operators import Inverse, Operator
+from ..operators import Operator
 from ..queries import Query, TensorEntries, query_name
 
 Array = Any
@@ -201,7 +201,7 @@ class Batch(Structured):
         labels = []
         for q in query_leaves(self.layout.tree):
             name = query_name(type(q))
-            if name == "apply" and isinstance(q.operator, Inverse):
+            if name == "apply" and q.operator.inverse_source is not None:
                 name = "solve"
             labels.append(f"{name}(…)")
         query = labels[0] if len(labels) == 1 else "(" + ", ".join(labels) + ")"
@@ -321,7 +321,7 @@ def input_path(layout: InputLayout, operator: Any) -> str:
     def walk(tree, name):
         if isinstance(tree, Query):
             root = tree.operator
-            if isinstance(root, Inverse):
+            if getattr(root, "inverse_source", None) is not None:
                 root = root.operand
             yield from walk(root, "K")
             if tree.method is not None:

@@ -2,6 +2,7 @@
 upward imports, new intra-layer cycles, and new cross-package private imports."""
 
 import ast
+import tomllib
 from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -9,28 +10,33 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
+from support.architecture import dynamic_import, family_order, violations
 
 LAYERS = (
     (("fields", "errors", "limits"), ()),
-    (("backends",), ("fields", "errors", "limits")),
+    (("result",), ("fields", "errors")),
+    (("backends",), ("fields", "errors", "limits", "result")),
     (("kernels",), ("backends",)),
     (("checks",), ("kernels",)),
-    (("algebra", "operators", "properties", "queries", "methods", "result"), ("kernels",)),
+    (("algebra", "tensors", "operators", "properties", "queries", "methods"), ("kernels",)),
     (("ir", "planner.internal_queries"), ("operators",)),
-    (("egraph.contraction",), ("algebra", "ir", "checks")),
+    (("egraph.contraction", "planner.contraction"), ("algebra", "ir", "checks")),
     (
         (
             "rules",
             "structures",
+            "families",
             "functions",
             "preconditioning",
-            "rule_library",
+            "generic",
+            "calculus",
+            "integrations",
         ),
         ("ir", "checks", "egraph.contraction"),
     ),
     (("egraph",), ("rules", "egraph.contraction")),
     (("planner",), ("rules", "egraph")),
-    (("api", "structure_suggestion", "serialization", "structax"), ("planner",)),
+    (("api", "structure_suggestion", "serialization", "facade", "structax"), ("planner",)),
     (
         (
             "sparsity",
@@ -49,39 +55,8 @@ LAYERS = (
     ),
 )
 
-ALLOWED_CYCLE_EDGES = frozenset(
-    {
-        ("structax.methods", "structax.operators"),
-        ("structax.operators", "structax.operators.base"),
-        ("structax.operators", "structax.operators.builders"),
-        ("structax.operators", "structax.operators.differential"),
-        ("structax.operators", "structax.operators.expressions"),
-        ("structax.operators", "structax.operators.leaves"),
-        ("structax.operators.base", "structax.operators.builders"),
-        ("structax.operators.base", "structax.operators.conversion"),
-        ("structax.operators.base", "structax.operators.display"),
-        ("structax.operators.base", "structax.operators.expressions"),
-        ("structax.operators.base", "structax.operators.leaves"),
-        ("structax.operators.base", "structax.queries"),
-        ("structax.operators.builders", "structax.operators.base"),
-        ("structax.operators.builders", "structax.operators.expressions"),
-        ("structax.operators.builders", "structax.operators.leaves"),
-        ("structax.operators.conversion", "structax.operators.base"),
-        ("structax.operators.conversion", "structax.operators.expressions"),
-        ("structax.operators.conversion", "structax.operators.leaves"),
-        ("structax.operators.differential", "structax.operators.base"),
-        ("structax.operators.differential", "structax.operators.builders"),
-        ("structax.operators.display", "structax.operators.base"),
-        ("structax.operators.display", "structax.operators.expressions"),
-        ("structax.operators.display", "structax.operators.leaves"),
-        ("structax.operators.expressions", "structax.operators.base"),
-        ("structax.operators.expressions", "structax.operators.builders"),
-        ("structax.operators.expressions", "structax.operators.leaves"),
-        ("structax.operators.leaves", "structax.operators.base"),
-        ("structax.queries", "structax.methods"),
-        ("structax.queries", "structax.operators"),
-    }
-)
+LEDGER = tomllib.loads(Path(__file__).with_name("legacy_ledger.toml").read_text())
+ALLOWED_CYCLE_EDGES = frozenset(tuple(edge.split(" -> ")) for edge in LEDGER["cycles"])
 
 ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS: frozenset[tuple[str, str, str]] = frozenset()
 
@@ -92,16 +67,28 @@ def _is_type_checking_guard(node: ast.AST) -> bool:
     )
 
 
-def _iter_runtime_import_nodes(tree: ast.AST):
+def _iter_runtime_import_nodes(tree: ast.AST, package="", module=""):
     """Yield Import/ImportFrom nodes executed at runtime (excluding `if TYPE_CHECKING:`)."""
+
+    bindings = {}
 
     def walk(node: ast.AST):
         if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
             for child in node.orelse:
-                walk(child)
+                yield from walk(child)
             return
         if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if isinstance(node, ast.Import):
+                    source = alias.name if alias.asname else alias.name.split(".")[0]
+                else:
+                    source = f"{node.module}.{alias.name}"
+                bindings[alias.asname or alias.name] = source
             yield node
+        elif (target := dynamic_import(node, bindings, package, module)) and target.startswith(
+            "structax."
+        ):
+            yield ast.copy_location(ast.Import(names=[ast.alias(name=target)]), node)
         for child in ast.iter_child_nodes(node):
             yield from walk(child)
 
@@ -151,7 +138,9 @@ def test_structax_imports_follow_the_layers():
 def _owner(module):
     parts = module.split(".")
     # Structure families have independent internal boundaries.
-    return ".".join(parts[:3] if parts[:2] == ["structax", "structures"] else parts[:2])
+    return ".".join(
+        parts[:3] if parts[1:2] in (["structures"], ["families"], ["integrations"]) else parts[:2]
+    )
 
 
 def _private_layer_peer(source, target):
@@ -179,7 +168,7 @@ def _import_model():
     for module, (path, package) in modules.items():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         bindings = {}
-        for node in _iter_runtime_import_nodes(tree):
+        for node in _iter_runtime_import_nodes(tree, package, module):
             if isinstance(node, ast.Import):
                 targets = [(alias.name, None) for alias in node.names]
                 for alias in node.names:
@@ -223,7 +212,7 @@ def _import_model():
                         private.add((module, target, symbol or "<module>"))
         private.update(_qualified_private_accesses(tree, module, bindings, modules))
         # Type-only dependencies still obey layers, but never create runtime cycles.
-        runtime = {id(node) for node in _iter_runtime_import_nodes(tree)}
+        runtime = {id(node) for node in _iter_runtime_import_nodes(tree, package, module)}
         for node in ast.walk(tree):
             if id(node) in runtime:
                 continue
@@ -340,16 +329,45 @@ def test_no_new_cross_package_private_imports():
     )
 
 
+def _concrete_dependency(source, target):
+    generic = (
+        "calculus",
+        "rules",
+        "generic",
+        "functions",
+        "operators",
+        "tensors",
+        "algebra",
+        "planner",
+        "egraph",
+        "serialization",
+    )
+    package = source.partition(".")[2].partition(".")[0]
+    return package in generic and (
+        target == "structax.families"
+        or target.startswith("structax.families.")
+        or package in ("rules", "generic", "functions", "calculus")
+        and (target == "structax.structures" or target.startswith("structax.structures."))
+    )
+
+
+def test_generic_reader_dependency_controls():
+    assert _concrete_dependency("structax.planner.search", "structax.families.dense")
+    assert _concrete_dependency("structax.rules.forms", "structax.structures.toeplitz")
+    assert _concrete_dependency("structax.generic.structured", "structax.families.diagonal")
+    assert _concrete_dependency("structax.functions.spectral", "structax.structures.toeplitz")
+    assert not _concrete_dependency("structax.rules.forms", "structax.operators")
+    assert not _concrete_dependency("structax.families.dense", "structax.families.triangular")
+
+
 def test_rules_do_not_import_structures():
     """Keep core rules independent of concrete structure families."""
     _, _, _, imports = _import_model()
     violations = sorted(
         (src, line, tgt)
         for src, targets in imports.items()
-        if src == "structax.rules" or src.startswith("structax.rules.")
         for line, tgt in targets
-        if tgt == "structax.structures" or tgt.startswith("structax.structures.")
-        if (src, tgt) != ("structax.rules.factor_updates", "structax.structures.factor_updates")
+        if _concrete_dependency(src, tgt)
     )
     assert not violations, (
         "D4(b) violation: core rules import concrete structure packages:\n"
@@ -359,16 +377,23 @@ def test_rules_do_not_import_structures():
 
 @pytest.mark.parametrize(
     "module",
-    ["factor_updates", "randomized", "structures.factor_updates", "structures.randomized_ops"],
+    [
+        "factor_updates",
+        "randomized",
+        "families.dense.factor_updates",
+        "families.sketch.randomized_ops",
+    ],
 )
 def test_builder_modules_do_not_import_their_planner_rules(module):
     _, _, _, imports = _import_model()
     # Eager randomized builders retain the same promise checks as planned actions.
-    allowed = {"structax.rules.soundness"} if module == "structures.randomized_ops" else set()
+    allowed = (
+        {"structax.calculus.soundness"} if module == "families.sketch.randomized_ops" else set()
+    )
     violations = sorted(
         (line, target)
         for line, target in imports[f"structax.{module}"]
-        if (target == "structax.rules" or target.startswith("structax.rules."))
+        if target.startswith(("structax.rules", "structax.generic", "structax.calculus"))
         and target not in allowed
     )
     assert not violations, "\n" + "\n".join(
@@ -402,36 +427,29 @@ def test_fields_has_no_backend_specific_cache_keys():
 
 
 def test_structures_form_an_acyclic_dag():
-    """D4(b): Structure families under `structax.structures.*` must form an acyclic DAG."""
+    """Require exact edges for every implementation and optional integration."""
     modules, edges, _ = _runtime_graph_and_private_imports()
 
-    def family(mod: str) -> str | None:
-        parts = mod.split(".")
-        if len(parts) >= 3 and parts[0] == "structax" and parts[1] == "structures":
-            return parts[2]
-        return None
+    from support.architecture import provider_graph
 
-    families = {fam for mod in modules if (fam := family(mod)) is not None}
-    family_edges: dict[str, set[str]] = defaultdict(set)
-    for src, targets in edges.items():
-        sf = family(src)
-        if sf is None:
-            continue
-        for tgt in targets:
-            tf = family(tgt)
-            if tf is not None and tf != sf:
-                family_edges[sf].add(tf)
-    sccs = _strongly_connected_components(families, family_edges)
-    assert not sccs, (
-        "D4(b) violation: mutual cycle between structure families under structax.structures:\n"
-        + "\n".join(f"  {' <-> '.join(scc)}" for scc in sccs)
+    from structax.families.graph import manifest
+
+    declarations = manifest()
+    actual = provider_graph(modules, edges)
+    declared = {
+        "families." + k: ["families." + v for v in row["requires"]]
+        for k, row in declarations["families"].items()
+    }
+    declared.update(
+        {"integrations." + k: row["requires"] for k, row in declarations["integrations"].items()}
     )
+    family_order(declared, actual)
 
 
-@pytest.mark.parametrize("module", ["forms", "structured", "__init__"])
+@pytest.mark.parametrize("module", ["rules.forms", "rules.core", "rules", "generic.structured"])
 def test_rules_have_no_runtime_structure_imports(module):
     _, edges, _ = _runtime_graph_and_private_imports()
-    owner = "structax.rules" + ("" if module == "__init__" else f".{module}")
+    owner = f"structax.{module}"
     assert not {
         target
         for target in edges[owner]
@@ -440,11 +458,11 @@ def test_rules_have_no_runtime_structure_imports(module):
 
 
 @pytest.mark.parametrize(
-    "family", ["block_bands", "displacement", "lti_state_space", "hierarchical"]
+    "family", ["block_banded", "displacement", "lti_state_space", "hierarchical"]
 )
 def test_structure_family_import_order(family):
     modules, edges, _ = _runtime_graph_and_private_imports()
-    package = f"structax.structures.{family}"
+    package = f"structax.families.{family}"
     order = {f"{package}.{name}": i for i, name in enumerate(("operators", "algorithms", "rules"))}
     order[package] = 3
     assert {name for name in modules if name == package or name.startswith(package + ".")} == set(
@@ -458,9 +476,12 @@ def test_structure_family_import_order(family):
 
 def test_structure_packages_use_public_dependencies():
     modules, edges, private = _runtime_graph_and_private_imports()
-    members = {name for name in modules if name.startswith("structax.structures.")}
+    members = {name for name in modules if name.startswith("structax.families.")}
     graph = {name: edges[name] & members for name in members}
-    assert "structax.structures.tensor_trains" in graph["structax.structures.tensor_ops"]
+    assert (
+        "structax.families.tensor_train.tensor_trains"
+        in graph["structax.families.tensor_network.tensor_ops"]
+    )
     assert set(TopologicalSorter(graph).static_order()) == members
     assert not {entry for entry in private if entry[0] in members}
 
@@ -517,12 +538,12 @@ def test_spectral_modules_follow_their_dependency_order():
 def test_shared_scans_do_not_import_semiseparable():
     modules, edges, _ = _runtime_graph_and_private_imports()
     sources = {"structax.backends.scans", "structax.kernels.scans"}
-    sources.update(name for name in modules if name.startswith("structax.structures.block_bands"))
+    sources.update(name for name in modules if name.startswith("structax.families.block_banded"))
     assert not {
         (source, target)
         for source in sources
         for target in edges[source]
-        if target.startswith("structax.structures._semiseparable")
+        if target.startswith("structax.families.semiseparable")
     }
 
 
@@ -580,7 +601,7 @@ def test_import_model_detects_qualified_private_attributes(expression):
 
 def test_hierarchical_family_retains_its_dependency_chain():
     _, edges, _ = _runtime_graph_and_private_imports()
-    package = "structax.structures.hierarchical"
+    package = "structax.families.hierarchical"
     assert f"{package}.operators" in edges[f"{package}.algorithms"]
     assert f"{package}.algorithms" in edges[f"{package}.rules"]
     assert f"{package}.rules" in edges[package]
@@ -591,8 +612,7 @@ def test_lti_displacement_dependencies_have_one_direction():
     members = {
         name
         for name in modules
-        if _owner(name)
-        in ("structax.structures.lti_state_space", "structax.structures.displacement")
+        if _owner(name) in ("structax.families.lti_state_space", "structax.families.displacement")
     }
     cross = {
         (_owner(source), _owner(target))
@@ -600,12 +620,12 @@ def test_lti_displacement_dependencies_have_one_direction():
         for target in edges[source] & members
         if _owner(source) != _owner(target)
     }
-    assert cross == {("structax.structures.lti_state_space", "structax.structures.displacement")}
+    assert cross == {("structax.families.lti_state_space", "structax.families.displacement")}
 
 
 def test_semiseparable_family_dependencies_are_explicit():
     modules, edges, _ = _runtime_graph_and_private_imports()
-    package = "structax.structures._semiseparable"
+    package = "structax.families.semiseparable"
     members = {name for name in modules if _owner(name) == package}
     assert members == {
         package,
@@ -619,3 +639,40 @@ def test_semiseparable_family_dependencies_are_explicit():
         f"{package}.algorithms",
         f"{package}.mimo",
     }
+
+
+def test_no_new_or_stale_exceptions():
+    allowed = LEDGER["sites"]
+    assert violations(_structax_modules()) == allowed
+
+
+def _forwarding_module(source):
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ImportFrom):
+            continue
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            continue
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "__all__"
+        ):
+            names = ast.literal_eval(node.value)
+            if isinstance(names, (list, tuple)) and all(isinstance(name, str) for name in names):
+                continue
+        return False
+    return True
+
+
+def test_legacy_structure_imports_only_forward_names():
+    assert _forwarding_module("from .operators import CauchyLike as CauchyLike")
+    assert not _forwarding_module("class CauchyLike: pass")
+    assert not _forwarding_module("register_kinds()")
+    for name, (path, _) in _structax_modules().items():
+        if name.startswith("structax.structures."):
+            assert _forwarding_module(path.read_text()), name

@@ -1,9 +1,8 @@
 """Interchangeable producers of a diagonal form.
 
 A diagonal form is defined by its entries, so any producer of it serves every consumer.
-The planner then considers every square split of a product without pinning one
-bracketing, and products of selection Grams plan in time close to linear in their
-length.
+The planner considers square splits when subproducts can be shared. Independent
+selection Grams can be requested together without enumerating bracketings.
 """
 
 import jax.numpy as jnp
@@ -146,3 +145,25 @@ def test_a_product_of_twelve_grams_plans_quickly():
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert perf_counter() - start < 0.5
     np.testing.assert_array_equal(plan(query), expected)
+
+
+def test_gram_chain_preserves_shared_and_constrained_splits():
+    def widths(queries, **options):
+        limits = stx.Limits(max_dense_entries=0, **options)
+        plan = stx.plan(queries, limits=limits)
+        return {
+            len(c.forms)
+            for group in plan._graph.candidates.values()
+            for c in group
+            if c.rule and c.rule.name == "merge_diagonals"
+        }
+
+    with stx.use_backend("numpy"):
+        product, _ = chain(4)
+        prefix = stx.multi_dot(product.factors[:4])
+        q = stx.diagonal(product)
+        assert widths(q) == {4}
+        assert widths((q, stx.diagonal(prefix))) == {2}
+        assert widths(stx.diagonal(prefix @ prefix)) == {2}
+        assert widths(q, max_flops=10_000) == {2}
+        assert widths(q, max_stored_entries=10_000) == {2}

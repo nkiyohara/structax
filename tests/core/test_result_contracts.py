@@ -108,6 +108,7 @@ def test_mapped_scalar_status_keeps_its_axis_for_square_batches_of_vectors():
     values = jnp.arange(9.0).reshape(3, 3)
     codes = jnp.array([0, stx.Status.VIOLATED, 0])
     answers = jax.vmap(lambda v, s: stx.Result(v, s, stx.Diagnostics()))(values, codes)
+    assert answers.status_axes == ("batch",)
     np.testing.assert_array_equal(
         stx.values(answers), np.where(codes[:, None] == 0, values, np.nan)
     )
@@ -133,3 +134,41 @@ def test_traced_failure_reports_concrete_measurements_and_its_output_path():
         checked(jnp.int32(stx.Status.VIOLATED), jnp.array(1e-3)).block_until_ready()
     assert "backward_error=()" not in str(error.value)
     assert "origin='solve'" in str(error.value)
+
+
+def test_explicit_axes_disambiguate_square_values():
+    data = np.ones((2, 2))
+    status = np.array([0, 1])
+    for axis in ("batch", "column"):
+        result = stx.Result(data, status, stx.Diagnostics(), status_axes=(axis,))
+        values = stx.values(result, errors="nan")
+        assert np.isnan(values[1, 0]) == (axis == "batch")
+        assert np.isnan(values[0, 1]) == (axis == "column")
+    with pytest.raises(ValueError, match="status_axes"):
+        stx.Result(data, status, stx.Diagnostics(), status_axes=("row",))
+
+
+@pytest.mark.parametrize("name", ["jax", "torch"])
+def test_mapped_column_status_preserves_both_roles(name):
+    if name == "jax":
+        from jax import numpy as xp
+        from jax import vmap
+    else:
+        xp = pytest.importorskip(name)
+        from torch import vmap
+
+        from structax.backends import by_name
+
+        by_name("torch")
+
+    def answer(x, codes):
+        return stx.Result(x, codes, stx.Diagnostics(), status_axes=("column",))
+
+    data = xp.ones((2, 2, 2))
+    codes = xp.asarray([[0, 1], [0, 0]])
+    result = vmap(answer)(data, codes)
+    assert result.status_axes == ("batch", "column")
+    np.testing.assert_equal(
+        np.asarray(stx.values(result)),
+        np.where(np.asarray(codes)[:, None, :], np.nan, np.asarray(data)),
+    )

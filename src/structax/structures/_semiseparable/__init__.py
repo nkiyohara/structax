@@ -1,7 +1,6 @@
 """Semiseparable operators, constructors, and planning rules."""
 
 from . import rules as rules
-from .algorithms import _chunked as _chunked
 from .algorithms import semiseparable_associative_scan as semiseparable_associative_scan
 from .algorithms import semiseparable_scan as semiseparable_scan
 from .operators import (

@@ -10,6 +10,7 @@ from ..errors import Unsupported
 from .array import arange, eq, where, zeros
 from .cost import Poly
 from .declare import kernel
+from .library import Kernels
 
 
 def _static_function(operation):
@@ -166,3 +167,10 @@ def grid_range(widths, *, start, count):
             carry = rollover if carry is None else where(rollover, True, carry)
         result.append(base)
     return tuple(reversed(result))
+
+
+KERNELS = Kernels(
+    _call_if,
+    call,
+    call_adjoint,
+)

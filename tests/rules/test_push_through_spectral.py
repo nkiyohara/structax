@@ -37,6 +37,57 @@ def _reference_mean(x, d, y):
         return np.array([float(d[k] * sum(x[i][k] * w[i] for i in range(n))) for k in range(p)])
 
 
+def _projected_query(design, diagonal, data, rhs_design):
+    basis = stx.dense(design).H
+    weight = stx.diag(diagonal, stx.positive_semidefinite)
+    coefficient = stx.identity(design.shape[1], dtype=design.dtype) + basis @ weight @ basis.H
+    equation = "ij,j->i" if data.ndim == 1 else "ij,jk->i|k"
+    rhs = stx.einsum(equation, stx.dense(rhs_design).H @ weight, data)
+    return stx.solve(coefficient, rhs)
+
+
+def test_projected_solve_preserves_input_identity_and_failed_columns(backend):
+    rng = np.random.default_rng(1)
+    h = rng.normal(size=(3, 4)).astype(np.float32)
+    h[1] += 7 * h[0]
+    h *= np.float32(1.01112)
+    y = rng.normal(size=3).astype(np.float32)
+    d = np.array([1, 0.8, 0.25], np.float32)
+    gain = h.astype(float).T * d
+    expected = np.linalg.solve(np.eye(4) + gain @ h, gain @ y)
+    design, weight = backend.array(h), backend.array(d)
+    data = backend.array(np.stack((y, np.full_like(y, np.nan)), axis=1))
+    limits = stx.Limits(max_dense_entries=9)
+    shared = _projected_query(design, weight, data, design)
+    plan = stx.plan(shared, limits=limits)
+    assert "solve_projected_update" in plan.explain()
+    answer = plan.results(shared)
+    np.testing.assert_array_equal(to_host_array(answer.status), [0, stx.Status.UNRESOLVED])
+    assert np.isfinite(to_host_array(answer.diagnostics.backward_error)[0])
+    np.testing.assert_allclose(to_host_array(answer.value)[:, 0], expected, atol=5e-6)
+    assert np.isnan(to_host_array(answer.value)[:, 1]).all()
+    # Distinct data may change independently after the plan is cached.
+    other = _projected_query(design, weight, data, backend.array(h.copy()))
+    assert "solve_projected_update" not in stx.plan(other, limits=limits).explain()
+
+
+def test_projected_solve_differentiates_both_uses_of_the_design():
+    def solve(x, d, y):
+        return stx.compute(_projected_query(x, d, y, x), limits=stx.Limits(max_dense_entries=4))
+
+    def reference(x, d, y):
+        gain = x.T * d
+        return jnp.linalg.solve(jnp.eye(x.shape[1]) + gain @ x, gain @ y)
+
+    x = jnp.arange(10.0).reshape(2, 5) / 5
+    args = x, jnp.array([0.0, 1.2]), jnp.array([-0.4, 1.0])
+    for f in (jax.jacfwd, jax.jacrev):
+        actual = jax.jit(f(solve, argnums=(0, 1, 2)))(*args)
+        expected = f(reference, argnums=(0, 1, 2))(*args)
+        for value, target in zip(actual, expected, strict=True):
+            np.testing.assert_allclose(value, target, rtol=1e-10, atol=1e-10)
+
+
 def test_horseshoe_extreme_scale_push_through(backend):
     array = backend.array
     rng = np.random.default_rng(2016)
@@ -463,9 +514,8 @@ def test_push_through_implicit_basis_norm(backend, check, complex_):
     rhs = v @ b
     assert_ok_value(answer, np.linalg.solve(matrix, rhs), rtol=2e-12, atol=2e-12)
     if check:
-        denominator = np.linalg.norm(matrix, "fro") * np.linalg.norm(
-            to_host_array(answer.value), axis=0
-        )
+        lower = np.linalg.norm(matrix, "fro") / np.sqrt(n)
+        denominator = lower * np.linalg.norm(to_host_array(answer.value), axis=0)
         denominator += np.linalg.norm(rhs, axis=0)
         np.testing.assert_allclose(
             to_host_array(answer.diagnostics.backward_error),

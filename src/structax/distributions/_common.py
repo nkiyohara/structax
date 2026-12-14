@@ -7,7 +7,7 @@ from math import isnan, prod
 import numpy as np
 
 from .. import kernels
-from ..api.registry import default_rules
+from ..api.defaults import default_rules
 from ..backends import backend_of, canonical_dtype, working_dtype
 from ..backends.base import array_namespace
 from ..checks import backward_error_metrics, tolerance

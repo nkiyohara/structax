@@ -1,6 +1,7 @@
 """Hermitian Lanczos actions and stochastic trace quadrature."""
 
 from ... import kernels
+from ...calculus.named import sign_probes
 from ...checks import tolerance as roundoff
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, measure, require
@@ -10,9 +11,8 @@ from ...operators import AppliedFunction
 from ...properties import Property, hermitian, invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, Trace, apply, working_precision
 from ...result import Status
-from ...rules.closure import as_original
 from ...rules.core import fact, reduction
-from ...rules.named import sign_probes
+from ...rules.forwarding import as_original
 from ._common import Array, _columns, _length
 from .scalar import _domain, _map_nodes
 from .schur_parlett import spectrum

@@ -411,11 +411,16 @@ H = np.vstack([np.kron(np.eye(m), np.ones((1, n))), np.kron(np.ones((1, m)), np.
 y = np.concatenate([row, col])
 
 
+@stx.compute
+def covariance_columns(covariance):
+    return covariance @ jnp.eye(m * n)
+
+
 @jax.jit
 def exact_posterior(Km, Kn, mean, H, y):
     cov = stx.kron(stx.dense(Km, stx.positive_definite), stx.dense(Kn, stx.positive_definite))
     posterior = Gaussian.from_covariance(cov, mean).condition(stx.dense(H), y, rank=m + n - 1)
-    columns = stx.compute(posterior.covariance @ jnp.eye(m * n))
+    columns = covariance_columns(posterior.covariance)
     return posterior.mean.results(), columns, posterior.rank
 
 

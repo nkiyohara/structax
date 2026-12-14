@@ -1,0 +1,205 @@
+# Architecture and review
+
+## Import boundaries
+
+The foundation in `errors`, `fields`, `limits` and `result` owns value records and
+contracts. It can load without importing the planner, families, JAX or PyTorch.
+The backend package supplies array operations and result handling. Kernels
+describe shapes, work and region arguments. A caller provides a context-local
+`ProgramBuilder` to emit symbolic instructions. IR and search build on that
+interface. New structure-specific decisions belong in rules or providers.
+
+`tests/architecture/test_layers.py` checks imports inside functions, package
+initializers, type-only imports, private names and runtime cycles. The same
+graph resolves literal dynamic imports. Computed loaders, native framework
+imports and concrete dispatch in generic modules are tracked by module,
+lexical scope, symbol and count in `legacy_ledger.toml`. Remove a resolved entry
+in the same change. The PR check refuses additions, moves and count increases.
+The runtime import graph must be acyclic, including literal dynamic imports.
+
+Each current family declares direct prerequisites once in
+`src/structax/families/families.toml`. Include empty lists. Derive the order
+by topological sorting and validate actual direct imports even for dependencies
+already reachable through another node. The same graph drives isolated import,
+execution, differentiation and checkpoint tests. Integrations declare qualified
+direct prerequisites in their own section of the manifest.
+
+The three knowledge packages `families/`, `generic/` and `functions/`
+are independent, including indirect imports. Put shared form witnesses,
+differentials and numerical helpers in `calculus/` only if multiple providers
+need them. Importing that package cannot activate a provider catalog.
+Each family's implementation lives below its declared package. Old
+`structures/` submodules forward existing imports to the same Python objects.
+New implementations must never depend on those paths. Keep the root operator
+vocabulary and the public builders stable while changing provider ownership.
+
+## Execution and extension
+
+* Each backend publishes a sealed table of native routines. Each provider
+  lists its declarations in `KERNELS = Kernels(...)`. A decorator creates
+  the declaration. Only explicit composition adds it to a library.
+  `api/defaults.py` assembles the installed library. The combined table
+  belongs to a particular library, backend and requested mode.
+* Recursive numerical functions use `@k.subprogram`. Pass arrays positionally
+  and hashable options by keyword. Share bodies of equal static signature,
+  charge the work on every invocation and preserve status propagation.
+* The independent package in `tests/fixtures/foreign_scale` demonstrates
+  candidate ordering, a tight formation budget, a dense reference, a plan
+  checkpoint and concurrent environments. Removing its provider must make
+  the corresponding plan fail. The companion package in
+  `tests/fixtures/foreign_update` includes a residual-only portable kernel,
+  nested differentiation and explicit codecs for cross-process restoration.
+* `Operator` exposes traversal and optional numerical capabilities. New
+  composites implement `action` and `action_variation` through the supplied
+  operand callbacks. A missing cost can be derived by tracing an implementation.
+  Missing numerical evidence stays unknown. Test each new operator with a
+  representative in `tests/support/operator_cases.py`.
+* A `FactoredForm` identifies a representation. Use `@recognition` to read
+  existing parts, `@factorization` to compute them and `Plan.factorizations`
+  to inspect selected witnesses. Providers in `families/` export
+  their builders, kinds and immutable `RULES`, `KERNELS` and `CODECS` collections.
+* Keep structural equivalences free of numerical work. Forming a shared
+  product belongs in the candidate graph. Check the assembled program
+  including residuals, verification and individual output statuses. The
+  explicit `select_dag` interface reports bounded incumbents separately
+  from optimality over the generated set.
+* The experimental objective in `api/experimental.py` prices explicit
+  argument dependencies. Its `wrt` mask only changes the objective. The
+  standard API still prices forward work. The diagonal HVP and symbolic
+  solve in the tests are feasibility checks for later integration.
+* Preserve the 205 root exports and their order in `test_public_api.py` until
+  a reviewed API change updates the contract. Every detector needs an allowed
+  example and a mutation it rejects. Keep old failures distinct from features
+  that do not exist yet.
+
+### Adding a portable kernel
+
+Give every operation a stable, namespaced ID and a positive integer version.
+Declare its result shapes and dtypes, work, temporary space where needed,
+regions, primitive dependencies and supported modes. Bump its version when
+the contract changes, including changes to helpers outside its body.
+
+```python
+import numpy as np
+import structax as stx
+from structax import kernels as k
+from structax.backends import by_name
+
+
+@k.composite_kernel(
+    kernel_id="example.double",
+    version=1,
+    result=lambda x: (x.shape, x.dtype),
+    flops=lambda x: x.shape[0],
+    requires=("mul",),
+    modes=("eager",),
+)
+def double(x):
+    return 2 * x
+
+
+KERNELS = k.Kernels(double)
+library = k.Kernels.compose(stx.default_rules.kernels, KERNELS)
+rules = stx.default_rules.with_kernels(library)
+binding = rules.bind(by_name("numpy"))
+with stx.use_backend("numpy"), binding.use():
+    x = np.array([3.0])
+    assert binding.supports("double")
+    assert int(binding.describe("double", x)[1].flops) == 1
+    np.testing.assert_equal(double(x), [6.0])
+```
+
+Pass the same rules to planning and checkpoint loading. The kernel fingerprint
+is part of the plan policy. An unsupported mode returns `False`, and an
+unverified capability returns `None`. Require a positive answer for a requested
+mode. A symbolic derivative cost can still be inspected on an eager backend.
+This does not enable execution of the derivative there.
+
+## Extension contracts for v0.3.3
+
+The maintainer approved the selection, persistence and transform contracts
+at `a2186a8` on 2026-12-12. See [#14](https://github.com/nkiyohara/structax/issues/14).
+Subsequent shared interface changes need explicit review, a general use case,
+a migration note and regression tests. Keep provider
+selection explicit in every execution environment.
+
+1. Import the declarations from `structax.rules`. Use `@recognition` for
+   existing parts and `@factorization` for paid work. Readers must neither
+   emit instructions nor introduce array leaves. A rule owns its numerical
+   identity, proof or numerical guarantee, checks and derivative.
+2. Publish an immutable `Provider(id, version, rules, kernels, codecs, requires)`.
+   Each prerequisite is a pair of qualified provider ID and exact version.
+   `Library.compose` rejects duplicates, missing dependencies, conflicting
+   versions and cycles. The CPU and accelerator implementations share the
+   declared kernels and price the same operations.
+3. Pass `library=` to `plan`, `compute`, `results` and checkpoint operations.
+   Existing `rules=` calls retain their kernel and codec selection. A standalone
+   `codecs=` can add external records to a legacy selection. When paired with
+   `library=`, explicit rules must be that library's rule object and explicit
+   codecs must equal its complete codec set. Supply one argument in new code.
+4. Keep numeric arrays in the input tree. Declare instance-dependent constants
+   in the kernel's immutable `config` tuple. Portable plan identity includes
+   configuration, provider contracts, resolved dependency versions and codecs.
+   Bump the version for changes to external helpers. Use `portable=False` for
+   an opaque binding that cannot give a stable contract. It remains executable
+   in memory. Disk caching and explicit plan persistence refuse it.
+5. An explicit ordered mode tuple requests that whole transformation.
+   Every dependency must certify the combination. An unknown combination
+   is ineligible. Structax sees the requested target and its own plan stages.
+   Callers composing external JAX transforms must declare those requirements
+   before planning. The cost objective and `wrt` do not grant execution support.
+   A method's `required_dtypes` adds precision requirements independently of
+   the final query dtype.
+
+### Ownership and migration
+
+- Universal query identities live in `generic/`. Structural representations
+  provide read-only views used by the expression language and search. An absent
+  view supplies no evidence. Older nominal leaf definitions and builder
+  entry points remain importable from `operators/`. Provider implementations
+  are under `families/<name>/`, where `<name>` is the manifest key. Avoid
+  dispatch on concrete leaf classes in the shared layers.
+- The fixed-pattern Jacobi contractions live with sparse selected inversion.
+  A pencil expressed in terms of general queries belongs in `functions/`.
+  Hierarchical updates using only that provider's data belong with the family.
+  Selection through a diagonal uses both concrete providers. Its optional rule
+  belongs in `integrations/selected_diagonal.py`. Only the default assembly
+  and explicit integration requests enable it.
+- Replace imports of the former internal registry and rule bundles with
+  `structax.default_library`, `structax.default_rules` or
+  `structax.default_codecs`. Rebuild executable plans made against an older
+  implementation. Legacy operator records retain their existing wire names.
+  Only the chosen codecs authorize record constructors. Adding a class to a
+  module or importing it cannot authorize checkpoint loading.
+
+### Scope of the five examples
+
+`structax.api.experimental.library` adds the four experimental query and
+method examples. The chain family is independent. These examples exercise
+interfaces for the five open feature issues.
+
+| Example | Verified contract | Remaining scope |
+|---|---|---|
+| #5 | `log_pdet(B, rank=r)` describes B Bᴴ. A thin SVD can serve the pseudoinverse too. The fixed-rank variation allows repeated positive singular values. | Distribution support, conditioning and proofs |
+| #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | Separate rank-based selection, gap checks and full projector calculus |
+| #7 | Real dense SPD refinement retains one Cholesky factor. Corrections use at least the requested residual precision and preserve the query output dtype. | General solver policy and precision reports |
+| #12 | `exp_action` returns unweighted exp(t A)b for each time in input order. Compatible requests share one priced Lanczos basis and projected eigensystem. Each time has its own status. A nonzero time requires a resolved invariant subspace. | General approximation bounds, φ-functions and non-Hermitian actions |
+| #19 | A triangle supplies signed incidence data with an exact zero boundary composition and adjoint actions. | Weighted complexes, Hodge projectors and proofs |
+
+Continue the independently scheduled work on higher derivatives (#4), precision
+and execution targets (#7), mapping (#10), numerical evidence (#31), domain
+isolation (#41) and joint optimization (#42). The ordinary objective is forward.
+
+## Running and protecting the checks
+
+Run `python3 scripts/check_architecture.py` for the local gate. Use
+`uv run --inexact python scripts/check_ledger.py origin/main` to compare against a local base
+ref. Run `uv run --inexact pytest -n auto --dist worksteal -q` for the default
+suite. The optional local edit hook reads the literal paths in CODEOWNERS.
+The CI workflow checks the merged PR contents independently.
+
+Require the `architecture` job of the CI workflow on the default branch together
+with the Python, Torch, docs and Lean jobs. Configure code owner review in
+the repository ruleset. Policy changes need independent review or explicit
+maintainer review in a solo-maintainer repository. CODEOWNERS records review
+ownership. GitHub branch protection is administered separately.

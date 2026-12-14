@@ -138,7 +138,11 @@ It never inspects the matrix to find out that it is positive definite.
 
 ## Planning happens at trace time
 
-Plans are cached by structure, so planning runs once per structure, not once per call.
+A plan can be reused when the query and operator structure, shared input slots,
+shapes, dtypes, promises, method options, backend, rules, verification policy
+and limits match. Array values can change without a new search. Replacing a
+shared array by two independent arrays changes the input layout. A cached plan
+still evaluates its numerical factors on the supplied arrays.
 Under `jax.jit` it runs while JAX traces the function. The compiled program holds the
 chosen factorizations and checks and nothing else: a warm call runs no Python and no
 planner.
@@ -229,7 +233,7 @@ stage       |  flops | stored entries | depth
 factor      | 373335 |          30005 |     7
 solve(K, y) |  51204 |          21507 |    23
 logdet(K)   |    508 |            312 |    13
-checks      |  42260 |          11580 |    86
+checks      |  32055 |          11374 |    78
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
@@ -372,13 +376,13 @@ stage       |                                                    flops |        
 factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
 solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 4 n + 7 | 6 m n + 2 m^2 + 13 m + 3 n + 14 |    34
 logdet(K)   |                                           5 m + 8 n + 30 |                  3 m + 5 n + 41 |    43
-checks      |    2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + n + 62 |         17 m n + m^2 + 2 m + 81 |    93
+checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  28633 |           5323 |    23
 solve(K, y) | 246183 |          19286 |    34
 logdet(K)   |    742 |            481 |    43
-checks      | 194446 |          45281 |    93
+checks      | 184363 |          41017 |    66
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
@@ -425,8 +429,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 13·n² + 39·n + 74 = 467,307 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=467308)
+  missing  the plan needs 1/3·n³ + 12·n² + 37·n + 69 = 457,102 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=457103)
 ```
 
 ??? note "Advanced limits"
@@ -437,6 +441,66 @@ cannot answer  solve(K, y), logdet(K)
     | `working_dtype` | A wider precision for intermediate work, such as `"float64"`; query values and input derivatives keep their own dtypes |
     | `cost_model` | An explicit cost model for ranking the plans that meet the limits; see [ranking by estimated time](#ranking-by-estimated-time) |
     | `search_budget` | The maximum count in each search stage: saturation, goal expansion, fusion proposals, extraction and candidate policies. Exhaustion raises `SearchBudgetExceeded`. |
+
+### Precision and search limits
+
+For a poorly conditioned float32 solve, pass
+`limits=stx.Limits(working_dtype="float64")` to `stx.plan` or `@stx.compute`.
+The plan widens intermediate work and casts the answer back to its query dtype.
+Input derivatives retain their input dtypes. Widening cannot recover information
+lost before the call. Enable `jax_enable_x64` before planning on JAX. A request
+for unsupported double precision raises a planning error.
+
+`search_budget` limits each search stage independently. Exhaustion raises
+`stx.SearchBudgetExceeded` even if a candidate has been seen. Inspect the
+reported stage and raise the budget or narrow the set of candidate methods.
+A larger search budget leaves formation limits and solver iteration limits intact.
+
+### Automatic preconditioning
+
+`stx.CG()` defaults to `preconditioner="auto"`. The planner considers candidates
+whose setup and application fit the structure, promises and limits. Jacobi
+uses a structured diagonal query, which can be cheap for `diag + low_rank`,
+a stored $J^\mathsf{T}J+\lambda I$, banded matrices and block diagonals.
+A matrix-free Jacobian may lack an affordable diagonal. Other candidates include
+block Jacobi and Chan's circulant approximation for Toeplitz matrices.
+Inspect `plan.explain()` to see which candidate was selected.
+`stx.CG(preconditioner=None)` disables automatic preconditioning.
+
+For a timing comparison, hold the operator, tolerance, precision, initial
+guess and preconditioner fixed. Report the iteration count, independent residual
+checks and preconditioner setup cost. Compare automatic preconditioning separately.
+The script `benchmarks/compare_cg.py` warms up each compiled function and waits
+for each device result before stopping the timer. Record the device with the
+numbers. A speedup measured on one GPU is specific to that configuration.
+
+### Reproducing the CG comparison
+
+On a shared NVIDIA RTX 6000 Ada, we ran the JAX 0.12.1 implementation with
+the Structax 0.3.3 development wheel. Both solvers used a zero initial guess,
+a limit of 512 steps, the highest JAX matrix multiplication precision and
+the same preconditioner. Each run used 15 synchronized solves after warmup.
+The automatic choice was Jacobi in both problems. Its construction is part
+of each solve. The table gives Structax iteration counts and the largest
+independently recomputed relative residual across both solvers and both
+settings of Structax's additional verification action.
+
+| Problem, order 1,024 | Dtype | Relative tolerance | No preconditioner | Jacobi | Residual upper bound |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Gauss–Newton | float64 | 1e-9 | 33 | 33 | 6.10e-10 |
+| Diagonal plus rank 16 | float64 | 1e-9 | 105 | 7 | 9.03e-10 |
+| Gauss–Newton | float32 | 1e-5 | 19 | 19 | 7.49e-6 |
+| Diagonal plus rank 16 | float32 | 1e-5 | 60 | 4 | 9.87e-6 |
+
+The GPU was shared, so these runs support a comparison of iterations and
+residuals only. To repeat the float64 run, use the following command with
+and without `--verify`. For float32 set `--dtype float32 --rtol 1e-5`.
+
+```sh
+JAX_PLATFORMS=cuda JAX_DEFAULT_MATMUL_PRECISION=highest \
+  python benchmarks/compare_cg.py --size 1024 --steps 512 --repeats 15 \
+  --dtype float64 --rtol 1e-9 --verify
+```
 
 ## Finding and reusing repeated work
 

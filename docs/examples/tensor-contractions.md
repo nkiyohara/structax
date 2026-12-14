@@ -100,12 +100,12 @@ stage       |  flops | stored entries | depth
 factor      |  40337 |           7509 |    14
 solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            233 |    25
-checks      | 115707 |          19529 |    99
+checks      | 105643 |          15659 |    63
 stage       |  flops | stored entries | depth
 factor      |  40337 |           7509 |    14
 solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            233 |    25
-checks      | 115751 |          19583 |   143
+checks      | 105643 |          15659 |    63
 ```
 
 The two plans do the same work: two Cholesky factorizations, of $30 \times 30$ and

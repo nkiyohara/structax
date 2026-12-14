@@ -18,19 +18,19 @@ from support.matrices import random_spd
 
 import structax as stx
 from structax import default_rules, kernels
-from structax.ir import guard, require
-from structax.operators import Diagonal
-from structax.queries import Apply, Query
-from structax.rules import Rules, reduction
-from structax.rules.closure_apply import (
+from structax.calculus.closure_parts import weighted_dense_parts
+from structax.generic.closure_apply import (
     _column_choices,
     apply_leaf,
     apply_product,
     apply_product_column,
     quadratic_form_from_apply,
 )
-from structax.rules.closure_det import slogdet_leaf
-from structax.rules.closure_parts import weighted_dense_parts
+from structax.generic.closure_det import slogdet_leaf
+from structax.ir import guard, require
+from structax.operators import Diagonal
+from structax.queries import Apply, Query
+from structax.rules import Rules, reduction
 from structax.rules.forwarding import forward_query
 
 rng = np.random.default_rng(6)
@@ -401,8 +401,10 @@ def test_weighted_dense_reader_is_shared_and_structural():
 
 
 def test_registry_exports_and_registration():
-    from structax.rules import closure, lowrank, norms, selection
-    from structax.rules.closure_parts import determinant_of_part
+    from structax.calculus.closure_parts import determinant_of_part
+    from structax.families.low_rank import lowrank
+    from structax.families.selection import laws as selection
+    from structax.generic import closure, norms
     from structax.rules.forwarding import as_original
 
     assert closure.as_original is as_original
@@ -416,18 +418,18 @@ def test_registry_exports_and_registration():
 
 @pytest.mark.parametrize(
     "first",
-    ["structax.structures.hierarchical", "structax.rules.closure", "structax.rules.norms"],
+    ["structax.structures.hierarchical", "structax.generic.closure", "structax.generic.norms"],
 )
 def test_fresh_imports_resolve_lazy_rule_registry(first):
     code = f"""
 import importlib
 importlib.import_module({first!r})
 from structax import default_rules
-from structax.rules import closure
-from structax.rules.closure_apply import apply_product
+from structax.generic import closure
+from structax.generic.closure_apply import apply_product
 assert closure.apply_product is apply_product
 assert closure.original_action.name == "original_action"
-assert closure.diagonal_block_parts.__module__ == "structax.rules.closure_diag"
+assert closure.diagonal_block_parts.__module__ == "structax.calculus.blocks"
 assert all(rule.proof for rule in default_rules)
 """
     result = subprocess.run(

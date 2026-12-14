@@ -13,8 +13,8 @@ import numpy as np
 from .. import kernels
 from ..api import factor
 from ..api import results as execute_results
+from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..api.registry import default_rules
 from ..backends import canonical_dtype, register_kinds
 from ..checks import tolerance
 from ..fields import Structured, array_leaves, static
@@ -411,7 +411,7 @@ class Gaussian(Structured):
             return _result(answer.value, answer, parameter)
         status = parameter.status
         for operator in operators_in(self.operator):
-            for code in operator._stored_statuses:
+            for code in operator.stored_statuses:
                 status = kernels.maximum(status, _worst(code))
         return _result(parameter.value, parameter, status=status)
 
@@ -736,7 +736,9 @@ class Gaussian(Structured):
         value = kernels.reshape(draw.value, shape=(self.operator.shape[0], *batch))
         shifted = mean if num_samples is None else mean[..., None]
         # Collapse per-column status before restoring the output layout.
-        collapsed = tuple(replace(part, status=_worst(part.status)) for part in (draw, *parts))
+        collapsed = tuple(
+            replace(part, status=_worst(part.status), status_axes=()) for part in (draw, *parts)
+        )
         answer = _result(draw.value, *collapsed, status=status)
         final = _result(shifted + value, status=kernels.max(answer.status))
         placed = _place_events(final.value, self.event_axis)

@@ -308,11 +308,9 @@ def test_parallel_inverse_uses_logarithmic_depth(arrays):
     assert "solve_lti_parallel" in {r.name for r in planned.rules_used}
     matrix = to_host_array(op.matvec(array(np.eye(n))))
     assert_close(planned(query), np.linalg.solve(matrix, np.ones(n)), rtol=2e-11, atol=2e-11)
-    from structax import kernels as k
-
     transfer = array(np.broadcast_to(np.eye(2), (n, 2, 2)))
     source = array(np.ones((n, 2, 1)))
-    _, work = k.describe("matrix_affine_prefix", transfer, source)
+    _, work = rules.bind(planned.backend).describe("matrix_affine_prefix", transfer, source)
     assert int(work.depth) == 1 + int(np.ceil(np.log2(n)))
 
 

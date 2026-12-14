@@ -22,6 +22,18 @@ class NumericalError(StructaxError, RuntimeError):
         super().__init__(message)
 
 
+class RuleDefinitionError(StructaxError, ValueError):
+    """An invalid declaration detected while composing a rule library."""
+
+
+class RuleError(StructaxError, ValueError):
+    """A matched rule violated its declared contract."""
+
+    def __init__(self, rule_id, binding, root, cause):
+        self.rule_id, self.binding, self.root, self.cause = rule_id, binding, root, cause
+        super().__init__(f"{rule_id} failed for {type(binding).__name__}: {cause}")
+
+
 class Unsupported(StructaxError):
     """An operation that this operator, backend or rule does not provide."""
 

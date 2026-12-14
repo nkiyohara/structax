@@ -69,7 +69,6 @@ from .schur_parlett import (
     reorder,
     spectrum,
 )
-from .sparse_contractions import rules as sparse_contraction_rules
 from .taylor import (
     PhiAction,
     apply_taylor_exp,
@@ -87,7 +86,6 @@ rules = (
     *arnoldi_rules,
     *exponential_rules,
     *kronecker_rules,
-    *sparse_contraction_rules,
     shared_chebyshev,
     read_chebyshev,
     chebyshev_tangent,

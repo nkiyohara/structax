@@ -34,7 +34,10 @@ lanczos, lobpcg, lanczos_tridiagonal
 - Banded — banded_cholesky, banded_inverse_diagonal, banded_substitution, banded_lu, banded_lu_solve
 """
 
+from ..errors import Unsupported
+from .actions import KERNELS as actions_kernels
 from .actions import call, call_adjoint, call_if, grid_coordinates, grid_range
+from .array import KERNELS as array_kernels
 from .array import (
     abs,
     add,
@@ -106,9 +109,21 @@ from .array import reshape as reshape
 from .array import stack as stack
 from .array import sum as sum
 from .array import zeros as zeros
+from .banded_spectral import KERNELS as banded_spectral_kernels
+from .control import associative_scan, branch, fori_loop, linear_solve, scan, set_at, while_loop
 from .cost import Cost as Cost
 from .cost import Poly, Work
-from .declare import RegionArgument, declaration, describe, kernel, kernel_kind, resolve_dtype
+from .declare import (
+    RegionArgument,
+    composite_kernel,
+    kernel,
+    resolve_dtype,
+)
+from .declare import describe as _describe
+from .factor_updates import KERNELS as factor_updates_kernels
+from .kron_multi import KERNELS as kron_multi_kernels
+from .library import Binding, KernelRef, Kernels
+from .linalg import KERNELS as linalg_kernels
 from .linalg import (
     cholesky,
     eigh,
@@ -127,6 +142,7 @@ from .linalg import (
 )
 from .linalg import einsum as einsum
 from .linalg import slogdet as slogdet
+from .loops import KERNELS as loops_kernels
 from .loops import (
     BatchedCG,
     CGLanczos,
@@ -147,6 +163,10 @@ from .loops import (
     minres,
     pivoted_cholesky,
 )
+from .outlined import KERNELS as outlined_kernels
+from .outlined import Subprogram, subprogram
+from .scans import KERNELS as scans_kernels
+from .structured import KERNELS as structured_kernels
 from .structured import (
     banded_cholesky,
     banded_inverse_diagonal,
@@ -158,7 +178,51 @@ from .structured import (
 )
 from .structured import dst as dst
 
+CORE = Kernels.compose(
+    array_kernels,
+    actions_kernels,
+    linalg_kernels,
+    loops_kernels,
+    outlined_kernels,
+    structured_kernels,
+    banded_spectral_kernels,
+    kron_multi_kernels,
+    scans_kernels,
+    factor_updates_kernels,
+)
+
+
+def declaration(op):
+    """Resolve metadata for a traced instruction or a core primitive."""
+    if isinstance(op, KernelRef):
+        return op.spec.declaration
+    try:
+        return CORE.specs[op].declaration
+    except KeyError as exc:
+        raise Unsupported(f"No kernel named {op}") from exc
+
+
+def kernel_kind(op):
+    return declaration(op).kind
+
+
+def describe(op, *inputs, **options):
+    return _describe(declaration(op), op, *inputs, **options)
+
+
 __all__ = [
+    "Kernels",
+    "Binding",
+    "CORE",
+    "Subprogram",
+    "subprogram",
+    "fori_loop",
+    "while_loop",
+    "branch",
+    "scan",
+    "associative_scan",
+    "set_at",
+    "linear_solve",
     "BatchedCG",
     "call",
     "call_adjoint",
@@ -254,6 +318,7 @@ __all__ = [
     "gauss_quadrature",
     "hessenberg",
     "kernel",
+    "composite_kernel",
     "kernel_kind",
     "resolve_dtype",
     "lu",

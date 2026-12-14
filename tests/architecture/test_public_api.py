@@ -140,7 +140,9 @@ def test_rules_and_signatures_have_readable_repr():
     assert repr(stx.rules.Rules((rule,))) == "Rules(1 rule)"
     expected = f"Rules({len(stx.default_rules.rules)} rules)"
     assert repr(stx.default_rules) == expected
-    assert str(inspect.signature(stx.compute).parameters["rules"]).endswith(f"= {expected}")
+    for function in (stx.compute, stx.plan, stx.results):
+        params = inspect.signature(function).parameters
+        assert params["rules"].default is params["library"].default is None
 
 
 def test_lean_interop_declares_all():
@@ -563,6 +565,11 @@ CURATED = {
     "rules": [
         "Rule",
         "Pullback",
+        "pullback",
+        "recognition",
+        "preconditioner",
+        "Factorization",
+        "FactoredForm",
         "core_rules",
         "fact",
         "factorization",
@@ -572,6 +579,7 @@ CURATED = {
         "fusion",
         "derivative",
         "tangent",
+        "variation",
         "infer",
         "properties_of",
         "ask",
@@ -666,6 +674,10 @@ CURATED = {
     ],
     "factor_updates": ["update_cholesky", "downdate_cholesky", "update_qr", "update_factor"],
     "serialization": [
+        "Codec",
+        "Codecs",
+        "codec",
+        "default_codecs",
         "save_operator",
         "load_operator",
         "save_plan",
@@ -973,7 +985,7 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
 
 def test_no_submodule_shares_a_name_with_its_package_attribute():
     optional = {
-        "structax.api._torch": "torch",
+        "structax.api.torch_capture": "torch",
         "structax.backends.torch": "torch",
         "structax.backends.torch_banded": "torch",
         "structax.backends.torch_lapack": "torch",

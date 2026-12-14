@@ -13,7 +13,6 @@ from ..operators import (
     Inverse,
     Kronecker,
     Operator,
-    Orthonormal,
     Product,
     Pseudoinverse,
     RealPart,
@@ -78,7 +77,7 @@ def _operator_as_network(x):
             return TensorNetwork.from_array(x)
         g = TensorNetwork.from_diagonal(x.values)
         return g.H if x.orientation in ("adjoint", "conjugate") else g
-    if isinstance(x, Orthonormal) and x.orientation != "plain":
+    if x.basis_matrix is not None and x.orientation != "plain":
         # Keep Q and its views on the same stored generator for isometric cancellation.
         if x.orientation == "adjoint":
             return TensorNetwork.from_array(x.H).H
@@ -101,14 +100,21 @@ def as_operator(x, *, out_axes, in_axes) -> TensorNetwork:
     )
 
 
+def _expose_factors(a):
+    """Keep independent tensor factors visible to boundary contractions."""
+    if isinstance(a, Kronecker) and not a.properties:
+        return reduce(TensorNetwork.tensor_product, map(as_tensor_network, a.factors))
+    return as_tensor_network(a)
+
+
 def sum(a, axis=None) -> TensorNetwork:
     """Sum the specified boundary positions in codomain-first order."""
-    return as_tensor_network(a).sum(axis)
+    return _expose_factors(a).sum(axis)
 
 
 def mean(a, axis=None) -> TensorNetwork:
     """Average over the specified free axes, or over all axes by default."""
-    return as_tensor_network(a).mean(axis)
+    return _expose_factors(a).mean(axis)
 
 
 def _labels(term, *, rank=None, batch=()):
@@ -226,15 +232,10 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
     scalar = 1
     for term, operand in zip(terms, operands, strict=True):
         width = len(term.replace("...", ""))
-        if isinstance(operand, Kronecker):
-            if width <= 2:
-                g = TensorNetwork.from_array(operand)
-            elif operand.properties:
-                g = as_tensor_network(operand)
-            else:
-                g = reduce(TensorNetwork.tensor_product, map(as_tensor_network, operand.factors))
+        if isinstance(operand, Kronecker) and width <= 2:
+            g = TensorNetwork.from_array(operand)
         else:
-            g = as_tensor_network(operand)
+            g = _expose_factors(operand)
         ports = g.output_ports + g.input_ports
         labels = _labels(term, rank=len(ports))
         offset = len(wires)
@@ -245,7 +246,7 @@ def einsum(subscripts, *operands, out_axes=None, in_axes=None) -> TensorNetwork:
                 raise ValueError(f"repeated index {label!r} has different axis sizes in {term!r}")
             occurrences[label].append(offset + w)
         wires.extend(g.wires)
-        factors.extend(f.rewire(range(offset, len(wires))) for f in g._generators)
+        factors.extend(f.rewire(range(offset, len(wires))) for f in g.generators)
         scalar *= g.coefficient
 
     rows, cols = _output(rhs if arrow else None, occurrences, out_axes, in_axes)

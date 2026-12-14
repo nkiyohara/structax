@@ -237,12 +237,17 @@ def answer_call(query, backend):
             and isinstance(value, Operator)
         ):
             layout, leaves = separate_inputs(value, backend=backend)
-            slots = tuple(
-                InputSlot(len(inputs) + i, v.shape, v.dtype, v.repeats)
-                for i, v in enumerate(leaves)
-            )
-            value = InputLayout(bind_inputs(layout, slots), backend)
-            inputs.extend(leaves)
+            # A structured RHS may reuse a basis of the coefficient. Keep
+            # that alias in the goal key, including on subsequent cache hits.
+            shared = {id(v): i for i, v in enumerate(subject.values)}
+            slots = []
+            for v in leaves:
+                index = shared.get(id(v))
+                if index is None:
+                    index = len(inputs)
+                    inputs.append(v)
+                slots.append(InputSlot(index, v.shape, v.dtype, v.repeats))
+            value = InputLayout(bind_inputs(layout, tuple(slots)), backend)
         arguments.append((f.name, value))
     return Answer(type(query), subject, method, tuple(arguments)), tuple(inputs)
 

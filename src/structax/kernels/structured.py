@@ -11,6 +11,7 @@ import numpy as np
 
 from .cost import Poly
 from .declare import inexact, kernel, real_inexact
+from .library import Kernels
 
 Array = Any
 
@@ -159,3 +160,15 @@ __all__ = [
     "fft",
     "levinson",
 ]
+
+
+KERNELS = Kernels(
+    fft,
+    dst,
+    banded_lu,
+    banded_lu_solve,
+    banded_cholesky,
+    banded_substitution,
+    banded_inverse_diagonal,
+    levinson,
+)

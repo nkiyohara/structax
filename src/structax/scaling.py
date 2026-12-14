@@ -20,11 +20,13 @@ from array_api_compat import array_namespace, is_torch_array
 
 from .api import compute
 from .api import results as execute_results
+from .api.defaults import default_rules
 from .api.domain_functions import domain_function
-from .api.registry import default_rules
 from .backends import backend_of, canonical_dtype, register_kinds
 from .checks import tolerance
+from .families.tiled.tiled import tiled_kernel
 from .fields import Structured, array_leaves, map_leaves, static
+from .kernels.callbacks import TileCallback
 from .limits import Limits
 from .methods import CG, Method
 from .operators import Circulant, Dense, Operator, Selection, block, dense, diag, low_rank
@@ -32,7 +34,6 @@ from .properties import assume, positive_definite
 from .queries import apply, solve
 from .result import Diagnostics, Result, Status
 from .rules import Rules
-from .structures.tiled import tiled_kernel
 
 __all__ = ["matrix_scaling", "ScalingSolution"]
 
@@ -434,7 +435,7 @@ def matrix_scaling(
     col_sums: Array,
     *,
     kernel: Operator | None = None,
-    log_kernel: Array | Callable | None = None,
+    log_kernel: Array | TileCallback | None = None,
     parameters: tuple[Any, ...] = (),
     rtol: float | None = None,
     max_iterations: int = 1000,

@@ -14,20 +14,13 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 from structax.errors import Unsupported
+from structax.generic import closure, factorizations
 from structax.ir import Region, ask
 from structax.operators import Dense, Diagonal, Product, mapped_direct_sum
 from structax.planner.goals import Form
 from structax.planner.structure import bind_inputs, input_slots, separate_inputs
 from structax.queries import Apply, LeastSquares, LogDet, Trace, lstsq
-from structax.rules import (
-    Rules,
-    closure,
-    derivative,
-    factorization,
-    factorizations,
-    reduction,
-    rewrite,
-)
+from structax.rules import Rules, derivative, factorization, reduction, rewrite
 from structax.rules import (
     forms as factored_forms,
 )
@@ -879,7 +872,7 @@ def test_joint_queries_keep_distinct_literal_arguments_and_kernel_options(first)
 
 def test_lsmr_norm_witness_belongs_to_the_computation():
     from structax.backends import use_backend
-    from structax.rules.named import least_squares_minimal_residual
+    from structax.generic.named import least_squares_minimal_residual
 
     rng = np.random.default_rng(51)
     a = stx.dense(rng.normal(size=(5, 3)) * [1, 10, 100])

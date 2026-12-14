@@ -1,17 +1,18 @@
 """Eigenpair rules for Hermitian-definite pencils."""
 
 from ... import checks, kernels
+from ...calculus.named import apply_preconditioner, ritz_count, start_vector
 from ...ir import ask, guard, measure, require, verify_promise
 from ...kernels.declare import RegionArgument, kernel
+from ...kernels.library import Kernels
 from ...methods import LOBPCG, tolerance
 from ...operators import Array, Dense
 from ...properties import hermitian, positive_definite
 from ...queries import diagonal, real_dtype, solve, working_precision
 from ...result import Status
 from ...rules import forms as factored_forms
-from ...rules.closure import as_original
 from ...rules.core import fact, reduction
-from ...rules.named import apply_preconditioner, ritz_count, start_vector
+from ...rules.forwarding import as_original
 from ._common import (
     _GOLUB,
     _accurate,
@@ -184,3 +185,8 @@ def generalized_lobpcg_eigenpairs(a: _Pencil, k: int, which: End, method: LOBPCG
     values, vectors = values[:k], vectors[:, :k] * _phase(vectors[:, :k])
     measure("iterations", steps)
     return guard(values, *_verify_pencil(a, values, vectors, rtol, full=False)), vectors
+
+
+KERNELS = Kernels(
+    generalized_lobpcg,
+)

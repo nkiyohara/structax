@@ -9,16 +9,11 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import default_rules
-from structax.rules import (
-    core_rules,
-    kronecker_exponential,
-    least_squares,
-    lowrank_complement,
-    periodic_circulant,
-    sampling,
-    shifted_spectral,
-    unitary_algebra,
-)
+from structax.families.fourier import periodic_circulant
+from structax.families.low_rank import lowrank_complement
+from structax.functions import kronecker_exponential
+from structax.generic import least_squares, sampling, shifted_spectral, unitary_algebra
+from structax.rules import core_rules
 
 rules = stx.default_rules
 
@@ -322,7 +317,17 @@ def test_exact_core_registry_and_proofs_preserved():
     ):
         for rule in module.rules:
             assert rule.body.__module__ == module.__name__
-            assert sum(candidate is rule for candidate in core_rules) == 1
+            # Provider-specific rule bodies stay out of the universal inference view.
+            owners = {
+                kronecker_exponential: "structax.functions",
+                periodic_circulant: "families.fourier",
+                lowrank_complement: "families.low_rank",
+            }
+            owner = owners.get(module, "structax.generic")
+            assert [p.id for p in stx.default_library.providers if rule in p.rules] == [owner]
+            assert sum(candidate is rule for candidate in core_rules) == int(
+                owner == "structax.generic"
+            )
             assert sum(candidate is rule for candidate in default_rules) == 1
 
 

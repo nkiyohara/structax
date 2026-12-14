@@ -12,7 +12,7 @@ from array_api_compat import array_namespace, device, is_torch_array
 
 from ..api import factor
 from ..api import results as execute_results
-from ..api.registry import default_rules
+from ..api.defaults import default_rules
 from ..backends import backend_of, canonical_dtype, register_kinds
 from ..curvature import bfgs_inverse
 from ..errors import PlanningError
@@ -495,7 +495,16 @@ def _quasi_newton(
 
         def trial(scale):
             candidate = evaluate(x + scale * delta)
-            accepted = finite(candidate) & (candidate[3] <= value + 1e-4 * scale * slope)
+            # The two rounded objective values can reverse order at a minimum.
+            # Only break a roundoff tie if the gradient already meets atol.
+            decrease = -scale * slope
+            resolution = 2 * xp.finfo(value.dtype).eps * xp.abs(value)
+            stationary = (
+                (candidate[2] <= atol)
+                & (decrease <= resolution)
+                & (candidate[3] - value <= resolution)
+            )
+            accepted = finite(candidate) & ((candidate[3] <= value - 1e-4 * decrease) | stationary)
             return candidate, accepted
 
         def halve(search):

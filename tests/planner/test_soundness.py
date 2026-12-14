@@ -167,7 +167,7 @@ def test_ssa_dead_intermediates_released_before_last_step(backend, monkeypatch):
             references.append(weakref.ref(result))
             return result
 
-        monkeypatch.setitem(engine.kernels, "add", tracked)
+        monkeypatch.setattr(engine, "kernels", {**engine.kernels, "add": tracked})
         (answer,) = run(program, (data,), engine)
         np.testing.assert_allclose(answer.value, np.arange(4.0) + 20.0)
         assert len(references) == 20
@@ -403,3 +403,76 @@ def test_sparse_dominance_coalesces_before_absolute_values(backend):
 )
 def test_operator_components_and_conjugation_smoke(backend, kind):
     test_operator_components_and_conjugation(backend, kind)
+
+
+def test_checked_banded_solve_for_a_smooth_rhs_with_large_stiffness():
+    """The constant mode of I + τ DᴴD has unit gain even when τ is large."""
+    n, tau = 16, 1e7
+    diagonal = 1 + tau * np.r_[1.0, np.full(n - 2, 2.0), 1.0]
+    off = np.full(n - 1, -tau)
+    with stx.use_backend("numpy"):
+        op = stx.banded((off, diagonal, off), (-1, 0, 1), stx.positive_definite)
+        bounds = op.norm_bounds()
+        reference = np.diag(diagonal) + np.diag(off, 1) + np.diag(off, -1)
+        assert bounds.lower == 1 + 2 * tau
+        assert bounds.lower <= np.linalg.norm(reference, 2) <= bounds.upper
+        rhs = np.ones(n)
+        result = stx.results(stx.inv(op) @ rhs, limits=stx.Limits(max_dense_entries=0))
+        assert result.ok
+        np.testing.assert_allclose(result.value, rhs, atol=1e-8, rtol=0)
+        # Raw records with overlapping support cannot use that lower bound.
+        duplicate = stx.operators.Banded((diagonal, -diagonal), (0, 0))
+        assert duplicate.norm_bounds().lower is None
+
+
+def test_gram_norm_uses_the_same_input_and_accounts_for_cancellation(backend):
+    # The constant direction can carry more energy than any single coordinate.
+    entries = np.full((12, 3), 1 + 2j)
+    entries[::2] *= -1j
+    u = backend.array(entries)
+    op = stx.low_rank(u)
+    norm = np.linalg.norm(entries @ entries.conj().T, 2)
+    np.testing.assert_allclose(op.norm_bounds().lower, norm)
+    np.testing.assert_allclose(stx.low_rank(stx.dense(u).H).norm_bounds().lower, norm / 2)
+    # Equal entries in independent inputs give no reusable Gram identity.
+    assert stx.low_rank(u, backend.array(entries.copy())).norm_bounds().lower is None
+    assert stx.low_rank(u, -u).norm_bounds().lower is None
+    shifted = stx.diag(backend.array(np.full(12, -norm / 2))) + op
+    np.testing.assert_allclose(shifted.norm_bounds().lower, norm / 2)
+    dominant = stx.diag(backend.array(np.full(12, -10 * norm))) + op
+    np.testing.assert_allclose(dominant.norm_bounds().lower, 9 * norm)
+    np.testing.assert_allclose(op.norm_bounds().upper, np.sum(np.abs(entries) ** 2))
+
+
+def test_shifted_update_witnesses_allow_cancellation_and_nonreal_weights(backend):
+    from structax.calculus.update_parts import shifted_product_lower_bound
+
+    x = np.array([[1.0, 2.0j, 1.0], [1.0, 2.0j, 1.0]])
+    design = stx.dense(backend.array(x))
+    for weights in (np.array([2 + 1j, 0j]), np.array([2.0, -2.0])):
+        op = stx.identity(3) + design.H @ stx.diag(backend.array(weights)) @ design
+        matrix = np.eye(3) + (x.conj().T * weights) @ x
+        lower = float(op.norm_bounds().lower)
+        assert lower <= np.linalg.norm(matrix, 2) * (1 + 1e-12)
+        assert lower == pytest.approx(13 if weights[0].imag else 1)
+    u = np.array([[1.0], [0.0], [0.0]], dtype=np.complex128)
+    update = stx.low_rank(backend.array(u), backend.array(u.copy()))
+    # The first column cancels even though the update alone has norm two.
+    for scale in (-2.0, 0.5j):
+        op = 2 * stx.identity(3) + scale * update
+        assert float(shifted_product_lower_bound(op)) == pytest.approx(abs(2 + scale))
+
+
+def test_checked_woodbury_in_the_range_of_the_update():
+    # Predictive Laplace solves have right-hand sides in the range of U.
+    # A residual relative to ||A x|| alone can reject accurate columns.
+    n = 32
+    u = np.random.default_rng(6).normal(size=(n, 4)) * 3
+    with stx.use_backend("numpy"):
+        op = stx.diag(np.ones(n), stx.positive_definite) + stx.low_rank(u)
+        rhs = u[:, :2]
+        answer = stx.results(stx.inv(op) @ rhs, limits=stx.Limits(max_dense_entries=4**2))
+        assert np.all(answer.ok)
+        np.testing.assert_allclose(
+            answer.value, np.linalg.solve(np.eye(n) + u @ u.T, rhs), atol=1e-13, rtol=0
+        )

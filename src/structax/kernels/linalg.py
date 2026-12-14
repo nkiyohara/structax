@@ -10,6 +10,7 @@ import numpy as np
 from ..backends import canonical_dtype
 from .array import astype
 from .declare import broadcast, composite_kernel, inexact, kernel, real_inexact
+from .library import Kernels
 
 Array = Any
 
@@ -315,3 +316,28 @@ def mimo_block_slogdet(matrix, *, backend):
 def semisep_matrix_exponential(matrix, *, backend):
     """The matrix exponential, including singular and complex matrices."""
     return backend.kernels["matrix_exp"](matrix)
+
+
+KERNELS = Kernels(
+    matmul,
+    cholesky,
+    lu,
+    pivots_to_permutation,
+    solve_triangular,
+    eigh,
+    gauss_quadrature,
+    qr,
+    svd,
+    schur,
+    hessenberg,
+    sylvester_triangular,
+    leave_one_out,
+    matrix_power,
+    slogdet,
+    mimo_block_slogdet,
+    semisep_matrix_exponential,
+    einsum,
+)
+
+mimo_block_slogdet = KERNELS.entry(mimo_block_slogdet)
+semisep_matrix_exponential = KERNELS.entry(semisep_matrix_exponential)

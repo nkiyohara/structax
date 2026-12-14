@@ -752,7 +752,7 @@ def test_tiled_kernel_apply_and_diagonal():
         return 1 + x[:, None] * y[None, :]
 
     operator = tiled.tiled_kernel(block, points, tile_size=2)
-    assert type(operator).__module__ == "structax.structures.tiled"
+    assert type(operator).__module__ == "structax.families.tiled.tiled"
     matrix = 1 + points[:, None] * points[None, :]
     queries = (operator @ points, stx.diagonal(operator))
     answers = stx.results(queries, limits=stx.Limits(max_dense_entries=0))

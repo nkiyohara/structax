@@ -135,8 +135,11 @@ def _public_answers(monkeypatch, make_query, args):
     assert any(step.op == "banded_substitution" for step in plan._program.body)
     result = jax.jit(lambda *xs: plan.results(make_query(*xs)))(*args)
     with monkeypatch.context() as patch:
-        patch.setitem(by_name("jax").kernels, "banded_substitution", REFERENCE)
-        sequential = jax.jit(lambda *xs: plan.results(make_query(*xs)))(*args)
+        patch.setattr(
+            by_name("jax"), "kernels", {**by_name("jax").kernels, "banded_substitution": REFERENCE}
+        )
+        reference = stx.plan(make_query(*args), limits=plan.limits)
+        sequential = jax.jit(lambda *xs: reference.results(make_query(*xs)))(*args)
     return result, sequential
 
 

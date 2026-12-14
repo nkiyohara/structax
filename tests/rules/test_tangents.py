@@ -617,14 +617,14 @@ def test_horizontal_block_applies_the_variations_of_its_inverse_and_dense_blocks
 
 @pytest.mark.parametrize("keep", [False, True])
 def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
+    from structax.calculus.derivatives import dense_entries_pullback
+    from structax.calculus.tangents import dense_entries_tangent
+    from structax.generic.closure import dense_entries_from_dense
+    from structax.generic.factorizations import materialize_dense
     from structax.ir import hold
     from structax.operators import Diagonal
     from structax.queries import Apply
-    from structax.rules.closure import dense_entries_from_dense
     from structax.rules.core import Pullback
-    from structax.rules.derivatives import dense_entries_pullback
-    from structax.rules.factorizations import materialize_dense
-    from structax.rules.tangents import dense_entries_tangent
 
     @stx.rules.reduction(Apply)
     def product(a: Diagonal, vector):

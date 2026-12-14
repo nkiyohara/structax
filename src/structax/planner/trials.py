@@ -7,7 +7,6 @@ without selection or assembly depending on either caller.
 
 from dataclasses import replace
 
-from .. import operators
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
 from ..ir import Value
 from ..ir.trace import live
@@ -59,7 +58,7 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
         else:
             reason = "its inverse has no exact plan within the limits"
         name = fn.__name__
-        if fn is leading_terms and isinstance(matrix, operators.Sum):
+        if fn is leading_terms and getattr(matrix, "weighted_terms", None) is not None:
             name += f" (prefix length {len(matrix.terms)})"
         skipped.append(f"skipped {name}: {reason}")
         return False
@@ -71,6 +70,7 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
             source_properties=engine.properties(a),
             limits=limits,
             iterations=method.max_iterations or 10 * int(a.shape[0]),
+            providers=engine.rules.of_kind("preconditioner"),
         )
     if result is None:
         return None, PreconditionerChoice(None, tuple(skipped))

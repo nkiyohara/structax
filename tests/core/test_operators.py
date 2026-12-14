@@ -7,18 +7,17 @@ import pytest
 
 import structax as stx
 from structax.backends import backend_of
+from structax.calculus.structured import combine_terms
+from structax.families import dense as dense_rules
+from structax.families.block.algebra import mapped_direct_sum_form
+from structax.generic import closure, factorizations
 from structax.ir import Builder, Value, run
 from structax.operators import Inverse, Product, Sum, Zero, same
 from structax.planner.structure import bind_inputs, input_path, input_slots, separate_inputs
 from structax.properties import implied
 from structax.queries import LogAbsDet, SLogDet, logabsdet
-from structax.rules import closure, factorizations, infer
 from structax.rules import forms as factored_forms
-from structax.rules.structured import combine_terms, mapped_direct_sum_form
-from structax.structures.block_bands import BlockBidiagonal
-from structax.structures.displacement import GKOFactor
-from structax.structures.hierarchical import HSSULV, HODLRFactor
-from structax.structures.sparse_direct import SparseTriangular
+from structax.rules import infer
 
 
 def test_product_normalizes_factors_and_checks_dimensions_before_cancellation():
@@ -419,10 +418,10 @@ def test_slots_facts_and_shapes():
     np.testing.assert_allclose(updated.matvec(b), 4 * values @ values.T @ b)
 
 
-@pytest.mark.parametrize("factorization", [factorizations.cholesky, factorizations.lu])
+@pytest.mark.parametrize("factorization", [dense_rules.cholesky, dense_rules.lu])
 def test_one_factorization_serves_all_orientations(factorization):
     matrix = np.array([[1.0, 2j, -1.0], [3.0, 0.5j, 2.0], [2j, 1.0, 2.0]])
-    if factorization is factorizations.cholesky:
+    if factorization is dense_rules.cholesky:
         matrix = matrix @ matrix.conj().T + np.eye(3)
     value = Value(matrix.shape, matrix.dtype)
     vector = Value((3,), matrix.dtype)
@@ -656,7 +655,8 @@ def test_stack_eigen_form_of_identities_has_no_array_inputs():
 
 
 def test_block_actions_and_low_rank_recognition():
-    from structax.rules.forms import lowrank_split, lowrank_terms, unit_block
+    from structax.calculus.update_parts import lowrank_split, lowrank_terms
+    from structax.rules.forms import unit_block
 
     a, b = np.arange(6.0).reshape(3, 2), np.array([[2.0, -1.0], [3.0, 2.0]])
     op = stx.block(((stx.dense(a), None), (stx.dense(b), stx.dense(b))))
@@ -1293,168 +1293,11 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
 
 
 def test_bound_availability_for_every_operator_kind():
-    from structax.algebra.network import TensorSlice
-    from structax.functions.compatible import _KernelShift
-    from structax.functions.spectral.queries import _MetricMap, _Pencil
-    from structax.functions.subspaces import _Frames
-    from structax.operators import (
-        AppliedFunction,
-        BandedLU,
-        Factored,
-        FixedExpression,
-        FunctionVariation,
-        MatrixFunction,
-        Operator,
-        ToeplitzLevinson,
-        bounded,
-        guard_operator,
-    )
-    from structax.operators.expressions import ActionVariation
-    from structax.structures._semiseparable import SemiseparableQR
-    from structax.structures.block_bands import BandedQ
-    from structax.structures.sparse_direct import SparseQR
-    from structax.structures.sparse_direct.factor import _SparsePermutation
-    from structax.structures.sparse_direct.selected_inverse import _SelectedSparseTriangular
-    from structax.structures.tiled import _PeriodicSpectrum
+    from support.operator_cases import operator_cases
 
-    matrix = np.eye(3)
-    entries = np.ones(3)
-    a, d = stx.dense(matrix), stx.diag(entries)
-    lu = BandedLU(entries[None, :], np.arange(3), 0, 0)
-    unknown = stx.linear(lambda x: x, (3, 3), matrix.dtype)
-    cauchy = stx.structures.cauchy_like(entries, -entries, 2 * matrix, matrix)
-    gko = GKOFactor(cauchy, np.arange(3, dtype=np.int32), 2 * matrix, matrix, entries)
-    hss_leaf = stx.structures.hss((matrix,), (entries[:, None],))
-    kernel = stx.structures.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries)
-    selected = stx.selection(np.array([1, 1]), 3)
-    pattern = stx.sparse(entries, np.arange(3), np.arange(3), (3, 3))
-    cases = (
-        a,
-        guard_operator(a, np.int32(stx.Status.OK)),
-        stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)),
-        TensorSlice(matrix[None, :, :], 0, 0),
-        stx.dense(matrix.astype(complex)).real,
-        stx.dense(matrix.astype(complex)).imag,
-        d,
-        stx.identity(3),
-        Zero((3, 3)),
-        stx.triangular(matrix),
-        stx.orthonormal(matrix),
-        stx.permutation(np.arange(3)),
-        _SparsePermutation(np.arange(3), (0, 1, 2)),
-        _PeriodicSpectrum(entries),
-        selected,
-        pattern,
-        stx.sparsity.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3)),
-        SparseTriangular(entries, (0, 1, 2), (0, 1, 2), (3, 3)),
-        _SelectedSparseTriangular(
-            entries, (0, 1, 2), (0, 1, 2), (3, 3), inverse_lower=entries, inverse_upper=entries
-        ),
-        unknown,
-        kernel,
-        selected @ kernel,
-        stx.multiply(pattern, kernel),
-        stx.structures.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries, bound=3),
-        stx.circulant(entries),
-        stx.structures.convolution(entries, (3,), boundary="reflect"),
-        stx.toeplitz(entries),
-        stx.banded([entries], [0]),
-        stx.structures.block_banded((matrix[None, :, :],), (0,)),
-        BlockBidiagonal(matrix[None, :, :], np.empty((0, 3, 3), dtype=matrix.dtype)),
-        BandedQ(np.array([[1.0, 0.0]]), (2, 2), 1),
-        stx.state_space.semiseparable(entries, entries[:, None], entries[:, None]),
-        stx.state_space.semiseparable_triangular(entries, entries[:, None], entries[:, None]),
-        stx.state_space.lti_state_space(d, entries, entries, length=2),
-        cauchy,
-        gko,
-        stx.structures.hodlr((matrix,), ()),
-        hss_leaf,
-        HODLRFactor((matrix,)),
-        HSSULV(
-            hss_leaf,
-            (),
-            (),
-            matrix,
-            np.arange(3, dtype=np.int32),
-            np.array(1.0),
-            np.array(0.0),
-        ),
-        lu,
-        ToeplitzLevinson(entries, entries),
-        stx.structures.block_toeplitz(np.eye(2)[None, :, :]),
-        stx.structures.block_circulant(np.eye(2)[None, :, :]),
-        stx.structures.bccb(np.ones((2, 2))),
-        stx.structures.bttb(np.ones((3, 3)), shape=(2, 2)),
-        stx.state_space.block_causal_state_space(
-            np.zeros((1, 1, 1)),
-            np.ones((2, 1, 1)),
-            np.ones((2, 1, 1)),
-            np.ones((2, 1, 1)),
-        ),
-        SemiseparableQR(
-            stx.state_space.semiseparable(entries, entries[:, None], entries[:, None]),
-            np.eye(3),
-            np.ones((2, 1)),
-            np.zeros((2, 1)),
-            1,
-        ),
-        stx.factor(
-            stx.assume(
-                stx.structures.hss(
-                    (2 * np.eye(2), 2 * np.eye(2)),
-                    (np.ones((2, 1)) * 0.1, np.ones((2, 1)) * 0.1),
-                    b_generators=((np.array([[0.1]]),),),
-                ),
-                stx.positive_definite,
-            ),
-            limits=stx.Limits(max_dense_entries=4),
-        ).factorization.factors[0],
-        SparseQR(
-            np.ones(3),
-            np.zeros(0),
-            np.zeros(0),
-            stx.sparsity.analyze_sparse_qr(
-                stx.sparsity.static_sparse(entries, (0, 1, 2), (0, 1, 2), (3, 3))
-            ),
-        ),
-        stx.dft(3),
-        stx.axis_permutation((2, 3), (1, 0)),
-        stx.dst(3),
-        stx.dct(3),
-        stx.wavelet(4),
-        stx.randomized.sparse_sketch((3, 4), key=1),
-        stx.symplectic_form(2),
-        stx.polar(a),
-        stx.partial_trace(stx.dense(np.eye(4)), shape=(2, 2), axes=0),
-        stx.cp_unfold((np.ones((2, 2)), np.ones((3, 2))), row_modes=0),
-        stx.tucker_unfold(np.ones((2, 2)), (np.eye(2), np.eye(2)), row_modes=0),
-        stx.reflective_tridiagonal(3),
-        _Pencil(a, d),
-        _MetricMap(a, d, d),
-        _KernelShift(a, stx.orthonormal(np.ones((3, 1)) / np.sqrt(3))),
-        _Frames(stx.orthonormal(matrix), stx.orthonormal(matrix)),
-        a + d,
-        a @ d,
-        stx.kron(a, d),
-        stx.rowwise_kron(matrix, matrix),
-        stx.block_diag(a, d),
-        stx.block([[a, d], [d, a]]),
-        stx.multiply(a, a),
-        stx.structures.tensor_train((matrix[None, :, :, None],)),
-        stx.mapped_direct_sum(stx.dense, matrix[None, :, :]),
-        stx.inv(a),
-        stx.pinv(a),
-        stx.null_space(a),
-        Factored(a, lu, np.int32(0)),
-        AppliedFunction(a, MatrixFunction("expm")),
-        ActionVariation(FixedExpression(stx.inv(a)), stx.inv(a)),
-        FunctionVariation(FixedExpression(stx.expm(a)), stx.expm(a)),
-        stx.kron(unknown, a),
-        stx.mapped_direct_sum(
-            lambda m: stx.linear(lambda x, y: y @ x, (3, 3), m.dtype, inputs=(m,)),
-            matrix[None, :, :],
-        ),
-    )
+    from structax.operators import Operator, bounded
+
+    cases = operator_cases()
 
     def concrete_kinds(base):
         for kind in base.__subclasses__():

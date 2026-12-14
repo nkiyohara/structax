@@ -1,0 +1,79 @@
+"""Common Array API operations and arithmetic promotion."""
+
+from functools import wraps
+
+import numpy as np
+
+
+class ArrayAPIBackend:
+    """Operations with identical names and semantics on the native namespaces."""
+
+    @staticmethod
+    def elementwise(xp):
+        return {
+            "isfinite": xp.isfinite,
+            "logical_or": xp.logical_or,
+            "logical_not": xp.logical_not,
+            "real": xp.real,
+            "_lti_expm1": xp.expm1,
+            "slogdet": xp.linalg.slogdet,
+        }
+
+
+def working_dtype(*types):
+    """The dtype a computation on values of these dtypes works in. Integers alone work
+    in float64 when any is 64 bits wide, else in the backend's default real dtype; an
+    integer meeting an inexact dtype takes the inexact one; inexact dtypes promote as
+    usual, complex kept. With no sized input, the "real" or "complex" token."""
+    sized = []
+    complex_result = False
+    for source in types:
+        if source is None or isinstance(source, str) and source in ("real", "complex"):
+            complex_result |= source == "complex"
+        elif type(source) in (bool, int, float, complex):
+            complex_result |= type(source) is complex
+        else:
+            sized.append(np.dtype(source))
+    floating = [dtype for dtype in sized if dtype.kind in "fc"]
+    if floating:
+        dtype = np.result_type(*floating)
+    elif any(dtype.kind in "iu" and dtype.itemsize >= 8 for dtype in sized):
+        dtype = np.dtype(np.float64)
+    else:
+        return "complex" if complex_result else "real"
+    return np.promote_types(dtype, np.complex64) if complex_result else dtype
+
+
+def inexact_routine(function, *, dtype_of, cast, default, positions=None):
+    @wraps(function)
+    def run(*args, **options):
+        positions_to_cast = range(len(args)) if positions is None else positions
+        data = [args[i] for i in positions_to_cast]
+        types = [dtype_of(x.dtype) if hasattr(x, "dtype") else x for x in data]
+        dtype = working_dtype(*types)
+        if isinstance(dtype, str):
+            dtype = np.promote_types(default(), np.complex64) if dtype == "complex" else default()
+        like = next((x for x in data if hasattr(x, "dtype")), None)
+        converted = list(args)
+        for i, source in zip(positions_to_cast, types, strict=True):
+            if not isinstance(source, np.dtype) or source != dtype:
+                converted[i] = cast(args[i], dtype, like)
+        return function(*converted, **options)
+
+    return run
+
+
+def component_abs(xp, x):
+    real = xp.abs(x.real)
+    if xp.isdtype(x.dtype, "complex floating"):
+        return xp.maximum(real, xp.abs(x.imag))
+    return real
+
+
+def sum_squares(xp, x):
+    def dot(v):
+        return xp.einsum("i...,i...->...", v, v)
+
+    if xp.isdtype(x.dtype, "complex floating"):
+        return dot(x.real) + dot(x.imag)
+    return dot(x)

@@ -9,23 +9,41 @@ from typing import Protocol
 import numpy as np
 
 
+@dataclass(frozen=True)
+class ExecutionCost:
+    """Concrete work of an instruction fragment, before hardware pricing."""
+
+    flops: int | float
+    operand_bytes: int
+    instructions: int
+    depth: float = 0
+    kernel_flops: tuple[tuple[str, float], ...] = ()
+
+
 class CostModel(Protocol):
     """An immutable, hashable target that prices numerical work in seconds."""
 
     @property
     def name(self) -> str: ...
 
-    def estimate(
-        self,
-        flops: int | float,
-        operand_bytes: int,
-        instructions: int,
-        *,
-        depth: float = 0,
-        kernel_flops: tuple[tuple[str, float], ...] = (),
-    ) -> float | Fraction:
+    def price(self, cost: ExecutionCost) -> float | Fraction:
         """A finite, nonnegative estimate for a fragment's work."""
         ...
+
+
+def price_cost(target, cost: ExecutionCost):
+    """Accept the record-based protocol and previously released estimate models."""
+    price = getattr(target, "price", None)
+    if price is not None:
+        return price(cost)
+    # compat(v0.4) Existing cost models expose the individual quantities.
+    return target.estimate(
+        cost.flops,
+        cost.operand_bytes,
+        cost.instructions,
+        depth=cost.depth,
+        kernel_flops=cost.kernel_flops,
+    )
 
 
 @dataclass(frozen=True)
@@ -45,6 +63,16 @@ class HardwareProfile:
     kernel_rates: tuple[tuple[str, float], ...] = ()
     device: str | None = None
     dtype: str | None = None
+
+    def price(self, cost: ExecutionCost) -> Fraction:
+        """Price an entire fragment using the profile's throughput and latency."""
+        return self.estimate(
+            cost.flops,
+            cost.operand_bytes,
+            cost.instructions,
+            depth=cost.depth,
+            kernel_flops=cost.kernel_flops,
+        )
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip():
@@ -160,11 +188,11 @@ class Limits:
 
     def __post_init__(self):
         if self.cost_model is not None:
-            if not isinstance(getattr(self.cost_model, "name", None), str) or not callable(
-                getattr(self.cost_model, "estimate", None)
+            if not isinstance(getattr(self.cost_model, "name", None), str) or not any(
+                callable(getattr(self.cost_model, method, None)) for method in ("price", "estimate")
             ):
                 raise TypeError(
-                    "Limits.cost_model must be a hashable CostModel with name and estimate()"
+                    "Limits.cost_model needs a hashable model with name and price() or estimate()"
                 )
             try:
                 hash(self.cost_model)

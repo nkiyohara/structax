@@ -13,8 +13,9 @@ from .. import kernels
 from ..backends import backend_of, canonical_dtype, register_kinds, working_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves, static
-from ..operators import Dense, ImagPart, Leaf, Operator, same
+from ..operators import Dense, ImagPart, Leaf, NormBounds, Operator, same
 from ..operators.base import as_tensor_network
+from ..operators.capabilities import has_specialized_apply
 from ..operators.helpers import Array, promote_dtypes, transposed_properties, weight_dtype
 from .canonical import canonicalize, sum_space
 from .evaluate import evaluate_dense, permute_action
@@ -49,15 +50,15 @@ class TensorSlice(Leaf):
     def dtype(self):
         return canonical_dtype(self.tensor)
 
-    def stored_matrix(self):
+    def slice_matrix(self):
         index = tuple(self.index if i == self.axis else slice(None) for i in range(3))
         return self.tensor[index]
 
     def matvec(self, x):
-        return kernels.matmul(self.oriented(self.stored_matrix()), x)
+        return kernels.matmul(self.oriented(self.slice_matrix()), x)
 
     def norm_bound(self):
-        return Dense(self.stored_matrix()).norm_bound()
+        return Dense(self.slice_matrix()).norm_bound()
 
 
 register_kinds(TensorSlice)
@@ -88,13 +89,18 @@ class TensorNetwork(Operator):
 
     @property
     def _generators(self):
+        # compat(v0.4) Legacy spelling used by external tensor readers.
+        return self.generators
+
+    @property
+    def generators(self):
         return tuple(self.nodes) + tuple(self._coefficients)
 
     def __post_init__(self, joins):
         if not isinstance(self.coefficient, Number):
             raise TypeError("a static graph coefficient must be a number")
         blocks = canonicalize(
-            tuple(self._generators),
+            tuple(self.generators),
             tuple(self.wires),
             tuple(self.output_ports),
             tuple(self.input_ports),
@@ -182,7 +188,7 @@ class TensorNetwork(Operator):
         return promote_dtypes(
             *(
                 f.value.dtype if isinstance(f.value, Operator) else canonical_dtype(f.value)
-                for f in self._generators
+                for f in self.generators
             ),
             *(canonical_dtype(w.weight) for w in self.wires if w.weight is not None),
             weight_dtype(self.coefficient),
@@ -209,7 +215,35 @@ class TensorNetwork(Operator):
     def known_inverse(self):
         return self.H if self.as_axis_permutation() is not None else None
 
+    def with_wire_weight(self):
+        """Move a unique internal rank vector to its wire without evaluating it."""
+        unscaled = self
+        vectors = [
+            node
+            for node in unscaled.nodes
+            if len(node.ports) == 1 and not isinstance(node.value, Operator) and not node.properties
+        ]
+        if len(vectors) == 1:
+            (vector,) = vectors
+            (rank,) = vector.ports
+            wire = unscaled.wires[rank]
+            if wire.weight is None and rank not in (*unscaled.output_ports, *unscaled.input_ports):
+                unscaled = replace(
+                    unscaled,
+                    nodes=tuple(node for node in unscaled.nodes if node is not vector),
+                    wires=(
+                        *unscaled.wires[:rank],
+                        Wire(wire.axis, vector.value, vector.conjugated),
+                        *unscaled.wires[rank + 1 :],
+                    ),
+                )
+        return unscaled
+
     def _star_incidence(self):
+        # compat(v0.4)
+        return self.star_incidence()
+
+    def star_incidence(self):
         if (
             self.coefficient != 1
             or self._coefficients
@@ -234,6 +268,10 @@ class TensorNetwork(Operator):
         return None
 
     def _gram_factor(self):
+        # compat(v0.4)
+        return self.gram_factor()
+
+    def gram_factor(self):
         """Recover a single-wire A when the network is AᴴA, up to summed-wire order."""
         if (
             self.coefficient != 1
@@ -413,7 +451,7 @@ class TensorNetwork(Operator):
 
     def adjoint(self):
         return TensorNetwork(
-            tuple(replace(f, conjugated=not f.conjugated) for f in self._generators),
+            tuple(replace(f, conjugated=not f.conjugated) for f in self.generators),
             tuple(w.conj() for w in self.wires),
             self.input_ports,
             self.output_ports,
@@ -586,6 +624,11 @@ class TensorNetwork(Operator):
 
     @property
     def _tucker_modes(self):
+        # compat(v0.4)
+        return self.tucker_modes
+
+    @property
+    def tucker_modes(self):
         """Locate a stored core whose modes connect independently to boundary bases."""
         if (
             self.coefficient != 1
@@ -697,6 +740,41 @@ class TensorNetwork(Operator):
     def connected_components(self):
         return connectivity(self)
 
+    def norm_bounds(self):
+        # A bijective recut of one stored tensor preserves every entry.
+        boundary = self.output_ports + self.input_ports
+        if (
+            len(self.nodes) == 1
+            and not self._coefficients
+            and len(set(boundary)) == len(boundary) == len(self.wires)
+            and sorted(self.nodes[0].ports) == sorted(boundary)
+            and all(w.weight is None for w in self.wires)
+            and not isinstance(self.nodes[0].value, Operator)
+        ):
+            data = self.nodes[0].value
+            lower = (
+                abs(self.coefficient) * kernels.max(kernels.abs(data))
+                if all(map(int, data.shape))
+                else 0
+            )
+            return NormBounds(lower, self.norm_bound())
+        if self.shape[0] == self.shape[1] and len(self.nodes) in (2, 3):
+            network = self.with_wire_weight()
+            layout = network.star_incidence()
+            if (
+                layout
+                and len(layout.row_labels or ()) == 1
+                and len(layout.column_labels or ()) == 1
+                and network.wires[layout.rank_wire].axis.size
+            ):
+                # |tr(U diag(w) Vᵀ)| <= rank * ||U diag(w) Vᵀ||₂, also
+                # for complex or indefinite weights. No dense product is formed.
+                rows, cols, weights, rank = network._star_factors(layout, working_dtype(self.dtype))
+                diagonal = kernels.sum(rows[0] * cols[0], axis=0)
+                trace = kernels.sum(diagonal if weights is None else diagonal * weights)
+                return NormBounds(kernels.abs(trace) / rank, self.norm_bound())
+        return super().norm_bounds()
+
     def norm_bound(self):
         if parts := self._entrywise_operands:
             bounds = tuple(part.norm_bound() for part in parts)
@@ -723,3 +801,9 @@ operator_entries.register(TensorNetwork, evaluate_dense)
 @operator_entries.register(Dense)
 def _dense_entries(value):
     return value.oriented(value.matrix)
+
+
+@has_specialized_apply.register
+def _contraction_action(network: TensorNetwork) -> bool:
+    """A network matvec is an evaluator. Its symbolic route uses contraction paths."""
+    return True

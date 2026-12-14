@@ -1,6 +1,8 @@
 """Exact and randomized singular triplets with optional metrics."""
 
 from ... import kernels
+from ...calculus.named import start_vector
+from ...calculus.spectral import singular_parts
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
 from ...methods import RandomizedSVD
@@ -10,8 +12,6 @@ from ...queries import complex_dtype, dense_entries, diagonal, real_dtype, solve
 from ...result import Status
 from ...rules import forms as factored_forms
 from ...rules.core import fact, reduction
-from ...rules.named import start_vector
-from ...rules.spectral import singular_parts
 from ._common import (
     _GOLUB,
     _accurate,

@@ -26,9 +26,10 @@ from ..planner.structure import (
 from ..properties import positive_definite
 from ..queries import Query, lstsq, sample, solve
 from ..rules import Rules, forms, infer
-from .plans import _compile_plan
+from ..rules.library import Library, select
+from .defaults import default_rules
+from .entry import _static_plan
 from .recording import _inspection
-from .registry import default_rules
 
 
 def factor(
@@ -39,7 +40,8 @@ def factor(
     | SupportsFactorQuery
     | Sequence[Callable[..., Query] | SupportsFactorQuery]
     | None = None,
-    rules: Rules = default_rules,
+    rules: Rules | None = None,
+    library: Library | None = None,
     limits: Limits = Limits(),
 ) -> Factored:
     """`a`, factored for the kinds of query in `for_queries`, for these particular values.
@@ -61,6 +63,7 @@ def factor(
     down or a promise was refuted, and every later answer inherits it; solves on `F`
     still measure their backward error against `a` as written.
     """
+    rules, _ = select(library, rules, None, default_rules)
     if not isinstance(a, Operator):
         raise TypeError(
             f"Expected an operator, got {type(a).__name__}. Wrap arrays with stx.dense(...)."
@@ -84,7 +87,7 @@ def factor(
     queries = tuple(_factor_query(function, source, dtype, key) for function in functions)
     question, actuals = separate_inputs(queries, backend=structure.backend)
     try:
-        planned = _compile_plan(question, rules, limits, False, backend.default_dtype)
+        planned = _static_plan(question, rules, limits, False)
     except PlanningError as error:
         # A structured solve may exist without a covariance root.
         if (

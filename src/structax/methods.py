@@ -25,8 +25,9 @@ import numpy as np
 
 from . import kernels
 from .backends import canonical_dtype
+from .backends import register_kinds as _register_kinds
 from .fields import Structured, array_leaves, key_field, static
-from .operators import Operator
+from .operators.base import Operator
 from .properties import Property, invertible, positive_definite
 
 
@@ -39,6 +40,11 @@ class Method(Structured):
     _supports_preconditioner: ClassVar[bool] = False
 
     preconditioner_requirement: ClassVar[Property] = invertible
+
+    @property
+    def required_dtypes(self) -> tuple[str, ...]:
+        """Extra internal precisions required even if the query inputs are narrower."""
+        return ()
 
     def _count(self, name, minimum=1):
         value = getattr(self, name)
@@ -816,3 +822,40 @@ class GraphProbing(Method):
 
 
 __all__ = []
+
+_register_kinds(Method)
+
+PLAN_TYPES = (
+    Method,
+    Nystrom,
+    PivotedCholesky,
+    Auto,
+    CG,
+    MINRES,
+    GMRES,
+    LSMR,
+    BiCGSTAB,
+    Chebyshev,
+    FlexibleCG,
+    FlexibleGMRES,
+    BlockCG,
+    BlockGMRES,
+    Lanczos,
+    RandomizedSVD,
+    LOBPCG,
+    Hutchinson,
+    HutchPP,
+    XTrace,
+    XDiag,
+    SLQ,
+    QRCholesky,
+    HagerHigham,
+    ADI,
+    Arnoldi,
+    ArnoldiFunction,
+    LanczosFunction,
+    TaylorExp,
+    CyclicReduction,
+    CirculantEmbedding,
+    GraphProbing,
+)

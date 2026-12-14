@@ -11,6 +11,7 @@ import numpy as np
 from ..backends import canonical_dtype
 from .cost import Poly, Work
 from .declare import RegionArgument, kernel
+from .library import Kernels
 
 Array = Any
 Action = Callable[[Array], Array]
@@ -989,3 +990,23 @@ def _shifted_gmres_memory(action, b, shifts, *, max_iterations, **options):
 )
 def shifted_gmres(action, b, shifts, *, limits, tolerances, absolute, max_iterations):
     """One Arnoldi basis for unpreconditioned shifted minimum-residual solves."""
+
+
+KERNELS = Kernels(
+    _cg_lanczos,
+    pivoted_cholesky,
+    log_quadrature_factors,
+    shifted_gmres,
+    conjugate_gradient,
+    batched_conjugate_gradient,
+    map,
+    minres,
+    gmres,
+    lsmr,
+    lanczos,
+    lobpcg,
+    lanczos_tridiagonal,
+    directional,
+    iterative_solve,
+    warm_lsmr,
+)

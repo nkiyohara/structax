@@ -690,7 +690,8 @@ def test_public_exports():
         assert value is getattr(operators, name)
     assert hierarchical.rules is rule_module
     assert all(
-        cls.__module__ == PACKAGE + ".operators" for cls in (HODLR, HSS, HODLRFactor, HSSULV)
+        cls.__module__ == "structax.families.hierarchical.operators"
+        for cls in (HODLR, HSS, HODLRFactor, HSSULV)
     )
     assert hierarchical_rules is rule_module.rules
 

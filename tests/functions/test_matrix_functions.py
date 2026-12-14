@@ -16,6 +16,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import default_rules, functions, kernels
 from structax.backends import use_backend
+from structax.calculus.derivatives import function_chain
 from structax.functions import matrix_functions as mf
 from structax.functions import spectral
 from structax.functions.matrix_functions import (
@@ -29,7 +30,6 @@ from structax.functions.matrix_functions import (
 )
 from structax.functions.spectral import eigenpairs, singular_triplets
 from structax.operators import same
-from structax.rules.derivatives import function_chain
 
 RULES = stx.default_rules
 
@@ -470,11 +470,11 @@ def test_direct_exports_and_rule_identity():
     assert mf.LanczosFunction.__module__ == "structax.methods"
     assert set(mf.rules) <= set(functions.rules)
     assert set(spectral.rules) <= set(functions.rules)
-    assert len(mf.rules) == 70
+    assert len(mf.rules) == 64
     assert len(spectral.rules) == 23
     assert set(functions.subspaces.rules).isdisjoint(spectral.rules)
     assert set(functions.subspaces.rules) <= set(functions.rules)
-    assert len(functions.rules) == 110
+    assert len(functions.rules) == 104
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.default_rules) == 1
     assert set(functions.__all__) <= set(dir(functions))
@@ -495,7 +495,7 @@ module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
 from structax import default_rules
 assert importlib.import_module(module.__name__) is module
-assert len(rules) == 110
+assert len(rules) == 104
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
@@ -602,7 +602,12 @@ SHARED_OPERATIONS = (
 
 def test_matrix_function_rules_preserved():
     assert isinstance(mf.rules, tuple)
-    assert set(EXPECTED_RULES) <= {(rule.name, rule.proof) for rule in mf.rules}
+    from structax.families.sparse import contractions
+
+    assert len(contractions.rules) == 6
+    assert set(contractions.rules).isdisjoint(mf.rules)
+    assert set(contractions.rules) <= set(default_rules)
+    assert set(EXPECTED_RULES) <= {(r.name, r.proof) for r in mf.rules + contractions.rules}
     for rule in mf.rules:
         assert sum(candidate is rule for candidate in default_rules) == 1
 
@@ -635,7 +640,7 @@ import importlib
 first = importlib.import_module("structax.functions.matrix_functions.{module}")
 from structax.functions import matrix_functions
 from structax import default_rules
-assert len(matrix_functions.rules) == 70
+assert len(matrix_functions.rules) == 64
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
 """

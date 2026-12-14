@@ -331,8 +331,6 @@ def test_krylov_jvp(mode, dtype, method, monkeypatch):
         request = stx.lstsq if method == "lsmr" else stx.solve
         return request(operator, b, method=options)
 
-    plan, run = _planned(query, (a, b), form=0)
-    assert plan.limits.max_dense_entries == 0
     table = by_name("torch").kernels
     iteration = table[kernel]
     iterations = []
@@ -343,7 +341,9 @@ def test_krylov_jvp(mode, dtype, method, monkeypatch):
         iterations.append(None)
         return iteration(*args, **kwargs)
 
-    monkeypatch.setitem(table, kernel, observed)
+    monkeypatch.setattr(by_name("torch"), "kernels", {**table, kernel: observed})
+    plan, run = _planned(query, (a, b), form=0)
+    assert plan.limits.max_dense_entries == 0
     dense = (
         (lambda a, b: torch.linalg.lstsq(a, b).solution) if method == "lsmr" else torch.linalg.solve
     )
@@ -364,7 +364,7 @@ def test_sample_differentiates_its_factor_and_solve_and_logdet_hold_theirs(mode,
         calls.append(forward_ad.unpack_dual(matrix).tangent is not None)
         return cholesky(matrix)
 
-    monkeypatch.setitem(table, "cholesky", observed)
+    monkeypatch.setattr(by_name("torch"), "kernels", {**table, "cholesky": observed})
 
     def queries(a):
         op = stx.dense(a, stx.positive_definite)

@@ -307,7 +307,9 @@ def test_local_overflow_falls_back_to_row_substitution(monkeypatch):
     u = jnp.full((n, 1), 1e200)
     v = jnp.zeros((n, 1))
     op = stx.state_space.semiseparable_triangular(d, u, v, chunk_size=3)
-    _, valid = ss._chunked((u, v, None), d[:, None], 3, d)
+    from structax.families.semiseparable.algorithms import _chunked
+
+    _, valid = _chunked((u, v, None), d[:, None], 3, d)
     assert not valid
     result = jax.jit(lambda b: stx.results(stx.solve(op, b)))(d)
     assert result.ok

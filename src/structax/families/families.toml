@@ -1,0 +1,81 @@
+# Direct provider prerequisites. Family names match their package names.
+
+[families.banded]
+requires = []
+
+[families.block]
+requires = []
+
+[families.block_banded]
+requires = ["banded", "dense"]
+
+[families.chain]
+requires = []
+
+[families.dense]
+requires = ["diagonal", "orthonormal", "permutation", "triangular"]
+
+[families.diagonal]
+requires = []
+
+[families.displacement]
+requires = []
+
+[families.fourier]
+requires = []
+
+[families.hierarchical]
+requires = []
+
+[families.kronecker]
+requires = []
+
+[families.low_rank]
+requires = []
+
+[families.lti_state_space]
+requires = ["displacement", "semiseparable", "toeplitz"]
+
+[families.orthonormal]
+requires = []
+
+[families.permutation]
+requires = []
+
+[families.selection]
+requires = []
+
+[families.semiseparable]
+requires = []
+
+[families.sketch]
+requires = []
+
+[families.sparse]
+requires = []
+
+[families.symplectic]
+requires = []
+
+[families.tensor_network]
+requires = ["tensor_train"]
+
+[families.tensor_train]
+requires = []
+
+[families.tiled]
+requires = ["fourier"]
+
+[families.toeplitz]
+requires = ["banded", "fourier"]
+
+[families.triangular]
+requires = []
+
+[families.wavelet]
+requires = []
+
+[integrations]
+
+[integrations.selected_diagonal]
+requires = ["families.diagonal","families.selection"]

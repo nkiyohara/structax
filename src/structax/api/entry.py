@@ -27,12 +27,12 @@ from ..planner.structure import (
 from ..queries import Query, dense_entries
 from ..result import Result, values
 from ..rules import Rules
-from ..serialization.plans import load_or_save_plan, plan_cache_key
+from ..rules.library import Library, select
 from ._batch_cost import _batch_cost
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
+from .defaults import default_rules
 from .plans import Plan, _compile_plan, _named_paths
-from .registry import default_rules
 
 
 def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
@@ -90,7 +90,7 @@ class _ComputePolicy(Generic[_P]):
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         if _compiling():
-            from ._torch import compiled_compute
+            from .torch_capture import compiled_compute
 
             return compiled_compute(self, None, args, kwargs)
         return values(self.results(*args, **kwargs), errors=self._values_errors)
@@ -208,7 +208,7 @@ class ComputeFunction(_ComputePolicy[_P]):
         return super()._execute(*args, **kwargs)
 
     def _bound(self, instance, /, *args, **kwargs):
-        from ._torch import compiled_compute
+        from .torch_capture import compiled_compute
 
         return compiled_compute(self, instance, args, kwargs)
 
@@ -261,7 +261,8 @@ def compute(
     queries: _QueryRoot[_Tree],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
     errors: Literal["nan", "raise"] = ...,
@@ -273,7 +274,8 @@ def compute(
     queries: Callable[_P, _QueryRoot],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
     errors: Literal["nan", "raise"] = ...,
@@ -283,7 +285,8 @@ def compute(
 @overload
 def compute(
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
     errors: Literal["nan", "raise"] = ...,
@@ -296,7 +299,8 @@ def compute(
     *,
     errors: Literal["nan", "raise"] = ...,  # type: ignore[assignment]
     verify_residuals: bool = True,
-    rules: Rules = default_rules,
+    rules: Rules | None = None,
+    library: Library | None = None,
     limits: Limits = Limits(),
 ):
     """Answer queries together, or decorate a function that builds them.
@@ -332,6 +336,7 @@ def compute(
             operator as written. Turning it off skips only this check: an inexact
             value marked `OK` is still finite.
         rules: The rules to plan with.
+        library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use. A plan that needs more is not
             considered.
 
@@ -348,6 +353,7 @@ def compute(
         ValueError: With ``errors="nan"`` and a query with an integer or boolean
             value.
     """
+    rules, _ = select(library, rules, None, default_rules)
     if errors is ...:
         policy = None
     elif errors in ("nan", "raise"):
@@ -380,7 +386,8 @@ def results(
     queries: Query | TensorNetwork,
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> Result[Any]: ...
@@ -391,7 +398,8 @@ def results(
     queries: tuple[Query, Query],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> tuple[Result[Any], Result[Any]]: ...
@@ -402,7 +410,8 @@ def results(
     queries: tuple[Query, Query, Query],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
@@ -413,7 +422,8 @@ def results(
     queries: tuple[Query, Query, Query, Query],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
@@ -424,7 +434,8 @@ def results(
     queries: tuple[Query, ...],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> tuple[Result[Any], ...]: ...
@@ -435,7 +446,8 @@ def results(
     queries: list[_Q],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> list[Result[Any]]: ...
@@ -446,7 +458,8 @@ def results(
     queries: Mapping[_K, Query],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> dict[_K, Result[Any]]: ...
@@ -457,7 +470,8 @@ def results(
     queries: _QueryRoot[_Tree],
     /,
     *,
-    rules: Rules = ...,
+    rules: Rules | None = ...,
+    library: Library | None = ...,
     limits: Limits = ...,
     verify_residuals: bool = ...,
 ) -> ResultTree: ...
@@ -468,7 +482,8 @@ def results(
     /,
     *,
     verify_residuals: bool = True,
-    rules: Rules = default_rules,
+    rules: Rules | None = None,
+    library: Library | None = None,
     limits: Limits = Limits(),
 ) -> ResultTree:
     """Answer queries and keep each answer's status and diagnostics.
@@ -483,6 +498,7 @@ def results(
         verify_residuals: Check each direct solve's backward error against the
             operator as written.
         rules: The rules to plan with.
+        library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use.
 
     Returns:
@@ -492,6 +508,7 @@ def results(
         PlanningError: When no plan answers the queries within `limits`.
         TypeError: If `queries` is a function.
     """
+    rules, _ = select(library, rules, None, default_rules)
     if _is_builder(queries):
         raise TypeError("decorate with @stx.compute and call fn.results(...)")
     return plan(queries, verify_residuals=verify_residuals, rules=rules, limits=limits).results(
@@ -504,7 +521,8 @@ def plan(
     /,
     *,
     verify_residuals: bool = True,
-    rules: Rules = default_rules,
+    rules: Rules | None = None,
+    library: Library | None = None,
     limits: Limits = Limits(),
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     tune: bool = False,
@@ -523,6 +541,7 @@ def plan(
         verify_residuals: Check each direct solve's backward error against the
             operator as written.
         rules: The rules to plan with.
+        library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use.
         names: Labels for operators and right-hand sides in a `PlanningError`, as a
             mapping or as `(object, name)` pairs when an object is unhashable.
@@ -543,6 +562,7 @@ def plan(
         PlanningError: When no plan answers the queries within `limits`.
         SearchBudgetExceeded: When the search stops at `Limits.search_budget`.
     """
+    rules, _ = select(library, rules, None, default_rules)
     if not isinstance(tune, bool):
         raise TypeError("tune must be a bool")
     if isinstance(queries, Batch) and tune:
@@ -557,6 +577,8 @@ def plan(
     try:
         if not tune:
             if cache is not None:
+                from ..serialization.plans import load_or_save_plan, plan_cache_key
+
                 key = plan_cache_key(structure, limits, verify_residuals, rules)
                 return checked(
                     load_or_save_plan(
@@ -590,15 +612,29 @@ def plan(
 
 
 def _static_plan(structure, rules, limits, verify_residuals):
-    dtype = by_name(structure.backend).default_dtype
     if structure.backend == "torch":
-        from ._torch import plan_outside_dynamo
+        from .torch_capture import plan_outside_dynamo
 
-        return plan_outside_dynamo(_compile_plan, structure, rules, limits, verify_residuals, dtype)
-    return _compile_plan(structure, rules, limits, verify_residuals, dtype)
+        return plan_outside_dynamo(_bound_plan, structure, rules, limits, verify_residuals)
+    return _bound_plan(structure, rules, limits, verify_residuals)
 
 
-def to_dense(a: Operator, /, *, rules: Rules = default_rules, limits: Limits | None = None) -> Any:
+def _bound_plan(structure, rules, limits, verify_residuals):
+    # Resolve and fingerprint the binding outside Dynamo, before the cache lookup.
+    backend = by_name(structure.backend)
+    return _compile_plan(
+        structure, rules, limits, verify_residuals, backend.default_dtype, rules.bind(backend)
+    )
+
+
+def to_dense(
+    a: Operator,
+    /,
+    *,
+    rules: Rules | None = None,
+    library: Library | None = None,
+    limits: Limits | None = None,
+) -> Any:
     """Return the checked matrix of an operator, forming it through its shorter side.
 
     With no limits, allow up to 1,000,000 formed entries (8 MB in float64).
@@ -611,6 +647,7 @@ def to_dense(a: Operator, /, *, rules: Rules = default_rules, limits: Limits | N
         return compute(
             dense_entries(a),
             rules=rules,
+            library=library,
             limits=Limits(max_dense_entries=1_000_000) if limits is None else limits,
             errors="raise",
         )
@@ -624,7 +661,8 @@ def explain(
     brief: bool = False,
     derivative: Literal["reverse", "forward"] | None = None,
     verify_residuals: bool = True,
-    rules: Rules = default_rules,
+    rules: Rules | None = None,
+    library: Library | None = None,
     limits: Limits = Limits(),
 ) -> str:
     """The rule tree of the plan for these queries, as text.
@@ -644,13 +682,19 @@ def explain(
         verify_residuals: Check each direct solve's backward error against the
             operator as written.
         rules: The rules to plan with.
+        library: A composed selection shared with execution and plan loading.
         limits: The resources the plan may use.
 
     Returns:
         The explanation.
     """
     planned = plan(
-        queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
+        queries,
+        names=names,
+        rules=rules,
+        library=library,
+        limits=limits,
+        verify_residuals=verify_residuals,
     )
     if isinstance(queries, Batch):
         paths = _named_paths(planned._assembled.graph, queries.arrays, names) if names else None
@@ -677,7 +721,8 @@ def cost(
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     derivative: Literal["reverse", "forward"] | None = None,
     verify_residuals: bool = True,
-    rules: Rules = default_rules,
+    rules: Rules | None = None,
+    library: Library | None = None,
     limits: Limits = Limits(),
 ) -> Cost:
     """Flops, stored entries and depth of the plan for these queries, per stage.
@@ -694,13 +739,19 @@ def cost(
             estimate as forward directional regions.
         verify_residuals: Count the residual checks of direct solves.
         rules: The rules to plan with.
+        library: A composed selection shared with execution and plan loading.
         limits: The resources the plan may use.
 
     Returns:
         The cost, printable as a table.
     """
     planned = plan(
-        queries, names=names, rules=rules, limits=limits, verify_residuals=verify_residuals
+        queries,
+        names=names,
+        rules=rules,
+        library=library,
+        limits=limits,
+        verify_residuals=verify_residuals,
     )
     paths = (
         _named_paths(planned._assembled.graph, separate_inputs(queries)[1], names)

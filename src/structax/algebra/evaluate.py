@@ -8,8 +8,8 @@ from ..backends.base import array_namespace
 
 def evaluate_dense(graph):
     """Return the tensor in codomain-then-domain order, including repeated free legs."""
-    arrays = [factor.entries() for factor in graph._generators]
-    operands = [factor.ports for factor in graph._generators]
+    arrays = [factor.entries() for factor in graph.generators]
+    operands = [factor.ports for factor in graph.generators]
     for w, wire in enumerate(graph.wires):
         if wire.weight is not None:
             arrays.append(wire.entries())

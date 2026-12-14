@@ -1,8 +1,6 @@
 """Complete backend kernel initialization, independent of rule discovery."""
 
 from functools import partial
-from threading import RLock
-from weakref import WeakSet
 
 import numpy as np
 
@@ -11,20 +9,8 @@ from .core_solve import register_core_solve
 from .kron_multi import register_kron_multi
 from .pencils import register_pencils
 from .scans import register_scans
-
-# Declarations and optional backends can load in either order. Bind each shared
-# implementation to the same primitive table that the IR interpreter selected.
-_composites = {}
-_instances = WeakSet()
-_lock = RLock()
-
-
-def register_composite(name, bind):
-    """Add a portable instruction to existing and future backend instances."""
-    with _lock:
-        _composites[name] = bind
-        for backend in _instances:
-            backend.kernels[name] = bind(backend)
+from .sparse import register_sparse
+from .table import KernelTable
 
 
 def _dense_linalg(backend):
@@ -85,6 +71,10 @@ def initialize_kernels(backend, krylov, dtype_of, *, scan):
         from .torch_banded import hermitian_banded_eigh
 
         backend.kernels["hermitian_banded_eigh"] = hermitian_banded_eigh
-    with _lock:
-        backend.kernels.update({name: bind(backend) for name, bind in _composites.items()})
-        _instances.add(backend)
+        from .torch_loops import affine_scan
+
+        backend.kernels["_semiseparable_associative_scan"] = partial(
+            affine_scan, backend.kernels["_semiseparable_scan"]
+        )
+    register_sparse(backend)
+    backend.kernels = KernelTable(backend, backend.kernels)

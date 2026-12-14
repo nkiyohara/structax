@@ -1,6 +1,5 @@
 """Causal linear time-invariant state-space maps."""
 
-from . import rules as rules
 from .algorithms import bilinear_step as bilinear_step
 from .algorithms import zoh_step as zoh_step
 from .operators import LTIStateSpace
@@ -33,3 +32,6 @@ __all__ = [
     "slogdet_lti",
     "logabsdet_lti",
 ]
+
+
+from . import rules as rules

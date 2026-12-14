@@ -9,10 +9,10 @@ the cube of the order.
 
 from importlib import import_module as _import_module
 
-_TOEPLITZ = "structax.structures.toeplitz.operators"
-_BANDS = "structax.structures.block_bands.operators"
-_TRAINS = "structax.structures.tensor_trains"
-_SEMISEPARABLE = "structax.structures._semiseparable.operators"
+_TOEPLITZ = "structax.families.toeplitz.operators"
+_BANDS = "structax.families.block_banded.operators"
+_TRAINS = "structax.families.tensor_train.tensor_trains"
+_SEMISEPARABLE = "structax.families.semiseparable.operators"
 _EXPORTS = {
     "semiseparable": _SEMISEPARABLE,
     "semiseparable_triangular": _SEMISEPARABLE,
@@ -25,11 +25,11 @@ _EXPORTS = {
     "block_circulant": _TOEPLITZ,
     "bttb": _TOEPLITZ,
     "bccb": _TOEPLITZ,
-    "cauchy_like": "structax.structures.displacement.operators",
-    "loewner": "structax.structures.displacement.operators",
-    "toeplitz_to_cauchy_like": "structax.structures.displacement.algorithms",
-    "hodlr": "structax.structures.hierarchical.operators",
-    "hss": "structax.structures.hierarchical.operators",
+    "cauchy_like": "structax.families.displacement.operators",
+    "loewner": "structax.families.displacement.operators",
+    "toeplitz_to_cauchy_like": "structax.families.displacement.algorithms",
+    "hodlr": "structax.families.hierarchical.operators",
+    "hss": "structax.families.hierarchical.operators",
     "block_banded": _BANDS,
     "block_bidiagonal": _BANDS,
     "block_tridiagonal": _BANDS,
@@ -37,8 +37,8 @@ _EXPORTS = {
     "periodic_block_tridiagonal": _BANDS,
     "inverse_blocks": _BANDS,
     "CyclicReduction": "structax.methods",
-    "tiled_kernel": "structax.structures.tiled",
-    "convolution": "structax.structures.tiled",
+    "tiled_kernel": "structax.families.tiled.tiled",
+    "convolution": "structax.families.tiled.tiled",
     "tensor_train": _TRAINS,
     "tensor_train_vector": _TRAINS,
     "tensor_train_add": _TRAINS,

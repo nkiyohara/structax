@@ -560,3 +560,6 @@ class Cost:
             '<th scope="col">Depth</th>'
             f"</tr></thead><tbody>{rows}</tbody></table>{sizes}</div>"
         )
+
+
+PLAN_TYPES = (_Log2,)

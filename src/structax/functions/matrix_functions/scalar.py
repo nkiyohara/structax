@@ -65,6 +65,9 @@ class _ScalarFunction(MatrixFunction):
         return kernels.ones(values.shape, dtype=values.dtype, like=values) * float("nan")
 
 
+SCALAR_DESCRIPTOR = _ScalarFunction
+
+
 def matrix_function(name, fn, *, derivative=None, domain="all", reference=None, taylor=None):
     """Define a scalar function whose call on an operator constructs f(A).
 

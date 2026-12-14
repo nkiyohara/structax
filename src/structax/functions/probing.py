@@ -9,6 +9,9 @@ import numpy as np
 
 from .. import kernels
 from ..backends import register_kinds
+from ..calculus.derivatives import diagonal_pullback
+from ..calculus.named import operator_product
+from ..calculus.tangents import diagonal_tangent
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask
@@ -21,9 +24,6 @@ from ..operators import (
 )
 from ..queries import DiagonalEntries, apply, working_precision
 from ..rules.core import Pullback, derivative, reduction, tangent
-from ..rules.derivatives import diagonal_pullback
-from ..rules.named import operator_product
-from ..rules.tangents import diagonal_tangent
 
 
 def _builder():

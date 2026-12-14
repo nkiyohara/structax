@@ -1,6 +1,8 @@
 """Eigenpair rules for Hermitian and general operators."""
 
 from ... import checks, kernels
+from ...calculus.named import apply_preconditioner, ritz_count, start_vector
+from ...calculus.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
 from ...errors import Unsupported
 from ...ir import ask, guard, measure, require, verify_promise
 from ...methods import LOBPCG, Arnoldi, Lanczos, tolerance
@@ -9,10 +11,8 @@ from ...properties import hermitian, normal
 from ...queries import complex_dtype, diagonal, real_dtype, working_precision
 from ...result import Status
 from ...rules import forms as factored_forms
-from ...rules.closure import as_original
 from ...rules.core import properties_of, reduction
-from ...rules.named import apply_preconditioner, ritz_count, start_vector
-from ...rules.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
+from ...rules.forwarding import as_original
 from ._common import (
     _GOLUB,
     _KRYLOV_SCHUR,

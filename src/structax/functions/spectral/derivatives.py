@@ -1,11 +1,11 @@
 """Tangents and pullbacks of eigenpairs and singular triplets."""
 
 from ... import checks, kernels
+from ...calculus.derivatives import operator_variation
 from ...errors import Unsupported
 from ...ir import ask, guard, require
 from ...queries import solve
 from ...rules.core import Pullback, derivative, tangent
-from ...rules.derivatives import operator_variation
 from ._common import _action, _adjoint, _at_pivot, _nonzero, _phase_pivot
 from .queries import Eigenpairs, SingularTriplets
 from .svd import diagonal_metric_triplets, metric_singular_triplets

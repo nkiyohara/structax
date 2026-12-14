@@ -18,7 +18,7 @@ from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import map_container
 from ..ir import Diagram, Program, Value, run
-from ..ir.runtime import run_batch
+from ..ir.runtime import run_batch, validate_execution
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..methods import Method
@@ -61,7 +61,14 @@ def clear_plan_caches():
 
 
 @lru_cache(maxsize=128)
-def _compile_plan(structure, rules, limits, verify_residuals, default_dtype):
+def _compile_plan(structure, rules, limits, verify_residuals, default_dtype, binding=None):
+    """Include the immutable execution environment in the static cache key."""
+    environment = binding or rules.bind(by_name(structure.backend))
+    with environment.use():
+        return _build_plan(structure, rules, limits, verify_residuals, default_dtype)
+
+
+def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
     graph = search(
         structure, rules, limits, verify_residuals=verify_residuals, default_dtype=default_dtype
     )
@@ -195,7 +202,10 @@ class Plan:
         """Compile flat numerical calls while binding shared query inputs on the host.
 
         Keywords go to `jax.jit` or `torch.compile`. NumPy has no compiler; its
-        compiled plan runs this plan, behind the same interface.
+        compiled plan runs this plan, behind the same interface. On compiler
+        backends the selected instructions must support compilation. An
+        unsupported choice raises Unsupported before tracing. To search for
+        alternatives, plan with rules.with_kernels(rules.kernels, mode="compiled").
         """
         if self.backend.name == "jax":
             from jax import jit as compile_call
@@ -203,6 +213,7 @@ class Plan:
             from torch import compile as compile_call
         else:
             return CompiledPlan(self, self._call, self._batch_records)
+        validate_execution(self._program, self.rules.bind(self.backend), mode="compiled")
         return CompiledPlan(
             self,
             compile_call(self._call, **kwargs),
@@ -377,7 +388,7 @@ class Plan:
 
     def _prepare_binding(self):
         if self._layout.backend == "torch":
-            from ._torch import trace_flat_call
+            from .torch_capture import trace_flat_call
 
             object.__setattr__(self, "_bind_tensors", torch_input_binding(self._layout))
             object.__setattr__(self, "_call", trace_flat_call(self._call))
@@ -421,7 +432,12 @@ class Plan:
             self._program.results[: len(records)], records, strict=True
         ):
             diagnostics = dict(zip((n for n, _ in template.diagnostics), measured, strict=True))
-            answer = Result(value, status, Diagnostics(**diagnostics), _masked=True)
+            axes = ("batch",) * len(queries.shape) if isinstance(queries, Batch) else ()
+            if template.status.shape:
+                axes += ("column",)
+            answer = Result(
+                value, status, Diagnostics(**diagnostics), _masked=True, status_axes=axes
+            )
             answers.append(answer)
         template = self._layout.tree if isinstance(queries, Batch) else queries
         return _pack(template, iter(answers))
@@ -456,6 +472,11 @@ class Plan:
     @property
     def _program(self) -> Program:
         return self._assembled.program
+
+    @property
+    def factorizations(self):
+        """Producer, source, parts and status references for each retained factorization."""
+        return _snapshot(self._assembled.witnesses())
 
     @property
     def _forms(self) -> Mapping:
@@ -709,6 +730,7 @@ class CompiledPlan:
 
     def results(self, queries, /) -> ResultTree:
         """Answer queries of the plan's structure through the compiled program."""
+        self.plan.rules.bind(self.plan.backend).check_current()
         return self.plan._answer_queries(queries, call=self._call, batch_call=self._batch_call)
 
     def explain(
@@ -741,8 +763,8 @@ def _snapshot(value):
         if isinstance(item, (Value, Rule)):
             memo[id(item)] = item
         elif is_dataclass(item) and not isinstance(item, type):
-            for field in fields(item):
-                visit(getattr(item, field.name))
+            for descriptor in fields(item):
+                visit(getattr(item, descriptor.name))
         elif isinstance(item, dict):
             for key, part in item.items():
                 visit(key)

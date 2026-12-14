@@ -180,7 +180,7 @@ def inline_generators(network, replacements):
         start = len(wires)
         labels = range(start, start + len(replacement.wires))
         wires.extend(replacement.wires)
-        nodes.extend(f.rewire(labels) for f in replacement._generators)
+        nodes.extend(f.rewire(labels) for f in replacement.generators)
         joins.extend(
             zip(
                 node.ports,

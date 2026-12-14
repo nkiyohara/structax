@@ -1,0 +1,108 @@
+"""Common query rules, in deterministic tie-breaking order."""
+
+from ..algebra import Axis, Signature, TensorNetwork, TensorSpace
+from ..algebra.network import TensorSlice
+from ..algebra.nodes import CHECKPOINT_RECORDS
+from ..calculus import derivatives, facts, soundness, tangents
+from ..operators import (
+    AppliedFunction,
+    Dense,
+    Factored,
+    FixedExpression,
+    FunctionVariation,
+    Guarded,
+    Identity,
+    ImagPart,
+    Inverse,
+    MatrixFunction,
+    NullSpace,
+    Product,
+    Pseudoinverse,
+    RealPart,
+    SingularValueFunction,
+    Sum,
+    Zero,
+)
+from ..operators.base import Oriented
+from ..operators.expressions import ActionVariation
+from ..properties import Property
+from ..rules.codecs import Codecs
+from ..rules.core import Rules
+from . import (
+    cancellation,
+    closure,
+    condition,
+    factorizations,
+    identities,
+    least_squares,
+    named,
+    norms,
+    protocols,
+    randnla,
+    sampling,
+    schur,
+    shifted_spectral,
+    spectral,
+    structured,
+    unitary_algebra,
+)
+
+RULES = (
+    identities.rules
+    + factorizations.roots
+    + factorizations.materializations
+    + factorizations.joint
+    + closure.rules
+    + structured.rules
+    + schur.rules
+    + spectral.rules
+    + named.rules
+    + facts.rules
+    + derivatives.rules
+    + tangents.rules
+    + unitary_algebra.rules
+    + sampling.rules
+    + least_squares.rules
+    + shifted_spectral.rules
+    + norms.rules
+    + soundness.rules
+    + cancellation.rules
+    + condition.rules
+    + randnla.rules
+    + protocols.rules
+)
+
+core_rules = Rules(RULES)
+KERNELS = shifted_spectral.KERNELS
+
+
+CODECS = Codecs(
+    builtin=(
+        Property,
+        Dense,
+        Identity,
+        Zero,
+        Oriented,
+        Guarded,
+        MatrixFunction,
+        SingularValueFunction,
+        ImagPart,
+        RealPart,
+        Factored,
+        NullSpace,
+        Pseudoinverse,
+        Inverse,
+        FunctionVariation,
+        ActionVariation,
+        FixedExpression,
+        AppliedFunction,
+        Product,
+        Sum,
+        Axis,
+        Signature,
+        TensorSpace,
+        TensorNetwork,
+        TensorSlice,
+        *CHECKPOINT_RECORDS,
+    )
+)

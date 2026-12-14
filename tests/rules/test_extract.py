@@ -10,6 +10,8 @@ import pytest
 
 import structax as stx
 from structax import kernels
+from structax.families.block import algebra as structured
+from structax.generic import closure
 from structax.ir import Value
 from structax.ir.program import deepest_repeats
 from structax.operators import Diagonal, Product, Sum, mapped_direct_sum
@@ -21,16 +23,7 @@ from structax.planner.internal_queries import JointQuery
 from structax.planner.search import search
 from structax.planner.structure import separate_inputs
 from structax.queries import Apply, DiagonalEntries, Trace
-from structax.rules import (
-    Rules,
-    ask,
-    closure,
-    factorization,
-    guard,
-    reduction,
-    require,
-    structured,
-)
+from structax.rules import Rules, ask, factorization, guard, reduction, require
 from structax.rules import (
     forms as factored_forms,
 )

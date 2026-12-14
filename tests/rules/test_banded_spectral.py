@@ -12,6 +12,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import by_name, use_backend
+from structax.kernels import describe
 from structax.kernels.banded_spectral import (
     block_cyclic_selected,
     block_cyclic_slogdet,
@@ -19,7 +20,6 @@ from structax.kernels.banded_spectral import (
     hermitian_banded_eigh,
     secular_eigh,
 )
-from structax.kernels.declare import describe
 from structax.structures.block_bands import block_banded, block_tridiagonal, inverse_blocks
 
 RULES = stx.default_rules

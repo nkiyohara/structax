@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from functools import reduce
 from itertools import pairwise
@@ -14,6 +14,7 @@ import numpy as np
 from .. import kernels
 from ..backends import arithmetic_dtype, backend_of, canonical_dtype
 from ..fields import ShapeOnlyArray, map_leaves
+from ..kernels.callbacks import ActionCallback, OperatorFactory
 from ..properties import (
     Property,
     assume,
@@ -253,11 +254,11 @@ def sparse(
 
 
 def linear(
-    function: Callable[..., Array],
+    function: ActionCallback,
     shape: tuple[int, int],
     dtype: DType,
     *properties: Property,
-    adjoint: Callable[..., Array] | None = None,
+    adjoint: ActionCallback | None = None,
     inputs: Sequence[Array] = (),
 ) -> Operator:
     """A map known only by its action, called as `function(x, *inputs)`.
@@ -295,12 +296,12 @@ def _product_on_support(factors):
             if isinstance(part, Entrywise):
                 while (
                     kept
-                    and isinstance(kept[-1], Selection)
+                    and kept[-1].axis_support is not None
                     and kept[-1].orientation in ("plain", "conjugate")
                 ):
                     part = part._on_support(kept.pop())
             elif (
-                isinstance(part, Selection)
+                part.axis_support is not None
                 and part.orientation in ("transpose", "adjoint")
                 and kept
                 and isinstance(kept[-1], Entrywise)
@@ -330,7 +331,7 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
     factors = tuple(part for factor in factors for part in _factors(factor))
     if len(factors) == 1:
         return factors[0]
-    if not any(isinstance(part, (Identity, Orthonormal, DFT, DST)) for part in factors):
+    if not any(part.intrinsic_isometry or part.basis_matrix is not None for part in factors):
         return _product_on_support(factors)
     suffix = [None]
     for part in reversed(factors):
@@ -341,13 +342,13 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
     for part in factors:
         rest_dtype = suffix.pop()
         # An index map stores its unit coefficients' dtype as metadata.
-        if isinstance(part, (Selection, Permutation)) and remaining:
+        if part.index_storage is not None and remaining:
             previous = remaining[-1]
             if isinstance(previous, Identity) and not previous.properties:
                 remaining.pop()
                 part = replace(part, scalar_type=promote_dtypes(previous.dtype, part.dtype))
         if isinstance(part, Identity) and not part.properties:
-            if remaining and isinstance(remaining[-1], (Selection, Permutation)):
+            if remaining and remaining[-1].index_storage is not None:
                 previous = remaining[-1]
                 remaining[-1] = replace(
                     previous, scalar_type=promote_dtypes(previous.dtype, part.dtype)
@@ -357,11 +358,9 @@ def multi_dot(operators: Sequence[Operator]) -> Operator:
             if _same_dtype(promote_dtypes(retained_dtype, rest_dtype), dtype):
                 continue
         retained_dtype = promote_dtypes(retained_dtype, part.dtype)
-        if remaining and isinstance(part, (Orthonormal, DFT, DST)):
+        if remaining and part.intrinsic_isometry and not isinstance(part, Identity):
             preceding = remaining[-1]
-            if same(preceding, part.H) and (
-                _square(part) or part.orientation in ("plain", "conjugate")
-            ):
+            if same(preceding, part.H):
                 remaining.pop()
                 continue
         remaining.append(part)
@@ -476,9 +475,9 @@ def multiply(a: Operator, b: Operator) -> Operator:
     require_operator("multiply", b)
     if not _aligned(a.shape, b.shape):
         raise ValueError("entrywise multiplication requires equal shapes")
-    if isinstance(a, Sparse) and isinstance(b, Entrywise):
+    if a.entry_support is not None and isinstance(b, Entrywise):
         return b._on_support(a)
-    if isinstance(b, Sparse) and isinstance(a, Entrywise):
+    if b.entry_support is not None and isinstance(a, Entrywise):
         return a._on_support(b)
     if (
         isinstance(a, Kronecker)
@@ -659,7 +658,7 @@ def dst(n: int) -> Operator:
     return DST(n)
 
 
-def mapped_direct_sum(function: Callable[..., Operator], *arrays: Array) -> Operator:
+def mapped_direct_sum(function: OperatorFactory[Operator], *arrays: Array) -> Operator:
     """The direct sum of `function(a₀[i], a₁[i], …)` for every i, where every array has
     the same leading axis. `function` is called once, to learn the structure of a block;
     the arrays are stored whole. `function` may only arrange the slices into an operator:
@@ -700,7 +699,7 @@ def inv(a: Operator) -> Operator:
         return a
     if isinstance(a, Inverse):
         result = a.operand
-    elif unitary in a.properties or isinstance(a, (Permutation, Orthonormal, DFT, DST)):
+    elif unitary in a.promises or a.intrinsic_unitary:
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
         result = kron(*(inv(factor) for factor in a.factors))
@@ -765,7 +764,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
             return a.T
         if min(map(int, a.shape)) == 0:
             return Zero(a.shape[::-1], a.dtype)
-        if isinstance(a, (Identity, Orthonormal, Permutation, DFT, DST)):
+        if isinstance(a, Identity) or a.basis_storage is not None:
             if rtol is None or rtol < 1:
                 return a.H
             return Zero(a.shape[::-1], _inexact_kind(a.dtype))
@@ -798,12 +797,16 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
     """
     require_operator("null_space", a)
     rank = spectral_rank(a, rtol, rank)
-    if not a.properties:
+    if a.intrinsic_unitary and rank in (None, a.shape[1]) and not a.stored_statuses:
+        n = a.shape[1]
+        dtype = _inexact_kind(a.dtype)
+        return identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
+    if not a.promises:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
             return identity(n, dtype=dtype)
-        if isinstance(a, (Identity, Permutation, DFT, DST)) and rank in (None, n):
+        if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
             return (
                 identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
             )

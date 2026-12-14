@@ -330,3 +330,15 @@ def test_invalid_axis_positions():
         tensor_sum(x, (0, -2))
     with pytest.raises(ValueError, match="rank 2"):
         tensor_sum(x, 2)
+
+
+@pytest.mark.parametrize("reduce", [stx.sum, stx.mean])
+def test_tensorized_reductions_do_not_form_the_kronecker_matrix(reduce):
+    a, b = np.arange(6.0).reshape(2, 3), np.arange(20.0).reshape(4, 5)
+    with stx.use_backend("numpy"):
+        op = stx.kron(stx.dense(a), stx.dense(b))
+        query = reduce(op, axis=(2, 3))
+        value = stx.compute(query, limits=stx.Limits(max_dense_entries=8))
+        reference = np.kron(a, b).reshape(2, 4, 3, 5)
+        expected = (np.sum if reduce is stx.sum else np.mean)(reference, axis=(2, 3))
+        np.testing.assert_allclose(value, expected)

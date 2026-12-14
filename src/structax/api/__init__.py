@@ -6,14 +6,19 @@ price plans with a `CostModel`, or to find repeated factorizations with
 `stx.record_plans`. `Plan.diagram()` and `ComputeFunction.diagram()` draw a plan.
 """
 
+from ..backends import register_kinds as _register_kinds
 from ..ir import Diagram
 from ..kernels.cost import Cost
 from ..limits import CostModel, HardwareProfile
 from ..planner.structure import Batch
 from ..result import worst_status
+from ..rules.library import Library as Library
+from ..rules.library import Provider as Provider
 from ..structure_suggestion import StructureSuggestion
 from ._types import QueryTree, ResultTree
 from .calibrate import calibrate_hardware as calibrate_hardware
+from .defaults import default_codecs as default_codecs
+from .defaults import default_library as default_library
 from .domain_functions import DomainFunction
 from .entry import (
     ComputeFunction,
@@ -57,3 +62,5 @@ __all__ = [
     "StructureSuggestion",
     "worst_status",
 ]
+
+_register_kinds(Batch)

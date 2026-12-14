@@ -55,7 +55,7 @@ equal expressions remain choices for rewrite rules.
 
 ## 2. Rules that could apply
 
-A rule is one fact of numerical linear algebra, written as a function. There are 910
+A rule is one fact of numerical linear algebra, written as a function. There are 913
 of them. This is the rule for solving with a diagonal:
 
 ```py
@@ -445,7 +445,7 @@ y = jnp.ones(200)
 
 K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
 x = stx.results(stx.inv(K) @ y)
-print(x.status_name, bool(x.diagnostics.backward_error < 1e-15))
+print(x.status_name, bool(x.diagnostics.backward_error < 1e-13))
 
 broken = stx.diag(-d, stx.positive_definite) + stx.low_rank(U)  # the promise is false
 x = stx.results(stx.inv(broken) @ y)

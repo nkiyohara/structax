@@ -55,7 +55,7 @@ def test_compound_shares_factorization_without_ambient_formation(compound, monke
         shapes.append(value.shape)
         return value
 
-    monkeypatch.setitem(kernels, "einsum", record_shape)
+    monkeypatch.setattr(by_name("numpy"), "kernels", {**kernels, "einsum": record_shape})
     n = len(compound[-1])
     with stx.use_backend("numpy"):
         queries = compound_queries(*compound)
@@ -367,9 +367,9 @@ def test_checked_status_and_optional_residual(tensor):
 
 @pytest.mark.parametrize("form", ["lu", "qr", "eigh", "cholesky", "schur"])
 def test_explicit_decompositions(form):
-    from structax.rules.factorizations import cholesky, eigh, lu, qr
-    from structax.rules.protocols import contract_operator
-    from structax.rules.schur import schur_factorization
+    from structax.families.dense import cholesky, eigh, lu, qr
+    from structax.generic.protocols import contract_operator
+    from structax.generic.schur import schur_factorization
 
     decompositions = {
         "lu": (lu, factored_forms.solvable, stx.full_column_rank),
@@ -482,7 +482,7 @@ def test_selected_pairwise_order(monkeypatch):
             products.append(sorted(result.shape))
         return result
 
-    monkeypatch.setitem(kernels, "einsum", record)
+    monkeypatch.setattr(by_name("numpy"), "kernels", {**kernels, "einsum": record})
     with stx.use_backend("numpy"):
         plan = stx.plan(query, limits=Limits(max_dense_entries=12 * 3))
         binary = [ins for ins in plan._program.body if ins.op == "einsum" and len(ins.inputs) == 2]

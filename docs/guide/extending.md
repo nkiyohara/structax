@@ -7,6 +7,49 @@ do not need it to use Structax. [How it works](../concepts/how-it-works.md) expl
 how the planner combines rules, and [contributing](https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md)
 explains how to propose one for the library.
 
+## Start with an operator
+
+A frozen dataclass derived from `stx.Operator` can implement just `shape`,
+`dtype` and `matvec(x)`. The default traversal reads declared fields, treats
+array contents as dynamic and preserves repeated operands. For example, the
+following map accepts a rectangular array.
+
+```python
+from dataclasses import dataclass
+
+import numpy as np
+import structax as stx
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class Stored(stx.Operator):
+    entries: object
+
+    @property
+    def shape(self):
+        return self.entries.shape
+
+    @property
+    def dtype(self):
+        return self.entries.dtype
+
+    def matvec(self, x):
+        return self.entries @ x
+
+
+with stx.use_backend("numpy"):
+    a = Stored(np.arange(6.0).reshape(2, 3))
+    x = np.ones(3)
+    result = stx.compute(a @ x, limits=stx.Limits(max_dense_entries=0))
+    np.testing.assert_allclose(result, [3.0, 12.0])
+```
+
+`a.H` represents the adjoint. Execution needs an oriented action or an
+applicable rule. For a composite operator, implement `action(x, apply_operand)`
+to delegate child calls. The optional `norm_bounds()` returns
+`structax.operators.NormBounds(lower=..., upper=...)` for the induced
+2-norm. Either endpoint may be unknown. `norm_bound()` reads the upper one.
+
 ## Rules are functions
 
 A rule is a function whose docstring states the mathematics. The decorators in
@@ -15,6 +58,9 @@ A rule is a function whose docstring states the mathematics. The decorators in
 | Decorator | What the rule does | Example |
 |---|---|---|
 | `rewrite` | Offers an equal expression to choose from | Woodbury, block elimination |
+| `recognition` | Reads parts already present in storage | A stored triangle |
+| `preconditioner` | Offers a candidate to an iterative solve | A diagonal approximation |
+| `variation` | Gives a real-linear map for both AD directions | A product rule |
 | `factorization` | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
 | `reduction` | Answers a query from smaller queries | $(A B) x = A (B x)$ |
 | `fact` | Infers a property | $X X^{\mathsf H}$ is positive semidefinite |
@@ -22,8 +68,8 @@ A rule is a function whose docstring states the mathematics. The decorators in
 | `derivative` | Gives the cotangent of a query | The adjoint solve for a solve |
 | `tangent` | Gives the tangent of a query | $\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ |
 
-`when=` lists every property the rule assumes, and `proof=` names the Lean theorem for
-its identity. Rules are values: a `Rules` set is passed to `stx.plan` or `stx.compute`,
+`when=` lists the properties the rule assumes. Use `theorem=` to name the
+Lean theorem for an identity. Existing `proof=` declarations remain valid. Rules are values: a `Rules` set is passed to `stx.plan` or `stx.compute`,
 and nothing is registered globally. `stx.default_rules.extend(rule)` adds a rule, and
 `.without("name")` removes one. `Rules.of_kind(...)`, `Rules.equivalences` and
 `Rules.fusion_rules` list the rules of a set by kind.
@@ -40,6 +86,78 @@ and nothing is registered globally. `stx.default_rules.extend(rule)` adds a rule
 | `FactoredForm(name, parts)` | `structax.rules.forms` | Names the form a `factorization` produces, so that queries can be answered from its parts |
 | `norm_witness(v)` | `structax.rules` | Supplies directions for an independent least-squares check |
 | `estimate(flops, operand_bytes, instructions)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
+
+## Scope a provider
+
+Define a form with `FactoredForm(id="vendor.form", version=1, part_names=("basis",))`.
+A `recognition` rule reads a tuple of existing parts without computing arrays.
+A `factorization` rule pays for the work of producing the representation.
+`plan.factorizations` describes the retained forms, their sources, producers
+and status values. A rule can decline an instance with `Unsupported`.
+`Rules.finalize()` detects invalid declarations. A matched body that violates
+its contract raises `RuleError`.
+
+Structural patterns live in `structax.rules.patterns`. A pattern such as
+`u @ Factors("middle") @ u.H` with `u = Var("u")` binds an ordered gap between
+two occurrences of one operand. Use static predicates such as `u.square` as
+pattern guards. A keyword-only `bindings` argument receives the named matches.
+
+A library selects rules, kernels and checkpoint codecs together. Use
+`stx.Library.compose(stx.default_library, provider)` to extend the installed
+defaults. A provider can contribute just one of these collections. Here the
+operator supplies its own action and the provider supplies its wire identity.
+
+```python
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import structax as stx
+from structax.serialization import Codecs, codec, load_plan, save_plan
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class Stored(stx.Operator):
+    entries: object
+
+    @property
+    def shape(self):
+        return self.entries.shape
+
+    @property
+    def dtype(self):
+        return self.entries.dtype
+
+    def matvec(self, x):
+        return self.entries @ x
+
+
+provider = stx.Provider(
+    "vendor.stored", 1, codecs=Codecs(codec(Stored, id="vendor.Stored", version=1))
+)
+library = stx.Library.compose(stx.default_library, provider)
+with stx.use_backend("numpy"), TemporaryDirectory() as directory:
+    path = Path(directory) / "plan.json"
+    query = Stored(np.arange(6.0).reshape(2, 3)) @ np.ones(3)
+    plan = stx.plan(query, library=library, limits=stx.Limits(max_dense_entries=0))
+    save_plan(plan, path)
+    restored = load_plan(path, library=library)
+    np.testing.assert_allclose(restored(query), [3.0, 12.0])
+```
+
+Recreate the same provider contracts before loading in a fresh process.
+Checkpoint files cannot import provider packages. Pass the same `library=`
+for saving and loading operators, and when calling `cost`, `explain`, `factor`
+or `to_dense`. The existing `rules=` and `codecs=` arguments
+still work. With an explicit library, the rules must be its rule object and the
+codecs must match its complete collection.
+
+A kernel's `config` holds immutable instance settings. Keep input arrays in
+the query tree. Version changes to external helpers, or choose `portable=False`
+to restrict reuse to the live binding. When targeting nested transformations,
+declare the whole ordered combination in `combinations` and request it through
+`rules.with_kernels(kernels, mode=...)`. Every dependency must support it.
 
 ## A fact
 

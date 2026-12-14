@@ -297,7 +297,20 @@ with `errors="raise"` or `Result.unwrap()`, or for a failed integer or boolean a
       heading_level: 3
       show_root_full_path: false
 
-::: structax.rules.core_rules
+### `core_rules` { #structax.rules.core_rules }
+
+`structax.rules.core_rules` contains the shared inference rules. In v0.3.3
+the low-rank, Kronecker, periodic circulant and matrix function specializations
+moved to their providers. If you relied on them via `core_rules`, use
+`structax.default_rules` for the full installed selection. [Compose a library](../guide/extending.md) to bind rules, kernels
+and codecs together.
+
+::: structax.rules.library.Library
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rules.library.Provider
     options:
       heading_level: 3
       show_root_full_path: false

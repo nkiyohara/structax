@@ -121,8 +121,13 @@ C = rng.standard_normal((m, n))
 E = rng.standard_normal((m, n))
 
 
+@stx.compute
+def polar_factor(g):
+    return stx.dense_entries(stx.polar(stx.dense(g)))
+
+
 def alignment(g):
-    q = stx.compute(stx.dense_entries(stx.polar(stx.dense(g))))
+    q = polar_factor(g)
     return jnp.sum(jnp.asarray(C) * q)
 
 
@@ -180,12 +185,17 @@ def loss(w):
     return -jnp.mean(jnp.sum(Y * jax.nn.log_softmax(A @ w, axis=1), axis=1))
 
 
+@stx.compute
+def direction(metric, gradient):
+    return stx.inv(metric) @ gradient
+
+
 def natural_step(w):
     e = residuals(w)
     g = (A.T @ e).reshape(-1) / N
     J = stx.rowwise_kron(jnp.asarray(A), e)
     fisher = J.H @ J / N + damping * stx.identity(d * c)
-    return stx.compute(stx.inv(fisher) @ g).reshape(d, c)
+    return direction(fisher, g).reshape(d, c)
 
 
 def kronecker_step(w):
@@ -194,7 +204,7 @@ def kronecker_step(w):
     root = np.sqrt(damping)
     left = stx.dense(jnp.asarray(A.T @ A / N + root * np.eye(d)))
     right = stx.dense(e.T @ e / N + root * jnp.eye(c))
-    return stx.compute(stx.inv(stx.kron(left, right)) @ g).reshape(d, c)
+    return direction(stx.kron(left, right), g).reshape(d, c)
 
 
 w0 = jnp.zeros((d, c))
@@ -265,12 +275,17 @@ queries = jnp.asarray(rng.standard_normal((T, k)))
 inputs = jnp.asarray(rng.standard_normal((T, 3)))
 
 
+@stx.compute
+def response(op, inputs, state):
+    return state_response(op, inputs, initial_state=state)
+
+
 def run(gates, chunk):
     state, outputs = jnp.zeros((k, 3)), []
     for lo in range(0, T, chunk):
         part = slice(lo, lo + chunk)
         op = causal_state_space(gates[part], keys[part], queries[part])
-        y, state = stx.compute(state_response(op, inputs[part], initial_state=state))
+        y, state = response(op, inputs[part], state)
         outputs.append(y)
     return jnp.concatenate(outputs), state
 

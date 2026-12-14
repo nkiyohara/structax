@@ -6,8 +6,8 @@ import pytest
 import structax as stx
 from structax.algebra import evaluate_dense
 from structax.egraph import saturate_operators
+from structax.families.tensor_network import tensor_network_rewrites as rewrites
 from structax.operators import Diagonal, Inverse, Kronecker, Product, Sum, guard_operator, same
-from structax.rules import tensor_network_rewrites as rewrites
 
 
 def test_small_batch_sum_exposes_one_compound_bond():

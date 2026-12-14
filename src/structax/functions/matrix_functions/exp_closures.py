@@ -6,6 +6,7 @@ from math import log
 import numpy as np
 
 from ... import kernels
+from ...calculus import derivatives, protocols, tangents
 from ...checks import tolerance
 from ...ir import ask, guard, require, verify_promise
 from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
@@ -38,10 +39,9 @@ from ...queries import (
     trace,
     working_precision,
 )
-from ...rules import derivatives, protocols, tangents
-from ...rules.closure_det import logabsdet_exp
 from ...rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
 from ...rules.forwarding import as_original, forward_query
+from ..determinant import logabsdet_exp
 from .derivatives import matrix_function_pullback, matrix_function_tangent
 from .scalar import expm
 from .schur_parlett import function_result
