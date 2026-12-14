@@ -2582,6 +2582,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.api.Plan.program" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;program
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.api.Plan.explain" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4777,6 +4788,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;diagram
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.api.Plan.program" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;program
       </span>
     </span>
   </a>
@@ -8964,6 +8986,146 @@ program instead.</p>
 <div class="doc doc-object doc-function">
 
 
+<h4 id="structax.api.Plan.program" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">program</span>
+
+
+<a href="#structax.api.Plan.program" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">program</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">checks</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"summary"</span><span class="p">,</span> <span class="s2">"full"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"summary"</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">derivative</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"reverse"</span><span class="p">,</span> <span class="s2">"forward"</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">input_names</span><span class="p">:</span> <span class="n"><span title="collections.abc.Sequence">Sequence</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">output_names</span><span class="p">:</span> <span class="n"><span title="collections.abc.Sequence">Sequence</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.ir.ProgramText">ProgramText</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Show the plan as experimental, display-only SSA without executing it.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>checks</code>
+            </td>
+            <td>
+                  <code><span title="typing.Literal">Literal</span>[&#39;summary&#39;, &#39;full&#39;]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>"summary"</code> omits check instructions. <code>"full"</code> includes checks,
+diagnostics and statuses.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;summary&#39;</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>derivative</code>
+            </td>
+            <td>
+                  <code><span title="typing.Literal">Literal</span>[&#39;reverse&#39;, &#39;forward&#39;] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>"reverse"</code> or <code>"forward"</code> to show the derivative program.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>input_names</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="str">str</span>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Labels for the inputs, including derivative seeds, in order.
+Repeated labels receive numeric suffixes. Internal registers skip input names.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>output_names</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Sequence">Sequence</span>[<span title="str">str</span>] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Labels for the outputs, in order.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.ir.ProgramText">ProgramText</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A <code>ProgramText</code> for notebooks or text files. No parser or round trip is</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="structax.ir.ProgramText">ProgramText</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>promised. Never use a hash of the SSA text as a verification fingerprint.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h4 id="structax.api.Plan.explain" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">explain</span>
 
@@ -9192,7 +9354,7 @@ plan's inspection methods and properties are available here by the same names.</
 
         <p>A query builder that runs its queries when called.</p>
 <p>It keeps the builder's name, signature and documentation, and exposes the
-builder's results, plan, explanation, cost and diagram for the same arguments.
+builder's results, plan, explanation, cost, diagram and program for the same arguments.
 In a class it binds to an instance like a function. It copies and pickles
 like one as well: by name where it is defined in a module or class, and
 with its instance when bound.</p>
