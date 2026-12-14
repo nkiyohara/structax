@@ -4098,7 +4098,7 @@ the cube of the order.</p>
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">block_shape</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">,</span> <span class="n"><span title="int">int</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.block_bands.operators.BlockBanded">BlockBanded</span></span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.block_banded.operators.BlockBanded">BlockBanded</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4125,7 +4125,7 @@ the cube of the order.</p>
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.block_bands.operators.BlockBanded">BlockBanded</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.block_banded.operators.BlockBanded">BlockBanded</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4231,7 +4231,7 @@ be Hermitian too.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="structax.structures.block_bands.operators.BlockBanded">BlockBanded</span></code>
+                  <code><span title="structax.families.block_banded.operators.BlockBanded">BlockBanded</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4379,8 +4379,8 @@ matrices with corners. The <code>core_properties</code> apply before adding the 
 
 <a href="#structax.structures.block_bands.operators.inverse_blocks" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">inverse_blocks</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.structures.block_bands.operators.BlockBanded">BlockBanded</span></span><span class="p">,</span> <span class="n">offset</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.block_bands.operators.InverseBlocks">InverseBlocks</span></span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.families.block_banded.operators.BlockBanded">BlockBanded</span></span><span class="p">,</span> <span class="n">offset</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.block_banded.operators.InverseBlocks">InverseBlocks</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4464,7 +4464,7 @@ matrices with corners. The <code>core_properties</code> apply before adding the 
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span> <span class="n">row</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.toeplitz.operators.BlockToeplitz">BlockToeplitz</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.toeplitz.operators.BlockToeplitz">BlockToeplitz</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4491,7 +4491,7 @@ matrices with corners. The <code>core_properties</code> apply before adding the 
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.toeplitz.operators.BlockCirculant">BlockCirculant</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.toeplitz.operators.BlockCirculant">BlockCirculant</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4516,7 +4516,7 @@ matrices with corners. The <code>core_properties</code> apply before adding the 
 
   
       dataclass
-   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span> <span class="n">shape</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.toeplitz.operators.BTTB">BTTB</span></span>
+   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span> <span class="n">shape</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.toeplitz.operators.BTTB">BTTB</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4541,7 +4541,7 @@ matrices with corners. The <code>core_properties</code> apply before adding the 
 
   
       dataclass
-   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.toeplitz.operators.BCCB">BCCB</span></span>
+   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.toeplitz.operators.BCCB">BCCB</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4569,7 +4569,7 @@ matrices with corners. The <code>core_properties</code> apply before adding the 
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.displacement.operators.CauchyLike">CauchyLike</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.displacement.operators.CauchyLike">CauchyLike</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4627,7 +4627,7 @@ node and the same number of columns.</p>
 
 
 <a href="#structax.structures.displacement.algorithms.toeplitz_to_cauchy_like" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">toeplitz_to_cauchy_like</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.operators.Toeplitz">Toeplitz</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.displacement.operators.CauchyLike">CauchyLike</span></span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">toeplitz_to_cauchy_like</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.operators.Toeplitz">Toeplitz</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.displacement.operators.CauchyLike">CauchyLike</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4655,7 +4655,7 @@ node and the same number of columns.</p>
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.hierarchical.operators.HODLR">HODLR</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.hierarchical.operators.HODLR">HODLR</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4697,7 +4697,7 @@ not be powers of two.</p>
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.hierarchical.operators.HSS">HSS</span></span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.hierarchical.operators.HSS">HSS</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4725,7 +4725,7 @@ next level without a generator or transfer, allowing arbitrary leaf counts.</p>
 
 <a href="#structax.structures.tiled.tiled_kernel" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">tiled_kernel</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">kernel</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">],</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">kernel</span><span class="p">:</span> <span class="n"><span title="structax.kernels.callbacks.TileCallback">TileCallback</span></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">left</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">right</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="o">*</span><span class="n">properties</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Property
@@ -4738,7 +4738,7 @@ next level without a generator or transfer, allowing arbitrary leaf counts.</p>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">parameters</span><span class="p">:</span> <span class="n"><span title="collections.abc.Sequence">Sequence</span></span><span class="p">[</span><span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">bound</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.tiled.TiledKernel">TiledKernel</span></span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.tiled.tiled.TiledKernel">TiledKernel</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4820,7 +4820,7 @@ a complex dtype at the working precision of the kernel.</p>
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4847,7 +4847,7 @@ a complex dtype at the working precision of the kernel.</p>
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4868,8 +4868,8 @@ a complex dtype at the working precision of the kernel.</p>
 
 <a href="#structax.structures.tensor_trains.tensor_train_add" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">tensor_train_add</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4891,8 +4891,8 @@ a complex dtype at the working precision of the kernel.</p>
 
 <a href="#structax.structures.tensor_trains.tensor_train_matmul" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">tensor_train_matmul</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4914,11 +4914,11 @@ a complex dtype at the working precision of the kernel.</p>
 
 <a href="#structax.structures.tensor_trains.tensor_train_round" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">tensor_train_round</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Sum">Sum</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Product">Product</span></span><span class="p">,</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Sum">Sum</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Product">Product</span></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">max_rank</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.tensor_trains.TensorTrain">TensorTrain</span></span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.tensor_train.tensor_trains.TensorTrain">TensorTrain</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5000,9 +5000,9 @@ the symbolic factorization are computed once and reused for every set of values.
   
       dataclass
    (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">ordering</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            SparseOrdering (structax.structures.sparse_direct.analysis.SparseOrdering)" href="./#structax.sparsity.SparseOrdering">SparseOrdering</a></span> <span class="o">|</span> <span class="n"><span title="str">str</span></span> <span class="o">=</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.SparseOrdering.AMD">AMD</span></span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">ordering</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            SparseOrdering (structax.families.sparse.direct.analysis.SparseOrdering)" href="./#structax.sparsity.SparseOrdering">SparseOrdering</a></span> <span class="o">|</span> <span class="n"><span title="str">str</span></span> <span class="o">=</span> <span class="n"><span title="structax.families.sparse.direct.analysis.SparseOrdering.AMD">AMD</span></span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">max_nnz</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.StaticSparse">StaticSparse</span></span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.sparse.direct.analysis.StaticSparse">StaticSparse</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5113,7 +5113,7 @@ n³ of a dense factorization. The values may change between calls and under
                 <code>ordering</code>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-internal" title="            SparseOrdering (structax.structures.sparse_direct.analysis.SparseOrdering)" href="./#structax.sparsity.SparseOrdering">SparseOrdering</a> | <span title="str">str</span></code>
+                  <code><a class="autorefs autorefs-internal" title="            SparseOrdering (structax.families.sparse.direct.analysis.SparseOrdering)" href="./#structax.sparsity.SparseOrdering">SparseOrdering</a> | <span title="str">str</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5121,7 +5121,7 @@ n³ of a dense factorization. The values may change between calls and under
               </div>
             </td>
             <td>
-                  <code><span title="structax.structures.sparse_direct.analysis.SparseOrdering.AMD">AMD</span></code>
+                  <code><span title="structax.families.sparse.direct.analysis.SparseOrdering.AMD">AMD</span></code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -5156,7 +5156,7 @@ a message naming the fill when the ordering needs more.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="structax.structures.sparse_direct.analysis.StaticSparse">StaticSparse</span></code>
+                  <code><span title="structax.families.sparse.direct.analysis.StaticSparse">StaticSparse</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5228,7 +5228,7 @@ a message naming the fill when the ordering needs more.</p>
 
 
 <a href="#structax.sparsity.analyze_sparse" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">analyze_sparse</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.StaticSparse">StaticSparse</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.SparseAnalysis">SparseAnalysis</span></span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">analyze_sparse</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.families.sparse.direct.analysis.StaticSparse">StaticSparse</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.sparse.direct.analysis.SparseAnalysis">SparseAnalysis</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5249,8 +5249,8 @@ a message naming the fill when the ordering needs more.</p>
 
 <a href="#structax.sparsity.analyze_sparse_qr" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">analyze_sparse_qr</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.StaticSparse">StaticSparse</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.SparseQRAnalysis">SparseQRAnalysis</span></span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.families.sparse.direct.analysis.StaticSparse">StaticSparse</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.sparse.direct.analysis.SparseQRAnalysis">SparseQRAnalysis</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5279,7 +5279,7 @@ through the ordinary memory cost. <code>max_nnz</code> bounds the symbolic R fac
   
       dataclass
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">cols</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.sparse_direct.selected_inverse.SelectedInverseEntries">SelectedInverseEntries</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.sparse.direct.selected_inverse.SelectedInverseEntries">SelectedInverseEntries</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5306,12 +5306,12 @@ through the ordinary memory cost. <code>max_nnz</code> bounds the symbolic R fac
   
       dataclass
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">left</span><span class="p">:</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.StaticSparse">StaticSparse</span></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">right</span><span class="p">:</span> <span class="n"><span title="structax.structures.sparse_direct.analysis.StaticSparse">StaticSparse</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">left</span><span class="p">:</span> <span class="n"><span title="structax.families.sparse.direct.analysis.StaticSparse">StaticSparse</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">right</span><span class="p">:</span> <span class="n"><span title="structax.families.sparse.direct.analysis.StaticSparse">StaticSparse</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">rows</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">cols</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.sparse_direct.selected_inverse.SparseInverseBlock">SparseInverseBlock</span></span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.sparse.direct.selected_inverse.SparseInverseBlock">SparseInverseBlock</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5338,7 +5338,7 @@ through the ordinary memory cost. <code>max_nnz</code> bounds the symbolic R fac
   
       dataclass
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">U</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">sign</span><span class="o">=</span><span class="mi">1</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures.sparse_direct.updates.SparseCholeskyUpdate">SparseCholeskyUpdate</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.sparse.direct.updates.SparseCholeskyUpdate">SparseCholeskyUpdate</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">

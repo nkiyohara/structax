@@ -2491,6 +2491,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#structax.Method.required_dtypes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;required_dtypes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.Method.describe" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3511,6 +3522,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#structax.Method.required_dtypes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;required_dtypes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.Method.describe" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4495,6 +4517,30 @@ iteration is held to its tolerance on the operator as written, or its status is
 
 
 
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="structax.Method.required_dtypes" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">required_dtypes</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#structax.Method.required_dtypes" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">required_dtypes</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Extra internal precisions required even if the query inputs are narrower.</p>
+
+    </div>
+
+</div>
+
 
 
 
@@ -4552,7 +4598,7 @@ settings that differ from their defaults.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"auto"</span><span class="p">]</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="s2">"auto"</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">restart</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">30</span><span class="p">),</span>
@@ -4742,7 +4788,7 @@ the same probes, using this policy for the solves.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">interval</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="float">float</span></span><span class="p">,</span> <span class="n"><span title="float">float</span></span><span class="p">],</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span><span class="p">,</span>
@@ -6706,7 +6752,7 @@ remaining Schur complement diagonal and has a precision-dependent floor.</p>
 
 <a href="#structax.preconditioning.bccb_preconditioner" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bccb_preconditioner</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.structures.toeplitz.operators.BTTB">BTTB</span></span> <span class="o">|</span> <span class="n"><span title="structax.structures.toeplitz.operators.BlockToeplitz">BlockToeplitz</span></span><span class="p">,</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.families.toeplitz.operators.BTTB">BTTB</span></span> <span class="o">|</span> <span class="n"><span title="structax.families.toeplitz.operators.BlockToeplitz">BlockToeplitz</span></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">kind</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"chan"</span><span class="p">,</span> <span class="s2">"strang"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"chan"</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>

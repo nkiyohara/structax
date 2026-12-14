@@ -1948,6 +1948,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Compiling a function that computes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#choosing-the-compilation-boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing the compilation boundary
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#solver-loops-and-derivatives" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Solver loops and derivatives
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2966,6 +2994,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Compiling a function that computes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#choosing-the-compilation-boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing the compilation boundary
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#solver-loops-and-derivatives" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Solver loops and derivatives
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3368,6 +3424,52 @@ structure:</p>
 <p>The decorated function keeps the <code>ComputeFunction</code> methods <code>.results(...)</code>,
 <code>.plan(...)</code>, <code>.explain(...)</code>, <code>.cost(...)</code> and <code>.diagram(...)</code>, which take the same
 arguments as the function; see <a href="../planning-and-limits/#diagrams">Planning and limits</a>.</p>
+<h3 id="choosing-the-compilation-boundary">Choosing the compilation boundary<a class="headerlink" href="#choosing-the-compilation-boundary" title="Permanent link">&para;</a></h3>
+<p>Put <code>@torch.compile(fullgraph=True)</code> above <code>@stx.compute</code> when the inputs are
+tensors or module parameters and the function builds queries. A cold call can
+plan during capture. Use <code>plan.compile()</code> when you already have a plan and
+want to pass new queries with that structure. Different plans can have identical
+tensor signatures and still execute different code.</p>
+<p>A decorated method on a module defined at module scope follows the parameters of
+its receiver after <code>copy.deepcopy</code>, a pickle round trip or <code>torch.save</code> and reload.
+This holds before and after its first call. Standard Python serialization rules
+for the surrounding class and any captured functions still apply.</p>
+<h3 id="solver-loops-and-derivatives">Solver loops and derivatives<a class="headerlink" href="#solver-loops-and-derivatives" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Execution</th>
+<th>Krylov iterations</th>
+<th>Implicit roots and optimization</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JAX under <code>jit</code></td>
+<td>Native <code>lax.while_loop</code> for data-dependent stopping, with scans for fixed sweeps</td>
+<td>Native loops for convergence and line search</td>
+</tr>
+<tr>
+<td>PyTorch eager</td>
+<td>Python loop over tensor state</td>
+<td>Python loop over tensor state</td>
+</tr>
+<tr>
+<td>PyTorch compiled</td>
+<td><code>torch.while_loop</code> for captured data-dependent loops</td>
+<td>The domain function can run outside capture under plain <code>torch.compile</code>. Full-graph and batched implicit loops are tracked in <a href="https://github.com/nkiyohara/structax/issues/10">#10</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>Full-graph tests with <code>aot_eager</code> cover CG, FlexibleCG, MINRES, BiCGSTAB, GMRES
+and LSMR on small dense inputs. Inductor tests compile CG, BiCGSTAB and GMRES
+in sequence. A user callback must itself support the requested transformation.</p>
+<p>For <span class="arithmatex">\(Ax=b\)</span>, the tangent solves <span class="arithmatex">\(A\,dx=db-dA\,x\)</span>. For a real loss with output
+cotangent <span class="arithmatex">\(g\)</span>, the adjoint solve is <span class="arithmatex">\(A^\mathsf{H}u=g\)</span> and the contribution from
+the matrix is <span class="arithmatex">\(-u x^\mathsf{H}\)</span>, projected onto its parameterization. A root
+<span class="arithmatex">\(F(x,\theta)=0\)</span> uses the same idea with <span class="arithmatex">\(F_x\)</span> as the coefficient and
+<span class="arithmatex">\(-F_\theta\,d\theta\)</span> as the right-hand side. These rules differentiate the
+equations. They require a valid solution and do not retain an iteration tape.</p>
 <h2 id="adapters-at-a-glance">Adapters at a glance<a class="headerlink" href="#adapters-at-a-glance" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

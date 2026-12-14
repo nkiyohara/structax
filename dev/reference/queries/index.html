@@ -4102,7 +4102,7 @@ with no exact route fails to plan rather than silently approximating.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
@@ -4197,7 +4197,7 @@ choose an approximate method when no exact one fits.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.queries.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
@@ -4236,7 +4236,7 @@ choose an approximate method when no exact one fits.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4356,7 +4356,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.queries.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
@@ -4397,7 +4397,7 @@ written, unless <code>stx.compute</code> is called with <code>verify_residuals=F
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4507,7 +4507,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.queries.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -4548,7 +4548,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4902,7 +4902,7 @@ rows, or <code>method</code> is not one of those above.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.queries.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">shifts</span><span class="p">:</span> <span class="n"><span title="collections.abc.Sequence">Sequence</span></span><span class="p">[</span><span class="n"><span title="float">float</span></span><span class="p">],</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="o">*</span><span class="p">,</span>
@@ -4950,7 +4950,7 @@ definite. Pass one method or a sequence with one entry per shift.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.queries.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
@@ -4990,7 +4990,7 @@ definite. Pass one method or a sequence with one entry per shift.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5076,7 +5076,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.DenseEntries">DenseEntries</span></span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.DenseEntries">DenseEntries</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5101,7 +5101,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">cols</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.Entries">Entries</span></span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">cols</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.Entries">Entries</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5134,7 +5134,7 @@ inversion when the requested pairs lie in the filled factor pattern.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">offset</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
@@ -5177,7 +5177,7 @@ precision K.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5264,7 +5264,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
@@ -5302,7 +5302,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5374,7 +5374,7 @@ estimator such as <code>stx.Hutchinson()</code> needs one.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
@@ -5413,7 +5413,7 @@ estimator such as <code>stx.Hutchinson()</code> needs one.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5485,7 +5485,7 @@ Lanczos quadrature, <code>stx.SLQ()</code>, needs one.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
@@ -5523,7 +5523,7 @@ Lanczos quadrature, <code>stx.SLQ()</code>, needs one.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5594,7 +5594,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
@@ -5634,7 +5634,7 @@ otherwise.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5704,7 +5704,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">degree</span><span class="p">:</span> <span class="n"><span title="int">int</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.DetPolynomial">DetPolynomial</span></span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">degree</span><span class="p">:</span> <span class="n"><span title="int">int</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.DetPolynomial">DetPolynomial</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5729,7 +5729,7 @@ the planner chooses an exact one from the structure.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="nb">ord</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="s1">'fro'</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.Norm">Norm</span></span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="nb">ord</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="s1">'fro'</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.Norm">Norm</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5757,7 +5757,7 @@ Other orders are not supported.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="nb">ord</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            HagerHigham
@@ -5795,7 +5795,7 @@ bound on forward error. Unitary matrices have κ₂=1, but generally κ₁&gt;1.
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="nb">ord</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            HagerHigham
@@ -5832,7 +5832,7 @@ factorization returns UNRESOLVED/NaN instead of asserting a trustworthy zero.</p
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.Inertia">Inertia</span></span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.queries.Inertia">Inertia</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5866,7 +5866,7 @@ the same key gives the same draws.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
@@ -5898,7 +5898,7 @@ the same key gives the same draws.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">key</span><span class="p">:</span> <span class="n"><span title="structax.queries.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">num_samples</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -5939,7 +5939,7 @@ derivative with respect to <code>a</code> is that of the chosen factor.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6032,7 +6032,7 @@ at the end given by <code>which</code>, and needs a <code>key</code>.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">k</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">which</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"largest"</span><span class="p">,</span> <span class="s2">"smallest"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"largest"</span><span class="p">,</span>
@@ -6074,7 +6074,7 @@ complex, in decreasing magnitude order.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6178,7 +6178,7 @@ all of them.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">k</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
@@ -6217,7 +6217,7 @@ all of them.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
+   (structax.operators.base.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">

@@ -5182,7 +5182,7 @@ can be streamed in chunks. <code>stx.structures</code> exports the same builders
 <a href="#structax.state_space.causal_state_space" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">causal_state_space</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span> <span class="o">|</span> <span class="n"><span title="structax.structures._semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span> <span class="o">|</span> <span class="n"><span title="structax.families.semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5207,7 +5207,7 @@ All channel counts use the updated state for the output, y[t] = C[t] h[t+1] + D[
 <a href="#structax.state_space.block_causal_state_space" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">block_causal_state_space</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5274,7 +5274,7 @@ s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 <a href="#structax.state_space.diagonal_low_rank_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">diagonal_low_rank_transitions</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">diagonal</span><span class="p">,</span> <span class="n">left</span><span class="p">,</span> <span class="n">right</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5296,7 +5296,7 @@ s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 
 
 <a href="#structax.state_space.compact_wy_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">compact_wy_transitions</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">compact_wy_transitions</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5320,7 +5320,7 @@ Scale may be scalar or have shape (steps,) or (steps,state).</p>
 <a href="#structax.state_space.householder_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">householder_transitions</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">y</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5358,7 +5358,7 @@ Zero beta and negative eigenvalues are allowed, without division by beta.</p>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">upper_v</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">upper_transitions</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">chunk_size</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.Semiseparable">Semiseparable</span></span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.Semiseparable">Semiseparable</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5392,7 +5392,7 @@ strictly between one and n batches the local work into blocks.</p>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">lower</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">chunk_size</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5419,7 +5419,7 @@ strictly between one and n batches the local work into blocks.</p>
   
       dataclass
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">vector</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">initial_state</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.StateResponse">StateResponse</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.StateResponse">StateResponse</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5511,7 +5511,7 @@ or <code>(state, k)</code> for k columns. Defaults to zero.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="structax.structures._semiseparable.operators.StateResponse">StateResponse</span></code>
+                  <code><span title="structax.families.semiseparable.operators.StateResponse">StateResponse</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5521,7 +5521,7 @@ or <code>(state, k)</code> for k columns. Defaults to zero.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="structax.structures._semiseparable.operators.StateResponse">StateResponse</span></code>
+                  <code><span title="structax.families.semiseparable.operators.StateResponse">StateResponse</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5821,7 +5821,7 @@ when u is constant over each step.</p>
   </span>
 
 <a href="#structax.state_space.van_loan_step" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">van_loan_step</span> <span class="o">=</span> <span class="n"><span title="structax.api.domain_functions.domain_function">domain_function</span></span><span class="p">(</span><span class="n"><span title="structax.structures.lti_state_space.algorithms.van_loan_step">checked_van_loan_step</span></span><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">van_loan_step</span> <span class="o">=</span> <span class="n"><span title="structax.api.domain_functions.domain_function">domain_function</span></span><span class="p">(</span><span class="n"><span title="structax.families.lti_state_space.algorithms.van_loan_step">checked_van_loan_step</span></span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
