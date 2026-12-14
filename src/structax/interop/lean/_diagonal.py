@@ -5,7 +5,7 @@ from math import isnan
 
 import numpy as np
 
-from ...checks import tolerance
+from ...checks import solve_tolerance
 from ...errors import Unsupported
 from ...ir import Instruction, Program, Value
 from ...ir.layout import InputLayout, InputSlot
@@ -210,7 +210,7 @@ def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None)
             _require(
                 error is diagnostics["backward_error"]
                 and bound.dtype == d.dtype
-                and _constant(defs, bound) == tolerance(int(d.shape[0]), d.dtype),
+                and _constant(defs, bound) == solve_tolerance(int(d.shape[0]), d.dtype),
                 "the returned backward error and standard tolerance",
             )
             return "residual"

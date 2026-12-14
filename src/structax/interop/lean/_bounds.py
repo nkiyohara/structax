@@ -7,7 +7,7 @@ from typing import Literal
 
 import numpy as np
 
-from ...checks import tolerance
+from ...checks import solve_tolerance
 from ...result import Diagnostics, Result, Status
 
 
@@ -108,7 +108,7 @@ class Diagonal:
                 entries,
                 max(magnitudes),
                 1 / min(magnitudes),
-                Fraction(float(tolerance(len(entries), inputs[slots[0]].dtype))),
+                Fraction(solve_tolerance(len(entries), inputs[slots[0]].dtype)),
             )
         return operators
 

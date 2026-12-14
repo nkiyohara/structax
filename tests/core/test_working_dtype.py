@@ -9,6 +9,7 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
+from structax.checks import solve_tolerance, tolerance
 from structax.queries import promoted_working_dtype
 
 WIDE = stx.Limits(working_dtype="float64")
@@ -355,6 +356,48 @@ def test_public_solve_rechecks_underflow_column_by_column(backend):
     np.testing.assert_array_equal(
         to_host_array(r.diagnostics.residual_norm), [float(np.float32(1e-20)), 0.0]
     )
+
+
+@pytest.mark.parametrize("n", (127, 128, 129))
+def test_rounded_zero_fails_even_when_the_dimension_budget_reaches_one(backend, n):
+    d = np.full(n, 4096, np.float16)
+    b = np.zeros((n, 2), np.float16)
+    b[0] = [1, 2**-14]
+    query = stx.solve(stx.diag(backend.array(d)), backend.array(b))
+    result = stx.results(query, limits=stx.Limits(working_dtype="float32"))
+
+    # The exact first entries are 2^-12 and 2^-26. Only the second rounds to zero.
+    np.testing.assert_array_equal(
+        to_host_array(result.status), [stx.Status.OK, stx.Status.UNRESOLVED]
+    )
+    expected = np.zeros_like(b)
+    expected[0, 0] = 2**-12
+    expected[:, 1] = np.nan
+    np.testing.assert_array_equal(to_host_array(result.value), expected, strict=True)
+    np.testing.assert_array_equal(to_host_array(result.diagnostics.backward_error), [0, 1])
+    np.testing.assert_array_equal(to_host_array(result.diagnostics.residual_norm), [0, 2**-14])
+
+
+def test_large_solve_accepts_normal_rounding_but_rejects_partial_underflow():
+    d = np.full(128, 3 * 1024, np.float16)
+    b = np.zeros((128, 2), np.float16)
+    b[0] = [1024, 2**-13]
+    with stx.use_backend("numpy"):
+        result = stx.results(stx.solve(stx.diag(d), b), limits=stx.Limits(working_dtype="float32"))
+
+    # 1/3 rounds to 1365/4096. The other column rounds from 2/3 of the
+    # smallest subnormal to one subnormal, giving a backward error of 1/5.
+    np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED])
+    assert result.value[0, 0] == 1365 / 4096
+    assert np.isnan(result.value[:, 1]).all()
+    np.testing.assert_allclose(result.diagnostics.backward_error, [1 / 8191, 1 / 5], rtol=1e-7)
+
+
+def test_float32_solve_tolerance_at_the_first_vacuous_budget():
+    n = 2**20
+    assert solve_tolerance(n - 1, np.float32) == 1 - 2**-20
+    assert tolerance(n, np.float32) == 1
+    assert solve_tolerance(n, np.float32) == solve_tolerance(n + 1, np.float32) == 2**-24
 
 
 def test_typed_random_keys_cannot_be_matrix_entries():

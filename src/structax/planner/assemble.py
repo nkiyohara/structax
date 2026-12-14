@@ -583,7 +583,7 @@ class Fragments:
                 ("rhs_norm", rhs_norm),
             )
         if query.method is None:
-            cutoff = checks.tolerance(max(a.shape, key=int), output_dtype)
+            cutoff = checks.solve_tolerance(max(a.shape, key=int), output_dtype)
             valid = require(error <= cutoff, per_column=True)
         else:
             method = query.method

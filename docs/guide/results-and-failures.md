@@ -63,9 +63,21 @@ A computed Frobenius norm of an $m \times n$ matrix supplies
 $\|A\|_F/\sqrt{\min(m,n)}$. If the lower endpoint is unknown the check reuses
 $\|Ax\|_2$ in place of $M\|x\|_2$. These implications assume exact arithmetic
 and the stated structural promises. A loose upper bound cannot justify acceptance.
-A zero numerator and denominator give zero. The default direct check compares
-the diagnostic with $8n\epsilon$ in working precision. For CG the independent
-check instead requires $\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.
+A zero numerator and denominator give zero. The default direct check measures
+the returned solution in working precision. It uses the machine epsilon
+$\epsilon$ of the returned dtype. When $8n\epsilon < 1$, the check requires
+$\eta \leq 8n\epsilon$.
+
+At $8n\epsilon \geq 1$, that test would accept a zero solution for any nonzero
+right-hand side. The check then requires $\eta \leq \epsilon/2$, the unit
+roundoff for binary round-to-nearest. Rounding an exact solution $x$ to $y$
+without underflow or overflow gives
+$\|b-Ay\|_2 \leq (\epsilon/2)\|A\|_2\|y\|_2$. This is a conservative fallback.
+A loose lower bound on the operator norm or extra rounding in the solve or
+residual can lead to `UNRESOLVED` even for an accurate column.
+
+For CG the independent check requires
+$\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.
 The absolute term matters for a small or zero right-hand side. Least squares
 can additionally apply $A^\mathsf{H}$ to test stationarity.
 

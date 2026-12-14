@@ -1,9 +1,8 @@
 """What is measured to decide a status.
 
-Tolerances scale with the problem. A pivot, a residual or an eigenvalue gap is compared
-with `c · n · ε` times the size of what it is measured against, never with an absolute
-number, so rescaling the inputs does not change a status. These functions are written
-with kernels, so they become instructions of the program like everything else.
+Tolerances scale with the problem. Pivots and eigenvalue gaps use `c · n · ε`
+relative to their scale. Direct solves use `solve_tolerance` for the measured
+backward error. These functions use kernels to emit instructions of the program.
 """
 
 from typing import Any
@@ -19,6 +18,7 @@ Array = Any
 
 _accuracy = Accuracy(k, canonical_dtype, lambda: canonical_dtype(k.constant(value=0, dtype="real")))
 tolerance = _accuracy.tolerance
+solve_tolerance = _accuracy.solve_tolerance
 backward_error = _accuracy.backward_error
 backward_error_metrics = _accuracy.backward_error_metrics
 within_tolerance = _accuracy.within_tolerance

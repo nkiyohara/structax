@@ -216,7 +216,7 @@ The fixed examples use reference statements written from the queries
 independently of the Python translator and register emitter. Review changes to
 these statements and their dependencies. Keep the comparison and rejection
 checks automatic. The Woodbury verifier matches residuals using the same
-`checks.backward_error_metrics` and `checks.tolerance` as the execution
+`checks.backward_error_metrics` and `checks.solve_tolerance` as the execution
 path. Their numerical correctness remains a trust assumption.
 
 Track shared factorization contracts and block elimination in
