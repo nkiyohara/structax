@@ -10,7 +10,9 @@ _source_tokens = re.compile(
     r'/-|--[^\n]*|"(?:\\.|[^"\\])*"'
     r"|^[ \t]*namespace\s+([\w'.]+)"
     r"|^[ \t]*end\s+([\w'.]+)"
-    r"|^[ \t]*theorem\s+([\w'.]+)",
+    r"|^[ \t]*"
+    r"(?:@\[(?:(?!/-|--)[^\]\r\n])+\][ \t]*|(?:noncomputable|protected)[ \t]+)*"
+    r"theorem\s+([\w'.]+)",
     re.MULTILINE,
 )
 _comment_tokens = re.compile(r"/-|-/")

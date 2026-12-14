@@ -22,6 +22,34 @@ def test_packaged_inventory_matches_sources_and_revision():
     assert {**document, **script["provenance"](ROOT / "lean")} == document
 
 
+def test_source_index_recognizes_only_public_theorems_with_attributes(tmp_path):
+    (tmp_path / "Structax.lean").write_text(
+        """namespace Structax
+@[simp] theorem visible : True := trivial
+  @[simp, grind] @[aesop safe] protected theorem multiple : True := trivial
+@[simp] noncomputable theorem computed : True := trivial
+lemma helper : True := trivial
+@[simp] lemma simplified : True := trivial
+private theorem hidden : True := trivial
+private @[simp] theorem hiddenBefore : True := trivial
+@[simp] private theorem hiddenAfter : True := trivial
+-- @[simp] theorem lineComment : True := trivial
+@[simp -- ] theorem insideAttributeComment : True := trivial
+] lemma anotherHelper : True := trivial
+/- /- nested -/
+@[simp] theorem blockComment : True := trivial
+-/
+end Structax
+""",
+        encoding="utf-8",
+    )
+    assert lean.theorems(tmp_path) == {
+        "Structax.visible",
+        "Structax.multiple",
+        "Structax.computed",
+    }
+
+
 def test_proof_lookup_respects_the_selected_library(tmp_path):
     with stx.use_backend("numpy"):
         operator = stx.diag(np.array([2.0, 4.0]), stx.positive_definite)
