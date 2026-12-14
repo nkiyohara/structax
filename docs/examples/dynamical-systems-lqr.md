@@ -16,10 +16,11 @@ some directions of the state much more easily than others. This notebook follows
 such chain from its modes to an optimal controller. Each step is a structured
 computation, and each is checked against SciPy or against a finite difference.
 
-**Hardware:** CPU. A GPU is optional (JAX runs QZ and Schur steps on CPU, while the
-LQR rollout and weight tuning run on GPU).
+The notebook runs on a CPU. A GPU is optional: JAX runs the QZ and Schur steps on the
+CPU in any case, and the LQR rollout and weight tuning on the GPU when one is
+available.
 
-**You will use:** `stx.generalized_eigenpairs`, `stx.generalized_schur`,
+It uses `stx.generalized_eigenpairs`, `stx.generalized_schur`,
 `stx.principal_angles`, `stx.symplectic_form`, the `stx.symplectic` property,
 `stx.riccati.solve_lyapunov_factor` and `stx.riccati.finite_horizon_lqr`
 ([Riccati equations and control](../reference/riccati.md),
@@ -272,8 +273,8 @@ Sᵀ J S = J to 1e-12: True
 
 Two contrasts. The explicit Euler step $I + hJH_z$ is not symplectic: its determinant
 exceeds one, so it inflates phase-space volume and the energy drifts upward. And a
-promise that the entries do not keep is reported, not trusted: perturb one entry of
-the kick by $10^{-3}$ and the answer is `VIOLATED`.
+promise that the entries do not keep is reported: perturb one entry of the kick by
+$10^{-3}$ and the answer is `VIOLATED`.
 
 ```python
 euler = np.eye(2 * n) + h * Jm @ H
@@ -395,8 +396,8 @@ P[0] matches the NumPy recursion to 1e-10: True
 K[0] matches the NumPy recursion to 1e-10: True
 ```
 
-The weights $Q$ and $R$ are design parameters, not the goal. Suppose the
-specification is the output energy plus a small control penalty,
+The weights $Q$ and $R$ are design parameters; the goal is stated separately.
+Suppose the specification is the output energy plus a small control penalty,
 $\ell = \sum_t y_t^2 + \rho\, u_t^2$ with $\rho = 0.1$, averaged over the six initial
 states that displace one mass by one unit. Design with a diagonal
 $Q = \operatorname{diag}(e^{\theta})$ and $R = 1$, starting from $\theta = 0$. The

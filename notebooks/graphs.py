@@ -45,9 +45,9 @@
 # figures show how much they change: heat reaches the far side of the grid at once,
 # and the slowest modes of diffusion speed up.
 #
-# **Hardware:** CPU. A GPU is optional, for larger problem sizes.
+# The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 #
-# **You will use:** `stx.sparsity.static_sparse`, `stx.expm` with
+# It uses `stx.sparsity.static_sparse`, `stx.expm` with
 # `stx.LanczosFunction`, `stx.sparsity.selected_inverse_entries`, `stx.inertia`, and
 # `stx.results` where a status is read
 # ([Operators](../reference/operators.md), [Structures](../reference/structures.md),
@@ -139,7 +139,7 @@ print(f"heat at the left edge after t = 2: {far['400 shortcuts']:.0e} with short
 print("  and below 1e-20 on the plain grid:", bool(far["plain grid"] < 1e-20))
 
 # %% [markdown]
-# **What Structax did.** `apply_function_lanczos` runs the Lanczos recurrence on the
+# `apply_function_lanczos` runs the Lanczos recurrence on the
 # scaled operator $-tL$, one pass over the nonzeros of $L$ per step, and nothing of
 # size $n \times n$ is formed. The heat sums to one at every time: $L$ has zero row
 # sums, so $e^{-tL}$ conserves the total.
@@ -226,12 +226,12 @@ print(f"w·R on grid edges: mean {np.mean(weights[on_grid] * r[on_grid]):.2f}")
 print(f"w·R on shortcuts:  mean {np.mean(weights[~on_grid] * r[~on_grid]):.2f}")
 
 # %% [markdown]
-# **What Structax did.** One sparse Cholesky factor of $Q$ after a fill-reducing
-# ordering, then the Takahashi recursion over the factor's pattern, which contains
-# every requested $(i, j)$. The storage is proportional to the factor's nonzeros, and
-# the work grows with the sum of the squares of its column counts: far less than
-# forming the dense $n \times n$ inverse. `stx.results` keeps the status next to the
-# value, as an array, so it can leave `jax.jit` and be checked below.
+# The plan computes one sparse Cholesky factor of $Q$ after a fill-reducing ordering, then
+# runs the Takahashi recursion over the factor's pattern, which contains every requested
+# $(i, j)$. The storage is proportional to the factor's nonzeros, and the work grows with
+# the sum of the squares of its column counts: far less than forming the dense
+# $n \times n$ inverse. `stx.results` keeps the status next to the value, as an array, so
+# it can leave `jax.jit` and be checked below.
 #
 # The two means read as fractions of each edge's own resistance $1/w$. A grid edge
 # carries half of the current between its ends, the rest going around through
@@ -263,7 +263,8 @@ print("resistances match the dense inverse: True")
 # factorization; by Sylvester's law of inertia these are the signs of the
 # eigenvalues. For $L - \sigma I$, the negative count is the number of eigenvalues of
 # $L$ below $\sigma$, with no eigenvalue computed. Only the diagonal values depend on
-# $\sigma$, so one compiled program serves every shift.
+# $\sigma$, which is a traced argument: a new shift of the same type reuses the compiled
+# program.
 
 # %%
 rng = np.random.default_rng(0)
@@ -310,11 +311,17 @@ ratio = gaps["40 shortcuts"] / gaps["plain grid"]
 print(f"40 shortcuts raise the spectral gap {ratio:.1f}-fold")
 
 # %% [markdown]
-# **What Structax did.** For each shift, one sparse $LDL^\top$ factorization of the
-# indefinite matrix $L - \sigma I$ and a count of the signs on the diagonal of $D$.
-# Bisection on that count pins the spectral gap to any accuracy, the standard way to
-# locate eigenvalues of a large sparse matrix in an interval without computing any of
-# them. All 80 calls for each graph ran the same compiled program.
+# For each shift the plan computes one sparse $LDL^\top$ factorization of the indefinite
+# matrix $L - \sigma I$ and counts the signs on the diagonal of $D$. Bisection on that
+# count is the standard way to locate eigenvalues of a large sparse matrix in an interval
+# without computing any of them. Here 40 halvings narrow the bracket $[10^{-6}, 1]$ to
+# about $10^{-12}$, and the check below compares the result with the dense $\lambda_2$ to
+# $10^{-9}$.
+#
+# Each graph makes 80 calls, 40 for the sweep and 40 for the bisection, and `jax.jit`
+# compiles `count_below` twice: once for the NumPy `float64` shifts of the sweep and once
+# for the Python floats of the bisection, which JAX treats as weakly typed. Every later
+# call reuses one of those two programs.
 
 # %% check="Checked against dense eigenvalues"
 for name in spectra:
@@ -381,8 +388,11 @@ show(figure)
 #   [doi:10.1080/14786445208647087](https://doi.org/10.1080/14786445208647087)
 # - F. R. K. Chung, *Spectral Graph Theory*, AMS (1997).
 #
-# **Next:** [Sparse matrices](sparse-matrices.md) for sparse Cholesky, orderings and
-# selected inversion from a SciPy matrix, [Poisson's equation](poisson.md) for the grid
-# Laplacian with fast transforms instead of a sparse factor, and
-# [Operators and queries](../guide/operators-and-queries.md) for matrix functions such
-# as `stx.expm`.
+# ## Next
+#
+# - [Sparse matrices](sparse-matrices.md): sparse Cholesky, orderings and selected
+#   inversion from a SciPy matrix.
+# - [Poisson's equation](poisson.md): the grid Laplacian with fast transforms instead of
+#   a sparse factor.
+# - [Operators and queries](../guide/operators-and-queries.md): matrix functions such as
+#   `stx.expm`.

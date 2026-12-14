@@ -23,13 +23,13 @@
 # structured linear algebra, and each result below is checked against a dense
 # computation.
 #
-# **You'll use:** `stx.scaling.matrix_scaling` ([Matrix scaling](../reference/scaling.md)),
-# `stx.kron` and `stx.Limits` ([Operators](../reference/operators.md)), and
-# `Gaussian.wasserstein2_squared` with `Gaussian.condition`
-# ([Distributions](../reference/distributions.md)).
+# The notebook uses `stx.scaling.matrix_scaling`
+# ([Matrix scaling](../reference/scaling.md)), `stx.kron` and `stx.Limits`
+# ([Operators](../reference/operators.md)), and `Gaussian.wasserstein2_squared` with
+# `Gaussian.condition` ([Distributions](../reference/distributions.md)).
 #
-# **Hardware:** GPU optional, recommended for larger scales. Every cell runs on a CPU
-# at the sizes used here. For a finer transport grid, choose a GPU in Colab under
+# It runs on a CPU at the sizes used here. A GPU is optional and helps only at larger
+# sizes. For a finer transport grid, choose a GPU in Colab under
 # *Runtime → Change runtime type* and raise `s` in the first section; the other cells
 # run unchanged.
 
@@ -348,8 +348,8 @@ show(figure)
 # = \bigl(U_1^{1/2}U_2U_1^{1/2}\bigr)^{1/2} \otimes \bigl(V_1^{1/2}V_2V_1^{1/2}\bigr)^{1/2}$,
 # and Structax finds that factorization itself. With $p = 32$ and $q = 48$ the
 # covariance has $1536^2$ entries, and `stx.Limits(max_dense_entries=0)` confirms that
-# none is formed. The status is the point of this check, so the distance is asked for
-# with `.results`.
+# none is formed. This check reads the status, so the distance is requested with
+# `.results`.
 
 # %%
 p, q = 32, 48

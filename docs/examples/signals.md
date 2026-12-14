@@ -14,23 +14,23 @@ Two classic structures in signal processing come from sums of complex exponentia
 An MRI scanner, a radio telescope or a radar does not sample a signal directly; it
 measures Fourier coefficients of it, at frequencies set by the hardware and rarely
 on a uniform grid. Fitting a signal to such samples by least squares leads to a
-normal matrix whose entry $(j, k)$ depends only on $j - k$: a **Toeplitz** matrix,
+normal matrix whose entry $(j, k)$ depends only on $j - k$: a *Toeplitz* matrix,
 defined by one sequence of $2n - 1$ numbers instead of $n^2$.
 
 A signal made of a few damped oscillations, $h_k = \sum_{q=1}^{r} a_q z_q^k$, fills
-its **Hankel** matrix $H_{ij} = h_{i+j}$ with a matrix of rank $r$, because each
+its *Hankel* matrix $H_{ij} = h_{i+j}$ with a matrix of rank $r$, because each
 oscillation contributes the outer product of $(z_q^i)_i$ and $(z_q^j)_j$. With noise,
 the top $r$ singular vectors still carry the oscillations, and their shift
-structure gives away the frequencies.
+structure determines the frequencies.
 
 Structax builds both matrices from their generating sequences and applies them by
 FFT, so the solve and the singular value decomposition below never form either
 matrix. You will see a profile recovered from irregular samples, why it needs
 regularization, and two hidden frequencies read off from a noisy signal.
 
-**Hardware:** CPU. A GPU is optional, for larger grids or higher dimensions.
+The notebook runs on a CPU. A GPU is optional, for longer signals.
 
-**You'll use:** `stx.toeplitz`, `stx.hankel` and `stx.assume`
+It uses `stx.toeplitz`, `stx.hankel` and `stx.assume`
 ([Operators](../reference/operators.md)), `stx.RandomizedSVD`
 ([Methods](../reference/methods.md)), `stx.inv` and `stx.singular_triplets`
 ([Queries](../reference/queries.md)), and `@stx.compute` and `stx.explain`
@@ -135,7 +135,7 @@ solve(K, y)
     solve_toeplitz  (the factorization of K)
 ```
 
-**What Structax did.** It combined the Toeplitz Gram and $\lambda I$ into one
+The planner combined the Toeplitz Gram and $\lambda I$ into one
 Toeplitz matrix (`combine_terms`), factored it by the superfast Schur algorithm, and
 solved with the factor: $O(n \log^2 n)$ after the moments, instead of $O(n^3)$ for a
 dense solve or $O(n^2)$ per iteration for CG with a dense Gram.
@@ -144,8 +144,8 @@ dense solve or $O(n^2)$ per iteration for CG with a dense Gram.
 
 $\lambda$ enters the plan as an array. Decorated with `@stx.compute`, the solve is
 an ordinary function of $\lambda$: `jax.jit` compiles the superfast solve once and
-`jax.vmap` runs it for a grid of values. Had any solve failed its checks, its
-answer would be NaN, never a plausible wrong number.
+`jax.vmap` runs it for a grid of values. A solve that fails its checks returns NaN
+in place of its answer.
 
 ```python
 @jax.jit
@@ -289,7 +289,7 @@ z₂: modulus 0.9980, frequency -1.2000 rad per sample
 
 Both moduli and frequencies come back to the four digits printed. On the left, the
 periodogram of the signal has two peaks, broadened by the damping, and the ESPRIT
-frequencies sit on them. On the right, the singular values tell the same story: two
+frequencies sit on them. On the right, the singular values show the same: two
 stand far above the rest, and the remaining 798 sit at the noise level, three orders
 of magnitude lower.
 
@@ -309,7 +309,7 @@ of magnitude lower.
   [doi:10.1137/S1064827597329254](https://doi.org/10.1137/S1064827597329254)
 - G. S. Ammar and W. B. Gragg, *Superfast solution of real positive definite Toeplitz
   systems*, SIAM J. Matrix Anal. Appl. 9 (1988).
-- R. Roy and T. Kailath, *ESPRIT—estimation of signal parameters via rotational
+- R. Roy and T. Kailath, *ESPRIT: estimation of signal parameters via rotational
   invariance techniques*, IEEE Trans. Acoust. Speech Signal Process. 37 (1989).
 - N. Halko, P.-G. Martinsson and J. A. Tropp, *Finding structure with randomness:
   Probabilistic algorithms for constructing approximate matrix decompositions*,

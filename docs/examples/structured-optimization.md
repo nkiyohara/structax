@@ -16,12 +16,12 @@ Kronecker products. And a recurrent model is trained on sequences too long to ho
 once, so its state is carried from one chunk to the next. Each is a structured
 operator, and each is checked here against a dense computation.
 
-**You'll use:** `stx.polar` and `stx.singular_value_function`
+The notebook uses `stx.polar` and `stx.singular_value_function`
 ([Matrix functions](../reference/functions.md)), `stx.rowwise_kron` and `stx.kron`
 ([Operators](../reference/operators.md)), and `causal_state_space` with
 `state_response` from [`stx.state_space`](../reference/state_space.md).
 
-**Hardware:** CPU. A GPU is optional: the sizes are kept small so that the notebook
+It runs on a CPU. A GPU is optional: the sizes are kept small so that the notebook
 runs quickly on a CPU, and in Colab a GPU runtime runs the same cells unchanged with
 larger matrices and longer sequences.
 
@@ -319,7 +319,7 @@ gradient through 4 chunks matches a scan to 1e-10: True
 
 ## References
 
-- N. J. Higham, *Computing the polar decomposition—with applications*, SIAM J. Sci.
+- N. J. Higham, *Computing the polar decomposition, with applications*, SIAM J. Sci.
   Stat. Comput. 7 (1986).
 - Å. Björck and C. Bowie, *An iterative algorithm for computing the best estimate of
   an orthogonal matrix*, SIAM J. Numer. Anal. 8 (1971).

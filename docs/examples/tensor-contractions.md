@@ -28,14 +28,14 @@ the tensor is stored in factored form, both can be carried out on the factors. T
 notebook checks each result against a dense `einsum` on a small instance, and then
 repeats it at sizes where the dense object could not be stored.
 
-**You will use:** `stx.einsum`, `stx.partial_trace`, `stx.kron`, `stx.cp_unfold`,
+The notebook uses `stx.einsum`, `stx.partial_trace`, `stx.kron`, `stx.cp_unfold`,
 `stx.tucker_unfold`, `stx.axis_permutation`, `stx.batch`, `stx.Limits` and the
 `@stx.compute` decorator with its `plan`, `cost` and `diagram` (see the
 [operator](../reference/operators.md), [structure](../reference/structures.md),
 [query](../reference/queries.md) and [planning](../reference/planning.md)
 references).
 
-**Hardware: GPU optional.** Every cell runs on a CPU in well under a minute. A GPU
+Every cell runs on a CPU in well under a minute, and a GPU is optional. A GPU
 (in Colab, Runtime → Change runtime type) helps only if you raise the mode sizes in
 the cell *A CP unfolding with 3.6 × 10¹⁰ entries*.
 

@@ -33,8 +33,8 @@
 # $P$, which is as sparse as $P$ itself. Ask for them in one call and Structax factors
 # $P$ once, reads the variances off the factor by selected inversion, and never forms
 # $P^{-1}$. This notebook does that for a smoothing spline and for a Laplace
-# approximation to a model of binary data, plots the posteriors, and checks every
-# number against SciPy or a dense computation.
+# approximation to a model of binary data, plots the posteriors, and checks the
+# results against SciPy or a dense computation.
 #
 # The spline below is a function decorated with `@stx.compute`, written as the
 # mathematics reads: $P^{-1} b$, $\operatorname{diag}(P^{-1})$, draws from
@@ -42,9 +42,9 @@
 # `jax.jit`, its plan is chosen and compiled once, and later calls with new data reuse
 # the compiled program.
 #
-# **Hardware:** CPU. A GPU is optional, for larger problem sizes.
+# The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 #
-# **You'll use:** `stx.banded` ([Operators](../reference/operators.md)); `stx.inv`,
+# It uses `stx.banded` ([Operators](../reference/operators.md)); `stx.inv`,
 # `stx.diagonal`, `stx.sample` and `stx.logdet` ([Queries](../reference/queries.md));
 # `@stx.compute` and the shared factors its plan explains
 # ([Planning and limits](../guide/planning-and-limits.md)); and
@@ -110,7 +110,7 @@ print(spline.plan(d0, d1, d2, b, key).explain(brief=True))
 print("shapes:", mean.shape, variance.shape, draws.shape)
 
 # %% [markdown]
-# **What Structax did.** One banded Cholesky factor $P = LL^\top$ serves all four
+# One banded Cholesky factor $P = LL^\top$ serves all four
 # queries; the tree marks it `[shared by …]` once and `[shared]` after. (The explanation
 # calls the queried operator $K$ and the right-hand side $y$.) The mean is two banded
 # triangular solves. The variances come from selected inversion, which computes only the
@@ -261,7 +261,7 @@ mode, latent_variance, latent_draws, log_evidence = laplace(outcomes, laplace_ke
 print(f"log evidence ≈ {log_evidence:.2f}")
 
 # %% [markdown]
-# **What Structax did.** Each Newton step of `minimize` solved with the tridiagonal
+# Each Newton step of `minimize` solved with the tridiagonal
 # Hessian by a banded Cholesky factor. After the mode, the variances, the draws and
 # $\log\det P$ shared one factor of $P$; $\log\det Q$ took its own. A draw
 # $z^\star + L^{-\top}\xi$ is also the perturb-and-MAP sample: the maximizer of the log

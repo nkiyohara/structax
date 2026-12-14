@@ -24,9 +24,9 @@ $$
 and is free to choose its step for accuracy alone. None of these matrices is ever
 formed: each step needs only their action on a few vectors. This notebook builds the
 operator of an advection–diffusion–reaction problem on the unit square, evaluates
-those actions, and checks every step against dense SciPy.
+those actions, and checks the results against dense SciPy computations.
 
-**You will use:** `stx.tridiagonal_toeplitz`, `stx.banded`, `stx.kron_sum`,
+The notebook uses `stx.tridiagonal_toeplitz`, `stx.banded`, `stx.kron_sum`,
 `stx.expm`, `stx.inv`, `stx.phi_action` with `stx.TaylorExp`, and
 `stx.LanczosFunction` and `stx.ArnoldiFunction`.
 

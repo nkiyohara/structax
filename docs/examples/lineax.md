@@ -13,7 +13,7 @@
 JAX: you give it an operator and a right-hand side, choose a solver such as conjugate
 gradients, and it returns the solution, differentiable with `jax.grad`. Structax
 describes the *structure* of an operator, a Kronecker product, a band, a low-rank
-update, and plans every query from it. The two meet in two adapters:
+update, and plans each query from it. The two meet in two adapters:
 
 - `to_lineax(A)` turns a Structax operator into a Lineax one. Every product a Lineax
   solver asks for runs through Structax's structured plan for `A @ x`, and the
@@ -32,9 +32,9 @@ $$
 $K$ has 2,000 rows, but each factor has only 40 or 50, and neither Structax nor
 Lineax ever forms the $2000 \times 2000$ matrix.
 
-**Hardware:** CPU. A GPU is optional, for longer sequences or larger meshes.
+The notebook runs on a CPU. A GPU is optional, for larger grids.
 
-**You will use:** `stx.kron`,
+It uses `stx.kron`,
 [`to_lineax`](../reference/interop.md#structax.interop.lineax.to_lineax) and
 [`from_lineax`](../reference/interop.md#structax.interop.lineax.from_lineax),
 `lx.linear_solve` with `lx.CG`, and `jax.grad` through either solve.
@@ -250,9 +250,9 @@ CG converges at a rate set by the spread of the eigenvalues of $K$, here a condi
 number of about 5,000, and needs well over a hundred products to agree with the
 direct solve to ten digits. Each of those products is cheap because Structax applies
 $K$ through its factors. When the structure gives an exact factorization, as a
-Kronecker product does, the Structax solve is both faster and exact; Lineax's
-iterative solvers remain the right tool for operators whose only cheap operation is
-the product, and `to_lineax` makes every Structax operator one of them.
+Kronecker product does, the direct solve needs no iterations and is exact up to
+rounding. Lineax's iterative solvers suit operators whose only cheap operation is the
+product, and `to_lineax` passes a Structax operator to them.
 
 ## Structure from a Lineax operator
 

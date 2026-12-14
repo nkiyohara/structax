@@ -31,9 +31,9 @@ pass (Erisman and Tinney, 1975; Lin et al., 2011). On a fine grid the factor its
 fills in, and the last section switches to conjugate gradients, which only multiply
 by $Q$.
 
-**Hardware:** CPU. A GPU is optional, for longer sequences or larger meshes.
+The notebook runs on a CPU. A GPU is optional, for larger grids.
 
-**You will use:** `static_sparse` from `stx.sparsity` with a fixed pattern, or
+It uses `static_sparse` from `stx.sparsity` with a fixed pattern, or
 [`from_scipy_sparse`](../reference/interop.md#structax.interop.scipy.from_scipy_sparse);
 three queries in one `stx.compute`, written as $Q^{-1} y$, $\log\det Q$ and
 $\operatorname{diag}(Q^{-1})$; `jax.grad` of a log determinant; `analyze_sparse`
@@ -326,7 +326,7 @@ XDiag, that Structax provides for them.
 - A. M. Erisman and W. F. Tinney, *On computing certain elements of the inverse of a
   sparse matrix*, Communications of the ACM 1975.
   [doi:10.1145/360680.360704](https://doi.org/10.1145/360680.360704)
-- Lin Lin, Chao Yang, Juan C. Meza, Jianfeng Lu, Lexing Ying and Weinan E, *SelInv—an
+- Lin Lin, Chao Yang, Juan C. Meza, Jianfeng Lu, Lexing Ying and Weinan E, *SelInv: an
   algorithm for selected inversion of a sparse symmetric matrix*, ACM Transactions on
   Mathematical Software 2011.
   [doi:10.1145/1916461.1916464](https://doi.org/10.1145/1916461.1916464)
