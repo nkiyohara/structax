@@ -1,8 +1,8 @@
 # Get started
 
-This page writes a Gaussian model once, runs it on three structured covariance
-matrices, differentiates it, and reads what Structax did. It takes about fifteen
-minutes.
+This page computes the terms of a Gaussian log-likelihood for three structured
+covariance matrices, differentiates the result with respect to a parameter, and
+inspects the plan that Structax chose.
 
 ## Install
 
@@ -12,23 +12,24 @@ Structax needs Python 3.11 or later and JAX.
 pip install structax
 ```
 
-On an NVIDIA GPU, install a CUDA-enabled JAX build alongside Structax. Structax depends
-only on `jax`, so an existing GPU or TPU installation is never overwritten:
+On an NVIDIA GPU, install a CUDA-enabled JAX build alongside Structax. Structax requires
+`jax` without an accelerator extra, so pip keeps an existing GPU or TPU build of JAX
+that satisfies the version requirement:
 
 ```sh
 pip install "jax[cuda12]" structax
 ```
 
 Optional integrations are extras: `structax[torch]` for PyTorch, and `structax[flax]`,
-`structax[equinox]` and `structax[lineax]` for those JAX libraries. Every example here
-enables 64-bit JAX, which float64 and complex128 inputs need.
+`structax[equinox]` and `structax[lineax]` for those JAX libraries. The examples on
+this page enable 64-bit JAX, which float64 and complex128 inputs need.
 
-## Write the model once
+## A Gaussian likelihood
 
 A Gaussian model $y \sim \mathcal N(0, K)$ needs $K^{-1} y$ and $\log\det K$ for its
-likelihood, and $\operatorname{diag}(K^{-1})$ for its posterior variances. Keep both the
-operator structure and the queries inside `@stx.compute`: regular arrays go in, regular
-arrays come out. `stx.inv(K)` is an expression, not a computed inverse: `K_inv @ y`
+likelihood, and $\operatorname{diag}(K^{-1})$ for its posterior variances. The operator
+and the queries go inside `@stx.compute`, which takes and returns ordinary arrays.
+`stx.inv(K)` is an expression, not a computed inverse: `K_inv @ y`
 asks for a solve, and `stx.diagonal(K_inv)` for the diagonal of the inverse.
 
 ```python
@@ -75,7 +76,7 @@ print(f"{value:.6f}", variances.shape)
 
 `stx.positive_definite` is a promise: Structax takes it on trust, uses it to choose
 algorithms, and reports a false one when the plan's work checks it. The 1,000 × 1,000
-matrix is never formed. The plan applies the Woodbury identity and the matrix
+matrix is not formed. The plan applies the Woodbury identity and the matrix
 determinant lemma, and factors only the 10 × 10 matrix $I + U^{\mathsf T} D^{-1} U$,
 which all three queries share.
 
@@ -137,9 +138,9 @@ block tridiagonal   2000  3930.244130
 ```
 
 For the Kronecker product $A \otimes B$, the plan factors the 40 × 40 and 50 × 50
-factors and never the 2,000 × 2,000 product. For the block-tridiagonal matrix, it runs
-one block Cholesky factorization and reads the variances by selected inversion. The
-[operators guide](guide/operators-and-queries.md) lists every structure, and
+factors and does not form the 2,000 × 2,000 product. For the block-tridiagonal matrix,
+it runs one block Cholesky factorization and reads the variances by selected inversion. The
+[operators guide](guide/operators-and-queries.md) lists the structures, and
 [tensors and networks](guide/tensors-and-networks.md) shows how to write your own as a
 contraction.
 
@@ -201,10 +202,10 @@ plans.
 
 ## Planning happens once, at trace time
 
-A plan depends only on the structure of the queries and the promises, never on the
-numbers. Under `jax.jit`, Structax plans while JAX traces the function, and later calls
-with new numbers run only the compiled program. `stx.record_plans()` counts the plans
-made inside its block:
+A plan depends on the structure of the queries, the shapes and dtypes of the arrays,
+the promises and the limits. It does not depend on the array values. Under `jax.jit`,
+Structax plans while JAX traces the function, and later calls with new numbers run only
+the compiled program. `stx.record_plans()` counts the plans made inside its block:
 
 ```python
 import jax
@@ -238,8 +239,10 @@ print(len(recording.plans), "plan for 10 calls")
 1 plan for 10 calls
 ```
 
-The compiled program contains the factorizations and nothing else, so a training loop
-pays for planning once. The same holds for `@torch.compile` over `@stx.compute`; see
+The compiled program contains the factorizations, the evaluation of each query and the
+run-time checks, which appear as the `checks` stage in the next section. Planning runs
+once per trace, so a training loop with fixed shapes and dtypes plans once. The same
+holds for `@torch.compile` over `@stx.compute`; see
 [frameworks and backends](guide/frameworks-and-backends.md).
 
 ## See what it did
@@ -285,14 +288,17 @@ checks           | 168089 |          48113 |   110
 
 One Cholesky factorization of the 10 × 10 core serves the solve, the log determinant
 and the variances. A dense Cholesky factorization of $K$ alone would take
-$n^3 / 3 \approx 2.7 \times 10^9$ flops. `.diagram(...)` draws the program, and
+$n^3 / 3 \approx 2.7 \times 10^9$ flops. Most of the `checks` stage is the residual check
+of the solve, which the default `verify_residuals=True` enables and
+[results and failures](guide/results-and-failures.md#what-a-solve-checks) defines.
+`.diagram(...)` draws the program, and
 [how it works](concepts/how-it-works.md) explains how the plan is chosen.
 
 ## When there is no cheap plan
 
-By default a plan may form no matrix larger than your largest input array. When no plan
-fits, Structax refuses before running anything and lists what would work. A sparse
-matrix with no promises can be applied, but not factored without forming it:
+By default a plan may form no matrix with more entries than the largest input array.
+When no plan fits, Structax refuses before running anything and lists what would work.
+A sparse matrix with no promises can be applied, but not factored without forming it:
 
 ```python
 import jax.numpy as jnp
@@ -322,15 +328,15 @@ cannot answer  solve(A, y)
            stx.assume(A, stx.hermitian) with method=stx.MINRES()
 ```
 
-Each option has been tried by the planner. Structax never switches to an iterative
-method, adds jitter or forms the matrix on its own; you choose.
+The planner has tried each listed option. It does not switch to an iterative method,
+add jitter or form the matrix unless the call requests it.
 [Planning and limits](guide/planning-and-limits.md) follows the fourth option.
 
-## Answers that fail loudly
+## Statuses of failed answers
 
-`stx.compute` returns values, and a failed answer is NaN, never a plausible wrong
-number. `stx.results` returns each value with a status that says why it failed, and
-`errors="raise"` raises instead. Here the promise of a positive definite diagonal is
+`stx.compute` returns a floating-point answer whose checks fail as NaN. `stx.results`
+returns each value with a status that says why it failed, and `errors="raise"` raises
+`stx.NumericalError` instead. Here the promise of a positive definite diagonal is
 false, and the factorization that would rely on it detects that:
 
 ```python
@@ -357,7 +363,7 @@ except stx.NumericalError as error:
 VIOLATED
 ```
 
-[Results and failures](guide/results-and-failures.md) lists every status and how to
+[Results and failures](guide/results-and-failures.md) lists the statuses and how to
 handle each one, including inside `jax.jit`.
 
 ## Starting from a dense array
@@ -387,20 +393,9 @@ Suggestions (check before promising):
 
 ## Next
 
-<div class="grid cards" markdown>
-
--   **[Examples](examples/index.md)**
-
-    Worked problems, from Gaussian processes to PDEs, with JAX, Flax, Equinox and
-    PyTorch.
-
--   **[Guides](guide/operators-and-queries.md)**
-
-    Every operator and query, tensor networks, limits, derivatives, and the other
-    libraries.
-
--   **[How it works](concepts/how-it-works.md)**
-
-    How a plan is chosen, from the expression to the program that runs.
-
-</div>
+- [Examples](examples/index.md): worked problems, from Gaussian processes to PDEs, with
+  JAX, Flax, Equinox and PyTorch.
+- [Guides](guide/operators-and-queries.md): operators and queries, tensor networks,
+  limits, derivatives, and the other libraries.
+- [How it works](concepts/how-it-works.md): how a plan is chosen, from the expression
+  to the program that runs.
