@@ -3,7 +3,7 @@
 import argparse
 import json
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +13,8 @@ import numpy as np
 import structax as stx
 from structax.errors import Unsupported
 from structax.interop import lean
+from structax.operators import Dense, Diagonal, Inverse, Product
+from structax.queries import Apply, DiagonalEntries, LogDet
 
 LEAN = Path(__file__).resolve().parents[1] / "lean"
 LIMIT = stx.Limits(max_dense_entries=4)
@@ -31,6 +33,40 @@ BASELINE = {
 }
 
 
+DIAGONAL_EVIDENCE = {
+    "solve": ("Structax.CheckedSolve.bounds_of_solve", lean.ColumnBounds, lean.BoundObligation),
+    "inverse product": (
+        "Structax.CheckedProduct.bounds_of_product",
+        lean.ProductBound,
+        lean.ProductObligation,
+    ),
+}
+
+
+def output_kind(query):
+    """Identify the public operation before planning or assigning a root number."""
+    op = query.operator
+    if isinstance(query, Apply):
+        if isinstance(op, Inverse):
+            return "solve"
+        if isinstance(op, Product) and all(isinstance(f, Dense) for f in op.factors):
+            return "apply product"
+        if isinstance(op, Dense) and op.shape == (20, 20):
+            return "apply large"
+    if isinstance(query, LogDet):
+        return "logdet"
+    # inv(D @ E) normalizes to inv(E) @ inv(D) in the public query.
+    if (
+        isinstance(query, DiagonalEntries)
+        and query.offset == 0
+        and isinstance(op, Product)
+        and len(op.factors) == 2
+        and all(isinstance(f, Inverse) and isinstance(f.operand, Diagonal) for f in op.factors)
+    ):
+        return "inverse product"
+    raise ValueError(f"Unexpected evidence query {query!r}")
+
+
 @dataclass(frozen=True)
 class Case:
     name: str
@@ -39,6 +75,14 @@ class Case:
     checker: type
     limits: stx.Limits = stx.Limits()
     assumptions: tuple = ()
+
+    @property
+    def outputs(self):
+        queries = self.query if isinstance(self.query, tuple) else (self.query,)
+        actual = tuple(map(output_kind, queries))
+        if actual != BASELINE[self.name]:
+            raise ValueError(f"Wrong query order or type for {self.name}: {actual}")
+        return actual
 
 
 def cases():
@@ -168,6 +212,7 @@ def observations(result, bounds):
 
 def execute(checked, case):
     """Only a successfully constructed checker can reach this point."""
+    outputs = case.outputs
     if isinstance(checked, (lean.VerifiedPlan, lean.CheckedPlan)):
         run = checked.run(case.query)
         if run.fingerprint != checked.fingerprint:
@@ -186,13 +231,15 @@ def execute(checked, case):
         if f"def method : Method := {method}" not in checked.source:
             raise ValueError("Wrong shared factorization")
     for i, (result, bound) in enumerate(zip(results, bounds, strict=True)):
-        output = BASELINE[case.name][i]
+        output = outputs[i]
         premises = []
+        source = checked.source
         if bound is not None:
-            module, lemma = (
-                ("CheckedSolve", "solve") if output == "solve" else ("CheckedProduct", "product")
-            )
-            citation = f"Structax.{module}.bounds_of_{lemma}"
+            citation, bound_type, _ = DIAGONAL_EVIDENCE[output]
+            if not all(b is None or isinstance(b, bound_type) for b in bound):
+                raise ValueError(f"Wrong bound type for {output}")
+            # The other root's proof cannot supply this citation.
+            source = source.partition(f"namespace Output{i}\n")[2].partition(f"end Output{i}")[0]
         elif isinstance(checked, lean.CheckedActions):
             citation = "Structax.IR.sound"
         else:
@@ -201,7 +248,7 @@ def execute(checked, case):
             premises = ["On success, nonzero base diagonal and exact factorization"]
             if output == "solve":
                 premises.append("Exact triangular equations for each successful column")
-        if citation.rsplit(".", 1)[-1] + " " not in checked.source:
+        if citation.rsplit(".", 1)[-1] + " " not in source:
             raise ValueError(f"Missing citation {citation}")
         yield dict(
             checker=type(checked).__name__,
@@ -222,11 +269,12 @@ def execute(checked, case):
 
 
 def selection(case):
+    outputs = case.outputs
     try:
         selected = lean.plan(case.query, limits=case.limits, lean_root=LEAN, optimize="joint")
     except Unsupported as exc:
         # One request for the entire tuple. A refusal applies to every requested root.
-        for _ in BASELINE[case.name]:
+        for _ in outputs:
             yield dict(
                 checker="lean.plan",
                 citation=[],
@@ -240,7 +288,7 @@ def selection(case):
                 reason=f"Unsupported (whole request): {exc}",
             )
         return
-    if selected.outputs != tuple(range(len(BASELINE[case.name]))) or not selected.report.optimal:
+    if selected.outputs != tuple(range(len(outputs))) or not selected.report.optimal:
         raise ValueError("Incomplete verified selection")
     for row in execute(selected, case):
         yield dict(row, attempts=[a.outcome for a in selected.report.attempts])
@@ -248,18 +296,32 @@ def selection(case):
 
 def compile_export(proof):
     """Check complete declarations only. Compiling a symbolic gap cannot certify it."""
-    declarations = [c.declaration for c in proof.coverage.end_to_end]
+    # Reject repeats before indexing by root. Each export has its own Lean file.
+    seen = set()
+    coverage = proof.coverage
+    for cert in proof.certificates:
+        if (
+            type(cert.root) is not int
+            or not 0 <= cert.root < coverage.roots
+            or cert.root in seen
+            or cert.declaration != f"plan_certificate_{cert.root}"
+        ):
+            raise ValueError(f"Invalid root declaration {cert.root}: {cert.declaration}")
+        seen.add(cert.root)
+    declarations = {c.root: c.declaration for c in coverage.end_to_end}
     if not declarations:
-        return set()
+        return {}
     audit = """
 open Lean
 run_cmd do
   for decl in #[DECLS] do
+    unless (← getEnv).find? decl matches some (.thmInfo _) do
+      throwError "expected theorem {decl}"
     for ax in ← collectAxioms decl do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "unexpected dependency {ax}"
   IO.println "export checked"
-""".replace("DECLS", ", ".join("``" + d for d in declarations))
+""".replace("DECLS", ", ".join("``" + d for d in declarations.values()))
     with TemporaryDirectory() as directory:
         path = Path(directory) / "Export.lean"
         path.write_text(proof.source + audit, encoding="utf8")
@@ -272,7 +334,7 @@ run_cmd do
         )
         if result.returncode or not result.stdout.rstrip().endswith("export checked"):
             raise ValueError(f"Lean export failed: {result.stdout}")
-    return set(declarations)
+    return declarations
 
 
 def export(plan, count):
@@ -290,7 +352,7 @@ def export(plan, count):
         yield dict(
             checker="lean.prove",
             generated=bool(cert),
-            accepted=cert is not None and cert.declaration in accepted,
+            accepted=cert is not None and accepted.get(i) == cert.declaration,
             declaration=cert.declaration if cert else None,
             open_obligations=[g.declaration for g in gaps if g.declaration],
             citation=sorted({s.rule.theorem for s in cert.steps if s.rule.theorem}) if cert else [],
@@ -310,7 +372,7 @@ def measure():
     rows = []
     with stx.use_backend("numpy"):
         for case in cases():
-            outputs = BASELINE[case.name]
+            outputs = case.outputs
             plan = stx.plan(case.query, limits=case.limits)
             checked = case.checker(plan, lean_root=LEAN)
             routes = {
@@ -339,19 +401,78 @@ def measure():
     return rows
 
 
+ROW_FIELDS = {
+    "case",
+    "inputs",
+    "max_dense_entries",
+    "request",
+    "output",
+    "root",
+    "route",
+    "objective",
+    "derivative_scope",
+    "caller_assumptions",
+    "checker",
+    "citation",
+    "generated",
+    "accepted",
+    "executed_binding",
+    "runtime",
+    "trust",
+    "premises",
+    "arithmetic",
+    "reason",
+}
+EXPORT_FIELDS = {
+    "declaration",
+    "open_obligations",
+    "plan_references",
+    "bound_export",
+    "source_sha256",
+}
+
+
+def validate_fields(row):
+    expected = ROW_FIELDS.copy()
+    if row["route"] == "lean.prove":
+        expected.update(EXPORT_FIELDS)
+    elif row["accepted"]:
+        expected.add("source_sha256")
+        if row["route"] == "lean.plan":
+            expected.add("attempts")
+    if set(row) != expected:
+        raise ValueError(f"Unexpected or missing evidence fields: {sorted(expected ^ row.keys())}")
+
+
+def validate_bound(record, kind):
+    expected = {f.name for f in fields(kind)}
+    if kind is lean.ColumnBounds:
+        expected.add("forward_squared")
+    if not isinstance(record, dict) or set(record) != expected:
+        raise ValueError(f"Wrong fields for {kind.__name__}")
+    for operand in record.get("operands", ()):
+        validate_bound(operand, lean.ProductBound)
+
+
 def validate(rows):
+    with stx.use_backend("numpy"):
+        requests = {case.name: case.outputs for case in cases()}
+    if requests != BASELINE:
+        raise ValueError("Wrong evidence requests")
     expected = {
         (case, i, output, route)
-        for case, outputs in BASELINE.items()
+        for case, outputs in requests.items()
         for i, output in enumerate(outputs)
         for route in ROUTES
     }
     for row in rows:
         case, i, route = row["case"], row["root"], row["route"]
         key = case, i, row["output"], route
-        if key not in expected:
+        if type(i) is not int or key not in expected:
             raise ValueError(f"Duplicate or unexpected row {key}")
         expected.remove(key)
+        if tuple(row["request"]) != requests[case]:
+            raise ValueError(f"Wrong request {key}")
         required = (
             route == "checked"
             or case == "diagonal"
@@ -379,10 +500,24 @@ def validate(rows):
         executed = accepted and route != "lean.prove"
         if bool(row["executed_binding"]) != executed or (row["runtime"] is not None) != executed:
             raise ValueError(f"Wrong execution route {key}")
+        validate_fields(row)
+        if route == "lean.prove":
+            if row["declaration"] != (f"plan_certificate_{i}" if accepted else None):
+                raise ValueError(f"Wrong root declaration {key}")
+            if case == "diagonal" and row["bound_export"] != [
+                DIAGONAL_EVIDENCE[row["output"]][2].__name__
+            ]:
+                raise ValueError(f"Wrong bound obligation {key}")
         if executed:
             runtime = row["runtime"]
-            if case == "diagonal" and not runtime.get("bounds"):
-                raise ValueError(f"Missing bound {key}")
+            if case == "diagonal":
+                if not runtime.get("bounds"):
+                    raise ValueError(f"Missing bound {key}")
+                citation, kind, _ = DIAGONAL_EVIDENCE[row["output"]]
+                if row["citation"] != [citation]:
+                    raise ValueError(f"Wrong citation {key}")
+                for bound in runtime["bounds"]:
+                    validate_bound(bound, kind)
             if case == "pivoted":
                 np.testing.assert_array_equal(runtime["status"], [0, 2, 0])
             elif case == "update":
@@ -391,6 +526,13 @@ def validate(rows):
                     raise ValueError("Unexpected standalone solve status")
             elif np.any(runtime["status"]):
                 raise ValueError(f"Unexpected runtime failure {key}")
+            allowed = {"status", "axes", "finite", "dtype", "shape"}
+            if row["output"] == "solve":
+                allowed.update({"backward_error", "residual_norm", "rhs_norm"})
+            if case == "diagonal":
+                allowed.add("bounds")
+            if set(runtime) != allowed:
+                raise ValueError(f"Unexpected or missing runtime fields {key}")
     if expected:
         raise ValueError(f"Missing rows {sorted(expected)}")
 

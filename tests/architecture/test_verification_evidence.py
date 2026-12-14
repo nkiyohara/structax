@@ -4,9 +4,13 @@ import json
 import os
 import runpy
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+
+import structax as stx
+from structax.interop import lean
 
 script = runpy.run_path(
     str(Path(__file__).resolve().parents[2] / "scripts/verification_evidence.py")
@@ -95,6 +99,8 @@ def test_refuse_altered_evidence(rows, tmp_path, mutation):
         a["route"], b["route"] = b["route"], a["route"]
     elif mutation == "aggregate":
         generic["certified_roots"] = 2
+        with pytest.raises(ValueError, match="certified_roots"):
+            script["validate"](changed)
     elif mutation == "binding":
         dedicated["executed_binding"] = row(changed, "Cholesky", 0, "checked")["executed_binding"]
     elif mutation == "column":
@@ -135,3 +141,94 @@ def test_require_measured_baseline(rows):
     )
     with pytest.raises(ValueError, match="Unexpected selection failure"):
         script["validate"](changed)
+
+
+def test_export_requires_one_declaration_per_root(monkeypatch):
+    with stx.use_backend("numpy"):
+        plan = stx.plan(next(script["cases"]()).query)
+    proof = lean.prove(plan)
+    first, second = proof.certificates
+    before, marker, _ = proof.source.partition(f"theorem {second.declaration} :")
+    assert marker
+    # Leave a valid Lean file with only the first theorem and claim it twice.
+    reused = replace(second, declaration=first.declaration)
+    bad = replace(proof, source=before + "end\nend\n", certificates=(first, reused))
+    monkeypatch.setattr(lean, "prove", lambda plan: bad)
+    with pytest.raises(ValueError, match="Invalid root declaration"):
+        list(script["export"](plan, 2))
+    for certificates in (
+        (first, second, first),
+        (replace(first, declaration=second.declaration), reused),
+    ):
+        with pytest.raises(ValueError, match="Invalid root declaration"):
+            script["compile_export"](replace(proof, certificates=certificates))
+
+
+@pytest.mark.slow
+def test_export_requires_theorem(lean_library):
+    with stx.use_backend("numpy"):
+        proof = lean.prove(stx.plan(next(script["cases"]()).query))
+    # A proposition with the right name can compile without proving anything.
+    source = "import Structax\ndef plan_certificate_0 : Prop := True\n"
+    bad = replace(proof, source=source, certificates=proof.certificates[:1])
+    with pytest.raises(ValueError, match="expected theorem plan_certificate_0"):
+        script["compile_export"](bad)
+
+
+def test_reversed_query_order(monkeypatch):
+    with stx.use_backend("numpy"):
+        cases = list(script["cases"]())
+    diagonal = cases[0]
+    cases[0] = replace(diagonal, query=diagonal.query[::-1])
+    monkeypatch.setitem(script["measure"].__globals__, "cases", lambda: iter(cases))
+    with pytest.raises(ValueError, match="Wrong query order or type for diagonal"):
+        script["measure"]()
+    with pytest.raises(ValueError, match="Wrong query order or type for diagonal"):
+        script["validate"]([])
+    # The two dense actions have the same outer query type.
+    actions = cases[1]
+    with pytest.raises(ValueError, match="Wrong query order or type for actions"):
+        _ = replace(actions, query=actions.query[::-1]).outputs
+    with pytest.raises(ValueError, match="Unexpected evidence query"):
+        _ = replace(diagonal, query=stx.diagonal(diagonal.query[0].operator)).outputs
+
+
+@pytest.mark.slow
+def test_validate_root_metadata(rows):
+    def refuse(message, route, **changes):
+        changed = deepcopy(rows)
+        row(changed, "diagonal", 1, route).update(changes)
+        with pytest.raises(ValueError, match=message):
+            script["validate"](changed)
+
+    solve = row(rows, "diagonal", 0, "lean.prove")
+    refuse("Wrong root declaration", "lean.prove", declaration=solve["declaration"])
+    refuse("Wrong bound obligation", "lean.prove", bound_export=solve["bound_export"])
+    refuse("Wrong request", "lean.prove", request=solve["request"][::-1])
+    checked = row(rows, "diagonal", 0, "checked")
+    refuse("Wrong citation", "checked", citation=checked["citation"])
+    refuse("Wrong fields for ProductBound", "checked", runtime=checked["runtime"])
+    runtime = row(rows, "diagonal", 1, "checked")["runtime"]
+    refuse("runtime fields", "checked", runtime=dict(runtime, score=4))
+    refuse("evidence fields", "checked", attempts=["accepted"])
+    refuse("evidence fields", "lean.plan", certified_roots=2)
+
+
+@pytest.mark.slow
+def test_diagonal_evidence_is_scoped_to_its_root(lean_library, monkeypatch):
+    with stx.use_backend("numpy"):
+        case = next(script["cases"]())
+        selected = lean.plan(case.query, lean_root=script["LEAN"])
+        run = selected.run(case.query)
+        with monkeypatch.context() as patch:
+            # Keep the solve citation in the file, but only under Output1.
+            swapped = selected.source.replace("bounds_of_solve", "bounds_of_product").replace(
+                "namespace Output1", "namespace Output1\n-- bounds_of_solve checked"
+            )
+            patch.setattr(lean.VerifiedPlan, "source", swapped)
+            with pytest.raises(ValueError, match="Missing citation"):
+                list(script["execute"](selected, case))
+        wrong = replace(run, bounds=run.bounds[::-1])
+        monkeypatch.setattr(lean.VerifiedPlan, "run", lambda self, query: wrong)
+        with pytest.raises(ValueError, match="Wrong bound type"):
+            list(script["execute"](selected, case))

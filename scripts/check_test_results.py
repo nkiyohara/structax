@@ -121,6 +121,11 @@ REQUIRED = {
     },
     "lean": {
         (EVIDENCE, "test_per_output_evidence"),
+        (EVIDENCE, "test_export_requires_one_declaration_per_root"),
+        (EVIDENCE, "test_export_requires_theorem"),
+        (EVIDENCE, "test_reversed_query_order"),
+        (EVIDENCE, "test_validate_root_metadata"),
+        (EVIDENCE, "test_diagonal_evidence_is_scoped_to_its_root"),
         (EVIDENCE, "test_require_measured_baseline"),
         *(
             (EVIDENCE, f"test_refuse_altered_evidence[{mutation}]")
