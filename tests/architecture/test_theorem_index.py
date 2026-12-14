@@ -50,6 +50,48 @@ end Structax
     }
 
 
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "@[simp]\n",
+        "@[\n  simp, -- ]\n  grind\n] ",
+        "@[simp] /- outer /- nested -/ comment -/ ",
+        "@[simp] -- private\nprotected\n",
+        r'@[deprecated "use \"]\" instead" (since := "2026-01-01")] ',
+    ],
+)
+def test_source_index_reads_complete_attribute_headers(tmp_path, prefix):
+    (tmp_path / "Structax.lean").write_text(
+        f"section\nend\n{prefix}theorem Structax.visible : True := trivial\n", encoding="utf-8"
+    )
+    assert lean.theorems(tmp_path) == {"Structax.visible"}
+
+
+def test_source_index_keeps_private_across_lines_only_for_its_declaration(tmp_path):
+    (tmp_path / "Structax.lean").write_text(
+        """namespace Structax
+private
+theorem hidden : True := trivial
+private
+@[simp]
+theorem hiddenWithAttribute : True := trivial
+@[simp] private -- still private
+/- /- nested -/ -/ protected
+noncomputable
+theorem hiddenWithModifiers : True := trivial
+private
+lemma helper : True := trivial
+def text := "a string
+@[simp] theorem fake : True := trivial
+"
+theorem visible : True := trivial
+end Structax
+""",
+        encoding="utf-8",
+    )
+    assert lean.theorems(tmp_path) == {"Structax.visible"}
+
+
 def test_proof_lookup_respects_the_selected_library(tmp_path):
     with stx.use_backend("numpy"):
         operator = stx.diag(np.array([2.0, 4.0]), stx.positive_definite)
