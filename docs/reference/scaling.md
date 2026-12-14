@@ -12,8 +12,8 @@ $$
 by alternating normalization in the log domain (Sinkhorn–Knopp). With
 $K_{ij} = e^{-C_{ij}/\varepsilon}$ this is entropic optimal transport. The kernel may be
 a structured operator, stored log entries, or a callable that evaluates blocks of log
-entries, so it is never formed, and the derivative is one implicit solve rather than a
-pass back through every iteration.
+entries, and it is not formed. The derivative is one implicit solve; the iterations are
+not differentiated.
 
 Guide → [State space and control](../guide/state-space-and-control.md)
 

@@ -2,8 +2,8 @@
 
 Builders for linear maps and the combinators that compose them. Every builder returns an
 `Operator`: an expression that keeps its structure, takes promises as trailing
-arguments, and computes nothing until a query asks. Because the structure survives
-composition, `stx.diag(d) + stx.low_rank(U)` solves by Woodbury and
+arguments, and computes nothing until a query asks. Composition keeps the structure, so
+a solve with `stx.diag(d) + stx.low_rank(U)` uses Woodbury's identity and a solve with
 `stx.kron(A, B)` factors only `A` and `B`.
 
 Guide → [Operators and queries](../guide/operators-and-queries.md) ·
@@ -293,9 +293,9 @@ $R^{\mathsf H} W R$ with diagonal $W$, without forming the score matrix.
 
 `stx.einsum` and the NumPy-style functions below build a `TensorNetwork`: a
 contraction that keeps its factors, so a query on it contracts in the cheapest order
-the plan finds and never forms the dense tensor unless asked. A network is an operator
-once its axes are split into outputs and inputs, with `|` in the subscripts or with
-`as_operator`.
+the plan finds and forms the dense tensor only when a query asks for it. A network is
+an operator once its axes are split into outputs and inputs, with `|` in the
+subscripts or with `as_operator`.
 
 ::: structax.einsum
     options:

@@ -105,10 +105,10 @@ decorators work under `torch.compile` for PyTorch tensors, and `@stx.compute` wi
 
 ## Performance
 
-Measured with Structax 0.2.0 on one NVIDIA RTX 6000 Ada (48 GB), JAX with CUDA, in
-float64. Each time is the median of 15 calls after compilation, with the residual checks
-of that version enabled. Version 0.4 adds work to the residual checks, and these times
-have not been remeasured.
+Measured with Structax 0.2.0 (commit `dacbd63`) on one NVIDIA RTX 6000 Ada (48 GB),
+JAX with CUDA, in float64. Each time is the median of 15 calls after compilation, with
+the residual checks of that version enabled. Version 0.4 adds work to the residual
+checks, and these times have not been remeasured.
 
 | Problem | Size | Structax | Baseline |
 |---|---|---|---|
@@ -186,9 +186,12 @@ See [frameworks and backends](https://nkiyohara.github.io/structax/latest/guide/
 A plan is assembled from rules. A rule states one identity or algorithm, such as
 `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹`, Woodbury's identity or a Cholesky factorization, together with
 the checks it needs. Before anything runs, `plan.explain()` prints the selected rules,
-`plan.cost()` the operation and storage counts of each stage, and `plan.diagram()` the
-program. The planner does not add jitter, truncate or switch to an iterative or
-randomized method unless the expression or the chosen method asks for it.
+`plan.cost()` the operation and storage counts of each stage, `plan.diagram()` draws the
+program as a graph of kernels, and `plan.program()` prints it as SSA text. The SSA text
+omits the check instructions unless `checks="full"` is given, and `.save(path)` writes
+it to a file. It is an experimental display: it has no parser, and a hash of it is not
+a verification fingerprint. The planner does not add jitter, truncate or switch to an
+iterative or randomized method unless the expression or the chosen method asks for it.
 
 ### Statuses and residual checks
 
@@ -220,11 +223,12 @@ where n is the larger dimension of K and ε is the machine epsilon of the return
 is necessary for `OK` but not sufficient. A column is `OK` only when it also passes the
 factorization checks and promise checks of the plan and its value is finite. For
 example, `stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite)` gives a solve with
-zero backward error whose status is `VIOLATED`. τ does not decrease as n grows. It is close to 8nε when 8n√ε is small and approaches √ε
-for large n. The test accepts or rejects the measured residual. It does not bound the
-forward error of an ill-conditioned system. With `verify_residuals=False` the residual
-checks are skipped, and `OK` reports the factorization checks, detected promise
-violations and finiteness. An iterative method is held to its own stopping tolerance.
+zero backward error whose status is `VIOLATED`. τ does not decrease as n grows. It is
+close to 8nε when 8n√ε is small and approaches √ε for large n. The test accepts or
+rejects the measured residual. It does not bound the forward error of an
+ill-conditioned system. With `verify_residuals=False` the residual checks are skipped,
+and `OK` reports the factorization checks, detected promise violations and finiteness.
+An iterative method is held to its own stopping tolerance.
 
 ### Memory and derivatives
 

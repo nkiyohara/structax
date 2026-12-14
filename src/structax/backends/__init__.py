@@ -278,6 +278,19 @@ def use_backend(name: str):
 
     Use NumPy arrays with `use_backend("numpy")`. Leave the context to restore automatic
     dispatch, which treats plain NumPy arrays as JAX inputs when JAX is installed.
+
+    Examples:
+        >>> with stx.use_backend("numpy"):
+        ...     x = stx.compute(stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2)))
+        >>> print(type(x).__name__, x.dtype, x)
+        ndarray float64 [0.5  0.25]
+
+        Outside the context the same NumPy inputs run on JAX, in 32-bit precision
+        unless `jax_enable_x64` is set:
+
+        >>> y = stx.compute(stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2)))
+        >>> print(type(y).__name__, y.dtype)
+        ArrayImpl float32
     """
     backend = by_name(name)
     token = _selected.set(name)

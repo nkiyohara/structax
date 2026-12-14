@@ -1,9 +1,10 @@
 # Planning and execution
 
-`stx.compute` answers queries; everything else on this page keeps, inspects, limits or
-extends the plan it makes. A plan depends on the shapes, dtypes, structure and promises
-of the queries, never on array values, so under `jax.jit` it is made once while JAX
-traces and the compiled program runs only the chosen factorizations.
+`stx.compute` answers queries. The other names on this page keep, inspect, limit or
+extend the plan it makes. A plan depends on the shapes, dtypes, structure and promises
+of the queries and not on the array values, so under `jax.jit` it is made once, while
+JAX traces, and the compiled program runs the chosen factorizations, the evaluation of
+each query and the checks.
 
 Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 [Results and failures](../guide/results-and-failures.md) ·
@@ -19,7 +20,8 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 | [`plan`](#structax.plan), [`Plan`](#structax.api.Plan), [`CompiledPlan`](#structax.api.CompiledPlan) | A reusable plan made without reading values; the same, compiled once |
 | [`factor`](#structax.factor) | An operator factored once, reusable across later queries and expressions |
 | [`to_dense`](#structax.to_dense) | The checked matrix of an operator, within a formation limit |
-| [`explain`](#structax.explain), [`cost`](#structax.cost), [`Diagram`](#structax.api.Diagram) | The rule tree a plan chose; its flops, storage and depth; a drawing of it |
+| [`explain`](#structax.explain), [`cost`](#structax.cost), [`Diagram`](#structax.api.Diagram) | The rule tree a plan chose; its flops, storage and depth; a drawing of its program |
+| [`Plan.program`](#structax.api.Plan.program), [`ProgramText`](#structax.ir.ProgramText) | The program as experimental, display-only SSA text |
 | [`record_plans`](#structax.record_plans) | Every plan run inside a block, with repeated factorizations flagged |
 | [`suggest_structure`](#structax.suggest_structure) | Builders and promises that fit a concrete dense array |
 | [`Result`](#structax.Result), [`Status`](#structax.Status), [`Diagnostics`](#structax.Diagnostics) | One answer; `OK` < `NOT_CONVERGED` < `UNRESOLVED` < `VIOLATED`; what was measured |
@@ -114,6 +116,14 @@ hold it. Every inexact answer marked `OK` is finite.
     options:
       heading_level: 3
       show_root_full_path: false
+      inherited_members: true
+      members:
+        - results
+        - plan
+        - explain
+        - cost
+        - diagram
+        - program
 
 ::: structax.api.DomainFunction
     options:
@@ -156,6 +166,9 @@ hold it. Every inexact answer marked `OK` is finite.
 the queries that share it; every rule name is a row of
 [Rules and theorems](../concepts/rules-and-theorems.md). `stx.cost` prices the same plan
 per stage, and `Plan.diagram()` or `ComputeFunction.diagram(...)` draws its kernels.
+`Plan.program()` or `ComputeFunction.program(...)` prints the same program as SSA text.
+The text is experimental and for display only. It has no parser, and a hash of it is
+not a verification fingerprint.
 
 ::: structax.explain
     options:
@@ -173,6 +186,11 @@ per stage, and `Plan.diagram()` or `ComputeFunction.diagram(...)` draws its kern
       show_root_full_path: false
 
 ::: structax.api.Diagram
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.ir.ProgramText
     options:
       heading_level: 3
       show_root_full_path: false

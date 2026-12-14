@@ -249,6 +249,7 @@ The reports and checks of a plan are derived from this program.
 | `stx.cost` | The sum of the costs the kernels declare, as a formula in the input sizes |
 | `stx.explain` | The rules whose calls are in the program |
 | `Plan.diagram()` | The instructions of the program, their costs and their checks |
+| `Plan.program()` | The same instructions as SSA text, for display |
 | Limits | A program that forms a matrix over `Limits.max_dense_entries`, or costs more than `Limits.max_flops`, is refused |
 | `interop.lean.prove` | Lean source for supported steps and the remaining proof obligations |
 | `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal outputs (experimental) |
@@ -471,14 +472,80 @@ flowchart LR
   classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 ```
 
-No instruction in the program forms a 200 × 200 matrix. The most expensive instruction, highlighted, is the
-$m^2 n$ product that forms the 5 × 5 core $I + U^{\mathsf T} D^{-1} U$; one Cholesky
-factorization of the core feeds both outputs. Each `!` badge is a check that
-instruction carries: `positive_definite` from the factorization that verifies the
-promise, `unresolved` for a zero pivot, and `residual` for the backward error of the
-solve against K as written. The two `where` nodes protect division and the
-logarithm. Their costs count toward the plan's limits, and the checks still
-reject invalid inputs.
+No instruction in the program forms a 200 × 200 matrix. The most expensive
+instruction, highlighted, is the $m^2 n$ product that forms the 5 × 5 core
+$I + U^{\mathsf T} D^{-1} U$; one Cholesky factorization of the core feeds both
+outputs. Each `!` badge is a check that instruction carries: `positive_definite` from
+the factorization that verifies the promise, `unresolved` for a zero pivot, and
+`residual` for the backward error of the solve against K as written. The two `where`
+nodes protect division and the logarithm. Their costs count toward the plan's limits,
+and the checks still reject invalid inputs.
+
+`plan.program()` prints the same program as SSA text, one instruction per line, with
+its cost as a comment and its checks after `!`:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(0)
+d, U = rng.uniform(1, 2, 200), rng.standard_normal((200, 5))
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+plan = stx.plan((stx.inv(K) @ jnp.ones(200), stx.logdet(K)))
+print(plan.program(input_names=("d", "U", "y"), output_names=("solve", "logdet")))
+```
+
+```text
+// checks omitted: use checks="full"
+program(d: f64[n], U: f64[n, m], y: f64[n]) {  # n=200, m=5
+  %0 = isfinite(d)  # n
+  %1 = constant(dtype=f64, value=0)
+  %2 = ne(d, %1)  # n
+  %3 = logical_and(%0, %2)  # n
+  %4 = constant(dtype=f64, value=1)
+  %5 = where(%3, d, %4)  # n
+  %6 = div(y, %5)  ! unresolved, positive_definite  # n
+  %7 = gt(d, %1)  # n
+  %8 = constant(dtype=f64, value=-1)
+  %9 = transpose(U)
+  %10 = matmul(%9, %6)  # m·n
+  %11 = eye(dtype=f64, n=m)
+  %12 = %5[:, None]
+  %13 = div(U, %12)  ! unresolved, positive_definite  # m·n
+  %14 = matmul(%9, %13)  # m²·n
+  %15 = add(%11, %14)  # m²
+  %16 = cholesky(%15)  ! positive_definite, finite  # 1/3·m³
+  %17 = solve_triangular(%16, %10, lower=True, orientation='plain', unit=False)  ! unresolved  # m²
+  %18 = diagonal(%16)  ! finite
+  %19 = solve_triangular(%16, %17, lower=True, orientation='adjoint', unit=False)  ! unresolved  # m²
+  %20 = matmul(U, %19)  # m·n
+  %21 = div(%20, %5)  # n
+  %22 = mul(%8, %21)  # n
+  %23 = add(%6, %22)  ! unresolved, positive_definite, finite, residual  # n
+  %24 = constant(dtype=f64, value=2)
+  %25 = constant(dtype=f64, value=0)
+  %26 = where(%7, d, %4)  # n
+  %27 = log(%26)  # n
+  %28 = sum(%27)  # n
+  %29 = add(%25, %28)  ! positive_definite, unresolved  # 1
+  %30 = abs(%18)  # m
+  %31 = log(%30)  # m
+  %32 = sum(%31)  # m
+  %33 = mul(%24, %32)  ! positive_definite, unresolved  # 1
+  %34 = add(%29, %33)  ! positive_definite, unresolved, finite  # 1
+  return (solve=%23, logdet=%34)
+}
+```
+
+Register `%14` is the product that forms the core, `%16` its Cholesky factorization,
+and `%23` and `%34` the two outputs. The first line records that the check
+instructions are omitted, as they are by default; `plan.program(checks="full")`
+includes them. The text is an experimental display with no parser, and a hash of it
+is not a verification fingerprint.
 
 ## 5. Execution and checks
 

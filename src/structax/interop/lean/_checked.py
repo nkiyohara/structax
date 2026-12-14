@@ -574,6 +574,11 @@ class CheckedPlan(_CheckedProgram):
     program must use supported core kernels and retain its runtime checks.
     No alternative plan is considered. Use `run(query)` to recheck the values
     and retrieve a `VerifiedRun` on every execution.
+
+    Experimental in v0.4.0: the scope, signature and evidence format may change.
+    Construction proves exact agreement of the frozen program with the query. `run`
+    adds conditional runtime error bounds for that call. The forward result alone is
+    checked.
     """
 
     __slots__ = ()
@@ -618,6 +623,8 @@ class CheckedDiagonalSolve(CheckedPlan):
     resulting error bounds. It does not certify floating-point
     kernels, diagnostic estimates or derivatives. After loading a saved plan,
     construct a new checked solve.
+
+    Experimental in v0.4.0: the scope, signature and evidence format may change.
     """
 
     __slots__ = ()

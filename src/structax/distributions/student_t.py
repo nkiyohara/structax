@@ -45,6 +45,13 @@ class StudentT(PyTreeNode):
     Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
     Samples hold their events on the same axis, so `log_prob(sample(...))` reads
     each draw as one event.
+
+    Examples:
+        >>> from structax.distributions import StudentT
+        >>> scale = stx.diag(np.ones(2), stx.positive_definite)
+        >>> model = StudentT.from_scale(4.0, scale, loc=np.zeros(2))
+        >>> print(f"{float(model.log_prob(np.zeros(2))):.4f}")
+        -1.8379
     """
 
     # A model encapsulates its checked parameters across transformations.

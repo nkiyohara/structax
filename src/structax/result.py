@@ -452,6 +452,12 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
     Raises:
         NumericalError: For a failure that `errors` does not turn into NaN.
         ValueError: With ``errors="nan"`` and an integer or boolean value.
+
+    Examples:
+        >>> K = stx.diag(np.array([2.0, 4.0]), stx.positive_definite)
+        >>> answers = stx.results({"x": stx.solve(K, np.ones(2)), "logdet": stx.logdet(K)})
+        >>> print(answers["x"].status_name, stx.values(answers)["x"])
+        OK [0.5  0.25]
     """
     if errors not in (None, "nan", "raise"):
         raise ValueError('errors must be "nan" or "raise"')

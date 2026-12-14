@@ -87,6 +87,11 @@ def dense(matrix: Array, *properties: Property) -> Operator:
 
     Returns:
         An m × n operator that holds `matrix` as given.
+
+    Examples:
+        >>> A = stx.dense(np.array([[4.0, 2.0], [2.0, 2.0]]), stx.positive_definite)
+        >>> print(stx.compute(stx.solve(A, np.array([6.0, 4.0]))))
+        [1. 1.]
     """
     matrix = array_input(matrix, 2)
     return assume(Dense(matrix), *properties)
@@ -105,6 +110,13 @@ def diag(values: Array, *properties: Property) -> Operator:
 
     Returns:
         The n × n operator diag(values).
+
+    Examples:
+        >>> D = stx.diag(np.array([1.0, 2.0, 4.0]), stx.positive_definite)
+        >>> print(stx.compute(stx.diagonal(stx.inv(D))))
+        [1.   0.5  0.25]
+        >>> print(round(float(stx.compute(stx.logdet(D))), 4))
+        2.0794
     """
     if isinstance(values, Operator):
         graph = as_tensor_network(values)
@@ -144,6 +156,16 @@ def triangular(matrix: Array, *, lower: bool = True, unit: bool = False) -> Oper
         matrix: A square array. Entries outside the chosen triangle are ignored.
         lower: Keep the lower triangle if true, the upper triangle otherwise.
         unit: Treat the diagonal as ones, ignoring the stored diagonal.
+
+    Examples:
+        The entry above the diagonal is ignored:
+
+        >>> L = stx.triangular(np.array([[2.0, 9.0], [1.0, 1.0]]))
+        >>> print(stx.compute(stx.solve(L, np.array([2.0, 3.0]))))
+        [1. 2.]
+        >>> U = stx.triangular(np.array([[5.0, 1.0], [9.0, 5.0]]), lower=False, unit=True)
+        >>> print(stx.compute(U @ np.ones(2)))
+        [2. 1.]
     """
     matrix = array_input(matrix, 2)
     if int(matrix.shape[0]) != int(matrix.shape[1]):
@@ -157,6 +179,16 @@ def orthonormal(matrix: Array) -> Operator:
     Args:
         matrix: An m × k array with m ≥ k and Qᴴ Q = I. The promise is not checked
             when the operator is built.
+
+    Examples:
+        A solve with a square orthonormal matrix is an application of its adjoint:
+
+        >>> Q = stx.orthonormal(np.array([[0.0, -1.0], [1.0, 0.0]]))
+        >>> print(stx.compute(stx.solve(Q, np.array([1.0, 2.0]))))
+        [ 2. -1.]
+        >>> print(stx.explain(stx.solve(Q, np.array([1.0, 2.0])), brief=True))
+        apply(K, y)
+          apply_leaf  (K)
     """
     matrix = array_input(matrix, 2)
     if int(matrix.shape[0]) < int(matrix.shape[1]):
@@ -246,6 +278,12 @@ def sparse(
         cols: Column indices, of the same length as `values`.
         shape: The static pair ``(m, n)``.
         *properties: Promises about the matrix, such as `stx.hermitian`.
+
+    Examples:
+        >>> values = np.array([4.0, 1.0, 1.0, 3.0])
+        >>> S = stx.sparse(values, np.array([0, 0, 1, 1]), np.array([0, 1, 0, 1]), (2, 2))
+        >>> print(stx.compute(S @ np.ones(2)))
+        [5. 4.]
     """
     if not isinstance(shape, (tuple, list)):
         raise TypeError("sparse shape must be a pair of static nonnegative integers")
@@ -390,6 +428,15 @@ def kron(*factors: Operator) -> Operator:
     For stored matrices a and b, `stx.compute(kron(dense(a), dense(b)) @ X.ravel())`
     is `(a @ X @ b.T).ravel()`. The factors may have any shapes; nested Kronecker
     products are flattened.
+
+    Examples:
+        >>> a, b = np.diag([1.0, 2.0]), np.array([[2.0, 1.0], [1.0, 2.0]])
+        >>> K = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
+        >>> X = np.arange(4.0).reshape(2, 2)
+        >>> print(stx.compute(K @ X.ravel()), (a @ X @ b.T).ravel())
+        [ 1.  2. 14. 16.] [ 1.  2. 14. 16.]
+        >>> print(round(float(stx.compute(stx.logdet(K))), 4))
+        3.5835
     """
     if not factors:
         raise ValueError("kron needs at least one factor")
@@ -413,6 +460,15 @@ def kron_sum(*operators: Operator) -> Operator:
 
     Raises:
         ValueError: If fewer than two operators are given, or one is not square.
+
+    Examples:
+        The solve of ``A X + X Bᵀ = C`` for a 2 × 2 matrix ``X``, in row-major order:
+
+        >>> A, B = stx.diag(np.array([1.0, 2.0])), stx.diag(np.array([1.0, 3.0]))
+        >>> X = stx.compute(stx.solve(stx.kron_sum(A, B), np.ones(4)))
+        >>> print(np.asarray(X).reshape(2, 2).round(4))
+        [[0.5    0.25  ]
+         [0.3333 0.2   ]]
     """
     for a in operators:
         require_operator("kron_sum", a)
@@ -433,6 +489,12 @@ def block(rows: Sequence[Sequence[Operator | None]]) -> Operator:
 
     Raises:
         ValueError: If the grid is ragged or the block sizes disagree.
+
+    Examples:
+        >>> A, B = stx.diag(np.array([2.0, 2.0])), stx.dense(np.ones((2, 1)))
+        >>> M = stx.block([[A, B], [None, stx.diag(np.ones(1))]])
+        >>> print(M.shape, stx.compute(stx.solve(M, np.array([3.0, 3.0, 1.0]))))
+        (3, 3) [1. 1. 1.]
     """
     rows = tuple(tuple(row) for row in rows)
     if not rows or not rows[0] or any(len(row) != len(rows[0]) for row in rows):
@@ -463,7 +525,14 @@ def block(rows: Sequence[Sequence[Operator | None]]) -> Operator:
 
 
 def block_diag(*blocks: Operator) -> Operator:
-    """The block-diagonal matrix with these blocks, which need not be square."""
+    """The block-diagonal matrix with these blocks, which need not be square.
+
+    Examples:
+        >>> upper = stx.dense(np.array([[1.0, 1.0], [0.0, 1.0]]))
+        >>> M = stx.block_diag(stx.diag(np.array([2.0])), upper)
+        >>> print(stx.compute(stx.solve(M, np.array([2.0, 2.0, 1.0]))))
+        [1. 1. 1.]
+    """
     if not blocks:
         raise ValueError("block_diag needs at least one block")
     for part in blocks:
@@ -528,6 +597,13 @@ def circulant(column: Array, *properties: Property) -> Operator:
         column: A nonempty one-dimensional array c, so that entry (i, j) is
             c[(i − j) mod n].
         *properties: Promises about the matrix.
+
+    Examples:
+        >>> C = stx.circulant(np.array([3.0, 1.0, 0.0, 0.0]))
+        >>> print(stx.compute(C @ np.array([1.0, 0.0, 0.0, 0.0])))
+        [3. 1. 0. 0.]
+        >>> print(np.round(stx.compute(stx.solve(C, np.ones(4))), 4))
+        [0.25 0.25 0.25 0.25]
     """
     column = array_input(column, 1)
     if not int(column.shape[0]):
@@ -556,6 +632,15 @@ def toeplitz(
             ignored.
         n: The order. Entries beyond those given are zero. Defaults to the length
             of `column`.
+
+    Examples:
+        The symmetric second-difference matrix tridiag(−1, 2, −1):
+
+        >>> T = stx.toeplitz(np.array([2.0, -1.0, 0.0]), stx.positive_definite)
+        >>> print(stx.compute(T @ np.ones(3)))
+        [1. 0. 1.]
+        >>> print(np.round(stx.compute(stx.solve(T, np.array([1.0, 0.0, 1.0]))), 4))
+        [1. 1. 1.]
     """
     column = array_input(column, 1)
     row = None if row is None else array_input(row, 1)
@@ -639,6 +724,12 @@ def banded(bands: Sequence[Array], offsets: Sequence[int], *properties: Property
             n − |k| entries.
         offsets: Distinct diagonal offsets, positive above the main diagonal.
         *properties: Promises about the matrix.
+
+    Examples:
+        >>> bands = (2 * np.ones(4), -np.ones(3), -np.ones(3))
+        >>> L = stx.banded(bands, (0, -1, 1), stx.positive_definite)
+        >>> print(np.round(stx.compute(stx.solve(L, np.array([1.0, 0.0, 0.0, 1.0]))), 4))
+        [1. 1. 1. 1.]
     """
     bands = tuple(array_input(band, 1) for band in bands)
     offsets = tuple(offsets)
@@ -669,7 +760,16 @@ def mapped_direct_sum(function: OperatorFactory[Operator], *arrays: Array) -> Op
     """The direct sum of `function(a₀[i], a₁[i], …)` for every i, where every array has
     the same leading axis. `function` is called once, to learn the structure of a block;
     the arrays are stored whole. `function` may only arrange the slices into an operator:
-    every array of the block must be one of the slices it was given, unchanged."""
+    every array of the block must be one of the slices it was given, unchanged.
+
+    Examples:
+        Two 2 × 2 blocks from a stack of shape ``(2, 2, 2)``:
+
+        >>> blocks = np.array([4.0 * np.eye(2), 16.0 * np.eye(2)])
+        >>> M = stx.mapped_direct_sum(lambda b: stx.dense(b, stx.positive_definite), blocks)
+        >>> print(M.shape, stx.compute(stx.solve(M, np.ones(4))))
+        (4, 4) [0.25   0.25   0.0625 0.0625]
+    """
     if not arrays or any(not a.shape for a in arrays):
         raise ValueError("mapped_direct_sum needs at least one array with a leading axis")
     count = arrays[0].shape[0]
@@ -696,6 +796,11 @@ def inv(a: Operator) -> Operator:
 
     Raises:
         ValueError: If `a` is not square.
+
+    Examples:
+        >>> K_inv = stx.inv(stx.diag(np.array([2.0, 4.0]), stx.positive_definite))
+        >>> print(stx.compute(K_inv @ np.ones(2)), stx.compute(stx.trace(K_inv)))
+        [0.5  0.25] 0.75
     """
     require_operator("inv", a)
     if not _square(a):
@@ -870,6 +975,12 @@ def low_rank(u: Array | Operator, v: Array | Operator | None = None) -> Operator
         u: An m × k array or operator.
         v: An n × k array or operator. Defaults to `u`, which gives a Hermitian positive
             semidefinite term.
+
+    Examples:
+        >>> K = stx.diag(np.ones(3), stx.positive_definite) + stx.low_rank(np.ones((3, 1)))
+        >>> x, logdet = stx.compute((stx.solve(K, np.ones(3)), stx.logdet(K)))
+        >>> print(x, round(float(logdet), 4))
+        [0.25 0.25 0.25] 1.3863
     """
     left = u if isinstance(u, Operator) else dense(u)
     right = left if v is None else (v if isinstance(v, Operator) else dense(v))

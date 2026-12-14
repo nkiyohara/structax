@@ -253,6 +253,16 @@ def record_plans() -> Iterator[PlanRecording]:
     Only the innermost active block records a call. Leaving it resumes the outer
     report, even if the inner block raises. Under `jax.jit`, inspection records the
     first Python trace. A warm call to an already compiled function skips Python.
+
+    Examples:
+        Three eager calls of the same structure share one plan:
+
+        >>> log_volume = stx.compute(lambda d: stx.logdet(stx.diag(d, stx.positive_definite)))
+        >>> with stx.record_plans() as recording:
+        ...     for scale in (1.0, 2.0, 3.0):
+        ...         _ = log_volume(np.full(3, scale))
+        >>> print(len(recording.plans), len(recording.calls))
+        1 3
     """
     inspection = PlanRecording()
     token = _inspection.set(inspection)

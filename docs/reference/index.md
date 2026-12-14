@@ -72,3 +72,8 @@ shows the signature, the mathematical statement and the conditions under which i
 holds. Builders return operators whose concrete classes live in their defining
 modules; these classes are needed only to match on types, as a
 [rule](../guide/extending.md) does.
+
+The examples in an entry assume `import numpy as np` and `import structax as stx`. NumPy
+inputs run on JAX by default, in 32-bit precision unless `jax_enable_x64` is set, which
+is why most printed results are float32. The test suite runs every example and compares
+what it prints.

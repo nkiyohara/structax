@@ -3,8 +3,8 @@
 Quantities of an operator. A query records what to compute; nothing runs until
 `stx.compute` or a `Plan` answers it, and queries answered together share their work:
 `K_inv = stx.inv(K)` then `K_inv @ y`, `stx.logdet(K)` and `stx.diagonal(K_inv)` cost
-one factorization of `K`. Each query is exact unless a `method` is named, and a query
-with no exact route fails to plan rather than silently approximating.
+one factorization of `K`. A query is answered by an exact plan unless a `method` is
+named, and a query with no exact plan within the limits raises `PlanningError`.
 
 Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 [Results and failures](../guide/results-and-failures.md)

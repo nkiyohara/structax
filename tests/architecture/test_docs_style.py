@@ -1,10 +1,13 @@
-"""The front pages read as reference documentation.
+"""The hand-written pages read as reference documentation.
 
-The README, the home page and the getting-started page state what Structax computes
-and under which conditions. They contain no em dashes, no stock promotional phrases,
-no list items that open with bold text and no headings built on a `, not` contrast.
-Prose outside fenced code is checked, and em dashes are checked everywhere. A
-fence closes only at a line of the same character, at least as long as its opening.
+The README and every page of the site that is not generated state what Structax
+computes and under which conditions. They contain no em dashes, no stock promotional
+phrases, no list items that open with bold text and no headings built on a `, not`
+contrast. Prose outside fenced code is checked, and em dashes are checked everywhere. A
+fence closes only at a line of the same character, at least as long as its opening. A
+phrase joined to another word by a hyphen, as in "just-in-time", is part of a compound
+word and is allowed. The rules catalog and the example pages rendered from notebooks
+are generated, and this module does not check them.
 """
 
 import re
@@ -12,7 +15,16 @@ import re
 import pytest
 from support.doc_blocks import ROOT
 
-PAGES = (ROOT / "README.md", ROOT / "docs" / "index.md", ROOT / "docs" / "getting-started.md")
+DOCS = ROOT / "docs"
+GENERATED = "<!-- generated-from: notebooks/"
+RULES_PAGE = DOCS / "concepts" / "rules-and-theorems.md"
+
+
+def _handwritten(path):
+    return path != RULES_PAGE and not path.read_text(encoding="utf-8").startswith(GENERATED)
+
+
+PAGES = (ROOT / "README.md", *sorted(p for p in DOCS.rglob("*.md") if _handwritten(p)))
 
 PHRASES = (
     "nothing else",
@@ -33,11 +45,12 @@ PHRASES = (
 )
 
 EM_DASH = re.compile("\N{EM DASH}")
-# The words of a phrase may be split by one line break but not by a blank line.
+# The words of a phrase may be split by one line break but not by a blank line. A
+# hyphen on either side joins the phrase to a compound word.
 PHRASE = re.compile(
-    r"\b(?:"
+    r"(?<![\w-])(?:"
     + "|".join(r"(?:[ \t]+|[ \t]*\n[ \t]*)".join(map(re.escape, p.split())) for p in PHRASES)
-    + r")\b",
+    + r")(?![\w-])",
     re.I,
 )
 BOLD_LEAD = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\*\*|__)", re.M)
@@ -84,7 +97,7 @@ def findings(text):
 
 
 @pytest.mark.parametrize("path", PAGES, ids=lambda p: p.relative_to(ROOT).as_posix())
-def test_front_page_style(path):
+def test_page_style(path):
     text = path.read_text(encoding="utf-8")
     assert text.strip(), path
     assert findings(text) == []
@@ -97,6 +110,8 @@ def test_front_page_style(path):
         ("```python\nx = 1  # one\n```", "```python\nx = 1  # one \N{EM DASH} two\n```", "em dash"),
         ("The mean of the draws.", "Write the matrix you mean.", "stock phrase"),
         ("Adjust the limits.", "Just pass the operator.", "stock phrase"),
+        ("Compiled just-in-time by XLA.", "It just works.", "stock phrase"),
+        ("A JIT (just-in-time) compiler.", "The plan is just\nthe factors.", "stock phrase"),
         ("A simple pole.", "Structax simply plans it.", "stock phrase"),
         ("The factors and the checks.", "The factors and nothing else.", "stock phrase"),
         ("Each structure has a plan.", "One model, any structure.", "stock phrase"),
@@ -122,6 +137,17 @@ def test_front_page_style(path):
 def test_paired_controls(allowed, forbidden, rule):
     assert findings(allowed) == []
     assert [f[0] for f in findings(forbidden)] == [rule]
+
+
+def test_every_handwritten_page_is_checked():
+    checked = {p.relative_to(ROOT).as_posix() for p in PAGES}
+    pages = {p.relative_to(ROOT).as_posix() for p in DOCS.rglob("*.md")}
+    examples = {p.relative_to(ROOT).as_posix() for p in (DOCS / "examples").glob("*.md")}
+    assert {"README.md", "docs/examples/index.md"} <= checked
+    assert len([p for p in checked if p.startswith("docs/reference/")]) == 15
+    assert pages - checked == {RULES_PAGE.relative_to(ROOT).as_posix()} | (
+        examples - {"docs/examples/index.md"}
+    )
 
 
 @pytest.mark.parametrize("phrase", PHRASES)

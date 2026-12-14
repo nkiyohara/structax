@@ -26,6 +26,8 @@ from ._checked import CheckerProtocolError, _CheckedProgram, checked_targets
 class VerifiedPlan:
     """A checked executable and the observations that determined its selection.
 
+    Experimental in v0.4.0: the scope, signature and evidence format may change.
+
     `outputs` lists the certified roots in query order. `report` describes the
     policies tried, their prices and offline checker time. `rational_entries` counts
     the selected program's solve entries and distinct product witnesses.
@@ -113,6 +115,12 @@ def plan(
     candidate leaves `report.optimal` false. If no candidate passes, inspect the
     `VerificationError` reason and report. Expansion and resource limits keep
     their usual planning errors.
+
+    Experimental in v0.4.0: the scope, signature and evidence format may change.
+    The returned `VerifiedPlan` carries two kinds of evidence: Lean proves before
+    execution that the frozen program computes the selected outputs in exact
+    arithmetic, and `VerifiedPlan.run` evaluates conditional error bounds on each
+    call. Derivatives are not certified.
     """
     chosen, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)

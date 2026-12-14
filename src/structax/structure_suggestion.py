@@ -57,6 +57,16 @@ def suggest_structure(matrix: Any, /, *, rtol: float = 1e-8) -> StructureSuggest
     the largest magnitude. Suggestions describe these values within that tolerance,
     so check exact structure and future inputs before choosing a builder or promise.
     Definiteness is checked only for nonempty Hermitian matrices of order at most 512.
+
+    Examples:
+        >>> a = 4 * np.eye(4) - np.eye(4, k=1) - np.eye(4, k=-1)
+        >>> print(stx.suggest_structure(a))
+        StructureSuggestion(shape=(4, 4), dtype=float64, density=62.5%, bandwidth=(1, 1))
+        Observed: symmetric, hermitian, positive_definite
+        Suggestions (check before promising):
+          stx.toeplitz(..., stx.positive_definite)
+          stx.banded(..., ..., stx.positive_definite)
+          stx.dense(..., stx.positive_definite)
     """
     if isinstance(rtol, bool) or not isinstance(rtol, Real) or not np.isfinite(rtol) or rtol < 0:
         raise ValueError("rtol must be a finite nonnegative real number")

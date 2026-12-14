@@ -268,6 +268,12 @@ def sqrtm(a: Operator) -> Operator:
 
     Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
     admissible Schur route.
+
+    Examples:
+        >>> A = stx.dense(np.array([[5.0, 4.0], [4.0, 5.0]]), stx.positive_definite)
+        >>> print(np.round(stx.to_dense(stx.sqrtm(A)), 4))
+        [[2. 1.]
+         [1. 2.]]
     """
     require_operator("sqrtm", a)
     return MatrixFunction("sqrtm")(a)
@@ -278,6 +284,17 @@ def expm(a: Operator) -> Operator:
 
     Normal inputs can evaluate in a unitary eigenbasis; general square inputs use an
     admissible Schur route.
+
+    Examples:
+        A Hermitian input is evaluated in its eigenbasis. The action on an eigenvector
+        scales it by the exponential of its eigenvalue:
+
+        >>> A = stx.dense(np.array([[0.0, 1.0], [1.0, 0.0]]), stx.hermitian)
+        >>> print(np.round(np.asarray(stx.to_dense(stx.expm(A))), 4))
+        [[1.5431 1.1752]
+         [1.1752 1.5431]]
+        >>> print(np.round(np.asarray(stx.compute(stx.expm(A) @ np.array([1.0, -1.0]))), 4))
+        [ 0.3679 -0.3679]
     """
     require_operator("expm", a)
     return MatrixFunction("expm")(a)

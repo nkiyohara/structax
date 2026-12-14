@@ -4,9 +4,9 @@ Functions of an operator, $f(A)$, and of its singular values,
 $U f(\Sigma) V^{\mathsf H}$, as operators; polynomial and $\varphi$-function actions as
 queries. Because $f(A)$ is an operator, `stx.expm(A) @ b` asks only for an action, and
 the exponential of a Kronecker sum is applied as a Kronecker product of small
-exponentials. A function of a Hermitian or normal operator is evaluated in its eigenbasis,
-a general one through a Schur–Parlett form, and a large one by a named Krylov or Taylor
-method.
+exponentials. A function of a Hermitian or normal operator is evaluated in its
+eigenbasis, a general one through a Schur–Parlett form, and a large one by a named
+Krylov or Taylor method.
 
 Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 [Derivatives](../guide/derivatives.md)

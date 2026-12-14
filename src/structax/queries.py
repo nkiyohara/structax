@@ -292,6 +292,13 @@ def apply(
     Returns:
         A lazy query. `stx.compute` answers it with an array of shape ``(m,)`` or
         ``(m, k)``.
+
+    Examples:
+        ``A @ b`` builds the same query:
+
+        >>> A = stx.dense(np.array([[1.0, 2.0], [3.0, 4.0]]))
+        >>> print(stx.compute(stx.apply(A, np.ones(2))), stx.compute(A @ np.ones(2)))
+        [3. 7.] [3. 7.]
     """
     require_operator("apply", a)
     vector_shape(a, b)
@@ -315,6 +322,17 @@ def solve(
 
     Returns:
         A lazy query, answered by `stx.compute`.
+
+    Examples:
+        The columns of a two-dimensional ``b`` are separate right-hand sides:
+
+        >>> K = stx.dense(np.array([[4.0, 2.0], [2.0, 2.0]]), stx.positive_definite)
+        >>> b = np.array([6.0, 4.0])
+        >>> print(stx.compute(stx.solve(K, np.stack([b, 2 * b], axis=1))))
+        [[1. 2.]
+         [1. 2.]]
+        >>> print(np.round(stx.compute(stx.solve(K, b, method=stx.CG(rtol=1e-6))), 4))
+        [1. 1.]
     """
     require_operator("solve", a)
     return apply(inv(a), b, method=method, key=key)
@@ -333,6 +351,13 @@ def quadratic_form(
         method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
+
+    Examples:
+        >>> K = stx.diag(np.array([2.0, 4.0]), stx.positive_definite)
+        >>> print(stx.compute(stx.quadratic_form(stx.inv(K), np.array([2.0, 2.0]))))
+        3.0
+        >>> print(stx.compute(stx.quadratic_form(K, np.eye(2))))
+        [2. 4.]
     """
     require_operator("quadratic_form", a)
     is_square(a)
@@ -356,6 +381,14 @@ def diagonal(
         method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
+
+    Examples:
+        >>> A = stx.dense(np.array([[1.0, 2.0], [3.0, 4.0]]))
+        >>> print(stx.compute(stx.diagonal(A)), stx.compute(stx.diagonal(A, offset=1)))
+        [1. 4.] [2.]
+        >>> P = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
+        >>> print(np.round(stx.compute(stx.diagonal(stx.inv(P))), 4))
+        [0.6667 0.6667]
     """
     require_operator("diagonal", a)
     return DiagonalEntries(operator=a, offset=offset, method=method, key=key)
@@ -376,6 +409,11 @@ def trace(a: Operator, *, method: Method | None = None, key: Array | None = None
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors. A stochastic
             estimator such as `stx.Hutchinson()` needs one.
+
+    Examples:
+        >>> K_inv = stx.inv(stx.diag(np.array([1.0, 2.0, 4.0])))
+        >>> print(stx.compute(stx.trace(K_inv)))
+        1.75
     """
     require_operator("trace", a)
     is_square(a)
@@ -393,6 +431,17 @@ def logdet(a: Operator, *, method: Method | None = None, key: Array | None = Non
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors. Stochastic
             Lanczos quadrature, `stx.SLQ()`, needs one.
+
+    Examples:
+        >>> K = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
+        >>> print(round(float(stx.compute(stx.logdet(K))), 4))
+        1.0986
+
+        A symmetric matrix with a negative eigenvalue has no real log determinant:
+
+        >>> S = stx.dense(np.array([[1.0, 2.0], [2.0, 1.0]]), stx.symmetric)
+        >>> print(stx.results(stx.logdet(S)).status_name)
+        VIOLATED
     """
     require_operator("logdet", a)
     is_square(a)
@@ -454,6 +503,15 @@ def lstsq(
     Returns:
         A lazy query whose value has shape ``(n,)`` or ``(n, k)``. It is `OK` when
         the residual is orthogonal to the range of `a` to working precision.
+
+    Examples:
+        An overdetermined and an underdetermined system:
+
+        >>> A = stx.dense(np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]))
+        >>> print(np.round(stx.compute(stx.lstsq(A, np.array([1.0, 1.0, 0.0]))), 4))
+        [0.3333 0.3333]
+        >>> print(np.round(stx.compute(stx.lstsq(A.T, np.array([1.0, 1.0]))), 4))
+        [0.3333 0.3333 0.6667]
     """
     require_operator("lstsq", a)
     _require_array(b)
