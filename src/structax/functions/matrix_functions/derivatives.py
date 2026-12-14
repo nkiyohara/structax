@@ -3,11 +3,10 @@
 from dataclasses import replace
 from typing import Any
 
-from ... import kernels
+from ... import checks, kernels
 from ...calculus import derivatives, tangents
 from ...calculus.derivatives import function_chain
 from ...calculus.schur_values import schur_eigenvalues
-from ...checks import gap_tolerance
 from ...errors import Unsupported
 from ...ir import guard, require
 from ...operators import AppliedFunction, Factored, FunctionVariation, Triangular, diag
@@ -72,7 +71,7 @@ def _divided_difference(function, values, mapped, node, image):
     scale = -kernels.maximum(-kernels.abs(values), -kernels.abs(node))
     if _domain(function) == "complex":
         scale = kernels.maximum(scale, 1)
-    close = kernels.abs(gap) <= gap_tolerance(1, values.dtype) ** 0.5 * scale
+    close = kernels.abs(gap) <= checks.midpoint_tolerance(values.dtype, rule="frechet") * scale
     close = kernels.where(kernels.isfinite(slope), close, False)
     return kernels.where(nonzero & kernels.eq(close, False), quotient, slope)
 

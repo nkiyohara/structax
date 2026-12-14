@@ -1,7 +1,7 @@
 """The same scaled residual arithmetic for traced rules and native solves."""
 
 from math import sqrt
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -84,13 +84,28 @@ class Accuracy:
         """
         return self._roundoff(n, dtype)
 
-    def midpoint_tolerance(self, dtype: Any) -> float:
-        """Relative node spacing for a smooth midpoint divided difference.
+    def midpoint_tolerance(
+        self,
+        dtype: Any,
+        *,
+        rule: Literal["balanced", "frechet", "singular"] = "balanced",
+        n: int = 1,
+    ) -> float:
+        """Relative spacing for switching a smooth divided difference to its midpoint slope.
 
-        Balance quadratic slope error against ε / spacing from subtraction
-        at spacing ε^(1/3). Use the local node scale, or unit scale for exp.
+        The balanced cutoff ε^(1/3) trades quadratic slope error against
+        ε / spacing from subtraction. Fréchet actions use √(8 ε) so the
+        omitted quadratic term stays at roundoff on the local node scale.
+        Singular maps only merge numerical splits of repeated nodes, within
+        8 n ε of the larger singular value for ambient dimension n.
         """
-        return self._roundoff(1, dtype, 1.0) ** (1 / 3)
+        if rule == "singular":
+            return self._roundoff(n, dtype)
+        if rule == "frechet":
+            return self._roundoff(1, dtype) ** 0.5
+        if rule == "balanced":
+            return self._roundoff(1, dtype, 1.0) ** (1 / 3)
+        raise ValueError(f"Unknown midpoint rule {rule!r}")
 
     def structure_tolerance(self, n: int, dtype: Any, *, c: float = 8.0) -> float:
         """Allow defects ≤ c n ε times the scale of a structural identity.
