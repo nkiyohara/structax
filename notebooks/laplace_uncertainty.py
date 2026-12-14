@@ -18,8 +18,8 @@
 
 # %% [markdown]
 # A trained network gives one answer at every input, with no sign of how much to trust
-# it. Away from its training data it extrapolates just as confidently as it
-# interpolates. The **Laplace approximation** fixes that after training, without
+# it. Away from its training data it extrapolates as confidently as it
+# interpolates. The *Laplace approximation* addresses this after training, without
 # changing the weights: it replaces the single trained weight vector $\theta^*$ by a
 # Gaussian centred there, whose precision is the curvature of the training loss.
 # Directions in weight space that the data pin down get a small variance; directions
@@ -36,27 +36,27 @@
 #
 # one column of $G$ per training point. Three things come from it:
 #
-# - **The prior precision.** The Laplace evidence is, up to a constant,
+# - The prior precision $\lambda$. The Laplace evidence is, up to a constant,
 #   $-L(\theta^*) - \tfrac{\lambda}{2}\lVert\theta^*\rVert^2 + \tfrac{p}{2}\log\lambda
 #   - \tfrac12 \log\det H$. It is stationary where
 #   $p/\lambda = \lVert\theta^*\rVert^2 + \operatorname{tr}(H^{-1})$, and MacKay's update
 #   $\lambda \leftarrow (p - \lambda \operatorname{tr}(H^{-1})) / \lVert\theta^*\rVert^2$
 #   finds that point in a few steps, with $\theta^*$ and $G$ held fixed. Since
-#   $\operatorname{tr}(H^{-1}) = \partial_\lambda \log\det H$, the trace is simply
+#   $\operatorname{tr}(H^{-1}) = \partial_\lambda \log\det H$, the trace is
 #   `jax.grad` or `torch.autograd` of `stx.logdet`.
-# - **The variance of each weight**, the diagonal of $H^{-1}$.
-# - **The predictive spread** at a new input $x$: $g(x)^{\mathsf T} H^{-1} g(x) + \sigma^2$,
+# - The variance of each weight, the diagonal of $H^{-1}$.
+# - The predictive variance at a new input $x$: $g(x)^{\mathsf T} H^{-1} g(x) + \sigma^2$,
 #   with $g(x) = \nabla_\theta f(x; \theta^*)$.
 #
-# **Why structure matters.** $H$ is $p \times p$ for $p$ weights: $10^{12}$ entries
+# $H$ is $p \times p$ for $p$ weights: $10^{12}$ entries
 # for a network with a million. But it is a diagonal plus a rank-$m$ term, with $m$
-# the number of training points. Structax answers every query through the
+# the number of training points. Structax answers each query through the
 # $m \times m$ core $I + G^{\mathsf T} (\lambda I)^{-1} G$, with the Woodbury identity
 # and the matrix determinant lemma, and never forms $H$.
 #
-# **Hardware:** CPU. A GPU is optional, for larger networks or datasets.
+# The notebook runs on a CPU. A GPU is optional, for larger networks or datasets.
 #
-# **You will use:** [`stx.diag` and `stx.low_rank`](../reference/operators.md) with
+# It uses [`stx.diag` and `stx.low_rank`](../reference/operators.md) with
 # the [`stx.positive_definite`](../reference/properties.md) promise, the derivative
 # of [`stx.logdet`](../reference/queries.md), and `stx.diagonal(H_inv)` with
 # `H_inv @ g` for `H_inv = stx.inv(H)` in one `stx.compute`.
@@ -94,7 +94,7 @@ queries = (stx.diagonal(H_inv), H_inv @ np.zeros((p, 3)))
 print(stx.explain(queries, names={H: "H"}, brief=True))
 
 # %% [markdown]
-# Both queries go through `woodbury`, with **one** Cholesky factorization of the
+# Both queries go through `woodbury`, with one Cholesky factorization of the
 # $64 \times 64$ core, `[shared by diagonal(inv(H)), solve(H, y)]`, and diagonal
 # solves (`solve_diagonal`) with $\lambda I$. `diagonal_thin_product` reads the
 # diagonal of $H^{-1}$ from thin factors, never from $H^{-1}$ itself. Nothing in the
@@ -198,10 +198,10 @@ stationary = theta @ theta + np.trace(np.linalg.inv(dense))
 np.testing.assert_allclose(p / lam, stationary, rtol=1e-8)
 
 # %% [markdown] tab="JAX"
-# **For the figures.** On the grid we need only the scalar variance at each
-# point. If the gradient $g$ is nearly in the span of $G$, the Woodbury solve
-# subtracts two nearly equal vectors. We can evaluate the same quadratic form
-# as a sum of squares:
+# The figures need only the scalar variance at each grid point. If the gradient
+# $g$ is nearly in the span of $G$, the Woodbury solve subtracts two nearly equal
+# vectors. The same quadratic form can be evaluated as a sum of squares, which avoids
+# that cancellation:
 #
 # $$
 # g^\mathsf{T} H^{-1} g = \|c\|^2 + \|g-Gc\|^2 / \lambda,\qquad
@@ -608,13 +608,13 @@ torch.testing.assert_close(p / lam, stationary, rtol=1e-8, atol=0)
 # down there, and what is left is measurement noise. At $x = 6$, three units beyond the
 # last training point, it is more than ten times larger.
 #
-# ## Error bars that know where the data are
+# ## Error bars inside and outside the data
 #
 # From the JAX tab, on a grid from $-6$ to $6$. The band is the network's prediction
 # $\pm 2$ predictive standard deviations. Between the dashed lines, where the training
 # data lie, it hugs $\sin x$ at a width set by the noise. Outside, the network still
-# returns confident-looking numbers, but the Laplace band opens up and says how little
-# they mean.
+# returns confident-looking numbers, but the Laplace band widens to show how
+# uncertain they are.
 
 # %% tags=["figure"]
 from svgplot import Figure, show  # noqa: E402
@@ -701,7 +701,7 @@ show(figure)
 #   via local linearization*, AISTATS (2021).
 #   [arXiv:2008.08400](https://arxiv.org/abs/2008.08400)
 # - E. Daxberger, A. Kristiadi, A. Immer, R. Eschenhagen, M. Bauer and P. Hennig,
-#   *Laplace Redux: effortless Bayesian deep learning*, NeurIPS (2021).
+#   *Laplace Redux*, NeurIPS (2021).
 #   [arXiv:2106.14806](https://arxiv.org/abs/2106.14806)
 # - W. W. Hager, *Updating the inverse of a matrix*, SIAM Review 31 (1989).
 #   [doi:10.1137/1031049](https://doi.org/10.1137/1031049)

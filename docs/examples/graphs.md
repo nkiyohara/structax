@@ -40,9 +40,9 @@ small-world network. The shortcuts are a small fraction of the edges, but the
 figures show how much they change: heat reaches the far side of the grid at once,
 and the slowest modes of diffusion speed up.
 
-**Hardware:** CPU. A GPU is optional, for larger problem sizes.
+The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 
-**You will use:** `stx.sparsity.static_sparse`, `stx.expm` with
+It uses `stx.sparsity.static_sparse`, `stx.expm` with
 `stx.LanczosFunction`, `stx.sparsity.selected_inverse_entries`, `stx.inertia`, and
 `stx.results` where a status is read
 ([Operators](../reference/operators.md), [Structures](../reference/structures.md),
@@ -144,7 +144,7 @@ heat at the left edge after t = 2: 2e-06 with shortcuts
   and below 1e-20 on the plain grid: True
 ```
 
-**What Structax did.** `apply_function_lanczos` runs the Lanczos recurrence on the
+`apply_function_lanczos` runs the Lanczos recurrence on the
 scaled operator $-tL$, one pass over the nonzeros of $L$ per step, and nothing of
 size $n \times n$ is formed. The heat sums to one at every time: $L$ has zero row
 sums, so $e^{-tL}$ conserves the total.
@@ -222,12 +222,12 @@ w·R on grid edges: mean 0.50
 w·R on shortcuts:  mean 0.56
 ```
 
-**What Structax did.** One sparse Cholesky factor of $Q$ after a fill-reducing
-ordering, then the Takahashi recursion over the factor's pattern, which contains
-every requested $(i, j)$. The storage is proportional to the factor's nonzeros, and
-the work grows with the sum of the squares of its column counts: far less than
-forming the dense $n \times n$ inverse. `stx.results` keeps the status next to the
-value, as an array, so it can leave `jax.jit` and be checked below.
+The plan computes one sparse Cholesky factor of $Q$ after a fill-reducing ordering, then
+runs the Takahashi recursion over the factor's pattern, which contains every requested
+$(i, j)$. The storage is proportional to the factor's nonzeros, and the work grows with
+the sum of the squares of its column counts: far less than forming the dense
+$n \times n$ inverse. `stx.results` keeps the status next to the value, as an array, so
+it can leave `jax.jit` and be checked below.
 
 The two means read as fractions of each edge's own resistance $1/w$. A grid edge
 carries half of the current between its ends, the rest going around through
@@ -318,11 +318,11 @@ print(f"40 shortcuts raise the spectral gap {ratio:.1f}-fold")
 40 shortcuts raise the spectral gap 3.3-fold
 ```
 
-**What Structax did.** For each shift, one sparse $LDL^\top$ factorization of the
-indefinite matrix $L - \sigma I$ and a count of the signs on the diagonal of $D$.
-Bisection on that count pins the spectral gap to any accuracy, the standard way to
-locate eigenvalues of a large sparse matrix in an interval without computing any of
-them. All 80 calls for each graph ran the same compiled program.
+For each shift the plan computes one sparse $LDL^\top$ factorization of the indefinite
+matrix $L - \sigma I$ and counts the signs on the diagonal of $D$. Bisection on that
+count locates the spectral gap to any requested accuracy, the standard way to locate
+eigenvalues of a large sparse matrix in an interval without computing any of them. All
+80 calls for each graph ran the same compiled program.
 
 ??? success "Checked against dense eigenvalues"
 
@@ -373,8 +373,11 @@ is why heat spread so much faster in the first section.
   [doi:10.1080/14786445208647087](https://doi.org/10.1080/14786445208647087)
 - F. R. K. Chung, *Spectral Graph Theory*, AMS (1997).
 
-**Next:** [Sparse matrices](sparse-matrices.md) for sparse Cholesky, orderings and
-selected inversion from a SciPy matrix, [Poisson's equation](poisson.md) for the grid
-Laplacian with fast transforms instead of a sparse factor, and
-[Operators and queries](../guide/operators-and-queries.md) for matrix functions such
-as `stx.expm`.
+## Next
+
+- [Sparse matrices](sparse-matrices.md): sparse Cholesky, orderings and selected
+  inversion from a SciPy matrix.
+- [Poisson's equation](poisson.md): the grid Laplacian with fast transforms instead of
+  a sparse factor.
+- [Operators and queries](../guide/operators-and-queries.md): matrix functions such as
+  `stx.expm`.

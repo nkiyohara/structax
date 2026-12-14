@@ -31,7 +31,7 @@ kernel on sorted inputs makes its off-diagonal blocks rank one; a separable kern
 a product grid makes it a Kronecker product. Write that structure down, ask for the
 solve and the log determinant together, and Structax picks the route and shares the
 work between the two. This notebook does that for four kinds of inputs, plots what
-the fitted models look like and how the routes scale, and checks every answer
+the fitted models look like and how the routes scale, and checks each result
 against an independent computation.
 
 | Inputs and kernel | Structure of $K$ | Route |
@@ -48,9 +48,9 @@ plan is chosen and compiled once, and later calls with new values reuse the comp
 program. For the same arguments, the function also answers `.explain`, `.cost` and
 `.diagram` about its plan, and `.results` with each answer's status and diagnostics.
 
-**Hardware:** CPU. A GPU is optional, for larger problem sizes.
+The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 
-**You'll use:** `stx.toeplitz`, `stx.kron` and `stx.low_rank`
+It uses `stx.toeplitz`, `stx.kron` and `stx.low_rank`
 ([Operators](../reference/operators.md)); `stx.structures.hodlr` and
 `stx.structures.tiled_kernel` ([Structures](../reference/structures.md)); `stx.inv`,
 `stx.logdet` and `stx.diagonal` ([Queries](../reference/queries.md));
@@ -133,7 +133,7 @@ diagonal(inv(K))
     diagonal_inverse_toeplitz  (inv(the factorization of K))
 ```
 
-**What Structax did.** It factored $K$ once with the superfast Schur algorithm,
+The plan factored $K$ once with the superfast Schur algorithm,
 $O(n \log^2 n)$, and answered all three queries from that factor: the tree marks it
 `[shared by …]` once and `[shared]` after. `Limits(max_dense_entries=0)` forbids
 forming any matrix, so the plan cannot fall back to dense. The fit is read off the
@@ -199,8 +199,8 @@ $$
 
 the past and the future interact only through the state at $\tau$. So the
 hierarchically off-diagonal low-rank (HODLR) matrix below, with $128 \times 128$
-leaves and rank-one blocks above them, is the covariance itself, not a compression
-of it.
+leaves and rank-one blocks above them, represents the covariance exactly, with
+no compression error.
 
 ```python
 def exponential_hodlr(t, lengthscale, noise, leaf=128):
@@ -262,7 +262,7 @@ RMS error against the hidden curve: 0.10
 hidden curve within ± 2 sd at 90% of inputs: True
 ```
 
-**What Structax did.** One hierarchical Cholesky factor, shared by the three queries:
+The plan uses one hierarchical Cholesky factor, shared by the three queries:
 two triangular HODLR solves for $K^{-1} y$, the log determinant read off the factor's
 diagonal blocks, and the diagonal of $K^{-1}$ from the inverse of the root. Only the
 eight $128 \times 128$ leaves and the rank-one factors are stored.
@@ -390,7 +390,7 @@ CG converged in under 200 iterations: True
 log det K ≈ -2149 ± 7
 ```
 
-**What Structax did.** One shared Krylov pass applies $K$ to the CG direction and all
+One shared Krylov pass applies $K$ to the CG direction and all
 32 Lanczos probes together, so each sweep over the kernel tiles serves both queries.
 With `derivative="logdet"`, `jax.grad` of this estimate uses Jacobi's formula
 $\operatorname{tr}(K^{-1}\,\mathrm{d}K)$ on the same probes instead of
@@ -461,7 +461,7 @@ logdet(K)   |     1137 |            705 |    47
 checks      |  2892043 |         180059 |    66
 ```
 
-**What Structax did.** $K$ has $n = 12{,}000$ rows, but the plan factors only the
+$K$ has $n = 12{,}000$ rows, but the plan factors only the
 $100 \times 100$ and $120 \times 120$ blocks and a $1 \times 1$ core: Woodbury for the
 solve, the matrix determinant lemma for the log determinant, and the same three
 Cholesky factors for both. The gradient reuses them; nothing is backpropagated

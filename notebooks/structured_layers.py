@@ -26,14 +26,14 @@
 # determinants of normalizing flows; and the Gram matrix of a Khatri–Rao product. Each
 # result is checked against a dense computation.
 #
-# **You'll use:** `stx.low_rank`, `stx.kron`, `stx.mapped_direct_sum`,
+# The notebook uses `stx.low_rank`, `stx.kron`, `stx.mapped_direct_sum`,
 # `stx.permutation`, `stx.selection` and the entrywise product `stx.multiply`
 # ([Operators](../reference/operators.md));
 # `stx.logdet`, `stx.logabsdet` and `stx.diagonal` ([Queries](../reference/queries.md));
 # `stx.cost`, `stx.explain` and `stx.Limits`
 # ([Planning and execution](../reference/planning.md)).
 #
-# **Hardware:** CPU. A GPU is optional, for larger dimensions.
+# It runs on a CPU. A GPU is optional, for larger dimensions.
 
 # %%
 import jax
@@ -94,7 +94,7 @@ print(f"log Pr(S) for the five items: {log_probability:.2f}")
 print(f"expected subset size, the sum of Pr(i ∈ S): {inclusion.sum():.2f}")
 
 # %% [markdown]
-# **What Structax did.** In the cost table, `K[0]` is $I + L$ and `K[1]` is $L_S$. By the
+# In the cost table, `K[0]` is $I + L$ and `K[1]` is $L_S$. By the
 # matrix determinant lemma, $\det(I_n + UU^\top) = \det(I_{48} + U^\top U)$, and
 # $U^\top U$ is itself a Kronecker product of two small Gram matrices. One $48 \times 48$
 # Cholesky factor serves the normalizer and, through Woodbury, the inverse diagonal, which
@@ -199,17 +199,17 @@ show(figure)
 # Four layers of width $d = 1024$, applied to a batch of 64 inputs. Each replaces a dense
 # weight by a product of cheap factors:
 #
-# - **LoRA** fine-tunes a large frozen weight $W_0$ by training only a rank-8 update:
+# - LoRA fine-tunes a large frozen weight $W_0$ by training only a rank-8 update:
 #   $W_0 + BA$, with $2 \times 1024 \times 8$ trainable entries instead of $1024^2$.
-# - **Monarch** is $P^\top L P R$, with $L$ and $R$ block diagonal with 32 blocks of
+# - Monarch is $P^\top L P R$, with $L$ and $R$ block diagonal with 32 blocks of
 #   $32 \times 32$, and $P$ the permutation that transposes a $32 \times 32$ grid. $R$
 #   mixes coordinates within groups of 32, $P$ deals them out so that each group of the
 #   next stage holds one coordinate from every group, and $L$ mixes again: after two
 #   stages, every output depends on every input, as in a fast Fourier transform.
-# - **Walsh–Hadamard** is the Kronecker product of ten normalized $2 \times 2$ Hadamard
+# - Walsh–Hadamard is the Kronecker product of ten normalized $2 \times 2$ Hadamard
 #   matrices: an orthogonal transform that spreads every input over all outputs with
 #   signs $\pm 1$, in $\log_2 d$ stages of sums and differences.
-# - **RoPE** (rotary position embedding) rotates each pair of coordinates by its own
+# - RoPE (rotary position embedding) rotates each pair of coordinates by its own
 #   angle, 512 blocks of $2 \times 2$. With the angles proportional to a token's
 #   position, the dot product of two rotated vectors depends only on their relative
 #   position.
@@ -261,13 +261,13 @@ for name, op in layers.items():
 print(f"dense: {d * d * batch:.2e} flops")
 
 # %% [markdown]
-# **What Structax did.** Each layer is applied factor by factor: LoRA as $W_0X + B(AX)$,
-# Monarch as two batched block products and two index shuffles, Walsh–Hadamard as one
-# $2 \times 2$ factor per axis of a $2^{10}$ tensor, and RoPE as 512 independent rotations.
-# `Limits(max_dense_entries=0)` guarantees that no layer was formed as a $1024 \times 1024$ matrix.
-# LoRA costs about as much as its frozen dense weight; its saving is in the $2dr$ trainable
-# entries, and it never adds $BA$ into $W_0$. The other three use about 16 to 510 times
-# fewer flops than a dense layer of the same width.
+# Each layer is applied factor by factor: LoRA as $W_0X + B(AX)$, Monarch as two batched
+# block products and two index shuffles, Walsh–Hadamard as one $2 \times 2$ factor per
+# axis of a $2^{10}$ tensor, and RoPE as 512 independent rotations.
+# `Limits(max_dense_entries=0)` ensures that no layer was formed as a $1024 \times 1024$
+# matrix. LoRA costs about as much as its frozen dense weight; its saving is in the $2dr$
+# trainable entries, and it never adds $BA$ into $W_0$. The other three use about 16 to
+# 510 times fewer flops than a dense layer of the same width.
 
 # %% check="Checked against dense matrices"
 from scipy.linalg import block_diag, hadamard  # noqa: E402
@@ -298,11 +298,11 @@ for name in layers:
 # training step. A dense determinant costs $O(d^3)$, so flow layers are designed so
 # that their Jacobians have structure.
 #
-# - A **planar** flow $f(x) = x + u \tanh(w^\top x + b)$ has Jacobian
+# - A *planar* flow $f(x) = x + u \tanh(w^\top x + b)$ has Jacobian
 #   $I + h' u w^\top$, a rank-one update of the identity.
-# - A **Sylvester** flow $f(x) = x + Q_1 R_1 \tanh(R_2 Q_1^\top x + c)$ has Jacobian
+# - A *Sylvester* flow $f(x) = x + Q_1 R_1 \tanh(R_2 Q_1^\top x + c)$ has Jacobian
 #   $I + Q_1 R_1 \operatorname{diag}(h') R_2 Q_1^\top$, a rank-$M$ update.
-# - An invertible **$1 \times 1$ convolution** applies the same channel-mixing matrix $W$
+# - An invertible *$1 \times 1$ convolution* applies the same channel-mixing matrix $W$
 #   at every pixel: its Jacobian is $I_p \otimes W$ in pixel-major order.
 #
 # Here $x$ has $d = 4096$ coordinates, the Sylvester rank is $M = 16$, and the convolution
@@ -368,7 +368,7 @@ log_dets = list(flow_log_dets(x))
 print(stx.explain(queries[1], limits=small_core, brief=True))
 
 # %% [markdown]
-# **What Structax did.** The matrix determinant lemma,
+# The matrix determinant lemma,
 # $\det(I_d + PQ^\top) = \det(I_M + Q^\top P)$, reduced the planar Jacobian to a
 # scalar and the Sylvester Jacobian to an $M \times M$ determinant;
 # `Limits(max_dense_entries=M * M)` allowed nothing larger to be formed. The convolution's
@@ -488,7 +488,7 @@ for gram in (Z.H @ Z, stx.multiply(A.H @ A, B.H @ B)):
     print(stx.cost(query, limits=stx.Limits(max_dense_entries=R * R)))
 
 # %% [markdown]
-# **What Structax did.** Both forms give the same $16 \times 16$ Gram matrix without
+# Both forms give the same $16 \times 16$ Gram matrix without
 # forming the $60{,}000 \times 16$ matrix $Z$. Written as $Z^\mathsf{H} Z$, it is applied
 # through the selected columns of $A \otimes B$; written as the entrywise product, the
 # plan forms the two small Gram matrices and multiplies them entry by entry. For least

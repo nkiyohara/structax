@@ -17,8 +17,8 @@
 
 # %% [markdown]
 # A Gaussian process fits a curve through noisy data, and three numbers decide what
-# that curve looks like: a **length scale** $\ell$ (how quickly the function can wiggle),
-# an **amplitude** $a$ (how far it strays from zero) and a **noise level** $\sigma$ (how
+# that curve looks like: a *length scale* $\ell$ (how quickly the function can wiggle),
+# an *amplitude* $a$ (how far it strays from zero) and a *noise level* $\sigma$ (how
 # much of the scatter is measurement error rather than signal). The standard way to
 # choose them is to maximize the probability of the data under the model, the
 # *marginal likelihood*, with a gradient-based optimizer.
@@ -40,10 +40,10 @@
 #   = \tfrac12 \left( \sigma^{-2} y^{\mathsf T} K^{-1} y + \log\det K + n \log 2\pi\sigma^2 \right).
 # $$
 #
-# **Why structure matters.** $K$ is $n \times n$. At $n = 10{,}000$ a dense $K$ holds
+# $K$ is $n \times n$. At $n = 10{,}000$ a dense $K$ holds
 # $10^8$ entries, and factoring it costs about $3 \times 10^{11}$ operations, at
-# *every* evaluation of the objective. But $K$ is the identity plus a rank-$m$ term.
-# Structax sees that and answers both queries through the $m \times m$ core
+# every evaluation of the objective. But $K$ is the identity plus a rank-$m$ term.
+# Structax uses that structure and answers both queries through the $m \times m$ core
 # $I + \tilde\Phi^{\mathsf T} \tilde\Phi$: the Woodbury identity for the solve and the
 # matrix determinant lemma for the log determinant, at $O(n m^2)$ cost. The gradient
 # is a few more solves with the same factor; no factorization is differentiated.
@@ -56,9 +56,9 @@
 # SciPy's L-BFGS, PyTorch with `torch.optim.LBFGS`, and NumPy with a derivative-free
 # grid search.
 #
-# **Hardware:** CPU. A GPU is optional, for larger networks or datasets.
+# The notebook runs on a CPU. A GPU is optional, for larger datasets.
 #
-# **You will use:** [`stx.identity` and `stx.low_rank`](../reference/operators.md),
+# It uses [`stx.identity` and `stx.low_rank`](../reference/operators.md),
 # [`stx.inv` and `stx.logdet`](../reference/queries.md) in one `@stx.compute` function,
 # its `.explain`, `.cost` and `.diagram` ([planning](../reference/planning.md)), inside
 # `jax.value_and_grad` or `torch.autograd`, and
@@ -106,7 +106,7 @@ print(marginal_terms.cost(*stand_in))
 
 # %% [markdown]
 # Read it from the top. `woodbury` answers the solve and `logdet_lowrank_update` the
-# log determinant, and both lean on **one** Cholesky factorization of the $64 \times 64$
+# log determinant, and both use one Cholesky factorization of the $64 \times 64$
 # core, marked `[shared by solve(K, y), logdet(K)]`. Forming and factoring that core is
 # the `factor` row, about $8 \times 10^7$ operations; a dense $K$ would need roughly
 # 4,000 times as many, and storage for $10^8$ numbers.
@@ -128,7 +128,7 @@ print(marginal_terms.diagram(*stand_in))
 # $d \log\det K = \operatorname{tr}(K^{-1} dK)$, so each partial derivative is a few
 # more products and solves with the core, not a derivative of the Cholesky algorithm.
 #
-# ## Fit in your framework
+# ## Fitting in JAX, PyTorch and NumPy
 #
 # Pick a tab. Each one writes the negative log likelihood the same way and hands it
 # to that framework's optimizer.

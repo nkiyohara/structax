@@ -38,9 +38,9 @@ the bilinear transform, to reproduce a fixed filter on four sequences of 4,096 s
 The same layer is written as a module of each framework, trained by that framework's
 optimizer, then checked step by step against the recurrence in NumPy.
 
-**Hardware:** CPU. A GPU is optional, for longer sequences or larger meshes.
+The notebook runs on a CPU. A GPU is optional, for longer sequences.
 
-**You will use:** `lti_state_space`, `bilinear_step`, `state_response` and
+It uses `lti_state_space`, `bilinear_step`, `state_response` and
 `causal_state_space` from [`stx.state_space`](../reference/state_space.md), an
 operator applied to a matrix of sequences, `stx.inv` for the inverse layer, and the
 `@stx.compute` decorator on a module's forward method.

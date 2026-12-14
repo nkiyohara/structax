@@ -38,10 +38,10 @@ on one Schur form of $A$ when $A$ is dense, or by alternating-direction implicit
 Gramian is an integral of matrix exponentials, which Van Loan's block construction
 turns into a single exponential.
 
-**Hardware:** CPU. A GPU is optional, for larger problem sizes: JAX runs the
+The notebook runs on a CPU. A GPU is optional, for larger problem sizes: JAX runs the
 Bartels–Stewart Schur step on the CPU, while ADI's banded solves run on the GPU.
 
-**You will use:** `stx.kron_sum`, `stx.dense`, `stx.banded`, `stx.block`,
+It uses `stx.kron_sum`, `stx.dense`, `stx.banded`, `stx.block`,
 `stx.selection`, `stx.expm`, `stx.ADI`, `stx.state_space.van_loan_step`,
 `stx.explain`, `stx.cost` and `stx.results` ([Operators](../reference/operators.md),
 [Structures](../reference/structures.md), [Methods](../reference/methods.md),
@@ -107,7 +107,7 @@ solve(K, y) |  56604001 |         681603 |    11
 checks      |  16760034 |         560050 |    55
 ```
 
-**What Structax did.** It recognized the Kronecker sum as a Sylvester operator,
+The planner recognized the Kronecker sum as a Sylvester operator,
 computed one real Schur form $A = UTU^\top$ (shared by both terms), and solved the
 triangular Sylvester equation in the Schur basis: $O(n^3)$, about
 $1.8 \times 10^8$ flops in all. A dense solve with $A \oplus A$ would take $O(n^6)$,
@@ -189,10 +189,10 @@ print(result_banded.status_name, int(result_banded.diagnostics.iterations))
 OK 8
 ```
 
-**What Structax did.** Eight ADI steps, each a pair of shifted tridiagonal solves
-along the rows and columns of $X$, $O(n^2)$ work per step. The shifts came from the
-spectral bounds, and the iteration stopped once the residual met `rtol`. The whole
-solve compiles under `jax.jit`.
+The solve took eight ADI steps, each a pair of shifted tridiagonal solves along the rows
+and columns of $X$, with $O(n^2)$ work per step. The shifts came from the spectral
+bounds, and the iteration stopped once the residual met `rtol`. The whole solve compiles
+under `jax.jit`.
 
 ??? success "Checked by the residual of the Lyapunov equation"
 
@@ -328,7 +328,7 @@ print(np.round(W, 6))
  [0.0253   0.671983]]
 ```
 
-**What Structax did.** `Limits(max_dense_entries=16)` allowed the $4 \times 4$ block
+`Limits(max_dense_entries=16)` allowed the $4 \times 4$ block
 matrix $M$ to be formed; the plan took its Schur form, evaluated the exponential
 there, and applied the selections and the second exponential as products. No
 quadrature is involved. Pushing the velocity directly makes the velocity variance
@@ -400,8 +400,11 @@ t =   40: ‖W(t) − X‖ = 1.8e-09
 - V. Simoncini, *Computational methods for linear matrix equations*, SIAM Rev. 58
   (2016). [doi:10.1137/130912839](https://doi.org/10.1137/130912839)
 
-**Next:** [Kalman smoothing](kalman-smoothing.md) for linear-Gaussian state-space
-models as one block-tridiagonal precision,
-[Generalized pencils and differentiable LQR](dynamical-systems-lqr.md) for Gramian
-factors and Hankel singular values, and [Poisson's equation](poisson.md) for another
-Kronecker sum, solved with fast transforms.
+## Next
+
+- [Kalman smoothing](kalman-smoothing.md): linear-Gaussian state-space models as one
+  block-tridiagonal precision.
+- [Generalized pencils and differentiable LQR](dynamical-systems-lqr.md): Gramian
+  factors and Hankel singular values.
+- [Poisson's equation](poisson.md): another Kronecker sum, solved with fast
+  transforms.

@@ -34,9 +34,9 @@ where $\lvert \hat h \rvert^2 \gg \lambda$ and switches off where the blur has l
 only noise. You will see the restored profile of an image, the filter that produced
 it, and what changes when the boundary is not periodic.
 
-**Hardware:** CPU. A GPU is optional, for larger grids or higher dimensions.
+The notebook runs on a CPU. A GPU is optional, for larger images.
 
-**You'll use:** `stx.structures.convolution` with periodic and `"same"` boundaries
+It uses `stx.structures.convolution` with periodic and `"same"` boundaries
 ([Structures](../reference/structures.md)), operator algebra such as
 `stx.inv(H.H @ H + lam * stx.identity(N)) @ H.H @ y`
 ([Operators](../reference/operators.md)), `@stx.compute` and its plan
@@ -89,7 +89,7 @@ diagonalized by the two-dimensional discrete Fourier transform $F$, and so are i
 adjoint and the identity. The restoration is written exactly as the equation above,
 $x = (H^\mathsf{H} H + \lambda I)^{-1} H^\mathsf{H} y$, and the planner recognizes
 the shared basis. `deblur` takes $\lambda$ as an array, so `jax.jit` compiles the plan
-once for every value.
+once and reuses it for every value.
 
 ```python
 H = stx.structures.convolution(jnp.asarray(kernel), (n, n))
@@ -131,7 +131,7 @@ apply(K, y)
         solve_diagonal  (the eigenvalues of K.factors[0].operand)
 ```
 
-**What Structax did.** The explanation calls the whole product $K$. Its first steps
+The explanation calls the whole product $K$. Its first steps
 apply $H^\mathsf{H}$ through its own Fourier factorization: a two-dimensional FFT
 (`apply_kron`, one transform per axis), the diagonal of kernel coefficients
 (`apply_leaf`) and the inverse FFT. For the inverse, `factor_shared_unitary_basis`
@@ -205,7 +205,7 @@ with zeros and keeps the central $n \times n$ part, as
 `scipy.signal.convolve(..., mode="same")` does. The normal operator is then no
 longer diagonal in the Fourier basis, so there is no one-division solve. It differs
 from the periodic operator only in a band of seven pixels along the edges, though,
-which makes the periodic operator an excellent preconditioner: conjugate gradients
+which makes the periodic operator a good preconditioner: conjugate gradients
 then has to correct only for the edges.
 
 Each CG iteration applies $A = H^\mathsf{H} H + \lambda I$ as written, by FFTs, and
@@ -255,7 +255,7 @@ every solve: OK
 preconditioning needs fewer than half the iterations at rtol = 1e-10: True
 ```
 
-**What Structax did.** Every CG iteration applied two zero-padded convolutions and a
+Every CG iteration applied two zero-padded convolutions and a
 scaled identity, all by FFT, and the preconditioned iteration also solved the
 periodic problem by one division in the Fourier basis. The plan never formed $A$.
 The exact iteration counts vary with floating-point rounding across platforms, so

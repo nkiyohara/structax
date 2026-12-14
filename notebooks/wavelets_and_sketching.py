@@ -21,14 +21,14 @@
 # randomized trace estimator reads the trace of an operator from a handful of products
 # with it. Each is an operator here, and each is checked against an exact answer.
 #
-# **You'll use:** `stx.wavelet`, `sparse_sketch` from `stx.randomized`, `stx.kron_sum`
+# The notebook uses `stx.wavelet`, `sparse_sketch` from `stx.randomized`, `stx.kron_sum`
 # and `stx.Limits` ([Operators](../reference/operators.md)), `stx.Hutchinson`,
 # `stx.HutchPP` and `stx.XTrace` ([Methods](../reference/methods.md)), `stx.inv`,
 # `stx.trace` and `stx.lstsq` ([Queries](../reference/queries.md)), and the
 # `@stx.compute` decorator with `stx.explain` ([Planning](../reference/planning.md)).
 #
-# **Hardware: GPU optional, recommended only for larger sizes.** Every cell runs on a
-# CPU, and the sizes are kept small so that the notebook finishes quickly. A Colab GPU
+# Every cell runs on a CPU, and the sizes are kept small so that the notebook finishes
+# quickly. A GPU is optional. A Colab GPU
 # runtime helps when you raise the sizes, as described in the last section.
 
 # %%

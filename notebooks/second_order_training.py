@@ -16,11 +16,11 @@
 # ---
 
 # %% [markdown]
-# Gradient descent and Adam move the weights along the slope of the loss, and a
-# learning rate decides how far. A **Gauss–Newton** step also uses the curvature, so
-# it knows how far to go. For a least-squares loss $\tfrac12 \lVert r(\theta) \rVert^2$
-# with residuals $r$ and Jacobian $J = \partial r / \partial \theta$, the damped step
-# $\delta$ solves
+# Gradient descent and Adam move the weights along the slope of the loss, and a learning
+# rate decides how far. A *Gauss–Newton* step also uses the curvature, which sets the
+# length of the step. For a least-squares loss $\tfrac12 \lVert r(\theta) \rVert^2$ with
+# residuals $r$ and Jacobian $J = \partial r / \partial \theta$, the damped step $\delta$
+# solves
 #
 # $$
 # (J^{\mathsf T} J + \lambda I)\,\delta = -J^{\mathsf T} r ,
@@ -30,24 +30,23 @@
 # linearized at $\theta$, and the damping $\lambda$ keeps the step short where that
 # linearization is not trusted.
 #
-# **Why it is matrix-free.** $J$ has one row per residual and one column per parameter,
+# $J$ has one row per residual and one column per parameter,
 # and $J^{\mathsf T} J$ is $p \times p$ for $p$ parameters. The network below is small,
 # $p = 1{,}153$, but at a million parameters $J^{\mathsf T} J$ would hold $10^{12}$
 # entries. Conjugate gradients never needs it: each iteration takes one product
 # $J v$, a forward-mode derivative of the model (a JVP), and one product $J^{\mathsf T} u$,
 # a reverse-mode derivative (a VJP). Structax builds the operator from the model,
-# and `stx.Limits(max_dense_entries=0)` turns "never forms a matrix" from a hope into a
-# guarantee
-# that the planner enforces.
+# and under `stx.Limits(max_dense_entries=0)` the planner rejects any plan that would
+# form a matrix.
 #
 # The same step runs in five frameworks below. Each wraps its own model in flat
 # parameter coordinates, with `module_coordinates(model)` for a module or
 # `pytree_coordinates(params)` for a tree of arrays; from there the Structax lines are
 # identical.
 #
-# **Hardware:** CPU. A GPU is optional, for larger networks or datasets.
+# The notebook runs on a CPU. A GPU is optional, for larger networks or datasets.
 #
-# **You will use:** `module_coordinates(model).jacobian` and `pytree_coordinates` from
+# It uses `module_coordinates(model).jacobian` and `pytree_coordinates` from
 # [`structax.interop`](../reference/interop.md),
 # [`curvature.gauss_newton`](../reference/curvature.md), a named
 # [`stx.CG`](../reference/methods.md),
@@ -114,7 +113,7 @@ except stx.PlanningError as error:
 # 4. the step is mapped back into the framework's own parameter structure.
 #
 # The step's status is `OK` only when CG meets the tolerance you set; otherwise it is
-# `NOT_CONVERGED` and the value is NaN, so a failed solve cannot slip into the weights
+# `NOT_CONVERGED` and the value is NaN, so a failed solve cannot enter the weights
 # unnoticed. Each initialization is the framework's own, so the loss curves differ in
 # detail.
 
@@ -179,8 +178,8 @@ expected = np.linalg.solve(H, -J.T @ residual(params))
 np.testing.assert_allclose(delta.value, expected, rtol=1e-6, atol=1e-9)
 
 # %% [markdown] tab="JAX"
-# **Against a first-order method.** Train the same network from the same start with
-# Adam (learning rate $10^{-2}$, from Optax). Steps are not the fair currency, since
+# For comparison, train the same network from the same start with
+# Adam (learning rate $10^{-2}$, from Optax). Steps are not a fair unit of comparison, since
 # a Gauss–Newton step does more work, so also count *network products*: a gradient is
 # one VJP, and each CG iteration costs one JVP and one VJP.
 
@@ -473,7 +472,7 @@ torch.testing.assert_close(delta.value, expected, rtol=1e-6, atol=1e-9)
 #
 # ## Gauss–Newton against Adam
 #
-# From the JAX tab. Per step (left), Gauss–Newton is in a different league: eight
+# From the JAX tab. Per step (left), Gauss–Newton is far ahead: eight
 # steps reach a loss that Adam needs about two hundred steps for, after an early
 # overshoot that is its learning rate at work. Per network product (right), the two
 # are level on this small problem, because each Gauss–Newton step spends its products
@@ -548,7 +547,7 @@ show(figure)
 # `stx.Limits(max_dense_entries=0)` would have refused a plan that built one. The dense checks
 # in each tab form both, once, only to confirm the answer.
 #
-# The same code scales: the memory of a step is a few parameter-sized vectors, and
+# For larger models, the memory of a step is a few parameter-sized vectors, and
 # its cost is the CG iterations times a forward and a backward pass. See
 # [curvature](../guide/curvature.md) for the other curvature operators, and
 # [results and failures](../guide/results-and-failures.md) for statuses such as

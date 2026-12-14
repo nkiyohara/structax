@@ -24,15 +24,15 @@ and $f$ has covariance $k(\tau) = \sigma^2(1 + \lambda|\tau|)e^{-\lambda|\tau|}$
 Between two observation times the state moves by a Gaussian step, so regression on
 $T$ points becomes a Kalman filter and smoother: $O(T)$ work instead of the $O(T^3)$
 of a dense kernel matrix, for any spacing of the times. This notebook builds that
-model, checks every answer against the dense Gaussian process, and differentiates
+model, checks the results against the dense Gaussian process, and differentiates
 through it.
 
 Each call below is wrapped in `jax.jit`, so that it compiles once into one program;
 without it the same code runs eagerly, one operation at a time.
 
-**Hardware:** CPU. A GPU is optional, for longer series.
+The notebook runs on a CPU. A GPU is optional, for longer series.
 
-**You'll use:** `van_loan_step` and `LinearGaussianStateSpace` from
+It uses `van_loan_step` and `LinearGaussianStateSpace` from
 `stx.state_space`, with its `filter`, `smooth`, `log_likelihood`, `sample` and
 `bridge` ([State-space models](../reference/state_space.md)). Each returns plain
 arrays; its `.results` returns them with a status, for the one cell below that

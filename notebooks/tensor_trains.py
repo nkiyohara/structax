@@ -16,8 +16,8 @@
 # %% [markdown]
 # A function of $d$ variables sampled on a grid with $n$ points per axis has $n^d$
 # values. For $n = 4$ and $d = 10$ that is a million; for $d = 50$ it is $10^{30}$,
-# more numbers than any computer will ever store. Quantum many-body states,
-# high-dimensional Fokker–Planck equations and parametric PDEs all meet this wall.
+# far more numbers than any computer can store. Quantum many-body states,
+# high-dimensional Fokker–Planck equations and parametric PDEs all face this growth.
 #
 # Many of the operators that act on such functions are nevertheless simple. The
 # discrete Laplacian is the Kronecker sum of the one-dimensional second difference $T$
@@ -29,7 +29,7 @@
 # $$
 #
 # a sum of $d$ terms, each of which differentiates along one axis and leaves the
-# others alone. Each term is a **tensor train** (a matrix product operator) of bond
+# others alone. Each term is a *tensor train* (a matrix product operator) of bond
 # rank 1: a chain of $d$ small cores, one per axis. Their sum is again a train, and
 # it compresses to bond rank 2. Read the compressed chain from left to right as a
 # two-state machine: state 1 means "the $T$ has not been placed yet", state 2 means
@@ -54,9 +54,9 @@
 # compressed train. This notebook applies and inverts the train on a million grid
 # points, then evaluates and differentiates a quadratic form on $10^{30}$.
 #
-# **Hardware:** CPU. A GPU is optional, for larger grids or higher dimensions.
+# The notebook runs on a CPU. A GPU is optional, for larger grids or higher dimensions.
 #
-# **You'll use:** `tensor_train` and `tensor_train_round` from `stx.structures`
+# It uses `tensor_train` and `tensor_train_round` from `stx.structures`
 # ([Structures](../reference/structures.md)), `stx.CG`
 # ([Methods](../reference/methods.md)), `stx.solve` and `stx.trace`
 # ([Queries](../reference/queries.md)), and the `@stx.compute` decorator with its
@@ -155,7 +155,7 @@ print(apply_laplacian.cost(x))
 Lx = jax.jit(apply_laplacian)(x)
 
 # %% [markdown]
-# **What Structax did.** The contraction takes about $1.5 \times 10^8$ flops and the
+# The contraction takes about $1.5 \times 10^8$ flops and the
 # plan stores no matrix: `Limits(max_dense_entries=0)` would have refused one. Stored
 # densely, $L$ would have $10^{12}$ entries; its train has 576.
 
@@ -173,7 +173,8 @@ print("matches the Kronecker sum axis by axis:", np.allclose(Lx, expected.ravel(
 # $\kappa = \mu_{\max}/\mu_{\min} \approx 9.5$ does not depend on $d$. Conjugate
 # gradients therefore needs a number of iterations that stops growing with $d$, each
 # one a product with the train. The promise `stx.positive_definite` lets the plan use
-# CG, which never starts by itself: the method is named in the query. The solver
+# CG. The planner does not choose an iteration by itself, so the method is named in the
+# query. The solver
 # reports its iteration count, so these cells call `.results`, which returns the
 # checked answer with its status and diagnostics instead of the bare array.
 
@@ -201,7 +202,7 @@ print(
 )
 
 # %% [markdown]
-# **What Structax did.** Each CG iteration is one product with the train, so the
+# Each CG iteration is one product with the train, so the
 # solve, a few dozen iterations, costs a few billion flops in all, with the train's
 # 576 numbers and a handful of vectors in memory. A dense Cholesky factor of $L$ would
 # need $10^{12}$ entries.
@@ -296,7 +297,7 @@ expected = sum(forms[k] * np.prod(np.delete(norms, k)) for k in range(d))
 print("matches to 1e-12:", bool(abs(float(value) - expected) <= 1e-12 * abs(expected)))
 
 # %% [markdown]
-# **What Structax did.** `multiply_tensor_train_terms` multiplied the three trains
+# `multiply_tensor_train_terms` multiplied the three trains
 # core by core, and the trace became a product of 50 $2 \times 2$ matrices. Stored
 # densely, $x$ would have $10^{30}$ entries; its train has 200. The plan reads the
 # diagonal of the product one column at a time, and its warning about a column loop is
@@ -334,11 +335,10 @@ print("gradient matches the closed form to 1e-12:", bool(error < 1e-12))
 print(quadratic_form.plan(xs).cost(derivative="reverse"))
 
 # %% [markdown]
-# By the plan's own estimate the reverse stage costs about twelve thousand flops, a
-# small multiple of the primal, and no array in it is longer than a core. The storage
-# gap is the
-# whole point of the format: a dense $L$ grows like $n^{2d}$, a dense vector like
-# $n^d$, and the trains of both grow linearly in $d$.
+# By the plan's own estimate the reverse stage costs about twelve thousand flops, a small
+# multiple of the primal, and no array in it is longer than a core. This storage
+# difference is the reason for the format: a dense $L$ grows like $n^{2d}$, a dense vector
+# like $n^d$, and the trains of both grow linearly in $d$.
 
 # %% tags=["figure"]
 dims = np.arange(2, 51)

@@ -40,9 +40,9 @@ transform, measures the discretization error as the grid is refined, compares it
 with conjugate gradients on the same matrix, and shows what changes when $T$ is
 stored as a general band or a sparse pattern instead.
 
-**Hardware:** CPU. A GPU is optional, for larger problem sizes.
+The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 
-**You will use:** `stx.tridiagonal_toeplitz`, `stx.kron_sum`, `stx.banded`,
+It uses `stx.tridiagonal_toeplitz`, `stx.kron_sum`, `stx.banded`,
 `static_sparse` and `analyze_sparse` from `stx.sparsity`, `stx.inv`, `stx.logdet`
 and `stx.diagonal`, with `stx.CG`, `stx.Limits` and the `@stx.compute` decorator
 ([Operators](../reference/operators.md), [Structures](../reference/structures.md),
@@ -133,14 +133,14 @@ logdet(K)
 (('K', positive_definite),)
 ```
 
-**What Structax did.** It recognized that both terms of the Kronecker sum are
-diagonalized by the same sine basis (`separate_eigen_axes`), so
-$K = (S \otimes S)\,\Lambda\,(S \otimes S)^{-1}$ with $\Lambda$ diagonal. The solve
-is a transform, a division and an inverse transform, $O(n^2 \log n)$; the log
-determinant is $\sum_{ij} \log(\lambda_i + \lambda_j)$. The eigenvalues are all
-positive, which also proves $K$ positive definite: `plan.verified` reports it, so no
-promise was needed. `Limits(max_dense_entries=0)` forbade forming any matrix, so
-nothing of size $n \times n$, let alone $n^2 \times n^2$, was built.
+The planner recognized that both terms of the Kronecker sum are diagonalized by the same
+sine basis (`separate_eigen_axes`), so $K = (S \otimes S)\,\Lambda\,(S \otimes S)^{-1}$
+with $\Lambda$ diagonal. The solve is a transform, a division and an inverse transform,
+$O(n^2 \log n)$; the log determinant is $\sum_{ij} \log(\lambda_i + \lambda_j)$. The
+eigenvalues are all positive, which also shows that $K$ is positive definite:
+`plan.verified` reports it, so no promise was needed. `Limits(max_dense_entries=0)`
+forbade forming any matrix, so nothing of size $n \times n$, let alone $n^2 \times n^2$,
+was built.
 
 A function decorated with `@stx.compute` builds the queries and returns their
 values. Stacked under `jax.jit`, it compiles once into a single program; a new
@@ -216,7 +216,7 @@ falls by a factor of four each time $h$ halves, parallel to the dashed $h^2$ lin
 down to $3 \times 10^{-5}$ at $n = 255$. Smaller errors need finer grids, which is
 where the cost of each solve starts to matter.
 
-## Why not iterate? Conjugate gradients on the same matrix
+## Conjugate gradients on the same matrix
 
 $K$ is symmetric positive definite, so conjugate gradients (CG) applies, using only
 products with $K$. Its convergence is governed by the condition number: the
@@ -291,10 +291,10 @@ predicts. The sine-transform solve has no iterations to count: one pass reaches
 rounding level, below the dashed horizontal line at every size here. (That level
 itself grows like $\kappa$ times the machine precision, the accuracy any solver can
 promise for the residual of an ill-conditioned matrix.) A good preconditioner
-narrows the gap for CG, but only when the structure is known does the solve become
-exact in $O(n^2 \log n)$.
+narrows the gap for CG. The sine-transform solve is exact up to rounding and costs
+$O(n^2 \log n)$ because the structure is declared.
 
-## Store a band: an explicit refusal
+## The factor stored as a general band
 
 The fast route depends on how $T$ is stored, not on its values. Stored as a general
 band, $T$ carries no promise that a sine transform diagonalizes it. An eigenbasis is
@@ -336,11 +336,11 @@ cannot answer  solve(K, y)
 status with Limits(max_dense_entries=k * k): OK
 ```
 
-**What Structax did.** With room to form one $k \times k$ factor
-(`Limits(max_dense_entries=k * k)`), it forms $T$ once, takes its symmetric eigendecomposition and
-separates both axes with it: $O(k^3)$ once, then $O(k^3)$ per solve through two
-dense $k \times k$ products, still far from the $O(k^6)$ of a dense solve. Storing
-$T$ with `stx.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
+With room to form one $k \times k$ factor (`Limits(max_dense_entries=k * k)`), the
+planner forms $T$ once, takes its symmetric eigendecomposition and separates both axes
+with it: $O(k^3)$ once, then $O(k^3)$ per solve through two dense $k \times k$ products,
+still far from the $O(k^6)$ of a dense solve. Storing $T$ with
+`stx.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
 
 ??? success "The same as the sine-transform solve"
 
@@ -354,7 +354,7 @@ $T$ with `stx.tridiagonal_toeplitz`, as above, skips the eigendecomposition enti
     banded eigenbasis solve matches the sine-transform solve: True
     ```
 
-## Store a sparse pattern: sparse Cholesky under `jit`
+## The operator stored as a sparse pattern
 
 As a coordinate sparse matrix, the same operator is factored by sparse Cholesky
 after a fill-reducing ordering. The pattern is static and the values are traced, so
@@ -399,7 +399,7 @@ nested_dissection: factor nonzeros 10463
 solve, log determinant and variances: (900,) () (900,)
 ```
 
-**What Structax did.** The orderings trade fill-in: the natural row-by-row order
+The orderings trade fill-in: the natural row-by-row order
 fills the whole band of the factor, while nested dissection, which splits the grid
 by separators recursively, keeps the factor about 2.6 times sparser. One sparse
 Cholesky factor answers the solve and the log determinant, and selected inversion
@@ -437,7 +437,8 @@ traced, a new set of values reuses the compiled program.
   algorithm*, SIAM J. Matrix Anal. Appl. 17 (1996).
   [doi:10.1137/S0895479894278952](https://doi.org/10.1137/S0895479894278952)
 
-**Next:** [Tensor trains](tensor-trains.md) for the same Laplacian in ten
-dimensions, [Sparse matrices](sparse-matrices.md) for sparse Cholesky and orderings
-in more depth, and [Planning and limits](../guide/planning-and-limits.md) for
-reading a planning error.
+## Next
+
+- [Tensor trains](tensor-trains.md): the same Laplacian in ten dimensions.
+- [Sparse matrices](sparse-matrices.md): sparse Cholesky and orderings in more depth.
+- [Planning and limits](../guide/planning-and-limits.md): reading a planning error.

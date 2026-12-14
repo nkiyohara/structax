@@ -32,12 +32,12 @@ one more solve with the Hessian at the optimum, however many steps the solver to
 to `jax.grad` or `torch.autograd`. Write the Hessian as a structured operator, and both
 the Newton steps and the derivative use its structure.
 
-**You'll use:** `implicit.minimize` and `implicit.find_root`
+The notebook uses `implicit.minimize` and `implicit.find_root`
 ([Implicit functions](../reference/implicit.md)) with a `hessian` or `jacobian` built
 from `stx.diag`, `stx.low_rank` and `stx.block` ([Operators](../reference/operators.md)),
 and `jax.grad`, `jax.jvp` or `torch.autograd` through the solution.
 
-**Hardware:** CPU. A GPU is optional, for larger dimensions.
+It runs on a CPU. A GPU is optional, for larger dimensions.
 
 ## A regularizer for logistic regression
 
@@ -170,7 +170,7 @@ The same model in JAX and in PyTorch. `validation_loss` solves the inner problem
 a gradient norm of $10^{-10}$ and returns the outer loss; twelve steps of gradient
 descent on $\log \lambda$ then tune the regularizer. The objective is strictly convex
 for $\lambda > 0$, so a stationary point is the minimum, and `verify_minimum=False`
-skips the inertia certificate that `minimize` otherwise computes to prove it.
+skips the inertia certificate that `minimize` otherwise computes to confirm it.
 
 === "JAX"
 
@@ -245,7 +245,7 @@ skips the inertia certificate that `minimize` otherwise computes to prove it.
         np.testing.assert_allclose(gradient, by_differences, rtol=1e-6)
         ```
 
-    To see the whole outer problem, evaluate the validation loss and its implicit
+    To see the shape of the outer problem, evaluate the validation loss and its implicit
     derivative over a grid of $\lambda$, and compare the derivative with central
     differences of the loss. `jax.vmap` runs the 41 inner solves as one batch.
 
@@ -351,7 +351,7 @@ skips the inertia certificate that `minimize` otherwise computes to prove it.
 Both frameworks take the same twelve steps: the validation loss falls as $\lambda$
 moves from 1 to about 32. Each evaluation runs Newton to a gradient norm of
 $10^{-10}$; `minimize` returns `NOT_CONVERGED` and a NaN value if it does not get
-there, so a failed inner solve can never pass for an optimum.
+there, so a failed inner solve cannot be mistaken for an optimum.
 
 ![Tuning λ through the optimum of a logistic regression](../figures/examples/implicit-diff-regularizer-light.svg#only-light)
 ![Tuning λ through the optimum of a logistic regression](../figures/examples/implicit-diff-regularizer-dark.svg#only-dark)
@@ -363,7 +363,7 @@ steps take long strides while the slope is steep and slow down as it flattens. O
 the right, the implicit derivative agrees with central differences of the loss at
 every $\lambda$, and crosses zero at the minimum.
 
-**What Structax did.** The derivative of the validation loss $V$ needs one more solve
+The derivative of the validation loss $V$ needs one more solve
 at the optimum: $dV/d\lambda = -\nabla V(w^*)^{\mathsf T} H^{-1} w^*$, because
 $\partial \nabla L / \partial \lambda = w^*$. Like each Newton step, that solve goes
 through Woodbury on the $40 \times 40$ core. Newton's iterations are never

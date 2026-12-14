@@ -36,20 +36,21 @@
 # $$
 #
 # is block tridiagonal: under the Markov dynamics each state interacts only with the
-# states just before and after it, and each measurement touches only its own state.
+# states immediately before and after it, and each measurement touches only its own state.
 # The smoothed means, the marginal variances, the log determinant and posterior draws
 # are then queries on $J$. Asked for together, they share one block Cholesky factor,
 # and the forward and backward sweeps of that factor are the filter and the smoother.
-# You write the model's precision once and never derive the recursions.
+# The model is written once, as its precision, and the recursions are not derived by
+# hand.
 #
 # Each computation below is a function decorated with `@stx.compute`, written in the
 # notation of the equations: $J^{-1} b$, $\operatorname{diag}(J^{-1})$, $\log\det J$.
 # It returns plain arrays. Wrapped in `jax.jit`, its plan is chosen and compiled once,
 # and later calls with new data reuse the compiled program.
 #
-# **Hardware:** CPU. A GPU is optional, for larger problem sizes.
+# The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 #
-# **You'll use:** `stx.structures.block_tridiagonal`
+# It uses `stx.structures.block_tridiagonal`
 # ([Structures](../reference/structures.md)); `stx.inv`, `stx.diagonal`, `stx.logdet`
 # and `stx.sample` ([Queries](../reference/queries.md)); `@stx.compute` with its
 # `.explain` and `.diagram` ([Planning and limits](../guide/planning-and-limits.md));
@@ -117,7 +118,7 @@ print(smoother.plan(diag, lower, b, key).explain(brief=True))
 print("shapes:", mean.shape, variance.shape, draw.shape)
 
 # %% [markdown]
-# **What Structax did.** One block Cholesky factor $J = LL^\top$, with $L$ block
+# One block Cholesky factor $J = LL^\top$, with $L$ block
 # bidiagonal, serves all four queries in $O(n d^3)$. The smoothed mean is a forward and
 # a backward block substitution, the same sweeps a Kalman filter and an RTS smoother
 # make. The variances come from the block-tridiagonal inverse recursion, and a posterior
@@ -293,7 +294,7 @@ print("L-BFGS converged:", bool(fit.success))
 print("maximum-likelihood q within 20% of the true 0.3:", bool(abs(q_hat - q_true) < 0.2 * q_true))
 
 # %% [markdown]
-# **What Structax did.** The solve and the log determinant share one block Cholesky
+# The solve and the log determinant share one block Cholesky
 # factor. The gradient is assembled from the derivative rules of the two queries,
 # $\mathrm{d}\log\det J = \operatorname{tr}(J^{-1}\mathrm{d}J)$ and
 # $\mathrm{d}(J^{-1}b) = -J^{-1}\,\mathrm{d}J\,J^{-1}b$, so the backward pass works with
