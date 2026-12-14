@@ -1,4 +1,5 @@
 import json
+import pickle
 
 import jax
 import numpy as np
@@ -673,6 +674,35 @@ def test_method_remedies_do_not_parse_the_query_label(monkeypatch):
     assert error.query == error.details()["query"] == "custom display"
     assert error.options[0] == "stx.solve(matrix, rhs, method=stx.Auto())"
     assert "stx.solve(matrix, rhs, method=stx.GMRES())" in error.options
+
+
+@pytest.mark.parametrize("entry", ["named", "compute"])
+def test_planning_error_pickle_preserves_public_diagnostics(entry):
+    matrix = stx.diag(np.ones(4))
+    rhs = np.ones(4)
+    limits = stx.Limits(max_flops=0)
+
+    @stx.compute(limits=limits)
+    def apply(matrix, rhs):
+        return matrix @ rhs
+
+    with pytest.raises(stx.PlanningError) as failed:
+        if entry == "named":
+            stx.plan(matrix @ rhs, names=[(matrix, "matrix"), (rhs, "rhs")], limits=limits)
+        else:
+            apply(matrix, rhs)
+
+    error = failed.value
+    assert error.query == "apply(matrix, rhs)"
+    assert error.details()["exceeded"]["flops"]["limit"] == 0
+    context = error.context
+    restored = pickle.loads(pickle.dumps(error))
+    assert context is not None and error.context is context
+    assert restored.context is None
+    assert type(restored) is type(error)
+    assert restored.args == error.args
+    assert restored.details() == error.details()
+    assert str(restored) == str(error)
 
 
 def test_work_bindings_come_from_symbolic_cost_even_with_custom_format(monkeypatch):

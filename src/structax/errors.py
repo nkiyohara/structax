@@ -81,6 +81,12 @@ class PlanningError(StructaxError):
         self._details = dict(details or {})
         super().__init__(query, where, self.missing, self.options)
 
+    def __reduce__(self):
+        """Keep the local search graph and its rule functions out of pickles."""
+        state = vars(self).copy()
+        state.pop("context", None)
+        return type(self), self.args, state
+
     def details(self) -> Mapping[str, Any]:
         """The failure as plain data: the structure, shapes, dtypes and promises of the
         expression, the rules that were tried and why each stopped, and the options.
