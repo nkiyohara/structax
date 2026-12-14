@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from functools import cached_property, lru_cache, partial
 from html import escape
@@ -17,7 +17,7 @@ from ..backends.base import Backend
 from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import map_container
-from ..ir import Diagram, Program, Value, run
+from ..ir import Diagram, Program, ProgramText, Value, format_program, run
 from ..ir.layout import input_slots
 from ..ir.runtime import run_batch, validate_execution
 from ..kernels.cost import Cost, JointCost
@@ -393,6 +393,69 @@ class Plan:
         """
         from ..ir import render_diagram
 
+        program, input_names, output_names = self._display_program(
+            derivative, input_names, output_names
+        )
+        return render_diagram(
+            program,
+            objective=self._objective_label(),
+            format=format,
+            checks=checks,
+            input_names=input_names,
+            output_names=output_names,
+        )
+
+    def program(
+        self,
+        *,
+        checks: Literal["summary", "full"] = "summary",
+        derivative: Literal["reverse", "forward"] | None = None,
+        input_names: Sequence[str] | None = None,
+        output_names: Sequence[str] | None = None,
+    ) -> ProgramText:
+        """Show the plan as experimental, display-only SSA without executing it.
+
+        Args:
+            checks: ``"summary"`` omits check instructions. ``"full"`` includes checks,
+                diagnostics and statuses.
+            derivative: ``"reverse"`` or ``"forward"`` to show the derivative program.
+            input_names: Labels for the inputs, including derivative seeds, in order.
+                Repeated labels receive numeric suffixes. Internal registers skip input names.
+            output_names: Labels for the outputs, in order.
+
+        Returns:
+            A `ProgramText` for notebooks or text files. No parser or round trip is
+            promised. Never use a hash of the SSA text as a verification fingerprint.
+        """
+        if checks not in ("summary", "full"):
+            raise ValueError('checks must be "summary" or "full"')
+        # Only the requested derivative engine needs a private compilation cache.
+        view = self if derivative is None else copy(self)
+        if derivative == "reverse":
+            object.__setattr__(view, "_reverse", Reverse(self._assembled, self.backend))
+        elif derivative == "forward":
+            object.__setattr__(view, "_forward", Forward(self._assembled, self.backend))
+        program, input_names, output_names = view._display_program(
+            derivative, input_names, output_names
+        )
+        source = format_program(
+            program,
+            show_checks=checks == "full",
+            input_names=input_names,
+            output_names=output_names,
+        )
+        if checks == "summary":
+            source = '// checks omitted: use checks="full"\n' + source
+
+        def reference():
+            from ..serialization.summary import plan_reference
+
+            # Saving may cache explanation metadata. Keep it on a shallow copy.
+            return plan_reference(copy(self))
+
+        return ProgramText(source, reference)
+
+    def _display_program(self, derivative, input_names, output_names):
         tree = self._layout.tree
         names = (
             _output_labels(tree)
@@ -411,14 +474,7 @@ class Plan:
             program, inputs, outputs = derivative_graph(self, derivative, names, primal_names)
             input_names = inputs if input_names is None else input_names
             output_names = outputs if output_names is None else output_names
-        return render_diagram(
-            program,
-            objective=self._objective_label(),
-            format=format,
-            checks=checks,
-            input_names=input_names,
-            output_names=output_names,
-        )
+        return program, input_names, output_names
 
     def _prepare_binding(self):
         bind, call = self.backend.prepare_binding(

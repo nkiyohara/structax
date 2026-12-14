@@ -17,7 +17,7 @@ again, so there is nothing to replay and no state outside the program.
 
 from .diagram import Diagram, format_diagram, render_diagram
 from .optimize import optimize_program
-from .pretty import format_program
+from .pretty import ProgramText, format_program
 from .program import Instruction, Output, Program, Region, Value
 from .runtime import run
 from .trace import (
@@ -39,6 +39,7 @@ __all__ = [
     "Instruction",
     "Output",
     "Program",
+    "ProgramText",
     "Region",
     "Value",
     "format_program",
