@@ -46,6 +46,33 @@ The specialized checker APIs, IR and evidence formats are experimental.
 The [release requirements](https://github.com/nkiyohara/structax/issues/41)
 track these examples separately from extensions to other programs.
 
+### Reproducing the verification table
+
+The Lean CI job publishes the table in its summary and uploads
+`verification.json` and `verification.md` in the `verification-evidence`
+artifact. To reproduce it from the repository root with the pinned Lean
+project built, run both commands in the same environment.
+
+```sh
+uv run --locked python scripts/verification_evidence.py build/evidence
+uv run --locked python scripts/verification_evidence.py build/evidence --check
+```
+
+The second command reruns every request and compares both files byte for
+byte. The table includes the Comparator inputs, the two reference pairs
+and the pivoted solve with one failed column. Each row identifies a case,
+zero-based public root and route. Selection uses the joint cost objective.
+The proof covers the forward computation only. An unsupported tuple
+request records its refusal on each requested root.
+
+For generic exports the script compiles complete certificates and audits
+their axioms. Plan references, open propositions and separately exported
+bound obligations do not establish a root proof. Only rows with a frozen
+execution report status and observations. Exact fractions are strings in
+JSON. Residual diagnostics can vary with the numerical environment.
+A failed column can occur even when Lean accepted the program. JUnit
+tracks execution of the required tests separately.
+
 ## Rechecking a saved plan
 
 Save the ordinary plan and its verification record separately. For example,

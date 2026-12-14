@@ -285,6 +285,7 @@ jobs:
           --ignore=tests/architecture/test_error_bounds.py
           --ignore=tests/architecture/test_product_bounds.py
           --ignore=tests/architecture/test_verified_planning.py
+          --ignore=tests/architecture/test_verification_evidence.py
           --ignore=tests/architecture/test_symbolic_solve.py
           --ignore=tests/backends/test_lineax.py
 
@@ -352,12 +353,26 @@ jobs:
           overwrite: true
       - name: The library has no sorry, admit or new axioms
         run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
+      - name: Measure and independently replay the verification table
+        run: |
+          uv run --no-sync python scripts/verification_evidence.py "$RUNNER_TEMP/evidence"
+          uv run --no-sync python scripts/verification_evidence.py "$RUNNER_TEMP/evidence" --check
+          cat "$RUNNER_TEMP/evidence/verification.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-evidence
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - name: Run Lean, Lineax and layer verification
+        env:
+          STRUCTAX_EVIDENCE: ${{ runner.temp }}/evidence
         run: >-
           uv run --extra lineax pytest -n auto --dist worksteal -q -rs -m "" --junitxml=lean.xml
           tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py
           tests/architecture/test_ssa_interpretation.py
-          tests/architecture/test_typed_ir.py
+          tests/architecture/test_typed_ir.py tests/architecture/test_verification_evidence.py
           tests/architecture/test_woodbury_ir.py
           tests/architecture/test_checked_solve.py tests/architecture/test_error_bounds.py
           tests/architecture/test_product_bounds.py tests/architecture/test_verified_planning.py

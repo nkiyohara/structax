@@ -1,0 +1,234 @@
+"""Evidence belongs to one query output and one verification route."""
+
+import json
+import os
+import runpy
+from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+import structax as stx
+from structax.interop import lean
+
+script = runpy.run_path(
+    str(Path(__file__).resolve().parents[2] / "scripts/verification_evidence.py")
+)
+
+
+@pytest.fixture(scope="module")
+def rows(lean_library):
+    # CI has already compared both files against a second independent run.
+    if directory := os.environ.get("STRUCTAX_EVIDENCE"):
+        return json.loads((Path(directory) / "verification.json").read_bytes())
+    return json.loads(script["artifacts"](script["measure"]())["verification.json"])
+
+
+def row(rows, case, root, route):
+    (result,) = [r for r in rows if (r["case"], r["root"], r["route"]) == (case, root, route)]
+    return result
+
+
+def write(directory, rows):
+    for name, contents in script["artifacts"](rows).items():
+        (directory / name).write_bytes(contents.encode())
+
+
+@pytest.mark.slow
+def test_per_output_evidence(rows, tmp_path):
+    script["validate"](rows)
+    write(tmp_path, rows)
+    script["check"](tmp_path, rows)
+    assert len(rows) == 42
+    for case in ("LU", "Cholesky", "Comparator LU", "Comparator Cholesky"):
+        solve, logdet = (row(rows, case, i, "checked") for i in range(2))
+        assert solve["executed_binding"] == logdet["executed_binding"]
+        assert solve["runtime"]["status"] == [0, 0, 0]
+        assert logdet["runtime"]["status"] == 0
+        for i, r in enumerate((solve, logdet)):
+            assert r["checker"] == "CheckedWoodburyPair" and r["accepted"]
+            assert r["caller_assumptions"] and r["premises"]
+            exported = row(rows, case, i, "lean.prove")
+            assert exported["executed_binding"] is None and exported["runtime"] is None
+            if exported["accepted"]:
+                assert exported["declaration"] and exported["generated"]
+            else:
+                assert exported["reason"] and not exported["generated"]
+            selected = row(rows, case, i, "lean.plan")
+            if not selected["accepted"]:
+                assert selected["reason"].startswith("Unsupported")
+    assert row(rows, "pivoted", 0, "checked")["runtime"]["status"] == [0, 2, 0]
+    for i in (0, 1):
+        selector = row(rows, "diagonal", i, "lean.plan")
+        assert selector["attempts"][-1] == "accepted"
+        assert selector["runtime"]["bounds"]
+        assert row(rows, "diagonal", i, "checked")["runtime"]["bounds"]
+        assert row(rows, "diagonal", i, "lean.prove")["accepted"]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "missing",
+        "duplicate",
+        "reuse",
+        "swap",
+        "aggregate",
+        "binding",
+        "column",
+        "bound",
+        "assumption",
+        "markdown",
+    ],
+)
+@pytest.mark.slow
+def test_refuse_altered_evidence(rows, tmp_path, mutation):
+    changed = deepcopy(rows)
+    dedicated = row(changed, "LU", 0, "checked")
+    generic = row(changed, "LU", 0, "lean.prove")
+    if mutation == "missing":
+        changed.remove(generic)
+    elif mutation == "duplicate":
+        changed.append(generic)
+    elif mutation == "reuse":
+        generic.update(dedicated, route="lean.prove", checker="lean.prove")
+    elif mutation == "swap":
+        a = row(changed, "diagonal", 0, "checked")
+        b = row(changed, "diagonal", 0, "lean.plan")
+        a["route"], b["route"] = b["route"], a["route"]
+    elif mutation == "aggregate":
+        generic["certified_roots"] = 2
+        with pytest.raises(ValueError, match="certified_roots"):
+            script["validate"](changed)
+    elif mutation == "binding":
+        dedicated["executed_binding"] = row(changed, "Cholesky", 0, "checked")["executed_binding"]
+    elif mutation == "column":
+        row(changed, "pivoted", 0, "checked")["runtime"]["status"][1] = 0
+    elif mutation == "bound":
+        row(changed, "diagonal", 1, "checked")["runtime"]["bounds"][0]["error"] = "0"
+    elif mutation == "assumption":
+        dedicated["caller_assumptions"] = []
+    if mutation in {"missing", "duplicate", "reuse", "swap"}:
+        with pytest.raises(ValueError):
+            script["validate"](changed)
+    # Even coordinated edits of both representations must fail.
+    write(tmp_path, changed)
+    if mutation == "markdown":
+        (tmp_path / "verification.md").write_text("All certified")
+    with pytest.raises(ValueError, match="differs from fresh"):
+        script["check"](tmp_path, rows)
+
+
+@pytest.mark.slow
+def test_require_measured_baseline(rows):
+    def refuse(case, root, route, message, **changes):
+        changed = deepcopy(rows)
+        row(changed, case, root, route).update(changes)
+        with pytest.raises(ValueError, match=message):
+            script["validate"](changed)
+
+    refuse("LU", 1, "checked", "Lost ca243bb", accepted=False, generated=False, reason="gap")
+    refuse("diagonal", 0, "lean.plan", "Inconsistent proof", generated=False)
+    refuse("diagonal", 1, "checked", "Missing bound", runtime={"status": 0})
+    refuse("Cholesky", 0, "checked", "Unexpected runtime failure", runtime={"status": [0, 2, 0]})
+    refuse("update", 0, "checked", "Unexpected standalone", runtime={"status": [0, 3, 0]})
+    refuse("actions", 0, "lean.prove", "Wrong execution route", executed_binding="copied")
+    # A timeout or checker error must never be counted as unsupported.
+    changed = deepcopy(rows)
+    row(changed, "LU", 1, "lean.plan").update(
+        accepted=False, generated=False, checker="lean.plan", reason="timeout"
+    )
+    with pytest.raises(ValueError, match="Unexpected selection failure"):
+        script["validate"](changed)
+
+
+def test_export_requires_one_declaration_per_root(monkeypatch):
+    with stx.use_backend("numpy"):
+        plan = stx.plan(next(script["cases"]()).query)
+    proof = lean.prove(plan)
+    first, second = proof.certificates
+    before, marker, _ = proof.source.partition(f"theorem {second.declaration} :")
+    assert marker
+    # Leave a valid Lean file with only the first theorem and claim it twice.
+    reused = replace(second, declaration=first.declaration)
+    bad = replace(proof, source=before + "end\nend\n", certificates=(first, reused))
+    monkeypatch.setattr(lean, "prove", lambda plan: bad)
+    with pytest.raises(ValueError, match="Invalid root declaration"):
+        list(script["export"](plan, 2))
+    for certificates in (
+        (first, second, first),
+        (replace(first, declaration=second.declaration), reused),
+    ):
+        with pytest.raises(ValueError, match="Invalid root declaration"):
+            script["compile_export"](replace(proof, certificates=certificates))
+
+
+@pytest.mark.slow
+def test_export_requires_theorem(lean_library):
+    with stx.use_backend("numpy"):
+        proof = lean.prove(stx.plan(next(script["cases"]()).query))
+    # A proposition with the right name can compile without proving anything.
+    source = "import Structax\ndef plan_certificate_0 : Prop := True\n"
+    bad = replace(proof, source=source, certificates=proof.certificates[:1])
+    with pytest.raises(ValueError, match="expected theorem plan_certificate_0"):
+        script["compile_export"](bad)
+
+
+def test_reversed_query_order(monkeypatch):
+    with stx.use_backend("numpy"):
+        cases = list(script["cases"]())
+    diagonal = cases[0]
+    cases[0] = replace(diagonal, query=diagonal.query[::-1])
+    monkeypatch.setitem(script["measure"].__globals__, "cases", lambda: iter(cases))
+    with pytest.raises(ValueError, match="Wrong query order or type for diagonal"):
+        script["measure"]()
+    with pytest.raises(ValueError, match="Wrong query order or type for diagonal"):
+        script["validate"]([])
+    # The two dense actions have the same outer query type.
+    actions = cases[1]
+    with pytest.raises(ValueError, match="Wrong query order or type for actions"):
+        _ = replace(actions, query=actions.query[::-1]).outputs
+    with pytest.raises(ValueError, match="Unexpected evidence query"):
+        _ = replace(diagonal, query=stx.diagonal(diagonal.query[0].operator)).outputs
+
+
+@pytest.mark.slow
+def test_validate_root_metadata(rows):
+    def refuse(message, route, **changes):
+        changed = deepcopy(rows)
+        row(changed, "diagonal", 1, route).update(changes)
+        with pytest.raises(ValueError, match=message):
+            script["validate"](changed)
+
+    solve = row(rows, "diagonal", 0, "lean.prove")
+    refuse("Wrong root declaration", "lean.prove", declaration=solve["declaration"])
+    refuse("Wrong bound obligation", "lean.prove", bound_export=solve["bound_export"])
+    refuse("Wrong request", "lean.prove", request=solve["request"][::-1])
+    checked = row(rows, "diagonal", 0, "checked")
+    refuse("Wrong citation", "checked", citation=checked["citation"])
+    refuse("Wrong fields for ProductBound", "checked", runtime=checked["runtime"])
+    runtime = row(rows, "diagonal", 1, "checked")["runtime"]
+    refuse("runtime fields", "checked", runtime=dict(runtime, score=4))
+    refuse("evidence fields", "checked", attempts=["accepted"])
+    refuse("evidence fields", "lean.plan", certified_roots=2)
+
+
+@pytest.mark.slow
+def test_diagonal_evidence_is_scoped_to_its_root(lean_library, monkeypatch):
+    with stx.use_backend("numpy"):
+        case = next(script["cases"]())
+        selected = lean.plan(case.query, lean_root=script["LEAN"])
+        run = selected.run(case.query)
+        with monkeypatch.context() as patch:
+            # Keep the solve citation in the file, but only under Output1.
+            swapped = selected.source.replace("bounds_of_solve", "bounds_of_product").replace(
+                "namespace Output1", "namespace Output1\n-- bounds_of_solve checked"
+            )
+            patch.setattr(lean.VerifiedPlan, "source", swapped)
+            with pytest.raises(ValueError, match="Missing citation"):
+                list(script["execute"](selected, case))
+        wrong = replace(run, bounds=run.bounds[::-1])
+        monkeypatch.setattr(lean.VerifiedPlan, "run", lambda self, query: wrong)
+        with pytest.raises(ValueError, match="Wrong bound type"):
+            list(script["execute"](selected, case))
