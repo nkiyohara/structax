@@ -7,7 +7,9 @@ import numpy as np
 
 from ...errors import Unsupported
 from ...ir import Instruction, Value
+from ...ir.layout import InputSlot
 from ...operators import Dense
+from ._templates import checked_imports, let_body
 from ._tensor import _shape
 
 
@@ -16,6 +18,25 @@ def shape_type(shape: tuple[int, ...]) -> str:
         raise Unsupported("Expected a nonempty vector or matrix")
     columns = f"some {shape[1]}" if len(shape) == 2 else "none"
     return f"⟨{shape[0]}, {columns}⟩"
+
+
+def unchanged_inputs(
+    slots: tuple[InputSlot, ...], inputs: tuple[Value, ...], dtype: np.dtype
+) -> bool:
+    """Match the ordered query slots to the initial, unguarded SSA registers."""
+    return len(slots) == len(inputs) and all(
+        slot.index == i
+        and slot.shape == _shape(v)
+        and slot.dtype == v.dtype == dtype
+        and not (slot.repeats or v.repeats or v.guards or v.per_column or v.source is not None)
+        for i, (slot, v) in enumerate(zip(slots, inputs, strict=True))
+    )
+
+
+def ir_header(slots: tuple[InputSlot, ...], module: str, *namespaces: str) -> str:
+    shapes = ", ".join(shape_type(slot.shape) for slot in slots)
+    opens = "".join(f"open Structax.{name}\n" for name in ("IR", *namespaces))
+    return f"{checked_imports(module)}\n{opens}\ndef inputs : List Shape := [{shapes}]"
 
 
 def dense_expression(a: Dense, x: str, *, real: bool = False) -> str:
@@ -96,8 +117,9 @@ class Registers:
             term = f".{name} " + " ".join(map(self.ref, ins.inputs))
         self.bind(v, term)
 
-    def shapes(self) -> str:
-        return "[" + ", ".join(reversed(self.types)) + "] ++ " + self.scope
-
-    def body(self) -> str:
-        return "\n".join([*self.lines, f"  p{len(self.types)}"])
+    def region(self, name: str, scope: str) -> str:
+        """Declare the output scope and the program that constructs it together."""
+        shapes = ", ".join(reversed(self.types))
+        return f"""def {scope} : List Shape := [{shapes}] ++ {self.scope}
+def {name} : Program {self.scope} {scope} :=
+{let_body(self.lines, f"p{len(self.types)}")}"""

@@ -14,10 +14,10 @@ from ...operators import Dense, Diagonal, Inverse, Operator, Product, Sum
 from ...properties import positive_definite
 from ...queries import Apply, LogDet
 from ...result import Diagnostics, Result
-from ._checked import _CONFIRM, _PRIMITIVES, _audit, _CheckedExecution, _result
+from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, _result
 from ._kernel import Graph, cholesky_solve, pivoted_solve, require
 from ._logdet import outputs
-from ._registers import Registers, dense_expression, real_weight, shape_type
+from ._registers import Registers, dense_expression, ir_header, real_weight, unchanged_inputs
 from ._solve_gates import boundary
 from ._tensor import _shape
 
@@ -215,14 +215,7 @@ def _source(layout: InputLayout, program: Program, *, joint: bool = False) -> st
         len(program.results) >= (2 if joint else 1) and len(slots) == len(program.inputs),
         "complete input binding",
     )
-    for i, (slot, v) in enumerate(zip(slots, program.inputs, strict=True)):
-        require(
-            slot.index == i
-            and slot.dtype == v.dtype == dtype
-            and slot.shape == _shape(v)
-            and not (slot.repeats or v.repeats or v.guards or v.per_column or v.source is not None),
-            "unmodified inputs of one real dtype",
-        )
+    require(unchanged_inputs(slots, program.inputs, dtype), "unmodified inputs of one real dtype")
     graph = Graph(program)
     require(
         all(
@@ -250,27 +243,14 @@ def _source(layout: InputLayout, program: Program, *, joint: bool = False) -> st
     arithmetic.read(output.reapplied)
     arithmetic.check_action_input(output.reapplied, output.answer)
     require(graph.used == graph.defs.keys(), "every instruction accounted for")
-    shapes = ", ".join(shape_type(x.shape) for x in slots)
-    module = "Joint" if joint else "Woodbury"
-    regions = f"""import Structax.IR.{module}
-import Lean
-
-run_cmd IO.println s!"ready with Lean {{Lean.versionString}}"
-
-open Structax.IR
-open Structax.IR.Woodbury
-
-def inputs : List Shape := [{shapes}]
+    module = "IR.Joint" if joint else "IR.Woodbury"
+    regions = f"""{ir_header(slots, module, "IR.Woodbury")}
 def query : Query inputs {n} {r} {m} := {spec.expression}
 def start := Start inputs {n} {r}
-def prepared : List Shape := {pre.shapes()}
-def prepare : Program start prepared :=
-{pre.body()}
+{pre.region("prepare", "prepared")}
 
 def solved := rect {r} {m} :: prepared
-def finished : List Shape := {post.shapes()}
-def finish : Program solved finished :=
-{post.body()}
+{post.region("finish", "finished")}
 
 """
     core = pre.ref(factors.core, "prepared")
@@ -344,9 +324,7 @@ example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (w : PivotedSolve _ _ K)
     (t : Tests) (j : Fin _) (h : t.code = 0 → Premises query program ρ w j) :
     Woodbury.Agrees query program ρ w t j := checked ρ w t j h
 """
-        self._certify(
-            source + required + _audit("checked") + _CONFIRM, lean_root, deadline, evidence
-        )
+        self._certify(_ir_contract(source, required), lean_root, deadline, evidence)
 
     def results(self, query: Apply, /) -> Result[np.ndarray]:
         """Execute the frozen program once and retain its per-column diagnostics."""
@@ -397,9 +375,7 @@ example (ρ : Env (Val ℝ) inputs) (w : PivotedSolve _ _ ℝ) (t : Observations
     (hd : code (.finiteLog :: method.logSites) t.scalar = 0 → FactorSpec method query program ρ w) :
     Joint.Agrees method query program ρ w t := checked ρ w t hs hd
 """
-        self._certify(
-            source + required + _audit("checked") + _CONFIRM, lean_root, deadline, evidence
-        )
+        self._certify(_ir_contract(source, required), lean_root, deadline, evidence)
 
     def results(
         self, queries: tuple[Apply, LogDet] | tuple[LogDet, Apply], /

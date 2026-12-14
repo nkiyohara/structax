@@ -75,6 +75,11 @@ run_cmd IO.println s!"checked with Lean {Lean.versionString}"
 """
 
 
+def _ir_contract(source: str, required: str) -> str:
+    """Check the separately stated consumer before auditing the IR theorem."""
+    return source + required + _audit("checked") + _CONFIRM
+
+
 class CheckerProtocolError(ValueError):
     """The checker did not confirm the pinned toolchain and dependency audit."""
 
