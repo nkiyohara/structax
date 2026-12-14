@@ -167,7 +167,7 @@ open Structax.IR
 example : Woodbury.check query program = {decision} := by decide +kernel
 end Case_{name}
 """)
-    _checked._check("".join(bodies) + _checked._CONFIRM, ROOT, 120)
+    _checked._check("".join(bodies) + _checked._CONFIRM, _checked._environment(ROOT), 120)
     wrong = _alter(plan, altered["correction"])
     with pytest.raises(ProofRejected, match="Woodbury.check query program"):
         lean.CheckedWoodburySolve(wrong, lean_root=ROOT)
@@ -282,7 +282,11 @@ example (ρ : Env (Val ℝ) inputs) (w : PivotedSolve 2 3 ℝ) (j : Fin 3) :
   have h := checked ρ w t j (fun impossible => by contradiction)
   exact ⟨h.2.1, h.2.2.1⟩
 """
-    _checked._check(source + statement + _checked._audit("checked") + _checked._CONFIRM, ROOT, 120)
+    _checked._check(
+        source + statement + _checked._audit("checked") + _checked._CONFIRM,
+        _checked._environment(ROOT),
+        120,
+    )
 
 
 def _pair(d, u, w, b):
@@ -497,7 +501,7 @@ open Structax.IR
 example : Joint.check method query program = {decision} := by decide +kernel
 end Case_{chol}_{name}
 """)
-    _checked._check("".join(cases) + _checked._CONFIRM, ROOT, 120)
+    _checked._check("".join(cases) + _checked._CONFIRM, _checked._environment(ROOT), 120)
     with pytest.raises(ProofRejected, match="Joint.check method query program"):
         lean.CheckedWoodburyPair(_alter(plan, changes["sign"]), lean_root=ROOT)
 
@@ -538,7 +542,11 @@ example (d : Fin 8 → ℝ) (u : Mat 8 2 ℝ) (b : Mat 8 3 ℝ)
     = Real.log a.det at eq
   simpa only [Scalar.eval, Int.cast_zero, zero_add, Int.cast_ofNat, ite_eq_left (hd _)] using eq
 """
-    _checked._check(source + statement + _checked._audit("checked") + _checked._CONFIRM, ROOT, 120)
+    _checked._check(
+        source + statement + _checked._audit("checked") + _checked._CONFIRM,
+        _checked._environment(ROOT),
+        120,
+    )
 
 
 @pytest.mark.parametrize(

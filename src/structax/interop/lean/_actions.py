@@ -276,10 +276,19 @@ class CheckedActions(_CheckedExecution):
     __slots__ = ()
     _primitives = _ARITHMETIC | _BOUNDARY
 
-    def __init__(self, plan: Plan, *, lean_root: str | Path, timeout: float = 120):
+    def __init__(
+        self,
+        plan: Plan,
+        *,
+        lean_root: str | Path,
+        timeout: float = 120,
+        evidence: str | Path | None = None,
+    ):
         deadline = self._freeze(plan._layout, plan._program, timeout)
         source = _source(self._layout, self._program)
-        self._certify(source + _REQUIRED + _audit("checked") + _CONFIRM, lean_root, deadline)
+        self._certify(
+            source + _REQUIRED + _audit("checked") + _CONFIRM, lean_root, deadline, evidence
+        )
 
     def results(self, query: Apply | tuple[Apply, ...], /) -> tuple[Result, ...]:
         """Run the frozen program once. Always return a tuple in query order."""
