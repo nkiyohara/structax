@@ -17,25 +17,12 @@ from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
+from . import jax_registration
 from .base import Backend, array_namespace, is_torch_array, working_dtype
 
 _backends: dict[str, Backend] = {}
-prng_key: type | None
-try:
-    from .jax import JAX, physical_dtype
-except ModuleNotFoundError as exc:
-    if exc.name not in ("jax", "jaxlib"):
-        raise
-    prng_key = None
-    physical_dtype = np.dtype
-else:
-    from jax import dtypes
-
-    prng_key = dtypes.prng_key
-
-    # Register JAX pytrees before callers pass them to a JAX transformation.
-    _backends = {"jax": JAX()}
-
+_jax_ready = False
+prng_key: type | None = None
 _selected: ContextVar[str | None] = ContextVar("structax_backend", default=None)
 _roots: set[type] = set()
 _registration = RLock()
@@ -56,12 +43,63 @@ def _register(backend):
         backend.register(kind, tuple(data), tuple(static))
 
 
+def _install_jax_trees() -> None:
+    """Publish the tree registry and result policy without importing any JAX kernels."""
+    global prng_key
+    # Wait for an in-flight import before taking the registry lock. The importing
+    # thread itself may need that lock to finish installing the PyTrees.
+    from jax import dtypes, tree_util
+
+    with _registration:
+        if prng_key is not None:
+            return
+        jax_registration.register_literal(tree_util)
+        _register(jax_registration)
+        install_result_runtime(
+            ResultRuntime(
+                native_backend_of,
+                array_namespace,
+                canonical_dtype,
+                status_reference,
+                tree_util,
+                _checkify,
+            )
+        )
+        prng_key = dtypes.prng_key
+
+
+def _ensure_jax() -> None:
+    """Initialize the numerical backend only when selected or needed for dtype policy."""
+    global _jax_ready
+    if _jax_ready:
+        return
+    try:
+        from .jax import JAX
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("jax", "jaxlib"):
+            raise
+        return
+    prepare_results()
+    with _registration:
+        if "jax" not in _backends:
+            _backends["jax"] = JAX()
+    _jax_ready = True
+
+
+def prepare_results() -> None:
+    """Ensure the tree policy is installed before traversing user-defined containers."""
+    if prng_key is None and jax_registration.imported():
+        _install_jax_trees()
+
+
 def register_kinds(*roots: type) -> None:
     """Make these kinds and their subclasses containers of arrays for every backend's
     transformations: now for backends already created, and for any other when it is
     first created."""
     with _registration:
         _roots.update(roots)
+        if prng_key is not None and "jax" not in _backends:
+            _register(jax_registration)
         for backend in _backends.values():
             _register(backend)
 
@@ -115,6 +153,8 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
         dtype = getattr(dtype, "dtype", dtype)
     if isinstance(dtype, str) and dtype == "key":
         return "key"
+    if not _jax_ready and jax_registration.imported():
+        _ensure_jax()
     if prng_key is not None and getattr(dtype, "type", None) is prng_key:
         if key and getattr(value, "shape", ()) != ():
             raise TypeError("Expected one typed JAX key")
@@ -139,7 +179,9 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     bare = isinstance(value, (type, np.dtype))
     if _using_numpy() and (host or bare):
         return _key_dtype(value, dtype, "numpy") if key else dtype
-    if host or is_jax_array(value):
+    if (host or is_jax_array(value)) and "jax" in _backends:
+        from .jax import physical_dtype
+
         dtype = physical_dtype(dtype)
     if not key:
         return dtype
@@ -230,6 +272,8 @@ def by_name(name: str) -> Backend:
     """The named backend. Load optional backends on first use."""
     if not isinstance(name, str):
         raise ValueError(f"Expected a backend name, got {name!r}")
+    if name == "jax":
+        _ensure_jax()
     if name in _backends:
         return _backends[name]
     if name == "jax":
@@ -264,6 +308,7 @@ def providing(kernel: str) -> tuple[Backend, ...]:
 
     The explicit NumPy backend is listed when selected or when JAX is absent.
     """
+    _ensure_jax()
     with _registration:
         return tuple(
             backend
@@ -288,6 +333,7 @@ def use_backend(name: str):
 
 
 def _default_backend():
+    _ensure_jax()
     return "jax" if "jax" in _backends else "numpy"
 
 
@@ -298,6 +344,9 @@ def native_backend_of(x) -> type[Backend]:
 
         return Torch
     if is_jax_array(x):
+        _ensure_jax()
+        from .jax import JAX
+
         return JAX
     from .numpy import NumPy
 
@@ -393,13 +442,8 @@ def _checkify(status, message):
     checkify.check(jnp.all(jnp.asarray(status) == 0), message)
 
 
-if "jax" in _backends:
-    from jax import tree_util
-
-    _results = ResultRuntime(
-        native_backend_of, array_namespace, canonical_dtype, status_reference, tree_util, _checkify
-    )
-else:
-    _results = ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
-install_result_runtime(_results)
+install_result_runtime(
+    ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
+)
 register_kinds(Result, Diagnostics)
+jax_registration.when_imported(_install_jax_trees)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from functools import singledispatch
 from numbers import Number
@@ -49,9 +50,23 @@ class _ArrayOperand(Protocol):
     def dtype(self) -> Any: ...
 
 
+_prepare_network: Callable[[], None] | None = None
+
+
+def defer_tensor_network(prepare: Callable[[], None]) -> None:
+    """Let the public assembly load tensor conversions without an import cycle."""
+    global _prepare_network
+    _prepare_network = prepare
+
+
 @singledispatch
 def as_tensor_network(operand):
     """Lift an operator into its registered tensor representation."""
+    if _prepare_network is not None:
+        _prepare_network()
+        convert = as_tensor_network.dispatch(type(operand))
+        if convert is not as_tensor_network.__wrapped__:
+            return convert(operand)
     raise TypeError(f"No tensor representation for {type(operand).__name__}")
 
 

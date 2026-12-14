@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from ..backends import register_kinds
 from ..fields import static
 from ..methods import CG
 from ..operators import Array
@@ -37,3 +38,6 @@ class RightHandSideEntries(TensorEntries):
     Its final tensor is RHS data. Contractions still obey the formation limit
     for their intermediates.
     """
+
+
+register_kinds()

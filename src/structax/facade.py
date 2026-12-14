@@ -1,5 +1,7 @@
 """Assemble the high-level Python interface on first use."""
 
+import sys as _sys
+
 from . import api as api
 from . import preconditioning as preconditioning
 from . import rules as rules
@@ -199,3 +201,13 @@ from .result import Status as Status
 from .result import values as values
 from .rules import Rules as Rules
 from .structure_suggestion import suggest_structure as suggest_structure
+
+
+def __getattr__(name: str):
+    # Optional domains belong to the package and stay lazy even on facade import.
+    package = _sys.modules[__package__]
+    if name in package.__all__:
+        obj = getattr(package, name)
+        globals()[name] = obj
+        return obj
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

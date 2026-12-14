@@ -5,7 +5,7 @@ from math import pi, sqrt
 from typing import ClassVar
 
 from .. import checks, kernels
-from ..backends import working_dtype
+from ..backends import register_kinds, working_dtype
 from ..fields import array_leaves
 from ..ir import guard, hold, require, verify_promise
 from ..operators import Array, Dense, Operator, Orthonormal, dense
@@ -238,3 +238,6 @@ rules = (
     principal_angles_tangent,
     principal_angles_pullback,
 )
+
+
+register_kinds()

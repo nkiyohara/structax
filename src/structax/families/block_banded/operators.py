@@ -8,7 +8,7 @@ from operator import add, index
 from typing import ClassVar
 
 from ... import kernels as k
-from ...backends import canonical_dtype, working_dtype
+from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...errors import Unsupported
 from ...fields import ShapeOnlyArray, static
 from ...ir import guard
@@ -557,3 +557,6 @@ def inverse_blocks(a: BlockBanded, offset: int = 0) -> InverseBlocks:
     if abs(offset) > max(map(abs, a.offsets)) or abs(offset) >= a.blocks[0]:
         raise ValueError("selected inverse offset is outside the band envelope")
     return InverseBlocks(operator=a, offset=offset)
+
+
+register_kinds()
