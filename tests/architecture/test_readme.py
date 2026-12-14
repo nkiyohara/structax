@@ -66,6 +66,13 @@ def test_the_solve_check_is_stated_as_implemented():
     assert "η = ‖b − K x‖₂ / (M ‖x‖₂ + ‖b‖₂), 0 ≤ M ≤ ‖K‖₂." in prose
     assert "η ≤ τ(n) = 8nε / (1 + 8n√ε)," in prose
     assert "With `verify_residuals=False` the residual checks are skipped" in prose
+    assert "is necessary for `OK` but not sufficient. A column is `OK` only when" in prose
+    assert "The column is `OK` when" not in prose
+    example = "`stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite)`"
+    assert f"For example, {example} gives a solve with zero backward error" in prose
+    K = stx.diag(np.array([-1.0, 2.0]), stx.positive_definite)
+    result = stx.results(stx.inv(K) @ np.ones(2))
+    assert result.status_name == "VIOLATED" and float(result.diagnostics.backward_error) == 0.0
     for dtype in (np.float32, np.float64):
         eps = float(np.finfo(dtype).eps)
         cutoffs = [checks.solve_tolerance(n, dtype) for n in range(4097)]

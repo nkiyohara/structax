@@ -210,15 +210,17 @@ M is a lower bound on the 2-norm obtained from the structure. For a stored p × 
 A it is the larger of the largest entry magnitude and ‖A‖_F / √min(p, q). Direct sums
 take the largest block bound, and Kronecker products multiply the factor bounds. Since M
 does not exceed ‖K‖₂, η is an upper estimate of the joint normwise backward error in K
-and b. When no lower
-bound is available, ‖K x‖₂ replaces M ‖x‖₂. The column is `OK` when
+and b. When no lower bound is available, ‖K x‖₂ replaces M ‖x‖₂. The residual condition
 
 ```text
 η ≤ τ(n) = 8nε / (1 + 8n√ε),
 ```
 
-where n is the larger dimension of K and ε is the machine epsilon of the returned dtype.
-τ does not decrease as n grows. It is close to 8nε when 8n√ε is small and approaches √ε
+where n is the larger dimension of K and ε is the machine epsilon of the returned dtype,
+is necessary for `OK` but not sufficient. A column is `OK` only when it also passes the
+factorization checks and promise checks of the plan and its value is finite. For
+example, `stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite)` gives a solve with
+zero backward error whose status is `VIOLATED`. τ does not decrease as n grows. It is close to 8nε when 8n√ε is small and approaches √ε
 for large n. The test accepts or rejects the measured residual. It does not bound the
 forward error of an ill-conditioned system. With `verify_residuals=False` the residual
 checks are skipped, and `OK` reports the factorization checks, detected promise

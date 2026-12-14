@@ -3,7 +3,8 @@
 The README, the home page and the getting-started page state what Structax computes
 and under which conditions. They contain no em dashes, no stock promotional phrases,
 no list items that open with bold text and no headings built on a `, not` contrast.
-Prose outside fenced code is checked, and em dashes are checked everywhere.
+Prose outside fenced code is checked, and em dashes are checked everywhere. A
+fence closes only at a line of the same character, at least as long as its opening.
 """
 
 import re
@@ -32,15 +33,37 @@ PHRASES = (
 )
 
 EM_DASH = re.compile("\N{EM DASH}")
-PHRASE = re.compile(r"\b(?:" + "|".join(re.escape(p) for p in PHRASES) + r")\b", re.I)
-BOLD_LEAD = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\*\*", re.M)
-CONTRAST_HEADING = re.compile(r"^#{1,6}[ \t].*,[ \t]*not\b", re.M | re.I)
-FENCE = re.compile(r"^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*$", re.M | re.S)
+# The words of a phrase may be split by one line break but not by a blank line.
+PHRASE = re.compile(
+    r"\b(?:"
+    + "|".join(r"(?:[ \t]+|[ \t]*\n[ \t]*)".join(map(re.escape, p.split())) for p in PHRASES)
+    + r")\b",
+    re.I,
+)
+BOLD_LEAD = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\*\*|__)", re.M)
+CONTRAST_HEADING = re.compile(r"^[ \t]*#{1,6}[ \t].*,[ \t]*not\b", re.M | re.I)
+OPENING = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 
 
 def _prose(text):
-    """`text` with fenced code blanked, keeping line numbers."""
-    return FENCE.sub(lambda m: "\n" * m.group().count("\n"), text)
+    """`text` with fenced code blanked, keeping line numbers.
+
+    A fence opened by a run of backticks or tildes closes at a line holding only a run
+    of the same character at least as long. An unclosed fence runs to the end.
+    """
+    lines = text.split("\n")
+    fence = None
+    for index, line in enumerate(lines):
+        if fence is None:
+            if match := OPENING.match(line):
+                fence = match[1]
+                lines[index] = ""
+            continue
+        run = line.strip()
+        if run and set(run) == {fence[0]} and len(run) >= len(fence):
+            fence = None
+        lines[index] = ""
+    return "\n".join(lines)
 
 
 def findings(text):
@@ -85,6 +108,15 @@ def test_front_page_style(path):
         ("## Structure and values", "## Structure, not values", "contrast heading"),
         ("An expression, not a computed inverse.", "### Planned, Not Computed", "contrast heading"),
         ("```python\n# solve, not invert\n```", "# Solve, not invert", "contrast heading"),
+        ("- Some __bold__ text.", "- __Bounded memory.__ Text.", "bold lead-in"),
+        ("Planned under\nthe limits.", "It runs under\nthe hood.", "stock phrase"),
+        ("Nothing\n\nelse.", "Nothing\n  else.", "stock phrase"),
+        ("  An expression, not a list.", "  ## Structure, not values", "contrast heading"),
+        (
+            "~~~\n## Structure, not values\n~~~",
+            "~~~\n~~~\n## Structure, not values",
+            "contrast heading",
+        ),
     ],
 )
 def test_paired_controls(allowed, forbidden, rule):
@@ -95,6 +127,19 @@ def test_paired_controls(allowed, forbidden, rule):
 @pytest.mark.parametrize("phrase", PHRASES)
 def test_each_phrase_is_rejected(phrase):
     assert [f[0] for f in findings(f"Prose with {phrase.title()} in it.")] == ["stock phrase"]
+
+
+LONG_FENCE = "````markdown\n```python\nx = 1  # simply\n```\n- **Bold** lead-in\n````\n"
+
+
+def test_a_longer_fence_holds_shorter_fences():
+    assert findings(LONG_FENCE) == []
+    assert findings(LONG_FENCE + "\nIt simply works.\n") == [
+        ("stock phrase", 8, "It simply works.")
+    ]
+    # A shorter or different run inside does not close the fence, and an unclosed
+    # fence covers the rest of the page.
+    assert findings("````\n```\n~~~~\nIt simply works.\n") == []
 
 
 def test_findings_name_the_line():
