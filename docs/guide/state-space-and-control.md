@@ -1,12 +1,12 @@
 # State space and control
 
-Linear state-space systems appear twice in Structax. As **operators**, a causal
+Linear state-space systems appear in two forms in Structax. As operators, a causal
 recurrence maps an input sequence to an output sequence, and solves, log determinants
-and derivatives of that map are planned like any other. As **models**,
+and derivatives of that map are planned like any other. As models,
 `structax.state_space` filters, smooths and samples linear-Gaussian trajectories, and
 `structax.riccati` solves the Lyapunov and Riccati equations of linear control. This
 page also covers `structax.scaling`, which balances a structured positive kernel. The
-domain modules are imported on their own; core Structax never imports them.
+domain modules are imported on their own; core Structax does not import them.
 
 ## Causal recurrences as operators
 
@@ -23,7 +23,7 @@ inputs and outputs and transitions given as operators, such as
 `compact_wy_transitions`, and `lti_state_space(transition, b, c, length=L)` is the
 time-invariant case, a causal convolution. All of them live in `stx.state_space`. As a matrix, the map is lower triangular and
 semiseparable: entry $(t, s)$ is $C_t A_t \cdots A_{s+1} B_s$ for $s < t$. A product
-costs one scan, and a solve with an invertible direct term is a substitution, never a
+costs one scan, and a solve with an invertible direct term is a substitution, not a
 dense factorization. The [state-space layers example](../examples/state-space-layers.md)
 trains such layers with each framework.
 
@@ -95,8 +95,8 @@ $$
 
 `stx.state_space.van_loan_step(A, Q, dt)` computes both from one block exponential
 ([Van Loan, 1978](https://doi.org/10.1109/TAC.1978.1101743)) and returns `(F, Q_dt)`;
-`van_loan_step.results(...)` returns them with their status. $Q$ is the instantaneous covariance, not its square root, and must
-be Hermitian positive semidefinite. A vector of intervals gives a leading axis and one
+`van_loan_step.results(...)` returns them with their status. $Q$ is the instantaneous
+covariance, not its square root, and must be Hermitian positive semidefinite. A vector of intervals gives a leading axis and one
 status per interval. Stiff steps are evaluated on a shorter interval and composed by
 covariance doubling; pass `scaling="none"` for the literal block exponential.
 
@@ -201,10 +201,9 @@ works through a larger model.
 
 ## Lyapunov and Riccati equations
 
-`structax.riccati` solves the matrix equations of linear control. Each answer is
-checked, its residual is measured against the equation as written, and first
-derivatives come from one more linear matrix equation at the solution, not from the
-iteration. Each function returns the solution, NaN on failure, and its `.results(...)`
+`structax.riccati` solves the matrix equations of linear control. The residual of each
+answer is measured against the equation as written, and first derivatives come from
+one more linear matrix equation at the solution, not from the iteration. Each function returns the solution, NaN on failure, and its `.results(...)`
 returns it with a status.
 
 | Function | Equation |
@@ -302,7 +301,7 @@ $P = \operatorname{diag}(u)\, K \operatorname{diag}(v)$ has row sums $r$ and col
 sums $c$, by alternating normalization in the log domain (Sinkhorn–Knopp). With a Gibbs
 kernel $K_{ij} = e^{-\lVert x_i - y_j \rVert^2 / \varepsilon}$, $P$ is the entropic
 optimal transport plan between the two point clouds. The kernel may be any operator
-with an action, such as a `stx.structures.tiled_kernel` that is never stored, stored log entries, or a
+with an action, such as a `stx.structures.tiled_kernel` that is not stored, stored log entries, or a
 callable that evaluates blocks of log entries:
 
 ```python

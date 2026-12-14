@@ -1,8 +1,8 @@
 # Interop
 
-Adapters to other libraries and to Lean 4. Core Structax never imports them, and each
-needs only its own library: `stx.interop.jax`, `scipy` and `lean` need nothing extra;
-`flax`, `equinox`, `torch` and `lineax` need the extra of the same name, as in
+Adapters to other libraries and to Lean 4. Core Structax does not import them, and
+each depends only on its own library: `stx.interop.jax`, `scipy` and `lean` need no
+extra; `flax`, `equinox`, `torch` and `lineax` need the extra of the same name, as in
 `pip install structax[torch]`.
 
 Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
@@ -17,23 +17,10 @@ Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
 | `equinox` | [`module_coordinates`](#structax.interop.equinox.module_coordinates)`(model, filter_spec)`, [`linear`](#structax.interop.equinox.linear)`(module, x)` | The same for Equinox modules |
 | `torch` | [`module_coordinates`](#structax.interop.torch.module_coordinates)`(model)`, [`linear`](#structax.interop.torch.linear)`(module, x)` | The same for `nn.Module`, with `torch.autograd` |
 | `torch` | [`from_torch_sparse`](#structax.interop.torch.from_torch_sparse)`(t)` | A COO, CSR or CSC tensor as an operator |
-| `scipy` | [`from_scipy_sparse`](#structax.interop.scipy.from_scipy_sparse)`(m)`, [`to_scipy_sparse`](#structax.interop.scipy.to_scipy_sparse)`(A)` | SciPy sparse arrays to and from operators, never dense |
+| `scipy` | [`from_scipy_sparse`](#structax.interop.scipy.from_scipy_sparse)`(m)`, [`to_scipy_sparse`](#structax.interop.scipy.to_scipy_sparse)`(A)` | SciPy sparse arrays to and from operators without forming a dense matrix |
 | `scipy` | [`from_scipy_linear_operator`](#structax.interop.scipy.from_scipy_linear_operator), [`to_scipy_linear_operator`](#structax.interop.scipy.to_scipy_linear_operator) | `scipy.sparse.linalg.LinearOperator` to and from operators |
 | `lineax` | [`from_lineax`](#structax.interop.lineax.from_lineax), [`to_lineax`](#structax.interop.lineax.to_lineax) | Lineax operators to and from operators, with tags as promises |
-| `lean` | [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)`, [`Proof`](#structax.interop.lean.Proof) | Lean source for a plan's exact steps, and what it covers |
-| `lean` | [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, ...)` | Select a program under a forward proof requirement |
-| `lean` | [`VerifiedRun`](#structax.interop.lean.VerifiedRun), [`ColumnBounds`](#structax.interop.lean.ColumnBounds) | Inspect bounds and results together for each output and column |
-| `lean` | [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | Check a solve and logdet using one small LU or Cholesky factorization |
-| `lean` | [`CheckedWoodburySolve`](#structax.interop.lean.CheckedWoodburySolve) | Check a NumPy low-rank solve and its residual action across a pivoted LU |
-| `lean` | [`CheckedActions`](#structax.interop.lean.CheckedActions) | Check a NumPy dense action plan and its column masks in Lean |
-| `lean` | [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | Verify an existing program for a single query or a flat tuple |
-| `lean` | [`ProductObligation`](#structax.interop.lean.ProductObligation), [`ProductBound`](#structax.interop.lean.ProductBound) | Inspect the emitted theorem and the measured error for a diagonal product |
-| `lean` | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
-| `lean` | [`VerificationReport`](#structax.interop.lean.VerificationReport) | Inspect the objective, candidate counts and optimality |
-| `lean` | [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | Inspect one proposal's costs, outcome and rejection reason |
-| `lean` | [`VerificationError`](#structax.interop.lean.VerificationError) | Read the reason and report when selection fails |
-| `lean` | [`CheckedDiagonalSolve`](#structax.interop.lean.CheckedDiagonalSolve)`(plan, *, lean_root, timeout=120)` | Check and execute a real NumPy diagonal solve with multiple columns |
-| `lean` | [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
+| `lean` | See [Lean](#lean) | Proof export, checked execution and selection under a proof requirement |
 
 ::: structax.interop
     options:
@@ -205,10 +192,56 @@ Install `structax[lineax]`.
 ## Lean
 
 The [verification paths](../concepts/lean-proofs.md#verification-paths)
-distinguish exporting a proof, checking a selected program and selecting a
-program under a proof requirement. The specialized checkers, internal
-representation and evidence formats are experimental. Save the ordinary
-plan and check it again after loading.
+describe three kinds of evidence. The tables below group the module by them.
+Save the ordinary plan and check it again after loading.
+
+!!! warning "Experimental"
+
+    The checked-execution and selection interfaces below, the typed SSA
+    representation they check and the evidence record format are experimental in
+    v0.4.0 and may change in later releases.
+
+The offline audit exports Lean source for a plan without executing it.
+
+| Symbol | Role |
+|---|---|
+| [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)` | Lean source for the exact steps of a plan, with certificates, premises and gaps |
+| [`Proof`](#structax.interop.lean.Proof), [`Coverage`](#structax.interop.lean.Coverage) | The exported source and the classification of each step and output |
+| [`Certificate`](#structax.interop.lean.Certificate), [`CertificateStep`](#structax.interop.lean.CertificateStep), [`CertificateGap`](#structax.interop.lean.CertificateGap) | A certified query, one of its steps, or the reason a query has no certificate |
+| [`Obligation`](#structax.interop.lean.Obligation), [`NumericalSpec`](#structax.interop.lean.NumericalSpec), [`Premise`](#structax.interop.lean.Premise) | A cited theorem, a numerical method's specification, or a condition of a certificate |
+| [`BoundObligation`](#structax.interop.lean.BoundObligation), [`ProductObligation`](#structax.interop.lean.ProductObligation) | The exported conditional bound theorem for a solve or a diagonal product |
+| [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
+
+The following experimental checkers establish exact agreement of a frozen program.
+Lean checks the selected program against the query before execution, and each call
+runs that program.
+
+| Symbol | Role |
+|---|---|
+| [`CheckedActions`](#structax.interop.lean.CheckedActions) | NumPy dense actions and their column masks |
+| [`CheckedWoodburySolve`](#structax.interop.lean.CheckedWoodburySolve) | A NumPy low-rank solve and its residual action across a pivoted LU |
+| [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | A solve and logdet that share one small LU or Cholesky factorization |
+
+The following experimental interfaces add conditional runtime error bounds. Lean
+proves an implication before execution, and each call evaluates its premises in exact
+rational arithmetic.
+
+| Symbol | Role |
+|---|---|
+| [`CheckedDiagonalSolve`](#structax.interop.lean.CheckedDiagonalSolve)`(plan, *, lean_root, timeout=120)` | A real NumPy diagonal solve with several right-hand-side columns |
+| [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | An existing program for one query or a flat tuple of supported solves and products |
+| [`VerifiedRun`](#structax.interop.lean.VerifiedRun) | The results and bounds of one call, for each output and column |
+| [`ColumnBounds`](#structax.interop.lean.ColumnBounds), [`ProductBound`](#structax.interop.lean.ProductBound) | The exact bounds for one solve column or one diagonal product |
+
+Experimental selection under a proof requirement searches for the cheapest program
+whose selected outputs meet the contracts above.
+
+| Symbol | Role |
+|---|---|
+| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, ...)` | Select a program under a forward proof requirement |
+| [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
+| [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
+| [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |
 
 Use [`CheckedPlan`](#structax.interop.lean.CheckedPlan),
 [`CheckedDiagonalSolve.run`](#structax.interop.lean.CheckedDiagonalSolve.run)

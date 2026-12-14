@@ -1,15 +1,15 @@
 # Extending Structax
 
-Structax knows linear algebra through rules: small, general facts such as
-$(A \otimes B)^{-1} = A^{-1} \otimes B^{-1}$ or a Cholesky factorization. A rule you write
-joins the planner's search like the built-in ones. This page is for writing rules; you
-do not need it to use Structax. [How it works](../concepts/how-it-works.md) explains
+Structax represents linear algebra as rules: small, general facts such as
+$(A \otimes B)^{-1} = A^{-1} \otimes B^{-1}$ or a Cholesky factorization. A user-defined
+rule enters the planner's search in the same way as the built-in rules. This page
+describes how to write rules; it is not needed for ordinary use. [How it works](../concepts/how-it-works.md) explains
 how the planner combines rules, and [contributing](https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md)
 explains how to propose one for the library.
 
-## Start with an operator
+## Custom operators
 
-A frozen dataclass derived from `stx.Operator` can implement just `shape`,
+A frozen dataclass derived from `stx.Operator` can implement only `shape`,
 `dtype` and `matvec(x)`. The default traversal reads declared fields, treats
 array contents as dynamic and preserves repeated operands. For example, the
 following map accepts a rectangular array.
@@ -50,7 +50,7 @@ to delegate child calls. The optional `norm_bounds()` returns
 `structax.operators.NormBounds(lower=..., upper=...)` for the induced
 2-norm. Either endpoint may be unknown. `norm_bound()` reads the upper one.
 
-## Rules are functions
+## Rule kinds
 
 A rule is a function whose docstring states the mathematics. The decorators in
 `structax.rules` declare its kind:
@@ -69,8 +69,9 @@ A rule is a function whose docstring states the mathematics. The decorators in
 | `tangent` | Gives the tangent of a query | $\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ |
 
 `when=` lists the properties the rule assumes. Use `theorem=` to name the
-Lean theorem for an identity. Existing `proof=` declarations remain valid. Rules are values: a `Rules` set is passed to `stx.plan` or `stx.compute`,
-and nothing is registered globally. `stx.default_rules.extend(rule)` adds a rule, and
+Lean theorem for an identity. Existing `proof=` declarations remain valid. Rules are
+values: a `Rules` set is passed to `stx.plan` or `stx.compute`, and no rule is
+registered globally. `stx.default_rules.extend(rule)` adds a rule, and
 `.without("name")` removes one. `Rules.of_kind(...)`, `Rules.equivalences` and
 `Rules.fusion_rules` list the rules of a set by kind.
 
@@ -87,7 +88,7 @@ and nothing is registered globally. `stx.default_rules.extend(rule)` adds a rule
 | `norm_witness(v)` | `structax.rules` | Supplies directions for an independent least-squares check |
 | `price(cost)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
 
-## Scope a provider
+## Providers and libraries
 
 Define a form with `FactoredForm(id="vendor.form", version=1, part_names=("basis",))`.
 A `recognition` rule reads a tuple of existing parts without computing arrays.
@@ -104,7 +105,7 @@ pattern guards. A keyword-only `bindings` argument receives the named matches.
 
 A library selects rules, kernels and checkpoint codecs together. Use
 `stx.Library.compose(stx.default_library, provider)` to extend the installed
-defaults. A provider can contribute just one of these collections. Here the
+defaults. A provider can contribute only one of these collections. Here the
 operator supplies its own action and the provider supplies its wire identity.
 
 ```python
@@ -287,7 +288,7 @@ as a program, so the rule runs on every backend, its cost is counted, and `expla
 it. A body may not branch on array values, and does numerical work only through
 `structax.kernels`.
 
-## Several queries in one computation
+## Fusion of several queries
 
 A `fusion` rule answers a group of queries together. Its matcher,
 `groups(queries, identify)`, reads only structure and yields pairs of a common operator
@@ -425,8 +426,8 @@ object with a `name` and a method `price(cost)` that
 returns a nonnegative duration can take its place in `stx.Limits(cost_model=...)`, as
 `MemoryBound` does above. The planner passes a `structax.limits.ExecutionCost` for each fragment.
 The record includes `flops`, `operand_bytes`, `instructions`, `depth` and a breakdown
-by kernel class in `kernel_flops`. The planner adds the fragment prices. Make the cost model immutable and hashable, since plans are cached on
-their limits; a frozen dataclass with serializable fields also lets `stx.serialization.plan_summary`
+by kernel class in `kernel_flops`. The planner adds the fragment prices. Make the cost model immutable and hashable,
+since plans are cached on their limits; a frozen dataclass with serializable fields also lets `stx.serialization.plan_summary`
 record it.
 
 ## Updating a sparse factor step by step
@@ -488,13 +489,17 @@ The top-level API now lists `stx.Library`, `stx.Provider`, `stx.default_library`
 and `stx.default_codecs` in `__all__` and in the reference. They used to be
 available only by attribute lookup.
 
-| Earlier code | v0.4 |
+| Earlier code or area | v0.4 |
 |---|---|
 | `stx.serialization.default_codecs` | Use `stx.default_codecs` or `library.codecs`. |
 | `structax.rules.core_rules` | Use `stx.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.Library.compose` and use the resulting `.rules`. |
 | `EGraph()` or `OperatorEGraph()` | Pass `rules=library.rules` explicitly so the graph sees the same providers as planning. |
 | `@factorization(..., verifies=...)` | Call `verify_promise` with the measured predicate in the rule body. An unused declaration never checked a promise. |
-| Previously saved plans | Rebuild with the new rule and provider contracts. Source locations are excluded from executable fingerprints. |
+| Traversal records | Derive from `structax.fields.PyTreeNode`. Expose status inputs through `stored_statuses` or `status_field`. |
+| Oriented operators and storage | Use `operator.oriented(by)` for an operator transform and `leaf.in_orientation(array)` for stored data. |
+| Derivative and tangent rules | Forms are held fixed by default. Declare `differentiates_forms=True` for a rule that recomputes the varied form. |
+| Cost models | `price(cost)` takes one `structax.limits.ExecutionCost` record. Every planning pass rejects negative, nonnumeric and nonfinite prices. |
+| Previously saved plans | Rebuild from the original queries with the new rule and provider contracts. Plans use schema 3 and operators keep schema 2. Source locations are excluded from executable fingerprints. |
 
 Choosing a library explicitly keeps the planner independent of installed
 provider implementations. A reduced library can refuse queries that need an

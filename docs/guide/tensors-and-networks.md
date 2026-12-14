@@ -3,12 +3,13 @@
 A Kronecker product, a low-rank update and a diagonal are all contractions of small
 stored tensors. Structax represents every such contraction as a `TensorNetwork`: stored
 arrays (nodes) joined by summed indices (wires), with some indices left free as rows
-and some as columns. `stx.einsum` writes a network in the notation you already know,
-and the NumPy-style builders (`stx.sum`, `stx.moveaxis`, `stx.cumsum` and the rest)
-produce networks too. A network is an operator, so every query applies to it, and the
-planner treats it as one more way of writing the same matrix.
+and some as columns. `stx.einsum` writes a network in Einstein summation notation, and
+the NumPy-style builders (`stx.sum`, `stx.moveaxis`, `stx.cumsum` and the others) also
+produce networks. A network is an operator, so queries are written for it as for any
+other operator, and the planner treats it as one more representation of the same
+matrix.
 
-## A contraction is an operator
+## Contractions as operators
 
 `stx.einsum(subscripts, *operands)` contracts arrays and operators without evaluating
 anything. The output side of the subscripts may put a `|` between the row indices and
@@ -40,8 +41,8 @@ True
 
 `T` is an 8 × 3 operator whose rows are indexed by pairs. `stx.compute(T)` returns its
 entries in tensor layout, rows first, and `T @ v`, `stx.inv(T.H @ T)` or `stx.diagonal`
-work as for any other operator. No transpose or copy of `x` is made: the network keeps
-`x` as stored and records how its axes are read.
+are planned as for any other operator. No transpose or copy of `x` is made: the network
+keeps `x` as stored and records how its axes are read.
 
 ## Typed tensor spaces
 
@@ -104,10 +105,10 @@ residual check for solve(K, y)
   apply_wire_contraction  (K)  [contraction path 1 of K]
 ```
 
-## One matrix, several spellings
+## Equivalent representations
 
-`stx.kron(A, B)` and `stx.einsum("ij,kl->ik|jl", A, B)` are the same matrix. The
-planner keeps both, and every other form its rules derive, in one class of an
+`stx.kron(A, B)` and `stx.einsum("ij,kl->ik|jl", A, B)` represent the same matrix.
+The planner keeps both, and every other form its rules derive, in one class of an
 e-graph, so a query asked of either is answered by the same rules at the same cost:
 
 ```python
@@ -145,12 +146,13 @@ logdet(K)   |    365 |            231 |    25
 checks      | 118165 |          21996 |   127
 ```
 
-Each plan factors the 30 × 30 and 40 × 40 factors and never the 1200 × 1200 product.
+Each plan factors the 30 × 30 and 40 × 40 factors and does not form the 1200 × 1200
+product.
 The two differ only in the residual check, which applies `K` as written.
 
-The same holds for sums. $A \otimes B + C \otimes E$ is a Kronecker pencil, solved
+The same applies to sums. $A \otimes B + C \otimes E$ is a Kronecker pencil, solved
 through the generalized eigendecompositions of $(A, C)$ and $(B, E)$, and the
-`einsum` spelling reaches the same `pencil` rule:
+`einsum` form reaches the same `pencil` rule:
 
 ```python
 import jax
@@ -341,6 +343,6 @@ receives the same derivative rules.
 
 - [Operators and queries](operators-and-queries.md): the structured builders and the
   queries.
-- [How it works](../concepts/how-it-works.md#2-rules-that-could-apply): rules,
+- [How it works](../concepts/how-it-works.md#2-candidate-rules): rules,
   equivalences and the e-graph.
 - [Extending Structax](extending.md#an-equivalence): writing an equivalence of your own.

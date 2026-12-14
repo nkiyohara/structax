@@ -6,12 +6,12 @@ planning happens, how to read a plan and its cost, how to tighten the limits, an
 to find work that runs twice. [How it works](../concepts/how-it-works.md) explains how
 the planner searches.
 
-## What the default limit guarantees
+## The default formation limit
 
 With the default [`stx.Limits()`](../reference/planning.md), a plan forms no matrix
-larger than your largest input array. It never falls back to a dense factorization
-because a structured route is missing, and it never switches to an iterative method on
-its own. A query that has no plan within the limits is refused before anything runs,
+larger than the largest input array. It does not fall back to a dense factorization
+when a structured route is missing, and it does not switch to an iterative method that
+the query did not name or permit. A query that has no plan within the limits is refused before anything runs,
 with a list of changes that would give one.
 
 A coordinate-sparse matrix with no promises can be applied, but not factored without
@@ -46,7 +46,7 @@ cannot answer  solve(A, y)
            stx.assume(A, stx.hermitian) with method=stx.MINRES()
 ```
 
-Each option has been tried by the planner. The fourth promises that $A$ is positive
+The planner has tried each option. The fourth promises that $A$ is positive
 definite, which a graph Laplacian with a Dirichlet boundary is, and names conjugate
 gradients:
 
@@ -88,10 +88,10 @@ and [SciPy sparse matrices](frameworks-and-backends.md#scipy-sparse-matrices).
 matrix, even a small core such as the $k \times k$ capacitance matrix of a Woodbury
 solve. Use it to insist on a matrix-free plan.
 
-## Structure, not values
+## Promises and plan selection
 
-Two operators with the same structure and promises get the same plan, whatever their
-entries. A different promise is a different structure.
+Two operators with the same structure and promises receive the same plan, whatever
+their entries. A different promise counts as a different structure.
 
 ```python
 import jax.numpy as jnp
@@ -134,7 +134,7 @@ solve(K, y)
 ```
 
 Without the promise, the planner cannot use a Cholesky factorization and chooses LU.
-It never inspects the matrix to find out that it is positive definite.
+It does not inspect the matrix to determine whether it is positive definite.
 
 ## Planning happens at trace time
 
@@ -143,9 +143,9 @@ shapes, dtypes, promises, method options, backend, rules, verification policy
 and limits match. Array values can change without a new search. Replacing a
 shared array by two independent arrays changes the input layout. A cached plan
 still evaluates its numerical factors on the supplied arrays.
-Under `jax.jit` it runs while JAX traces the function. The compiled program holds the
-chosen factorizations and checks and nothing else: a warm call runs no Python and no
-planner.
+Under `jax.jit` planning runs while JAX traces the function. The compiled program
+contains only the array operations of the chosen factorizations and checks, so a warm
+call runs neither Python code nor the planner.
 
 ```python
 import jax
@@ -259,7 +259,7 @@ against FLOP, storage and column-loop limits. The derivative estimate covers
 the Structax program beginning at its input slots. Outer operations like
 `exp` remain in the framework. A request for a derivative report, such as
 `plan.cost(derivative="forward")` for a JVP, is independent of this score.
-The hint never stops a supported gradient. An unselected derivative may
+The hint does not prevent a supported gradient. An unselected derivative may
 need more resources than the selected one.
 
 Selection compares generated feasible programs. For up to ten tensor operands
@@ -430,10 +430,10 @@ positive-definiteness verified by the factorization and the residual of the solv
 `diagram.to_dot()` gives the Graphviz source, and `diagram.save("plan.svg")` writes a
 file in the format its suffix names. `Plan.diagram(derivative="reverse")` draws the
 reverse-mode program instead, and `checks="full"` expands every check into its own
-instruction. [How it works](../concepts/how-it-works.md#4-one-program) shows the
+instruction. [How it works](../concepts/how-it-works.md#4-program-assembly) shows the
 diagram of a larger plan.
 
-## Cost before it runs
+## Cost estimates
 
 [`stx.cost`](../reference/planning.md) evaluates the plan's program symbolically. Name
 the sizes of stored operands to get a formula in those names; `plan.cost()` gives the
@@ -484,8 +484,8 @@ not part of the plan's cost.
 
 ## Limits
 
-[`stx.Limits`](../reference/planning.md) caps what a plan may use. Three fields cover
-almost every need:
+[`stx.Limits`](../reference/planning.md) caps the resources of a plan. The three
+main fields are:
 
 | Field | Meaning |
 |---|---|
@@ -493,7 +493,7 @@ almost every need:
 | `max_flops` | The plan's flop count, evaluated at the input sizes |
 | `max_stored_entries` | The plan's stored entries, evaluated at the input sizes |
 
-A plan over a limit is refused before it runs. It is never replaced by a cheaper
+A plan over a limit is refused before it runs. It is not replaced by a cheaper
 approximation; the error states the limit that was exceeded and the limit that would
 admit the plan.
 
@@ -535,9 +535,15 @@ For a poorly conditioned float32 solve, pass
 `limits=stx.Limits(working_dtype="float64")` to `stx.plan` or `@stx.compute`.
 The plan widens intermediate work and casts the answer back to its query dtype.
 With verification enabled, the residual and backward error describe the rounded
-answer. The plan evaluates the original equation in working precision and uses
-the answer dtype for default tolerances. A cast can invalidate one column while
-the other columns remain usable.
+answer. The plan evaluates the residual of the original equation in working
+precision and compares the backward-error estimate with
+$\tau(n, \mathrm{dtype})$ for the answer dtype, as described in
+[what a solve checks](results-and-failures.md#what-a-solve-checks). The rounding of
+the final cast can therefore make one column `UNRESOLVED` while the other columns
+remain usable. Widening reduces the rounding error committed inside the
+computation. The forward error of the returned answer still grows with the condition
+number, in units of the working precision, and includes the rounding of the final
+cast.
 Input derivatives retain their input dtypes. Widening cannot recover information
 lost before the call. Enable `jax_enable_x64` before planning on JAX. A request
 for unsupported double precision raises a planning error.
@@ -570,8 +576,8 @@ numbers. A speedup measured on one GPU is specific to that configuration.
 
 ### Reproducing the CG comparison
 
-On a shared NVIDIA RTX 6000 Ada, we ran the JAX 0.12.1 implementation with
-the Structax 0.3.3 development wheel. Both solvers used a zero initial guess,
+The measurements below used the JAX 0.12.1 implementation and the Structax 0.3.3
+development wheel on a shared NVIDIA RTX 6000 Ada. Both solvers used a zero initial guess,
 a limit of 512 steps, the highest JAX matrix multiplication precision and
 the same preconditioner. Each run used 15 synchronized solves after warmup.
 The automatic choice was Jacobi in both problems. Its construction is part
@@ -598,16 +604,14 @@ JAX_PLATFORMS=cuda JAX_DEFAULT_MATMUL_PRECISION=highest \
 
 ## Finding and reusing repeated work
 
-A plan shares work only among the queries passed to one `stx.compute`. Queries made
-later on the same values factor again unless you keep the factorization. Two tools
-help:
-
-- `with stx.record_plans() as recording:` records every plan that runs inside the
-  block. `recording.duplicate_factorizations` lists the factorizations of the same
-  arrays that ran more than once, each with a remedy, and `print(recording)` lists
-  every call with its location, its cost and the promises it relied on.
-- [`stx.factor(K, for_queries=...)`](../reference/planning.md) factors once and returns
-  an operator that holds the factors.
+A plan shares work only among the queries passed to one `stx.compute`. Later queries
+on the same values factor again unless the factorization is kept.
+`with stx.record_plans() as recording:` records every plan that runs inside the
+block. `recording.duplicate_factorizations` lists the factorizations of the same
+arrays that ran more than once, each with a remedy, and `print(recording)` lists
+every call with its location, its cost and the promises it relied on.
+[`stx.factor(K, for_queries=...)`](../reference/planning.md) factors once and returns
+an operator that holds the factors.
 
 ```python
 import jax
@@ -707,7 +711,7 @@ one objective: estimated seconds on a device. The estimate adds arithmetic time,
 time to read and write each operand, and an optional latency per instruction and
 sequential step. `stx.calibrate_hardware()` measures GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch rates on the active device and returns a profile.
-Calibration is explicit and never changes a global setting.
+Calibration is explicit and does not change a global setting.
 
 ```python
 import jax.numpy as jnp
@@ -740,10 +744,10 @@ candidate times, and `plan.telemetry` the work of each stage.
 
 ## Starting from an array
 
-The planner never reads entries, so it cannot discover structure in a matrix you
-already have. [`stx.suggest_structure(array)`](../reference/planning.md) can: it
-inspects a concrete 2D array once, reports the properties it observes, and suggests
-builders and promises. It is a hint for you to check, not an input to the planner.
+The planner does not read entries, so it cannot discover structure in an existing
+matrix. [`stx.suggest_structure(array)`](../reference/planning.md) inspects a concrete
+2D array once, reports the properties it observes and suggests builders and promises.
+Its output is a suggestion for the user to check; the planner does not use it.
 
 ```python
 import numpy as np

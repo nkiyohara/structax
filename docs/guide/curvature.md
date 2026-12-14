@@ -3,15 +3,15 @@
 `structax.curvature` builds the curvature matrices of second-order training and Laplace
 approximations: K-FAC, eigenvalue-corrected K-FAC, generalized Gauss–Newton and the
 empirical Fisher, plus the Jacobians of softmax and normalization layers. Each builder
-returns an ordinary operator, so any query applies: `stx.inv(H) @ g` for a
-natural-gradient step, `stx.logdet(H)` for a Laplace evidence,
+returns an ordinary operator, on which the planner answers queries such as
+`stx.inv(H) @ g` for a natural-gradient step, `stx.logdet(H)` for a Laplace evidence,
 `stx.diagonal(stx.inv(H))` for marginal variances and `stx.sample` for a posterior
-draw. Core Structax never imports this module.
+draw. Core Structax does not import this module.
 
 The builders add no damping unless you pass `damping`. Factors given as arrays are
 promised positive semidefinite, and a positive Python number `damping` makes the damped
-result positive definite. A damping you differentiate needs one more step; see
-[damping you differentiate](#damping-you-differentiate). Array-valued `damping` and
+result positive definite. A differentiable damping needs one more step; see
+[differentiable damping](#differentiable-damping). Array-valued `damping` and
 normalization `eps` are checked at execution: negative or non-finite values give
 `VIOLATED` and masked NaNs.
 
@@ -59,7 +59,7 @@ solve(K, y)
         eigh  (K.terms[0].factors[1])  [shared by solve(K, y), logdet(K)]
 ```
 
-The plan diagonalizes the 20 × 20 and 30 × 30 factors, never the 600 × 600 matrix, and
+The plan diagonalizes the 20 × 20 and 30 × 30 factors instead of the 600 × 600 matrix, and
 the log determinant reuses both eigendecompositions.
 
 `factored_kfac(A, G, damping_a=α, damping_g=γ)` is $(A + \alpha I) \otimes (G + \gamma I)$, the
@@ -199,7 +199,7 @@ solve(K, y)
   woodbury  (K)  [update: K.terms[0]]
 ```
 
-## Damping you differentiate
+## Differentiable damping
 
 A Python number `damping` is part of the structure, so the builder knows that it is
 positive and that the damped matrix is positive definite. An array, or a value traced by
@@ -280,10 +280,10 @@ print(round(float(gradient), 4))
 ```
 
 The gradient is $\operatorname{tr}(H^{-1})$, from the same $m \times m$ Cholesky factor as
-the value. The promise is yours: a damping that is not positive gives `VIOLATED` and
-NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
+the value. The caller is responsible for the promise: a damping that is not positive
+gives `VIOLATED` and NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
 The `damping=` argument of `empirical_fisher`, `gauss_newton` and `kfac` takes a number
-or an array, not a `positive_scalar`, so a damping you differentiate there also needs
+or an array, not a `positive_scalar`, so a differentiable damping there also needs
 the sum written out. The
 [Laplace uncertainty example](../examples/laplace-uncertainty.md) uses this form to tune
 the prior precision of a trained network, with $\operatorname{tr}(H^{-1})$ from this

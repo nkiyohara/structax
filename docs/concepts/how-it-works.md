@@ -1,26 +1,28 @@
 # How it works
 
-Structax turns an expression and a set of queries into one program, in five steps:
+Structax turns an expression and a set of queries into one program in five stages.
 
-1. **An expression and queries.** You write the matrix and the quantities you want.
-2. **Rules that could apply.** The planner collects every rule that could meet each goal.
-3. **One rule per goal.** It chooses, for the plan as a whole, the cheapest set of rules
-   that fits your limits, counting shared work once.
-4. **One program.** The chosen rules are recorded as one program of numerical kernels.
-5. **Run and check.** The program runs on your arrays, and each answer is checked.
+| Stage | Input | Output |
+|---|---|---|
+| 1. Expression and queries | Operators and the quantities requested of them | Goals, one per query |
+| 2. Candidate rules | Goals | A graph of goals and the rules that could meet them |
+| 3. Rule selection | The goal graph and the limits | The cheapest feasible set of rules, with shared work counted once |
+| 4. Program assembly | The selected rules | One program of numerical kernels |
+| 5. Execution and checks | The program and the arrays | Values with a status for each answer |
 
-The first four steps read only the structure of the expression: which operators it is
-built from, their shapes, and the properties you promised. They never look at the
-numbers in the arrays. That is why a plan can be shown, costed and refused before it
-runs, and why the same plan is reused when the numbers change.
+The first four stages read only the structure of the expression: the operators it is
+built from, their shapes and the promised properties. They do not read array values.
+A plan can therefore be shown, costed and refused before it runs, and the same plan is
+reused when the values change.
 
-The page follows one example through the steps: a diagonal plus a low-rank term, with a
-solve and a log determinant. This picture is the whole story.
+The page follows one example through the stages: a diagonal plus a low-rank term, with
+a solve and a log determinant. The figure shows the goals, the candidate rules, the
+selected rules and the work they share.
 
 ![The planner's goals, the rules that could meet them, the ones chosen and the work they share](../figures/goal-graph-light.svg#only-light)
 ![The planner's goals, the rules that could meet them, the ones chosen and the work they share](../figures/goal-graph-dark.svg#only-dark)
 
-## 1. An expression and queries
+## 1. Expression and queries
 
 An operator is an expression for a matrix, and a query names a quantity of an operator.
 
@@ -46,17 +48,18 @@ Apply(inv((Diagonal(200×200, float64, positive_definite) + (Dense(200×5, float
 
 `K` is a sum of a diagonal and a product of a 200 × 5 matrix with its adjoint.
 `stx.inv(K) @ y` is a query: the product of `inv(K)` with a vector, which Structax
-answers by a solve, never by forming the inverse. The diagonal carries the
-promise `positive_definite`, which you made and Structax takes on trust.
+answers by a solve without forming the inverse. The diagonal carries the
+promise `positive_definite`, which Structax accepts without checking the values.
 
 Expressions use a common normal form for simplifications that always apply: nested
 products are flattened, weights sit on sum terms, and adjoints move to leaves. Other
 equal expressions remain choices for rewrite rules.
 
-## 2. Rules that could apply
+## 2. Candidate rules
 
-A rule is one fact of numerical linear algebra, written as a function. There are 913
-of them. This is the rule for solving with a diagonal:
+A rule is one fact of numerical linear algebra, written as a function. The default
+rule set has more than 900; [rules and theorems](rules-and-theorems.md) lists them.
+This is the rule for solving with a diagonal:
 
 ```py
 @reduction(
@@ -94,11 +97,12 @@ update, and returns another expression for the same matrix. It does not compute
 anything. The new expression contains `inv(base)` and the inverse of a small matrix,
 and other rules answer those.
 
-Rules come in seven kinds.
+The default rules are of eight kinds.
 
 | Kind | What it does | Example |
 |---|---|---|
 | `rewrite` | Offers an equal expression | Woodbury, block elimination |
+| `preconditioner` | Proposes an approximation whose inverse must have an exact plan | Jacobi, Chan's circulant approximation |
 | `factorization` | Computes an equal operator of a named form | Cholesky, LU, eigendecomposition |
 | `reduction` | Answers a query from smaller queries | `(A B) x = A (B x)`, `diag(d)⁻¹ x = x / d` |
 | `fact` | Infers a property | `X Xᴴ` is positive semidefinite |
@@ -123,9 +127,9 @@ answered through any other. A Kronecker product, the same product written with
 `stx.einsum`, and a tensor network with the same cut are one class; see
 [Tensors and networks](../guide/tensors-and-networks.md). `Limits.search_budget` bounds
 the search; an expression with too many alternatives is refused with
-`SearchBudgetExceeded` and is never silently given a worse plan.
+`SearchBudgetExceeded` instead of receiving an arbitrary plan.
 
-## 3. One rule per goal
+## 3. Rule selection
 
 Most goals can be met in more than one way. K itself could be formed as a 200 × 200
 matrix and factored, or solved through Woodbury. The work of a rule is the numerical
@@ -229,7 +233,7 @@ its statement and any supporting Lean reference.
 When no choice answers a query, planning fails with what is missing and what would
 work. [Planning and limits](../guide/planning-and-limits.md) shows these messages.
 
-## 4. One program
+## 4. Program assembly
 
 A rule body is ordinary Python written with the kernels in `structax.kernels`: `matmul`,
 `cholesky`, `solve_triangular`, `fft` and about a hundred others. The planner runs each
@@ -237,7 +241,7 @@ chosen body once, on symbolic values that have a shape and a dtype and no number
 records the kernel calls. The recorded calls of all the chosen rules, joined and with
 duplicates merged, are the program.
 
-Everything Structax reports is read from this program.
+The reports and checks of a plan are derived from this program.
 
 | Use | What it reads |
 |---|---|
@@ -247,7 +251,7 @@ Everything Structax reports is read from this program.
 | `Plan.diagram()` | The instructions of the program, their costs and their checks |
 | Limits | A program that forms a matrix over `Limits.max_dense_entries`, or costs more than `Limits.max_flops`, is refused |
 | `interop.lean.prove` | Lean source for supported steps and the remaining proof obligations |
-| `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal outputs |
+| `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal outputs (experimental) |
 
 A plan depends only on the structure of the queries, so it is cached. Calling
 `stx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
@@ -467,7 +471,7 @@ flowchart LR
   classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 ```
 
-Nothing in the program is 200 × 200. The most expensive instruction, highlighted, is the
+No instruction in the program forms a 200 × 200 matrix. The most expensive instruction, highlighted, is the
 $m^2 n$ product that forms the 5 × 5 core $I + U^{\mathsf T} D^{-1} U$; one Cholesky
 factorization of the core feeds both outputs. Each `!` badge is a check that
 instruction carries: `positive_definite` from the factorization that verifies the
@@ -476,15 +480,17 @@ solve against K as written. The two `where` nodes protect division and the
 logarithm. Their costs count toward the plan's limits, and the checks still
 reject invalid inputs.
 
-## 5. Run and check
+## 5. Execution and checks
 
 By default, a direct solve applies the original K to the answer and compares the
-product with the right-hand side. The solve is `OK` only when this backward error
-is at the level of rounding. With `verify_residuals=False`, the independent residual
-check is skipped. A Cholesky factorization that breaks down still returns `VIOLATED`.
-Failed floating-point and complex values are NaN. Failed integers are zero and
-failed booleans are false. [Results and failures](../guide/results-and-failures.md)
-shows how to read and handle each status.
+product with the right-hand side. The solve is `OK` only when the resulting
+backward-error estimate is at most the tolerance $\tau(n, \mathrm{dtype})$ described in
+[contracts](contracts.md#3-status-of-each-answer). With `verify_residuals=False`, the
+independent residual check is skipped. A Cholesky factorization that breaks down
+still returns `VIOLATED`. `stx.compute` returns NaN for failed floating-point and
+complex values and raises `NumericalError` for failed integer and boolean values.
+[Results and failures](../guide/results-and-failures.md) shows how to read and handle
+each status.
 
 ```python
 import jax
@@ -517,13 +523,12 @@ VIOLATED True
 Derivatives are rules too. The derivative of a query is written as further queries on
 the same operator: the cotangent of `solve(K, b)` is a solve with the adjoint of K, and
 the tangent of `logdet(K)` is `trace(inv(K) @ dK)`. These queries are planned like any
-others and reuse the factorizations the plan already holds, so `jax.grad` never
-differentiates through a Cholesky factorization or the iterations of CG. The one
-exception is `sample`, whose derivative differentiates the square-root factor the plan
-chose.
+others and reuse the factorizations the plan already holds, so `jax.grad` does not
+differentiate through a Cholesky factorization or the iterations of CG. The exception
+is `sample`, whose derivative differentiates the square-root factor the plan chose.
 [Derivatives](../guide/derivatives.md) has examples.
 
-## Your own rules
+## User-defined rules
 
-A rule you write joins the search like the built-in ones.
+A user-defined rule enters the search in the same way as the built-in rules.
 [Extending Structax](../guide/extending.md) shows how.

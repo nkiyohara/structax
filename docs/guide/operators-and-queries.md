@@ -1,9 +1,12 @@
 # Operators and queries
 
-An operator is an expression for a linear map. A query is a quantity of one. Every
-operator composes with every other through sums, products, Kronecker products, blocks
-and inverses, and every query applies to every expression. You write the mathematics;
-the planner finds the algorithm.
+An operator is an expression for a linear map, and a query is a quantity derived from
+one. Operators compose through sums, products, Kronecker products, blocks and inverses,
+and a query can be written for any operator expression. The planner then searches for
+a combination of rules that answers the queries within the limits. When the supported
+rules give no such combination, for example for a structure with no applicable
+factorization under the formation limit, planning fails with `stx.PlanningError`,
+which lists what is missing and the options that would give a plan.
 
 | Mathematics | Structax |
 |---|---|
@@ -19,7 +22,7 @@ operator on the right, `K_inv @ dK` is another operator. Nothing is computed unt
 [`stx.compute`](../reference/planning.md) receives the queries, plans them together and
 runs the plan.
 
-## One expression, several quantities
+## Several queries on a diagonal plus low-rank operator
 
 `stx.diag(d) + stx.low_rank(U)` is a sum of two operators. No rule in Structax solves
 "diagonal plus low rank" as one kind. The Woodbury identity is a rule about any sum in
@@ -78,11 +81,11 @@ $I + U^{\mathsf T} D^{-1} U$, and its one Cholesky factor serves all three queri
 the work is linear in $n$. [How it works](../concepts/how-it-works.md) prints this plan
 as a tree and reads it line by line.
 
-## Each factor on its own terms
+## Kronecker products of structured factors
 
-Each factor of a Kronecker product is planned on its own terms: the banded factor by a
-banded Cholesky, the circulant one by the Fourier transform. The log determinant reads
-both off the same factorizations.
+Each factor of a Kronecker product is planned according to its own structure: the
+banded factor by a banded Cholesky factorization, the circulant factor by the Fourier
+transform. The log determinant is read from the same factorizations.
 
 ```python
 import jax
@@ -122,9 +125,9 @@ print("\n".join(line for line in tree.splitlines() if "shared by" in line))
     np.testing.assert_allclose(logdet, np.linalg.slogdet(dense)[1], rtol=1e-12)
     ```
 
-The full tree is longer; the two lines that matter say that one banded Cholesky of $T$
-and one diagonalization of $C$ serve both queries. A $640 \times 640$ factorization is
-never attempted.
+The full tree is longer. The two lines shown state that one banded Cholesky
+factorization of $T$ and one diagonalization of $C$ serve both queries. No
+$640 \times 640$ factorization is formed.
 
 ## A Gaussian log-likelihood
 
@@ -286,7 +289,7 @@ backend; for PyTorch, build them inside `with stx.use_backend("torch"):`.
 [`stx.rowwise_kron(L, R)`](../reference/operators.md) stores two arrays with $N$ rows
 and represents the $N \times d_1 d_2$ matrix whose row $i$ is
 $L_{i,:} \otimes R_{i,:}$, with the right index varying fastest (the face-splitting
-product). Its actions contract the reshaped argument with both factors and never form
+product). Its actions contract the reshaped argument with both factors and do not form
 the matrix. The diagonals of $R R^{\mathsf H}$ and $R^{\mathsf H} W R$ with diagonal
 $W$ are read from the factors with nothing formed:
 
@@ -362,7 +365,7 @@ entries require the conjugate transpose `.H`. The one permitted dense entry
 holds the rank-one inner system. Writing `stx.dense(U @ U.T)` would first allocate
 the whole matrix and hide its factors from the planner.
 
-## Low-rank updates without forming them
+## Low-rank updates and the push-through identity
 
 For an isometric $U$ (columns promised orthonormal) and a scalar $\sigma$,
 
@@ -372,7 +375,7 @@ $$
 
 has eigenvalues $\sigma + d_i$ on the range of $U$ and $\sigma$ on its orthogonal
 complement. Solves, log determinants, inverse diagonals and samples use this thin
-spectrum and never form a square matrix, at $O(nr)$ per vector and $O(r)$ for the log
+spectrum and do not form a square matrix, at $O(nr)$ per vector and $O(r)$ for the log
 determinant. Log determinants, samples and the positive definite promise need
 $\sigma > 0$ and $\sigma + d_i > 0$; values are checked when the plan runs.
 
@@ -459,7 +462,7 @@ apply_push_through
 
 A draw from $\mathcal N(0, D + U U^{\mathsf H})$ is the sum of independent draws from
 $\mathcal N(0, D)$ and $\mathcal N(0, U U^{\mathsf H})$. The plan uses a square-root
-factor of each term and never forms the covariance. The same key gives the same draws.
+factor of each term and does not form the covariance. The same key gives the same draws.
 
 ```python
 import jax
@@ -607,9 +610,10 @@ diagnostics instead of the bare array; see
 | `phi_action(A, B0, ..., Bp, method=TaylorExp())` | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
 | `det_polynomial(A, degree)` | The coefficients of $\det(I + tA)$ through `degree` |
 
-A query takes any operator, so the quantity is written as the mathematics states it:
+A query is written for an operator expression in the form the mathematics states it:
 the diagonal of an inverse is `diagonal(inv(K))`, and the trace term of a likelihood
-gradient is `trace(inv(K) @ dK)`. The [queries reference](../reference/queries.md) has
+gradient is `trace(inv(K) @ dK)`. Whether a plan exists is decided when the queries
+are planned. The [queries reference](../reference/queries.md) has
 every signature.
 
 ## Named methods
@@ -737,7 +741,7 @@ print(estimate.shape)
 
 ### CG and SLQ on a kernel matrix
 
-CG and SLQ need only matrix products, so they suit a kernel matrix that is never
+CG and SLQ need only matrix products, so they suit a kernel matrix that is not
 stored. [`stx.structures.tiled_kernel(k, X)`](../reference/structures.md) evaluates
 $k(x_i, x_j)$ tile by tile, and while the two iterations overlap the planner applies
 the kernel to both sets of vectors together.
