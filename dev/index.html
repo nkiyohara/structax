@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
@@ -502,10 +502,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#write-the-matrix-you-mean" class="md-nav__link">
+  <a href="#example" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Write the matrix you mean
+        Example
       </span>
     </span>
   </a>
@@ -513,10 +513,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#how-far-it-scales" class="md-nav__link">
+  <a href="#performance" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        How far it scales
+        Performance
       </span>
     </span>
   </a>
@@ -524,10 +524,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#when-it-pays-off" class="md-nav__link">
+  <a href="#scope" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        When it pays off
+        Scope
       </span>
     </span>
   </a>
@@ -535,21 +535,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-you-get" class="md-nav__link">
+  <a href="#documentation" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What you get
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#where-to-start" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Where to start
+        Documentation
       </span>
     </span>
   </a>
@@ -2857,10 +2846,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#write-the-matrix-you-mean" class="md-nav__link">
+  <a href="#example" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Write the matrix you mean
+        Example
       </span>
     </span>
   </a>
@@ -2868,10 +2857,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#how-far-it-scales" class="md-nav__link">
+  <a href="#performance" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        How far it scales
+        Performance
       </span>
     </span>
   </a>
@@ -2879,10 +2868,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#when-it-pays-off" class="md-nav__link">
+  <a href="#scope" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        When it pays off
+        Scope
       </span>
     </span>
   </a>
@@ -2890,21 +2879,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-you-get" class="md-nav__link">
+  <a href="#documentation" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What you get
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#where-to-start" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Where to start
+        Documentation
       </span>
     </span>
   </a>
@@ -2940,27 +2918,27 @@
 
 
 <h1 id="structax"><img alt="" class="hero-icon" height="42" src="assets/icon-light.svg#only-light" style="vertical-align:-0.24em" width="42" /><img alt="" class="hero-icon" height="42" src="assets/icon-dark.svg#only-dark" style="vertical-align:-0.24em" width="42" /> Structax<a class="headerlink" href="#structax" title="Permanent link">&para;</a></h1>
-<p><strong>Write the matrix you mean. Get its solves, log determinants, variances and gradients
-at the cost its structure allows, planned once at trace time and never by a silent
-dense fallback.</strong></p>
-<ul>
-<li><strong>One model, any structure.</strong> Your likelihood code stays the same when the covariance
-  changes from a diagonal plus low rank to a Kronecker product to a block-tridiagonal
-  matrix; Structax chooses the algorithm for each.</li>
-<li><strong>No planning cost in the loop.</strong> Under <code>jax.jit</code> or <code>torch.compile</code>, the plan is made
-  once while the function is traced. The compiled program holds the factorizations,
-  shared by every quantity you asked for, and nothing else.</li>
-<li><strong>Gradients you would otherwise derive by hand</strong>, and answers that report a failure
-  instead of returning a plausible wrong number.</li>
-</ul>
-<p>Structax runs on JAX, PyTorch, and NumPy.</p>
+<p>Structax computes solves, log determinants, diagonals of inverses, samples and their
+derivatives for structured linear operators in JAX, PyTorch, and NumPy. An operator is
+built from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse, Toeplitz,
+hierarchical, state-space and tensor-network parts, and from sums, products, blocks and
+inverses of these. A planner chooses the algorithm from that structure. For
+<span class="arithmatex">\(K = \operatorname{diag}(d) + U U^{\mathsf T}\)</span> with <span class="arithmatex">\(U\)</span> of size <span class="arithmatex">\(n \times k\)</span>, a solve,
+<span class="arithmatex">\(\log\det K\)</span> and <span class="arithmatex">\(\operatorname{diag}(K^{-1})\)</span> together take <span class="arithmatex">\(O(n k^2 + k^3)\)</span> operations
+and <span class="arithmatex">\(O(n k)\)</span> storage. A dense Cholesky factorization takes <span class="arithmatex">\(O(n^3)\)</span> operations and
+<span class="arithmatex">\(O(n^2)\)</span> storage.</p>
+<p>Under <code>jax.jit</code> or <code>torch.compile</code> the plan is made while the function is traced. Later
+calls with arrays of the same shapes and dtypes run the compiled program, which contains
+the factorizations, the evaluation of each query and the run-time checks. By default a
+plan forms no matrix with more entries than the largest input array. A query that has
+no plan within the limits raises <code>stx.PlanningError</code> before any computation, and the
+error lists options that fit.</p>
 <div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>structax
 </code></pre></div>
-<p>Structax is in pre-1.0 development: APIs may change between minor versions.</p>
-<h2 id="write-the-matrix-you-mean">Write the matrix you mean<a class="headerlink" href="#write-the-matrix-you-mean" title="Permanent link">&para;</a></h2>
-<p>Put the matrix structure and the quantities you need inside <code>@stx.compute</code>. Regular
-arrays go in, regular arrays come out, and every <code>stx.*</code> expression stays inside one
-traced boundary:</p>
+<p>Structax is in pre-1.0 development. APIs may change between minor versions.</p>
+<h2 id="example">Example<a class="headerlink" href="#example" title="Permanent link">&para;</a></h2>
+<p>The operator and the queries go inside <code>@stx.compute</code>. The function takes and returns
+ordinary arrays, and the <code>stx.*</code> expressions stay inside one traced boundary:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
@@ -2996,64 +2974,34 @@ traced boundary:</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>grad shapes: (100000,) (100000, 20)
 </code></pre></div>
-<p>The 100,000 × 100,000 matrix is never formed. During <code>jax.jit</code> tracing, Structax plans
-the Woodbury identity, the matrix determinant lemma and <span class="arithmatex">\(\operatorname{diag}(K^{-1})\)</span>
-around a single 20 × 20 Cholesky factor, shared across all three outputs and reused by
-<code>jax.grad</code>. Every solve is checked against <span class="arithmatex">\(K\)</span> as written.</p>
-<p>Change <code>K = ...</code> inside <code>@stx.compute</code> — or pass a structured operator <code>K</code> when one
-function serves several structures — and Structax re-plans automatically:</p>
-<table>
-<thead>
-<tr>
-<th>Structure</th>
-<th>By hand</th>
-<th>With Structax</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>diag(d) + low_rank(U)</code></td>
-<td>Woodbury, determinant lemma, separate <span class="arithmatex">\(\operatorname{diag}(K^{-1})\)</span></td>
-<td>One <code>@stx.compute</code> function</td>
-</tr>
-<tr>
-<td><code>kron(A, B)</code></td>
-<td>Eigendecompositions per factor, diagonals in the Kronecker basis</td>
-<td>Swap <code>K = ...</code></td>
-</tr>
-<tr>
-<td><code>structures.block_tridiagonal(...)</code></td>
-<td>Block Cholesky and selected-inversion recurrence</td>
-<td>Swap <code>K = ...</code></td>
-</tr>
-<tr>
-<td><code>jax.grad</code></td>
-<td>Hand-derived reverse rules per structure</td>
-<td><code>jax.grad</code> reuses the factors</td>
-</tr>
-<tr>
-<td>A failure</td>
-<td>NaN, or a plausible wrong number</td>
-<td><code>stx.results</code> reports the status</td>
-</tr>
-</tbody>
-</table>
-<p>Later calls with new arrays run only the compiled program; see
-<a href="guide/planning-and-limits/#planning-happens-at-trace-time">planning and limits</a>.
-The same decorators stack under <code>torch.compile</code> for PyTorch tensors, as
+<p>The <span class="arithmatex">\(100{,}000 \times 100{,}000\)</span> matrix is not formed. During <code>jax.jit</code> tracing,
+Structax plans the Woodbury identity, the matrix determinant lemma and
+<span class="arithmatex">\(\operatorname{diag}(K^{-1})\)</span> around one <span class="arithmatex">\(20 \times 20\)</span> Cholesky factor, which the three
+outputs and <code>jax.grad</code> share. With the default <code>verify_residuals=True</code>, the solve is
+checked by applying <span class="arithmatex">\(K\)</span> as written to the returned solution. The
+<a href="guide/results-and-failures/#what-a-solve-checks">residual check</a> defines the
+measured backward error and its tolerance.</p>
+<p>A different structure for <span class="arithmatex">\(K\)</span>, written in the function or passed in as a structured
+operator, gives a different plan for the same three queries;
+<a href="getting-started/#swap-the-structure">Get started</a> shows a Kronecker product and a
+block-tridiagonal matrix. Later calls with new arrays run only the compiled program,
+as <a href="guide/planning-and-limits/#planning-happens-at-trace-time">planning and limits</a>
+describes. The same decorators work under <code>torch.compile</code> for PyTorch tensors, as
 <a href="guide/frameworks-and-backends/">frameworks and backends</a> shows.</p>
 <p><img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-light.svg#only-light" />
 <img alt="Two queries on one expression, the rule chosen for each, and the work they share" src="figures/plan-dark.svg#only-dark" /></p>
-<h2 id="how-far-it-scales">How far it scales<a class="headerlink" href="#how-far-it-scales" title="Permanent link">&para;</a></h2>
-<p>On one NVIDIA RTX 6000 Ada (48 GB) in float64, after compilation, with every check
-included:</p>
+<h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
+<p>Measured with Structax 0.2.0 on one NVIDIA RTX 6000 Ada (48 GB), JAX with CUDA, in
+float64. Each time is the median of 15 calls after compilation, with the residual checks
+of that version enabled. Version 0.4 adds work to the residual checks, and these times
+have not been remeasured.</p>
 <table>
 <thead>
 <tr>
 <th>Problem</th>
 <th>Size</th>
 <th>Structax</th>
-<th>Without structure</th>
+<th>Baseline</th>
 </tr>
 </thead>
 <tbody>
@@ -3061,121 +3009,65 @@ included:</p>
 <td>Diagonal + rank-50 solve and log determinant</td>
 <td><span class="arithmatex">\(n = 10^6\)</span></td>
 <td>36 ms</td>
-<td>Out of memory: the dense matrix needs 8 TB</td>
+<td>Dense JAX: out of memory, the matrix needs 8 TB</td>
 </tr>
 <tr>
-<td>2D five-point Laplacian solve</td>
+<td>Sum of two Kronecker products, solve and log determinant</td>
+<td><span class="arithmatex">\(n = 16{,}384\)</span></td>
+<td>11 ms</td>
+<td>Dense JAX: 1,351 ms</td>
+</tr>
+<tr>
+<td>2D five-point Laplacian solve, by sine transforms</td>
 <td><span class="arithmatex">\(n = 10^6\)</span></td>
-<td>3.5 ms, exact, by sine transforms</td>
-<td>141 ms by matrix-free CG</td>
+<td>3.5 ms</td>
+<td>Matrix-free CG: 141 ms</td>
 </tr>
 <tr>
 <td>Kalman filter, 4 states, <code>parallel=True</code></td>
 <td><span class="arithmatex">\(T = 32{,}768\)</span></td>
 <td>9.0 ms</td>
-<td>3.9 s by a sequential scan</td>
+<td>Sequential scan: 3,891 ms</td>
 </tr>
 </tbody>
 </table>
-<p>On one CPU core, from <span class="arithmatex">\(n = 10^3\)</span> to <span class="arithmatex">\(10^6\)</span>:</p>
+<p>The figure below was generated for Structax 0.1.0 by
+<code>uv run python -m benchmarks.scaling</code>. It shows the solve and log determinant of a
+diagonal plus rank-50 matrix on one CPU core in float64, from <span class="arithmatex">\(n = 10^3\)</span> to <span class="arithmatex">\(10^6\)</span>, as
+the median of five calls after compilation (two for dense JAX).
+<a href="guide/frameworks-and-backends/">Frameworks and backends</a> lists more GPU measurements.</p>
 <p><img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-light.svg#only-light" />
 <img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-dark.svg#only-dark" /></p>
-<h2 id="when-it-pays-off">When it pays off<a class="headerlink" href="#when-it-pays-off" title="Permanent link">&para;</a></h2>
-<table>
-<thead>
-<tr>
-<th>Structax helps when</th>
-<th>Plain <code>jnp.linalg</code> is enough when</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><span class="arithmatex">\(n\)</span> is large enough that an <span class="arithmatex">\(n \times n\)</span> matrix hurts, and you know its structure</td>
-<td>the matrix is dense and unstructured, or small</td>
-</tr>
-<tr>
-<td>you need several quantities of one matrix: solves, log determinants, variances, draws</td>
-<td>you need one solve, once</td>
-</tr>
-<tr>
-<td>you differentiate through log determinants or solves</td>
-<td>you never differentiate it</td>
-</tr>
-<tr>
-<td>the structure changes between experiments</td>
-<td>the structure is fixed and you have a tuned routine for it</td>
-</tr>
-<tr>
-<td>a silent dense fallback or a NaN in a training loop is expensive</td>
-<td>an occasional NaN is acceptable</td>
-</tr>
-</tbody>
-</table>
-<p>Structax does not find structure in a dense array; you write it.
-<a href="getting-started/#starting-from-a-dense-array"><code>stx.suggest_structure</code></a> can suggest
-some for an array you already have.</p>
-<h2 id="what-you-get">What you get<a class="headerlink" href="#what-you-get" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
+<h2 id="scope">Scope<a class="headerlink" href="#scope" title="Permanent link">&para;</a></h2>
+<p>Structax is intended for matrices too large to form densely whose structure is known,
+for computing several quantities of one matrix (solves, log determinants, variances,
+draws), and for differentiating through them. For a small or unstructured dense matrix,
+or a single solve, <code>jnp.linalg</code> or <code>numpy.linalg</code> is usually sufficient.</p>
+<p>Structax does not detect structure in a dense array.
+<a href="getting-started/#starting-from-a-dense-array"><code>stx.suggest_structure</code></a> inspects an
+existing array and suggests builders and promises to check.</p>
+<h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 <ul>
-<li>
-<p><strong>One model, any structure</strong></p>
-<p>Diagonal, low-rank, Kronecker, banded, sparse, Toeplitz, hierarchical, state-space,
-tensor-train and tensor-network operators, and their sums, products, blocks and
-inverses. <a href="guide/operators-and-queries/">Operators and queries</a> ·
-<a href="guide/tensors-and-networks/">Tensors and networks</a></p>
-</li>
-<li>
-<p><strong>Planned once, shown first</strong></p>
-<p><code>plan.explain()</code> prints the rules chosen, <code>plan.cost</code> their work and
-<code>plan.diagram()</code> the program, before anything runs.
-<a href="guide/planning-and-limits/">Planning and limits</a></p>
-</li>
-<li>
-<p><strong>Never a silent dense fallback</strong></p>
-<p>No matrix larger than your inputs is formed unless you allow it. A plan over your
-limits is refused, with the options that would work.
-<a href="concepts/contracts/">Contracts</a></p>
-</li>
-<li>
-<p><strong>Gradients and checked answers</strong></p>
-<p><code>jax.grad</code>, <code>jax.jvp</code>, <code>jax.vmap</code> and <code>torch.autograd</code> get the derivative of the
-mathematics, and every answer carries a status.
-<a href="guide/derivatives/">Derivatives</a> · <a href="guide/results-and-failures/">Results and failures</a></p>
-</li>
-<li>
-<p><strong>More</strong></p>
-<p>Gaussian and Student-t models, curvature for second-order training, state-space
-models and Riccati equations, adapters for Flax, Equinox, SciPy and Lineax,
-and optional Lean 4 verification for supported plans.
-<a href="guide/distributions/">Distributions</a> ·
-<a href="guide/state-space-and-control/">State space and control</a> ·
-<a href="concepts/lean-proofs/">Lean proofs</a></p>
-</li>
+<li><a href="getting-started/">Get started</a>: the terms of a Gaussian likelihood for three
+  structured covariance matrices, their derivatives, and the plan Structax chose.</li>
+<li><a href="examples/">Examples</a>: Gaussian processes, Kalman smoothing, PDEs, graphs and
+  second-order training.</li>
+<li><a href="guide/operators-and-queries/">Operators and queries</a> and
+  <a href="guide/tensors-and-networks/">tensors and networks</a>: the builders, queries and
+  contractions.</li>
+<li><a href="guide/planning-and-limits/">Planning and limits</a>: <code>plan.explain()</code>,
+  <code>plan.cost()</code>, <code>plan.diagram()</code> and the limits on formed matrices and work.</li>
+<li><a href="guide/derivatives/">Derivatives</a> and
+  <a href="guide/results-and-failures/">results and failures</a>: derivative plans, statuses and
+  the residual checks.</li>
+<li><a href="guide/distributions/">Distributions</a> and
+  <a href="guide/state-space-and-control/">state space and control</a>: Gaussian and Student-t
+  models, state-space models and Riccati equations.</li>
+<li><a href="concepts/contracts/">Contracts</a>, <a href="concepts/how-it-works/">how it works</a> and
+  <a href="concepts/lean-proofs/">Lean proofs</a>: the guarantees, the planner, and the
+  experimental Lean 4 verification of supported programs.</li>
+<li><a href="reference/">API reference</a>: the public names, page by page.</li>
 </ul>
-</div>
-<h2 id="where-to-start">Where to start<a class="headerlink" href="#where-to-start" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
-<ul>
-<li>
-<p><strong><a href="getting-started/">Get started</a></strong></p>
-<p>Write a model once, swap its structure, differentiate it, and read what Structax
-did.</p>
-</li>
-<li>
-<p><strong><a href="examples/">Examples</a></strong></p>
-<p>Worked problems: Gaussian processes, Kalman smoothing, PDEs, graphs, second-order
-training.</p>
-</li>
-<li>
-<p><strong><a href="concepts/how-it-works/">How it works</a></strong></p>
-<p>From the expression to the program that runs, in five steps.</p>
-</li>
-<li>
-<p><strong><a href="reference/">API reference</a></strong></p>
-<p>Every public name, page by page.</p>
-</li>
-</ul>
-</div>
 
 
 
