@@ -8,8 +8,8 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import jax_parallel, use_backend
+from structax.families.block_banded import BlockBidiagonal
 from structax.implicit import find_root, minimize
-from structax.structures.block_bands import BlockBidiagonal
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 
@@ -202,6 +202,7 @@ def test_numpy_backend():
         np.testing.assert_allclose(a.matvec(x), rhs, atol=1e-13)
 
 
+@pytest.mark.torch
 def test_torch_autograd_and_jvp():
     torch = pytest.importorskip("torch")
     rhs = torch.linspace(-1.0, 1.0, 6, dtype=torch.float64)
@@ -565,6 +566,7 @@ def test_nested_inverse_block_audit_reproduction():
         np.testing.assert_allclose(jax.grad(lambda t: f(t).sum())(t), derivative.sum(), atol=1e-12)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("lower", [True, False])
 @pytest.mark.parametrize("orientation", ["plain", "transpose", "adjoint", "conjugate"])
 @pytest.mark.parametrize("query", [stx.apply, stx.solve])

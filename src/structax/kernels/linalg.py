@@ -33,7 +33,12 @@ def _product_shape(a, b):
     kernel_class=lambda a, b: "gemv" if len(b.shape) == 1 else "gemm",
 )
 def matmul(a: Array, b: Array) -> Array:
-    """`a @ b`."""
+    """`a @ b`.
+
+    For two approximate square factors `Structax.ErrorBounds.product`
+    propagates absolute input errors in a submultiplicative norm. It
+    retains the product of both errors and excludes rounding in this kernel.
+    """
 
 
 @kernel(

@@ -4,7 +4,8 @@ By default Structax answers a query exactly, up to rounding. A method from this 
 is used only when you attach it to a query: an iteration, as in
 `stx.solve(K, b, method=stx.CG())`, answers to a tolerance you give; an estimator, as in
 `stx.trace(K, method=stx.Hutchinson(100), key=key)`, answers from random probes drawn from
-your key and reports its standard error.
+your key. Inspect the result's diagnostics for sampling uncertainty. Randomized XTrace
+and XDiag report sample spread and leave the standard error unknown (NaN).
 
 An iteration's `rtol` defaults to max(10⁻⁸, 100 ε) for the precision it works in, so
 the default is 10⁻⁸ in double precision and attainable in single precision too.
@@ -24,18 +25,20 @@ from typing import Any, ClassVar, Literal
 import numpy as np
 
 from . import kernels
-from .backends import canonical_dtype
+from .backends import array_dtype, canonical_dtype
 from .backends import register_kinds as _register_kinds
-from .fields import Structured, array_leaves, key_field, static
+from .fields import PyTreeNode, array_leaves, key_field, static
 from .operators.base import Operator
 from .properties import Property, invertible, positive_definite
 
 
 @dataclass(frozen=True)
-class Method(Structured):
+class Method(PyTreeNode):
     """A named algorithm, usually approximate unless its class declares ``exact``."""
 
     exact: ClassVar[bool] = False
+    # Extra query arguments needed to try this method when explaining a refusal.
+    probe_arguments: ClassVar[tuple[str, ...]] = ()
     _solves_system: ClassVar[bool] = False
     _supports_preconditioner: ClassVar[bool] = False
 
@@ -98,6 +101,28 @@ class Method(Structured):
         if kind.__module__ == __name__ and (domain := getattr(kind, "_public_namespace", None)):
             prefix = f"stx.{domain}."
         return f"{prefix}{kind.__name__}({', '.join(settings)})"
+
+
+def resolve_derivative_method(
+    default: Method | None, requested: Method | str | None, rtol: float | None
+) -> Method | None:
+    """Resolve an implicit solve without mutating the forward or caller's method."""
+    selected = default if requested is None else requested
+    if isinstance(selected, str):
+        if selected != "direct":
+            raise ValueError('derivative_method must be a linear method, "direct", or None')
+        selected = None
+    if selected is not None and not isinstance(selected, Method):
+        raise TypeError("derivative_method must be a Method, direct, or None")
+    if rtol is None:
+        return selected
+    if not isfinite(rtol) or rtol < 0:
+        raise ValueError("derivative_rtol must be finite and nonnegative")
+    if selected is not None:
+        for option in fields(selected):
+            if option.name == "rtol" and option.init:
+                return replace(selected, **{option.name: rtol})
+    raise ValueError("derivative_rtol requires an iterative method with an rtol setting")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -432,6 +457,7 @@ class Lanczos(_Iteration):
     ‖A v − θ v‖ is at most `rtol · max |θ|`. C. Lanczos, J. Res. NBS 45 (1950).
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
     rtol: float | None = static(default=None)
     max_iterations: int | None = static(default=None)
 
@@ -444,6 +470,7 @@ class RandomizedSVD(Method):
     `k + oversampling` columns, fewer than the shorter dimension of the operator.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
     oversampling: int = static(default=10)
     power_iterations: int = static(default=2)
 
@@ -461,6 +488,7 @@ class LOBPCG(_Iteration):
     A. V. Knyazev, SIAM J. Sci. Comput. 23 (2001).
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
     preconditioner_requirement: ClassVar[Property] = positive_definite
     rtol: float | None = static(default=None)
     max_iterations: int | None = static(default=None)
@@ -491,6 +519,7 @@ class Hutchinson(Method):
     without it, such a solve is exact.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -508,6 +537,7 @@ class HutchPP(Method):
     The derivative holds the sketch basis fixed and estimates tr(dA).
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -520,12 +550,17 @@ class HutchPP(Method):
 class XTrace(Method):
     """Exchangeable trace estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
+    A complete coordinate sweep has zero sampling error when the budget
+    covers every coordinate and column loops are allowed. Otherwise the
+    sketch uses at most max(1, n - 1) columns. Its correlated samples have
+    no independent standard error estimate, so the diagnostic is NaN.
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
     The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -538,12 +573,17 @@ class XTrace(Method):
 class XDiag(Method):
     """Exchangeable main-diagonal estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
+    A complete coordinate sweep has zero sampling error when the budget
+    covers every coordinate and column loops are allowed. Otherwise the
+    sketch uses at most max(1, n - 1) columns. Its correlated samples have
+    no independent standard error estimate, so the diagnostic is NaN.
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
     The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     inner_method: Method | None = None
 
@@ -568,6 +608,7 @@ class SLQ(Method):
     selects the derivative. Without a solve method, inverse actions are exact.
     """
 
+    probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
     num_probes: int = static()
     num_steps: int = static(default=30)
     inner_method: Method | None = None
@@ -608,7 +649,7 @@ def shift_sequence_length(values):
 
 def _shift_sequence(values):
     if hasattr(values, "shape"):
-        if len(values.shape) > 1 or canonical_dtype(values).kind not in "iufc":
+        if len(values.shape) > 1 or array_dtype(values).kind not in "iufc":
             raise ValueError("ADI shift arrays must be numeric scalars or one-dimensional")
         return values
     if isinstance(values, (tuple, list)):

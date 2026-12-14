@@ -19,7 +19,7 @@ from structax.distributions import Gaussian, StudentT
 from structax.distributions._common import _replace
 from structax.fields import copy_structure
 from structax.ir.program import Region
-from structax.structures.block_bands import CyclicReduction, block_tridiagonal
+from structax.structures import CyclicReduction, block_tridiagonal
 
 
 def _instructions(program):
@@ -152,7 +152,25 @@ def test_registered_lifecycle(backend):
         }
         assert expected == {c for c in registered if c.__module__.startswith("structax.")}
         if backend == "torch":
-            assert expected == {
+            from structax.backends.capture import ComputeBoundary
+            from structax.backends.pytree import Literal
+            from structax.backends.torch import _PlanCall
+            from structax.backends.torch_capture import _Record
+
+            # Compiler inputs have their own registration and must expose
+            # exactly the tensors in the record, including repeated arguments.
+            boundary = ComputeBoundary(tuple, dict, list)
+            record = _Record(dict, {"first": values, "second": values})
+            assert flatten(boundary)[0] == []
+            assert _roundtrip(flatten, boundary) == boundary
+            rebuilt = _roundtrip(flatten, record)
+            assert rebuilt.attributes["first"] is rebuilt.attributes["second"] is values
+            assert _roundtrip(flatten, Literal(-0.0)) == Literal(-0.0)
+            assert flatten(Literal(-0.0))[1] != flatten(Literal(0.0))[1]
+            assert flatten(_PlanCall(tuple))[0] == []
+            assert _roundtrip(flatten, _PlanCall(tuple)) == _PlanCall(tuple)
+            assert flatten(_PlanCall(tuple))[1] != flatten(_PlanCall(list))[1]
+            assert expected | {ComputeBoundary, _Record, Literal, _PlanCall} == {
                 c
                 for c in torch.utils._pytree.SUPPORTED_NODES
                 if c.__module__.startswith("structax.")
@@ -393,24 +411,25 @@ def _bound_cases(large, small):
     """Scalar witnesses whose bounds are known independently of the implementation."""
     from structax import operators as op
     from structax.algebra.network import TensorSlice
+    from structax.families import hierarchical as hier
+    from structax.families import semiseparable as semi
+    from structax.families import toeplitz
+    from structax.families.block_banded.operators import BandedQ, BlockBanded, BlockBidiagonal
     from structax.families.chain import triangle
+    from structax.families.displacement import GKOFactor, cauchy_like
     from structax.families.hierarchical.operators import _SymmetricNode
+    from structax.families.lti_state_space import lti_state_space
+    from structax.families.sketch import SparseSketch
+    from structax.families.sparse import direct as sparse
     from structax.families.sparse.direct.factor import _SparsePermutation
     from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
+    from structax.families.tensor_network import tensor_ops
+    from structax.families.tensor_train import TensorTrain
     from structax.families.tiled import tiled
+    from structax.families.tiled.boundary import BoundaryConvolution
+    from structax.families.wavelet import Wavelet
     from structax.functions.compatible import _KernelShift
     from structax.operators.base import Oriented
-    from structax.structures import _semiseparable as semi
-    from structax.structures import hierarchical as hier
-    from structax.structures import sparse_direct as sparse
-    from structax.structures import tensor_ops, toeplitz
-    from structax.structures.block_bands.operators import BandedQ, BlockBanded, BlockBidiagonal
-    from structax.structures.boundary import BoundaryConvolution
-    from structax.structures.displacement import GKOFactor, cauchy_like
-    from structax.structures.lti_state_space import lti_state_space
-    from structax.structures.sketch import SparseSketch
-    from structax.structures.tensor_trains import TensorTrain
-    from structax.structures.wavelet import Wavelet
 
     x = np.array([large], np.float32)
     y = np.array([small], np.float32)
@@ -530,8 +549,8 @@ def _bound_cases(large, small):
 
 
 def test_operator_norm_registry():
+    from structax.families import sketch as _sketch  # noqa: F401
     from structax.interop import scipy as _scipy_interop  # noqa: F401
-    from structax.structures import sketch as _sketch  # noqa: F401
 
     # These base classes and implicit actions explicitly inherit the no-bound protocol.
     unbounded = set(

@@ -30,7 +30,7 @@ def upper_core(core):
         entries = core.entries()
         lower = transposed != core.lower
     else:
-        entries = core.oriented(core.matrix)
+        entries = core.in_orientation(core.matrix)
         lower = transposed
     return (kernels.flip(entries, axis=(0, 1)) if lower else entries), lower
 

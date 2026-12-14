@@ -257,6 +257,7 @@ def _check_jax_jit_grad_and_jvp(m, n, *, distributed=True):
     np.testing.assert_allclose(tangent, expected_grad @ direction, rtol=2e-13)
 
 
+@pytest.mark.torch
 def test_torch_cpu():
     torch = pytest.importorskip("torch")
     *parts, y = inputs(6, 5)

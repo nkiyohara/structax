@@ -91,7 +91,7 @@ class Library:
             *(
                 p
                 for group in groups
-                for p in (group.providers if isinstance(group, cls) else (group,))
+                for p in (group.providers if isinstance(group, Library) else (group,))
             )
         )
 

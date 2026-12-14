@@ -15,7 +15,6 @@ from ..calculus.lowrank import thin_parts
 from ..calculus.protocols import coordinates
 from ..calculus.references import WY
 from ..calculus.tangents import apply_tangent
-from ..fields import array_leaves, map_leaves, map_nodes
 from ..ir import ask, guard, hold, require, verify_promise
 from ..operators import (
     AppliedFunction,
@@ -30,7 +29,6 @@ from ..operators import (
     block,
     dense,
     diag,
-    operators_in,
     same,
 )
 from ..planner.internal_queries import ResidualAction
@@ -101,9 +99,9 @@ def _singular_forms(a):
 def _singular_basis(x, stored):
     if isinstance(stored, Dense):
         if x.shape[0] >= x.shape[1]:
-            return kernels.svd(stored.oriented(stored.matrix))
+            return kernels.svd(stored.in_orientation(stored.matrix))
         adjoint = stored.H
-        v, sigma, uh = kernels.svd(adjoint.oriented(adjoint.matrix))
+        v, sigma, uh = kernels.svd(adjoint.in_orientation(adjoint.matrix))
         return uh.conj().T, sigma, v.conj().T
 
     left, sigma, right = spectral.singular_parts(stored)
@@ -347,9 +345,26 @@ def _map_data(a, forms):
     return u, s, vh, weights
 
 
+def _linearize_singular_map(node, fixed):
+    """Represent F(A₀) + DF(A₀)[A − A₀] with the bases held at A₀."""
+    parts = thin_parts(fixed.operand)
+    count = None if parts is None else int(parts[0].shape[1])
+    if count == 0:
+        return fixed
+    u, s, v = ask(singular_triplets(fixed.operand, k=count))
+    statuses = []
+    w = guard(_map_weights(fixed, s, statuses), *statuses)
+    data = {"u": u, "sigma": s, "vh": v.conj().T, "weights": w}
+    # Center the variation before the outer product rule: its value at
+    # the primal point is zero even when the operand is itself nonlinear.
+    left, right = _variation_factors(node, data, fixed, centered=True)
+    return dense(u * w + left) @ dense(v).H + dense(u) @ dense(right).H
+
+
 @reduction(
     Apply,
     batchable=True,
+    linearize=_linearize_singular_map,
     where=lambda a: not _full_polar(a) or a.rank == 0,
     forms=_singular_forms,
     proof="Structax.PolarSVD.singular_function",
@@ -409,41 +424,6 @@ def _variation_factors(varied, held, fixed, *, centered=False):
     else:
         right = kernels.zeros(v.shape, dtype=v.dtype)
     return left, right
-
-
-def linearize_nested_singular_maps(query, primal_slots):
-    """Keep nested singular bases on the primal side of a directional or adjoint program.
-
-    A containing sum or product needs both F(A) and its first variation. In its
-    differentiated expression use F(A₀) + DF(A₀)[A − A₀], which has the same
-    value and differential at A₀. Only the factor actions depend on moving slots.
-    A root singular-map rule already has its own saved bases and differential.
-    """
-    if isinstance(query.operator, SingularValueFunction) or not any(
-        isinstance(part, SingularValueFunction) for part in operators_in(query.operator)
-    ):
-        return query
-
-    def linearize(node):
-        if not isinstance(node, SingularValueFunction):
-            return node
-        if all(slot not in primal_slots for slot in array_leaves(node)):
-            return node
-        fixed = map_leaves(node, lambda _, slot: primal_slots.get(slot, slot))
-        parts = thin_parts(fixed.operand)
-        count = None if parts is None else int(parts[0].shape[1])
-        if count == 0:
-            return fixed
-        u, s, v = ask(singular_triplets(fixed.operand, k=count))
-        statuses = []
-        w = guard(_map_weights(fixed, s, statuses), *statuses)
-        data = {"u": u, "sigma": s, "vh": v.conj().T, "weights": w}
-        # Center the variation before the outer product rule: its value at
-        # the primal point is zero even when the operand is itself nonlinear.
-        left, right = _variation_factors(node, data, fixed, centered=True)
-        return dense(u * w + left) @ dense(v).H + dense(u) @ dense(right).H
-
-    return replace(query, operator=map_nodes(query.operator, linearize))
 
 
 def _diagonal_data(held):
@@ -731,7 +711,7 @@ def _panel_columns(a):
 )
 def pack_columns(a: Block) -> Dense:
     """Form a row of stored column blocks by concatenating its weighted columns."""
-    columns = (weight * part.oriented(part.matrix) for part, weight in _panel_columns(a))
+    columns = (weight * part.in_orientation(part.matrix) for part, weight in _panel_columns(a))
     return dense(kernels.concatenate(tuple(columns), axis=1))
 
 
@@ -755,7 +735,7 @@ def _panel_cross(a):
 )
 def cross_columns(a: Product, forms: Any) -> Dense:
     """Multiply two packed panels as Vᴴ U."""
-    v, u = (stored.oriented(stored.matrix) for stored in forms)
+    v, u = (stored.in_orientation(stored.matrix) for stored in forms)
     return dense(v.conj().T @ u)
 
 
@@ -774,7 +754,7 @@ def _wy_forms(a):
 )
 def apply_compact_wy(a: Product, forms: Any, vector: Array) -> Array:
     """Apply I − U T Vᴴ with T the inverse of I + strictUpper(Vᴴ U)."""
-    u, v, cross = (stored.oriented(stored.matrix) for stored in forms)
+    u, v, cross = (stored.in_orientation(stored.matrix) for stored in forms)
     # Substitution with a unit upper triangle only reads the strict upper entries.
     coordinates = kernels.solve_triangular(cross, v.conj().T @ vector, lower=False, unit=True)
     result = vector - u @ coordinates

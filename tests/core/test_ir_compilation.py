@@ -29,6 +29,25 @@ def _text(program):
     return compact, verbose
 
 
+def test_only_explicit_safety_masks_are_excluded_from_rule_ranking():
+    from structax.ir.trace import checked_input, fragment
+
+    x = ir.Value((5,), np.dtype("float64"))
+    with ir.Builder((x,)) as b:
+        valid = k.ne(x, 0)
+        mask = checked_input(x, valid)
+        branch = k.where(valid, x, 1)
+        status = ir.require(k.all(valid))
+        protected = ir.guard(mask, status)
+        program = b.finish(protected)
+    body, score, *_ = fragment(b.body, (protected,), (), (), x.dtype)
+    _, ordinary, *_ = fragment(b.body, (branch,), (), (), x.dtype)
+    assert int(score.flops) == 0 < int(ordinary.flops)
+    assert int(program.work.flops) >= int(ordinary.flops)
+    for instructions in (body, program.body):
+        assert {"ne", "where", "check"} <= {ins.op for ins in instructions}
+
+
 def test_woodbury_identity_dot_is_absent_from_ssa_work_and_hlo():
     n, rank = 2000, 50
     rng = np.random.default_rng(518)
@@ -52,7 +71,8 @@ def test_woodbury_identity_dot_is_absent_from_ssa_work_and_hlo():
         assert compact.startswith(
             "program(x0: f64[n], x1: f64[n, m], x2: f64[n]) {  # n=2000, m=50"
         )
-        assert "= x0[:, None]" in compact
+        divisor = re.search(r"(%\d+) = where\(%\d+, x0, %\d+\)", compact)
+        assert divisor and f"= {divisor[1]}[:, None]" in compact
         compiled = jax.jit(lambda *arrays: plan.results(_woodbury(*arrays))).lower(*args)
         hlo = compiled.compiler_ir("hlo").as_hlo_text()
         # A [n,k] @ [k,k] dot has a [n,k] result. This plan only needs
@@ -394,11 +414,12 @@ def test_square_solve_dimensions_without_residual_matmul():
     assert str(plan._program).startswith("program(x0: f64[n, n], x1: f64[n]) {  # n=6\n")
 
 
+@pytest.mark.torch
 @pytest.mark.filterwarnings("error:.*functools.lru_cache.*")
 def test_fullgraph_compute_specializes_distinct_matrix_shapes():
     torch = pytest.importorskip("torch")
 
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute
     def spd_system(a, rhs):
         return stx.solve(stx.dense(a, stx.positive_definite), rhs)
@@ -409,6 +430,7 @@ def test_fullgraph_compute_specializes_distinct_matrix_shapes():
         torch.testing.assert_close(spd_system(a, rhs), torch.linalg.solve(a, rhs))
 
 
+@pytest.mark.torch
 @pytest.mark.filterwarnings("error:.*functools.lru_cache.*")
 def test_fullgraph_plan_runs_with_changed_tensor_values():
     torch = pytest.importorskip("torch")

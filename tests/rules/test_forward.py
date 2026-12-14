@@ -252,7 +252,7 @@ def test_joint_exact_and_floating_results_differentiate_only_the_floating_value(
 )
 def forward_diagonal(query: Query):
     """Represent a real diagonal matrix by its equal complex diagonal form."""
-    entries = query.operator.oriented(query.operator.values)
+    entries = query.operator.in_orientation(query.operator.values)
     return forward_query(query, stx.diag(kernels.astype(entries, dtype="complex128")))
 
 
@@ -418,7 +418,7 @@ def test_registry_exports_and_registration():
 
 @pytest.mark.parametrize(
     "first",
-    ["structax.structures.hierarchical", "structax.generic.closure", "structax.generic.norms"],
+    ["structax.families.hierarchical", "structax.generic.closure", "structax.generic.norms"],
 )
 def test_fresh_imports_resolve_lazy_rule_registry(first):
     code = f"""
@@ -428,9 +428,15 @@ from structax import default_rules
 from structax.generic import closure
 from structax.generic.closure_apply import apply_product
 assert closure.apply_product is apply_product
-assert closure.original_action.name == "original_action"
+from structax.calculus.residual import original_action
+assert original_action.name == "original_action"
 assert closure.diagonal_block_parts.__module__ == "structax.calculus.blocks"
-assert all(rule.proof for rule in default_rules)
+proposals = [rule for rule in default_rules if rule.kind == "preconditioner"]
+assert sorted(rule.name for rule in proposals) == [
+    "block_jacobi", "chan", "incomplete_cholesky", "jacobi", "leading_terms", "nearest_kronecker"
+]
+assert all(rule.guarantee == "numerical" and rule.proof is None for rule in proposals)
+assert all(rule.proof for rule in default_rules if rule not in proposals)
 """
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ, timeout=60

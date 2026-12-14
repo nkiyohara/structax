@@ -153,8 +153,10 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
     middle factor may use its inverse; signed or singular middles use a Hermitian
     core shared with the determinant, without inverting the middle. Both A and the small
     matrix `I + w Y A⁻¹ X` must be invertible, which their own solves report when the plan runs.
-    Cancellation in the subtraction is caught by
-    the backward-error check of the solve.
+    The backward-error check measures cancellation in the original system.
+    For a diagonal base and an unweighted update X Y, `Structax.IR.Woodbury.sound`
+    composes the two arithmetic regions across a pivoted core solve and checks
+    the action used for that residual, subject to the local kernel equations.
     """
     base, left, middle, right, weight = weighted_lowrank_parts(a.operand, choice)
     limit = current().dense_entry_limit
@@ -354,5 +356,3 @@ rules = (
     eliminate_block,
     invert_unit_block,
 )
-
-pending = ()

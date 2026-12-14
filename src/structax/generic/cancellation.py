@@ -5,7 +5,7 @@ from functools import reduce
 from operator import matmul
 
 from .. import kernels
-from ..fields import Structured, array_leaves, map_leaves
+from ..fields import PyTreeNode, array_leaves, map_leaves
 from ..ir import Value, ask, guard, verify_promise
 from ..operators import (
     Banded,
@@ -48,7 +48,7 @@ def _same_values(a, b) -> bool:
             return left_src is right_src
         if type(left) is not type(right):
             return False
-        if isinstance(left, Structured):
+        if isinstance(left, PyTreeNode):
             return all(
                 getattr(left, f.name) == getattr(right, f.name)
                 if f.metadata.get("static")

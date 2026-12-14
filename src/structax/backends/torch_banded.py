@@ -157,14 +157,21 @@ def hermitian_banded_eigh(ab, *, vectors=False):
         values = diagonal[order]
         basis = torch.eye(n, dtype=ab.dtype, device=ab.device)[:, order] if vectors else None
     else:
+        # Normalize before squaring the pivot tolerance and computing norms.
+        peak = bands.abs().max()
+        bands = bands / torch.where(peak > 0, peak, 1)
+        diagonal = bands[0].real
         radius = torch.zeros(n, dtype=real, device=ab.device)
         for offset in range(1, width + 1):
             edge = bands[offset, : n - offset].abs()
             radius = radius + torch.nn.functional.pad(edge, (0, offset))
             radius = radius + torch.nn.functional.pad(edge, (offset, 0))
-        scale = (diagonal.abs() + radius).max().clamp(min=torch.finfo(real).tiny)
+        scale = (diagonal.abs() + radius).max().clamp(min=1)
         values = _eigenvalues(bands, radius, scale, eps)
-        basis = _eigenvectors(bands, values, scale, eps) if vectors else None
+        if vectors:
+            basis = _eigenvectors(bands, values, scale, eps)
+            basis = torch.where(peak == 0, torch.eye(n, dtype=ab.dtype, device=ab.device), basis)
+        values = values * peak
     values = torch.where(finite, values, float("nan"))
     if not vectors:
         return values

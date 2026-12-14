@@ -1,5 +1,6 @@
 """Fixed sparse patterns, orderings and symbolic elimination."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
@@ -40,8 +41,6 @@ _ND = (
 
 class SparseOrdering(StrEnum):
     """Symmetric ordering for sparse elimination."""
-
-    __structax_wire_name__ = "structax.structures.sparse_direct.analysis.SparseOrdering"
 
     AMD = "amd"
     NESTED_DISSECTION = "nested_dissection"
@@ -167,10 +166,10 @@ def _coalesced_frobenius_parts(op: StaticSparse):
 
 
 def static_sparse(
-    values,
-    rows,
-    cols,
-    shape,
+    values: Array,
+    rows: Sequence[int],
+    cols: Sequence[int],
+    shape: tuple[int, int],
     *properties: Property,
     ordering: SparseOrdering | str = SparseOrdering.AMD,
     max_nnz: int | None = None,

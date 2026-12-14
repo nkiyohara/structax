@@ -183,7 +183,9 @@ def block_banded(
     return assume(BlockBanded(bands, offsets, blocks), *properties)
 
 
-def block_tridiagonal(diagonal, lower, upper=None, *properties: Property) -> BlockBanded:
+def block_tridiagonal(
+    diagonal: Array, lower: Array, upper: Array | None = None, *properties: Property
+) -> BlockBanded:
     """The block tridiagonal matrix with these diagonal, lower and upper blocks.
 
     For N blocks of order b, solves, `logdet` and the blocks of the inverse inside

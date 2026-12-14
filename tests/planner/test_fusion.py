@@ -512,3 +512,151 @@ def test_pathwise_sample_derivatives_keep_the_independent_root():
     _, forward = jax.jit(lambda t: jax.jvp(loss, (t,), (jnp.ones_like(t),)))(0.0)
     reverse = jax.jit(jax.grad(loss))(0.0)
     np.testing.assert_allclose([forward, reverse], expected, rtol=1e-5)
+
+
+@pytest.fixture
+def fusion_search():
+    from structax.ir import Value
+    from structax.planner.search import _Search
+
+    slot = Value((2, 2), np.dtype("float64"))
+    limits = stx.Limits()
+    engine = _Search(
+        stx.default_rules,
+        limits,
+        (slot,),
+        "numpy",
+        set(),
+        slot.dtype,
+        verify_residuals=True,
+        dense_entry_limit=4,
+    )
+    source = stx.dense(slot)
+    engine.state.egraph.add(source)
+    engine.state.refusals["finished"] = ()
+    return engine, source, slot
+
+
+def test_failed_group_cannot_change_existing_goals_or_rewrite_budget(monkeypatch, fusion_search):
+    engine, source, slot = fusion_search
+    limits = engine.limits
+    engine.state.active["existing"] = []
+    engine.state.saved_forms["retained"] = {}
+    before = tuple(engine.state.egraph._terms)
+
+    def reject(trial, calls, rule, shared):
+        trial.state.rewrite_budget -= 1
+        trial.state.active["existing"].append("temporary")
+        trial.state.refusals["finished"] = ("replaced",)
+        trial.state.saved_forms["retained"]["temporary"] = slot
+        trial.state.varied.add(slot)
+        trial.state.saved_inputs.add(slot)
+        trial.state.readout_limits["temporary"] = 7
+        trial.state.egraph.add(stx.inv(source))
+        raise Unsupported("rejected after expansion")
+
+    monkeypatch.setattr(type(engine), "_fusion_group", reject)
+    assert engine._fusion_trial((), batched_dense_products, None) is None
+    assert engine.state.active == {"existing": []}
+    assert engine.state.refusals == {"finished": ()}
+    assert engine.state.saved_forms == {"retained": {}}
+    assert not engine.state.varied
+    assert engine.state.rewrite_budget == limits.search_budget
+    assert not engine.state.saved_inputs and not engine.state.readout_limits
+    assert tuple(engine.state.egraph._terms) == before
+
+
+def test_accepted_group_publishes_only_finished_state(monkeypatch, fusion_search):
+    engine, source, slot = fusion_search
+    limits = engine.limits
+    lookup = engine.builder().properties
+    original = engine.state.egraph
+    sentinel = object()
+
+    def accept(trial, calls, rule, shared):
+        trial.state.rewrite_budget -= 1
+        trial.state.egraph.add(stx.inv(source))
+        trial.state.saved_inputs.add(slot)
+        return sentinel
+
+    monkeypatch.setattr(type(engine), "_fusion_group", accept)
+    assert engine._fusion_trial((), batched_dense_products, None) is sentinel
+    assert engine.state.refusals["finished"] == ()
+    assert engine.state.rewrite_budget == limits.search_budget - 1
+    assert engine.state.saved_inputs == {slot}
+    assert engine.state.egraph is not original
+    assert len(original._terms) == 1
+    assert len(engine.state.egraph._terms) == 2
+    # A builder created before the commit must consult the accepted graph.
+    lookup(stx.identity(2))
+    assert len(engine.state.egraph._terms) == 3
+    assert len(original._terms) == 1
+
+    def exhaust(trial, calls, rule, shared):
+        trial.state.complete = False
+        trial.state.rewrite_budget = 0
+        return sentinel
+
+    monkeypatch.setattr(type(engine), "_fusion_group", exhaust)
+    with pytest.raises(stx.SearchBudgetExceeded):
+        engine._fusion_trial((), batched_dense_products, None)
+    assert engine.state.rewrite_budget == limits.search_budget - 1
+    assert engine.state.complete
+
+
+def test_group_probes_and_failed_requirements_leave_no_new_terms(fusion_search):
+    from structax.rules.core import properties_of
+
+    engine, source, _ = fusion_search
+    original = engine.state.egraph
+    before = tuple(original._terms)
+
+    def groups(queries, identify):
+        properties_of(stx.inv(source))
+        return ()
+
+    probe = replace(batched_dense_products, groups=groups)
+    assert not tuple(engine._fusion_options(probe, (), None))
+    assert tuple(original._terms) == before
+    required = ((stx.inv(source), stx.positive_definite),)
+    assert engine._fusion_trial((), probe, None, requirements=required) is None
+    assert engine.state.egraph is original
+    assert tuple(original._terms) == before
+
+
+def test_verification_can_reject_a_cheaper_fusion_without_losing_independent_calls():
+    from structax.backends import by_name
+    from structax.ir import run
+    from structax.planner.differentiate import objective
+    from structax.planner.structure import separate_inputs
+    from structax.planner.verification import select_verified
+
+    def require_vector_products(assembled, allowance):
+        products = [i for i in assembled.program.body if i.op == "matmul"]
+        if any(len(i.inputs[1].shape) != 1 for i in products):
+            raise Unsupported("only matrix-vector products have a witness")
+        assert len(products) == 2
+        return assembled.program
+
+    with stx.use_backend("numpy"):
+        matrix = np.arange(32.0 * 48).reshape(32, 48)
+        x, y = np.arange(48.0), np.ones(48)
+        a = stx.dense(matrix)
+        layout, arrays = separate_inputs((a @ x, a @ y))
+        hardware = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
+        program, report = select_verified(
+            layout,
+            stx.default_rules.extend(batched_dense_products),
+            stx.Limits(cost_model=hardware),
+            objective(layout, arrays, arguments=()),
+            require_vector_products,
+            timeout=30,
+            max_attempts=8,
+        )
+        rejected, accepted = report.attempts
+        assert rejected.outcome == "unsupported" and accepted.outcome == "accepted"
+        assert batched_dense_products.name in rejected.rules
+        assert batched_dense_products.name not in accepted.rules
+        assert rejected.estimated_seconds < accepted.estimated_seconds
+        for answer, rhs in zip(run(program, arrays, by_name("numpy")), (x, y), strict=True):
+            np.testing.assert_array_equal(answer.value, matrix @ rhs)

@@ -193,6 +193,7 @@ def test_jax_implicit_derivatives(kind, reverse, complex_values):
             np.testing.assert_allclose(x, y, rtol=3e-11, atol=3e-11)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", ("shift", "sum"))
 @pytest.mark.parametrize("reverse", (False, True))
 @pytest.mark.parametrize("complex_values", (False, True))

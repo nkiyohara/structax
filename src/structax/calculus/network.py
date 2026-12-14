@@ -123,7 +123,7 @@ def _pair_occurrence(environment, fixed, value):
         )
         return operator_scalar(fixed, seed)(value)
     elif isinstance(value, Dense):
-        value = value.oriented(value.matrix).reshape(environment.tensor_shape)
+        value = value.in_orientation(value.matrix).reshape(environment.tensor_shape)
     elif isinstance(value, Diagonal) and environment.inputs == environment.outputs:
         values = value.values
         if value.orientation in ("adjoint", "conjugate"):
@@ -198,8 +198,8 @@ def _mask_matrix_factor(value, active, axis):
         return replace(value, values=kernels.where(active, value.values, 0), properties=frozenset())
     elif isinstance(value, Dense):
         mask = active[:, None] if axis == 0 else active
-        matrix = kernels.where(mask, value.oriented(value.matrix), 0)
-        return replace(value, matrix=value.oriented(matrix), properties=frozenset())
+        matrix = kernels.where(mask, value.in_orientation(value.matrix), 0)
+        return replace(value, matrix=value.in_orientation(matrix), properties=frozenset())
     return None
 
 

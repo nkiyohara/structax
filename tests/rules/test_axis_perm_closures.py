@@ -111,6 +111,7 @@ def test_axis_permutation_jax_transformations():
         )
 
 
+@pytest.mark.torch
 def test_axis_permutation_torch_autograd():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):
@@ -126,6 +127,7 @@ def test_axis_permutation_torch_autograd():
 
 @pytest.mark.parametrize("spectral", [False, True])
 @pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_factored_sandwich_status_and_no_column_loops(float64_backend, spectral, failed):
     xp = float64_backend.array
     rng = np.random.default_rng(921)
@@ -244,6 +246,7 @@ def test_dense_selection_cost_scales_with_selected_dimensions():
             assert prod(products[0].inputs[0].shape) <= n * k
 
 
+@pytest.mark.torch
 def test_selection_jax_and_torch_gradients():
     indices = np.array([3, 1])
     matrix = np.arange(20.0).reshape(5, 4)

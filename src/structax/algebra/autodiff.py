@@ -16,7 +16,7 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..fields import array_leaves
 from .network import TensorNetwork
 from .nodes import TensorNode, Wire
@@ -210,7 +210,7 @@ def _complex(value):
     dtype = value.dtype
     if isinstance(dtype, str) and dtype in ("real", "complex"):
         return dtype == "complex"
-    return canonical_dtype(dtype).kind == "c"
+    return array_dtype(dtype).kind == "c"
 
 
 def _project(network, target):
@@ -353,13 +353,14 @@ def network_vjp(
     indices. Aliases with the same typed cut share the returned network object.
     """
     slots = network_slots(network)
-    requested = set()
+    requested: set[tuple[str, int]] = set()
     for kind, indices in (("factor", nodes), ("wire", wires)):
         if indices is None:
             requested.update(key for key in slots if key[0] == kind)
         else:
             requested.update(_slot(slots, kind, i) for i in indices)
-    fs, ws = {}, {}
+    fs: dict[int, TensorNetwork] = {}
+    ws: dict[int, TensorNetwork] = {}
     if not requested:
         return fs, ws
     seed = _seed(network, cotangent)
@@ -425,16 +426,18 @@ def network_hvp(
     """
     slots = network_slots(network)
     directions = _directions(slots, node_tangents, wire_tangents)
-    fs, ws = {}, {}
+    fs: dict[int, tuple[TensorNetwork, ...]] = {}
+    ws: dict[int, tuple[TensorNetwork, ...]] = {}
     if not slots:
         return fs, ws
     seed = _seed(network, cotangent)
     for keys in _groups(slots):
-        terms = []
+        terms: list[TensorNetwork] = []
         for key in keys:
             f = _as_factor(slots[key], key[1])
             hole = _open_hole(network, key, slots[key])
-            df, dw = {}, {}
+            df: dict[int, Any] = {}
+            dw: dict[int, Any] = {}
             for (kind, i), slot in network_slots(hole).items():
                 storage_id = id(slot_storage(slot))
                 if storage_id in directions:

@@ -1,0 +1,191 @@
+"""Bind local kernel contracts to a closed SSA graph by operand identity."""
+
+from dataclasses import dataclass
+from math import isnan
+
+import numpy as np
+
+from ...errors import Unsupported
+from ...ir import Builder, Instruction, Program, Value
+from ...ir.optimize import Rewrite
+from ._tensor import _shape
+
+
+def require(condition, reason: str) -> None:
+    if not condition:
+        raise Unsupported(f"Expected {reason} in the checked solve")
+
+
+def _same_call(a: Instruction, b: Instruction) -> bool:
+    if a.op != b.op or len(a.inputs) != len(b.inputs) or len(a.outputs) != len(b.outputs):
+        return False
+    if a.static == b.static:
+        return True
+    if a.op != "constant":
+        return False
+    attrs, other = dict(a.static), dict(b.static)
+    x, y = attrs.pop("value"), other.pop("value")
+    return attrs == other and type(x) is float and type(y) is float and isnan(x) and isnan(y)
+
+
+class Graph:
+    """Each result has one producer. Keep all uses of a multi-result call together."""
+
+    def __init__(self, program: Program):
+        self.defs = {out: ins for ins in program.body for out in ins.outputs}
+        self.used: set[Value] = set()
+        self.body = program.body
+
+    def one(self, op: str, **attrs) -> Instruction:
+        candidates = [ins for ins in self.body if ins.op == op and dict(ins.static) == attrs]
+        require(len(candidates) == 1, f"one {op} with attributes {attrs}")
+        (ins,) = candidates
+        self.used.update(ins.outputs)
+        return ins
+
+    def read(self, v: Value, op: str, arity: int, **attrs) -> tuple[Value, ...]:
+        ins = self.defs.get(v)
+        if (
+            ins is None
+            or ins.op != op
+            or len(ins.inputs) != arity
+            or ins.outputs != (v,)
+            or dict(ins.static) != attrs
+            or len(ins.static) != len(attrs)
+        ):
+            raise Unsupported(f"Expected {op} with {arity} operands in the checked solve")
+        self.used.add(v)
+        return ins.inputs
+
+    def literal(self, v: Value, dtype):
+        ins = self.defs.get(v)
+        if ins is None or ins.op != "constant":
+            raise Unsupported("Expected a scalar constant in the checked solve")
+        x = dict(ins.static)["value"]
+        self.read(v, "constant", 0, dtype=dtype, value=x)
+        require(not v.shape and v.dtype == dtype, "a scalar of the declared dtype")
+        return x
+
+    def unguard(self, v: Value) -> Value:
+        require(v.guards, "a nonempty value guard")
+        x, *statuses = self.read(v, "guard", 1 + len(v.guards))
+        require(
+            v.source is (x if x.source is None else x.source)
+            and tuple(statuses) == v.guards
+            and v.dtype == x.dtype
+            and v.shape == x.shape
+            and set(x.guards) <= set(statuses),
+            "a guard preserving its value and all inherited checks",
+        )
+        return x
+
+    def guarded_result(self, raw: Value) -> Value:
+        """Only the guarded solution may enter the correction region."""
+        guards = [i.outputs[0] for i in self.body if i.op == "guard" and i.inputs[0] is raw]
+        require(len(guards) == 1 and self.unguard(guards[0]) is raw, "one guarded substitution")
+        return guards[0]
+
+    def match(
+        self,
+        trace: Builder,
+        roots: tuple[tuple[Value, Value], ...],
+        *,
+        holes: tuple[Value, ...] = (),
+    ) -> dict[Value, Value]:
+        """Match a traced numerical predicate up to sharing, pinning each external input.
+
+        A hole records the SSA register read by the predicate. The caller proves
+        its meaning separately. Compare both outputs of frexp even if one is dead.
+        """
+        rewrite = Rewrite()
+        definitions = {out: ins for ins in rewrite.block(trace.body) for out in ins.outputs}
+        bound: dict[Value, Value] = {}
+        pending = [(rewrite.resolve(pattern), v) for pattern, v in roots]
+        while pending:
+            pattern, actual = pending.pop()
+            if pattern in bound:
+                require(bound[pattern] is actual, "consistent reuse of a predicate operand")
+                continue
+            require(
+                pattern.dtype == actual.dtype and _shape(pattern) == _shape(actual),
+                "matching predicate shapes and dtypes",
+            )
+            if pattern in holes:
+                bound[pattern] = actual
+                continue
+            if pattern not in definitions:
+                require(pattern is actual, "the original operand of the numerical predicate")
+                continue
+            op = definitions[pattern]
+            call = self.defs.get(actual)
+            if call is None or not _same_call(op, call):
+                raise Unsupported(f"Expected {op.op} in the numerical predicate")
+            for x, y in zip(op.outputs, call.outputs, strict=True):
+                require(x.dtype == y.dtype and _shape(x) == _shape(y), "typed predicate results")
+                bound[x] = y
+                self.used.add(y)
+            require(bound[pattern] is actual, f"the correct {op.op} result index")
+            pending.extend(zip(op.inputs, call.inputs, strict=True))
+        require(all(hole in bound for hole in holes), "all numerical predicate operands")
+        return bound
+
+
+@dataclass(frozen=True)
+class Factors:
+    """The SSA operands for the exact contract of `Structax.IR.PivotedSolve.solve`."""
+
+    core: Value
+    projected: Value
+    packed: Value
+    guarded: Value
+    solution: Value
+    rows: Value | None
+    intermediate: Value | None
+
+
+def pivoted_solve(graph: Graph, r: int, m: int, dtype: np.dtype) -> Factors:
+    """Require P A = L U, L Y = P B and U Z = Y to use one LU and one row map."""
+    lu = graph.one("lu")
+    (core,) = lu.inputs
+    packed, pivots = lu.outputs
+    fwd = graph.one("solve_triangular", lower=True, orientation="plain", unit=True)
+    back = graph.one("solve_triangular", lower=False, orientation="plain", unit=False)
+    guarded, permuted = fwd.inputs
+    (y,) = fwd.outputs
+    (z,) = back.outputs
+    projected, rows = graph.read(permuted, "gather", 2)
+    require(
+        graph.unguard(guarded) is packed
+        and back.inputs == (guarded, y)
+        and graph.read(rows, "pivots_to_permutation", 1) == (pivots,),
+        "shared packed factors and the same LU permutation on the right-hand side",
+    )
+    require(
+        all(v.dtype == dtype and _shape(v) == (r, r) for v in (core, packed, guarded))
+        and all(v.dtype == dtype and _shape(v) == (r, m) for v in (projected, permuted, y, z))
+        and all(v.dtype == np.dtype("int32") and _shape(v) == (r,) for v in (pivots, rows)),
+        "square LU factors and a dimension-preserving row permutation",
+    )
+    return Factors(core, projected, packed, guarded, graph.guarded_result(z), rows, None)
+
+
+def cholesky_solve(graph: Graph, r: int, m: int, dtype: np.dtype) -> Factors:
+    """Use the same L in L Y = B and Lᵀ Z = Y, with identity row map."""
+    factor = graph.one("cholesky")
+    (core,) = factor.inputs
+    (packed,) = factor.outputs
+    fwd = graph.one("solve_triangular", lower=True, orientation="plain", unit=False)
+    back = graph.one("solve_triangular", lower=True, orientation="adjoint", unit=False)
+    guarded, projected = fwd.inputs
+    (y,) = fwd.outputs
+    (z,) = back.outputs
+    second, forward = back.inputs
+    require(
+        graph.unguard(guarded) is packed
+        and second is guarded
+        and graph.unguard(forward) is y
+        and all(v.dtype == dtype and _shape(v) == (r, r) for v in (core, packed, guarded))
+        and all(v.dtype == dtype and _shape(v) == (r, m) for v in (projected, y, forward, z)),
+        "two compatible substitutions with one Cholesky factor",
+    )
+    return Factors(core, projected, packed, guarded, graph.guarded_result(z), None, forward)

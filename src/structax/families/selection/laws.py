@@ -83,7 +83,8 @@ def select_diagonal(a: Product) -> Operator:
     """Distinct principal selection of a diagonal is the selected diagonal."""
     left, middle, _ = a.factors
     return diag(
-        k.gather(middle.oriented(middle.checked_values()), left.checked_indices()), *a.properties
+        k.gather(middle.in_orientation(middle.checked_values()), left.checked_indices()),
+        *a.properties,
     )
 
 
@@ -176,10 +177,10 @@ def _slice_stored(a):
     while i + 1 < len(parts):
         left, right = parts[i : i + 2]
         if _row_selection(left) and isinstance(right, Dense):
-            values = k.gather(right.oriented(right.matrix), left.checked_indices())
+            values = k.gather(right.in_orientation(right.matrix), left.checked_indices())
         elif isinstance(left, Dense) and _column_selection(right):
             values = k.transpose(
-                k.gather(k.transpose(left.oriented(left.matrix)), right.checked_indices())
+                k.gather(k.transpose(left.in_orientation(left.matrix)), right.checked_indices())
             )
         else:
             i += 1
@@ -220,7 +221,7 @@ def _kronecker_rows(grid, selection):
     value = None
     for axis, (part, picks) in enumerate(zip(grid.factors, coords, strict=True)):
         if isinstance(part, Dense):
-            rows = k.gather(part.oriented(part.matrix), picks)
+            rows = k.gather(part.in_orientation(part.matrix), picks)
         else:
             columns = k.arange(picks, n=part.shape[1])
             shape = (count, part.shape[1])

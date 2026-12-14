@@ -10,10 +10,9 @@ import numpy as np
 from ... import kernels as k
 from ...backends import backend_of, canonical_dtype
 from ...backends.sketches import pivot_columns, range_svd, thin_pseudoinverse
-from ...calculus.soundness import verify_promises
 from ...fields import array_leaves, map_leaves
 from ...ir import Builder, Value, ask, guard, require, run
-from ...ir.trace import current
+from ...ir.trace import current, verify_promises
 from ...operators import Operator, Selection, dense, diag, guard_operator, operators_in, orthonormal
 from ...properties import assume, positive_semidefinite
 from ...queries import apply, working_precision

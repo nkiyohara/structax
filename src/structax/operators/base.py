@@ -11,7 +11,7 @@ from .. import kernels
 from ..backends import arithmetic_dtype
 from ..errors import Unsupported
 from ..fields import (
-    Structured,
+    PyTreeNode,
     dataclass_fields,
     static,
 )
@@ -56,7 +56,7 @@ def as_tensor_network(operand):
 
 
 @dataclass(frozen=True, repr=False, eq=False, kw_only=True)
-class Operator(Structured, Traversal, OperatorValue):
+class Operator(PyTreeNode, Traversal, OperatorValue):
     """A linear map from 𝔽ⁿ to 𝔽ᵐ, described by how it is built.
 
     Combine operators with `+`, `-`, `@`, scalar `*` and `/`, `.H` and `.T`.
@@ -78,11 +78,6 @@ class Operator(Structured, Traversal, OperatorValue):
 
     @property
     def stored_statuses(self):
-        return self._stored_statuses
-
-    @property
-    def _stored_statuses(self):
-        # compat(v0.4) Allow legacy status hooks during provider migration.
         return tuple(
             getattr(self, f.name)
             for f in dataclass_fields(type(self))
@@ -204,6 +199,8 @@ class Operator(Structured, Traversal, OperatorValue):
 
     def oriented(self, by: "Orientation") -> "Operator":
         """Represent a transpose, adjoint or conjugate without touching storage."""
+        if not isinstance(by, str):
+            raise TypeError("An operator orientation must be a string")
         if by == "plain":
             return self
         if by == "conjugate":
@@ -450,12 +447,6 @@ class Leaf(Operator):
     def _size(self, size):
         return tuple(size[::-1] if self.orientation in ("transpose", "adjoint") else size)
 
-    def oriented(self, by):
-        if isinstance(by, str):
-            return super().oriented(by)
-        # compat(v0.4) Previous spelling for orienting stored arrays.
-        return self.in_orientation(by)
-
     def in_orientation(self, array):
         """Read an operator or its array in this leaf's stored orientation."""
         if isinstance(array, Operator):
@@ -487,7 +478,7 @@ def bounded(a: Operator) -> bool:
             if names is None:
                 names = (item.name for item in fields(part) if not item.metadata.get("static"))
             return part.bounded and all(visit(getattr(part, name)) for name in names)
-        if isinstance(part, Structured):
+        if isinstance(part, PyTreeNode):
             return all(
                 visit(getattr(part, f.name)) for f in fields(part) if not f.metadata.get("static")
             )
@@ -507,7 +498,7 @@ def same(a: Operator, b: Operator) -> bool:
             return True
         if type(left) is not type(right):
             return False
-        if isinstance(left, Structured):
+        if isinstance(left, PyTreeNode):
             return all(
                 getattr(left, field.name) == getattr(right, field.name)
                 if field.metadata.get("static")

@@ -129,7 +129,7 @@ def apply_symplectic_form(a: SymplecticForm, vector):
 
 def _verify_dense(a):
     dtype = logabsdet(a).output_spec(frozenset())[1]
-    entries = kernels.astype(a.oriented(a.matrix), dtype=dtype)
+    entries = kernels.astype(a.in_orientation(a.matrix), dtype=dtype)
     m = int(a.shape[0]) // 2
     if not m:
         return verify_promise(symplectic, a, kernels.all(kernels.isfinite(entries)))
@@ -156,7 +156,7 @@ def _certificates(a):
             and isinstance(h := _hamiltonian_factor(part), Dense)
             and hermitian in properties_of(h)
         ):
-            entries = h.oriented(h.matrix)
+            entries = h.in_orientation(h.matrix)
             tolerance = checks.tolerance(h.shape[0], entries.dtype)
             yield verify_promise(
                 hermitian,

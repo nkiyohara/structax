@@ -1,0 +1,280 @@
+"""Require successful pytest reports for cases that can disappear during selection."""
+
+import argparse
+from collections import defaultdict
+from pathlib import Path
+from xml.etree import ElementTree
+
+SSA = "tests.architecture.test_ssa_interpretation"
+TYPED_IR = "tests.architecture.test_typed_ir"
+WOODBURY = "tests.architecture.test_woodbury_ir"
+LEAN = "tests.architecture.test_lean"
+VERIFIED = "tests.architecture.test_verified_planning"
+CHECKED = "tests.architecture.test_checked_solve"
+BOUNDS = "tests.architecture.test_error_bounds"
+PRODUCTS = "tests.architecture.test_product_bounds"
+PUBLIC = "tests.architecture.test_public_api"
+JOINT = "tests.planner.test_joint_planning"
+CAPTURE = "tests.backends.test_torch_compile_contracts"
+PYTREES = "tests.backends.test_pytree_vmap"
+
+
+def public_cases(adapter):
+    return {
+        (PUBLIC, f"test_each_public_namespace_lists_exactly_its_curated_names[interop.{adapter}]"),
+        (PUBLIC, f"test_every_public_name_resolves[interop.{adapter}]"),
+        (PUBLIC, f"test_no_submodule_shares_a_name_with_its_package_attribute[{adapter}]"),
+    }
+
+
+# This minimum is independent of the pytest collection and the installed packages.
+REQUIRED = {
+    "rules": {
+        ("tests.rules.test_fuzz", f"{name}[{seed}]")
+        for name in (
+            "test_every_answer_is_right_or_refused",
+            "test_structured_queries_match_dense_references",
+        )
+        for seed in range(6)
+    },
+    "torch": {
+        *public_cases("torch"),
+        (JOINT, "test_traced_builder_tracks_aliases_and_many_to_one_edges[torch]"),
+        *(
+            (
+                JOINT,
+                f"test_scaled_solve_prices_theta_and_differentiates_both_inputs[torch-{compiled}]",
+            )
+            for compiled in (False, True)
+        ),
+        *(
+            (
+                JOINT,
+                f"test_public_joint_product_keeps_unselected_matrix_gradients[torch-{compiled}-{tensor}]",
+            )
+            for compiled in (False, True)
+            for tensor in (False, True)
+        ),
+        (PUBLIC, "test_backends_keep_one_pytree_layout_per_backend"),
+        ("tests.core.test_backend_registration_contracts", "test_registered_lifecycle[torch]"),
+        (CAPTURE, "test_independent_plan_compilation_budgets_are_enforced"),
+        (
+            "tests.core.test_pairwise_contracts",
+            "test_torch_fullgraph_many_compute_functions_and_bound_methods",
+        ),
+        (CAPTURE, "test_parallel_compilation_of_one_builder_keeps_inputs_separate"),
+        (CAPTURE, "test_argnums_excludes_the_bound_receiver_in_eager_and_compiled_calls"),
+        (CAPTURE, "test_compiled_builder_rejects_untracked_or_cyclic_state_before_execution"),
+        *(
+            (CAPTURE, f"{name}[{compiler}]")
+            for name in (
+                "test_one_compiled_caller_switches_plans_with_the_same_signature",
+                "test_each_compilation_owns_its_opaque_inputs",
+                "test_compiled_builder_reads_changed_fields_inside_plain_records",
+                "test_compiled_builder_reads_device_dtype_and_post_init_tensors",
+                "test_compiled_builder_tracks_operator_literals_and_shared_storage",
+                "test_compiled_joint_builder_reads_current_defaults",
+            )
+            for compiler in ("eager", "aot_eager")
+        ),
+        (PYTREES, "test_registry_order_preserves_mapping_keys_and_independent_slots"),
+        (PYTREES, "test_static_fields_stay_out_of_children_and_literal_keys_are_exact[torch]"),
+        (PYTREES, "test_registry_translation_rejects_a_missing_foreign_node"),
+        *(
+            (PYTREES, f"test_shared_slots_survive_cross_registry_placeholder_roundtrips[{source}]")
+            for source in ("jax", "torch")
+        ),
+        *(
+            (
+                "tests.architecture.test_kernel_tables",
+                f"test_kernel_inventory_is_order_independent[torch-{first}]",
+            )
+            for first in (False, True)
+        ),
+        *(
+            (
+                "tests.architecture.test_out_of_tree_extensions",
+                f"test_isolation_after_import_and_compilation[{order}-torch]",
+            )
+            for order in ("base-first", "extension-first")
+        ),
+    },
+    "integrations": {
+        *public_cases("equinox"),
+        *public_cases("flax"),
+        *public_cases("lineax"),
+        (PUBLIC, "test_every_public_name_resolves[interop]"),
+        (
+            "tests.backends.test_flax_interop",
+            "test_space_round_trips_selected_state_and_complete_model",
+        ),
+    },
+    "lean": {
+        (WOODBURY, "test_changed_residual_failure_code_is_rejected"),
+        (WOODBURY, "test_lu_does_not_infer_positive_definiteness_from_determinant_sign"),
+        *(
+            (WOODBURY, f"test_pair_rebinds_factors_and_checks_aliases[{route}]")
+            for route in ("lu", "cholesky")
+        ),
+        (WOODBURY, "test_joint_gram_example_and_independent_failures"),
+        (WOODBURY, "test_joint_lu_parity_reversed_after_reload"),
+        (WOODBURY, "test_lean_rejects_joint_arithmetic_and_status_mutations"),
+        (WOODBURY, "test_logdet_requires_no_successful_solve"),
+        *(
+            (WOODBURY, f"test_malformed_pair_cannot_reach_checker[{fault}]")
+            for fault in (
+                "coefficient",
+                "factor",
+                "permutation",
+                "sign_threshold",
+                "safe_log",
+                "positive_base",
+                "finite_log",
+                "finite_guard",
+                "forward",
+                "substitution",
+                "pivot_axis",
+                "adjoint",
+            )
+        ),
+        (WOODBURY, "test_pivoted_example_and_column_failures"),
+        (WOODBURY, "test_shared_transpose_after_reload"),
+        (WOODBURY, "test_lean_refuses_well_typed_woodbury_mutations"),
+        (WOODBURY, "test_kernel_contracts_imply_the_original_column_equation"),
+        *(
+            (WOODBURY, f"test_malformed_solve_cannot_reach_checker[{fault}]")
+            for fault in (
+                "permutation",
+                "triangular",
+                "diagonal",
+                "diagnostic",
+                "threshold",
+                "sentinel",
+                "finite",
+                "pivot",
+                "residual_input",
+                "recomputed",
+                "columns",
+            )
+        ),
+        (TYPED_IR, "test_dense_action_example"),
+        (TYPED_IR, "test_reloaded_shared_program_preserves_column_failures"),
+        (TYPED_IR, "test_complex_orientation_and_rounded_weight"),
+        (TYPED_IR, "test_symbolic_size_needs_no_coordinate_expansion"),
+        (TYPED_IR, "test_lean_decides_false_on_modified_final_programs"),
+        (TYPED_IR, "test_wrong_output_order_cannot_issue_an_executable"),
+        (TYPED_IR, "test_consume_agreement_as_matrix_and_column_equalities"),
+        (TYPED_IR, "test_out_of_scope_and_wrong_rank_cannot_elaborate"),
+        (TYPED_IR, "test_unsupported_input_contracts_have_no_fallback"),
+        *(
+            (TYPED_IR, f"test_malformed_boundary_is_rejected_before_lean[{mutation}]")
+            for mutation in ("column", "nan", "guard", "constant", "dtype", "scope")
+        ),
+        (LEAN, "test_unused_premise_is_an_error"),
+        (LEAN, "test_caller_supplies_the_singleton_solve_condition"),
+        *(
+            (LEAN, f"test_generated_proofs_cannot_mute_a_diagnostic[{option}]")
+            for option in ("linter.unusedVariables", "warningAsError")
+        ),
+        *(
+            (LEAN, f"test_factoring_past_an_unrelated_summand[{product}]")
+            for product in ("matmul", "kronecker")
+        ),
+        (SSA, "test_compiled_renderings_agree_with_the_index_equation"),
+        (SSA, "test_symbolic_ignored_axes_after_a_multiaxis_reduction"),
+        (SSA, "test_literal_uses_recorded_float32_bits_and_no_entries_of_like"),
+        (SSA, "test_finite_literal_that_overflows_its_storage_is_rejected"),
+        (PRODUCTS, "test_product_example"),
+        (PRODUCTS, "test_surrogate_residual_cannot_certify_the_original_solve"),
+        (PRODUCTS, "test_mixed_outputs_share_observations_but_keep_every_edge"),
+        (PRODUCTS, "test_cheaper_product_missing_a_factor_is_rejected"),
+        (PRODUCTS, "test_missing_or_changed_observations_cannot_pass"),
+        (PRODUCTS, "test_product_gaps_and_correlated_probes_stay_explicit"),
+        *(
+            (PRODUCTS, f"test_product_of_two_rounded_values_after_reload[{dtype}]")
+            for dtype in ("float32", "float64")
+        ),
+        *(
+            (PRODUCTS, f"test_lean_requires_original_product_and_observation_sites[{part}]")
+            for part in ("operand", "witness", "premise")
+        ),
+        *(
+            (PRODUCTS, f"test_unbound_product_is_refused_before_lean[{part}]")
+            for part in ("slice", "mask", "finite", "unit")
+        ),
+        (BOUNDS, "test_bound_coverage_records_emission_and_per_root_gaps"),
+        (BOUNDS, "test_solve_and_product_implications"),
+        (BOUNDS, "test_shared_bounds_require_identical_operands_and_output"),
+        (BOUNDS, "test_diagonal_product_keeps_multiplicity_in_the_original_system"),
+        *(
+            (BOUNDS, f"test_returned_bits_bound_the_actual_error_after_reload[{dtype}]")
+            for dtype in ("float32", "float64")
+        ),
+        *(
+            (BOUNDS, f"test_lean_rejects_broken_term_or_implication[{case}]")
+            for case in ("broadcast", "premise", "implication", "index")
+        ),
+        *(
+            (BOUNDS, f"test_query_factors_and_guards_are_bound_independently[{case}]")
+            for case in ("multiplicity", "guard", "order")
+        ),
+        (VERIFIED, "test_selection_matches_individually_checked_programs[forward]"),
+        (VERIFIED, "test_selection_matches_individually_checked_programs[joint]"),
+        (VERIFIED, "test_no_acceptable_program_cannot_fall_back"),
+        (VERIFIED, "test_joint_rejects_all_unverified_forward_candidates"),
+        (VERIFIED, "test_scope_is_bound_even_when_the_program_is_identical"),
+        *(
+            (VERIFIED, f"test_no_checker_or_timeout_never_executes[{failure}]")
+            for failure in ("missing", "not_ready", "no_confirmation", "timeout")
+        ),
+        (VERIFIED, "test_equal_cost_distinct_obligations_survive"),
+        (VERIFIED, "test_shared_execution_checks_each_output_once"),
+        (VERIFIED, "test_selected_output_keeps_shared_rhs_in_its_original_slot"),
+        (VERIFIED, "test_another_outputs_rhs_cannot_satisfy_the_equation"),
+        (VERIFIED, "test_timeout_on_cheaper_policy_leaves_optimality_open"),
+        (VERIFIED, "test_expired_global_deadline_cannot_issue_a_plan"),
+        (VERIFIED, "test_joint_never_silently_drops_the_derivative_requirement"),
+        (VERIFIED, "test_verified_planning_example"),
+        (VERIFIED, "test_bound_operand_pricing_is_independent_of_the_forward_proof"),
+        (CHECKED, "test_checked_theorem_may_not_add_premises"),
+        (CHECKED, "test_checked_alternative_reciprocal_uses_original_equation"),
+        (CHECKED, "test_example_with_a_built_lean_project"),
+        (CHECKED, "test_checked_solve_runs_the_verified_program_after_loading"),
+        (CHECKED, "test_doubled_solve_with_original_theorem_is_rejected"),
+        (CHECKED, "test_checked_column_recomputes_error_from_returned_bits"),
+        *(
+            (CHECKED, f"test_checker_failure_cannot_issue_an_executable[{failure}]")
+            for failure in ("missing", "timeout", "empty", "rejected")
+        ),
+    },
+}
+# CI also exercises the optional adapter. Publishing requires the same Lean
+# cases without introducing a dependency on a particular integration.
+REQUIRED["lineax"] = REQUIRED["lean"] | {
+    ("tests.backends.test_lineax", "test_to_lineax_works_under_jit_and_grad")
+}
+
+
+def violations(report, required):
+    outcomes = defaultdict(list)
+    for case in ElementTree.parse(report).iter("testcase"):
+        key = case.get("classname"), case.get("name")
+        if key in required:
+            status = next(
+                (child.tag for child in case if child.tag in {"skipped", "failure", "error"}),
+                "passed",
+            )
+            outcomes[key].append(status)
+    for key in sorted(required):
+        if outcomes[key] != ["passed"]:
+            yield f"{'::'.join(key)}: {', '.join(outcomes[key]) or 'missing'}"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("group", choices=REQUIRED)
+    parser.add_argument("report", type=Path)
+    args = parser.parse_args()
+    problems = list(violations(args.report, REQUIRED[args.group]))
+    if problems:
+        raise SystemExit("Required tests must pass exactly once:\n" + "\n".join(problems))

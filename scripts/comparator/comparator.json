@@ -1,0 +1,24 @@
+{
+  "challenge_module": "StructaxContracts",
+  "solution_module": "StructaxContracts",
+  "theorem_names": [
+    "Structax.CheckedSolve.bounds_of_solve",
+    "Structax.CheckedProduct.bounds_of_product",
+    "Output0.checked",
+    "Output0.bounded",
+    "Output1.checked",
+    "Output1.bounded",
+    "plan_certificate_0",
+    "symbolic_action",
+    "Structax.IR.sound",
+    "Typed.checked",
+    "Structax.IR.PivotedSolve.solve",
+    "Structax.IR.Woodbury.sound",
+    "Update.checked",
+    "Structax.IR.Woodbury.Joint.logdet",
+    "Structax.IR.Woodbury.Joint.sound",
+    "LUPair.checked",
+    "GramPair.checked"
+  ],
+  "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
+}

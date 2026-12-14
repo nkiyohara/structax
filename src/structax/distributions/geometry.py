@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .. import kernels
+from .._domain import stop_gradient
 from ..api import factor
-from ..backends import canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..checks import column_norm, tolerance
 from ..fields import array_leaves
 from ..functions.matrix_functions import fractional_matrix_power
@@ -56,7 +57,6 @@ from ._common import (
     _replace,
     _result,
     _shift_columns,
-    _stop_gradient,
     _unmeasured,
     _worst,
 )
@@ -157,7 +157,7 @@ def _polar_alignment(left, right):
         scale = kernels.max(kernels.abs(x))
         return x / kernels.where(scale > 0, scale, 1)
 
-    cross = _adjoint(normalized(_stop_gradient(right))) @ normalized(_stop_gradient(left))
+    cross = _adjoint(normalized(stop_gradient(right))) @ normalized(stop_gradient(left))
     u, sigma, vh = kernels.svd(cross)
     # Positivity is exact for SPD roots. Use the pair's working precision to
     # decide whether the polar factor is numerically resolved.
@@ -200,11 +200,7 @@ def _geometry_axes(model: Gaussian):
     # such signs to one axis, preserving the product even for invalid data.
     first_diagonal = None
     for axis in operator.factors:
-        if (
-            isinstance(axis, Diagonal)
-            and axis.shape[0]
-            and canonical_dtype(axis.values).kind != "c"
-        ):
+        if isinstance(axis, Diagonal) and axis.shape[0] and array_dtype(axis.values).kind != "c":
             values = _array(axis.values)
             axis_sign = kernels.where(values[0] < 0, -1, 1)
             sign = sign * axis_sign
@@ -226,7 +222,7 @@ def _geometry_diagonal(model: Gaussian, like, *, scalar_dtype=None):
     if scalar is None:
         if not isinstance(operator, Diagonal):
             return None
-        values = _array(operator.oriented(operator.values))
+        values = _array(operator.in_orientation(operator.values))
     else:
         dtype = scalar_dtype or working_precision(operator, like)
         scalar = scalar * kernels.ones((), dtype=dtype, like=like)
@@ -331,10 +327,10 @@ def _transport_pairs(model: Gaussian, other, left_like, right_like):
         isotropic = left_diagonal if left_scalar else right_diagonal
         general, like = (other, right_like) if left_scalar else (model, left_like)
         basis, parts = _geometry_matrix_root(general, like)
-        u, singular, vh = kernels.svd(_stop_gradient(basis))
+        u, singular, vh = kernels.svd(stop_gradient(basis))
         # The spectral loss gives equal weights to repeated singular values.
         # Attach its derivative in a fixed singular basis.
-        delta = basis - _stop_gradient(basis)
+        delta = basis - stop_gradient(basis)
         singular = singular + kernels.sum(u * (delta @ _adjoint(vh)), axis=0)
         spectrum = _result(singular)
         scalar = kernels.broadcast_to(isotropic.value, shape=spectrum.value.shape)

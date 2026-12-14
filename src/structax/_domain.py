@@ -3,7 +3,7 @@
 import numpy as np
 from array_api_compat import array_namespace
 
-from .backends import canonical_dtype, native_backend_of
+from .backends import array_dtype, backend_of, canonical_dtype, native_backend_of
 from .operators import dense, identity, kron, kron_sum
 from .result import Status
 
@@ -14,6 +14,15 @@ def adjoint(x):
 
 def stop_gradient(x):
     return native_backend_of(x).stop_gradient(x)
+
+
+def sample_key(key, like):
+    """Normalize one explicit seed or native generator for a domain sampler."""
+    if key is None:
+        raise ValueError("sample requires an explicit random key")
+    key = backend_of(like).sample_key(key, like=like)
+    canonical_dtype(key, key=True)
+    return key
 
 
 def eye_like(n, like):
@@ -29,7 +38,7 @@ def default_rtol(dtype, scale=1):
 def entry_scale(x, *, axis=None, keepdims=False):
     """Largest absolute real or imaginary component, before any norm or squaring."""
     xp = array_namespace(x)
-    if canonical_dtype(x).kind == "c":
+    if array_dtype(x).kind == "c":
         magnitude = xp.maximum(xp.abs(xp.real(x)), xp.abs(xp.imag(x)))
     else:
         magnitude = xp.abs(x)

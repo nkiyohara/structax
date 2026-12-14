@@ -7,7 +7,7 @@ derivative programs (see `jax_linear`), so `jax.jvp` runs the tangent program an
 `jax.lax.map`.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from functools import partial
 from operator import index as integer_index
 
@@ -21,16 +21,18 @@ from jax.custom_batching import custom_vmap
 from jax.experimental import io_callback
 
 from ..errors import Unsupported
-from ..fields import is_structure, literal_key, shared_leaves
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, sum_squares
+from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
 from .jax_linear import linear
-from .jax_loops import conjugate_gradient, map_slices
+from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
 from .krylov import Krylov
+from .pytree import Literal as _Literal
+from .pytree import Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
+from .table import Capability, array_capability
 
 
 def physical_dtype(dtype):
@@ -229,11 +231,20 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
     rows = jnp.arange(n)
     distances = jnp.arange(1, width + 1)
     eps = jnp.finfo(ab.real.dtype).eps
+    if width == 0 or n == 0:
+        order = jnp.argsort(ab[0].real, stable=True)
+        values = ab[0].real[order]
+        return (values, jnp.eye(n, dtype=ab.dtype)[:, order]) if vectors else values
+    # Work at unit scale so a Sturm pole has a representable replacement
+    # and inverse iteration can safely normalize even at extreme exponents.
+    ab = jnp.where(jnp.arange(width + 1)[:, None] + rows < n, ab, 0)
+    peak = jnp.max(jnp.abs(ab))
+    ab = ab / jnp.where(peak > 0, peak, 1)
     radius = jnp.zeros(n, dtype=ab.real.dtype)
     for offset in range(1, width + 1):
         edge = jnp.abs(ab[offset, : n - offset])
         radius = radius.at[: n - offset].add(edge).at[offset:].add(edge)
-    scale = jnp.maximum(jnp.max(jnp.abs(ab[0].real) + radius), jnp.finfo(ab.real.dtype).tiny)
+    scale = jnp.maximum(jnp.max(jnp.abs(ab[0].real) + radius), 1)
 
     def factor(shift):
         def step(j, packed):
@@ -256,10 +267,7 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
 
         return jax.lax.fori_loop(0, n, step, jnp.zeros_like(ab))
 
-    if width == 0:
-        order = jnp.argsort(ab[0].real, stable=True)
-        values = ab[0].real[order]
-    elif width == 1:
+    if width == 1:
         values = la.eigh_tridiagonal(ab[0].real, jnp.abs(ab[1, :-1]), eigvals_only=True)
     else:
         lo = jnp.full(n, jnp.min(ab[0].real - radius) - eps * scale * n)
@@ -273,10 +281,9 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
 
         low, high = jax.lax.fori_loop(0, 80, bisect, (lo, hi))
         values = low + (high - low) / 2
+    values = jnp.where(peak == 0, 0, values)
     if not vectors:
-        return values
-    if width == 0:
-        return values, jnp.eye(n, dtype=ab.dtype)[:, order]
+        return values * peak
 
     def substitute(packed, rhs):
         def forward(j, value):
@@ -319,7 +326,7 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
         return basis.at[:, j].set(vector)
 
     basis = jax.lax.fori_loop(0, n, eigenvector, jnp.zeros((n, n), dtype=ab.dtype))
-    return values, basis
+    return values * peak, jnp.where(peak == 0, jnp.eye(n, dtype=ab.dtype), basis)
 
 
 def _fft(a, *, axis=0, inverse=False):
@@ -440,7 +447,7 @@ class _TangentTree:
         )
 
 
-_registered = set()
+_registered: set[type] = set()
 _bands = Recurrences(jnp, jax.lax.scan, asarray=jnp.asarray)
 _krylov = Krylov(
     jnp,
@@ -452,29 +459,7 @@ _krylov = Krylov(
 )
 
 
-# Static nodes preserve the paths through mixed fields such as weights=(1, array).
-# The type is part of the structure, so the literals 1 and 1.0 have distinct trees.
-@jax.tree_util.register_static
-@dataclass(frozen=True)
-class _Literal:
-    value: object = field(compare=False)
-    key: object = field(init=False)
-
-    def __post_init__(self):
-        object.__setattr__(self, "key", literal_key(self.value))
-
-
-def _map_field(function, value, path=()):
-    if not isinstance(value, (tuple, list, dict)):
-        return function(path, value)
-    children, tree = jax.tree_util.tree_flatten_with_path(value, is_leaf=lambda v: v is not value)
-    if children and not children[0][0]:  # An unregistered container subclass is a leaf.
-        return function(path, value)
-    mapped = [_map_field(function, child, path + suffix) for suffix, child in children]
-    # Container-valued replacements in aliased array slots must keep their identity.
-    if all(result is child for result, (_, child) in zip(mapped, children, strict=True)):
-        return value
-    return tree.unflatten(mapped)
+jax.tree_util.register_static(_Literal)
 
 
 class JAX(Backend):
@@ -485,7 +470,77 @@ class JAX(Backend):
         initialize_kernels(self, _krylov, physical_dtype, scan=jax.lax.scan)
 
     name = "jax"
+    key_shape = (2,)
+    key_dtype = np.uint32
+    checkpointed_repeat = staticmethod(checkpointed_repeat)
+    map_slices = staticmethod(map_slices)
+    shared_input_hint = (
+        " Under jax.jit, each occurrence of a passed array becomes its own value. "
+        "Build the queries from the shared array inside the jitted function, "
+        "then call stx.compute(queries) or plan(queries)."
+    )
+
+    @staticmethod
+    def trace_inputs(build, inputs):
+        """Run a pure query builder and report its storage dependencies."""
+        from .jax_provenance import trace_inputs
+
+        return trace_inputs(build, inputs)
+
+    @staticmethod
+    def sum_dtype(dtype):
+        return np.dtype(jax.dtypes.canonicalize_dtype(Backend.sum_dtype(dtype)))
+
+    @staticmethod
+    def literal_source(value):
+        return value
+
+    execution = Capability("native", True, True, True, True)
+
+    @staticmethod
+    def native_capability(name):
+        if name == "_semiseparable_associative_scan":
+            return Capability("primitive", True, True, None, None)
+        capability = array_capability(name)
+        if name == "sum" or (capability.batched and capability.differentiated):
+            return replace(
+                capability,
+                batched=True,
+                differentiated=True,
+                combinations=frozenset({("compiled", "batched", "differentiated")}),
+            )
+        return capability
+
+    compiler = staticmethod(jax.jit)
+
+    @staticmethod
+    def bind_host_input(value, dtype):
+        return jnp.asarray(value, dtype=value.dtype if dtype == "key" else dtype)
+
+    @staticmethod
+    def require_storage_dtype(dtype):
+        if jax.dtypes.canonicalize_dtype(dtype) != dtype:
+            raise ValueError(f"Enable JAX x64 (jax_enable_x64) for dtype {dtype}")
+
+    def selection_indices(self, indices, largest, *, like):
+        if largest > np.iinfo(jax.dtypes.canonicalize_dtype(indices.dtype)).max:
+            raise ValueError("JAX needs jax_enable_x64 for indices outside the 32-bit range")
+        return self.put_on_device(indices, getattr(like, "device", None))
+
+    @staticmethod
+    def put_on_device(value, device):
+        if isinstance(device, str):
+            platform, _, ordinal = device.partition(":")
+            device = jax.devices(platform)[int(ordinal or 0)]
+        return jax.device_put(value, device=device)
+
+    @staticmethod
+    def synchronize(value):
+        value.block_until_ready()
+
+    supports_implicit_ad = True
     stop_gradient = staticmethod(jax.lax.stop_gradient)
+    polygamma = staticmethod(special.polygamma)
     gammaln = staticmethod(special.gammaln)
 
     @staticmethod
@@ -516,6 +571,9 @@ class JAX(Backend):
         device = None if isinstance(x, jax.core.Tracer) else JAX.device_of(like)
         return jnp.asarray(x, dtype=dtype, device=device)
 
+    def accumulation_dtype(self, dtype, *, like):
+        return physical_dtype(super().accumulation_dtype(dtype, like=like))
+
     @staticmethod
     def sample_key(key, *, like):
         return jax.random.key(key) if isinstance(key, (int, np.integer)) else key
@@ -523,6 +581,22 @@ class JAX(Backend):
     @staticmethod
     def random_gamma(key, concentration, shape, dtype):
         return jax.random.gamma(key, concentration, shape=shape, dtype=dtype)
+
+    tree_flatten = staticmethod(jax.tree.flatten)
+    tree_map = staticmethod(jax.tree.map)
+
+    @staticmethod
+    def is_differentiated(value):
+        return isinstance(value, jax.core.Tracer)
+
+    @staticmethod
+    def state_array(value):
+        if is_torch_array(value):
+            raise TypeError("State leaves must use the same array backend")
+        return jnp.asarray(value)
+
+    def map_leading(self, function, arguments, axes, *, count, like):
+        return jax.vmap(function, in_axes=axes)(*arguments)
 
     @staticmethod
     def split_args(tree):
@@ -626,6 +700,7 @@ class JAX(Backend):
         ),
         "one_hot": lambda i, *, n, dtype: jax.nn.one_hot(i, int(n), dtype=dtype),
         "transpose": jnp.transpose,
+        "prefix_sum": lambda x: jnp.cumsum(x, axis=0, dtype=x.dtype),
         "flip": lambda x, *, axis=0: jnp.flip(x, axis=axis),
         "pad": lambda x, *, before=0, after=0: jnp.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)
@@ -666,6 +741,18 @@ class JAX(Backend):
         "check": _check,
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }
+
+    def apply_jvp(self, value, tangent, *inputs):
+        wrapped = jax.custom_jvp(value)
+
+        @wrapped.defjvp
+        def derivative(args, directions):
+            result = wrapped(*args)
+            _, outputs = _TangentTree.from_primals(result)
+            changes = tangent(args, directions, result)
+            return result, outputs.unpack(outputs.pack(changes))
+
+        return wrapped(*inputs)
 
     def implicit(self, value, *, vjp, jvp=None, linearize_pullback=False):
         wrapped = jax.custom_jvp(value)
@@ -758,72 +845,17 @@ class JAX(Backend):
         jax.debug.callback(verify, status)
 
     def register(self, kind, data, static):
-        from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of
-
         if kind in _registered:
             return
+        registration = Registration(kind, data, static, jax.tree.flatten, jax.tree_util.PyTreeDef)
 
         def flatten(node):
-            layout = pytree_layout_of(node, "jax")
+            children, context = registration.flatten(node)
+            if registration.shared:
+                keys = map(jax.tree_util.FlattenedIndexKey, range(len(children)))
+            else:
+                keys = map(jax.tree_util.GetAttrKey, data)
+            return tuple(zip(keys, children, strict=True)), context
 
-            def encode(name, path, value):
-                static_leaf = is_structure(value) and (
-                    layout is None or (name, path) in layout.literals
-                )
-                return _Literal(value) if static_leaf else value
-
-            children = tuple(
-                (
-                    jax.tree_util.GetAttrKey(name),
-                    _map_field(lambda path, v: encode(name, path, v), getattr(node, name)),
-                )
-                for name in data
-            )
-            metadata = tuple(_Literal(getattr(node, name)) for name in static)
-            if getattr(kind, "_preserve_sharing", False):
-                values = tuple(value for _, value in children)
-                if layout is None:
-                    leaves, tree = jax.tree.flatten(values, is_leaf=lambda value: value is None)
-                    indices = None
-                else:
-                    # A dynamic slot can now contain a PyTree itself (including None).
-                    tree = layout.tree
-                    leaves = tree.flatten_up_to(values)
-                    indices = layout.sharing
-                leaves, indices = shared_leaves(leaves, indices)
-                children = tuple(
-                    (jax.tree_util.FlattenedIndexKey(i), v) for i, v in enumerate(leaves)
-                )
-                metadata = metadata, tree, indices
-            return children, (metadata, RetainedLayout(pytree_layout_of(node, "torch")))
-
-        def unflatten(context, children):
-            metadata, torch_layout = context
-            # Transforms can put arbitrary placeholders in array fields. Keep only the
-            # original literals static and leave constructors to callers building operators.
-            node = object.__new__(kind)
-            tree = indices = None
-            if getattr(kind, "_preserve_sharing", False):
-                metadata, tree, indices = metadata
-                leaves = tuple(children)
-                children = tree.unflatten([leaves[i] for i in indices])
-            literals = set()
-
-            def decode(name, path, value):
-                if isinstance(value, _Literal):
-                    literals.add((name, path))
-                    return value.value
-                return value
-
-            for name, metadata_value in zip(static, metadata, strict=True):
-                object.__setattr__(node, name, metadata_value.value)
-            for name, child in zip(data, children, strict=True):
-                value = _map_field(lambda path, v: decode(name, path, v), child)
-                object.__setattr__(node, name, value)
-            if torch_layout.layout is not None:
-                attach_pytree_layout(node, "torch", torch_layout.layout)
-            attach_pytree_layout(node, "jax", PyTreeLayout(frozenset(literals), tree, indices))
-            return node
-
-        jax.tree_util.register_pytree_with_keys(kind, flatten, unflatten)
+        jax.tree_util.register_pytree_with_keys(kind, flatten, registration.unflatten)
         _registered.add(kind)

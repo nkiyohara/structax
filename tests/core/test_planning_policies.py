@@ -130,6 +130,7 @@ def test_fixed_point_direct_derivative_budget(setting):
 
 
 @pytest.mark.parametrize("bad", [-1.0, np.inf, np.nan])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_dynamic_scalar_guards(backend, bad):
     array = backend.array
     operator = curvature.gauss_newton(stx.dense(array(np.eye(2))), damping=array(bad))
@@ -138,6 +139,26 @@ def test_dynamic_scalar_guards(backend, bad):
     assert np.isnan(np.asarray(answer.value)).all()
     jacobian = curvature.layer_norm_jacobian(array([1.0, 2.0]), eps=array(bad))
     assert stx.results(stx.dense_entries(jacobian)).status == stx.Status.VIOLATED
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_zero_residual_cannot_rescue_a_singular_diagonal(backend):
+    diagonal = stx.diag(backend.array([1.0, 0.0, 2.0]))
+    rhs = backend.array([[1.0, 1.0], [0.0, 1.0], [2.0, 2.0]])
+    result = stx.results(stx.solve(diagonal, rhs))
+    np.testing.assert_array_equal(result.status, [stx.Status.UNRESOLVED] * 2)
+    np.testing.assert_allclose(result.diagnostics.residual_norm, [0.0, 1.0])
+    assert np.isnan(np.asarray(result.value)).all()
+
+
+@pytest.mark.parametrize("builder", [curvature.layer_norm_jacobian, curvature.rms_norm_jacobian])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_zero_normalization_scale_stays_unresolved(backend, builder):
+    x = backend.array(np.zeros(3, dtype=np.float32))
+    answer = stx.results(stx.dense_entries(builder(x, eps=0.0)))
+    assert answer.status == stx.Status.UNRESOLVED
+    assert answer.value.dtype == x.dtype
+    assert np.isnan(np.asarray(answer.value)).all()
 
 
 @pytest.mark.parametrize("count", [True, 1.5, -1])
@@ -154,7 +175,7 @@ def test_target_protocol_is_checked_at_construction():
         name = "target"
         __hash__ = None
 
-        def estimate(self, *args, **kwargs):
+        def price(self, cost):
             return 0
 
     with pytest.raises(TypeError, match="hashable"):

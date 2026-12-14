@@ -18,7 +18,7 @@ from structax.algebra import (
     Wire,
     evaluate_dense,
 )
-from structax.structures.lti_state_space import lti_state_space
+from structax.families.lti_state_space import lti_state_space
 
 atom = TensorNetwork.from_array
 
@@ -30,6 +30,15 @@ def space(*sizes):
 def matrix(x, **kwargs):
     m, n = x.shape
     return atom(x, Signature(inputs=space(n), outputs=space(m)), **kwargs)
+
+
+def test_generator_dtype_tracks_storage_in_both_orientations():
+    stored = np.array([[1 + 2j, 3]], dtype=np.complex64)
+    network = matrix(stored)
+    for view in (network, network.H):
+        (generator,) = view.generators
+        assert generator.value is stored
+        assert generator.dtype == np.dtype(np.complex64)
 
 
 def test_tensor_space_size_is_the_product_of_axis_sizes():
@@ -267,6 +276,35 @@ def test_canonical_composition_and_interchange():
     ab, ba = a.trace().tensor_product(b.trace()), b.trace().tensor_product(a.trace())
     assert ab.structural_key == ba.structural_key
     assert [id(f.value) for f in ab.nodes] == [id(f.value) for f in ba.nodes]
+
+
+def test_nested_operator_twins_follow_definition_order():
+    from structax import ir, kernels
+
+    with stx.use_backend("numpy"):
+        n = kernels.Poly.symbol("n", 3)
+        x, y = (ir.Value((n,), np.dtype("float64")) for _ in range(2))
+        left, right = stx.inv(stx.diag(x)), stx.inv(stx.diag(y))
+        # Keep the objects fixed. Reversing the input slots must reverse the
+        # canonical order of indistinguishable nodes, regardless of allocator order.
+        for first, second in ((left, right), (right, left)):
+            slots = (first.operand.values, second.operand.values)
+            with ir.Builder(slots):
+                for a, b in ((left, right), (right, left)):
+                    graph = atom(a).multiply(atom(b))
+                    assert tuple(f.value.operand.values for f in graph.nodes) == slots
+
+
+def test_nested_operator_orientation_breaks_storage_ties():
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([2.0, 5.0]))
+        direct, transposed = stx.inv(d), stx.inv(d.T)
+        for left, right in ((direct, transposed), (transposed, direct)):
+            graph = atom(left).multiply(atom(right))
+            assert [f.value.operand.orientation for f in graph.nodes] == ["plain", "transpose"]
+            np.testing.assert_array_equal(
+                stx.compute(graph @ np.eye(2)), np.diag((1 / d.values) ** 2)
+            )
 
 
 def test_fused_weights_use_the_contraction_precision():

@@ -83,7 +83,7 @@ def contract_network(a: TensorNetwork, choice) -> Array:
     return emit_contraction(inline_products(a, dense_only=True), choice)
 
 
-@reduction(DenseEntries, proof="Structax.Algebra.matrix_cut_invariant")
+@reduction(DenseEntries, proof="Structax.TensorCut.row_major_reshape")
 def dense_entries_from_network(a: TensorNetwork) -> Array:
     """Read the contracted tensor in its flattened matrix coordinates."""
     return ask(TensorEntries(operator=a)).reshape(a.shape)
@@ -130,7 +130,7 @@ def _wire_tucker_action(a, modes, x):
 
 
 def _wire_star_normal(basis, x):
-    factors = basis._star_factors(basis._star_incidence(), x.dtype)
+    factors = basis._star_factors(basis.star_incidence(), x.dtype)
     rows, cols, weights, rank = factors
     limit = current().dense_entry_limit
     if rows and limit is not None and rank**2 > limit:
@@ -164,7 +164,7 @@ def _rowwise_star_action(rows, cols, weights, rank, x):
 
 def _rowwise_gram(a):
     if isinstance(a, TensorNetwork):
-        basis = a._gram_factor()
+        basis = a.gram_factor()
         if basis is not None and rowwise_layout(basis) is not None:
             return basis, identity(basis.shape[0], dtype=basis.dtype)
         return None
@@ -217,14 +217,14 @@ def rowwise_gram_diagonal_tangent(query, value, d):
 
 
 def _spider_map(a):
-    return a.as_axis_permutation() is not None or a._star_incidence() is not None
+    return a.as_axis_permutation() is not None or a.star_incidence() is not None
 
 
 def _spider_action(a, rhs):
     x = rhs if rhs.ndim == 2 else rhs[:, None]
     if (order := a.as_axis_permutation()) is not None:
         return permute_action(x, a.inputs.shape, order)
-    rows, cols, weights, rank = a._star_factors(a._star_incidence(), x.dtype)
+    rows, cols, weights, rank = a._star_factors(a.star_incidence(), x.dtype)
     if (rows is None and len(cols) > 1) or (cols is None and len(rows) > 1):
         return _rowwise_star_action(rows, cols, weights, rank, x)
     return apply_star(rows, cols, weights, rank, a.shape, x)
@@ -234,14 +234,14 @@ def _factored_action(a, rhs):
     if (part := _wire_operator(a)) is not None:
         return ask(apply(part, rhs), per_column=True)
     x = rhs if rhs.ndim == 2 else rhs[:, None]
-    if (basis := a._gram_factor()) is not None:
+    if (basis := a.gram_factor()) is not None:
         return _wire_star_normal(basis, x)
-    if (tucker := a._tucker_modes) is not None:
+    if (tucker := a.tucker_modes) is not None:
         return _wire_tucker_action(a, tucker, x)
     if (basis := a._tucker_gram_factor()) is not None:
-        image = _wire_tucker_action(basis, basis._tucker_modes, x)
+        image = _wire_tucker_action(basis, basis.tucker_modes, x)
         adjoint = basis.H
-        return _wire_tucker_action(adjoint, adjoint._tucker_modes, image)
+        return _wire_tucker_action(adjoint, adjoint.tucker_modes, image)
     raise Unsupported("the network has no recognized factored action")
 
 
@@ -323,8 +323,8 @@ def quadratic_wire_contraction(a: TensorNetwork, vector: Array) -> Array:
 
 
 def _star_gram(a):
-    basis = a._gram_factor()
-    if basis is not None and (layout := basis._star_incidence()) is not None:
+    basis = a.gram_factor()
+    if basis is not None and (layout := basis.star_incidence()) is not None:
         return basis, layout
     return None
 
@@ -514,14 +514,14 @@ def _star_squared_norm(a, layout):
 
 @reduction(
     Norm,
-    where=lambda a: a._star_incidence() is not None,
+    where=lambda a: a.star_incidence() is not None,
     proof="Structax.Hypergraph.network_wire_gram",
 )
 def norm_star_wires(a: TensorNetwork, ord: str | int) -> Array:
     """Compute the Frobenius norm in rank coordinates without forming the tensor."""
     if ord != "fro":
         raise Unsupported("mode Gram matrices compute the Frobenius norm")
-    squared, exponent, statuses = _star_squared_norm(a, a._star_incidence())
+    squared, exponent, statuses = _star_squared_norm(a, a.star_incidence())
     value = as_original(k.ldexp(k.sqrt(k.maximum(squared, 0)), exponent), real_dtype(a))
     return guard(value, *statuses, require(k.eq(squared, 0) | (value > 0)))
 
@@ -620,7 +620,7 @@ def norm_tensor_network(a: TensorNetwork, ord: str | int) -> Any:
 def _tensor_gram_basis(a):
     if a._coefficients:
         return None
-    return a._gram_factor() or a._tucker_gram_factor()
+    return a.gram_factor() or a._tucker_gram_factor()
 
 
 def _tensor_sample_shape(a, num_samples):

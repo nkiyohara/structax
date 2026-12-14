@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 
 from ... import kernels
+from ...calculus.factorizations import diagonal_values
 from ...calculus.selection_patterns import contraction_ranges, selection_sandwich
 from ...ir import ask
 from ...operators import (
@@ -43,7 +44,7 @@ def contract_selection(a: Product) -> Operator:
     indices = selection.checked_indices()
     middle = a.factors[1:-1]
     if len(middle) == 1 and isinstance(middle[0], Diagonal):
-        weights = middle[0].oriented(middle[0].values)
+        weights = middle[0].in_orientation(middle[0].values)
     elif middle and not all(isinstance(part, Identity) for part in middle):
         ones = kernels.ones(
             indices.shape, dtype=diagonal(a).output_spec(frozenset())[1], like=indices
@@ -60,22 +61,30 @@ def contract_selection(a: Product) -> Operator:
     return diag(kernels.scatter_add(weights, indices, n=selection.n), *a.properties)
 
 
+def _contractions(a):
+    return tuple(
+        factored_forms.diagonal.of(reduce(matmul, a.factors[start:stop]))
+        for start, stop in contraction_ranges(a)
+    )
+
+
 @reduction(
     Apply,
     batchable=True,
+    forms=_contractions,
     where=lambda a: next(contraction_ranges(a), None) is not None,
     proof="Structax.Structured.apply_selection_contraction",
 )
-def apply_selection_contraction(a: Product, vector: Array) -> Array:
+def apply_selection_contraction(a: Product, forms: Any, vector: Array, *, requests: Any) -> Array:
     """Apply the disjoint diagonal selection contractions in a product by associativity."""
     factors = a.factors
     end = len(factors)
-    for start, stop in reversed(tuple(contraction_ranges(a))):
+    contractions = zip(contraction_ranges(a), forms, requests, strict=True)
+    for (start, stop), form, request in reversed(tuple(contractions)):
         if stop < end:
             vector = ask(apply(reduce(matmul, factors[stop:end]), vector), per_column=True)
-        contraction = reduce(matmul, factors[start:stop])
-        entries = ask(diagonal(contraction))
-        if contraction.dtype is None:
+        entries = diagonal_values(form)
+        if request.operators.dtype is None:
             entries = kernels.astype(entries, dtype=vector.dtype)
         vector = diag(entries).matvec(vector)
         end = start

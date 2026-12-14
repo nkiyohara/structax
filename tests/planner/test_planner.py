@@ -43,16 +43,23 @@ def test_reduction_choices_have_their_own_subqueries_cost_and_refusals():
         return kernels.sum(ask(stx.diagonal(a)))
 
     query = stx.trace(stx.diag(np.array([3.0, 4.0])))
+    # Applying a structured operator to all unit columns really does
+    # materialize it. The cheaper diagonal choice needs no such allowance.
+    with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+        stx.plan(query, rules=Rules((trace_by, closure.apply_leaf)))
+    diagonal = Rules((trace_by, closure.apply_leaf, closure.diagonal_stored))
+    assert stx.compute(query, rules=diagonal, limits=stx.Limits(max_dense_entries=0)) == 7
+    permitted = stx.Limits(max_dense_entries=4)
     for routes, label in (
         ((closure.apply_leaf, closure.diagonal_stored), "stored diagonal"),
         ((closure.apply_leaf,), "unit columns"),
     ):
-        plan = stx.plan(query, rules=Rules((trace_by, *routes)))
+        plan = stx.plan(query, rules=Rules((trace_by, *routes)), limits=permitted)
         assert f"trace_by  (K)  [{label}: K]" in plan.explain()
         assert plan(query) == 7
 
     with pytest.raises(stx.PlanningError) as failed:
-        stx.plan(query, rules=Rules((trace_by,)))
+        stx.plan(query, rules=Rules((trace_by,)), limits=permitted)
     assert "trace_by [unit columns: K]: needs apply(…)" in str(failed.value)
     assert "trace_by [stored diagonal: K]: needs diagonal(…)" in str(failed.value)
 
@@ -372,6 +379,7 @@ def test_a_missing_backend_kernel_inside_a_region_is_refused_during_planning():
         stx.plan(query, rules=Rules((mapped_trace,)))
 
 
+@pytest.mark.torch
 def test_directional_rule_runs_on_torch_and_respects_limits():
     torch = pytest.importorskip("torch")
 
@@ -418,6 +426,7 @@ def test_nested_mapped_subqueries_keep_their_parameters_out_of_the_outer_capture
     np.testing.assert_allclose(plan(query), np.trace(matrix))
 
 
+@pytest.mark.torch
 def test_factor_and_its_status_use_the_operator_backend_with_or_without_a_factorization():
     torch = pytest.importorskip("torch")
     diagonal = torch.tensor([2.0, 3.0], dtype=torch.float64)
@@ -523,6 +532,7 @@ def test_factor_pytrees_preserve_shared_arrays_and_differentiate_the_original():
     np.testing.assert_allclose(gradient[1], expected_rhs)
 
 
+@pytest.mark.torch
 def test_torch_factor_pytree_keeps_shared_storage_when_leaves_are_transformed():
     torch = pytest.importorskip("torch")
     from torch.utils._pytree import tree_flatten, tree_unflatten
@@ -680,7 +690,7 @@ def test_stack_slices_both_operator_inputs_and_rhs_and_checks_the_original_actio
 
 @pytest.mark.parametrize("kind", ["lti", "semiseparable"])
 def test_stack_uses_per_block_shapes_for_validated_operators(kind):
-    from structax.structures.lti_state_space import lti_state_space
+    from structax.families.lti_state_space import lti_state_space
 
     diagonal = jax.numpy.ones((2, 3))
     generators = jax.numpy.ones((2, 3, 1))
@@ -1104,6 +1114,7 @@ def test_factory_array_namespace_is_static():
     np.testing.assert_allclose(stx.compute(query), 1 / np.asarray(entries), rtol=1e-12)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", ["operator", "array", "default", "coefficient"])
 def test_torch_captured_preconditioners(kind):
     torch = pytest.importorskip("torch")

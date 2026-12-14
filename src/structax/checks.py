@@ -11,20 +11,18 @@ from typing import Any
 import numpy as np
 
 from . import kernels as k
-from .backends import canonical_dtype, working_dtype
-from .kernels.declare import inexact
+from .backends import canonical_dtype
+from .backends.accuracy import Accuracy
 
 Array = Any
 
 
-def tolerance(n: int, dtype: Any, c: float = 8.0) -> float:
-    """`c · n · ε` for the working precision of `dtype`."""
-    dtype = canonical_dtype(dtype)
-    if dtype.kind in "biu":
-        dtype = working_dtype(dtype)
-        if dtype == "real":
-            dtype = canonical_dtype(k.constant(value=0, dtype="real"))
-    return c * int(n) * np.finfo(dtype).eps
+_accuracy = Accuracy(k, canonical_dtype, lambda: canonical_dtype(k.constant(value=0, dtype="real")))
+tolerance = _accuracy.tolerance
+backward_error = _accuracy.backward_error
+backward_error_metrics = _accuracy.backward_error_metrics
+within_tolerance = _accuracy.within_tolerance
+scaled_length = _accuracy.scaled_length
 
 
 def hermitian(a: Array) -> Array:
@@ -39,42 +37,6 @@ def hermitian(a: Array) -> Array:
     return k.all(error <= tolerance(a.shape[0], a.dtype) * k.max(k.component_abs(scaled)))
 
 
-def backward_error(a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
-    """‖b − A x‖ / (norm ‖x‖ + ‖b‖) per column, in the 2-norm, with 0/0 = 0,
-    where a lower bound on ‖A‖ gives an upper bound on the relative joint
-    backward error. With `norm=None`, the action already evaluated provides
-    the directional lower estimate ‖Ax‖ ≤ ‖A‖ ‖x‖.
-    """
-    return backward_error_metrics(a_x, x, b, norm)[0]
-
-
-def backward_error_metrics(a_x: Array, x: Array, b: Array, norm: Array | None):
-    """Return backward error, residual norm and RHS norm from one residual evaluation.
-
-    The norms are unscaled physical 2-norms, per column. No operator action or
-    additional norm reduction is performed; the error retains overflow-safe scaling.
-    """
-    residual, rhs_norm, exponent = _scaled_residual(a_x, b)
-    residual_norm, original_rhs_norm = k.ldexp(residual, exponent), k.ldexp(rhs_norm, exponent)
-    if norm is None:
-        power, length = scaled_length(a_x)
-        bound = k.ldexp(length, power - exponent)
-    else:
-        power, length = scaled_length(x)
-        if np.isscalar(norm):
-            norm = _scalar_like(norm, length)
-        fraction, norm_power = k.frexp(norm)
-        fraction = k.where(k.isfinite(norm), fraction, float("nan"))
-        length = length * fraction
-        power = power + norm_power - exponent
-        # Put a large bound in its own units before adding or dividing.
-        shift = k.where(k.eq(length, 0), 0, k.maximum(power, 0))
-        bound = k.ldexp(length, power - shift)
-        residual = k.ldexp(residual, -shift)
-        rhs_norm = k.ldexp(rhs_norm, -shift)
-    return k.div(residual, _nonzero(bound + rhs_norm)), residual_norm, original_rhs_norm
-
-
 def joint_backward_error_bound(a_x: Array, x: Array, b: Array, bounds):
     """Upper bound on joint backward error using the original checked action.
 
@@ -82,60 +44,24 @@ def joint_backward_error_bound(a_x: Array, x: Array, b: Array, bounds):
     supplied lower endpoint may tighten that estimate. The upper endpoint
     cannot certify an upper bound on the ratio. This is an exact-arithmetic
     implication conditional on the supplied action and norm evidence.
+
+    `Structax.ErrorBounds.joint_backward` gives separate matrix and RHS
+    perturbations for a single column. Other denominators change the claim.
+    `Structax.ErrorBounds.rhs_backward` uses only the RHS norm.
+    `Structax.ErrorBounds.matrix_backward` gives a rank-one correction and
+    `Structax.ErrorBounds.matrix_relative` bounds it relative to the operator.
+    `Structax.ErrorBounds.matrix_of_rhs` gives the weaker factor ε/(1−ε)
+    when only the RHS-relative test passes.
+
+    A solution error bound also needs stability. `Structax.ErrorBounds.forward`
+    uses a bounded left inverse. `Structax.ErrorBounds.forward_coercive` uses
+    a positive lower bound on the Hermitian part. These extra premises are
+    outside this floating-point diagnostic.
     """
     directional = backward_error(a_x, x, b, None)
     if bounds.lower is None:
         return directional
     return -k.maximum(-directional, -backward_error(a_x, x, b, bounds.lower))
-
-
-def within_tolerance(a_x: Array, b: Array, rtol: float, atol: float) -> Array:
-    """Whether ‖b − A x‖ ≤ rtol ‖b‖ + atol per column, computed with the same scaling
-    as `backward_error` so that very small and very large systems behave alike."""
-    if isinstance(rtol, (int, float)) and isinstance(atol, (int, float)) and rtol == atol == 0:
-        return k.all(k.logical_and(k.isfinite(a_x), k.eq(a_x, b)), axis=0)
-    residual, rhs_norm, exponent = _scaled_residual(a_x, b)
-    absolute = _scalar_like(atol, rhs_norm)
-    threshold = k.add(k.mul(rtol, rhs_norm), k.ldexp(absolute, -exponent))
-    return k.logical_and(k.isfinite(residual), k.le(residual, threshold))
-
-
-def _scalar_like(value, array):
-    return k.ones((), dtype=canonical_dtype(array), like=array) * value
-
-
-def _scaled_residual(a_x, b):
-    dtype = inexact(a_x, b)
-    if canonical_dtype(b).kind in "biu":
-        b = k.astype(b, dtype=dtype)
-    if canonical_dtype(a_x).kind in "biu":
-        a_x = k.astype(a_x, dtype=dtype)
-    b_max = _column_max(b)
-    _, exponent = k.frexp(k.maximum(b_max, _column_max(a_x)))
-    # A common binary scale keeps adjacent inputs distinct and opposite extremes finite.
-    difference = k.sub(k.ldexp(b, -exponent), k.ldexp(a_x, -exponent))
-    r_power, r_length = scaled_length(difference)
-    b_power, b_length = scaled_length(b, b_max)
-    return k.ldexp(r_length, r_power), k.ldexp(b_length, b_power - exponent), exponent
-
-
-def _column_max(x):
-    magnitude = k.component_abs(x) if canonical_dtype(x).kind == "c" else k.abs(x)
-    return (k.max if int(x.shape[0]) else k.sum)(magnitude, axis=0)
-
-
-def _nonzero(x):
-    return k.where(k.eq(x, 0), 1, x)
-
-
-def scaled_length(x, largest=None):
-    """The binary exponent and the Euclidean length in units of that power, per column."""
-    # Safe scaling before summing squares: Blue (1978), Anderson (2017, Algorithm 978).
-    if largest is None:
-        largest = _column_max(x)
-    _, exponent = k.frexp(largest)
-    unit = k.ldexp(x, -exponent)
-    return exponent, k.sqrt(k.sum_squares(unit))
 
 
 def column_norm(x):

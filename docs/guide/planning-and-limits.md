@@ -186,6 +186,93 @@ calls run through `jax.jit` or `torch.compile`. Operators pass through the `jax.
 boundary like any pytree, so a function can take `K` as an argument, as above, or build
 it inside from arrays.
 
+## Choosing the optimization objective
+
+By default, `optimize="forward"` chooses a plan for evaluating your function.
+Structax plans derivatives on demand and can reuse the chosen factors. This
+keeps ordinary inference free of derivative planning and dependency tracing.
+
+If you expect a backward pass, `optimize="joint"` prices evaluation plus one
+reverse pass. A plan that forms a shared product once can cost more to
+evaluate and save work across several right-hand sides in reverse.
+
+| Request | Reverse work included in plan selection |
+|---|---|
+| `optimize="forward"` | None |
+| `optimize="joint"` | All differentiable inputs |
+| `optimize="joint", argnums=0` on a builder | Inputs that depend on its first parameter |
+| `optimize="joint", argnums=(0, 2)` on a builder | Inputs that depend on the first or third parameter |
+| `optimize="joint", wrt=(b,)` on a query | The bound array `b` |
+| `optimize="joint"` and an empty tuple for the selector | None, with a separate joint cache entry |
+
+`argnums` counts parameters from zero in the declared signature. A single
+integer and a one-element tuple have the same meaning. Passing keywords in
+a different order keeps their positions. A bound method starts at the first
+parameter after its receiver. Each variadic parameter counts as one container.
+
+Here the first parameter is `theta`. The diagonal depends on it through an
+exponential. The plan prices its reverse work, and the derivative with
+respect to `b` is still available.
+
+```python
+import jax
+import jax.numpy as jnp
+import structax as stx
+
+
+@stx.compute(optimize="joint", argnums=0)
+def solve_scaled(theta, b):
+    return stx.solve(stx.diag(jnp.exp(theta)), b)
+
+
+theta = jnp.log(jnp.array([2.0, 4.0]))
+b = jnp.array([6.0, 8.0])
+plan = solve_scaled.plan(theta, b)
+assert plan.objective.argnums == (0,)
+assert plan.objective.selected == (0,)
+db = jax.grad(lambda rhs: solve_scaled(theta, rhs).sum())(b)
+assert jnp.allclose(db, jnp.array([0.5, 0.25]))
+
+K = stx.diag(jnp.exp(theta))
+rhs_plan = stx.plan(stx.solve(K, b), optimize="joint", wrt=(b,))
+assert rhs_plan.joint_cost.selected == (1,)
+```
+
+For a query, pass an operator such as `K` or its bound array leaves.
+A constructed query has no builder signature, so `wrt` matches operands by
+identity. An equal copy or an earlier input like `theta` has no link to the
+already constructed diagonal. Invalid positions, selectors with no
+differentiable arrays and selectors on the forward objective raise
+`ValueError`. Keys, indices and statuses are excluded.
+
+Keep builders pure. Structax traces JAX equations and observes PyTorch
+tensor operations, retaining all paths to shared arrays in nested arguments.
+A derived slot can depend on several parameters. For opaque calculations,
+including derived NumPy arrays, a nonempty request expands to include
+potentially affected slots. Inspect `plan.explain()` for the request, paths,
+widening and effective slots. A JAX builder that needs concrete host values
+may run again in eager mode. For compiled code, use traceable array operations.
+
+The joint score uses combined FLOPs or estimated seconds with a hardware
+profile. It counts shared work once and charges the selected reverse work
+against FLOP, storage and column-loop limits. The derivative estimate covers
+the Structax program beginning at its input slots. Outer operations like
+`exp` remain in the framework. A request for a derivative report, such as
+`plan.cost(derivative="forward")` for a JVP, is independent of this score.
+The hint never stops a supported gradient. An unselected derivative may
+need more resources than the selected one.
+
+Selection compares generated feasible programs. For up to ten tensor operands
+the joint search retains feasible contraction orders within the search budget.
+Larger networks use greedy contraction. Exhausting the budget raises
+`SearchBudgetExceeded`. If no generated plan can serve the selected reverse
+pass within limits, planning fails. Measured tuning (`tune=True`) is available
+only for the forward objective.
+
+Plans with the same effective slots can share a compiled program while
+retaining their own explanations. Saved plans use schema 3. Recreate older
+plan files from the original queries. Saved operators still use schema 2.
+
 ## Reading `explain`
 
 [`plan.explain()`](../reference/planning.md) prints the rule tree, then each rule's
@@ -374,14 +461,14 @@ print(stx.plan(queries).cost())
 ```text
 stage       |                                                    flops |                  stored entries | depth
 factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
-solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 4 n + 7 | 6 m n + 2 m^2 + 13 m + 3 n + 14 |    34
-logdet(K)   |                                           5 m + 8 n + 30 |                  3 m + 5 n + 41 |    43
+solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 14 |    35
+logdet(K)   |                                           5 m + 6 n + 30 |                  3 m + 3 n + 41 |    41
 checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  28633 |           5323 |    23
-solve(K, y) | 246183 |          19286 |    34
-logdet(K)   |    742 |            481 |    43
+solve(K, y) | 246247 |          19350 |    35
+logdet(K)   |    614 |            353 |    41
 checks      | 184363 |          41017 |    66
 ```
 
@@ -447,6 +534,10 @@ cannot answer  solve(K, y), logdet(K)
 For a poorly conditioned float32 solve, pass
 `limits=stx.Limits(working_dtype="float64")` to `stx.plan` or `@stx.compute`.
 The plan widens intermediate work and casts the answer back to its query dtype.
+With verification enabled, the residual and backward error describe the rounded
+answer. The plan evaluates the original equation in working precision and uses
+the answer dtype for default tolerances. A cast can invalidate one column while
+the other columns remain usable.
 Input derivatives retain their input dtypes. Widening cannot recover information
 lost before the call. Enable `jax_enable_x64` before planning on JAX. A request
 for unsupported double precision raises a planning error.
@@ -464,6 +555,9 @@ uses a structured diagonal query, which can be cheap for `diag + low_rank`,
 a stored $J^\mathsf{T}J+\lambda I$, banded matrices and block diagonals.
 A matrix-free Jacobian may lack an affordable diagonal. Other candidates include
 block Jacobi and Chan's circulant approximation for Toeplitz matrices.
+For each feasible inverse, the planner prices preparation once and variable
+work per iteration with the selected cost model. All candidates use the same
+iteration budget. A cheaper step can still take more iterations to converge.
 Inspect `plan.explain()` to see which candidate was selected.
 `stx.CG(preconditioner=None)` disables automatic preconditioning.
 

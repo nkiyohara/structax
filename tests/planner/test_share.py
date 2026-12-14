@@ -94,6 +94,10 @@ def test_local_fragment_substitution_and_explicit_search_outcomes():
         assert repeated_fragments(plan._graph)
         assert int(plan._program.work.flops) == 329
         np.testing.assert_allclose(np.stack(plan(queries)), expected)
+        capped = stx.plan(queries, rules=rules, limits=stx.Limits(max_flops=329))
+        assert int(capped._program.work.flops) == 329
+        with pytest.raises(stx.PlanningError, match="max_flops"):
+            stx.plan(queries, rules=rules, limits=stx.Limits(max_flops=328))
         proved = select_dag(plan._graph)
         assert proved.proved and not proved.exhausted
         records = uses(proved.assembled)
@@ -121,3 +125,45 @@ def test_latency_profile_can_stack_columns_without_coupling_status():
         for i, r in enumerate(records):
             if i != 3:
                 np.testing.assert_allclose(r.unwrap(), expected[i])
+
+
+def test_fragments_follow_views_across_different_query_types():
+    from structax import kernels
+    from structax.operators import Product
+    from structax.planner.share import repeated_fragments
+    from structax.queries import DiagonalEntries, Trace
+    from structax.rules import Rules, reduction
+
+    def terms(a):
+        left, right = a.factors
+        return left.matrix * right.matrix.T
+
+    @reduction(DiagonalEntries)
+    def diagonal(a: Product, offset: int):
+        return kernels.sum(terms(a), axis=1)
+
+    @reduction(Trace)
+    def trace(a: Product):
+        return kernels.sum(terms(a))
+
+    @reduction(Trace)
+    def transposed_trace(a: Product):
+        left, right = a.factors
+        return kernels.sum(left.matrix.T * right.matrix)
+
+    rng = np.random.default_rng(47)
+    a, b = rng.normal(size=(2, 4, 4))
+    rules = Rules((transposed_trace, trace, diagonal))
+    with stx.use_backend("numpy"):
+        op = stx.dense(a) @ stx.dense(b)
+        queries = stx.trace(op), stx.diagonal(op)
+        plan = stx.plan(queries, rules=rules)
+        assert repeated_fragments(plan._graph)
+        value, entries = plan(queries)
+        np.testing.assert_allclose(value, np.trace(a @ b))
+        np.testing.assert_allclose(entries, np.diag(a @ b))
+        assert sum(i.op == "mul" for i in plan._program.body) == 1
+
+        other = stx.dense(a.copy()) @ stx.dense(b)
+        independent = stx.plan((stx.trace(op), stx.diagonal(other)), rules=rules)
+        assert not repeated_fragments(independent._graph)

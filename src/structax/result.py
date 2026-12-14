@@ -12,8 +12,9 @@ to inspect the status array alongside the value. `OK` means:
   you wrote it;
 - for a quantity read from factors, such as a log determinant: every factor used was
   resolved in working precision, and every promise the plan could verify held;
-- for an estimator you named: the estimate was computed, and `standard_error` says how
-  good it is.
+- for an estimator you named, the estimate was computed. Sampling uncertainty can be
+  unknown even when the estimate is finite. In particular, randomized XTrace and XDiag
+  report the spread of correlated samples in `sample_spread` and NaN in `standard_error`.
 
 A status is about the whole answer, or, with several right-hand sides, about each
 column, when the method keeps the columns apart.
@@ -25,48 +26,83 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 """
 
 import enum
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
-from typing import Any, Generic, Literal, TypeVar
+from dataclasses import field as dataclass_field
+from typing import Any, Generic, Literal, Protocol, TypeVar
 
 import numpy as np
-from array_api_compat import is_jax_array
 from array_api_compat import numpy as np_api
 
 from .errors import NumericalError
-from .fields import Structured, copy_structure, is_structure, map_container, static, status_field
+from .fields import (
+    PyTreeNode,
+    copy_structure,
+    dataclass_fields,
+    is_structure,
+    map_container,
+    static,
+    status_metadata,
+)
 
 Array = Any
 T = TypeVar("T")
 
 
-class ResultRuntime:
-    """Array operations supplied by the executing backend package.
-
-    Plain NumPy results also work before a backend has been imported.
-    """
-
-    tree = None
-    array_namespace = staticmethod(lambda *args: np_api)
-    canonical_dtype = staticmethod(np.dtype)
-    is_torch_array = staticmethod(lambda x: False)
-    is_concrete = staticmethod(lambda x: True)
-    is_compiling = staticmethod(lambda: False)
-    asarray = staticmethod(lambda x, *, like: np.asarray(x))
+class _Host:
+    """Operations needed before backend registration for plain NumPy results."""
 
     @staticmethod
-    def native_backend_of(value):
-        return ResultRuntime
+    def is_concrete(value):
+        return True
 
     @staticmethod
-    def checkify(status, message):
-        raise RuntimeError("checkify requires the JAX backend")
+    def is_compiling():
+        return False
+
+    @staticmethod
+    def asarray(x, *, like):
+        return np.asarray(x)
 
     @staticmethod
     def assert_status(status, message, fail):
         code = np.max(status, initial=0)
         if code:
             fail(code)
+
+
+def _no_checkify(status, message):
+    raise RuntimeError("checkify requires the JAX backend")
+
+
+class _Trees(Protocol):
+    def tree_leaves(self, tree: Any, is_leaf: Callable | None = None) -> list[Any]: ...
+    def tree_flatten_with_path(
+        self, tree: Any, is_leaf: Callable | None = None
+    ) -> tuple[list[tuple[Any, Any]], Any]: ...
+    def keystr(self, keys: Any) -> str: ...
+    def tree_unflatten(self, treedef: Any, leaves: Any) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ResultRuntime:
+    """Backend operations installed as a single immutable result policy."""
+
+    native_backend_of: Callable[[Any], Any] = lambda value: _Host
+    array_namespace: Callable[..., Any] = lambda *args: np_api
+    canonical_dtype: Callable[[Any], np.dtype | str] = np.dtype
+    status_reference: Callable[[Any], Any] = lambda codes: None
+    tree: _Trees | None = None
+    checkify: Callable[[Any, str], None] = _no_checkify
+
+
+_runtime = ResultRuntime()
+
+
+def install_result_runtime(runtime: ResultRuntime) -> None:
+    """Publish a complete policy when loading the backend registry."""
+    global _runtime
+    _runtime = runtime
 
 
 class Status(enum.IntEnum):
@@ -102,7 +138,7 @@ def _failed_status(code, diagnostics=None, path=None):
 
 
 def _dtype(value):
-    return ResultRuntime.canonical_dtype(value if hasattr(value, "dtype") else type(value))
+    return _runtime.canonical_dtype(value if hasattr(value, "dtype") else type(value))
 
 
 def _summary(value):
@@ -112,21 +148,21 @@ def _summary(value):
         return "{" + ", ".join(f"{key!r}: {_summary(child)}" for key, child in value.items()) + "}"
     if isinstance(value, list):
         return "[" + ", ".join(map(_summary, value)) + "]"
-    if isinstance(value, Structured):
+    if isinstance(value, PyTreeNode):
         return (
             type(value).__name__
             + "("
             + ", ".join(
                 f"{field.name}={_summary(getattr(value, field.name))}"
-                for field in fields(value)
+                for field in dataclass_fields(type(value))
                 if not field.metadata.get("static")
             )
             + ")"
         )
     if isinstance(value, tuple):
         return "(" + ", ".join(map(_summary, value)) + ("," if len(value) == 1 else "") + ")"
-    if not hasattr(value, "shape") and not is_structure(value) and ResultRuntime.tree is not None:
-        leaves = ResultRuntime.tree.tree_leaves(value, is_leaf=lambda v: isinstance(v, Result))
+    if not hasattr(value, "shape") and not is_structure(value) and _runtime.tree is not None:
+        leaves = _runtime.tree.tree_leaves(value, is_leaf=lambda v: isinstance(v, Result))
         if any(leaf is not value for leaf in leaves):
             return type(value).__name__ + "(" + ", ".join(map(_summary, leaves)) + ")"
     return f"{tuple(getattr(value, 'shape', ()))} {_dtype(value)}"
@@ -135,7 +171,7 @@ def _summary(value):
 def _is_concrete(value):
     if isinstance(value, (int, float, complex, np.generic)):
         return True
-    return ResultRuntime.native_backend_of(value).is_concrete(value)
+    return _runtime.native_backend_of(value).is_concrete(value)
 
 
 def _concrete_reduction(value, reduce):
@@ -160,13 +196,15 @@ def _status_text(status):
 
 
 @dataclass(frozen=True, repr=False)
-class Diagnostics(Structured):
+class Diagnostics(PyTreeNode):
     """What was measured while answering. Unavailable measurements are NaN or None.
 
     `backward_error` is `‖b − A x‖ / (‖A‖ ‖x‖ + ‖b‖)` for a solve, per column, with
     ‖A‖ bounded from the structure, or ‖A x‖ in place of ‖A‖ ‖x‖ when no bound is known.
     `iterations` counts the steps of an iterative method. `standard_error` is the
-    estimated standard deviation of a randomized estimate. `stability_margin` is
+    estimated standard deviation of a randomized estimate. `sample_spread` is the
+    empirical standard deviation across correlated leave-one-out values. It can
+    vanish even when the estimate is inaccurate. `stability_margin` is
     the signed stability gap of a Riccati solution, positive on the stable side.
     """
 
@@ -177,6 +215,7 @@ class Diagnostics(Structured):
     residual_norm: Array = float("nan")
     rhs_norm: Array = float("nan")
     condition_estimate: Array = float("nan")
+    sample_spread: Any = None
     stability_margin: Any = None
     origin: str | None = static(default=None)
 
@@ -223,6 +262,7 @@ DiagnosticName = Literal[
     "backward_error",
     "iterations",
     "standard_error",
+    "sample_spread",
     "error_indicator",
     "residual_norm",
     "rhs_norm",
@@ -235,7 +275,7 @@ DIAGNOSTIC_FIELDS = frozenset(
 
 
 @dataclass(frozen=True, repr=False)
-class Result(Structured, Generic[T]):
+class Result(PyTreeNode, Generic[T]):
     """The answer to one query.
 
     `status` has one entry per column for a query with several right-hand sides, and is
@@ -247,7 +287,7 @@ class Result(Structured, Generic[T]):
     """
 
     value: T
-    status: Array = status_field(lambda _: len(Status))
+    status: Array = dataclass_field(metadata=status_metadata(lambda _: len(Status)))
     diagnostics: Diagnostics
     _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
     status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)
@@ -322,18 +362,18 @@ class Result(Structured, Generic[T]):
         if self.diagnostics.origin:
             message += f" at {self.diagnostics.origin}"
         if mode == "checkify":
-            ResultRuntime.checkify(self.status, message)
+            _runtime.checkify(self.status, message)
             return self.value
         if mode == "assert":
             diagnostics = self.diagnostics._concrete()
-            ResultRuntime.native_backend_of(self.status).assert_status(
+            _runtime.native_backend_of(self.status).assert_status(
                 self.status, message, lambda code: _failed_status(code, diagnostics, path)
             )
             return self.value
         if not _is_concrete(self.status):
             if mode == "auto":
                 diagnostics = self.diagnostics._concrete()
-                ResultRuntime.native_backend_of(self.status).check_traced_status(
+                _runtime.native_backend_of(self.status).check_traced_status(
                     self.status, lambda code: _failed_status(code, diagnostics, path)
                 )
                 return self.value
@@ -364,8 +404,8 @@ def worst_status(tree, /):
             if 0 not in getattr(code, "shape", ()):
                 codes.append(code.max() if getattr(code, "shape", ()) else code)
             visit(node.value)
-        elif isinstance(node, Structured):
-            for item in fields(node):
+        elif isinstance(node, PyTreeNode):
+            for item in dataclass_fields(type(node)):
                 if not item.metadata.get("static"):
                     visit(getattr(node, item.name))
         elif isinstance(node, Mapping):
@@ -376,22 +416,20 @@ def worst_status(tree, /):
                 visit(child)
         elif not is_structure(node) and not hasattr(node, "shape"):
             # Honor user-defined JAX pytree containers as well as Structured records.
-            if ResultRuntime.tree is None:
+            if _runtime.tree is None:
                 return
 
-            for child in ResultRuntime.tree.tree_leaves(
+            for child in _runtime.tree.tree_leaves(
                 node, is_leaf=lambda value: isinstance(value, Result)
             ):
                 if child is not node:
                     visit(child)
 
     visit(tree)
-    like = next((c for c in codes if ResultRuntime.is_torch_array(c)), None)
-    if like is None:
-        like = next((c for c in codes if is_jax_array(c)), None)
+    like = _runtime.status_reference(codes)
     if like is not None:
-        xp = ResultRuntime.array_namespace(like)
-        backend = ResultRuntime.native_backend_of(like)
+        xp = _runtime.array_namespace(like)
+        backend = _runtime.native_backend_of(like)
         return xp.max(xp.stack([backend.asarray(c, like=like) for c in codes]))
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
 
@@ -402,14 +440,14 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
     `stx.compute(queries)` is `stx.values(stx.results(queries))`.
 
     Args:
-        results: A `Result` or a tree of them.
+        results (PyTree): A `Result` or a tree of them.
         errors: By default a failed floating-point or complex value is NaN and a
             failed integer or boolean value raises. ``"raise"`` raises for any
             failure. ``"nan"`` asks for NaN everywhere and rejects a tree with an
             integer or boolean value.
 
     Returns:
-        The values, in the shape of `results`, as arrays of their own backend.
+        values (PyTree): Arrays on their original backend, in the shape of `results`.
 
     Raises:
         NumericalError: For a failure that `errors` does not turn into NaN.
@@ -418,7 +456,7 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
     if errors not in (None, "nan", "raise"):
         raise ValueError('errors must be "nan" or "raise"')
     if errors == "nan":
-        _reject_exact_for_explicit_nan(results)
+        validate_nan_outputs(results)
     return _map_results(results, errors or "nan")
 
 
@@ -427,19 +465,19 @@ def _nan_leaf(value, result, path):
     is_array = hasattr(value, "dtype")
     if not is_array and not isinstance(value, (float, int, complex)):
         return value
-    xp = ResultRuntime.array_namespace(value) if is_array else np_api
+    xp = _runtime.array_namespace(value) if is_array else np_api
     dtype = value.dtype if is_array else _dtype(value)
     if xp.isdtype(dtype, ("bool", "integral")):
         result._unwrap(
-            "assert" if ResultRuntime.native_backend_of(status).is_compiling() else "auto", path
+            "assert" if _runtime.native_backend_of(status).is_compiling() else "auto", path
         )
         return value
     if result._masked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
     arrays = [v for v in (value, status) if hasattr(v, "shape")]
-    xp = ResultRuntime.array_namespace(*arrays) if arrays else np
+    xp = _runtime.array_namespace(*arrays) if arrays else np
     like = arrays[0] if arrays else None
-    ok = ResultRuntime.native_backend_of(like).asarray(status == 0, like=like)
+    ok = _runtime.native_backend_of(like).asarray(status == 0, like=like)
     # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
         shape = tuple(value.shape)
@@ -456,7 +494,7 @@ def _unchecked_values(tree):
     return _map_results(tree, None)
 
 
-def _reject_exact_for_explicit_nan(tree):
+def validate_nan_outputs(tree):
     """Check that every checked output can represent the requested NaN mask."""
     _map_results(tree, "validate_nan")
 
@@ -476,9 +514,7 @@ def _map_results(tree, errors):
         if isinstance(node, Result):
             if errors == "raise":
                 mode = (
-                    "assert"
-                    if ResultRuntime.native_backend_of(node.status).is_compiling()
-                    else "auto"
+                    "assert" if _runtime.native_backend_of(node.status).is_compiling() else "auto"
                 )
                 return visit(node._unwrap(mode, path), path=path)
             if errors == "validate_nan":
@@ -491,9 +527,9 @@ def _map_results(tree, errors):
             return visit(node.value, masks, path)
         if getattr(type(node), "_result_tree_leaf", False):
             return node
-        if isinstance(node, Structured):
+        if isinstance(node, PyTreeNode):
             result = node
-            for field in fields(node):
+            for field in dataclass_fields(type(node)):
                 if field.metadata.get("static"):
                     continue
                 old = getattr(node, field.name)
@@ -513,13 +549,13 @@ def _map_results(tree, errors):
                 return node
             return map_container(node, child_at)
         if not is_structure(node) and not hasattr(node, "shape"):
-            tree_api = ResultRuntime.tree
+            tree_api = _runtime.tree
             if tree_api is None:
                 return node
             leaves, definition = tree_api.tree_flatten_with_path(
                 node,
                 is_leaf=lambda v: (
-                    isinstance(v, Structured) or getattr(type(v), "_result_tree_leaf", False)
+                    isinstance(v, PyTreeNode) or getattr(type(v), "_result_tree_leaf", False)
                 ),
             )
             if leaves and leaves[0][1] is not node:

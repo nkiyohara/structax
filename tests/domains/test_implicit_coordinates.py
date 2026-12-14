@@ -258,3 +258,24 @@ def test_mixed_complex_tree_realification(arrays):
     np.testing.assert_allclose(to_host_array(dx["r"]), 1)
     np.testing.assert_allclose(to_host_array(dx["z"]), 1 + 2j)
     np.testing.assert_allclose(to_host_array(gradient), 2)
+
+
+def test_traced_initial_leaf_can_share_a_state_with_a_constant():
+    fixed = jnp.array(2.0)
+
+    @jax.jit
+    def solve(x):
+        return find_root(lambda s: (s[0] - 3, s[1] - 4), (x, fixed))
+
+    np.testing.assert_allclose(solve(jnp.array(1.0)), (3.0, 4.0))
+
+
+@pytest.mark.torch
+def test_mixed_state_backends_rejected_before_conversion():
+    torch = pytest.importorskip("torch")
+    x, y = jnp.array(1.0), torch.tensor(2.0)
+    with pytest.raises(TypeError, match="same array backend"):
+        find_root(lambda s: s, (x, y))
+    for initial, other in ((x, y), (y, x)):
+        with pytest.raises(TypeError, match="same array backend"):
+            find_root(lambda s: (other,), (initial,))

@@ -13,69 +13,60 @@ from ..ir.trace import live
 from ..queries import solve
 from .assemble import Fragments, components
 from .extract import assemble_feasible, select
-from .preconditioners import PreconditionerChoice, choose, leading_terms
+from .preconditioners import PreconditionerChoice, proposals, repeated_cost
 from .structure import bind_inputs, separate_inputs
 
 
+def _inverse_trial(engine, matrix, factory, iterations, limits, expand):
+    rhs = Value((matrix.shape[0],), matrix.dtype or engine.default_dtype)
+    needed = tuple(q for q, *_ in factory.holes)
+    structure, leaves = separate_inputs((*needed, solve(matrix, rhs)), backend=engine.backend)
+    rules = engine.rules.without("diagonal_by_columns") if needed else engine.rules
+    graph = expand(
+        structure, rules, limits, verify_residuals=False, default_dtype=engine.default_dtype
+    )
+    choice = select(graph)
+    if choice is None:
+        return None
+    try:
+        assembled = assemble_feasible(graph, choice)
+    except SearchBudgetExceeded:
+        raise
+    except PlanningError:
+        return None
+    index = next(i for i, leaf in enumerate(leaves) if leaf is rhs)
+    program = assembled.program
+    price = repeated_cost(
+        factory.body, program, program.inputs[index], iterations, limits.cost_model
+    )
+    return price, assembled, leaves
+
+
 def automatic_preconditioner(engine, a, method, builder, *, expand):
-    """Choose and bind the first admissible exact inverse, using the search context."""
-    # Exact solve probes cannot recursively request another named iteration.
+    """Choose the cheapest feasible exact inverse under the requested cost model."""
     limits = replace(engine.limits, max_dense_entries=engine.dense_entry_limit)
-    restricted = engine.rules.without("diagonal_by_columns")
-    factory = engine.builder(builder.inputs)
-    chosen = None
-
-    def plans(matrix):
-        nonlocal chosen
-        rhs = Value((matrix.shape[0],), matrix.dtype or engine.default_dtype)
-        needed = tuple(q for q, *_ in factory.holes)
-        structure, leaves = separate_inputs((*needed, solve(matrix, rhs)), backend=engine.backend)
-        rules = restricted if needed else engine.rules
-        graph = expand(
-            structure, rules, limits, verify_residuals=False, default_dtype=engine.default_dtype
-        )
-        choice = select(graph)
-        if choice is None:
-            return False
-        if limits.max_stored_entries is not None or limits.max_flops is not None:
-            try:
-                choice = assemble_feasible(graph, choice).choice
-            except SearchBudgetExceeded:
-                raise
-            except PlanningError:
-                return False
-        chosen = graph, choice, leaves
-        return True
-
-    skipped = []
+    iterations = method.max_iterations or 10 * int(a.shape[0])
     requirement = method.preconditioner_requirement
-
-    def accept(fn, matrix):
+    skipped = []
+    best = None
+    for rule, matrix, factory in proposals(engine, a, builder.inputs):
         if requirement not in engine.properties(matrix):
             reason = f"{type(method).__name__} requires {requirement.name}, which is unproven"
-        elif plans(matrix):
-            return True
         else:
+            trial = _inverse_trial(engine, matrix, factory, iterations, limits, expand)
+            if trial is not None:
+                price, assembled, leaves = trial
+                rank = (price, rule.id)
+                if best is None or rank < best[0]:
+                    best = rank, rule, matrix, factory, assembled, leaves
+                continue
             reason = "its inverse has no exact plan within the limits"
-        name = fn.__name__
-        if fn is leading_terms and getattr(matrix, "weighted_terms", None) is not None:
-            name += f" (prefix length {len(matrix.terms)})"
-        skipped.append(f"skipped {name}: {reason}")
-        return False
+        skipped.append(f"skipped {rule.name}: {reason}")
 
-    with factory:
-        result = choose(
-            a,
-            accept,
-            source_properties=engine.properties(a),
-            limits=limits,
-            iterations=method.max_iterations or 10 * int(a.shape[0]),
-            providers=engine.rules.of_kind("preconditioner"),
-        )
-    if result is None:
+    if best is None:
         return None, PreconditionerChoice(None, tuple(skipped))
-    fn, matrix = result
-    graph, choice, leaves = chosen
+    _, rule, matrix, factory, assembled, leaves = best
+    graph, choice = assembled.graph, assembled.choice
     fragments = Fragments(builder, graph, choice)
     source = dict(zip(graph.inputs, leaves, strict=True))
     structure, arrays = separate_inputs(matrix, backend=engine.backend)
@@ -92,7 +83,7 @@ def automatic_preconditioner(engine, a, method, builder, *, expand):
     _, captures = live(factory.body, (*arrays, *arguments), outputs)
     resolve = fragments.resolver(factory.body, {v: v for v in captures}, calls)
     matrix = bind_inputs(structure, tuple(resolve(v) for v in arrays))
-    return matrix, PreconditionerChoice(fn.__name__, tuple(skipped))
+    return matrix, PreconditionerChoice(rule.name, tuple(skipped), reference=rule.reference)
 
 
 def failed_trial(graph, structure, limits, *, expand, default_dtype=None, compile_program=None):

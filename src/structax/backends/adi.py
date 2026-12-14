@@ -42,9 +42,10 @@ def register_adi(backend):
             final, _ = lax.scan(advance, initial, (left, right))
             return final
     else:
-        from importlib import import_module
-
-        xp = import_module("array_api_compat." + name)
+        if name == "torch":
+            from array_api_compat import torch as xp
+        else:
+            from array_api_compat import numpy as xp
         run = sequential
 
     def array(like, *, values, dtype):

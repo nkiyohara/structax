@@ -1,6 +1,5 @@
 """Audit the declaration crosswalk against complete fresh backend snapshots."""
 
-import importlib.util
 import subprocess
 import sys
 
@@ -8,10 +7,12 @@ import pytest
 
 
 @pytest.mark.parametrize("providers_first", [False, True])
-def test_kernel_inventory_is_order_independent(providers_first):
+@pytest.mark.parametrize("extra", [None, "torch"], ids=["base", "torch"])
+def test_kernel_inventory_is_order_independent(extra, providers_first):
     names = ["jax", "numpy"]
-    if importlib.util.find_spec("torch"):
-        names.append("torch")
+    if extra:
+        pytest.importorskip(extra)
+        names.append(extra)
     subprocess.run(
         [
             sys.executable,
@@ -22,6 +23,7 @@ from structax.backends import by_name
 if {providers_first}:
     from structax import default_rules
 backends = [by_name(n) for n in {names[::-1] if providers_first else names}]
+assert {set(names)} == {{b.name for b in backends}}
 native = [dict(b.kernels) for b in backends]
 from structax import default_rules
 from structax.kernels.declare import _no_regions
@@ -29,7 +31,8 @@ specs = default_rules.kernels.specs
 tables = [default_rules.bind(b).table for b in backends]
 helpers = {{"dtype_of", "scan", "solve_checked", "matrix_exp", "bicgstab",
            "chebyshev", "flexible_cg"}}
-assert len(specs) == 173
+assert len(specs) == 174
+assert "prefix_sum" in specs
 for b, table, original in zip(backends, tables, native):
     assert dict(b.kernels) == original
     assert set(table) == specs.keys() | helpers

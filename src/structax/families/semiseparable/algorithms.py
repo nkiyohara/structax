@@ -10,7 +10,7 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
-from ...fields import Structured
+from ...fields import PyTreeNode
 from ...ir import guard, require
 from ...kernels.scans import (
     length,
@@ -34,7 +34,7 @@ from .mimo import (
 
 
 @dataclass(frozen=True)
-class DiagonalLowRank(Structured):
+class DiagonalLowRank(PyTreeNode):
     """Time-indexed factors of diag(diagonal) − left rightᴴ.
 
     Arrays have shapes (steps, state), (steps, state, rank), and

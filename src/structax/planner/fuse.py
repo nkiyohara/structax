@@ -18,7 +18,7 @@ def fuse(engine, graph, premises):
     seen = set()
     proposals = 0
     inputs = set(graph.inputs)
-    with engine.context:
+    with engine.builder(engine.inputs):
         calls, sites_at_roots = delegated_calls(graph, rules)
         for rule in rules:
             eligible = {id(call.query): call for call in calls if call.producers(rule)}
@@ -39,9 +39,7 @@ def fuse(engine, graph, premises):
                 if len(group) < 2 or len(distinct) != len(group) or not distinct <= eligible.keys():
                     raise ValueError(f"{rule.name}: expected a group of distinct eligible queries")
                 subject = identify(operator)
-                if not inputs.issuperset(subject.values) or any(
-                    p not in engine.properties(a) for a, p in premises(rule, operator)
-                ):
+                if not inputs.issuperset(subject.values):
                     continue
                 sites = tuple(eligible[q] for q in members)
                 key = rule, subject, sites
@@ -49,13 +47,15 @@ def fuse(engine, graph, premises):
                     continue
                 seen.add(key)
                 shared = Answer(JointQuery, subject, None, (), variant=len(seen))
-                alternative = engine._fusion_trial(sites, rule, shared)
+                alternative = engine._fusion_trial(
+                    sites, rule, shared, requirements=premises(rule, operator)
+                )
                 if alternative is None:
                     continue
                 joint, options = alternative
-                engine.candidates[shared] = (joint,)
+                engine.state.candidates[shared] = (joint,)
                 for site, option in zip(sites, options, strict=True):
                     projections.setdefault(site, []).append(option)
     if not projections:
         return graph
-    return bind_projections(graph, sites_at_roots, projections)
+    return bind_projections(engine.state.publish(graph), sites_at_roots, projections)

@@ -138,6 +138,7 @@ def test_permutation_sign_is_signed_for_every_index_type(backend, dtype, order, 
     np.testing.assert_equal(tuple(map(float, answer.value)), (sign, 0.0))
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dtype", [np.uint16, np.uint32, np.uint64])
 def test_torch_adjoint_permutation_accepts_unsigned_indices(dtype):
     torch = pytest.importorskip("torch")
@@ -150,6 +151,7 @@ def test_torch_adjoint_permutation_accepts_unsigned_indices(dtype):
     torch.testing.assert_close(answer.value, torch.tensor([2.0, 0.0, 1.0], dtype=vector.dtype))
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dtype", ["uint16", "uint32", "uint64"])
 def test_torch_shell_dtypes_are_indices_but_cannot_be_matrix_entries_or_vectors(dtype):
     torch = pytest.importorskip("torch")
@@ -183,6 +185,7 @@ def test_exact_integer_trace_preserves_the_entry_dtype(dtype):
         assert answer == 5
 
 
+@pytest.mark.torch
 def test_torch_dtype_dispatch_and_hilbert_pullback():
     torch = pytest.importorskip("torch")
     x = torch.tensor([0.4 + 0.3j, -1.2j], dtype=torch.complex128, requires_grad=True)
@@ -207,6 +210,7 @@ def test_torch_dtype_dispatch_and_hilbert_pullback():
     torch.testing.assert_close(x.grad, expected)
 
 
+@pytest.mark.torch
 def test_torch_kernel_table_and_eager_scalar_operands():
     torch = pytest.importorskip("torch")
     x = torch.tensor([-1.0, 2.0], dtype=torch.float32)
@@ -226,6 +230,7 @@ def test_torch_kernel_table_and_eager_scalar_operands():
     torch.testing.assert_close(kernels.maximum(z, 2 + 1j), z.new_tensor([2 + 1j, 2 + 2j]))
 
 
+@pytest.mark.torch
 def test_torch_registers_operators_and_queries_as_pytrees_on_first_use():
     torch = pytest.importorskip("torch")
     pytree = pytest.importorskip("torch.utils._pytree")
@@ -261,6 +266,7 @@ assert 'torch' not in sys.modules
     )
 
 
+@pytest.mark.torch
 def test_structured_torch_solves_keep_device_and_precision():
     torch = pytest.importorskip("torch")
     c = torch.tensor([4.0, 0.5, 0.0, 0.5], dtype=torch.float32)
@@ -482,6 +488,7 @@ def test_jax_output_spec_only_traces_the_model():
         backend.output_spec(lambda x: (x, x), point)
 
 
+@pytest.mark.torch
 def test_torch_output_spec_evaluates_once_on_the_given_tensors_without_gradients():
     torch = pytest.importorskip("torch")
     backend = by_name("torch")
@@ -585,6 +592,7 @@ def test_random_keys_are_opaque_and_deterministic(family):
         assert torch.equal(before, torch.get_rng_state())
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("method", [stx.Lanczos(), stx.LOBPCG()])
 def test_torch_seed_in_public_spectral_plans(method):
     torch = pytest.importorskip("torch")
@@ -772,6 +780,7 @@ def test_second_order_transforms_of_implicit_loops_are_refused(transform):
             operation(x)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("query", ["dense solve", "sparse apply"])
 @pytest.mark.parametrize("transform", ["functional_jvp", "double_backward"])
 def test_torch_refuses_second_derivatives_of_a_plan(query, transform):
@@ -798,6 +807,7 @@ def test_torch_refuses_second_derivatives_of_a_plan(query, transform):
             torch.autograd.grad(left.sum() + right.sum(), inputs)
 
 
+@pytest.mark.torch
 def test_implicit_missing_tangent_is_lazy():
     jax_fn = by_name("jax").implicit(lambda x: x * x, vjp=lambda args, y, bar: (2 * args[0] * bar,))
     x = jnp.array(2.0)
@@ -880,6 +890,7 @@ def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator,
         )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("estimator", [stx.Hutchinson, stx.SLQ])
 def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     torch = pytest.importorskip("torch")
@@ -989,6 +1000,7 @@ print(json.dumps({"tables": tables, "programs": programs}, sort_keys=True))
 """
 
 
+@pytest.mark.torch
 def test_backend_initialization_order_in_subprocesses():
     pytest.importorskip("jax")
     pytest.importorskip("torch")

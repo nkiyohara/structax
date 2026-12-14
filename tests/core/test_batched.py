@@ -145,6 +145,7 @@ def test_batched_validation():
         stx.mapped_direct_sum(stx.dense, np.empty((0, 2, 2)))
 
 
+@pytest.mark.torch
 def test_batched_torch_grad():
     torch = pytest.importorskip("torch")
     matrices = torch.tensor(np.asarray(blocks()), requires_grad=True)

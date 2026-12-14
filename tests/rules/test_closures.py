@@ -9,9 +9,9 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
+from structax.families.sparse.direct.analysis import SparseTriangular
 from structax.operators import Inverse
 from structax.rules.core import infer
-from structax.structures.sparse_direct.analysis import SparseTriangular
 
 
 def value(query, expected, *, limits=0):
@@ -246,6 +246,7 @@ def test_gp_nll_has_no_column_maps_and_exact_ad():
     )
 
 
+@pytest.mark.torch
 def test_torch_gp_nll_forward_and_reverse():
     torch = pytest.importorskip("torch")
     d = torch.arange(1.0, 9.0, dtype=torch.float64, requires_grad=True)

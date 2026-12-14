@@ -7,7 +7,7 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
-from structax.implicit import _solvers, find_root
+from structax.implicit import find_root, roots
 
 
 @pytest.mark.parametrize("at_root", [False, True])
@@ -92,13 +92,13 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
     else:
         array = jnp.asarray
     observed = []
-    original = _solvers.linear_solve
+    original = roots.linear_solve
 
     def solve_query(operator, rhs, **kwargs):
         observed.append(kwargs.get("method"))
         return original(operator, rhs, **kwargs)
 
-    monkeypatch.setattr(_solvers, "linear_solve", solve_query)
+    monkeypatch.setattr(roots, "linear_solve", solve_query)
     diagonal = array([2.0, 3.0, 5.0])
     p = array([1.0, 2.0, 3.0])
     derivative_method = stx.GMRES(rtol=0.5, preconditioner=None)
@@ -191,13 +191,13 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
     else:
         array = jnp.asarray
     methods = []
-    original = _solvers.linear_solve
+    original = roots.linear_solve
 
     def solve_query(operator, rhs, **kwargs):
         methods.append(kwargs.get("method"))
         return original(operator, rhs, **kwargs)
 
-    monkeypatch.setattr(_solvers, "linear_solve", solve_query)
+    monkeypatch.setattr(roots, "linear_solve", solve_query)
     diagonal = array([2.0, 3.0])
     parameter = array([1.0, -2.0])
     forward_method = stx.GMRES(rtol=1e-12, preconditioner=None)

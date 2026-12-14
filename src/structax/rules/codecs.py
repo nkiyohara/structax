@@ -8,12 +8,6 @@ from ..operators import Operator
 
 
 def qualified_name(kind):
-    # Enum values use their qualified name on disk. A provider that relocates
-    # an existing enum can preserve its original wire ID without importing
-    # the old module or changing Python's nominal type identity.
-    if isinstance(kind, type) and issubclass(kind, Enum):
-        if name := vars(kind).get("__structax_wire_name__"):
-            return name
     return f"{kind.__module__}.{kind.__qualname__}"
 
 

@@ -357,6 +357,7 @@ def test_pivoted_cholesky_detects_violated_promises(matrix):
         assert np.isnan(answer.value).all()
 
 
+@pytest.mark.torch
 def test_pivoted_cholesky_and_fixed_key_slq_on_torch_cpu():
     torch = pytest.importorskip("torch")
     entries = torch.tensor([2.0, 3.0, 5.0, 7.0], dtype=torch.float64)

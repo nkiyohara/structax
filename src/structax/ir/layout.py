@@ -6,10 +6,10 @@ from typing import Any
 
 import numpy as np
 
-from ..backends import backend_of, canonical_dtype
+from ..backends import backend_key, canonical_dtype
 from ..errors import Unsupported
 from ..fields import (
-    Structured,
+    PyTreeNode,
     array_leaves,
     dataclass_fields,
     is_structure,
@@ -142,7 +142,7 @@ def separate_storage(tree, *, backend=None):
             raise Unsupported(
                 "Cannot infer the backend of a non-array leaf; pass backend= to separate_inputs()."
             )
-        backend = backend_of(*arrays).name
+        backend = backend_key(*arrays)
     return InputLayout(tree, backend), tuple(arrays)
 
 
@@ -183,7 +183,7 @@ def layout_key(tree):
     # Identity-based nodes acquire structural keys. Stored factor records already
     # implement value equality, including integer and polynomial dimensions.
     if isinstance(tree, (Operator, Query, Method)) or (
-        isinstance(tree, Structured) and type(tree).__eq__ is object.__eq__
+        isinstance(tree, PyTreeNode) and type(tree).__eq__ is object.__eq__
     ):
         return type(tree), tuple(
             (literal_key if f.metadata.get("static") else layout_key)(getattr(tree, f.name))

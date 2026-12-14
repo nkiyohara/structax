@@ -283,6 +283,7 @@ def test_randomized_svd_does_not_use_the_exact_spectrum_derivative():
         jax.jvp(estimate, (entries,), (jnp.ones_like(entries),))
 
 
+@pytest.mark.torch
 def test_nystrom_cg_torch():
     torch = pytest.importorskip("torch")
     matrix, rhs = map(torch.as_tensor, decaying_spectrum_system())
@@ -293,6 +294,7 @@ def test_nystrom_cg_torch():
     assert torch.linalg.norm(matrix @ result.value - rhs) <= method.rtol * torch.linalg.norm(rhs)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("complex_", [False, True])
 def test_randomized_svd_torch(complex_):
     torch = pytest.importorskip("torch")

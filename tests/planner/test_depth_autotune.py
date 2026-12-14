@@ -13,6 +13,7 @@ from structax import kernels as k
 from structax.ir import Builder, Value
 from structax.ir.trace import target_time
 from structax.kernels.scans import semiseparable_associative_scan, semiseparable_scan
+from structax.limits import ExecutionCost
 from structax.planner.autotune import measure
 
 
@@ -40,7 +41,7 @@ def test_scan_depth_and_parallel_ranking(n):
     )
 
     def price(w):
-        return profile.estimate(float(w.flops), 0, 1, depth=float(w.depth))
+        return profile.price(ExecutionCost(float(w.flops), 0, 1, depth=float(w.depth)))
 
     assert price(parallel) < price(sequential)
     assert (parallel + sequential).depth == parallel.depth + sequential.depth
@@ -72,7 +73,10 @@ def test_target_class_rates_are_immutable_and_canonical():
     )
     same = replace(profile, kernel_rates=(("gemm", 10), ("gemv", 2)))
     assert profile == same and hash(profile) == hash(same)
-    assert profile.estimate(12, 10, 1, depth=2, kernel_flops=(("gemm", 10), ("gemv", 2))) == 4
+    assert (
+        profile.price(ExecutionCost(12, 10, 1, depth=2, kernel_flops=(("gemm", 10), ("gemv", 2))))
+        == 4
+    )
     with pytest.raises(FrozenInstanceError):
         profile.depth_seconds = 0
     for rates in ((("gemm", 0),), (("gemm", 1), ("gemm", 2)), (("fft", np.inf),)):
@@ -101,6 +105,7 @@ def test_explicit_cpu_calibration(backend):
     assert hash(profile)
 
 
+@pytest.mark.torch
 def test_calibration_device_objects_and_active_default():
     torch = pytest.importorskip("torch")
 
@@ -119,6 +124,7 @@ def test_calibration_device_objects_and_active_default():
         stx.calibrate_hardware(backend="numpy", device="cuda", size=8)
 
 
+@pytest.mark.torch
 def test_torch_cuda_calibration_and_tuning():
     torch = pytest.importorskip("torch")
 
@@ -195,6 +201,22 @@ def test_automatic_calibration_and_tracing_rejection():
         )(jnp.ones(2))
 
 
+@pytest.mark.torch
+def test_torch_meta_inputs_are_rejected_before_timing(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from structax.planner import autotune
+
+    def no_clock():
+        raise AssertionError("tuning started without data")
+
+    inputs = torch.empty(3, device="meta")
+    query = stx.solve(stx.diag(inputs), inputs)
+    assert stx.plan(query).cost() is not None
+    monkeypatch.setattr(autotune, "perf_counter", no_clock)
+    with pytest.raises(ValueError, match="concrete"):
+        stx.plan(query, tune=True)
+
+
 def test_infeasible_candidates_are_never_executed(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("infeasible work was executed")
@@ -208,6 +230,31 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
             tune=True,
             limits=stx.Limits(max_flops=0, max_stored_entries=0),
         )
+
+
+def test_fft_calibration_prices_the_transform_it_executes(monkeypatch):
+    from structax.api import calibrate
+
+    transforms = []
+
+    def clock(operation, **kwargs):
+        result = operation()
+        if np.iscomplexobj(result):
+            transforms.append(result.shape)
+            return 5.0
+        return 1.0
+
+    monkeypatch.setattr(calibrate, "measure", clock)
+    size = 24
+    with stx.use_backend("numpy"):
+        target = stx.calibrate_hardware(backend="numpy", size=size)
+        assert transforms == [(size**2,)]
+        x = Value(transforms[0], np.dtype("float64"))
+        with Builder((x,)) as builder:
+            result = k.fft(x)
+        work = builder.finish(result).work
+    rate = dict(target.kernel_rates)["fft"]
+    assert rate * (5.0 - target.depth_seconds) == pytest.approx(float(work.flops))
 
 
 @pytest.mark.slow
@@ -228,7 +275,13 @@ def test_calibrated_cost_rank_correlation(record_property):
                 p = stx.plan(q, limits=stx.Limits(cost_model=target))
                 cases.append(f"{family}-{size}")
                 predicted.append(float(target_time(target, p._program.body, p._program.work)))
-                observed.append(measure(lambda: p(q), repeats=5))
+                expected = (
+                    1 / np.linspace(1.0, 2.0, size)
+                    if family == "diagonal"
+                    else np.full(size, 1 / column.sum())
+                )
+                np.testing.assert_allclose(p(q), expected, rtol=1e-12)
+                observed.append(measure(lambda: p(q), repeats=9, count=3))
     record_property("cases", cases)
     correlation = float(spearmanr(predicted, observed).statistic)
     record_property("spearman", correlation)
@@ -239,7 +292,7 @@ def test_calibrated_cost_rank_correlation(record_property):
 
 
 def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
-    from structax.structures.block_bands import CyclicReduction, block_tridiagonal
+    from structax.structures import CyclicReduction, block_tridiagonal
 
     target = stx.api.HardwareProfile(
         "parallel steps", flops_per_second=1e30, bytes_per_second=1e30, depth_seconds=1

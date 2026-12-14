@@ -224,6 +224,7 @@ def test_jax_derivatives(kind):
     np.testing.assert_allclose(gradient @ direction, finite_difference, rtol=1e-9, atol=1e-9)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("kind", ["solve", "logdet", "quad", "qr", "root"])
 def test_torch_backward(kind):
     torch = pytest.importorskip("torch")

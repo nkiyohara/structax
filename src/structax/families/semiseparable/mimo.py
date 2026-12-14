@@ -15,48 +15,16 @@ def _zeros(shape, like, k, *, real=False):
     return k.zeros(shape, dtype=dtype, like=like)
 
 
-def _copy(array, backend):
-    if backend.name == "jax":
-        return array
-    if backend.name == "torch":
-        return array.clone()
-    return array.copy()
-
-
-def _loop(count, body, initial, *, jax):
-    if not count:
-        return initial
-    if jax:
-        from ...backends import jax_loops
-
-        return jax_loops.fori_loop(0, count, body, initial)
-    for i in range(count):
-        initial = body(i, initial)
-    return initial
-
-
-def _set_at(array, index, value, *, jax):
-    if jax:
-        return array.at[index].set(value)
-    array[index] = value
-    return array
-
-
-def _set_if(active, array, index, value, *, jax):
-    if jax:
-        from ...backends import jax_loops
-
-        return jax_loops.cond(active, lambda x: x.at[index].set(value), lambda x: x, array)
-    if active:
-        array[index] = value
-    return array
+def _half_width(width):
+    """Keep symbolic costs exact and concrete shapes integral."""
+    return (width - 1) / 2 if isinstance(width, Poly) else (width - 1) // 2
 
 
 @composite_kernel(
     result=lambda band: (
         ((band.shape[0], band.shape[1]), band.dtype),
-        ((band.shape[0], (band.shape[1] - 1) / 2), real_inexact(band)),
-        ((band.shape[0], (band.shape[1] - 1) / 2), band.dtype),
+        ((band.shape[0], _half_width(band.shape[1])), real_inexact(band)),
+        ((band.shape[0], _half_width(band.shape[1])), band.dtype),
         ((), "bool"),
     ),
     flops=lambda band: 24 * band.shape[0] * band.shape[1] ** 2,
@@ -72,7 +40,6 @@ def semisep_banded_qr(band, *, backend):
     assumed invertible.
     """
     k = Operations(backend.kernels)
-    is_jax = backend.name == "jax"
     n, width = band.shape
     half = (width - 1) // 2
     # Each row stores offsets [-half, 2*half].
@@ -86,36 +53,39 @@ def semisep_banded_qr(band, *, backend):
             rows, cosine, sine = data
             delta = jj + 1
             active = i + delta < n
-            j = k.where(active, i + delta, n - 1) if is_jax else min(i + delta, n - 1)
+            j = backend.cond(active, lambda: i + delta, lambda: n - 1)
             first = rows[i, half + offsets]
             second = rows[j, half + offsets - delta]
             a, b = first[0], second[0]
             aa, bb = k.abs(a), k.abs(b)
             scale = k.maximum(aa, bb)
             safe = k.where(scale == 0, 1, scale)
-            norm = safe * k.sqrt((aa / safe) ** 2 + (bb / safe) ** 2)
-            norm = k.where(norm == 0, 1, norm)
+            squares = (aa / safe) ** 2 + (bb / safe) ** 2
+            norm = safe * k.sqrt(k.where(scale == 0, 1, squares))
             phase = a / k.where(aa == 0, 1, aa)
             phase = k.where(aa == 0, 1, phase)
-            if is_jax:
-                c = k.where(active, aa / norm, 1)
-                s = k.where(active, phase * k.conj(b) / norm, 0)
-            else:
-                c = aa / norm if active else aa * 0 + 1
-                s = phase * k.conj(b) / norm if active else b * 0
+            c, s = backend.cond(
+                active,
+                lambda: (aa / norm, phase * k.conj(b) / norm),
+                lambda: (aa * 0 + 1, b * 0),
+            )
             c = k.where((aa == 0) & (bb == 0), 1, c)
             updated = c * first + s * second
             other = -k.conj(s) * first + c * second
-            rows = _set_at(rows, (i, half + offsets), updated, jax=is_jax)
+            rows = backend.set_at(rows, (i, half + offsets), updated)
             # The inactive last-row rotation is the identity; do not write it twice.
-            rows = _set_if(active, rows, (j, half + offsets - delta), other, jax=is_jax)
-            cosine = _set_at(cosine, (i, jj), c, jax=is_jax)
-            sine = _set_at(sine, (i, jj), s, jax=is_jax)
+            rows = backend.cond(
+                active,
+                lambda: backend.set_at(rows, (j, half + offsets - delta), other),
+                lambda: rows,
+            )
+            cosine = backend.set_at(cosine, (i, jj), c)
+            sine = backend.set_at(sine, (i, jj), s)
             return rows, cosine, sine
 
-        return _loop(half, eliminate, data, jax=is_jax)
+        return backend.fori_loop(0, half, eliminate, data)
 
-    rows, cosine, sine = _loop(n, column, (rows, cosine, sine), jax=is_jax)
+    rows, cosine, sine = backend.fori_loop(0, n, column, (rows, cosine, sine))
     upper = rows[:, half:]
     scale = k.max(k.abs(band)) if n else k.sum(k.abs(band))
     # Relative to the original band, not to individual (possibly zero) pivots.
@@ -137,9 +107,8 @@ def semisep_qr_substitute(upper, cosine, sine, rhs, *, transposed=False, backend
     if not n:
         return rhs
     k = Operations(backend.kernels)
-    is_jax = backend.name == "jax"
     offsets = k.arange(upper, n=width - 1) + 1
-    values = _copy(rhs, backend)
+    values = rhs
 
     def column(ii, values):
         i = n - 1 - ii if transposed else ii
@@ -147,17 +116,17 @@ def semisep_qr_substitute(upper, cosine, sine, rhs, *, transposed=False, backend
         def rotate(jj, values):
             delta = half - jj if transposed else jj + 1
             active = i + delta < n
-            j = k.where(active, i + delta, n - 1) if is_jax else min(i + delta, n - 1)
-            a, b = _copy(values[i], backend), _copy(values[j], backend)
+            j = backend.cond(active, lambda: i + delta, lambda: n - 1)
+            a, b = values[i], values[j]
             c, s = cosine[i, delta - 1], sine[i, delta - 1]
             if transposed:
                 first, second = c * a - k.conj(s) * b, s * a + c * b
             else:
                 first, second = c * a + s * b, -k.conj(s) * a + c * b
-            values = _set_at(values, i, first, jax=is_jax)
-            return _set_if(active, values, j, second, jax=is_jax)
+            values = backend.set_at(values, i, first)
+            return backend.cond(active, lambda: backend.set_at(values, j, second), lambda: values)
 
-        return _loop(half, rotate, values, jax=is_jax)
+        return backend.fori_loop(0, half, rotate, values)
 
     if transposed:
         # M = Q* R, so M^T x = b first solves R^T z = b and then
@@ -167,10 +136,10 @@ def semisep_qr_substitute(upper, cosine, sine, rhs, *, transposed=False, backend
             clipped = k.maximum(index, 0)
             coeff = k.where(index >= 0, upper[clipped, offsets], 0)
             tail = k.sum(coeff[:, None] * values[clipped], axis=0)
-            return _set_at(values, i, (values[i] - tail) / upper[i, 0], jax=is_jax)
+            return backend.set_at(values, i, (values[i] - tail) / upper[i, 0])
 
-        values = _loop(n, forward, values, jax=is_jax)
-        return _loop(n, column, values, jax=is_jax)
+        values = backend.fori_loop(0, n, forward, values)
+        return backend.fori_loop(0, n, column, values)
 
     def back(j, values):
         i = n - 1 - j
@@ -178,10 +147,10 @@ def semisep_qr_substitute(upper, cosine, sine, rhs, *, transposed=False, backend
         clipped = k.where(index < n, index, n - 1)
         coeff = k.where(index < n, upper[i, 1:], 0)
         tail = k.sum(coeff[:, None] * values[clipped], axis=0)
-        return _set_at(values, i, (values[i] - tail) / upper[i, 0], jax=is_jax)
+        return backend.set_at(values, i, (values[i] - tail) / upper[i, 0])
 
-    values = _loop(n, column, values, jax=is_jax)
-    return _loop(n, back, values, jax=is_jax)
+    values = backend.fori_loop(0, n, column, values)
+    return backend.fori_loop(0, n, back, values)
 
 
 @composite_kernel(
@@ -202,26 +171,13 @@ def matrix_affine_prefix(transfer, source, *, backend):
     if not n:
         return source
     k = Operations(backend.kernels)
-    if backend.name == "jax":
-        from ...backends import jax_loops
 
-        def compose(left, right):
-            a, b = left
-            c, d = right
-            return c @ a, c @ b + d
+    def compose(left, right):
+        a, b = left
+        c, d = right
+        return c @ a, c @ b + d
 
-        _, ends = jax_loops.associative_scan(compose, (transfer, source))
-    else:
-        # Hillis-Steele: each level is one batched matrix multiplication.
-        # There is no loop over time steps on either eager backend.
-        maps, ends = transfer, source
-        stride = 1
-        while stride < n:
-            tail = maps[stride:] @ ends[:-stride] + ends[stride:]
-            products = maps[stride:] @ maps[:-stride]
-            ends = k.concatenate((ends[:stride], tail))
-            maps = k.concatenate((maps[:stride], products))
-            stride *= 2
+    _, ends = backend.associative_scan(compose, (transfer, source))
     return k.concatenate((_zeros((1, *source.shape[1:]), source, k), ends[:-1]))
 
 

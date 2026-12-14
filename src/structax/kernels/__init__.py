@@ -20,9 +20,9 @@ gauss_quadrature, qr, svd, schur, hessenberg, sylvester_triangular, outer, \
 call, call_if, call_adjoint
 - Elementwise — add, sub, mul, div, neg, conj, abs, real, imag, log, sqrt, cos, exp, power, \
 frexp, ldexp, component_abs, lt, le, gt, ge, eq, ne, logical_and, isfinite, where, maximum, astype
-- Reductions and shape — all, sum, sum_squares, prod, max, transpose, flip, sort, argsort, \
-diagonal, tril, triu, gather, scatter_add, inverse_permutation, permutation_sign, getitem, \
-reshape, moveaxis, concatenate, pad, broadcast_to
+- Reductions and shape — all, sum, sum_squares, prod, max, transpose, flip, prefix_sum, sort, \
+argsort, diagonal, tril, triu, gather, scatter_add, inverse_permutation, permutation_sign, \
+getitem, reshape, moveaxis, concatenate, pad, broadcast_to
 - Creation — constant, zeros, ones, eye, arange, one_hot
 - Randomness — split_key, normal, rademacher
 - Status — guard, check, verify
@@ -105,6 +105,7 @@ from .array import normal as normal
 from .array import ones as ones
 from .array import outer as outer
 from .array import pad as pad
+from .array import prefix_sum as prefix_sum
 from .array import reshape as reshape
 from .array import stack as stack
 from .array import sum as sum

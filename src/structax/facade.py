@@ -43,10 +43,14 @@ from .algebra.axis_ops import zero_padding as zero_padding
 from .algebra.builders import axis_permutation as axis_permutation
 from .algebra.builders import rowwise_kron as rowwise_kron
 from .algebra.numpy_ops import multiply as multiply
+from .api import Library as Library
+from .api import Provider as Provider
 from .api import batch as batch
 from .api import calibrate_hardware as calibrate_hardware
 from .api import compute as compute
 from .api import cost as cost
+from .api import default_codecs as default_codecs
+from .api import default_library as default_library
 from .api import default_rules as default_rules
 from .api import explain as explain
 from .api import factor as factor

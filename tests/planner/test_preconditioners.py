@@ -7,8 +7,8 @@ import structax as stx
 from structax import default_rules
 from structax.backends import backend_of
 from structax.ir import Builder, Value, run
-from structax.operators import Circulant, Diagonal, Sum
-from structax.planner.preconditioners import chan, choose, jacobi, leading_terms, strang
+from structax.operators import Circulant, Sum
+from structax.preconditioning.policy import chan, prefixes, strang
 
 
 @pytest.mark.slow
@@ -71,6 +71,7 @@ def test_chan_weights_are_finite_when_matrix_order_exceeds_half_precision_range(
     assert np.count_nonzero(column) == 3
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize(
     ("factory", "expected"),
     [
@@ -97,14 +98,7 @@ def test_choice_checks_structural_prefixes_and_preserves_weights():
         stx.identity(2),
     )
     matrix = 2 * terms[0] + terms[1] - terms[2] + terms[3]
-    tried = []
-
-    def plans(factory, candidate):
-        tried.append(candidate)
-        return not isinstance(candidate, Sum) or len(candidate.terms) == 1
-
-    factory, chosen = choose(matrix, plans)
-    assert factory is leading_terms and chosen is tried[-1]
+    tried = tuple(prefixes(matrix))
     assert [len(x.terms) if isinstance(x, Sum) else 1 for x in tried] == [3, 2, 1]
     for candidate in tried:
         if isinstance(candidate, Sum):
@@ -112,30 +106,30 @@ def test_choice_checks_structural_prefixes_and_preserves_weights():
                 index = next(i for i, original in enumerate(terms) if type(term) is type(original))
                 assert weight == (2, 1, -1, 1)[index]
     tied = stx.dense(np.eye(2)) + stx.dense(2 * np.eye(2))
-    assert leading_terms(tied) is None
+    assert tuple(prefixes(tied)) == ()
 
 
-def test_choice_visits_jacobi_only_when_the_circulant_inverse_does_not_plan():
-    data = Value((5,), np.dtype("float64"))
-    matrix = stx.toeplitz(data)
-    with Builder((data,)) as builder:
-        factory, approximation = choose(matrix, lambda factory, a: isinstance(a, Circulant))
-        assert factory is chan and isinstance(approximation, Circulant)
-        assert not builder.holes
-        factory, approximation = choose(matrix, lambda factory, a: isinstance(a, Diagonal))
-        assert factory is jacobi
-        ((question, entries, _, _),) = builder.holes
-        assert question.operator is matrix and approximation.values is entries
-        assert choose(matrix, lambda factory, a: False) is None
+def test_preconditioner_trials_keep_only_the_winning_factory_trace():
+    matrix = stx.toeplitz(np.array([3.0, 0.2]), stx.positive_definite, n=5)
+    query = stx.solve(matrix, np.arange(5.0), method=stx.CG())
+    normal = stx.plan(query)
+    jacobi = stx.plan(query, rules=default_rules.without("chan"))
+    chan_plan = stx.plan(query, rules=default_rules.without("jacobi"))
+    assert "preconditioner: Diagonal (jacobi)" in normal.explain()
+    assert "preconditioner: Circulant (chan)" in chan_plan.explain()
+    assert normal._program.work == jacobi._program.work
+    assert [i.op for i in normal._program.body] == [i.op for i in jacobi._program.body]
+    for plan in (normal, jacobi, chan_plan):
+        x = plan.results(query).unwrap()
+        np.testing.assert_allclose(matrix.matvec(x), np.arange(5.0), atol=1e-12)
 
 
 def test_rectangular_coefficients_offer_no_preconditioner():
+    from structax.planner.preconditioners import proposals
+
     matrix = stx.dense(np.arange(6.0).reshape(3, 2))
     for coefficient in (matrix, matrix + matrix):
-        assert (
-            choose(coefficient, lambda factory, a: pytest.fail("unexpected inverse on a rectangle"))
-            is None
-        )
+        assert not tuple(proposals(None, coefficient, ()))
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
@@ -162,7 +156,7 @@ def test_automatic_chan_and_jacobi_preserve_positive_definiteness_only_when_prov
     rhs = np.arange(1.0, 6.0)
     coefficient = stx.toeplitz(column, stx.positive_definite, n=5)
     query = stx.solve(coefficient, rhs, method=stx.CG(rtol=1e-12))
-    plan = stx.plan(query)
+    plan = stx.plan(query, rules=default_rules.without("jacobi"))
     assert "preconditioner: Circulant (chan)" in plan.explain()
     assert plan.results(query).ok
 
@@ -185,7 +179,7 @@ def test_cg_reports_a_nonhermitian_toeplitz_through_its_chan_preconditioner(back
     row = array([3.0, 0.0])
     coefficient = stx.toeplitz(column, stx.positive_definite, row=row, n=3)
     query = stx.solve(coefficient, array([1.0, 1.0, 1.0]), method=stx.CG())
-    plan = stx.plan(query)
+    plan = stx.plan(query, rules=default_rules.without("jacobi"))
     assert "preconditioner: Circulant (chan)" in plan.explain()
     assert ("M", stx.hermitian) in plan.verified
     assert ("K", stx.positive_definite) in plan.relied_on

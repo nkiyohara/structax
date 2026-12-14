@@ -7,10 +7,15 @@ from functools import cached_property, singledispatch
 from typing import Any
 
 from .. import kernels
-from ..fields import Structured, array_leaves, static
+from ..fields import PyTreeNode, array_leaves, static
 from ..operators import Identity, Operator
 from ..properties import Property, hermitian, implied, isometric, unitary
 from .space import Axis, Signature
+
+
+def _operator_symbol(value: Operator) -> tuple[str, str, str]:
+    kind = type(value)
+    return kind.__module__, kind.__qualname__, getattr(value, "orientation", "")
 
 
 @singledispatch
@@ -23,7 +28,7 @@ def operator_entries(x):
 
 
 @dataclass(frozen=True, eq=False)
-class Wire(Structured):
+class Wire(PyTreeNode):
     axis: Axis = static()
     weight: Any = None
     conjugated: bool = static(default=False)
@@ -46,7 +51,7 @@ class Wire(Structured):
 
 
 @dataclass(frozen=True, eq=False)
-class TensorNode(Structured):
+class TensorNode(PyTreeNode):
     """Ports follow the stored generator's codomain axes, then its domain axes.
 
     Transposition exchanges the graph's boundaries. Adjoint additionally toggles
@@ -85,6 +90,11 @@ class TensorNode(Structured):
             raise ValueError("an isometric map needs at least as many rows as columns")
 
     @property
+    def dtype(self):
+        """The scalar type of the stored generator is unchanged by orientation."""
+        return self.value.dtype
+
+    @property
     def promises(self):
         return self.properties
 
@@ -112,11 +122,8 @@ class TensorNode(Structured):
 
     @property
     def sort_key(self):
-        kind = type(self.value)
         symbol = (
-            (kind.__module__, kind.__qualname__, getattr(self.value, "orientation", ""))
-            if isinstance(self.value, Operator)
-            else ("", "tensor", "")
+            _operator_symbol(self.value) if isinstance(self.value, Operator) else ("", "tensor", "")
         )
         return (
             symbol,

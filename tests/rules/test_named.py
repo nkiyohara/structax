@@ -275,6 +275,7 @@ def test_slq_uses_floating_probes_for_an_integer_log_determinant(integer_system)
     np.testing.assert_allclose(answer.value, np.log(8.0), rtol=1e-5)
 
 
+@pytest.mark.torch
 def test_named_queries_keep_the_stored_precision_of_an_integer_inverse():
     torch = pytest.importorskip("torch")
     default = torch.get_default_dtype()

@@ -127,6 +127,7 @@ def test_jax_derivatives(boundary):
         np.testing.assert_allclose(jax.jit(objective)(jnp.array(0.2)), value)
 
 
+@pytest.mark.torch
 def test_torch_derivative():
     torch = pytest.importorskip("torch")
     with use_backend("torch"):
@@ -194,6 +195,7 @@ def test_singularity_and_nonfinite_taps(backend, boundary):
         assert np.isnan(to_host_array(answer.value)).all()
 
 
+@pytest.mark.torch
 def test_complex_torch_derivative():
     torch = pytest.importorskip("torch")
     with use_backend("torch"):

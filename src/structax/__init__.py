@@ -217,6 +217,24 @@ except _PackageNotFoundError:
     __version__ = "0+unknown"
 
 
+_NAMESPACES = {
+    "api": lambda: _import_module(".api", __name__),
+    "rules": lambda: _import_module(".rules", __name__),
+    "structures": lambda: _import_module(".structures", __name__),
+    "sparsity": lambda: _import_module(".sparsity", __name__),
+    "state_space": lambda: _import_module(".state_space", __name__),
+    "preconditioning": lambda: _import_module(".preconditioning", __name__),
+    "randomized": lambda: _import_module(".randomized", __name__),
+    "factor_updates": lambda: _import_module(".factor_updates", __name__),
+    "serialization": lambda: _import_module(".serialization", __name__),
+    "distributions": lambda: _import_module(".distributions", __name__),
+    "riccati": lambda: _import_module(".riccati", __name__),
+    "curvature": lambda: _import_module(".curvature", __name__),
+    "implicit": lambda: _import_module(".implicit", __name__),
+    "scaling": lambda: _import_module(".scaling", __name__),
+    "interop": lambda: _import_module(".interop", __name__),
+}
+
 __all__ = [
     # 1. Tensors and networks (36)
     "Axis",
@@ -390,7 +408,7 @@ __all__ = [
     "XDiag",
     "SLQ",
     "HagerHigham",
-    # 7. Entry points (19)
+    # 7. Entry points (23)
     "compute",
     "results",
     "values",
@@ -409,6 +427,10 @@ __all__ = [
     "Diagnostics",
     "Rules",
     "default_rules",
+    "Library",
+    "Provider",
+    "default_library",
+    "default_codecs",
     "use_backend",
     # 8. Errors (5)
     "StructaxError",
@@ -434,33 +456,10 @@ __all__ = [
     "interop",
 ]
 
-_LAZY_NAMESPACES = frozenset(
-    {
-        "sparsity",
-        "state_space",
-        "randomized",
-        "factor_updates",
-        "distributions",
-        "riccati",
-        "curvature",
-        "implicit",
-        "scaling",
-        "interop",
-    }
-)
-
 
 def __getattr__(name: str):
-    if name in _LAZY_NAMESPACES or name in {
-        "api",
-        "preconditioning",
-        "rules",
-        "serialization",
-        "structures",
-    }:
-        return _import_module(f"{__name__}.{name}")
-    if name in {"default_library", "default_codecs", "Library", "Provider"}:
-        return getattr(_import_module(".api", __name__), name)
+    if name in _NAMESPACES:
+        return _NAMESPACES[name]()
     if name in __all__:
         public = _import_module(".facade", __name__)
         globals().update({k: v for k, v in vars(public).items() if k in __all__})

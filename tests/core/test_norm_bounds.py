@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax.structures.displacement import cauchy_like
-from structax.structures.tensor_ops import cp_unfold
-from structax.structures.tensor_trains import TensorTrain
+from structax.families.displacement import cauchy_like
+from structax.families.tensor_network.tensor_ops import cp_unfold
+from structax.families.tensor_train import TensorTrain
 
 
 def _operators(scale, vector):
@@ -99,6 +99,8 @@ def test_inverse_coefficient_uses_original_frobenius_lower_bound(backend):
 
 
 def test_optional_norm_respects_total_work_budget():
+    from structax.queries import Norm
+
     with stx.use_backend("numpy"):
         eye = np.eye(3, dtype=np.float32)
         op = stx.inv(stx.dense(2 * eye)) + stx.dense(0.5 * eye)
@@ -111,6 +113,10 @@ def test_optional_norm_respects_total_work_budget():
         limited = stx.plan(query, limits=stx.Limits(max_flops=budget))
         assert int(limited._program.work.flops) <= budget
         np.testing.assert_allclose(limited(query, errors="raise"), [1, 1, 1])
+        graph = limited._graph
+        assert graph.complete and graph.operator_egraph.complete
+        assert (0, None) not in graph.residuals
+        assert all(getattr(g, "query", None) is not Norm for g in graph.candidates)
 
 
 @pytest.mark.parametrize("lib", ["jax", "torch"])
@@ -140,6 +146,7 @@ def test_unrepresentable_complex_factor_norms_cancel(backend):
         np.testing.assert_allclose(operator.norm_bound(), expected, rtol=2e-6)
 
 
+@pytest.mark.torch
 def test_compiled_torch_checked_factor_bounds():
     from structax.planner.structure import bind_inputs, separate_inputs
 

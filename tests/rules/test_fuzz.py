@@ -15,7 +15,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.cases import representative_cases
 from support.structures import (
     corrupted_sample,
     deep_sample,
@@ -37,6 +36,9 @@ from structax.rules.forms import congruent_product, positive_literal_weights
 
 SEEDS = range(int(os.environ.get("STRUCTAX_FUZZ", 40)))
 
+# Seed 3 exercises complex arithmetic in the default run.
+ANSWER_SEEDS = [seed if seed < 6 else pytest.param(seed, marks=pytest.mark.slow) for seed in SEEDS]
+
 REFUSALS = (stx.PlanningError, stx.Unsupported, stx.SearchBudgetExceeded)
 
 
@@ -49,25 +51,25 @@ def answer_or_refusal(query, **options):
         return None
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize(
-    "seed", [seed if seed < 6 else pytest.param(seed, marks=pytest.mark.slow) for seed in SEEDS]
-)
+@pytest.mark.parametrize("seed", ANSWER_SEEDS)
 def test_every_answer_is_right_or_refused(seed):
     sample = random_sample(seed, complex_=seed % 4 == 3)
-    _compare_answers(sample, stx.Limits())
+    # Every generated operator implements its action. Refusals on other
+    # queries must never let a whole sample bypass the dense comparison.
+    assert "apply" in _compare_answers(sample, stx.Limits()), sample.describe()
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize(
-    "seed", [seed if seed < 6 else pytest.param(seed, marks=pytest.mark.slow) for seed in SEEDS]
-)
+@pytest.mark.parametrize("seed", ANSWER_SEEDS)
 def test_structured_queries_match_dense_references(seed):
     sample = structured_sample(seed)
-    _compare_answers(sample, stx.Limits(max_dense_entries=sample.dense.size), require_ok=True)
+    compared = _compare_answers(
+        sample, stx.Limits(max_dense_entries=sample.dense.size), require_ok=True
+    )
+    assert compared and compared == sample.queries.keys(), sample.describe()
 
 
 def _compare_answers(sample, limits, *, require_ok=False):
+    compared = set()
     for name, (ask, expected) in sample.queries.items():
         try:
             query = ask(sample.operator)
@@ -91,6 +93,7 @@ def _compare_answers(sample, limits, *, require_ok=False):
             assert np.allclose(value, reference, rtol=1e-6, atol=1e-8), (
                 f"{name} of {sample.describe()}"
             )
+            compared.add(name)
             if require_ok and name == "solve":
                 rhs = np.asarray(query.vector)
                 residual = np.linalg.norm(sample.dense @ value - rhs, axis=0)
@@ -103,6 +106,7 @@ def _compare_answers(sample, limits, *, require_ok=False):
             assert np.isnan(value).all(), (
                 f"a value that is not OK must be NaN: {name} of {sample.describe()}"
             )
+    return compared
 
 
 @pytest.mark.slow
@@ -239,7 +243,7 @@ def test_most_samples_plan():
         for seed in seeds:
             sample, limits = _case(stratum, seed)
             checked.update(_sampled_compositions(sample, limits))
-    print(f"Sampled compositions: {dict(checked)}")
+    assert checked["congruence"] and checked["sum"], checked
 
 
 def _sampled_compositions(sample, limits):
@@ -284,6 +288,8 @@ def _plan_counts(stratum, cases):
         f"{stratum}: {passed}/{total} queries planned, {formed} used materialize_dense.",
         refusals.most_common(),
     )
+    if stratum == "structural":
+        assert formed == 0
     return passed, total
 
 
@@ -299,7 +305,11 @@ def _case(stratum, seed):
 @pytest.mark.parametrize("stratum", ["structural", "deep"])
 def test_structural_plan_coverage(stratum):
     seeds = SEEDS if stratum == "structural" else SEEDS[:12]
-    _plan_counts(stratum, (_case(stratum, seed) for seed in seeds))
+    passed, total = _plan_counts(stratum, (_case(stratum, seed) for seed in seeds))
+    # Deep compositions include unsupported subproblems. Keep the default
+    # three-quarter coverage floor there and require 90% for shallow trees.
+    minimum = 0.90 if stratum == "structural" else 0.75
+    assert total and passed >= minimum * total, (stratum, passed, total)
 
 
 @pytest.mark.slow
@@ -345,27 +355,3 @@ def test_a_broken_requirement_is_never_ok(seed):
             assert np.all(value == 0), where
         else:
             assert np.isnan(value).all(), where
-
-
-@pytest.mark.parametrize(
-    *representative_cases(
-        (
-            "seed",
-            [seed if seed < 6 else pytest.param(seed, marks=pytest.mark.slow) for seed in SEEDS],
-        )
-    )
-)
-def test_every_answer_is_right_or_refused_smoke(seed):
-    test_every_answer_is_right_or_refused(seed)
-
-
-@pytest.mark.parametrize(
-    *representative_cases(
-        (
-            "seed",
-            [seed if seed < 6 else pytest.param(seed, marks=pytest.mark.slow) for seed in SEEDS],
-        )
-    )
-)
-def test_structured_queries_match_dense_references_smoke(seed):
-    test_structured_queries_match_dense_references(seed)

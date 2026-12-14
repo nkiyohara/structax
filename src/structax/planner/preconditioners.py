@@ -1,31 +1,13 @@
-"""Rank candidate preconditioners and test the exact inverse in the caller's budget."""
+"""Independent traces and repeated application prices for preconditioner trials."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
+from inspect import signature
 
+from .. import kernels
 from ..errors import Unsupported
-from ..limits import Limits
-from ..operators import (
-    Operator,
-)
-from ..preconditioning.policy import (
-    AUTOMATIC,
-    inverse_work,
-    jacobi,
-    leading_terms,
-    prefixes,
-    price_work,
-)
-from ..preconditioning.policy import chan as chan
-from ..preconditioning.policy import estimated_work as estimated_work
-from ..preconditioning.policy import nystrom as nystrom
-from ..preconditioning.policy import pivoted_cholesky as pivoted_cholesky
-from ..preconditioning.policy import strang as strang
+from ..ir.trace import target_time, variation
+from ..operators import Operator
 from ..properties import Property
-
-Factory = Callable[[Operator], Operator | None]
-"""A function from a coefficient to an approximation of it, or `None` when it does not
-apply to that coefficient."""
 
 
 @dataclass(frozen=True)
@@ -40,60 +22,48 @@ class PreconditionerChoice:
         return f"{self.name}, {self.reference}" if self.reference else self.name
 
 
-def choose(
-    a: Operator,
-    accept: Callable[[Factory, Operator], bool],
-    *,
-    source_properties=frozenset(),
-    limits: Limits | None = None,
-    iterations: int | None = None,
-    providers=(),
-) -> tuple[Factory, Operator] | None:
-    """The least estimated-work admissible factory, or None.
-
-    The iteration budget prices setup plus at least one solve for each candidate.
-    `accept` remains responsible for proving requirements and compiling an
-    exact inverse within the limits. Equal structural terms stay together.
-    """
+def proposals(engine, a, inputs):
+    """Trace every eligible proposal in isolation, including each structural choice."""
     if a.shape[0] != a.shape[1]:
-        return None
-    n = int(a.shape[0])
-    count = 10 * n if iterations is None else iterations
-    if isinstance(count, bool) or not isinstance(count, int) or count < 0 or (n and count == 0):
-        raise ValueError("iterations must be a positive integer")
-    # Empty systems have a zero default budget but still need a setup price.
-    count = max(count, 1)
-    limits = limits or Limits()
-    trials = []
-    for rule in providers:
-        if not rule.matches(a, budget=limits.search_budget):
+        return
+    properties = engine.properties(a)
+    for rule in engine.rules.of_kind("preconditioner"):
+        if not rule.matches(a, budget=engine.limits.search_budget):
             continue
         required = (rule.when,) if isinstance(rule.when, Property) else rule.when
-        if not set(required) <= source_properties:
+        if not properties.issuperset(required):
             continue
-        try:
-            candidate = rule.invoke(a)
-        except Unsupported:
-            continue
-        if candidate is not None:
-            price = price_work(inverse_work(candidate), a, count, limits)
-            trials.append((price, rule.body, candidate))
-    for factory in AUTOMATIC:
-        if factory is leading_terms:
-            if a.weighted_terms is None:
+        for label, value in engine._choices(rule, a):
+            options = {}
+            if "source_properties" in signature(rule.body).parameters:
+                options["source_properties"] = properties
+            if label is not None:
+                options["choice"] = value
+            try:
+                with engine.builder(inputs) as factory:
+                    matrix = rule.invoke(a, **options)
+            except Unsupported:
                 continue
-            for candidate in prefixes(a):
-                estimate = price_work(inverse_work(candidate), a, count, limits)
-                trials.append((estimate, factory, candidate))
-        else:
-            estimate = estimated_work(a, factory, count, limits)[0]
-            trials.append((estimate, factory, None))
-    # Rank structured preconditioners ahead of scalar diagonal fallback, then by
-    # estimated work. Stable ties retain the canonical structural grouping.
-    trials.sort(key=lambda trial: (1 if trial[1] is jacobi else 0, trial[0], trial[1].__name__))
-    for _, factory, candidate in trials:
-        if candidate is None:
-            candidate = factory(a, source_properties=source_properties)
-        if candidate is not None and accept(factory, candidate):
-            return factory, candidate
-    return None
+            if matrix is not None:
+                if not isinstance(matrix, Operator) or matrix.shape != a.shape:
+                    raise TypeError(f"{rule.name} must return an operator of shape {a.shape}")
+                yield rule, matrix, factory
+
+
+def repeated_cost(setup, program, rhs, iterations, model):
+    """Price independent setup once and the RHS-dependent inverse per iteration."""
+    moving, _ = variation(program.body, (rhs,))
+    fixed = list(setup)
+    step = []
+    for instruction in program.body:
+        (fixed if moving.isdisjoint(instruction.outputs) else step).append(instruction)
+
+    def price(body):
+        if not body:
+            return 0
+        work = sum((i.work for i in body), kernels.Work())
+        if model is None:
+            return kernels.Poly.constant(work.flops).value
+        return target_time(model, body, work)
+
+    return price(fixed) + max(iterations, 1) * price(step)

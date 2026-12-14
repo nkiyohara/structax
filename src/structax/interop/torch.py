@@ -345,7 +345,11 @@ def module_coordinates(
         vector = _ravel(tensors)
     else:
         example = next(iter(frozen.values()), None)
-        dtype = example.dtype if _inexact(example) else torch.get_default_dtype()
+        dtype = (
+            example.dtype
+            if example is not None and _inexact(example)
+            else torch.get_default_dtype()
+        )
         vector = torch.empty(0, dtype=dtype, device=getattr(example, "device", None))
     return ModuleCoordinates._create(
         vector,
@@ -468,11 +472,10 @@ def from_torch_sparse(
             tensor.ccol_indices().diff(),
             output_size=values.numel(),
         )
+    shape = (tensor.shape[0], tensor.shape[1])
     if static_pattern:
-        return static_sparse(
-            values, tuple(rows.tolist()), tuple(cols.tolist()), tensor.shape, *properties
-        )
-    return sparse(values, rows, cols, tensor.shape, *properties)
+        return static_sparse(values, tuple(rows.tolist()), tuple(cols.tolist()), shape, *properties)
+    return sparse(values, rows, cols, shape, *properties)
 
 
 __all__ = ["ModuleCoordinates", "module_coordinates", "linear", "from_torch_sparse"]

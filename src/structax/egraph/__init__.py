@@ -1,6 +1,4 @@
-"""Operator equivalence classes and resource-bounded tensor contraction paths."""
-
-from .contraction import ContractionTree, contraction_paths, optimize_contraction
+"""Operator equivalence classes and saturation."""
 
 
 def __getattr__(name):
@@ -13,11 +11,8 @@ def __getattr__(name):
 
 
 __all__ = [
-    "ContractionTree",
     "EGraph",
     "OperatorClass",
     "OperatorEGraph",
-    "contraction_paths",
-    "optimize_contraction",
     "saturate_operators",
 ]

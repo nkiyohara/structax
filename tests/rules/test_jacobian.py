@@ -133,6 +133,7 @@ def test_the_same_function_reuses_the_plan():
     assert stx.plan(stx.apply(J1, v)) is stx.plan(stx.apply(J2, v))
 
 
+@pytest.mark.torch
 def test_torch_jacobian_and_gradient():
     torch = pytest.importorskip("torch")
     x = torch.tensor(np.asarray(inputs), requires_grad=True)

@@ -5,6 +5,7 @@ import pytest
 import structax as stx
 from structax.backends import by_name
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 forward_ad = torch.autograd.forward_ad

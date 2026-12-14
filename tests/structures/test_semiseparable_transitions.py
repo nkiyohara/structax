@@ -9,7 +9,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import use_backend
-from structax.structures._semiseparable import (
+from structax.families.semiseparable import (
     causal_state_space,
     compact_wy_transitions,
     diagonal_low_rank_transitions,
@@ -189,6 +189,7 @@ def test_householder_jax_derivatives():
     )
 
 
+@pytest.mark.torch
 def test_structured_torch_gradients():
     torch = pytest.importorskip("torch")
     with use_backend("torch"):
@@ -384,6 +385,7 @@ def test_independent_upper_logdet_gradient(dense_steps):
         assert_close(a, b, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.torch
 def test_logdet_torch_gradient():
     torch = pytest.importorskip("torch")
     with use_backend("torch"):
@@ -436,6 +438,7 @@ def test_structured_solve_jax_derivatives():
     )
 
 
+@pytest.mark.torch
 def test_householder_torch_derivatives():
     torch = pytest.importorskip("torch")
     with use_backend("torch"):

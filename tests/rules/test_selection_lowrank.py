@@ -351,6 +351,7 @@ def test_norm_analytic_jax_derivatives():
     np.testing.assert_allclose(jax.jvp(f, (u,), (u / 2,)), jax.jvp(ref, (u,), (u / 2,)), atol=1e-12)
 
 
+@pytest.mark.torch
 def test_psd_zero_mask_torch_derivatives():
     torch = pytest.importorskip("torch")
     a = torch.arange(1.0, 13.0, dtype=torch.float64).reshape(4, 3) / 12
@@ -573,6 +574,7 @@ def test_qr_root_zero_mask_analytic_jax_derivatives():
     np.testing.assert_allclose(jax.jvp(f, (w,), (jnp.ones(3),))[1], expected.sum(), atol=3e-13)
 
 
+@pytest.mark.torch
 def test_qr_root_zero_mask_analytic_torch_derivatives():
     torch = pytest.importorskip("torch")
     u = torch.arange(1.0, 13.0, dtype=torch.float64).reshape(4, 3) / 12

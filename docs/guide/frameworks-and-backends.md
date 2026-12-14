@@ -191,16 +191,37 @@ arguments as the function; see [Planning and limits](planning-and-limits.md#diag
 
 ### Choosing the compilation boundary
 
-Put `@torch.compile(fullgraph=True)` above `@stx.compute` when the inputs are
+Put `@torch.compile(fullgraph=True, isolate_recompiles=True)` above
+`@stx.compute` when the inputs are
 tensors or module parameters and the function builds queries. A cold call can
 plan during capture. Use `plan.compile()` when you already have a plan and
 want to pass new queries with that structure. Different plans can have identical
 tensor signatures and still execute different code.
 
+In v0.4, give each separately compiled builder its own compilation budget.
+PyTorch shares a cache by Python code object. Without
+[`isolate_recompiles=True`](https://docs.pytorch.org/docs/stable/generated/torch.compile.html),
+different builders can exhaust the same limit and a full-graph call can fail.
+`plan.compile()` supplies that option by default. The limit still applies to
+changes in shape and configuration within a single compilation.
+
 A decorated method on a module defined at module scope follows the parameters of
 its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and reload.
 This holds before and after its first call. Standard Python serialization rules
 for the surrounding class and any captured functions still apply.
+
+Keep compiled builders pure. Pass changing values as tensors, module parameters
+or buffers, dataclass fields, or entries of a registered PyTree. Plain records
+with instance attributes and `SimpleNamespace` also work. Each call reads the
+fields again, including nested tensors. Keep class definitions, helper functions
+and enum members fixed. Avoid relying on the identity of a Python container or
+on side effects during planning.
+
+In v0.4, a cyclic record or an opaque argument such as an unregistered class
+with slots fails during capture. To migrate, use a dataclass, register a PyTree
+with its tensor fields as leaves, or build queries outside the compiled region
+and use `plan.compile()`. The decorated builder keeps no table of previous
+arguments. Its own defaults and closure still have their usual Python lifetime.
 
 ### Solver loops and derivatives
 
@@ -685,6 +706,6 @@ factorizations, parallel scans, sampling and derivatives run natively on GPU.
 
 ## Lean
 
-`structax.interop.lean.prove(plan, root)` assembles a Lean 4 certificate for a plan,
+`structax.interop.lean.prove(plan)` assembles a Lean 4 certificate for a plan,
 with the theorems of its rules and the premises it rests on.
 [Lean proofs](../concepts/lean-proofs.md) shows how to check one.

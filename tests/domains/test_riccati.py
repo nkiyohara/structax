@@ -62,6 +62,7 @@ def test_jax_implicit_derivatives(discrete, complex):
     np.testing.assert_allclose(actual, jnp.real(jnp.vdot(bar, dx)), atol=2e-9, rtol=2e-9)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("discrete", [False, True])
 @pytest.mark.parametrize("complex", [False, True])
 def test_torch_reference_autograd(discrete, complex):
@@ -166,6 +167,7 @@ def test_nonhermitian_input_is_not_silently_changed():
     assert np.isnan(result.value).all()
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("solver", [solve_continuous_are, solve_discrete_are])
 def test_torch_invalid_input(solver):
     torch = pytest.importorskip("torch")
@@ -238,7 +240,7 @@ def test_domain_modules_import_without_jax():
 
 @pytest.mark.parametrize("code", (stx.Status.NOT_CONVERGED, stx.Status.UNRESOLVED))
 def test_riccati_preserves_feedback_solve_failure(monkeypatch, code):
-    import structax.riccati as riccati
+    from structax.riccati import are
 
     def failed(a, b, limits, rules):
         return stx.Result(
@@ -247,7 +249,7 @@ def test_riccati_preserves_feedback_solve_failure(monkeypatch, code):
             stx.Diagnostics(),
         )
 
-    monkeypatch.setattr(riccati, "_checked_solve", failed)
+    monkeypatch.setattr(are, "_checked_solve", failed)
     result = solve_continuous_are.results(*map(jnp.asarray, problem()))
     assert result.status == code
     assert np.isnan(result.value).all()

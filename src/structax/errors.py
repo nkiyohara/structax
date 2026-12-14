@@ -38,6 +38,10 @@ class Unsupported(StructaxError):
     """An operation that this operator, backend or rule does not provide."""
 
 
+class MissingQueryKey(Unsupported):
+    """A reduction needs the query's random key to draw its inputs."""
+
+
 _KRYLOV_OPTION = re.compile(
     r"method=stx\.(CG|GMRES|MINRES|BiCGSTAB|FlexibleCG|FlexibleGMRES|BlockCG|BlockGMRES|Chebyshev)\(\)"
 )

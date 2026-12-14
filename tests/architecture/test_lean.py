@@ -1,12 +1,9 @@
 """Lean theorem references and validation of selected rewrites."""
 
 import ast
-import io
 import json
 import re
-import shutil
 import subprocess
-import tokenize
 from dataclasses import replace
 from pathlib import Path
 
@@ -367,7 +364,7 @@ def test_the_library_declares_krylov_and_separable_theorems():
     } <= lean().theorems(LEAN)
 
 
-def test_default_rules_cite_specific_lean_theorems():
+def test_default_rule_theorem_references_resolve():
     rules = tuple(default_rules)
     assert len(rules) >= 750
     assert set(tensor_network_rewrites.rules) <= set(rules)
@@ -453,13 +450,10 @@ def _source_documentation(path):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             if docstring := ast.get_docstring(node):
                 yield docstring
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type == tokenize.COMMENT:
-            yield token.string
 
 
 def _source_theorem_citations(root, declared):
-    """Find Lean names in algorithm docstrings and source comments."""
+    """Find Lean names in algorithm docstrings."""
     names = re.compile(
         r"(?<![\w.])(?P<qualified>(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*)"
         r"(?:`*[ \t]+and[ \t]+`*(?P<sibling>[A-Za-z_]\w*)(?!\w|\.[A-Za-z_]))?"
@@ -481,7 +475,8 @@ def _source_theorem_citations(root, declared):
     return citations
 
 
-def test_every_theorem_is_cited_by_a_rule_or_a_public_kernel():
+def test_the_library_has_no_orphaned_documentation_links():
+    """A discoverability check only. Source notes do not contribute to rule coverage."""
     declared = lean().theorems(LEAN)
     assert len(declared) >= 500
     rules = {rule.proof for rule in default_rules if rule.proof}
@@ -545,18 +540,32 @@ def test_the_proof_of_a_plan_names_its_theorems_and_what_is_missing():
     assert proof.numerical_specs == ()
 
 
-@pytest.fixture(scope="module")
-def lean_library():
-    if shutil.which("lake") is None:
-        pytest.skip("Lean is not installed")
-    subprocess.run(["lake", "--wfail", "build"], cwd=LEAN, check=True, timeout=3600)
-
-
 def check_lean(proof, path):
+    if re.search(r"\bset_option\s+(?:linter\.|warningAsError\b)", proof.source):
+        raise ValueError("Generated proofs must preserve the checker warning policy")
     path.write_text(proof.source, encoding="utf-8")
     return subprocess.run(
-        ["lake", "env", "lean", str(path)], cwd=LEAN, capture_output=True, text=True, timeout=120
+        ["lake", "env", "lean", "-DwarningAsError=true", str(path)],
+        cwd=LEAN,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
+
+
+@pytest.mark.parametrize("option", ["linter.unusedVariables", "warningAsError"])
+def test_generated_proofs_cannot_mute_a_diagnostic(tmp_path, option):
+    source = f"import Structax\nset_option {option} false\nexample : True := trivial\n"
+    with pytest.raises(ValueError, match="warning policy"):
+        check_lean(lean().Proof((), (), source), tmp_path / "Muted.lean")
+
+
+@pytest.mark.slow
+def test_unused_premise_is_an_error(lean_library, tmp_path):
+    source = "import Structax\ntheorem weakened (extra : False) : True := trivial\n"
+    result = check_lean(lean().Proof((), (), source), tmp_path / "Unused.lean")
+    assert result.returncode != 0
+    assert "Variable name `extra` is not explicitly referenced" in result.stdout + result.stderr
 
 
 REWRITE_CASES = (
@@ -616,6 +625,28 @@ def test_the_proof_records_the_selected_algebraic_rewrite(case, rule):
     assert validation.premises == ()
     assert all(item.step is not step for item in generated.unvalidated)
     assert {item.rule for item in generated.unvalidated} == set(plan.rules_used) - {rule}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("product", ["matmul", "kronecker"])
+def test_factoring_past_an_unrelated_summand(lean_library, tmp_path, product):
+    def matrix(m, n):
+        return stx.dense(np.arange(m * n, dtype=float).reshape(m, n))
+
+    with stx.use_backend("numpy"):
+        if product == "matmul":
+            a = matrix(5, 2)
+            op = a @ matrix(2, 7) + matrix(5, 7) + a @ matrix(2, 7)
+            expected = factor_out_product
+        else:
+            a = matrix(4, 4)
+            op = stx.kron(a, matrix(3, 3)) + matrix(12, 12) + stx.kron(a, matrix(3, 3))
+            expected = factor_out_kronecker
+        proof = lean().prove(stx.plan(stx.apply(op, np.ones(op.shape[1]))), LEAN)
+    (validation,) = proof.validations
+    assert validation.step.rule is expected
+    checked = check_lean(proof, tmp_path / "NonAdjacent.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 def test_a_rewrite_with_an_unsupported_operator_stays_unvalidated():
@@ -1368,7 +1399,7 @@ def test_retained_rule_premise_binds_the_actual_matrix(lean_library, tmp_path):
 
 
 def test_symbolic_matrix_keys_distinguish_storage_and_share_rebuilt_operators():
-    from structax.interop._lean_symbolic import _SymbolicMatrices
+    from structax.interop.lean._symbolic import _SymbolicMatrices
     from structax.ir import Value
     from structax.operators import Triangular
 
@@ -1572,3 +1603,197 @@ def test_lean_checks_the_reverse_certificate_for_a_complex_scalar(lean_library, 
     assert certificate.derivative_declaration == "plan_certificate_0_reverse"
     checked = check_lean(proof, tmp_path / "ComplexScalarReverse.lean")
     assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+@pytest.mark.parametrize("mutation", ["threshold", "value", "premise", "fallback"])
+def test_a_guarded_divisor_needs_the_original_nonzero_entry(mutation):
+    from structax.generic.closure_apply import solve_diagonal
+
+    def changed(a, vector):
+        divisor = vector if mutation == "premise" else a.operand.values
+        valid = kernels.isfinite(divisor) & kernels.ne(divisor, 1 if mutation == "threshold" else 0)
+        selected = vector if mutation == "value" else divisor
+        return vector / kernels.where(valid, selected, 2 if mutation == "fallback" else 1)
+
+    rules = default_rules.without(solve_diagonal.name).extend(replace(solve_diagonal, body=changed))
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
+        proof = lean().prove(stx.plan(query, rules=rules))
+    assert not proof.full_plan and not proof.missing
+    (gap,) = proof.gaps
+    assert ("no nonzero premise" if mutation == "premise" else "isfinite") in gap.reason
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mode", ["forward", "reverse"])
+@pytest.mark.parametrize("dtype, positive", [(float, False), (complex, False), (complex, True)])
+def test_lean_checks_guarded_diagonal_solve(lean_library, tmp_path, mode, dtype, positive):
+    properties = (stx.positive_definite,) if positive else ()
+    with stx.use_backend("numpy"):
+        matrix = stx.diag(np.array([2, 4], dtype=dtype), *properties)
+        plan = stx.plan(stx.solve(matrix, np.ones(2, dtype=dtype)))
+        proof = lean().prove(plan, LEAN, derivative=mode)
+    assert proof.full_plan, proof.gaps
+    assert "if " in proof.source and "ite_eq_left" in proof.source
+    assert ("real_diag_" in proof.source) == positive
+    result = check_lean(proof, tmp_path / "Guarded.lean")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "warning:" not in result.stdout + result.stderr
+
+
+@pytest.mark.slow
+def test_caller_supplies_the_singleton_solve_condition(lean_library, tmp_path):
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.array([3.0])), np.ones(1))
+        proof = lean().prove(stx.plan(query), LEAN, derivative="forward")
+    (certificate,) = proof.coverage.end_to_end
+    assert certificate.derivative_declaration == "plan_certificate_0_forward"
+    assert "ite_eq_left conditions.nonzero_0" in proof.source
+    witness = """
+example (d b : Fin 1 → ℝ) (h : d 0 ≠ 0) :
+    (1 / d 0) * b 0 = b 0 / (if d 0 ≠ 0 then d 0 else 1) := by
+  have equation := plan_certificate_0 (𝕜 := ℝ) d b ⟨by simpa using h⟩
+  simpa using congrFun equation 0
+"""
+    checked = check_lean(replace(proof, source=proof.source + witness), tmp_path / "Singleton.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
+# State the rule contracts in terms of the advertised properties independently
+# of the declaration names. Use rectangular matrices for both rank directions.
+_CUT_PROPERTIES = {
+    "hermitian": "{a}ᴴ = {a}",
+    "skew_hermitian": "{a}ᴴ = -{a}",
+    "symmetric": "{a}ᵀ = {a}",
+    "normal": "{a}ᴴ * {a} = {a} * {a}ᴴ",
+    "positive_definite": "{a}.PosDef",
+    "positive_semidefinite": "{a}.PosSemidef",
+    "positive_diagonal": "∀ i, 0 < {a} i i",
+    "invertible": "IsUnit {a}",
+    "isometric": "{a}ᴴ * {a} = 1",
+    "unitary": "{a}ᴴ * {a} = 1 ∧ {a} * {a}ᴴ = 1",
+    "diagonally_dominant": "∀ i, (∑ j ∈ Finset.univ.erase i, ‖{a} i j‖) < ‖{a} i i‖",
+    "symplectic": "{a}ᵀ * Matrix.J n ℝ * {a} = Matrix.J n ℝ",
+    "full_column_rank": "{a}.rank = Fintype.card {cols}",
+    "full_row_rank": "{a}.rank = Fintype.card {rows}",
+}
+
+
+def _cut_goal(rule, operation, projection):
+    before = rule.when.name
+    (after,) = rule.implies
+    rank = before in ("full_row_rank", "full_column_rank")
+    rows, cols = ("m", "n") if rank or before == "isometric" else ("n", "n")
+    matrix = f"Matrix {rows} {cols} K"
+    if before == "symplectic":
+        matrix = "Matrix (n ⊕ n) (n ⊕ n) ℝ"
+    premise = _CUT_PROPERTIES[before].format(a="A", rows=rows, cols=cols)
+    if operation != "(A.map star)":
+        rows, cols = cols, rows
+    goal = _CUT_PROPERTIES[after.name].format(a=operation, rows=rows, cols=cols)
+    if rank:
+        proof = f"(({rule.proof} A){projection}).trans h"
+    elif before == "symplectic":
+        member = f"({rule.proof} (SymplecticGroup.mem_iff'.mpr h)){projection}"
+        proof = f"SymplecticGroup.mem_iff'.mp ({member})"
+    elif before in ("isometric", "diagonally_dominant"):
+        proof = f"{rule.proof} h"
+    else:
+        proof = f"({rule.proof} h){projection}"
+    return f"example (A : {matrix}) (h : {premise}) : {goal} := {proof}"
+
+
+def _check_cut_goals(goals, path):
+    prelude = """import Structax
+open scoped ComplexOrder Matrix
+variable {K m n : Type} [RCLike K] [Fintype m] [Fintype n] [DecidableEq n]
+"""
+    return check_lean(lean().Proof((), (), prelude + "\n".join(goals)), path)
+
+
+def test_tensor_cut_facts_follow_from_their_input_properties(lean_library, tmp_path):
+    conjugated = structural_facts.tensor_conjugated_node_facts
+    transposed = structural_facts.tensor_transposed_node_facts
+    assert {r.when.name for r in conjugated} == set(_CUT_PROPERTIES)
+    assert {r.when.name for r in transposed} == set(_CUT_PROPERTIES) - {
+        "isometric",
+        "diagonally_dominant",
+    }
+    assert set(conjugated + transposed) <= set(default_rules)
+    goals = [_cut_goal(r, "(A.map star)", ".1") for r in conjugated]
+    for rule in transposed:
+        goals.extend((_cut_goal(rule, "Aᵀ", ".2.1"), _cut_goal(rule, "Aᴴ", ".2.2")))
+    checked = _check_cut_goals(goals, tmp_path / "TensorCut.lean")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert "warning:" not in checked.stdout + checked.stderr
+
+
+def test_lean_rejects_a_different_property_or_the_wrong_rank_direction(lean_library, tmp_path):
+    facts = {r.when.name: r for r in structural_facts.tensor_transposed_node_facts}
+    wrong = (
+        replace(facts["positive_definite"], proof=facts["hermitian"].proof),
+        replace(facts["full_row_rank"], implies=(stx.full_row_rank,)),
+    )
+    for i, rule in enumerate(wrong):
+        goal = _cut_goal(rule, "Aᵀ", ".2.1")
+        checked = _check_cut_goals([goal], tmp_path / f"WrongCut{i}.lean")
+        assert checked.returncode != 0
+        assert "mismatch" in checked.stdout.lower(), checked.stdout + checked.stderr
+
+
+def test_transport_lemmas_are_not_algebraic_rule_evidence():
+    transport = {
+        "Structax.TensorCut.row_major_reshape",
+        "Structax.Algebra.matrix_cut_property",
+        "Structax.Algebra.factored_properties",
+        "Structax.AxisPerm.retained_sandwich",
+        "Structax.RandNLA.ic0_entry",
+    }
+    assert transport <= lean()._DEFINITIONAL
+    obligations = tuple(
+        lean().Obligation(r, r.proof) for r in default_rules if r.proof in transport
+    )
+    assert {o.rule.name for o in obligations if o.theorem.endswith("row_major_reshape")} == {
+        "contract_operator",
+        "dense_entries_from_network",
+    }
+    assert all(r.proof != "Structax.Algebra.matrix_cut_invariant" for r in default_rules)
+    coverage = lean().Proof((), (), "", obligations=obligations).coverage
+    assert coverage.definitional == obligations and not coverage.algebraic
+    assert coverage.validations == ()
+    assert coverage.certified_roots == coverage.roots == 0
+
+
+def test_documentation_comments_are_not_rule_or_kernel_references(tmp_path):
+    theorem = "Structax.Algebra.matrix_cut_property"
+    (tmp_path / "model.py").write_text(f"# {theorem}\n")
+    assert not _source_theorem_citations(tmp_path, {theorem})
+
+
+def test_root_coverage_counts_partial_export_and_unvalidated_steps():
+    with stx.use_backend("numpy"):
+        a = stx.diag(np.arange(1.0, 4.0))
+        queries = stx.solve(a, np.ones(3)), stx.trace(a, method=stx.Hutchinson(5), key=np.array(2))
+        proof = lean().prove(stx.plan(queries))
+    assert (proof.coverage.certified_roots, proof.coverage.roots) == (1, 2)
+    assert proof.coverage.unvalidated == proof.unvalidated
+    assert proof.coverage.validations == proof.validations
+    assert proof.gaps and proof.numerical_specs and not proof.full_plan
+
+
+@pytest.mark.parametrize("flip_mask,flip_test", [(False, True), (True, False), (True, True)])
+def test_guarded_divisor_accepts_commutative_reorderings(flip_mask, flip_test):
+    from structax.generic.closure_apply import solve_diagonal
+
+    def changed(a, vector):
+        d = a.operand.values
+        finite = kernels.isfinite(d)
+        nonzero = kernels.ne(0, d) if flip_test else kernels.ne(d, 0)
+        valid = nonzero & finite if flip_mask else finite & nonzero
+        return vector / kernels.where(valid, d, 1)
+
+    rules = default_rules.without(solve_diagonal.name).extend(replace(solve_diagonal, body=changed))
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
+        proof = lean().prove(stx.plan(query, rules=rules))
+    assert proof.full_plan, proof.gaps

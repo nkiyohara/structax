@@ -15,7 +15,7 @@ from array_api_compat import array_namespace
 
 from . import kernels
 from .api.defaults import default_rules
-from .backends import arithmetic_dtype, backend_of
+from .backends import arithmetic_dtype, native_backend_of
 from .operators import (
     Dense,
     Operator,
@@ -275,7 +275,9 @@ def _normalization_jacobian(x, eps, weight, *, center):
         x = xp.astype(x, xp.asarray(0.0, device=getattr(x, "device", None)).dtype)
     eps = _nonnegative(eps, "eps")
     centered = x - xp.mean(x) if center else x
-    scale = xp.sqrt(xp.mean(centered**2) + eps)
+    variance = xp.mean(centered**2) + eps
+    # Preserve an undefined normalization without taking a negative root or dividing by zero.
+    scale = xp.sqrt(xp.where(variance > 0, variance, float("nan")))
     normalized = centered / scale
     if center:
         basis = xp.stack((xp.ones_like(x), normalized), axis=1)
@@ -310,14 +312,7 @@ def dirichlet_fisher(alpha: Any) -> Operator:
     or more concentrations and zero for a single concentration.
     """
     alpha = _real_vector(alpha, "alpha")
-    backend = backend_of(alpha)
-    if backend.name == "torch":
-        from torch.special import polygamma
-    elif backend.name == "numpy" or isinstance(alpha, np.ndarray):
-        from scipy.special import polygamma
-    else:
-        from jax.scipy.special import polygamma
-
+    polygamma = native_backend_of(alpha).polygamma
     diagonal = polygamma(1, alpha)
     rank_one = low_rank(array_namespace(diagonal).ones_like(diagonal)[:, None])
     metric = diag(diagonal, positive_definite) - rank_one * polygamma(1, alpha.sum())

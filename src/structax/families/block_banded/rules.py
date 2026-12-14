@@ -106,7 +106,6 @@ def empty_block_banded(a: BlockBanded | BlockBidiagonal):
     (factored_forms.sqrt_factor, factored_forms.solvable),
     when=positive_definite,
     where=_is_tridiagonal,
-    verifies=(positive_definite,),
     proof="Structax.BlockBanded.cholesky",
     reference=_BANDED,
 )

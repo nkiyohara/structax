@@ -18,8 +18,9 @@ from ..backends.batching import batch_implicit
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..fields import map_container
 from ..ir import Diagram, Program, Value, run
+from ..ir.layout import input_slots
 from ..ir.runtime import run_batch, validate_execution
-from ..kernels.cost import Cost
+from ..kernels.cost import Cost, JointCost
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator
@@ -31,6 +32,7 @@ from ..planner.autotune import (
     TuningResult,
 )
 from ..planner.diagnose import planning_error
+from ..planner.differentiate import FORWARD, Objective, joint, slot_objective
 from ..planner.extract import assemble_feasible, extract
 from ..planner.forward import Forward
 from ..planner.goals import Candidate, Goal, GoalGraph, RewriteStep, operand
@@ -43,11 +45,10 @@ from ..planner.structure import (
     separate_inputs,
     separated_slots,
     strong_arrays,
-    torch_input_binding,
 )
 from ..properties import Property, hermitian, symmetric
 from ..queries import Query
-from ..result import Diagnostics, Result, values
+from ..result import Diagnostics, Result, validate_nan_outputs, values
 from ..rules import Rule, Rules
 from ._batch_cost import _batch_work
 from ._derivative_diagram import derivative_graph
@@ -58,14 +59,45 @@ from .recording import _inspection, _promises_html
 def clear_plan_caches():
     """Discard cached plans."""
     _compile_plan.cache_clear()
+    _requested_plan.cache_clear()
 
 
 @lru_cache(maxsize=128)
-def _compile_plan(structure, rules, limits, verify_residuals, default_dtype, binding=None):
+def _compile_plan(
+    structure, rules, limits, verify_residuals, default_dtype, binding=None, mask=None
+):
     """Include the immutable execution environment in the static cache key."""
     environment = binding or rules.bind(by_name(structure.backend))
     with environment.use():
+        if mask is not None:
+            graph = search(
+                structure,
+                rules,
+                limits,
+                verify_residuals=verify_residuals,
+                default_dtype=default_dtype,
+                alternatives="preserve",
+            )
+            assembled, price = joint(graph, by_name(structure.backend), mask)
+            return Plan(
+                structure,
+                assembled,
+                rules,
+                limits,
+                objective=slot_objective(structure, mask),
+                joint_cost=price,
+            )
         return _build_plan(structure, rules, limits, verify_residuals, default_dtype)
+
+
+@lru_cache(maxsize=128)
+def _requested_plan(plan, objective):
+    """Share an assembly by mask and keep each caller's explanation immutable."""
+    if plan.objective == objective:
+        return plan
+    if plan.objective.mask != objective.mask:
+        raise ValueError("The cached plan has a different optimization objective")
+    return replace(plan, objective=objective)
 
 
 def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
@@ -138,6 +170,8 @@ class Plan:
     rules: Rules
     limits: Limits
     tuning: TuningResult | None = None
+    objective: Objective = FORWARD
+    joint_cost: JointCost | None = None
     _backend: Backend = field(init=False)
     _reverse: Reverse = field(init=False)
     _forward: Forward = field(init=False)
@@ -207,11 +241,8 @@ class Plan:
         unsupported choice raises Unsupported before tracing. To search for
         alternatives, plan with rules.with_kernels(rules.kernels, mode="compiled").
         """
-        if self.backend.name == "jax":
-            from jax import jit as compile_call
-        elif self.backend.name == "torch":
-            from torch import compile as compile_call
-        else:
+        compile_call = self.backend.compiler
+        if compile_call is None:
             return CompiledPlan(self, self._call, self._batch_records)
         validate_execution(self._program, self.rules.bind(self.backend), mode="compiled")
         return CompiledPlan(
@@ -248,7 +279,7 @@ class Plan:
         if self.limits.max_flops is None and self.limits.max_stored_entries is None:
             return
         if work is None:
-            work = self._program.work
+            work = self.joint_cost.total if self.joint_cost is not None else self._program.work
         for name in ("flops", "stored_entries"):
             limit = self.limits.max_flops if name == "flops" else self.limits.max_stored_entries
             measured = count * getattr(work, name)
@@ -269,8 +300,8 @@ class Plan:
             )
             for a, n in zip(arrays, queries.ndims, strict=True)
         )
-        if self.backend.name == "numpy":
-            records = self._numpy_batch(prepared, count)
+        if not self.backend.supports_implicit_ad:
+            records = self._instruction_batch(prepared, count)
         else:
             records, _ = (flat_call or self._batch_call)(*prepared)
 
@@ -281,7 +312,7 @@ class Plan:
 
         return restore(records)
 
-    def _numpy_batch(self, arrays, count):
+    def _instruction_batch(self, arrays, count):
         outputs = run_batch(self._program, arrays, self.backend, count=count)
         return _records(outputs[: self._root_count])
 
@@ -292,6 +323,8 @@ class Plan:
             policy = errors
         else:
             raise ValueError('errors must be "nan" or "raise"')
+        if policy == "nan":
+            self._validate_nan_outputs(queries)
         return values(self.results(queries), errors=policy)
 
     @overload
@@ -322,7 +355,7 @@ class Plan:
     @overload
     def results(self, queries: _QueryRoot[_Tree], /) -> ResultTree: ...
 
-    def results(self, queries, /) -> ResultTree:
+    def results(self, queries: _QueryRoot, /) -> ResultTree:
         """Answer queries of this plan's structure, keeping each status.
 
         Args:
@@ -380,6 +413,7 @@ class Plan:
             output_names = outputs if output_names is None else output_names
         return render_diagram(
             program,
+            objective=self._objective_label(),
             format=format,
             checks=checks,
             input_names=input_names,
@@ -387,19 +421,28 @@ class Plan:
         )
 
     def _prepare_binding(self):
-        if self._layout.backend == "torch":
-            from .torch_capture import trace_flat_call
-
-            object.__setattr__(self, "_bind_tensors", torch_input_binding(self._layout))
-            object.__setattr__(self, "_call", trace_flat_call(self._call))
+        bind, call = self.backend.prepare_binding(
+            self._layout.tree, len(input_slots(self._layout)), self._call
+        )
+        object.__setattr__(self, "_bind_tensors", bind)
+        object.__setattr__(self, "_call", call)
 
     def _bind_queries(self, queries):
-        if self._layout.backend == "torch" and not isinstance(queries, Batch):
-            from torch.compiler import is_compiling
-
-            if is_compiling():
-                return self._layout, self._bind_tensors(queries)
+        if (
+            self._bind_tensors is not None
+            and not isinstance(queries, Batch)
+            and self.backend.is_compiling()
+        ):
+            return self._layout, self._bind_tensors(queries)
         return separate_inputs(queries)
+
+    def _validate_nan_outputs(self, queries):
+        """Reject unmaskable values from their static schemas before any numerical call."""
+        template = self._layout.tree if isinstance(queries, Batch) else queries
+        outputs = self._program.results[: self._root_count]
+        validate_nan_outputs(
+            _pack(template, (Result(record.value, 0, Diagnostics()) for record in outputs))
+        )
 
     def _answer_queries(self, queries, *, call, batch_call):
         structure, arrays = self._bind_queries(queries)
@@ -410,12 +453,7 @@ class Plan:
                     f"This plan shares one array at queries{paths[0]} and queries{paths[1]}. "
                     "The call supplied distinct values at those paths."
                 )
-                if structure.backend == "jax":
-                    message += (
-                        " Under jax.jit, each occurrence of a passed array becomes its own value. "
-                        "Build the queries from the shared array inside the jitted function, "
-                        "then call stx.compute(queries) or plan(queries)."
-                    )
+                message += by_name(structure.backend).shared_input_hint
                 raise ValueError(message)
             raise ValueError("The query structure differs from this plan")
         if (inspection := _inspection.get()) is not None:
@@ -532,6 +570,11 @@ class Plan:
                 return self._forward.program
         return None
 
+    def _objective_label(self):
+        if self.joint_cost is None:
+            return ""
+        return f"{self.objective.explain()}\n{self.joint_cost}"
+
     def _explain(self, names=None, *, brief=False, derivative=None):
         program = self._derivative_program(derivative)
         primal = report.explain(
@@ -541,6 +584,8 @@ class Plan:
             cancellations=self._cancellations,
             extra_relied_on=self.relied_on,
         )
+        if label := self._objective_label():
+            primal = f"{label}\n{primal}"
         if program is None:
             return primal
         heading = (
@@ -582,7 +627,7 @@ class Plan:
             f"{_promises_html(self.verified, self.relied_on)}</div>"
         )
 
-    def cost(self, *, derivative=None) -> Cost:
+    def cost(self, *, derivative: Literal["reverse", "forward"] | None = None) -> Cost:
         """Flops, stored entries and depth per stage; see `stx.cost`.
 
         Args:
@@ -608,7 +653,7 @@ class Plan:
         ):
             raise TypeError("To name operands, use stx.cost(queries, names={A: 'm'}).")
         program = self._derivative_program(derivative)
-        return report.cost(
+        cost = report.cost(
             self._assembled,
             paths,
             labels=labels,
@@ -616,6 +661,7 @@ class Plan:
             mode=derivative,
             derivative_work=self._reverse.work if derivative == "reverse" else None,
         )
+        return replace(cost, joint=self.joint_cost) if self.joint_cost is not None else cost
 
     @property
     def relied_on(self) -> tuple[tuple[str, Property], ...]:
@@ -626,7 +672,9 @@ class Plan:
     @property
     def exact(self) -> bool:
         """Whether every selected rule is exact."""
-        return all(method.exact for method in self.methods)
+        return all(method.exact for method in self.methods) and all(
+            rule.guarantee in {"exact", "definitional"} for rule in self.rules_used
+        )
 
     @property
     def methods(self) -> tuple[type[Method], ...]:
@@ -726,6 +774,8 @@ class CompiledPlan:
             policy = errors
         else:
             raise ValueError('errors must be "nan" or "raise"')
+        if policy == "nan":
+            self.plan._validate_nan_outputs(queries)
         return values(self.results(queries), errors=policy)
 
     def results(self, queries, /) -> ResultTree:

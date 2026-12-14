@@ -429,11 +429,17 @@ def tensor_single_node_facts(a: TensorNetwork) -> tuple[TensorNode, ...]:
     return _single_generator(a)
 
 
+def _cut_theorem(prop):
+    # The same rank equality implies the column and row laws at either cut.
+    law = "rank" if prop in (full_column_rank, full_row_rank) else prop.name
+    return f"Structax.TensorCut.{law}"
+
+
 tensor_conjugated_node_facts = tuple(
     Rule(
         kind="fact",
         name=f"tensor_conjugated_node_{p.name}",
-        proof="Structax.Algebra.matrix_cut_invariant",
+        proof=_cut_theorem(p),
         statement=f"Conjugation preserves {p.name.replace('_', ' ')} at the generator cut.",
         body=_single_generator,
         implies=(p,),
@@ -448,8 +454,8 @@ tensor_transposed_node_facts = tuple(
     Rule(
         kind="fact",
         name=f"tensor_transposed_node_{after.name}",
-        proof="Structax.Algebra.matrix_cut_invariant",
-        statement=f"The transpose inherits {after.name.replace('_', ' ')} from its generator.",
+        proof=_cut_theorem(after),
+        statement=f"Transpose and adjoint inherit {after.name.replace('_', ' ')}.",
         body=_transposed_generator,
         implies=(after,),
         when=before,

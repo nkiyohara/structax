@@ -159,9 +159,15 @@ def test_hutchpp_has_a_held_basis_derivative():
     def estimate(m):
         return stx.compute(stx.trace(stx.dense(m), method=stx.HutchPP(9), key=key))
 
-    assert np.isfinite(jax.grad(estimate)(jnp.asarray(symmetric))).all()
+    matrix = jnp.asarray(symmetric)
+    value, tangent = jax.jvp(estimate, (matrix,), (matrix,))
+    gradient = jax.grad(estimate)(matrix)
+    assert np.isfinite(gradient).all()
+    np.testing.assert_allclose(tangent, value, rtol=1e-12)
+    np.testing.assert_allclose(jnp.vdot(gradient, matrix), value, rtol=1e-12)
 
 
+@pytest.mark.torch
 def test_torch_sample_and_estimate_from_an_integer_key():
     torch = pytest.importorskip("torch")
     a = torch.tensor(random_spd(4, seed=rng), dtype=torch.float64)

@@ -11,11 +11,17 @@ interface. New structure-specific decisions belong in rules or providers.
 
 `tests/architecture/test_layers.py` checks imports inside functions, package
 initializers, type-only imports, private names and runtime cycles. The same
-graph resolves literal dynamic imports. Computed loaders, native framework
-imports and concrete dispatch in generic modules are tracked by module,
-lexical scope, symbol and count in `legacy_ledger.toml`. Remove a resolved entry
-in the same change. The PR check refuses additions, moves and count increases.
-The runtime import graph must be acyclic, including literal dynamic imports.
+graph resolves literal dynamic imports. Computed loaders, cross-package
+private imports and runtime cycles fail the check. Framework imports belong in
+the backend and interop packages, including compiler capture. Imports from
+the foundation cannot reach a native framework even through intermediaries.
+A consumer may call adapter operations. Native framework imports in any
+consumer and selection by backend name fail the architecture checks. The planner,
+e-graph and IR must have no import path to a concrete provider. Provider-owned
+rules supply structure-specific behavior through the selected library. The numerical domains use backend operations and
+capabilities. Kernel binding may record a backend name for identity and
+diagnostics. Each backend declares its own native capabilities. Each violation is
+reported with its module and site. There is no exception ledger.
 
 Each current family declares direct prerequisites once in
 `src/structax/families/families.toml`. Include empty lists. Derive the order
@@ -28,10 +34,41 @@ The three knowledge packages `families/`, `generic/` and `functions/`
 are independent, including indirect imports. Put shared form witnesses,
 differentials and numerical helpers in `calculus/` only if multiple providers
 need them. Importing that package cannot activate a provider catalog.
-Each family's implementation lives below its declared package. Old
-`structures/` submodules forward existing imports to the same Python objects.
-New implementations must never depend on those paths. Keep the root operator
-vocabulary and the public builders stable while changing provider ownership.
+Each family's implementation lives below its declared package. The public
+catalog in `structures.py` imports its builders directly from the providers
+and `CyclicReduction` from `methods`. Extension code should use
+`structax.families.<name>` for family types and rules. For example, replace
+`structax.structures.sparse_direct` with `structax.families.sparse.direct`.
+The catalog is a leaf of the import graph and has no implementation submodules.
+
+## Search state
+
+A fusion proposal owns an independent expansion, including the equality graph,
+rewrite budget, retained forms and varied inputs. Commit that expansion only
+when the proposal succeeds and its search finishes. Active goals collect
+refusals locally. Completed goals expose immutable tuples. When projecting a
+group, bind the published goals to the accepted graph and saved input slots.
+
+Only the original search may resume a suspended saturation iterator. A
+derivative uses a separate lookup index with the same storage identities and
+proof witnesses. Interning a derivative view cannot change the cached plan.
+
+## Transform state
+
+A compute boundary owns the builder and its binding and execution functions.
+Dynamo reads argument fields and captures as graph inputs. Never store an
+argument table or a compiled trace on the boundary. Keep error propagation
+local to a compilation. A compiled query builder must be pure. Move opaque
+state into explicit tensors, ordinary records or registered PyTrees.
+
+Each transformed `PyTreeNode` has one declared slot for its reconstruction
+layout. Static fields belong in native metadata. A dynamic field can contain
+both arrays and literals. Preserve its original literal paths, including when
+a transform substitutes zero or `None` for an array. For structures that
+preserve sharing, translate slots between native registries using a distinct
+marker per occurrence. Reject a translation that loses or duplicates a slot.
+Copy only declared fields when editing structure so a new alias pattern can
+be inferred. Keep arrays out of layout metadata.
 
 ## Execution and extension
 
@@ -40,6 +77,14 @@ vocabulary and the public builders stable while changing provider ownership.
   the declaration. Only explicit composition adds it to a library.
   `api/defaults.py` assembles the installed library. The combined table
   belongs to a particular library, backend and requested mode.
+* Use `promote_inexact` for arrays whose declaration uses `inexact`. This
+  keeps integer inputs from widening a float32 computation at execution.
+  For a kernel with a differentiable linearization, `apply_jvp` accepts
+  inexact array inputs and a tangent function of inputs, directions and
+  outputs. Return one direction per output and `None` for exact statuses.
+  The backend transposes the same map in reverse mode. Apply storage
+  projections such as the active triangle of R before this boundary.
+  The separate `implicit` contract handles solver-specific pullbacks.
 * Recursive numerical functions use `@k.subprogram`. Pass arrays positionally
   and hashable options by keyword. Share bodies of equal static signature,
   charge the work on every invocation and preserve status propagation.
@@ -63,14 +108,124 @@ vocabulary and the public builders stable while changing provider ownership.
   including residuals, verification and individual output statuses. The
   explicit `select_dag` interface reports bounded incumbents separately
   from optimality over the generated set.
-* The experimental objective in `api/experimental.py` prices explicit
-  argument dependencies. Its `wrt` mask only changes the objective. The
-  standard API still prices forward work. The diagonal HVP and symbolic
-  solve in the tests are feasibility checks for later integration.
-* Preserve the 205 root exports and their order in `test_public_api.py` until
+* A rule may use `ir.trace.checked_input` before division or a logarithm
+  only when a separate check rejects every substituted entry. Candidate
+  ranking then follows the original operand, as it does for a status guard.
+  Ordinary `where` branches still contribute to the numerical score. The
+  assembled program charges the entire mask and its dependencies against
+  limits and includes them in its cost report.
+* Default to `optimize="forward"` and skip dependency tracing. For `joint`,
+  bind zero-based `argnums` to the public signature before a builder runs.
+  Exclude a bound receiver. Use `wrt` for operand identities on direct queries.
+  Backend adapters propagate array dependencies.
+  Record every source path before merging aliases. Distinguish a constant
+  from an opaque dependency, widen a nonempty selection conservatively and
+  keep the known paths. Only the experimental API accepts explicit edges.
+* Keep feasible contraction orders through joint and verified selection
+  within the search budget. Charge shared forward work and one selected
+  reverse pass under the same model and resource limits. Keep the actual
+  derivative independent of the selection. Key plans by the effective slots, with
+  distinct keys for forward and empty joint. Keep immutable request metadata
+  separate from the shared assembly and validate it on reload.
+* `planner.verification` takes a checker callback. Only an explicit request
+  in `interop.lean` binds the diagonal solve or product obligations. Keep every policy
+  through final assembly, including equal-price alternatives, and apply
+  resource limits before checking. Rank the shared program with its checks
+  and optionally price the selected reverse work. A rejection advances
+  within the budget. An earlier timeout precludes an optimality claim.
+  Bind evidence to the program, input layout and selected outputs. Keep
+  ordinary compilation and caches independent of the verifier.
+* Bind each observed product intermediate to its instruction in the final
+  shared program. Check its operands and order against the query. Observe
+  selected arithmetic once per execution before last-use release. Account for
+  repeated operand edges separately, including the product of both error
+  bounds and the local multiplication error. Missing observations invalidate
+  dependent outputs. An emitted theorem alone cannot discharge a runtime check.
+* Decode the shared Lean SSA fragment in `interop.lean._operations`. Check the
+  result type and axes before choosing a representation. Keep query semantics
+  independent. A symbolic equation without a proof remains a gap. The checked
+  diagonal contracts also require evidence about status and observation sites.
+* `CheckedActions` lowers the input layout and the frozen final program
+  independently. `Structax.IR` owns the dense operator laws, register types,
+  normalization and soundness proof. Keep the tested arithmetic register
+  explicit on every guard, status and output mask. The checker quantifies over
+  the column observations. Python still validates their SSA encoding, the
+  NaN sentinel, the common dtype and core kernel identity. Only a successful
+  kernel check can issue an executable. Recheck the binding before every run.
+* `CheckedWoodburySolve` reuses the same scoped registers in two regions.
+  The first computes the small system and its projected RHS. One pivoted
+  solve binds the additional result available to the second. Require a
+  single packed LU, the same row map for the RHS and two linked triangular
+  solves. The Lean proof derives the original equation per successful
+  column under those kernel contracts and a nonzero diagonal. No exact
+  kernel premise is required on failure. Bind each residual term to the
+  returned register and match the numerical predicates and their SSA inputs
+  before interpreting the status joins. A numerical success code alone cannot
+  certify exact kernel equations or a floating-point bound.
+* `CheckedWoodburyPair` binds a solve and logdet to the same coefficient,
+  including the identities of its input slots. One factorization witness
+  interprets both regions and the scalar reductions. Bind the permutation
+  sign to the actual LU gather. For Cholesky require a positive diagonal,
+  a transpose pair and the same lower factor in both substitutions. Validate
+  the prior checks, guards, reported statuses and masks for both outputs.
+  Logdet never depends on a successful substitution. Keep a whole-matrix
+  positive-definite promise explicit on the LU route, since determinant
+  sign alone cannot prove it. Comparator pins both joint queries and the
+  conditional scope of their premises.
+* Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
+
+### Verification requirements for v0.4.0
+
+Use the [ca243bb workloads](https://github.com/nkiyohara/structax/tree/ca243bb/tests/architecture)
+as the baseline for [release review](https://github.com/nkiyohara/structax/issues/41).
+Ordinary planning and execution must work without Lean. An explicit verification
+request succeeds only if every requested output meets every requested condition.
+Distinguish an unsupported translation, a rejected proof, a missing checker,
+a timeout and exhausted candidates. Never fall back to ordinary execution.
+
+| Path | Required evidence |
+|---|---|
+| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. |
+| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve and both shared solve/logdet pairs. Bind the exact final program, including status, guard and mask for each output. |
+| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
+
+Record one entry per requested public output and verification path. Keep
+internal values separate. Report references, exported obligations, Lean
+acceptance, executable binding, caller premises, runtime evidence, arithmetic,
+error bounds and derivative scope independently. Publish unsupported cases
+with reasons. At the baseline each Woodbury pair passed its dedicated check
+for both outputs. The generic exporter emitted zero complete certificates for
+each pair and the selector did not support the query. Preserve the successful
+checks and record future improvements on the path that made them.
+
+Track the original query independently of lowering. Preserve input aliases,
+types, constants, kernels, shared factor definitions and uses, and dependencies
+of each status. An unchecked saved value needs an explicit premise before it
+can support a conclusion. Recheck restored programs against the verification
+environment, including Lean, Mathlib and the permitted axioms. Re-evaluate
+value-dependent conditions on every call. Never persist an execution's
+success as evidence for new data. The IR, specialized checker APIs and
+evidence formats remain experimental. A checked execution freezes its own
+program. Future derivative programs can choose different methods or recompute
+values without inheriting forward proofs.
+
+The fixed examples use reference statements written from the queries
+independently of the Python translator and register emitter. Review changes to
+these statements and their dependencies. Keep the comparison and rejection
+checks automatic. The Woodbury verifier matches residuals using the same
+`checks.backward_error_metrics` and `checks.tolerance` as the execution
+path. Their numerical correctness remains a trust assumption.
+
+Track shared factorization contracts and block elimination in
+[#50](https://github.com/nkiyohara/structax/issues/50), Woodbury selection in
+[#51](https://github.com/nkiyohara/structax/issues/51), Kronecker pencils in
+[#52](https://github.com/nkiyohara/structax/issues/52) and mixed tensor plans in
+[#53](https://github.com/nkiyohara/structax/issues/53) after v0.4.0. General
+derivative and rounding proofs have no target release. The AD requirements
+and the five extension checks stay in force.
 
 ### Adding a portable kernel
 
@@ -115,6 +270,26 @@ unverified capability returns `None`. Require a positive answer for a requested
 mode. A symbolic derivative cost can still be inspected on an eager backend.
 This does not enable execution of the derivative there.
 
+## Provider changes for v0.4
+
+A reduction may supply `linearize(varied, fixed)` for a nested operator.
+Every reduction for that class must agree on the callback. The selected
+rule set validates this at composition time. A rule records the promise it
+actually checks with `verify_promise`. Remove stale `verifies=` declarations.
+Use the active library explicitly when building an operator e-graph.
+
+Version 3 of the preconditioning provider declares its direct dependencies on
+the generic rules, block banded, sparse and Toeplitz providers in
+`families/families.toml`. The architecture check compares every provider's
+direct imports with its declaration. Library composition requires the pinned
+versions before enabling automatic proposals. Use `@preconditioner` for one approximation or
+supply `choices=` for structural alternatives. Each accepted candidate must
+prove the method's requirements and compile an exact inverse. Price the
+factory and invariant instructions once, then charge the RHS-dependent
+instructions at the requested iteration budget. This estimates work for a
+fixed budget, without predicting convergence. Use a named factory to insist on
+a specific approximation. Stored plans must be rebuilt for the new provider.
+
 ## Extension contracts for v0.3.3
 
 The maintainer approved the selection, persistence and transform contracts
@@ -147,7 +322,7 @@ selection explicit in every execution environment.
    Every dependency must certify the combination. An unknown combination
    is ineligible. Structax sees the requested target and its own plan stages.
    Callers composing external JAX transforms must declare those requirements
-   before planning. The cost objective and `wrt` do not grant execution support.
+   before planning. The cost objective and its input hints do not grant execution support.
    A method's `required_dtypes` adds precision requirements independently of
    the final query dtype.
 
@@ -168,9 +343,36 @@ selection explicit in every execution environment.
 - Replace imports of the former internal registry and rule bundles with
   `structax.default_library`, `structax.default_rules` or
   `structax.default_codecs`. Rebuild executable plans made against an older
-  implementation. Legacy operator records retain their existing wire names.
-  Only the chosen codecs authorize record constructors. Adding a class to a
+  implementation. Only the chosen codecs authorize record constructors. Adding a class to a
   module or importing it cannot authorize checkpoint loading.
+
+### Migration to v0.4
+
+The development version uses a single representation for each extension contract.
+
+* Derive traversal records from `structax.fields.PyTreeNode`. Expose status
+  inputs through `stored_statuses` or `status_field`. Use `operator.oriented(by)`
+  for an operator transform and `leaf.in_orientation(array)` for stored data.
+* Read `generators`, `star_incidence()`, `gram_factor()` and `tucker_modes` on a
+  tensor network. Import contraction search from `structax.planner.contraction`.
+* Derivative and tangent rules hold forms fixed by default. Choose
+  `differentiates_forms=True` for a rule that recomputes the varied form.
+* Domains use `sample_key` and `stop_gradient` from `_domain`. The backend
+  supplies `polygamma` on native arrays and `accumulation_dtype` for guarded
+  sums. Use `selection(indices, n, like=x)` to place coordinates with a
+  reference array. `place_indices` preserves identity when placement matches
+  and leaves host coordinates intact for backends that check bounds on binding.
+* Flatten solver states with the native tree registry. Store the tree
+  definition and shared-leaf indices to reconstruct a saved operator after
+  differentiation. Keep per-call status and device placement through
+  `map_leading`. The PyTorch implementation executes independent lanes
+  sequentially when their stopping conditions can differ.
+* A cost model implements `price(cost)`, taking one `ExecutionCost` record.
+  Every planning pass rejects negative, nonnumeric and nonfinite prices.
+* Regenerate older saved plans from the original queries. Plan schema 3
+  records objective, source paths, effective slots and prices. Operators
+  keep schema 2. Sparse ordering uses the provider's qualified name.
+  Tensor networks must explicitly record their scalar storage.
 
 ### Scope of the five examples
 
@@ -187,16 +389,45 @@ interfaces for the five open feature issues.
 | #19 | A triangle supplies signed incidence data with an exact zero boundary composition and adjoint actions. | Weighted complexes, Hodge projectors and proofs |
 
 Continue the independently scheduled work on higher derivatives (#4), precision
-and execution targets (#7), mapping (#10), numerical evidence (#31), domain
-isolation (#41) and joint optimization (#42). The ordinary objective is forward.
+and execution targets (#7), mapping (#10), numerical evidence (#31) and domain
+isolation (#41). The ordinary objective is forward.
 
 ## Running and protecting the checks
 
-Run `python3 scripts/check_architecture.py` for the local gate. Use
-`uv run --inexact python scripts/check_ledger.py origin/main` to compare against a local base
-ref. Run `uv run --inexact pytest -n auto --dist worksteal -q` for the default
+During edits, run `uv run --inexact python scripts/run_tests.py smoke` and the
+tests for the changed behavior. Run `python3 scripts/check_architecture.py` for
+the local gate. It also rejects a project version before `0.4.0.dev0`,
+the retired ledger and staged code. Publication runs the gate before building
+and checks the metadata, catalog and theorem index in both archives.
+Run `uv run --inexact pytest -n auto --dist worksteal -q` for the default
 suite. The optional local edit hook reads the literal paths in CODEOWNERS.
-The CI workflow checks the merged PR contents independently.
+The CI workflow compares the merged PR to the base revision and runs the
+architecture suite in `layers`. The required `architecture` job checks the
+producers and validates their JUnit reports on a separate runner with the
+base case list. These checks still rely on the workflow definition and the
+accuracy of the producers' reports. Review changes to both.
+
+When the comparison base predates the verification cases, CI also compares
+test obligations against `ca243bb`. The Lean job emits source for the pinned
+queries. A fresh `comparator` runner checks the JUnit results with the case
+list at `ca243bb`. It uses the reviewed driver, challenges and Lake
+configuration. Publication checks the current
+mandatory Lean cases in its own report before building. Keep all eight
+selection and Woodbury checks and the twelve malformed pairs, including their
+inputs and expected outcomes. Reject a wrong factor of the same shape, a
+residual on a recomputed copy, swapped columns or outputs, exchanged failure
+codes 2 and 3, stale bindings and a disabled verifier. Accept valid new values
+with fresh checks. The number of executed cases alone cannot establish this.
+
+The comparator builds the candidate under bubblewrap and compares the
+elaborated statements and their definitions against an independent export.
+Require kernel replay and all six
+negative controls, including a coordinated change to the dense action query
+and its implementation and unconditional kernel premises on a failed solve
+or log determinant.
+Review changes to the reference, inputs, targets and permitted
+axioms before advancing the workflow pin. The generator and the correspondence
+between the selected Python execution and its Lean encoding remain trusted.
 
 Require the `architecture` job of the CI workflow on the default branch together
 with the Python, Torch, docs and Lean jobs. Configure code owner review in

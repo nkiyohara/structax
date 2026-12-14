@@ -107,6 +107,7 @@ def test_nested_constant_rank_jax(complex_input, deficient, kind):
     np.testing.assert_allclose(finite_difference, dp, rtol=3e-9, atol=3e-10)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
 @pytest.mark.parametrize("complex_input", [False, True])
 @pytest.mark.parametrize("deficient", [False, True])

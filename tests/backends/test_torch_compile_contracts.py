@@ -24,6 +24,7 @@ from structax.backends import by_name, canonical_dtype
 from structax.distributions import Gaussian
 from structax.state_space import LinearGaussianStateSpace
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 _scale = 2.0
@@ -181,7 +182,9 @@ def test_module_with_a_compute_method_copies_and_pickles(copied, called):
     # The copy's method reads the copy, and the original its own weights.
     torch.testing.assert_close(twin.scale(y), 2 * module.weight * y)
     torch.testing.assert_close(module.scale(y), module.weight * y)
-    compiled = torch.compile(twin.scale, fullgraph=True, backend="aot_eager")
+    compiled = torch.compile(
+        twin.scale, fullgraph=True, isolate_recompiles=True, backend="aot_eager"
+    )
     torch.testing.assert_close(compiled(y), twin.weight * y)
 
 
@@ -206,7 +209,9 @@ def test_compute_function_copies_like_a_function(copied):
 )
 def test_compute_method_compiles_in_one_graph(name, shift):
     module, y = _Scaled(), tensor([1.0, 2.0])
-    value = torch.compile(getattr(module, name), fullgraph=True, backend="aot_eager")(y)
+    value = torch.compile(
+        getattr(module, name), fullgraph=True, isolate_recompiles=True, backend="aot_eager"
+    )(y)
     torch.testing.assert_close(value, (module.weight + shift) * y)
     (gradient,) = torch.autograd.grad(value.sum(), module.weight)
     torch.testing.assert_close(gradient, y)
@@ -223,7 +228,9 @@ def test_compiled_module_follows_its_parameters():
 
 def test_compute_method_follows_its_receiver_changed_in_place():
     module, y = _Scaled(), tensor([1.0, 2.0])
-    run = torch.compile(module.configured, fullgraph=True, backend="aot_eager")
+    run = torch.compile(
+        module.configured, fullgraph=True, isolate_recompiles=True, backend="aot_eager"
+    )
     torch.testing.assert_close(run(y), (module.weight + 1) * y)
     module.config = _Config(2.0, _Kind.DOUBLE)
     torch.testing.assert_close(run(y), 2 * (module.weight + 2) * y)
@@ -259,7 +266,7 @@ torch.testing.assert_close(solve(2*d, 3*d), torch.full_like(d, 1.5))
 
 
 def test_compiled_builder_follows_a_global_read_by_a_nested_lambda(monkeypatch):
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute
     def scaled(d, y):
         return _positive(d * (lambda: _scale)()) @ y
@@ -284,10 +291,12 @@ def test_compiled_builder_reads_dataclasses_and_enums(held):
         return _positive(_configured(d, doubled)) @ y
 
     if held == "closure":
-        run = torch.compile(by_closure, fullgraph=True, backend="aot_eager")
+        run = torch.compile(
+            by_closure, fullgraph=True, isolate_recompiles=True, backend="aot_eager"
+        )
         torch.testing.assert_close(run(d, y), 2 * (d + 3) * y)
         return
-    run = torch.compile(by_argument, fullgraph=True, backend="aot_eager")
+    run = torch.compile(by_argument, fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     torch.testing.assert_close(run(d, y, _Config(1.0)), (d + 1) * y)
     torch.testing.assert_close(run(d, y, doubled), 2 * (d + 3) * y)
     torch.testing.assert_close(run(d, y, _Config(0.5)), (d + 0.5) * y)
@@ -300,7 +309,7 @@ def test_compiled_builder_follows_objects_changed_in_place():
     def scaled(d):
         return d * held.inner.scale + held.inner.offset + held.shift + listed[0].shift
 
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute
     def build(d, y):
         return _positive(scaled(d)) @ y
@@ -319,7 +328,7 @@ def test_compiled_builder_follows_objects_changed_in_place():
 
 
 def test_compiled_builder_reports_its_own_error():
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute
     def mismatched(d, y):
         return stx.solve(stx.diag(d), y[:1])
@@ -332,7 +341,7 @@ def test_compiled_builder_reports_its_own_error():
 def test_compiled_compute_raises_at_run_time_and_leaves_later_compiles_clean():
     good, b = tensor([[4.0, 1.0], [1.0, 3.0]]), tensor([1.0, 2.0])
 
-    @torch.compile(fullgraph=True, backend="eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="eager")
     @stx.compute(errors="raise")
     def checked(a, b):
         return stx.solve(_spd(a), b)
@@ -341,7 +350,7 @@ def test_compiled_compute_raises_at_run_time_and_leaves_later_compiles_clean():
     with pytest.raises(stx.NumericalError):
         checked(torch.zeros(2, 2, dtype=torch.float64), b)
 
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute
     def unchecked(a, b):
         return stx.solve(_spd(a), b)
@@ -364,7 +373,7 @@ _KRYLOV = {
 def _krylov(name, compiler):
     method = getattr(stx, name)()
 
-    @torch.compile(fullgraph=True, backend=compiler)
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend=compiler)
     @stx.compute
     def solve(a, rhs):
         if name == "LSMR":
@@ -616,7 +625,7 @@ def test_nested_and_concurrent_capture_errors_stay_local():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from structax.api import torch_capture as capture
+    from structax.backends import torch_capture as capture
 
     rendezvous = Barrier(2, timeout=20)
 
@@ -635,3 +644,239 @@ def test_nested_and_concurrent_capture_errors_stay_local():
 
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(trial, ("first", "second")))
+
+
+def test_loop_capture_is_local_and_resets_on_failure():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from structax.backends import torch_loops
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert not pool.submit(torch_loops._capturing.get).result()
+
+        with pytest.raises(RuntimeError, match="loop capture failed"), torch_loops._capture_scope():
+            assert torch_loops._capturing.get()
+            assert not pool.submit(torch_loops._capturing.get).result()
+            raise RuntimeError("loop capture failed")
+        assert not torch_loops._capturing.get()
+
+
+@stx.compute
+def _offset_product(d, config):
+    return stx.diag(config.scale * d + config.offset) @ d
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_each_compilation_owns_its_opaque_inputs(compiler):
+    import gc
+    import weakref
+
+    @dataclass(frozen=True)
+    class Argument:
+        offset: torch.Tensor
+        scale: float
+
+    compiled = torch.compile(
+        _offset_product, fullgraph=True, isolate_recompiles=True, backend=compiler
+    )
+    d = tensor([2.0, 3.0])
+    for scale in (2.0, 3.0, 2.0):
+        value = Argument(tensor([1.0, -1.0], requires_grad=True), scale)
+        ref = weakref.ref(value)
+        storage = weakref.ref(value.offset)
+        result = compiled(d, value)
+        torch.testing.assert_close(result, (scale * d + value.offset) * d)
+        torch.testing.assert_close(torch.autograd.grad(result.sum(), value.offset)[0], d)
+        del result, value
+        gc.collect()
+        assert ref() is None
+        assert storage() is None
+    torch.testing.assert_close(compiled(d, Argument(d, 1.0)), 2 * d**2)
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_compiled_builder_reads_changed_fields_inside_plain_records(compiler):
+    class Settings:
+        def __init__(self, **kwargs):
+            vars(self).update(kwargs)
+
+    @dataclass(frozen=True, slots=True)
+    class Input:
+        settings: Settings
+
+    @stx.compute
+    def product(d, *, arg):
+        options = arg.settings.inner
+        return stx.diag(d * options.scale + options.bias) @ d
+
+    compiled = torch.compile(product, fullgraph=True, isolate_recompiles=True, backend=compiler)
+    d = tensor([2.0, 3.0])
+    inner = Settings(scale=1.0, bias=tensor([2.0, 5.0]))
+    arg = Input(Settings(inner=inner))
+    for scale, shift in ((1.0, 0.0), (3.0, 0.0), (3.0, 2.0)):
+        inner.scale = scale
+        inner.bias = tensor([2.0 + shift, 5.0 + shift], requires_grad=True)
+        actual = compiled(d, arg=arg)
+        torch.testing.assert_close(actual, (d * scale + inner.bias) * d)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), inner.bias)[0], d)
+
+
+def test_compiled_builder_rejects_untracked_or_cyclic_state_before_execution():
+    class Opaque:
+        __slots__ = ("scale",)
+
+    @stx.compute
+    def product(d, settings):
+        return stx.diag(d * settings.scale) @ d
+
+    compiled = torch.compile(product, fullgraph=True, isolate_recompiles=True, backend="eager")
+    d = tensor([2.0, 3.0])
+    opaque = Opaque()
+    opaque.scale = 2.0
+    with pytest.raises(Exception, match="Cannot capture .*Opaque.*registered PyTree"):
+        compiled(d, opaque)
+    cyclic = SimpleNamespace(scale=3.0)
+    cyclic.other = cyclic
+    with pytest.raises(Exception, match="Cyclic inputs"):
+        compiled(d, cyclic)
+    torch.testing.assert_close(compiled(d, SimpleNamespace(scale=4.0)), 4.0 * d**2)
+
+
+def test_parallel_compilation_of_one_builder_keeps_inputs_separate():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    @stx.compute
+    def product(d, config):
+        return stx.diag(_configured(d, config)) @ d
+
+    rendezvous = Barrier(2, timeout=20)
+
+    def trial(compiler, shift):
+        run = torch.compile(product, backend=compiler, fullgraph=True, isolate_recompiles=True)
+        d = tensor([2.0, 3.0])
+        rendezvous.wait()
+        for offset in (shift, shift + 1, shift):
+            torch.testing.assert_close(run(d, _Config(offset)), (d + offset) * d)
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(trial, "aot_eager", 1.0)
+        second = pool.submit(trial, "eager", -1.0)
+        first.result()
+        second.result()
+
+
+@pytest.mark.parametrize("compiler", ["aot_eager", "eager"])
+def test_compiled_builder_reads_device_dtype_and_post_init_tensors(compiler):
+    @dataclass
+    class Config:
+        bias: torch.Tensor
+
+        def __post_init__(self):
+            self.shift = 2 * self.bias
+
+    device = torch.device("cpu")
+    dtype = torch.float64
+
+    @stx.compute
+    def scale(d, config):
+        values = d.to(dtype=dtype, device=device)
+        return stx.diag(values + config.shift) @ values
+
+    run = torch.compile(scale, backend=compiler, fullgraph=True, isolate_recompiles=True)
+    d = torch.tensor([2.0, 3.0])
+    for dtype in (torch.float64, torch.float32, torch.float64):
+        bias = torch.tensor([1.0, -2.0], dtype=dtype, requires_grad=True)
+        config = Config(bias)
+        actual = run(d, config)
+        torch.testing.assert_close(actual, (d.to(dtype) + 2 * bias) * d)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), bias)[0], 2 * d.to(dtype))
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_compiled_builder_tracks_operator_literals_and_shared_storage(compiler):
+    @stx.compute
+    def product(operator, vector):
+        return operator @ vector
+
+    run = torch.compile(product, fullgraph=True, isolate_recompiles=True, backend=compiler)
+    d = tensor([2.0, 3.0], requires_grad=True)
+    y = tensor([1.0, -2.0])
+    for weight in (2.0, 3.0, 2.0):
+        scaled = stx.diag(d, stx.positive_definite) * weight
+        actual = run(scaled, y)
+        torch.testing.assert_close(actual, weight * d * y)
+        torch.testing.assert_close(torch.autograd.grad(actual.sum(), d)[0], weight * y)
+    square = stx.diag(d) @ stx.diag(d)
+    actual = run(square, y)
+    torch.testing.assert_close(actual, d**2 * y)
+    torch.testing.assert_close(torch.autograd.grad(actual.sum(), d)[0], 2 * d * y)
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_one_compiled_caller_switches_plans_with_the_same_signature(compiler):
+    @torch.compile(backend=compiler, fullgraph=True)
+    def evaluate(plan, x, b):
+        answers, _ = plan._call(x, b)
+        return answers[0][0]
+
+    x = tensor([[4.0, 1.0], [1.0, 3.0]], requires_grad=True)
+    b = tensor([1.0, 2.0])
+    apply = stx.plan(_spd(x) @ b)
+    solve = stx.plan(stx.solve(_spd(x), b))
+    for selected, expected in ((apply, x @ b), (solve, torch.linalg.solve(x, b)), (apply, x @ b)):
+        actual = evaluate(selected, x, b)
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(actual.sum(), x)[0], torch.autograd.grad(expected.sum(), x)[0]
+        )
+
+
+def test_independent_plan_compilation_budgets_are_enforced():
+    # A single allowed specialization per plan suffices even for different
+    # programs with identical array signatures. No global cache reset is needed.
+    a = tensor([[3.0, 1.0], [1.0, 4.0]])
+    b = tensor([2.0, 5.0])
+    queries = [_spd(a) @ b, stx.solve(_spd(a), b)]
+    runs = [
+        stx.plan(q).compile(backend="eager", fullgraph=True, recompile_limit=1) for q in queries
+    ]
+    for run, query, expected in zip(runs, queries, [a @ b, torch.linalg.solve(a, b)], strict=True):
+        torch.testing.assert_close(run(query), expected)
+
+
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_compiled_joint_builder_reads_current_defaults(compiler):
+    initial = tensor([1, 2, 3])
+
+    @stx.compute(optimize="joint", argnums=1)
+    def scale(b, *, d=initial):
+        return stx.diag(d) @ b
+
+    x = tensor([1, -2, 3])
+    compiled = torch.compile(scale, backend=compiler, fullgraph=True, isolate_recompiles=True)
+    torch.testing.assert_close(compiled(x), initial * x)
+    replacement = tensor([10, 20, 30])
+    scale.build_queries.__kwdefaults__["d"] = replacement
+    torch.testing.assert_close(compiled(x), replacement * x)
+    torch.testing.assert_close(compiled(x, d=initial), initial * x)
+
+
+def test_argnums_excludes_the_bound_receiver_in_eager_and_compiled_calls():
+    class Model:
+        def __init__(self):
+            self.shift = 2.0
+
+        @stx.compute(optimize="joint", argnums=0)
+        def solve(self, theta, rhs):
+            return stx.solve(stx.diag(torch.exp(theta) + self.shift), rhs)
+
+    model = Model()
+    theta, rhs = tensor([0.1, 0.2]), tensor([3, 4])
+    target = model.solve.plan(theta, rhs).objective
+    assert target.names == ("theta", "rhs")
+    assert target.selected == (0,)
+    compiled = torch.compile(
+        model.solve, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+    )
+    torch.testing.assert_close(compiled(theta, rhs), rhs / (torch.exp(theta) + model.shift))

@@ -15,7 +15,6 @@ from ...rules.core import factorization
 @factorization(
     factored_forms.sqrt_factor,
     when=positive_definite,
-    verifies=(positive_definite,),
     proof="Structax.Diagonal.root",
 )
 def sqrt_factor_diagonal(a: Diagonal) -> Operator:

@@ -12,6 +12,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import by_name, use_backend
+from structax.families.block_banded import block_banded, block_tridiagonal, inverse_blocks
 from structax.kernels import describe
 from structax.kernels.banded_spectral import (
     block_cyclic_selected,
@@ -20,7 +21,6 @@ from structax.kernels.banded_spectral import (
     hermitian_banded_eigh,
     secular_eigh,
 )
-from structax.structures.block_bands import block_banded, block_tridiagonal, inverse_blocks
 
 RULES = stx.default_rules
 
@@ -287,6 +287,7 @@ def test_selected_entries_and_inverse_block_derivatives():
         )
 
 
+@pytest.mark.torch
 def test_secular_and_band_spectral_gradients_torch():
     torch = pytest.importorskip("torch")
     with use_backend("torch"):
@@ -446,9 +447,10 @@ def test_band_eigh_kernel_reports_nonfinite_bands(backend):
     assert np.isnan(values).all() and np.isnan(basis).all()
 
 
+@pytest.mark.torch
 def test_band_kernels_sit_below_rules_on_every_backend():
     assert find_spec("structax.rules.banded_spectral_algorithms") is None
-    from structax.structures.block_bands import algorithms
+    from structax.families.block_banded import algorithms
 
     assert "rules.banded_spectral" not in Path(algorithms.__file__).read_text()
     for name in ("numpy", "jax", "torch"):
@@ -457,6 +459,7 @@ def test_band_kernels_sit_below_rules_on_every_backend():
         assert "hermitian_banded_eigh" in by_name(name).kernels
 
 
+@pytest.mark.torch
 def test_torch_band_eigh_is_native_and_compiles_fullgraph(monkeypatch):
     torch = pytest.importorskip("torch")
     from scipy import linalg
@@ -484,6 +487,7 @@ def test_torch_band_eigh_is_native_and_compiles_fullgraph(monkeypatch):
         np.testing.assert_allclose(to_host_array(compiled), expected, atol=5e-12)
 
 
+@pytest.mark.torch
 def test_torch_band_eigh_batches_under_vmap():
     torch = pytest.importorskip("torch")
     from structax.backends.torch_banded import hermitian_banded_eigh as native
@@ -535,3 +539,22 @@ def test_secular_roots_span_several_blocks(backend, rho):
     np.testing.assert_allclose(paired, values, atol=2e-11)
     np.testing.assert_allclose(basis.conj().T @ basis, np.eye(n), atol=2e-10)
     np.testing.assert_allclose(dense @ basis, basis * paired, atol=2e-10)
+
+
+@pytest.mark.parametrize("scale", [0.0, 1e-290, 1e230])
+@pytest.mark.parametrize("width", [1, 2])
+def test_banded_eigenpairs_across_exponents(autodiff_backend, scale, width):
+    band = np.array([[3.0, 6.0, 1.0], [0.5, -0.25, 0.0], [0.125, 0.0, 0.0]])[: width + 1]
+    expected = np.diag(band[0])
+    for i in range(1, width + 1):
+        lower = np.diag(band[i, :-i], -i)
+        expected += lower + lower.T
+    kernel = by_name(autodiff_backend.name).kernels["hermitian_banded_eigh"]
+    values, vectors = kernel(autodiff_backend.array(scale * band), vectors=True)
+    values, vectors = map(to_host_array, (values, vectors))
+    np.testing.assert_allclose(vectors.T @ vectors, np.eye(3), atol=1e-12)
+    if scale:
+        np.testing.assert_allclose(values / scale, np.linalg.eigvalsh(expected), rtol=1e-12)
+        np.testing.assert_allclose(expected @ vectors, vectors * (values / scale), atol=1e-12)
+    else:
+        np.testing.assert_array_equal(values, np.zeros(3))

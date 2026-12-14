@@ -1,0 +1,306 @@
+"""PyTorch graph boundaries for structural planning and numerical execution.
+
+AOT traces the tensor operations of a query builder under `nonstrict_trace`.
+Before that boundary, Dynamo reads the arguments, receiver and captures so
+it can guard their structure and track the tensors as graph inputs. The
+builder must be pure. Its code, classes and helper definitions stay fixed.
+
+A record contributes only its type and the structure of its fields to the graph
+description. Never save an argument or a trace on the decorated function.
+"""
+
+from contextvars import ContextVar, Token
+from copy import copy
+from dataclasses import dataclass, fields, is_dataclass
+from enum import Enum
+from inspect import getclosurevars, isroutine
+from sys import stdlib_module_names
+from types import CellType, CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
+from typing import Any
+
+from torch import SymBool, SymFloat, SymInt
+from torch.compiler import assume_constant_result, is_compiling, nonstrict_trace
+from torch.fx.experimental.symbolic_shapes import guard_scalar
+from torch.fx.node import base_types
+from torch.nn import Module
+from torch.utils._pytree import register_pytree_node, tree_flatten
+
+from ..fields import PyTreeNode
+from .capture import ComputeBoundary
+
+# Functions of these packages are not followed as helpers of a builder, nor their objects.
+_LIBRARIES = frozenset({"structax", "torch", "numpy", *stdlib_module_names})
+# What Dynamo can pass into a traced call, alone or as the leaves of a PyTree.
+_LEAVES = (*base_types, type(None))
+# What PyTorch keeps of a module, which Dynamo passes with the module.
+_MODULE_STATE = frozenset(vars(Module())) - {"training", "_modules"}
+
+
+@dataclass
+class _Trial:
+    """Dynamo's trial run of a builder, and the error that run raised.
+
+    Dynamo reports any exception of a nonstrict call as an unsupported output
+    type. The trial run keeps the error instead, and `_raise_failure` raises it
+    where Dynamo reports an exception by its message.
+    """
+
+    token: Token | None = None
+    error: Exception | None = None
+
+
+_trial: ContextVar[_Trial | None] = ContextVar("structax_torch_trial", default=None)
+
+
+@assume_constant_result
+def _begin_trial():
+    trial = _Trial()
+    trial.token = _trial.set(trial)
+    return True
+
+
+def _graphable(value):
+    return all(isinstance(leaf, _LEAVES) for leaf in tree_flatten(value)[0])
+
+
+def _global_names(code: CodeType, scope: dict[str, Any]) -> set[str]:
+    """Resolve globals with Python's own name lookup, including nested functions.
+
+    Nested code has no live function until the builder runs. Empty cells must
+    not prevent inspection of globals. The temporary functions are never called.
+    """
+    cells = tuple(CellType(None) for _ in code.co_freevars)
+    names = set(getclosurevars(FunctionType(code, scope, closure=cells)).globals)
+    for constant in code.co_consts:
+        if isinstance(constant, CodeType):
+            names.update(_global_names(constant, scope))
+    return names
+
+
+def _get(fn, kind, key):
+    if kind == "cell":
+        return fn.__closure__[key].cell_contents
+    if kind == "global":
+        return fn.__globals__[key]
+    return fn.__defaults__[key] if kind == "default" else fn.__kwdefaults__[key]
+
+
+def _read(fn, layout):
+    """Read captured values in Dynamo so it guards replacements and tracks tensors."""
+    slots, helpers = layout
+    return (
+        {(kind, key): _hand(_get(fn, kind, key)) for kind, key in slots},
+        {(kind, key): _read(_get(fn, kind, key), inner) for kind, key, inner in helpers},
+    )
+
+
+def _bind(fn, state, bind_factory):
+    """Bind the supplied values into the function and its local helpers."""
+    handed, nested = state
+    defaults: list[object] = list(fn.__defaults__ or ())
+    keywords: dict[str, object] = dict(fn.__kwdefaults__ or {})
+    bindings = []
+    for (kind, key), item in handed.items():
+        value = _received(item)
+        if kind == "default":
+            defaults[key] = value
+        elif kind == "keyword":
+            keywords[key] = value
+        else:
+            bindings.append((kind, key, value))
+    for (kind, key), inner in nested.items():
+        bindings.append((kind, key, _bind(_get(fn, kind, key), inner, bind_factory)))
+    if fn.__defaults__:
+        bindings.append(("defaults", None, tuple(defaults)))
+    if fn.__kwdefaults__:
+        bindings.append(("keywords", None, keywords))
+    return bind_factory(fn, bindings) if bindings else fn
+
+
+def _captures(fn, seen=()):
+    found: list[tuple[str, str | int, Any]] = []
+    for index, cell in enumerate(fn.__closure__ or ()):
+        try:
+            found.append(("cell", index, cell.cell_contents))
+        except ValueError:  # Assigned after the function was defined.
+            continue
+    scope = fn.__globals__
+    found.extend(
+        ("global", name, scope[name]) for name in sorted(_global_names(fn.__code__, scope))
+    )
+    found.extend(("default", i, value) for i, value in enumerate(fn.__defaults__ or ()))
+    found.extend(("keyword", name, value) for name, value in (fn.__kwdefaults__ or {}).items())
+    slots, helpers = [], []
+    for kind, key, value in found:
+        if isinstance(value, FunctionType):
+            library = (value.__module__ or "").partition(".")[0] in _LIBRARIES
+            if not library and value not in seen and kind in ("cell", "global"):
+                helpers.append((kind, key, _captures(value, (*seen, fn))))
+        elif not (isinstance(value, (ModuleType, type)) or isroutine(value)):
+            slots.append((kind, key))
+    return tuple(slots), tuple(helpers)
+
+
+@assume_constant_result
+def _capture_layout(computed, select_backend):
+    """Discover only the names a builder reads. All argument values stay in Dynamo."""
+    select_backend("torch")
+    return _captures(computed.build_queries)
+
+
+@nonstrict_trace
+def _evaluate(computed, args, kwargs, state, bound):
+    try:
+        build = _bind(computed.build_queries, state, computed.bind_factory)
+        positional = tuple(_received(value) for value in args)
+        if bound:
+            # Match the eager public signature. A bound receiver is never argument zero.
+            build = MethodType(build, positional[0])
+            positional = positional[1:]
+        keywords = {name: _received(value) for name, value in kwargs.items()}
+        return computed.execute(build, positional, keywords)
+    except Exception as error:
+        trial = _trial.get()
+        if trial is None or not is_compiling():
+            raise
+        trial.error = error
+        return None
+
+
+@assume_constant_result
+def _raise_failure():
+    trial = _trial.get()
+    if trial is None or trial.token is None:
+        raise RuntimeError("No active Torch capture")
+    _trial.reset(trial.token)
+    if trial.error is not None:
+        raise trial.error
+    return True
+
+
+@dataclass(frozen=True)
+class _Record:
+    """A record type and the graph inputs needed to reconstruct one instance."""
+
+    kind: type | Enum
+    attributes: dict[str, Any] | tuple[Any, ...] | None
+    module: Module | None = None
+
+
+# A boundary contributes only its three functions. Captured data crosses
+# separately via _read. An invocation never mutates the policy of a builder.
+register_pytree_node(
+    ComputeBoundary,
+    lambda b: ([], (b.build_queries, b.bind_factory, b.execute)),
+    lambda _, context: ComputeBoundary(*context),
+)
+register_pytree_node(
+    _Record,
+    lambda record: ([record.attributes, record.module], record.kind),
+    lambda children, kind: _Record(kind, *children),
+)
+
+
+@assume_constant_result
+def _attributes(kind):
+    if is_dataclass(kind):
+        return tuple(field.name for field in fields(kind))
+    if kind is SimpleNamespace or (
+        kind.__module__.partition(".")[0] not in _LIBRARIES
+        and any("__dict__" in vars(base) for base in kind.__mro__)
+        and not any(base.__dict__.get("__slots__") for base in kind.__mro__)
+    ):
+        return ()
+    raise TypeError(
+        f"Cannot capture {kind.__qualname__} in a compiled query builder. "
+        "Pass tensors, a dataclass or a registered PyTree."
+    )
+
+
+@assume_constant_result
+def _cyclic_input():
+    raise ValueError("Cyclic inputs cannot be captured in a compiled query builder")
+
+
+def _hand(value, path=()):
+    """Expose fields to Dynamo without keeping the source object as a constant."""
+    if isinstance(value, (Enum, type)):
+        return _Record(value, None)
+    if isinstance(value, _LEAVES):
+        return value
+    if type(value) is tuple:
+        return tuple(_hand(item, path) for item in value)
+    if any(value is seen for seen in path):
+        _cyclic_input()
+    nested = (*path, value)
+    if type(value) is list:
+        return [_hand(item, nested) for item in value]
+    if type(value) is dict:
+        return {name: _hand(item, nested) for name, item in value.items()}
+    if isinstance(value, Module):
+        attributes = {
+            name: _hand(item, nested)
+            for name, item in vars(value).items()
+            if name not in _MODULE_STATE
+        }
+        return _Record(type(value), attributes, value)
+    if type(value) is frozenset:
+        return _Record(frozenset, tuple(_hand(child, nested) for child in value))
+    # The native registry keeps static fields in tree metadata. FX cannot
+    # represent arbitrary dataclasses there, so expose our record fields here.
+    if not isinstance(value, PyTreeNode) and _graphable(value):
+        return value
+    names = _attributes(type(value))
+    # A dataclass can declare slots and also set attributes in __post_init__.
+    attributes = {
+        name: _hand(getattr(value, name), nested) for name in names if hasattr(value, name)
+    }
+    if not isinstance(value, PyTreeNode) and hasattr(value, "__dict__"):
+        for name, child in vars(value).items():
+            if name not in attributes:
+                attributes[name] = _hand(child, nested)
+    return _Record(type(value), attributes)
+
+
+def _received(item, *, structural=False):
+    # Dynamo can generalize a changed numeric literal to a symbolic scalar.
+    # Structural numbers are part of the plan key. Guard their actual value.
+    if structural and isinstance(item, (SymBool, SymFloat, SymInt)):
+        return guard_scalar(item)
+    if type(item) is tuple:
+        return tuple(_received(v, structural=structural) for v in item)
+    if type(item) is list:
+        return [_received(v, structural=structural) for v in item]
+    if type(item) is dict:
+        return {name: _received(v, structural=structural) for name, v in item.items()}
+    if not isinstance(item, _Record):
+        return item
+    if item.attributes is None or isinstance(item.kind, Enum):
+        return item.kind
+    if isinstance(item.attributes, tuple):
+        return item.kind(_received(x, structural=structural) for x in item.attributes)
+    node: Any
+    if item.module is not None:
+        node = copy(item.module)
+    elif item.kind is SimpleNamespace:
+        node = SimpleNamespace()
+    else:
+        node = object.__new__(item.kind)
+    structural = structural or isinstance(node, PyTreeNode)
+    for name, value in item.attributes.items():
+        object.__setattr__(node, name, _received(value, structural=structural))
+    return node
+
+
+def compiled_compute(computed, receiver, args, kwargs, select_backend):
+    """Run a compute function where Dynamo is tracing."""
+    layout = _capture_layout(computed, select_backend)
+    if receiver is not None:
+        args = (receiver, *args)
+    args, kwargs = _hand(args), _hand(kwargs)
+    state = _read(computed.build_queries, layout)
+    _begin_trial()
+    try:
+        return _evaluate(computed, args, kwargs, state, receiver is not None)
+    finally:
+        _raise_failure()

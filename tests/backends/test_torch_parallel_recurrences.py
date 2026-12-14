@@ -9,10 +9,11 @@ import pytest
 
 import structax as stx
 from structax.backends import by_name
+from structax.families.lti_state_space import lti_state_space
+from structax.families.semiseparable import semiseparable
 from structax.planner.structure import separate_inputs
-from structax.structures._semiseparable import semiseparable
-from structax.structures.lti_state_space import lti_state_space
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 from structax.backends.torch import (  # noqa: E402

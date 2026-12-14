@@ -60,8 +60,8 @@ def log_pdet_svd(a: Dense, forms, rank):
     count = k.sum(k.astype(keep, dtype="index"))
     valid = require(k.eq(count, rank))
     safe = k.where(keep, sigma, 1)
-    hold("left", left.oriented(left.matrix))
-    hold("right", right.oriented(right.matrix))
+    hold("left", left.in_orientation(left.matrix))
+    hold("right", right.in_orientation(right.matrix))
     hold("reciprocal", k.where(keep, 1 / safe, 0))
     return guard(2 * k.sum(k.log(safe)), valid)
 
@@ -81,7 +81,7 @@ def isometry_parts(form):
 @variation(LogPDet, producers=(log_pdet_svd,))
 def covariance_change(query, value, delta, *, held):
     """2 Re tr(B⁺ dB) on a constant-rank stratum, including repeated active values."""
-    direction = delta.operator.oriented(delta.operator.matrix)
+    direction = delta.operator.in_orientation(delta.operator.matrix)
     inner = held["left"].conj().T @ direction @ held["right"]
     return 2 * k.real(k.sum(k.diagonal(inner) * held["reciprocal"]))
 
@@ -160,7 +160,7 @@ def refine(a: Dense, vector, method: IterativeRefinement):
     """Use widened residuals and one retained Cholesky factor for every correction."""
     if a.dtype.kind != "f" or vector.dtype.kind != "f":
         raise Unsupported("Refinement requires real floating point data")
-    matrix = a.oriented(a.matrix)
+    matrix = a.in_orientation(a.matrix)
     lower = k.cholesky(k.astype(matrix, dtype=method.factor_dtype))
     lower = guard(lower, require(k.all(k.isfinite(lower))))
     hold("lower", lower)
@@ -181,8 +181,8 @@ def refinement_change(query, value, delta, *, held):
     """Differentiate the solved equation, using the retained approximate inverse."""
     a = query.operator.operand
     da = delta.operator.operand
-    rhs = delta.vector - da.oriented(da.matrix) @ value
-    return _correct(held["lower"], a.oriented(a.matrix), rhs, query.method)
+    rhs = delta.vector - da.in_orientation(da.matrix) @ value
+    return _correct(held["lower"], a.in_orientation(a.matrix), rhs, query.method)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)

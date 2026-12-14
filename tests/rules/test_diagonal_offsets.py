@@ -302,6 +302,7 @@ def test_inverse_hutchinson_offset_differentiates_the_same_solves(offset):
         )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("complex_values", [False, True])
 @pytest.mark.parametrize("offset", [-1, 2])
 def test_torch_offset_product_and_vjp(complex_values, offset):

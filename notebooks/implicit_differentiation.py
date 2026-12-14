@@ -94,7 +94,9 @@ print("\n".join(plan.splitlines()[:2]))
 # $n = 200$ and $m = 40$. Paste it into a Mermaid viewer to see the graph. The one
 # factorization is the `cholesky` of the $m \times m$ core, $m^3/3$ flops, and the
 # costliest node, the product $U^{\mathsf T} \Lambda^{-1} U$ that forms the core, is
-# marked `hot`. Nothing of size $n \times n$ appears.
+# marked `hot`. A `where` on the diagonal keeps zero or nonfinite entries out
+# of the divisor. The solve still fails if any such entry occurs. Nothing of
+# size $n \times n$ appears.
 
 # %%
 print(newton_direction.diagram(*stand_in))

@@ -1,16 +1,20 @@
 # Rules and theorems
 
-Structax has 915 default rules, each one fact of numerical linear algebra,
-and the planner combines them. Every name in a plan tree printed by `stx.explain` is a
-row of this page. Each rule cites a Lean 4 theorem: 907 cite one of the
-610 theorems in the Structax library under `lean/`, and 8 cite
-Mathlib directly. The library has no `sorry` and no new axioms; see
+Structax has 921 default rules. The 6 automatic
+preconditioner proposals are numerical heuristics. The remaining rules cite
+Lean 4 theorems. Of these, 907 cite one of the
+639 theorems in the Structax library under `lean/`, and 8 cite
+Mathlib directly. These are reference counts. A lemma may assume the
+property the implementation needs. The library has no `sorry` and
+no new axioms. See
 [Lean proofs](lean-proofs.md).
 
 This page is generated from `structax.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
+| `equivalence` | 17 | Equates two storage-preserving operator representations |
+| `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 113 | Computes an equal operator of a named form |
 | `reduction` | 434 | Answers a query from smaller queries |
@@ -22,7 +26,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Module | Theorems |
 |---|---|
-| `Structax.Algebra` | 35 |
+| `Structax.Algebra` | 34 |
 | `Structax.AlgebraExtra` | 7 |
 | `Structax.AxisPerm` | 7 |
 | `Structax.BandedSpectral` | 12 |
@@ -30,6 +34,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.BlockBandedDeriv` | 4 |
 | `Structax.BlockToeplitz` | 21 |
 | `Structax.Boundary` | 2 |
+| `Structax.CheckedProduct` | 1 |
+| `Structax.CheckedSolve` | 1 |
 | `Structax.Closure` | 68 |
 | `Structax.CompatibleQZ` | 10 |
 | `Structax.ConditionNumber` | 6 |
@@ -38,6 +44,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Derivatives` | 26 |
 | `Structax.Diagonal` | 1 |
 | `Structax.Displacement` | 8 |
+| `Structax.ErrorBounds` | 9 |
 | `Structax.Estimators` | 4 |
 | `Structax.ExpClosures` | 10 |
 | `Structax.FactorUpdates` | 4 |
@@ -45,6 +52,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Hierarchical` | 6 |
 | `Structax.HierarchicalSelected` | 11 |
 | `Structax.Hypergraph` | 13 |
+| `Structax.IR` | 5 |
 | `Structax.InverseCancellation` | 2 |
 | `Structax.Kron` | 1 |
 | `Structax.KronBlock` | 3 |
@@ -75,6 +83,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.SpectralExtra` | 17 |
 | `Structax.Structured` | 28 |
 | `Structax.SymplecticAngles` | 15 |
+| `Structax.TensorCut` | 14 |
 | `Structax.TensorOps` | 12 |
 | `Structax.TensorTrain` | 5 |
 | `Structax.Tiled` | 5 |
@@ -158,20 +167,20 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `real_symmetric_tensor_node` | fact | A real symmetric generator is Hermitian. | `Structax.Algebra.real_hermitian_iff_symmetric` |
 | `sine_properties` | fact | The discrete sine transform DST-I is real, orthogonal and symmetric, so it is unitary and Hermitian. | `Structax.Structured.sine_unitary_symmetric` |
 | `symmetric_mapped_direct_sum` | fact | A stack of blocks is symmetric when its blocks are. | `Structax.Structured.stack_property` |
-| `tensor_conjugated_node_diagonally_dominant` | fact | Conjugation preserves diagonally dominant at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_full_column_rank` | fact | Conjugation preserves full column rank at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_full_row_rank` | fact | Conjugation preserves full row rank at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_hermitian` | fact | Conjugation preserves hermitian at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_invertible` | fact | Conjugation preserves invertible at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_isometric` | fact | Conjugation preserves isometric at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_normal` | fact | Conjugation preserves normal at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_positive_definite` | fact | Conjugation preserves positive definite at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_positive_diagonal` | fact | Conjugation preserves positive diagonal at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_positive_semidefinite` | fact | Conjugation preserves positive semidefinite at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_skew_hermitian` | fact | Conjugation preserves skew hermitian at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_symmetric` | fact | Conjugation preserves symmetric at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_symplectic` | fact | Conjugation preserves symplectic at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_conjugated_node_unitary` | fact | Conjugation preserves unitary at the generator cut. | `Structax.Algebra.matrix_cut_invariant` |
+| `tensor_conjugated_node_diagonally_dominant` | fact | Conjugation preserves diagonally dominant at the generator cut. | `Structax.TensorCut.diagonally_dominant` |
+| `tensor_conjugated_node_full_column_rank` | fact | Conjugation preserves full column rank at the generator cut. | `Structax.TensorCut.rank` |
+| `tensor_conjugated_node_full_row_rank` | fact | Conjugation preserves full row rank at the generator cut. | `Structax.TensorCut.rank` |
+| `tensor_conjugated_node_hermitian` | fact | Conjugation preserves hermitian at the generator cut. | `Structax.TensorCut.hermitian` |
+| `tensor_conjugated_node_invertible` | fact | Conjugation preserves invertible at the generator cut. | `Structax.TensorCut.invertible` |
+| `tensor_conjugated_node_isometric` | fact | Conjugation preserves isometric at the generator cut. | `Structax.TensorCut.isometric` |
+| `tensor_conjugated_node_normal` | fact | Conjugation preserves normal at the generator cut. | `Structax.TensorCut.normal` |
+| `tensor_conjugated_node_positive_definite` | fact | Conjugation preserves positive definite at the generator cut. | `Structax.TensorCut.positive_definite` |
+| `tensor_conjugated_node_positive_diagonal` | fact | Conjugation preserves positive diagonal at the generator cut. | `Structax.TensorCut.positive_diagonal` |
+| `tensor_conjugated_node_positive_semidefinite` | fact | Conjugation preserves positive semidefinite at the generator cut. | `Structax.TensorCut.positive_semidefinite` |
+| `tensor_conjugated_node_skew_hermitian` | fact | Conjugation preserves skew hermitian at the generator cut. | `Structax.TensorCut.skew_hermitian` |
+| `tensor_conjugated_node_symmetric` | fact | Conjugation preserves symmetric at the generator cut. | `Structax.TensorCut.symmetric` |
+| `tensor_conjugated_node_symplectic` | fact | Conjugation preserves symplectic at the generator cut. | `Structax.TensorCut.symplectic` |
+| `tensor_conjugated_node_unitary` | fact | Conjugation preserves unitary at the generator cut. | `Structax.TensorCut.unitary` |
 | `tensor_diagonal_normal` | fact | A diagonal matrix is normal. | `Structax.Spectral.diagonal_normal` |
 | `tensor_diagonal_symmetric` | fact | A diagonal matrix equals its transpose over either field. | `Structax.Algebra.diagonal_symmetric` |
 | `tensor_hermitian_congruence` | fact | Congruence by a matrix and its adjoint preserves Hermitian symmetry. | `Structax.Algebra.hermitian_congruence` |
@@ -192,18 +201,18 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `tensor_single_node_facts` | fact | An unchanged generator and the network at its stored cut have the same properties. | `Structax.Algebra.matrix_cut_property` |
 | `tensor_stored_node_facts` | fact | The stored generator has the same properties as its storage-backed operator. | `Structax.Algebra.matrix_cut_property` |
 | `tensor_symmetric_congruence` | fact | Congruence by a matrix and its transpose preserves symmetry. | `Structax.Algebra.symmetric_congruence` |
-| `tensor_transposed_node_full_column_rank` | fact | The transpose inherits full column rank from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_full_row_rank` | fact | The transpose inherits full row rank from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_hermitian` | fact | The transpose inherits hermitian from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_invertible` | fact | The transpose inherits invertible from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_normal` | fact | The transpose inherits normal from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_positive_definite` | fact | The transpose inherits positive definite from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_positive_diagonal` | fact | The transpose inherits positive diagonal from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_positive_semidefinite` | fact | The transpose inherits positive semidefinite from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_skew_hermitian` | fact | The transpose inherits skew hermitian from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_symmetric` | fact | The transpose inherits symmetric from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_symplectic` | fact | The transpose inherits symplectic from its generator. | `Structax.Algebra.matrix_cut_invariant` |
-| `tensor_transposed_node_unitary` | fact | The transpose inherits unitary from its generator. | `Structax.Algebra.matrix_cut_invariant` |
+| `tensor_transposed_node_full_column_rank` | fact | Transpose and adjoint inherit full column rank. | `Structax.TensorCut.rank` |
+| `tensor_transposed_node_full_row_rank` | fact | Transpose and adjoint inherit full row rank. | `Structax.TensorCut.rank` |
+| `tensor_transposed_node_hermitian` | fact | Transpose and adjoint inherit hermitian. | `Structax.TensorCut.hermitian` |
+| `tensor_transposed_node_invertible` | fact | Transpose and adjoint inherit invertible. | `Structax.TensorCut.invertible` |
+| `tensor_transposed_node_normal` | fact | Transpose and adjoint inherit normal. | `Structax.TensorCut.normal` |
+| `tensor_transposed_node_positive_definite` | fact | Transpose and adjoint inherit positive definite. | `Structax.TensorCut.positive_definite` |
+| `tensor_transposed_node_positive_diagonal` | fact | Transpose and adjoint inherit positive diagonal. | `Structax.TensorCut.positive_diagonal` |
+| `tensor_transposed_node_positive_semidefinite` | fact | Transpose and adjoint inherit positive semidefinite. | `Structax.TensorCut.positive_semidefinite` |
+| `tensor_transposed_node_skew_hermitian` | fact | Transpose and adjoint inherit skew hermitian. | `Structax.TensorCut.skew_hermitian` |
+| `tensor_transposed_node_symmetric` | fact | Transpose and adjoint inherit symmetric. | `Structax.TensorCut.symmetric` |
+| `tensor_transposed_node_symplectic` | fact | Transpose and adjoint inherit symplectic. | `Structax.TensorCut.symplectic` |
+| `tensor_transposed_node_unitary` | fact | Transpose and adjoint inherit unitary. | `Structax.TensorCut.unitary` |
 | `unitary_leaf` | fact | A square matrix with orthonormal columns, and every permutation, is unitary. | `Structax.Algebra.unitary_of_orthonormal_square` |
 | `unitary_mapped_direct_sum` | fact | A stack of blocks is unitary when its blocks are. | `Structax.Structured.stack_property` |
 | `unitary_product` | fact | A product of unitary matrices is unitary. | `Structax.Algebra.unitary_mul` |
@@ -719,7 +728,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `apply_wire_contraction` | reduction | Apply the ordered wire contraction with the RHS attached to its input ports. | `Structax.Hypergraph.monoidal_interchange` |
 | `apply_wire_map` | reduction | Apply a permutation or single-spider map directly to RHS columns. | `Structax.TensorOps.spider_action` |
 | `contract_network` | reduction | Eliminate internal indices pairwise and restore the ordered boundary ports. | `Structax.Hypergraph.monoidal_interchange` |
-| `dense_entries_from_network` | reduction | Read the contracted tensor in its flattened matrix coordinates. | `Structax.Algebra.matrix_cut_invariant` |
+| `dense_entries_from_network` | reduction | Read the contracted tensor in its flattened matrix coordinates. | `Structax.TensorCut.row_major_reshape` |
 | `diagonal_rowwise_gram` | reduction | Contract the diagonal Gram query over weighted squared mode entries. | `Structax.Hypergraph.network_wire_variance` |
 | `diagonal_tensor_network` | reduction | Read equal row and column coordinates, or select pairs along an offset diagonal. | `Structax.Hypergraph.copy_special` |
 | `norm_star_wires` | reduction | Compute the Frobenius norm in rank coordinates without forming the tensor. | `Structax.Hypergraph.network_wire_gram` |
@@ -1350,7 +1359,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `contract_operator` | reduction | Reshape the matrix entries to the operator's tensor coordinates. | `Structax.Algebra.matrix_cut_invariant` |
+| `contract_operator` | reduction | Reshape the matrix entries to the operator's tensor coordinates. | `Structax.TensorCut.row_major_reshape` |
 | `entries_apply` | reduction | Apply one selected basis vector per entry; resource limits still apply. | `Structax.Protocols.entries_apply` |
 | `entries_hadamard` | reduction | Entry extraction commutes with entrywise multiplication. | `Structax.Protocols.entries_hadamard` |
 | `entries_kronecker` | reduction | Mixed-radix coordinates turn Kronecker entries into factor entries. | `Structax.Protocols.entries_kronecker` |
@@ -1470,3 +1479,14 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `adi_pullback` | derivative | Solve the adjoint equation using conjugated shifts. | `Structax.Derivatives.apply` |
 | `solve_adi` | reduction | Solve a weighted Kronecker sum by alternating shifted axis solves. | `Structax.Preconditioning.adi_step` |
+
+## `structax.preconditioning.policy`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `block_jacobi` | preconditioner | Stored diagonal blocks, with inherited positive-definite promises. |  |
+| `chan` | preconditioner | For a Toeplitz matrix, the circulant nearest in the Frobenius norm (T. |  |
+| `incomplete_cholesky` | preconditioner | Zero-fill factorization on a declared positive-definite sparse pattern. |  |
+| `jacobi` | preconditioner | The diagonal of the coefficient, when it has a structured exact plan. |  |
+| `leading_terms` | preconditioner | A proper structural prefix of a sum, preserving weights and tied groups. |  |
+| `nearest_kronecker` | preconditioner | Thin nearest-product approximation for compatible Kronecker summands. |  |

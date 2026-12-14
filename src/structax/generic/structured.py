@@ -41,4 +41,3 @@ rules = (
     combine_terms,
     through_combined_leaf,
 )
-pending = ()

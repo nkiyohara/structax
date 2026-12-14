@@ -142,6 +142,16 @@ differently. Choosing a program by searching over rewrites and kernels with a co
 follows [Barthels, Psarras and Bientinesi, *Linnea: Automatic Generation of Efficient
 Linear Algebra Programs*, ACM TOMS 2021](https://doi.org/10.1145/3446632).
 
+Two rules can also compute the same intermediate without requesting an explicit
+factorization. For example, a trace and a diagonal can both use the entrywise
+product of a matrix and a transposed factor. The planner follows the original
+array identities through the instructions of each root and proposes a common
+implementation for the users of each repeated expression. It compares the
+assembled programs, including checks, and keeps the original choice on a tie.
+This local search can miss savings that require several simultaneous changes.
+The internal `select_dag` search can certify the optimum over all generated
+policies when it finishes within its budget.
+
 `stx.explain` prints the choice as a tree. Each line is a rule and, in parentheses, the
 part of the expression it applies to.
 
@@ -213,8 +223,8 @@ These names recur in every plan:
 `[shared by ...]`, `[shared]`
 :   Work that several queries use and that runs once.
 
-Every rule name is a row of the [rules and theorems](rules-and-theorems.md) table, with
-its statement and its Lean theorem.
+The [rules and theorems](rules-and-theorems.md) table lists each default rule,
+its statement and any supporting Lean reference.
 
 When no choice answers a query, planning fails with what is missing and what would
 work. [Planning and limits](../guide/planning-and-limits.md) shows these messages.
@@ -236,7 +246,8 @@ Everything Structax reports is read from this program.
 | `stx.explain` | The rules whose calls are in the program |
 | `Plan.diagram()` | The instructions of the program, their costs and their checks |
 | Limits | A program that forms a matrix over `Limits.max_dense_entries`, or costs more than `Limits.max_flops`, is refused |
-| `interop.lean.prove` | The exact steps of the program, stated and proved for its shapes |
+| `interop.lean.prove` | Lean source for supported steps and the remaining proof obligations |
+| `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal outputs |
 
 A plan depends only on the structure of the queries, so it is cached. Calling
 `stx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
@@ -265,74 +276,95 @@ flowchart LR
   v0["d: f64[n]"]
   v1["U: f64[n, m]"]
   v2["y: f64[n]"]
-  v3["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
-  v4["constant<br/>-1"]
-  v5["transpose"]
-  v6["matmul<br/>m·n FLOPs"]
-  v7["eye"]
-  v8["getitem"]
-  v9["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
-  v10["matmul<br/>m²·n FLOPs"]:::hot
-  v11["add<br/>m² FLOPs"]
-  v12["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
-  v13["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
-  v14["diagonal<br/>! finite"]
-  v15["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
-  v16["matmul<br/>m·n FLOPs"]
-  v17["div<br/>n FLOPs"]
-  v18["mul<br/>n FLOPs"]
-  v19["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
-  v20["constant<br/>2"]
-  v21["constant<br/>0"]
-  v22["log<br/>n FLOPs"]
-  v23["sum<br/>n FLOPs"]
-  v24["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
-  v25["abs<br/>m FLOPs"]
-  v26["log<br/>m FLOPs"]
-  v27["sum<br/>m FLOPs"]
-  v28["mul<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
-  v29["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved<br/>! finite"]
-  v30["solve"]
-  v31["logdet"]
-  v2 --> v3
+  v3["isfinite<br/>n FLOPs"]
+  v4["constant<br/>0"]
+  v5["ne<br/>n FLOPs"]
+  v6["logical_and<br/>n FLOPs"]
+  v7["constant<br/>1"]
+  v8["where<br/>n FLOPs"]
+  v9["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v10["gt<br/>n FLOPs"]
+  v11["constant<br/>-1"]
+  v12["transpose"]
+  v13["matmul<br/>m·n FLOPs"]
+  v14["eye"]
+  v15["getitem"]
+  v16["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v17["matmul<br/>m²·n FLOPs"]:::hot
+  v18["add<br/>m² FLOPs"]
+  v19["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+  v20["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v21["diagonal<br/>! finite"]
+  v22["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v23["matmul<br/>m·n FLOPs"]
+  v24["div<br/>n FLOPs"]
+  v25["mul<br/>n FLOPs"]
+  v26["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
+  v27["constant<br/>2"]
+  v28["constant<br/>0"]
+  v29["where<br/>n FLOPs"]
+  v30["log<br/>n FLOPs"]
+  v31["sum<br/>n FLOPs"]
+  v32["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v33["abs<br/>m FLOPs"]
+  v34["log<br/>m FLOPs"]
+  v35["sum<br/>m FLOPs"]
+  v36["mul<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v37["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved<br/>! finite"]
+  v38["solve"]
+  v39["logdet"]
   v0 --> v3
-  v1 --> v5
-  v5 --> v6
+  v0 --> v5
+  v4 --> v5
   v3 --> v6
+  v5 --> v6
+  v6 --> v8
   v0 --> v8
-  v1 --> v9
+  v7 --> v8
+  v2 --> v9
   v8 --> v9
-  v5 --> v10
-  v9 --> v10
-  v7 --> v11
-  v10 --> v11
-  v11 --> v12
+  v0 --> v10
+  v4 --> v10
+  v1 --> v12
   v12 --> v13
-  v6 --> v13
-  v12 --> v14
-  v12 --> v15
-  v13 --> v15
+  v9 --> v13
+  v8 --> v15
   v1 --> v16
   v15 --> v16
+  v12 --> v17
   v16 --> v17
-  v0 --> v17
-  v4 --> v18
+  v14 --> v18
   v17 --> v18
-  v3 --> v19
   v18 --> v19
-  v0 --> v22
+  v19 --> v20
+  v13 --> v20
+  v19 --> v21
+  v19 --> v22
+  v20 --> v22
+  v1 --> v23
   v22 --> v23
-  v21 --> v24
   v23 --> v24
-  v14 --> v25
+  v8 --> v24
+  v11 --> v25
+  v24 --> v25
+  v9 --> v26
   v25 --> v26
-  v26 --> v27
-  v20 --> v28
-  v27 --> v28
-  v24 --> v29
-  v28 --> v29
-  v19 --> v30
-  v29 --> v31
+  v10 --> v29
+  v0 --> v29
+  v7 --> v29
+  v29 --> v30
+  v30 --> v31
+  v28 --> v32
+  v31 --> v32
+  v21 --> v33
+  v33 --> v34
+  v34 --> v35
+  v27 --> v36
+  v35 --> v36
+  v32 --> v37
+  v36 --> v37
+  v26 --> v38
+  v37 --> v39
   classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 ```
 
@@ -343,74 +375,95 @@ flowchart LR
   v0["d: f64[n]"]
   v1["U: f64[n, m]"]
   v2["y: f64[n]"]
-  v3["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
-  v4["constant<br/>-1"]
-  v5["transpose"]
-  v6["matmul<br/>m·n FLOPs"]
-  v7["eye"]
-  v8["getitem"]
-  v9["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
-  v10["matmul<br/>m²·n FLOPs"]:::hot
-  v11["add<br/>m² FLOPs"]
-  v12["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
-  v13["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
-  v14["diagonal<br/>! finite"]
-  v15["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
-  v16["matmul<br/>m·n FLOPs"]
-  v17["div<br/>n FLOPs"]
-  v18["mul<br/>n FLOPs"]
-  v19["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
-  v20["constant<br/>2"]
-  v21["constant<br/>0"]
-  v22["log<br/>n FLOPs"]
-  v23["sum<br/>n FLOPs"]
-  v24["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
-  v25["abs<br/>m FLOPs"]
-  v26["log<br/>m FLOPs"]
-  v27["sum<br/>m FLOPs"]
-  v28["mul<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
-  v29["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved<br/>! finite"]
-  v30["solve"]
-  v31["logdet"]
-  v2 --> v3
+  v3["isfinite<br/>n FLOPs"]
+  v4["constant<br/>0"]
+  v5["ne<br/>n FLOPs"]
+  v6["logical_and<br/>n FLOPs"]
+  v7["constant<br/>1"]
+  v8["where<br/>n FLOPs"]
+  v9["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v10["gt<br/>n FLOPs"]
+  v11["constant<br/>-1"]
+  v12["transpose"]
+  v13["matmul<br/>m·n FLOPs"]
+  v14["eye"]
+  v15["getitem"]
+  v16["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v17["matmul<br/>m²·n FLOPs"]:::hot
+  v18["add<br/>m² FLOPs"]
+  v19["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+  v20["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v21["diagonal<br/>! finite"]
+  v22["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v23["matmul<br/>m·n FLOPs"]
+  v24["div<br/>n FLOPs"]
+  v25["mul<br/>n FLOPs"]
+  v26["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
+  v27["constant<br/>2"]
+  v28["constant<br/>0"]
+  v29["where<br/>n FLOPs"]
+  v30["log<br/>n FLOPs"]
+  v31["sum<br/>n FLOPs"]
+  v32["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v33["abs<br/>m FLOPs"]
+  v34["log<br/>m FLOPs"]
+  v35["sum<br/>m FLOPs"]
+  v36["mul<br/>1 FLOP<br/>! positive_definite<br/>! unresolved"]
+  v37["add<br/>1 FLOP<br/>! positive_definite<br/>! unresolved<br/>! finite"]
+  v38["solve"]
+  v39["logdet"]
   v0 --> v3
-  v1 --> v5
-  v5 --> v6
+  v0 --> v5
+  v4 --> v5
   v3 --> v6
+  v5 --> v6
+  v6 --> v8
   v0 --> v8
-  v1 --> v9
+  v7 --> v8
+  v2 --> v9
   v8 --> v9
-  v5 --> v10
-  v9 --> v10
-  v7 --> v11
-  v10 --> v11
-  v11 --> v12
+  v0 --> v10
+  v4 --> v10
+  v1 --> v12
   v12 --> v13
-  v6 --> v13
-  v12 --> v14
-  v12 --> v15
-  v13 --> v15
+  v9 --> v13
+  v8 --> v15
   v1 --> v16
   v15 --> v16
+  v12 --> v17
   v16 --> v17
-  v0 --> v17
-  v4 --> v18
+  v14 --> v18
   v17 --> v18
-  v3 --> v19
   v18 --> v19
-  v0 --> v22
+  v19 --> v20
+  v13 --> v20
+  v19 --> v21
+  v19 --> v22
+  v20 --> v22
+  v1 --> v23
   v22 --> v23
-  v21 --> v24
   v23 --> v24
-  v14 --> v25
+  v8 --> v24
+  v11 --> v25
+  v24 --> v25
+  v9 --> v26
   v25 --> v26
-  v26 --> v27
-  v20 --> v28
-  v27 --> v28
-  v24 --> v29
-  v28 --> v29
-  v19 --> v30
-  v29 --> v31
+  v10 --> v29
+  v0 --> v29
+  v7 --> v29
+  v29 --> v30
+  v30 --> v31
+  v28 --> v32
+  v31 --> v32
+  v21 --> v33
+  v33 --> v34
+  v34 --> v35
+  v27 --> v36
+  v35 --> v36
+  v32 --> v37
+  v36 --> v37
+  v26 --> v38
+  v37 --> v39
   classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 ```
 
@@ -419,7 +472,9 @@ $m^2 n$ product that forms the 5 × 5 core $I + U^{\mathsf T} D^{-1} U$; one Cho
 factorization of the core feeds both outputs. Each `!` badge is a check that
 instruction carries: `positive_definite` from the factorization that verifies the
 promise, `unresolved` for a zero pivot, and `residual` for the backward error of the
-solve against K as written.
+solve against K as written. The two `where` nodes protect division and the
+logarithm. Their costs count toward the plan's limits, and the checks still
+reject invalid inputs.
 
 ## 5. Run and check
 

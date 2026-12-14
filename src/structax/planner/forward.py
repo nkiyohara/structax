@@ -13,7 +13,7 @@ the terms of the product rule.
 
 A region of `directional` that would factor or iterate on a varied input is not
 admissible, and the tangent is then refused, as for a derivative. A tangent rule
-declared with `holds_forms=False` recomputes the requested primal form from the varied inputs.
+with `differentiates_forms=True` recomputes the requested form from the varied inputs.
 
 The tangent program is compiled the first time forward mode reaches it, so a plan
 whose queries have derivative rules and no tangent rules still differentiates in
@@ -28,7 +28,6 @@ from ..algebra import TensorNetwork
 from ..calculus.derivatives import has_nested_action
 from ..calculus.network import network_entries_tangent
 from ..errors import Unsupported
-from ..functions.polar_wy import linearize_nested_singular_maps
 from ..ir import Builder, Value, guard, run
 from ..ir.runtime import validate_execution
 from ..ir.trace import current, live, variation
@@ -42,6 +41,7 @@ from .differential import (
     Held,
     differentiable,
     finish_derivatives,
+    linearize_nested,
     plan_asked,
     primal_query,
     rhs_entries,
@@ -103,7 +103,9 @@ class Forward:
 
     def _differential(self, goal, actuals, rule, directions, held):
         def d(function, at):
-            subject, slots = (goal, actuals) if at is None else answer_call(at, self.backend.name)
+            subject, slots = (
+                (goal, actuals) if at is None else answer_call(at, self.graph.structure.backend)
+            )
             points = tuple(dict.fromkeys(v for v in slots if v in directions))
             tangents = tuple(directions[v] for v in points)
             original = make_query(subject, slots)
@@ -134,8 +136,8 @@ class Forward:
                 trace = self._builder(params)
                 with trace:
                     query = varied_query(subject, args)
-                    query = linearize_nested_singular_maps(
-                        query, dict(zip(params, points, strict=True))
+                    query = linearize_nested(
+                        query, dict(zip(params, points, strict=True)), self.graph.rules
                     )
                     if vector is not None:
                         query = replace(query, vector=moving.get(vector, vector))
@@ -145,9 +147,9 @@ class Forward:
                 bound, recomputed, holes = {}, set(), []
                 for hole in trace.holes:
                     q, out, _, _ = hole
-                    if not rule.holds_forms and operand(q, self.backend.name) == operand(
-                        query, self.backend.name
-                    ):
+                    if rule.differentiates_forms and operand(
+                        q, self.graph.structure.backend
+                    ) == operand(query, self.graph.structure.backend):
                         result, allowed = self.saved.recompute(target, subject, args)
                         bound.update(zip(components(out), components(result), strict=True))
                         recomputed.update(allowed)
@@ -161,7 +163,7 @@ class Forward:
                     varied=params,
                     bound=bound,
                     holes=holes,
-                    held=self.saved.bindings(held) if rule.holds_forms else (),
+                    held=self.saved.bindings(held) if not rule.differentiates_forms else (),
                 )
                 value = resolve(expression)
                 body, _ = live(target.body, (value, *value.guards))
@@ -218,7 +220,9 @@ class Forward:
                 query = primal_query(goal, actuals)
                 rule = self.saved.differential("tangent", query, index)
                 fixed = (
-                    self.saved.query(query, held) if rule.holds_forms and not rule.via else query
+                    self.saved.query(query, held)
+                    if not rule.differentiates_forms and not rule.via
+                    else query
                 )
                 if isinstance(getattr(fixed, "vector", None), Operator) and (
                     not isinstance(query.operator, TensorNetwork) or query.method is not None

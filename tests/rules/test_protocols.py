@@ -69,6 +69,7 @@ def test_sum_dynamic_weights_jax():
     )
 
 
+@pytest.mark.torch
 def test_sum_dynamic_weights_torch():
     torch = pytest.importorskip("torch")
     a = stx.dense(torch.arange(9.0, dtype=torch.float64).reshape(3, 3))
@@ -248,6 +249,7 @@ def test_entries_jit_vmap_and_ad():
     assert checked(jnp.array([-1, 0, 0])).status == stx.Status.VIOLATED
 
 
+@pytest.mark.torch
 def test_entries_torch_autograd():
     torch = pytest.importorskip("torch")
     matrix = torch.arange(4.0, dtype=torch.float64).reshape(2, 2).requires_grad_()
@@ -411,14 +413,20 @@ def test_inertia_invalid_congruence_and_positive_promise(backend):
     x = stx.diag(backend.array(np.array([0.0, 1.0])))
     a = x @ stx.diag(backend.array(np.array([1.0, -1.0]))) @ x.H
     answer = stx.results(protocols.inertia(a), limits=stx.Limits(max_dense_entries=0))
-    # A singular basis is not a valid Sylvester certificate; another exact
-    # structured spectral route can still answer this operator correctly.
-    if answer.ok:
-        np.testing.assert_array_equal(answer.value, [0, 1, 1])
-    else:
-        assert answer.status in (stx.Status.UNRESOLVED, stx.Status.VIOLATED)
+    assert answer.status == stx.Status.VIOLATED
+    # Read the same singular matrix directly, without an invalid change of basis.
+    direct = stx.diag(backend.array(np.array([0.0, -1.0])))
+    exact = stx.results(protocols.inertia(direct), limits=stx.Limits(max_dense_entries=0))
+    np.testing.assert_array_equal(exact.unwrap(), [0, 1, 1])
+    basis = stx.diag(backend.array(np.array([2.0, 1.0])))
+    valid = basis @ stx.diag(backend.array(np.array([1.0, -1.0]))) @ basis.H
+    query = protocols.inertia(valid)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    assert "inertia_congruence" in {r.name for r in plan.rules_used}
+    np.testing.assert_array_equal(plan.results(query).unwrap(), [1, 1, 0])
     bad = stx.diag(backend.array(np.array([-2.0, -3.0])), stx.positive_definite) + stx.identity(2)
-    assert not stx.results(protocols.inertia(bad), limits=stx.Limits(max_dense_entries=0)).ok
+    refuted = stx.results(protocols.inertia(bad), limits=stx.Limits(max_dense_entries=0))
+    assert refuted.status == stx.Status.VIOLATED
 
 
 def test_inertia_empty_jit_and_dynamic_signs():
@@ -503,7 +511,7 @@ class CustomDiagonal(Leaf):
         return canonical_dtype(self.values)
 
     def matvec(self, vector):
-        values = self.oriented(self.values)
+        values = self.in_orientation(self.values)
         return (values if vector.ndim == 1 else values[:, None]) * vector
 
 
@@ -537,7 +545,7 @@ def test_optional_stored_frobenius_parts_respect_formation_limits():
     proof="Structax.Closure.inv_diagonal",
 )
 def solve_custom_diagonal(a: Inverse, vector: Array) -> Array:
-    values = a.operand.oriented(a.operand.values)
+    values = a.operand.in_orientation(a.operand.values)
     divisor = values if len(vector.shape) == 1 else values[:, None]
     valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
     return guard(vector / divisor, valid)
@@ -592,7 +600,7 @@ def test_default_rules_import_in_fresh_process(first):
 import importlib
 importlib.import_module({first!r})
 from structax import default_rules
-from structax.rules import core_rules
+from structax.generic.catalog import core_rules
 import structax as stx
 from structax.api import default_rules as api_rules
 assert default_rules is stx.default_rules is api_rules
@@ -629,7 +637,7 @@ def test_inverse_diagonal_keeps_relative_pivot_guards(kind, orientation):
         elif kind == "banded":
             operator = stx.banded((np.array([1e20]), np.ones(2)), (-1, 0))
         else:
-            from structax.structures.sparse_direct.analysis import SparseTriangular
+            from structax.families.sparse.direct.analysis import SparseTriangular
 
             operator = SparseTriangular(np.array([1.0, 1e20, 1.0]), (0, 1, 1), (0, 0, 1), (2, 2))
         if orientation == "transpose":

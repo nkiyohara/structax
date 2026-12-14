@@ -104,7 +104,7 @@ def wavelet(
     *,
     family: _Family = "haar",
     levels: int | None = None,
-    dtype=None,
+    dtype: DType | None = None,
 ) -> Operator:
     """The orthogonal discrete wavelet transform of a periodic signal of length n.
 

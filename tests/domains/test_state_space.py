@@ -189,6 +189,7 @@ def test_jax_jit_vmap_and_derivatives(method):
     np.testing.assert_allclose(batched.value.means[0], value.value.means, atol=2e-14)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("method", ["smooth", "filter", "parallel"])
 def test_torch_autograd(method):
     torch = pytest.importorskip("torch")
@@ -506,10 +507,10 @@ def test_linear_primal_forward_and_reverse_work():
 
 
 def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
-    import structax.state_space as module
-    from structax.structures.block_bands import InverseBlocks
+    from structax.families.block_banded import InverseBlocks
+    from structax.state_space import posterior
 
-    original, seen = module.execute_results, []
+    original, seen = posterior.execute_results, []
     global_rules = stx.default_rules
 
     def record(queries, **options):
@@ -517,7 +518,7 @@ def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
             seen.append((queries, options))
         return original(queries, **options)
 
-    monkeypatch.setattr(module, "execute_results", record)
+    monkeypatch.setattr(posterior, "execute_results", record)
     args, y = problem(n=3)
     with stx.use_backend("numpy"):
         assert LinearGaussianStateSpace(*args).smooth.results(y).ok
@@ -602,7 +603,7 @@ def test_formation_requires_explicit_caller_budget(position):
 
 
 def test_checked_discretization_propagates_status(monkeypatch):
-    from structax import state_space
+    from structax.state_space import discretize
 
     with stx.use_backend("numpy"):
         unit = np.eye(1)
@@ -611,7 +612,7 @@ def test_checked_discretization_propagates_status(monkeypatch):
             pair = np.broadcast_to(unit, (len(intervals), 1, 1))
             return stx.Result((pair, pair), stx.Status.UNRESOLVED, stx.Diagnostics())
 
-        monkeypatch.setattr(state_space, "van_loan_step", SimpleNamespace(results=checked_step))
+        monkeypatch.setattr(discretize, "van_loan_step", SimpleNamespace(results=checked_step))
         model = LinearGaussianStateSpace.from_continuous(unit, unit, np.arange(2), unit, unit)
         assert model.filter.results(np.ones((2, 1))).status == stx.Status.UNRESOLVED
 

@@ -11,17 +11,19 @@ from typing import Any, Literal, Self
 import numpy as np
 
 from .. import kernels
+from .._domain import sample_key, stop_gradient
 from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
 from ..backends import canonical_dtype, register_kinds
 from ..checks import tolerance
-from ..fields import Structured, array_leaves, static
+from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from ..operators import (
+    Array,
     Dense,
     Diagonal,
     Factored,
@@ -66,7 +68,6 @@ from ._common import (
     _columns,
     _density_result,
     _hermitian_storage,
-    _key,
     _method_kinds,
     _place_events,
     _positive_operator,
@@ -75,7 +76,6 @@ from ._common import (
     _result,
     _sample_axis,
     _shift_columns,
-    _stop_gradient,
     _validate_method,
     _vector,
     _worst,
@@ -95,7 +95,7 @@ def _checked_stored(operator, evaluate, *, semidefinite=False):
     values = operator.matrix
     # Cholesky reads just one triangle. Check storage before asking the planner
     # to verify definiteness at the model's working precision.
-    safe = _stop_gradient(values)
+    safe = stop_gradient(values)
     if semidefinite:
         # Applying the PSD square root tests its domain, including zero modes.
         zero = kernels.zeros((values.shape[0],), dtype=values.dtype, like=values)
@@ -107,7 +107,7 @@ def _checked_stored(operator, evaluate, *, semidefinite=False):
 
 
 @dataclass(frozen=True, eq=False, init=False)
-class Gaussian(Structured):
+class Gaussian(PyTreeNode):
     """A Gaussian with positive definite covariance or an explicit affine support.
 
     `from_covariance` and `from_precision` promise positive definiteness.
@@ -355,7 +355,7 @@ class Gaussian(Structured):
             raise ValueError(f"{type(method).__name__} requires an explicit caller key=")
         if supplied_key is not None:
             arrays = array_leaves(self.operator)
-            supplied_key = _key(
+            supplied_key = sample_key(
                 supplied_key, arrays[0] if arrays else self._parameter_result().value
             )
         return replace(query, method=method, key=supplied_key)
@@ -434,7 +434,13 @@ class Gaussian(Structured):
 
     @domain_function
     def expected_quadratic_form(
-        self, quadratic, *, linear=None, offset=None, key=None, method=None
+        self,
+        quadratic: Operator,
+        *,
+        linear: Operator | None = None,
+        offset: Array | None = None,
+        key: int | Array | None = None,
+        method: Method | None = None,
     ) -> Result[Any]:
         """E[(A x − b)ᴴ Q (A x − b)] for x from this law, in one shared query bundle.
 
@@ -530,7 +536,9 @@ class Gaussian(Structured):
         return working_precision(self.operator, self._parameter_result().value, *values).kind == "c"
 
     @domain_function
-    def log_prob(self, x, *, event_axis: int | None = None, key=None) -> Result[Any]:
+    def log_prob(
+        self, x: Array, *, event_axis: int | None = None, key: int | Array | None = None
+    ) -> Result[Any]:
         """The log density of each event: real, or circularly symmetric complex.
 
         Args:
@@ -554,7 +562,7 @@ class Gaussian(Structured):
 
     @domain_function
     def sample(
-        self, key, *, num_samples: int | None = None, method: Method | None = None
+        self, key: int | Array, *, num_samples: int | None = None, method: Method | None = None
     ) -> Result[Any]:
         """Draws μ + S z, with S the covariance root the plan chose.
 
@@ -679,7 +687,7 @@ class Gaussian(Structured):
         parameter = self._parameter_result()
         # Refuse an event axis the draws cannot hold before any numerical work.
         _sample_axis(parameter.value.ndim + (num_samples is not None), self.event_axis)
-        key = _key(key, parameter.value)
+        key = sample_key(key, parameter.value)
         channels = parameter.value.shape[1] if parameter.value.ndim == 2 else None
         draws = (
             num_samples
@@ -745,7 +753,13 @@ class Gaussian(Structured):
         return Result(placed, final.status, answer.diagnostics)
 
     def condition(
-        self, observation: Operator, y, *, noise=None, noise_precision=None, rank: int | None = None
+        self,
+        observation: Operator,
+        y: Array,
+        *,
+        noise: Operator | float | Array | None = None,
+        noise_precision: Operator | float | Array | None = None,
+        rank: int | None = None,
     ) -> Self:
         """Condition on a linear observation y = H x + ε.
 

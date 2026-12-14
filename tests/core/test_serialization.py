@@ -10,12 +10,12 @@ import pytest
 
 import structax as stx
 from structax.backends import use_backend
+from structax.families.block_banded import BandedQ
+from structax.families.tensor_train import TensorTrain
+from structax.families.tiled import TiledKernel
 from structax.operators import Linear
 from structax.planner.structure import separate_inputs
 from structax.serialization import load_operator, plan_summary, save_operator, save_plan_metadata
-from structax.structures.block_bands import BandedQ
-from structax.structures.tensor_trains import TensorTrain
-from structax.structures.tiled import TiledKernel
 
 
 def _operator_tree():
@@ -263,6 +263,7 @@ def test_jax_export_after_loading_operator(tmp_path):
     assert status == stx.Status.UNRESOLVED and np.isnan(value).all()
 
 
+@pytest.mark.torch
 def test_torch_weights_only_operator_arrays_and_plan_output(tmp_path):
     torch = pytest.importorskip("torch")
     checkpoint, weights_path = tmp_path / "operator.npz", tmp_path / "weights.pt"
@@ -333,7 +334,6 @@ def test_cross_lane_serialization_and_numpy_execution(tmp_path):
 
 def test_every_public_operator_kind_has_a_checkpoint_policy():
     from structax.operators.base import Entrywise, Leaf
-    from structax.serialization.operators import _record_types
 
     def concrete_kinds(base):
         for kind in base.__subclasses__():
@@ -353,7 +353,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
     assert {kind for kind in concrete if not kind._serializable} == {Linear, TiledKernel}
     public_operators = {
         kind
-        for kind in _record_types().values()
+        for kind in stx.default_codecs.records.values()
         if issubclass(kind, stx.Operator) and not kind.__name__.startswith("_")
     }
     assert public_operators == {kind for kind in concrete if kind._serializable}
@@ -489,7 +489,7 @@ def test_builtin_function_identity_roundtrip(tmp_path, fn):
             save_operator(stx.matrix_function(fn.name, lambda x: x)(a), path)
 
 
-def test_checkpoint_preserves_failed_typed_zero_and_loads_older_graph(tmp_path):
+def test_checkpoint_preserves_failed_typed_zero_and_requires_scalar_storage(tmp_path):
     from structax.algebra import TensorNetwork
 
     path = tmp_path / "tensor.npz"
@@ -511,14 +511,14 @@ def test_checkpoint_preserves_failed_typed_zero_and_loads_older_graph(tmp_path):
         del manifest["operator"]["record"][1]["_coefficients"]
         entries["manifest"] = np.frombuffer(json.dumps(manifest).encode(), dtype=np.uint8)
         np.savez(path, **entries)
-        restored = load_operator(path, backend="numpy")
-        np.testing.assert_array_equal(stx.compute(restored), stx.compute(original), strict=True)
+        with pytest.raises(ValueError, match="Invalid fields"):
+            load_operator(path, backend="numpy")
 
 
-def test_sparse_ordering_preserves_the_v030_wire_name(tmp_path):
+def test_sparse_ordering_uses_provider_identity(tmp_path):
     from structax.families.sparse import SparseOrdering, static_sparse
 
-    wire_name = "structax.structures.sparse_direct.analysis.SparseOrdering"
+    wire_name = "structax.families.sparse.direct.analysis.SparseOrdering"
     assert stx.default_codecs.records[wire_name] is SparseOrdering
     op = static_sparse(np.array([3.0, 5.0]), (0, 1), (0, 1), (2, 2), ordering="natural")
     path = tmp_path / "sparse.npz"
@@ -527,3 +527,17 @@ def test_sparse_ordering_preserves_the_v030_wire_name(tmp_path):
         manifest = json.loads(archive["manifest"].tobytes())
     assert manifest["operator"]["record"][1]["ordering"] == {"enum": [wire_name, "natural"]}
     assert load_operator(path, backend="numpy").ordering is SparseOrdering.NATURAL
+
+
+def test_rule_signatures_ignore_install_location_and_debug_lines():
+    from structax.serialization.plans import _code_signature
+
+    def signature(source, location):
+        namespace = {}
+        exec(compile(source, location, "exec"), namespace)
+        return _code_signature(namespace["f"].__code__)
+
+    body = "def f(x):\n    return lambda y: x + 3 * y"
+    original = signature(body, "/a/site-packages/example.py")
+    assert signature("\n\n" + body, "/b/example.py") == original
+    assert signature(body.replace("3", "4"), "/a/site-packages/example.py") != original

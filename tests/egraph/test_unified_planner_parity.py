@@ -167,12 +167,15 @@ def test_tensor_network_jax_jit_vmap_grad_and_jvp():
         _assert_tensor_value(tangent, (2 * x * dx * weights + x**2 * dw).sum(1), a)
 
 
+@pytest.mark.torch
 def test_tensor_network_torch_fullgraph_and_autograd():
     torch = pytest.importorskip("torch")
     x = np.array([[1.0, -2.0, 3.0], [4.0, 0.5, -1.0]], dtype=np.float32)
     weights = np.array([0.25, 2.0, -0.5], dtype=np.float32)
     with stx.use_backend("torch"):
-        compiled = torch.compile(_tensor_quadratic_rows, backend="aot_eager", fullgraph=True)
+        compiled = torch.compile(
+            _tensor_quadratic_rows, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+        )
         for run, data, coefficients in (
             (_tensor_quadratic_rows, x, weights),
             (compiled, x, weights),

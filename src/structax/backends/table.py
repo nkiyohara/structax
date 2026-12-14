@@ -4,6 +4,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+EXECUTION_MODES = ("eager", "compiled", "batched", "differentiated")
+
 
 @dataclass(frozen=True, slots=True)
 class Capability:
@@ -18,17 +20,32 @@ class Capability:
     tf32: bool | None = None
     combinations: frozenset[tuple[str, ...]] = frozenset()
 
+    @classmethod
+    def composite(cls, backend, *, kind, modes, combinations, requirements):
+        """Intersect the declaration, native execution limits and direct dependencies."""
 
-def _capability(backend, name):
-    kind = "primitive"
-    if name in {"call", "call_adjoint", "call_if"}:
-        kind = "callback"
-    cpu = frozenset({"cpu"})
-    if backend == "numpy":
-        available = name != "directional"
-        return Capability(kind, available, False, available, False, cpu, False)
-    if backend == "torch" and name in {"schur", "hessenberg"}:
-        return Capability(kind, True, False, False, False, cpu, False)
+        def supported(mode):
+            if mode not in modes or not getattr(backend, mode):
+                return False
+            answers = [getattr(c, mode) for c in requirements]
+            return False if False in answers else None if None in answers else True
+
+        return cls(
+            kind,
+            *(supported(mode) for mode in EXECUTION_MODES),
+            devices=backend.devices,
+            tf32=backend.tf32,
+            combinations=frozenset(combinations),
+        )
+
+
+def native_kind(name):
+    return "callback" if name in {"call", "call_adjoint", "call_if"} else "primitive"
+
+
+def array_capability(name):
+    """Common native array operations with separately verified transform orders."""
+    kind = native_kind(name)
     if name in {
         "add",
         "mul",
@@ -48,20 +65,11 @@ def _capability(backend, name):
         "check",
         "guard",
         "max",
-    } or (backend == "jax" and name == "sum"):
-        return Capability(
-            kind,
-            True,
-            True,
-            True,
-            True,
-            combinations=frozenset({("compiled", "batched", "differentiated")})
-            if backend == "jax"
-            else frozenset(),
-        )
+    }:
+        return Capability(kind, True, True, True, True)
     # Native operations exercised by compiled programs. Keep batching and
     # differentiation independent of the compiler contract.
-    if backend in ("jax", "torch") and name in {
+    if name in {
         "abs",
         "astype",
         "broadcast_to",
@@ -88,6 +96,7 @@ def _capability(backend, name):
         "ne",
         "ones",
         "pad",
+        "prefix_sum",
         "reshape",
         "solve_triangular",
         "sqrt",
@@ -97,7 +106,6 @@ def _capability(backend, name):
         "verify",
         "zeros",
         "hermitian_banded_eigh",
-        "_semiseparable_associative_scan",
     }:
         return Capability(kind, True, True, None, None)
     return Capability(kind, True, None, None, None)
@@ -120,7 +128,7 @@ class KernelTable(Mapping):
         object.__setattr__(self, "_requires", MappingProxyType(dict(requires or {})))
         owned = dict(routines)
         if capabilities is None:
-            capabilities = {name: _capability(backend.name, name) for name in owned}
+            capabilities = {name: backend.native_capability(name) for name in owned}
         if capabilities.keys() != owned.keys() or not all(
             callable(fn) and isinstance(capabilities[name], Capability)
             for name, fn in owned.items()
@@ -153,7 +161,7 @@ class KernelTable(Mapping):
                 for n in self._requires.get(name, ())
             ]
             return False if False in children else None if None in children else True
-        if mode not in {"eager", "compiled", "batched", "differentiated"}:
+        if mode not in EXECUTION_MODES:
             raise ValueError(f"Unknown execution mode {mode!r}")
         capability = self.capabilities.get(name)
         if capability is None or getattr(capability, mode) is False:

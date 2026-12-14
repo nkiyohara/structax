@@ -13,7 +13,7 @@ import numpy as np
 
 from .. import kernels
 from ..algebra import TensorNetwork
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..calculus.factorizations import diagonal_values as _diagonal_values
 from ..calculus.factorizations import (
     distinct,
@@ -66,7 +66,7 @@ from ..rules.core import factorization, reduction
 def sqrt_factor_stored_gram(a: Product):
     """Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint."""
     factor = factored_forms.gram_factor(a)
-    u = kernels.astype(factor.oriented(factor.matrix), dtype=working_precision(a))
+    u = kernels.astype(factor.in_orientation(factor.matrix), dtype=working_precision(a))
     if int(u.shape[1]) > int(u.shape[0]):
         _, r = kernels.qr(u.conj().T)
         root = r.conj().T
@@ -113,7 +113,6 @@ def separate_repeated(operators: tuple[Operator, ...], forms: Any) -> tuple[Oper
     where=_pencil,
     when=((hermitian, positive_definite), (hermitian,)),
     forms=lambda pair: (tuple(factored_forms.stored_matrix(a)[0] for a in pair),),
-    verifies=(positive_definite,),
     proof="Structax.Dense.pencil",
     reference="Golub & Van Loan, §8.7",
 )
@@ -130,7 +129,7 @@ def pencil(pair: tuple[Operator, Operator], stored: Any) -> tuple[Operator, Oper
     lower = guard(
         lower, verify_promise(positive_definite, pair[0], kernels.all(kernels.isfinite(lower)))
     )
-    left = kernels.solve_triangular(lower, second.oriented(second.matrix), lower=True)
+    left = kernels.solve_triangular(lower, second.in_orientation(second.matrix), lower=True)
     reduced = kernels.solve_triangular(lower, kernels.conj(kernels.transpose(left)), lower=True)
     values, vectors = kernels.eigh(reduced)
     valid = require(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
@@ -140,7 +139,7 @@ def pencil(pair: tuple[Operator, Operator], stored: Any) -> tuple[Operator, Oper
 
 
 def _complex_weight(weight):
-    return canonical_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind == "c"
+    return array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind == "c"
 
 
 def _axes(a):
@@ -358,7 +357,7 @@ def multiply_entrywise(a: TensorNetwork, stored: Any) -> Operator:
     entrywise products. It is what the diagonal of a factored form needs of each small
     factor."""
     left, right = (factored_forms.dense.parts(form)[0] for form in stored)
-    return dense(left.oriented(left.matrix) * right.oriented(right.matrix))
+    return dense(left.in_orientation(left.matrix) * right.in_orientation(right.matrix))
 
 
 @factorization(factored_forms.dense, proof="Structax.Dense.form")
@@ -408,8 +407,6 @@ joint = (
     merge_diagonals,
     multiply_entrywise,
 )
-
-pending = ()
 
 
 rules = roots + materializations + joint

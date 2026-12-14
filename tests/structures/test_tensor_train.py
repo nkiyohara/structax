@@ -9,6 +9,7 @@ from support.arrays import assert_close, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
+from structax.families.tensor_train import TensorTrain
 from structax.ir import Builder, Value
 from structax.ir.program import column_loops
 from structax.operators import Product, Sum
@@ -18,7 +19,6 @@ from structax.structures import (
     tensor_train_matmul,
     tensor_train_round,
 )
-from structax.structures.tensor_trains import TensorTrain
 
 RULES = stx.default_rules
 
@@ -432,6 +432,7 @@ def test_jax_jit_and_vmap_use_the_cores_as_pytree_leaves():
     assert_same_dtype_and_values(action(a, rhs), rhs @ dense_reference(cores).T)
 
 
+@pytest.mark.torch
 def test_torch_execution_and_autograd():
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(63)
@@ -701,6 +702,7 @@ def test_round_rejects_operands_that_are_not_aligned_trains():
             tensor_train_round(operand, rtol=1e-8)
 
 
+@pytest.mark.torch
 def test_round_chooses_torch_ranks_without_host_copies(monkeypatch):
     torch = pytest.importorskip("torch")
 

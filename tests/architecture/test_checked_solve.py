@@ -1,0 +1,280 @@
+"""Bind an independently stated diagonal equation to the SSA run on new arrays."""
+
+import pickle
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.errors import Unsupported
+from structax.interop import lean
+from structax.interop.lean import _checked
+from structax.ir import run
+
+ROOT = Path(__file__).resolve().parents[2] / "lean"
+
+
+def _query(dtype=np.float64):
+    return stx.solve(stx.diag(np.array([2, -4], dtype)), np.array([[6, 2, 8], [4, 8, 16]], dtype))
+
+
+@pytest.fixture
+def planned():
+    with stx.use_backend("numpy"):
+        yield stx.plan(_query())
+
+
+def _change(plan, program):
+    return replace(plan, _assembled=replace(plan._assembled, program=program))
+
+
+@pytest.mark.slow
+def test_checked_solve_runs_the_verified_program_after_loading(
+    planned, lean_library, tmp_path, monkeypatch
+):
+    path = tmp_path / "plan.json"
+    stx.serialization.save_plan(planned, path)
+    restored = stx.serialization.load_plan(path)
+    checked = lean.CheckedDiagonalSolve(restored, lean_root=ROOT)
+    assert "theorem checked : Solves entry status" in checked.source
+    assert "set_option" not in checked.source
+    assert checked.lean_version in (ROOT / "lean-toolchain").read_text()
+    calls = []
+
+    def observe(program, arrays, backend):
+        calls.append(program)
+        return run(program, arrays, backend)
+
+    monkeypatch.setattr(_checked, "run", observe)
+    matrix = stx.diag(np.array([3.0, -2.0]))
+    query = stx.solve(matrix, np.array([[9.0, 3.0, 12.0], [-6.0, 5.0, 0.0]]))
+    result = checked.results(query)
+    assert len(calls) == 1 and calls[0] is checked._program
+    np.testing.assert_array_equal(result.status, [0, 0, 0])
+    np.testing.assert_array_equal(result.value, [[3.0, 1.0, 4.0], [3.0, -2.5, 0.0]])
+    assert result.status_axes == ("column",)
+    np.testing.assert_array_equal(result.diagnostics.backward_error, np.zeros(3))
+    with np.errstate(invalid="ignore"):
+        bad = checked.results(stx.solve(matrix, np.array([[9.0, np.inf, 12.0], [-6.0, 5.0, 0.0]])))
+    np.testing.assert_array_equal(bad.status, [0, 2, 0])
+    np.testing.assert_array_equal(bad.value, [[3.0, np.nan, 4.0], [3.0, np.nan, 0.0]])
+    singular = checked.results(stx.solve(stx.diag(np.array([3.0, 0.0])), query.vector))
+    np.testing.assert_array_equal(singular.status, [2, 2, 2])
+    assert np.isnan(singular.value).all()
+    with pytest.raises(ValueError, match="differs"):
+        checked.results(_query(np.float32))
+    with pytest.raises(ValueError, match="differs"):
+        checked.results(stx.solve(matrix, np.ones((2, 2))))
+    with pytest.raises(TypeError, match="check it again"):
+        pickle.dumps(checked)
+    # Simulate post-check corruption. No unchecked kernel may run.
+    with monkeypatch.context() as patch:
+        original = _checked.routine
+        patch.setattr(
+            _checked,
+            "routine",
+            lambda backend, op: np.add if op == "div" else original(backend, op),
+        )
+        with pytest.raises(Unsupported, match="Unexpected implementation of div"):
+            checked.results(query)
+    body = checked._program.body
+    # Swap rows without changing names, shapes, kernel bindings or the graph topology.
+    reversed_rows = tuple(
+        replace(ins, static=(("index", (("slice", None, None, -1), None)),))
+        if ins.op == "getitem"
+        else ins
+        for ins in body
+    )
+    object.__setattr__(checked._program, "body", reversed_rows)
+    with pytest.raises(ValueError, match="changed"):
+        checked.results(query)
+    object.__setattr__(checked._program, "body", body[:-1])
+    with pytest.raises(ValueError, match="changed"):
+        checked.results(query)
+    assert len(calls) == 3
+
+
+@pytest.mark.slow
+def test_doubled_solve_with_original_theorem_is_rejected(planned, lean_library):
+    from structax.generic.closure_apply import solve_diagonal
+
+    def doubled(a, vector):
+        x = solve_diagonal.body(a, vector)
+        return x + x
+
+    rules = stx.default_rules.without(solve_diagonal.name).extend(
+        replace(solve_diagonal, body=doubled)
+    )
+    changed = stx.plan(_query(), rules=rules)
+    with pytest.raises(ValueError, match="unsolved goals") as caught:
+        lean.CheckedDiagonalSolve(changed, lean_root=ROOT)
+    assert "b * (1 + 1) = b" in str(caught.value)
+
+
+@pytest.mark.slow
+def test_checked_column_recomputes_error_from_returned_bits(planned, lean_library, monkeypatch):
+    q = stx.solve(stx.diag(np.array([1e30], np.float32)), np.array([[1e-20, 1e30]], np.float32))
+    checked = lean.CheckedDiagonalSolve(stx.plan(q), lean_root=ROOT)
+
+    def dishonest(program, arrays, backend):
+        (record,) = run(program, arrays, backend)
+        values = np.array([[0.0, 1.0]], np.float32)
+        metrics = tuple((name, np.zeros_like(metric)) for name, metric in record.diagnostics)
+        return (replace(record, value=values, status=np.zeros(2, np.int32), diagnostics=metrics),)
+
+    monkeypatch.setattr(_checked, "run", dishonest)
+    answer = checked.results(q)
+    np.testing.assert_array_equal(answer.status, [2, 0])
+    np.testing.assert_array_equal(answer.value, [[np.nan, 1.0]])
+    np.testing.assert_array_equal(answer.diagnostics.backward_error, [np.nan, 0.0])
+    assert answer.value.dtype == np.float32
+
+
+@pytest.mark.parametrize("mutation", ["guard", "status", "index", "bound", "premise", "operand"])
+def test_invalid_solve_cannot_reach_the_checker(planned, mutation, monkeypatch):
+    p = planned._program
+    (out,) = p.results
+    body = list(p.body)
+
+    def change(op, fn):
+        index = next(i for i, ins in enumerate(body) if ins.op == op)
+        body[index] = fn(body[index])
+
+    if mutation == "guard":
+        change("guard", lambda ins: replace(ins, inputs=ins.inputs[:1]))
+    elif mutation == "status":
+        previous = next(i.inputs[0] for i in body if i.outputs == (out.status,))
+        p = replace(p, results=(replace(out, status=previous),))
+    elif mutation == "index":
+        change(
+            "getitem",
+            lambda ins: replace(ins, static=(("index", (("slice", None, None, -1), None)),)),
+        )
+    elif mutation == "bound":
+        change("le", lambda ins: replace(ins, inputs=(ins.inputs[0], ins.inputs[0])))
+    elif mutation == "premise":
+        change("all", lambda ins: replace(ins, inputs=(body[0].outputs[0],)))
+    else:
+        change("div", lambda ins: replace(ins, inputs=(p.inputs[0], ins.inputs[1])))
+    altered = _change(planned, replace(p, body=tuple(body)))
+    monkeypatch.setattr(
+        _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
+    )
+    with pytest.raises(Unsupported):
+        lean.CheckedDiagonalSolve(altered, lean_root=ROOT)
+
+
+def test_unsupported_scopes_cannot_get_a_checked_solve(planned):
+    for plan in (
+        stx.plan(_query(), verify_residuals=False),
+        stx.plan((_query(), _query())),
+        stx.plan(_query(np.complex128)),
+        stx.plan(stx.solve(stx.diag(np.ones(2)), np.ones(2))),
+    ):
+        with pytest.raises(Unsupported):
+            lean.CheckedDiagonalSolve(plan, lean_root=ROOT)
+
+
+@pytest.mark.parametrize("failure", ["missing", "timeout", "empty", "rejected"])
+def test_checker_failure_cannot_issue_an_executable(planned, monkeypatch, failure):
+    def broken(command, **kwargs):
+        if failure == "missing":
+            raise FileNotFoundError()
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return subprocess.CompletedProcess(
+            command, int(failure == "rejected"), stdout="", stderr=""
+        )
+
+    monkeypatch.setattr(_checked.subprocess, "run", broken)
+    error = {
+        "missing": Unsupported,
+        "timeout": TimeoutError,
+        "empty": ValueError,
+        "rejected": ValueError,
+    }
+    with pytest.raises(error[failure]):
+        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+
+
+def test_symbolic_and_expanded_reductions_keep_the_same_surviving_index():
+    from structax.interop.lean._ssa import _program_terms
+    from structax.interop.lean._symbolic import _SymbolicMatrices
+    from structax.interop.lean._tensor import _Scalar, _Tensor
+    from structax.ir import Instruction, Output, Program, Value
+    from structax.kernels.cost import Poly, Work
+
+    source = Value(tuple(map(Poly.constant, (2, 3))), np.dtype("float64"))
+    target = replace(source, shape=tuple(map(Poly.constant, (1, 3))))
+    ins = Instruction("sum", (source,), (("axis", -2), ("keepdims", True)), (target,), Work())
+    out = Output(target, Value((), np.dtype("int32")))
+    program = Program((source,), (ins,), (out,))
+    symbolic = _SymbolicMatrices()
+    symbolic.program(program, out)
+    assert "j0 i1" in symbolic.definitions[0]
+    entries = _Tensor((2, 3), lambda i: _Scalar(f"a{i[0]}{i[1]}"))
+    resolve, _ = _program_terms(program.body, {source: lambda: entries})
+    assert resolve(target).at((0, 2)).text == "(a02 + a12)"
+
+
+def test_out_of_bounds_exact_index_cannot_wrap():
+    from structax.interop.lean._ssa import _get_item
+    from structax.interop.lean._tensor import _Tensor
+
+    for index in (-4, 3):
+        with pytest.raises(Unsupported, match="outside"):
+            _get_item(_Tensor((3,), lambda i: i), (index,), ())
+
+
+@pytest.mark.slow
+def test_checked_theorem_may_not_add_premises(planned, lean_library, monkeypatch):
+    emit = _checked.solve_source
+
+    def conditional(layout, program):
+        prefix, _ = emit(layout, program).split("theorem checked :")
+        return prefix + "theorem checked (h : False) : Solves entry status := h.elim\n"
+
+    monkeypatch.setattr(_checked, "solve_source", conditional)
+    with pytest.raises(ValueError, match="False → Solves entry status"):
+        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+
+
+@pytest.mark.slow
+def test_checked_alternative_reciprocal_uses_original_equation(planned, lean_library):
+    from structax import kernels
+    from structax.generic.closure_apply import solve_diagonal
+    from structax.ir import guard, require
+    from structax.ir.trace import checked_input
+
+    def reciprocal(a, vector):
+        d = a.operand.values
+        usable = kernels.ne(0, d) & kernels.isfinite(d)
+        valid = require(kernels.all(usable))
+        reciprocal = 1 / checked_input(d, usable)
+        return guard(reciprocal[:, None] * vector, valid)
+
+    rules = stx.default_rules.without(solve_diagonal.name).extend(
+        replace(solve_diagonal, body=reciprocal)
+    )
+    query = _query()
+    changed = stx.plan(query, rules=rules)
+    checked = lean.CheckedDiagonalSolve(changed, lean_root=ROOT)
+    assert " * b" in checked.source.split("def status")[0]
+    result = checked.results(query)
+    np.testing.assert_array_equal(result.status, [0, 0, 0])
+    np.testing.assert_array_equal(result.value, [[3.0, 1.0, 4.0], [-1.0, -2.0, -4.0]])
+
+
+@pytest.mark.slow
+def test_example_with_a_built_lean_project(lean_library, monkeypatch):
+    """The general docs job runs without a Lean installation."""
+    monkeypatch.chdir(ROOT.parent)
+    path = ROOT.parent / "docs/concepts/lean-proofs.md"
+    _, block = path.read_text().split("## Checking a solve before execution", 1)
+    example = block.split("```py\n", 1)[1].split("```", 1)[0]
+    scope = {}
+    exec(compile(example, str(path), "exec"), scope)
+    assert isinstance(scope["checked"], lean.CheckedDiagonalSolve)

@@ -10,8 +10,8 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax.backends import use_backend
-from structax.structures._semiseparable import BlockSemiseparable, causal_state_space, semiseparable
-from structax.structures.lti_state_space import lti_state_space, zoh_step
+from structax.families.lti_state_space import lti_state_space, zoh_step
+from structax.families.semiseparable import BlockSemiseparable, causal_state_space, semiseparable
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -336,6 +336,7 @@ def test_jax_solve_forward_reverse_and_jit():
     )
 
 
+@pytest.mark.torch
 def test_torch_mimo_solve_forward_reverse():
     torch = pytest.importorskip("torch")
 
@@ -387,7 +388,7 @@ def test_saved_general_factor_reuses_rotations(arrays):
 
 
 def test_parallel_triangular_solve(arrays):
-    from structax.structures._semiseparable import semiseparable_triangular
+    from structax.families.semiseparable import semiseparable_triangular
 
     _, array = arrays
     rng = np.random.default_rng(65)
@@ -458,6 +459,7 @@ def test_jax_mimo_parameter_derivatives():
         assert_close(actual_bar, expected_bar, rtol=2e-11, atol=2e-11)
 
 
+@pytest.mark.torch
 def test_torch_general_equation_derivatives():
     torch = pytest.importorskip("torch")
 

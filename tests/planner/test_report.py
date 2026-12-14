@@ -8,6 +8,7 @@ import structax as stx
 from structax import kernels
 from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 from structax.calculus import facts
+from structax.families.sparse.direct import selected_inverse_entries, static_sparse
 from structax.generic import closure, factorizations, named
 from structax.ir import ask
 from structax.methods import Method
@@ -16,7 +17,6 @@ from structax.planner import report
 from structax.queries import Apply, Trace
 from structax.rules import Rules, reduction, rewrite
 from structax.rules import forms as factored_forms
-from structax.structures.sparse_direct import selected_inverse_entries, static_sparse
 
 
 def test_brief_explain_labels_shared_krylov_and_right_hand_sides():
@@ -486,7 +486,10 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
     a, b = (part(n, stx.positive_definite) for n in (3, 2))
     c, d, e, f = (part(n, stx.positive_semidefinite) for n in (3, 2, 3, 2))
     m = stx.kron(a, b)
-    plan = stx.plan(stx.solve(m + stx.kron(c, d) + stx.kron(e, f), np.ones(6), method=stx.CG()))
+    plan = stx.plan(
+        stx.solve(m + stx.kron(c, d) + stx.kron(e, f), np.ones(6), method=stx.CG()),
+        rules=stx.default_rules.without("jacobi"),
+    )
     tree = plan.explain().split("Rules")[0]
     assert "preconditioner: Kronecker (leading_terms)" in tree
     assert "cholesky  (K.terms[0].factors[0])" in tree
@@ -505,12 +508,12 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
 def test_chan_factor_cost_includes_its_column_and_hermitian_verification(factor_programs):
     from structax.ir import Builder, Value
     from structax.ir.trace import live
-    from structax.planner.preconditioners import chan
+    from structax.preconditioning.policy import chan
 
     column = 0.5 ** np.arange(32)
     a = stx.toeplitz(column, stx.positive_definite)
     rhs = np.ones(32)
-    cg = stx.plan(stx.solve(a, rhs, method=stx.CG()))
+    cg = stx.plan(stx.solve(a, rhs, method=stx.CG()), rules=stx.default_rules.without("jacobi"))
     approximation = chan(a)
     stx.factor(approximation, for_queries=(stx.solve,))
     stx.factor(stx.assume(approximation, stx.positive_definite), for_queries=(stx.solve,))
@@ -601,3 +604,29 @@ def test_a_stack_fact_traces_the_promise_to_its_block_template():
     query = stx.solve(stack + stx.identity(4), np.ones(4), method=stx.CG(preconditioner=None))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert plan.relied_on == (("K.terms[0].operand", stx.positive_definite),)
+
+
+def test_key_remedy_uses_structured_refusal_and_method_contract():
+    from structax.errors import MissingQueryKey
+
+    class RandomTrace(Method):
+        probe_arguments = ("key",)
+
+    @reduction(Trace, method=RandomTrace)
+    def estimate(a: Operator, key):
+        if key is None:
+            raise MissingQueryKey("A random input is required.")
+        return kernels.sum(a.values)
+
+    rules = Rules((estimate,))
+    operator = stx.diag(np.arange(1.0, 5.0))
+    method = RandomTrace()
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.trace(operator, method=method), rules=rules)
+    assert failed.value.options == (f"pass key=<backend key> and keep method={method.describe()}",)
+    with pytest.raises(stx.PlanningError) as exact:
+        stx.plan(stx.trace(operator), rules=rules)
+    assert any(f"method={method.describe()}, key=..." in s for s in exact.value.options)
+    np.testing.assert_allclose(
+        stx.compute(stx.trace(operator, method=method, key=jax.random.key(4)), rules=rules), 10
+    )

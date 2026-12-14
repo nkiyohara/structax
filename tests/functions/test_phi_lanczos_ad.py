@@ -100,6 +100,7 @@ def test_phi_jax_dense_frechet_and_finite_difference(order, complex_):
         )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("order", range(4))
 @pytest.mark.parametrize("complex_", [False, True])
 def test_phi_torch_autograd(order, complex_):
@@ -191,6 +192,7 @@ def test_lanczos_jax_analytic_derivative(name, function, reference, complex_):
         )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("name,function,reference", FUNCTIONS, ids=[x[0] for x in FUNCTIONS])
 @pytest.mark.parametrize("complex_", [False, True])
 def test_lanczos_torch_analytic_derivative(name, function, reference, complex_):

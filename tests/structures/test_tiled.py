@@ -11,10 +11,10 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import kernels
+from structax.families import tiled
+from structax.families.sparse.direct import StaticSparse
+from structax.families.tiled import TiledKernel, convolution, tiled_kernel
 from structax.operators import bounded
-from structax.structures import tiled
-from structax.structures.sparse_direct import StaticSparse
-from structax.structures.tiled import TiledKernel, convolution, tiled_kernel
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 
@@ -594,6 +594,7 @@ def test_jax_kernel_weights_and_points_jit_grad_and_jvp(boundary):
         np.testing.assert_allclose(observed, expected, rtol=2e-5, atol=2e-6)
 
 
+@pytest.mark.torch
 def test_torch_cpu_actions_and_autograd():
     torch = pytest.importorskip("torch")
     left = torch.linspace(-1, 1, 5, dtype=torch.float64).requires_grad_()

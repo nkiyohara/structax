@@ -8,6 +8,7 @@ import structax as stx
 from structax.backends import by_name
 from structax.planner.structure import separate_inputs
 
+pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 
@@ -91,7 +92,8 @@ def test_map_falls_back_for_scalar_control_flow_and_propagates_unrelated_errors(
         return result, x.new_zeros((), dtype=torch.int32)
 
     x = torch.tensor([[-2.0], [3.0]], requires_grad=True)
-    y, statuses = mapped(piecewise, x, count=2)
+    with pytest.warns(RuntimeWarning, match="executing sequentially"):
+        y, statuses = mapped(piecewise, x, count=2)
     assert len(eager_inputs) == 2
     torch.testing.assert_close(y, x.new_tensor([[2.0], [9.0]]))
     assert (statuses == stx.Status.OK).all()
@@ -314,3 +316,15 @@ def test_aot_compiled_rule_gradient_matches_dense(name):
         torch.autograd.grad(eager.value.square().sum(), (entries, b)), expected
     )
     torch.testing.assert_close(torch.autograd.grad(value.square().sum(), (entries, b)), expected)
+
+
+def test_map_never_retries_a_region_error_that_looks_like_a_framework_message():
+    calls = []
+
+    def broken(x):
+        calls.append(x.shape)
+        raise RuntimeError("Batching rule not implemented by this application")
+
+    with pytest.raises(RuntimeError, match="this application"):
+        by_name("torch").kernels["map"](broken, torch.ones((3, 2)), count=3)
+    assert calls == [(2,)]

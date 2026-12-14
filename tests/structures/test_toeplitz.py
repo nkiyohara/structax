@@ -11,19 +11,19 @@ from support.toeplitz import dense_grid, dense_toeplitz
 import structax as stx
 from structax import default_rules
 from structax.backends import use_backend
-from structax.structures.toeplitz import (
-    CirculantEmbedding,
+from structax.families.toeplitz import (
     bccb,
-    bccb_preconditioner,
     block_circulant,
     block_toeplitz,
     bttb,
 )
-from structax.structures.toeplitz.algorithms import (
+from structax.families.toeplitz.algorithms import (
+    bccb_preconditioner,
     toeplitz_grid_sample,
     toeplitz_gs_diagonal,
     toeplitz_innovations,
 )
+from structax.methods import CirculantEmbedding
 
 RULES = default_rules
 
@@ -363,6 +363,7 @@ def test_jax_jit_grad_vmap():
     )
 
 
+@pytest.mark.torch
 def test_torch_autograd():
     torch = pytest.importorskip("torch")
 

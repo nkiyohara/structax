@@ -28,7 +28,16 @@ from ..properties import Property, implied
 from ..queries import Apply, LeastSquares, query_name
 from ..rules import infer
 from .assemble import Assembled, components
-from .goals import Answer, Form, GoalGraph, concrete_method, make_query, operand, uses_auto_method
+from .goals import (
+    Answer,
+    Form,
+    Goal,
+    GoalGraph,
+    concrete_method,
+    make_query,
+    operand,
+    uses_auto_method,
+)
 from .internal_queries import JointQuery
 from .structure import InputSlot
 
@@ -86,6 +95,14 @@ def right_hand_sides(graph):
     }
 
 
+def solve_source(graph, query):
+    """Recover the coefficient of a solve even for normalized weighted sums."""
+    if not isinstance(query, Apply):
+        return None
+    with _report_builder(graph, graph.inputs):
+        return coefficient(query.operator)
+
+
 def questions(graph, names=None):
     """The user's queries with their original operator, path and display label, in order."""
     entries, indices = [], {}
@@ -94,8 +111,7 @@ def questions(graph, names=None):
         query = make_query(goal, values, selected=False)
         # Inverting a normalized weighted solve may transform a symbolic weight.
         # Its input expression still provides a stable identity for the displayed root.
-        with _report_builder(graph, values):
-            original = coefficient(query.operator) if isinstance(query, Apply) else None
+        original = solve_source(graph, query)
         if original is not None:
             root = original
         elif query.operator.inverse_source is not None:
@@ -315,8 +331,7 @@ def _reachable(choice, root):
         stack.extend(reversed(choice[goal].needs))
 
 
-def _scale(operator):
-    weight = operator.weights[0]
+def _scale(weight):
     if isinstance(weight, Number):
         if weight == 1:
             return "A"
@@ -459,25 +474,18 @@ def with_key_options(graph, error):
         if {"stored_entries", "flops"} & resources.keys()
         else set()
     )
-    keys = tuple(
-        dict.fromkeys(
-            refusal.option
-            for goal, refusals in graph.refusals.items()
-            if goal in limited_roots or not graph.candidates.get(goal)
-            for refusal in refusals
-            if refusal.option is not None
-        )
+    refusals = tuple(
+        refusal
+        for goal, group in graph.refusals.items()
+        if goal in limited_roots or not graph.candidates.get(goal)
+        for refusal in group
+        if refusal.option is not None
     )
-    if not keys and len(error.options) < 3:
+    if not refusals and len(error.options) < 3:
         return error
-    reasons = tuple(dict.fromkeys((*error.missing, *keys)))
+    reasons = tuple(dict.fromkeys((*error.missing, *(r.option for r in refusals))))
     options = tuple(
-        dict.fromkeys(
-            (
-                *error.options,
-                *(key for key in keys if not key.startswith("pass key=... for approximate")),
-            )
-        )
+        dict.fromkeys((*error.options, *(r.option for r in refusals if not r.missing_key)))
     )
     return PlanningError(
         error.query,
@@ -637,27 +645,29 @@ def explain(
             output_keys(graph.structure.tree), questions(graph, names), graph.roots, strict=True
         )
     ]
-    for (i, part), goal in graph.residuals.items():
+    for (i, part), residual in graph.residuals.items():
         label, path, _ = roots[i]
         if part == "rhs":
             check = "residual right-hand side"
         else:
             check = "adjoint residual check" if part else "residual check"
-        roots.append((f"{check} for {label}", path, goal))
+        roots.append((f"{check} for {label}", path, residual))
     owners = defaultdict(list)
     for label, _, root in roots:
         for goal in _reachable(choice, root):
             if isinstance(goal, Form) or goal.query is JointQuery:
                 owners[goal].append(label)
     lines = [
-        f"{_display_path(p, names)} = {_scale(a)}"
+        f"{_display_path(p, names)} = {_scale(terms[0][0])}"
         for p, a in places.items()
-        if getattr(a, "weighted_terms", None) is not None and len(a.terms) == 1
+        if isinstance(a, Operator)
+        and (terms := a.weighted_terms) is not None
+        and len(terms[1]) == 1
     ]
     shown = set()
     for label, path, root in roots:
         lines.append(label)
-        stack = [(root, 1, path)]
+        stack: list[tuple[Goal, int, str]] = [(root, 1, path)]
         seen = set()
         while stack:
             goal, depth, parent = stack.pop()
@@ -783,9 +793,9 @@ def promises(
     runs, and the ones they use without confirming, each with the path of the operator
     it is about.
 
-    A promise is verified only by a rule that lists it in `verifies`, and only as far as
-    that rule's statement goes: a Cholesky factorization verifies definiteness given
-    that the matrix is Hermitian, so `hermitian` stays relied on.
+    The selected program's `verify_promise` calls supply the verification
+    evidence. A Cholesky factorization checks definiteness given Hermitian
+    input, so `hermitian` stays relied on unless independently verified.
     """
     verified, relied, _, _ = _promise_report(assembled)
     return verified, relied

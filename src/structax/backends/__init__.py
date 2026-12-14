@@ -8,7 +8,7 @@ when installed, and NumPy can be selected explicitly.
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import fields
-from importlib import import_module
+from sys import modules
 from threading import RLock
 from typing import Any
 
@@ -16,9 +16,11 @@ import numpy as np
 from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
-from ..result import Diagnostics, Result, ResultRuntime
+from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
 from .base import Backend, array_namespace, is_torch_array, working_dtype
 
+_backends: dict[str, Backend] = {}
+prng_key: type | None
 try:
     from .jax import JAX, physical_dtype
 except ModuleNotFoundError as exc:
@@ -26,15 +28,16 @@ except ModuleNotFoundError as exc:
         raise
     prng_key = None
     physical_dtype = np.dtype
-    _backends = {}
 else:
-    from jax.dtypes import prng_key
+    from jax import dtypes
+
+    prng_key = dtypes.prng_key
 
     # Register JAX pytrees before callers pass them to a JAX transformation.
     _backends = {"jax": JAX()}
 
-_selected = ContextVar("structax_backend", default=None)
-_roots = set()
+_selected: ContextVar[str | None] = ContextVar("structax_backend", default=None)
+_roots: set[type] = set()
 _registration = RLock()
 
 
@@ -143,11 +146,19 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     return _key_dtype(value, dtype, "jax" if host or bare or is_jax_array(value) else None)
 
 
-def arithmetic_dtype(value):
+def array_dtype(value) -> np.dtype:
+    """The dtype of an ordinary array, including masks, indices and statuses."""
+    dtype = canonical_dtype(value)
+    if isinstance(dtype, str):
+        raise TypeError("A random key cannot be used as a numeric or Boolean array")
+    return dtype
+
+
+def arithmetic_dtype(value) -> np.dtype:
     """The dtype of an array used as numbers: an operator's entries, a weight, or a
     query's vector. Boolean arrays and unsupported arithmetic dtypes are refused
     with what to pass instead. Indices, keys and statuses use `canonical_dtype`."""
-    dtype = canonical_dtype(value)
+    dtype = array_dtype(value)
     if dtype == np.dtype(bool):
         raise TypeError(
             "A Boolean array has no arithmetic as a matrix or vector; "
@@ -163,25 +174,84 @@ def arithmetic_dtype(value):
     return dtype
 
 
+def is_device_array(value):
+    """An array carrying its own execution backend rather than host input data."""
+    return is_jax_array(value) or is_torch_array(value)
+
+
+def host_array(value):
+    """Detach storage for serialization, resolving lazy conjugate and sign views."""
+    if is_torch_array(value):
+        value = value.detach().resolve_conj().resolve_neg().cpu().numpy()
+    return np.asarray(value)
+
+
+def status_reference(codes):
+    """Choose the device on which to aggregate concrete and traced statuses."""
+    return next(
+        (c for c in codes if is_torch_array(c)), next((c for c in codes if is_jax_array(c)), None)
+    )
+
+
+def run_domain(function, args, kwargs):
+    """Leave a tracing compiler for a domain call that may build and execute plans."""
+    if "torch.compiler" in modules:
+        from .torch import outside_compiler
+
+        return outside_compiler(function, args, kwargs)
+    return function(*args, **kwargs)
+
+
+def static_union(existing, additions):
+    """Construct immutable metadata once outside a tracing compiler's tensor graph."""
+    if capturing_graph():
+        from .torch import static_union as build
+
+        return build(existing, additions)
+    return existing.union(additions)
+
+
+def run_captured(boundary, receiver, args, kwargs):
+    """Load the graph adapter only inside the compiler that requested it."""
+    from .torch_capture import compiled_compute
+
+    return compiled_compute(boundary, receiver, args, kwargs, by_name)
+
+
+def capturing_graph() -> bool:
+    """Detect Dynamo before a query has inputs, without importing an optional runtime."""
+    compiler = modules.get("torch.compiler")
+    return compiler is not None and compiler.is_compiling()
+
+
 def by_name(name: str) -> Backend:
     """The named backend. Load optional backends on first use."""
+    if not isinstance(name, str):
+        raise ValueError(f"Expected a backend name, got {name!r}")
     if name in _backends:
         return _backends[name]
     if name == "jax":
         raise Unsupported("The JAX backend needs jax and jaxlib")
     if name not in ("torch", "numpy"):
-        raise Unsupported(f"No backend for {name} arrays")
+        raise ValueError(f"Unknown backend {name!r}")
     with _registration:
         if name not in _backends:
+            backend: Backend
             try:
-                module = import_module(f".{name}", __name__)
+                if name == "torch":
+                    from .torch import Torch
+
+                    backend = Torch()
+                else:
+                    from .numpy import NumPy
+
+                    backend = NumPy()
             except ModuleNotFoundError as exc:
                 if name == "torch" and exc.name == "torch":
                     raise Unsupported("The PyTorch backend needs torch to be installed") from exc
                 if name == "numpy" and exc.name == "scipy":
                     raise Unsupported("The NumPy backend needs scipy to be installed") from exc
                 raise
-            backend = module.Torch() if name == "torch" else module.NumPy()
             _register(backend)
             _backends[name] = backend
     return _backends[name]
@@ -232,6 +302,20 @@ def native_backend_of(x) -> type[Backend]:
     return NumPy
 
 
+def tree_backend(tree):
+    """Choose a native PyTree registry before interpreting user-defined containers.
+
+    PyTorch can register containers unknown to JAX and preserves dictionary order.
+    Probe its registry only when the caller has loaded PyTorch.
+    """
+    if modules.get("torch") is not None:
+        from torch.utils._pytree import tree_leaves
+
+        if any(is_torch_array(x) for x in tree_leaves(tree)):
+            return by_name("torch")
+    return by_name("jax")
+
+
 def storage_backend(array):
     """Preserve the native backend when reading stored entries, unless one was selected."""
     if _selected.get() is None and isinstance(array, np.ndarray):
@@ -243,8 +327,8 @@ def _using_numpy():
     return (_selected.get() or _default_backend()) == "numpy"
 
 
-def backend_of(*arrays: Any) -> Backend:
-    """The backend of these arrays. Mixing backends is an error."""
+def backend_key(*arrays: Any) -> str:
+    """Resolve the storage identity for layouts, even before a kernel table is loaded."""
     selected = _selected.get()
     default = _default_backend()
     families = set()
@@ -275,13 +359,22 @@ def backend_of(*arrays: Any) -> Backend:
                     "Pass NumPy arrays to this context."
                 )
             raise TypeError(f"The {selected} backend cannot use {next(iter(families))} arrays")
-        return by_name(selected)
-    return by_name(next(iter(families), default))
+        return selected
+    family = next(iter(families), default)
+    if family not in _backends and family not in ("torch", "numpy"):
+        raise Unsupported(f"No backend for {family} arrays")
+    return family
+
+
+def backend_of(*arrays: Any) -> Backend:
+    """The backend of these arrays. Mixing backends is an error."""
+    return by_name(backend_key(*arrays))
 
 
 __all__ = [
     "Backend",
     "arithmetic_dtype",
+    "array_dtype",
     "backend_of",
     "by_name",
     "canonical_dtype",
@@ -298,13 +391,13 @@ def _checkify(status, message):
     checkify.check(jnp.all(jnp.asarray(status) == 0), message)
 
 
-ResultRuntime.native_backend_of = staticmethod(native_backend_of)
-ResultRuntime.canonical_dtype = staticmethod(canonical_dtype)
-ResultRuntime.array_namespace = staticmethod(array_namespace)
-ResultRuntime.is_torch_array = staticmethod(is_torch_array)
 if "jax" in _backends:
     from jax import tree_util
 
-    ResultRuntime.tree = tree_util
-    ResultRuntime.checkify = staticmethod(_checkify)
+    _results = ResultRuntime(
+        native_backend_of, array_namespace, canonical_dtype, status_reference, tree_util, _checkify
+    )
+else:
+    _results = ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
+install_result_runtime(_results)
 register_kinds(Result, Diagnostics)

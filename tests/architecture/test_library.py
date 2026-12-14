@@ -80,7 +80,8 @@ def test_composition_rejects_collisions_and_unmet_contracts():
     with pytest.raises(ValueError):
         Library.compose(first, Provider("demo.gamma", 1, requires=(("demo.alpha", 1),) * 2))
     assert s.default_rules is s.default_library.rules
-    assert s.default_codecs is s.serialization.default_codecs is s.default_library.codecs
+    assert s.default_codecs is s.default_library.codecs
+    assert not hasattr(s.serialization, "default_codecs")
 
 
 def test_combined_transform_checks_reach_primitive_dependencies():
@@ -146,6 +147,23 @@ def test_optional_integration_is_a_real_extra_candidate():
                 jax.grad(lambda v: plan(query(v)).sum())(d),
                 jnp.zeros_like(d).at[indices].add(x[indices]),
             )
+
+
+def test_preconditioning_pins_its_actual_dependencies():
+    selected = {p.id: p for p in s.default_library.providers}
+    preconditioning = selected["structax.preconditioning"]
+    assert dict(preconditioning.requires) == {
+        "structax.generic": 1,
+        "families.block_banded": 1,
+        "families.sparse": 1,
+        "families.toeplitz": 1,
+    }
+    for missing, version in preconditioning.requires:
+        remaining = [p for p in selected.values() if p.id != missing]
+        with pytest.raises(ValueError, match=f"requires {missing}@{version}"):
+            Library.compose(*remaining)
+        with pytest.raises(ValueError, match=f"requires {missing}@{version}"):
+            Library.compose(*remaining, Provider(missing, version + 1))
 
 
 def test_manifest_isolated_closures():

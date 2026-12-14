@@ -3,6 +3,7 @@
 from dataclasses import replace
 from math import prod
 
+from ..backends import by_name
 from ..kernels.cost import Work
 
 
@@ -17,10 +18,19 @@ def _batch_work(work, count, *, sequential=False):
 
 def _batch_cost(cost, shape, backend):
     def scale(work):
-        return _batch_work(work, prod(shape), sequential=backend == "numpy")
+        return _batch_work(work, prod(shape), sequential=not by_name(backend).supports_implicit_ad)
 
+    joint = cost.joint
+    if joint is not None:
+        joint = replace(
+            joint,
+            forward=scale(joint.forward),
+            reverse=scale(joint.reverse) if joint.reverse is not None else None,
+            seconds=None if joint.seconds is None else joint.seconds * prod(shape),
+        )
     return replace(
         cost,
+        joint=joint,
         factor=scale(cost.factor),
         queries={name: scale(work) for name, work in cost.queries.items()},
         checks=scale(cost.checks),

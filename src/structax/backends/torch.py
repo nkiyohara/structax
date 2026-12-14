@@ -10,6 +10,7 @@ Import this module only when torch is installed; `backends.backend_of` does so w
 meets a tensor.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial, wraps
 from operator import index as integer_index
@@ -24,6 +25,7 @@ from torch.autograd import forward_ad
 from torch.utils._device import DeviceContext
 from torch.utils._pytree import (
     TreeSpec,
+    register_constant,
     register_pytree_node,
     tree_flatten,
     tree_map,
@@ -31,15 +33,16 @@ from torch.utils._pytree import (
 )
 
 from ..errors import Unsupported
-from ..fields import is_structure, shared_leaves
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, sum_squares, working_dtype
+from .base import Backend, array_namespace, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import shifted_solve
+from .pytree import Literal, Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
+from .table import Capability, array_capability
 from .torch_loops import (
     conditional,
     conjugate_gradient,
@@ -48,9 +51,16 @@ from .torch_loops import (
     while_loop,
 )
 
+register_pytree_node(Literal, lambda literal: ([], literal), lambda _, literal: literal)
+
 
 def numpy_dtype(dtype):
     return np.dtype(str(dtype).removeprefix("torch."))
+
+
+@torch.compiler.disable
+def static_union(existing, additions):
+    return existing.union(additions)
 
 
 @torch.compiler.disable
@@ -59,48 +69,56 @@ def outside_compiler(function, args, kwargs):
     return function(*args, **kwargs)
 
 
-def _name_rebuilt_frozensets():
-    """Let Dynamo leave its graph while an operator built in the graph is alive.
-
-    At a graph break Dynamo rebuilds each frozenset it traced, such as the
-    properties of an operator. PyTorch 2.15 loads the global `frozenset` for that
-    without adding the name to the frame's code, and fails in every frame that
-    does not name it. Add the name first, where PyTorch still has these parts.
-    """
-    try:
-        from torch._dynamo.output_graph import OutputGraph
-        from torch._dynamo.variables.sets import FrozensetVariable
-    except ImportError:
-        return
-    if not hasattr(OutputGraph, "update_co_names"):
-        return
-    reconstruct = FrozensetVariable.reconstruct
-
-    @wraps(reconstruct)
-    def named(self, codegen):
-        codegen.tx.output.update_co_names("frozenset")
-        return reconstruct(self, codegen)
-
-    FrozensetVariable.reconstruct = named
+@torch.compiler.disable
+def plan_outside_dynamo(make_runner, *args):
+    return make_runner(*args)
 
 
-_name_rebuilt_frozensets()
+def bind_tensors(layout, count):
+    """Prepare the static PyTree matcher used when Dynamo traces a prebuilt plan."""
+    slots, tree = tree_flatten(layout)
+
+    def bind(queries):
+        arrays = [None] * count
+        for slot, value in zip(slots, tree.flatten_up_to(queries), strict=True):
+            if not isinstance(value, torch.Tensor) or tuple(value.shape) != slot.shape:
+                raise ValueError("The query structure differs from this plan")
+            dtype = numpy_dtype(value.dtype)
+            if not (dtype.kind in "iu" if slot.dtype == "key" else dtype == slot.dtype):
+                raise ValueError("The query dtype differs from this plan")
+            previous = arrays[slot.index]
+            if previous is not None and previous is not value:
+                raise ValueError("This plan shares an input array at two query paths")
+            arrays[slot.index] = value
+        return tuple(arrays)
+
+    return bind
 
 
-def own_code(function):
-    """Give a closure a code object of its own.
+class _PlanCall:
+    """The static numerical program, separate from its tensor arguments."""
 
-    Dynamo keys its cache on the code of a frame and guards a called closure by its
-    code alone. Closures of one definition would otherwise answer for each other:
-    the graph compiled for one plan would run for another with the same tensors.
-    """
-    function.__code__ = function.__code__.replace()
-    return function
+    __slots__ = ("_function",)
+
+    def __init__(self, function: Callable):
+        self._function = function
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _PlanCall) and self._function is other._function
+
+    def __hash__(self) -> int:
+        return hash(self._function)
+
+    def __call__(self, *arrays):
+        return _trace_plan(self, arrays)
 
 
-def nonstrict(function):
-    """Trace a function in AOT rather than Dynamo, guarded apart from every other."""
-    return own_code(torch.compiler.nonstrict_trace(function))
+register_constant(_PlanCall)
+
+
+@torch.compiler.nonstrict_trace
+def _trace_plan(plan, arrays):
+    return plan._function(*arrays)
 
 
 def _dtype(dtype):
@@ -334,7 +352,9 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
             if j + 1 < n and right[j + 1, j] != 0:
                 block = slice(j, j + 2)
                 upper, basis = linalg.schur(right[block, block], output="complex")
-                residual = values[:, block] - np.einsum("ink,nj->ijk", solution, right[:, block])
+                residual = values[:, block] - np.einsum(
+                    "ink,nj->ijk", solution[:, :j], right[:j, block]
+                )
                 rotated = np.einsum("imk,mn->ink", residual, basis)
                 first = solve(upper[0, 0], rotated[:, 0])
                 if first is None:
@@ -346,7 +366,7 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
                 solution[:, block] = pair if np.iscomplexobj(solution) else pair.real
                 j += 2
             else:
-                residual = values[:, j] - np.einsum("ink,n->ik", solution, right[:, j])
+                residual = values[:, j] - np.einsum("ink,n->ik", solution[:, :j], right[:j, j])
                 column = solve(right[j, j], residual)
                 if column is None:
                     return False
@@ -355,7 +375,9 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
         return True
 
     try:
-        separated = np.isfinite(left).all() and np.isfinite(right).all() and substitute()
+        separated = (
+            np.isfinite(left).all() and np.isfinite(np.triu(right, -1)).all() and substitute()
+        )
     except np.linalg.LinAlgError:
         separated = False
     ok = separated & np.isfinite(solution).all(axis=(0, 1))
@@ -593,6 +615,33 @@ def _split_key(key, *, count):
     return xor_shift(words, 31).unbind()
 
 
+class _RequiresScalarMap(Exception):
+    """An operation that needs one scalar lane rejected a batched tensor."""
+
+
+class _ScalarOperations(torch.overrides.TorchFunctionMode):
+    """Distinguish unsupported tensor operations from errors in the region itself."""
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        # Reading the imaginary component of a conjugate view can request an
+        # unbatchable negative view in the native finite check.
+        if func is torch.isfinite and args and args[0].is_complex():
+            return func(args[0].resolve_conj(), **(kwargs or {}))
+        if func not in (
+            torch.Tensor.__bool__,
+            torch.Tensor.item,
+            torch.Tensor.__int__,
+            torch.Tensor.__float__,
+            torch.is_nonzero,
+            torch._unpack_dual,
+        ):
+            return func(*args, **(kwargs or {}))
+        try:
+            return func(*args, **(kwargs or {}))
+        except RuntimeError as exc:
+            raise _RequiresScalarMap from exc
+
+
 def _map(function, *arrays, count, column_loop=False, sequential=False):
     """Map a region natively, or explicitly serialize a leading-batch JVP.
 
@@ -616,31 +665,19 @@ def _map(function, *arrays, count, column_loop=False, sequential=False):
     # those columns streamed, so diagonal queries do not form the operator.
     indexed = any(x.ndim == 1 and not _differentiable(x) for x in arrays)
     chunk = 1 if count and (indexed or column_loop) else None
-    if torch.compiler.is_compiling():
-        return torch.func.vmap(function, chunk_size=chunk)(*arrays)
+    mapped = torch.func.vmap(function, chunk_size=chunk)
+    if torch.compiler.is_compiling() or not count:
+        return mapped(*arrays)
     try:
-        return torch.func.vmap(function, chunk_size=chunk)(*arrays)
-    except RuntimeError as error:
-        # A region may use data-dependent control flow or an op with no batching
-        # rule. Keep real errors visible and let vmap infer empty output shapes.
-        if not count or not any(
-            message in str(error)
-            for message in (
-                "vmap: It looks like you're either",
-                "vmap: It looks like you're attempting to use a Tensor",
-                "vmap: It looks like you're calling .item()",
-                "vmap: We do not support batching",
-                "vmap: Cannot access data pointer",
-                "Batching rule not implemented",
-            )
-        ):
-            raise
-    warn(
-        "The mapped region has no PyTorch batching rule; executing sequentially. "
-        "Use tensor control flow to enable vmap and full-graph compilation.",
-        RuntimeWarning,
-        stacklevel=2,
-    )
+        with _ScalarOperations():
+            return mapped(*arrays)
+    except _RequiresScalarMap:
+        warn(
+            "The mapped region needs scalar tensor operations; executing sequentially. "
+            "Use tensor control flow to enable vmap and full-graph compilation.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return _map_rows(function, *arrays, count=count)
 
 
@@ -756,6 +793,49 @@ def _tangent(jvp, inputs, outputs, count, *flat):
     return tuple(tangents)
 
 
+class _Linearized(torch.autograd.Function):
+    """Transpose the kernel's tangent with its saved inputs and outputs held fixed."""
+
+    @staticmethod
+    def forward(value, tangent, *args):
+        return value(*args)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        _, ctx.tangent, *args = inputs
+        ctx.count = len(args)
+        ctx.mark_non_differentiable(*(x for x in output if not _differentiable(x)))
+        ctx.save_for_backward(*args, *output)
+
+    @staticmethod
+    def backward(ctx, *bars):
+        saved = ctx.saved_tensors
+        args, outputs = saved[: ctx.count], saved[ctx.count :]
+
+        def linear(*directions):
+            changes = ctx.tangent(args, directions, outputs)
+            return tuple(dx for dx in changes if dx is not None)
+
+        _, transpose = torch.func.vjp(linear, *(torch.zeros_like(x) for x in args))
+        active = tuple(g for x, g in zip(outputs, bars, strict=True) if _differentiable(x))
+        return None, None, *transpose(active)
+
+
+class _EagerLinearized(_Linearized):
+    # Dynamo does not trace custom Functions with a jvp.
+    generate_vmap_rule = True
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        _Linearized.setup_context(ctx, inputs, output)
+        ctx.save_for_forward(*inputs[2:], *output)
+
+    @staticmethod
+    def jvp(ctx, _value, _tangent, *directions):
+        saved = ctx.saved_tensors
+        return ctx.tangent(saved[: ctx.count], directions, saved[ctx.count :])
+
+
 class _FirstDerivative(torch.autograd.Function):
     # jacrev batches cotangents of first derivatives through this boundary.
     generate_vmap_rule = True
@@ -867,13 +947,25 @@ class _EagerImplicit(_Implicit):
         return (outputs, *results), (None, *(0 for _ in results))
 
 
-_registered = set()
+_registered: set[type] = set()
 _bands = Recurrences(xp, scan, asarray=torch.as_tensor)
 # PyTorch's while_loop has no batching rule. Quadrature also streams its
 # Jacobi matrices, because only one projected matrix is budgeted at a time.
 _krylov = Krylov(
     xp, while_loop, _map, set_at, conditional, sequential_map=_map_rows, asarray=torch.as_tensor
 )
+
+
+def _unsigned_divide(x, divisor, xp):
+    """Unsigned division on the signed representation of a 64-bit word."""
+    top = 1 << 63
+    if divisor == 1:
+        return x
+    if divisor >= top:
+        return xp.astype((x < 0) & (x >= divisor - 2 * top), x.dtype)
+    quotient = 2 * (((x >> 1) & (top - 1)) // divisor)
+    remainder = x - quotient * divisor
+    return quotient + xp.astype((remainder < 0) | (remainder >= divisor), x.dtype)
 
 
 class Torch(Backend):
@@ -884,8 +976,64 @@ class Torch(Backend):
         initialize_kernels(self, _krylov, numpy_dtype, scan=scan)
 
     name = "torch"
+
+    @staticmethod
+    def trace_inputs(build, inputs):
+        """Run a pure query builder and report its storage dependencies."""
+        from .torch_provenance import trace_inputs
+
+        return trace_inputs(build, inputs)
+
+    @staticmethod
+    def plan_static(plan, *args):
+        return plan_outside_dynamo(plan, *args)
+
+    @staticmethod
+    def prepare_binding(tree, count, call):
+        return bind_tensors(tree, count), _PlanCall(call)
+
+    @staticmethod
+    def index_bounds(indices):
+        if indices.dtype in (torch.uint16, torch.uint32, torch.uint64):
+            indices = indices.to(torch.int64)
+        return Backend.index_bounds(indices)
+
+    @staticmethod
+    def sum_dtype(dtype):
+        return np.dtype("int64")
+
+    execution = Capability("native", True, True, True, True)
+
+    @staticmethod
+    def native_capability(name):
+        if name in {"schur", "hessenberg"}:
+            return Capability("primitive", True, False, False, False, frozenset({"cpu"}), False)
+        if name == "_semiseparable_associative_scan":
+            return Capability("primitive", True, True, None, None)
+        return array_capability(name)
+
+    @staticmethod
+    def compiler(function, **options):
+        # Each plan owns its compilation budget even when its Python entry
+        # point and all tensor metadata are shared with a different plan.
+        options.setdefault("isolate_recompiles", True)
+        return torch.compile(function, **options)
+
+    @staticmethod
+    def put_on_device(value, device):
+        target = torch.get_default_device() if device is None else torch.device(device)
+        return torch.as_tensor(value, device=target)
+
+    @staticmethod
+    def synchronize(value):
+        if value.is_cuda:
+            torch.cuda.synchronize(value.device)
+
+    supports_implicit_ad = True
+    no_grad = staticmethod(torch.no_grad)
     stop_gradient = staticmethod(torch.Tensor.detach)
     is_compiling = staticmethod(torch.compiler.is_compiling)
+    polygamma = staticmethod(torch.special.polygamma)
     gammaln = staticmethod(torch.special.gammaln)
     while_loop = staticmethod(while_loop)
     cond = staticmethod(conditional)
@@ -916,6 +1064,37 @@ class Torch(Backend):
 
         return self.implicit(value, vjp=vjp, jvp=jvp)(rhs - matvec(solution.detach()))
 
+    tree_flatten = staticmethod(tree_flatten)
+    tree_map = staticmethod(tree_map)
+
+    @staticmethod
+    def is_differentiated(value):
+        return value.requires_grad or forward_ad.unpack_dual(value).tangent is not None
+
+    @staticmethod
+    def state_array(value):
+        if not isinstance(value, torch.Tensor):
+            raise TypeError("State leaves must use the same array backend")
+        return value
+
+    def map_leading(self, function, arguments, axes, *, count, like):
+        # Independent data-dependent loops can stop at different iterations.
+        # Keep each call's derivative context and failure status local to its lane.
+        def lane(i):
+            return function(
+                *(
+                    tree_map(lambda x: x[i], arg) if axis == 0 else arg
+                    for arg, axis in zip(arguments, axes, strict=True)
+                )
+            )
+
+        def stack(*values):
+            if values[0] is None:
+                return None
+            return torch.stack([self.asarray(x, like=like) for x in values])
+
+        return tree_map(stack, *(lane(i) for i in range(count)))
+
     grad = staticmethod(torch.func.grad)
     split_args = staticmethod(split_args)
 
@@ -924,6 +1103,32 @@ class Torch(Backend):
         return torch.as_tensor(
             x, dtype=None if dtype is None else _dtype(dtype), device=Torch.device_of(like)
         )
+
+    def accumulation_dtype(self, dtype, *, like):
+        if like.device.type == "mps":
+            return dtype
+        return super().accumulation_dtype(dtype, like=like)
+
+    @staticmethod
+    def grid_coordinate(indices, dtype, stride, width):
+        # PyTorch lacks unsigned floor division for wide coordinates.
+        xp = array_namespace(indices)
+        if dtype.kind == "u":
+            values = xp.astype(indices, xp.int64)
+            if dtype.itemsize == 8:
+                coordinate = _unsigned_divide(values, stride, xp)
+                if width is not None:
+                    divisor = width if width < 1 << 63 else width - (1 << 64)
+                    coordinate = coordinate - _unsigned_divide(coordinate, width, xp) * divisor
+            else:
+                coordinate = values // stride
+                if width is not None:
+                    coordinate = coordinate % width
+            return xp.astype(coordinate, indices.dtype)
+        return Backend.grid_coordinate(indices, dtype, stride, width)
+
+    def place_indices(self, indices, *, like):
+        return self.asarray(indices, like=like)
 
     def sample_key(self, key, *, like):
         if isinstance(key, torch.Generator):
@@ -1044,6 +1249,7 @@ class Torch(Backend):
             i[..., None] == torch.arange(int(n), device=i.device)
         ).to(_dtype(dtype)),
         "transpose": lambda x: x.permute(tuple(reversed(range(x.ndim)))),
+        "prefix_sum": lambda x: torch.cumsum(x, dim=0, dtype=x.dtype),
         "flip": lambda x, *, axis=0: torch.flip(x, (axis,) if isinstance(axis, int) else axis),
         "pad": _pad,
         "einsum": lambda *xs, subscripts: torch.einsum(subscripts, *xs),
@@ -1077,10 +1283,18 @@ class Torch(Backend):
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }
 
+    def promote_inexact(self, *arrays):
+        dtype = _working_dtype(tuple(x.dtype for x in arrays), torch.get_default_dtype())
+        return tuple(x.to(dtype) for x in arrays)
+
+    def apply_jvp(self, value, tangent, *inputs):
+        operation = _Linearized if torch.compiler.is_compiling() else _EagerLinearized
+        return operation.apply(value, tangent, *inputs)
+
     def implicit(self, value, *, vjp, jvp=None):
         # The pullback may build its static program on the first call. Trace
         # its tensor operations without asking Dynamo to trace that planning.
-        compiled_vjp = nonstrict(vjp)
+        compiled_vjp = _PlanCall(vjp)
 
         def wrapped(*args):
             leaves, inputs = tree_flatten(args)
@@ -1090,7 +1304,7 @@ class Torch(Backend):
                 outputs, *results = _EagerImplicit.apply(value, (vjp, jvp), inputs, *leaves)
             return tree_unflatten(results, outputs)
 
-        return own_code(wrapped)
+        return wrapped
 
     def vjp(self, function, x, cotangent, *, has_aux=False):
         leaves, structure = tree_flatten(x)
@@ -1177,55 +1391,12 @@ class Torch(Backend):
         torch._assert_async((status == 0).all(), message)
 
     def register(self, kind, data, static):
-        from ..fields import PyTreeLayout, RetainedLayout, attach_pytree_layout, pytree_layout_of
-
         if kind in _registered:
             return
-
-        def flatten(node):
-            values = tuple(getattr(node, name) for name in data)
-            layout = pytree_layout_of(node, "torch")
-            if layout is None:
-                leaves, structure = tree_flatten(values)
-            else:
-                structure = layout.tree
-                leaves = structure.flatten_up_to(values)
-            fixed, dynamic = [], []
-            for i, value in enumerate(leaves):
-                if is_structure(value) and (layout is None or i in layout.literals):
-                    fixed.append((i, value))
-                else:
-                    dynamic.append(value)
-            indices = None
-            if getattr(kind, "_preserve_sharing", False):
-                dynamic, indices = shared_leaves(
-                    dynamic, layout.sharing if layout is not None else None
-                )
-            return dynamic, (
-                tuple(getattr(node, name) for name in static),
-                structure,
-                tuple(fixed),
-                indices,
-                RetainedLayout(pytree_layout_of(node, "jax")),
-            )
-
-        def unflatten(children, context):
-            constants, structure, fixed, indices, jax_layout = context
-            leaves = list(children)
-            if indices is not None:
-                leaves = [leaves[i] for i in indices]
-            for i, v in fixed:
-                leaves.insert(i, v)
-            nested = tree_unflatten(leaves, structure)
-            # vmap reconstructs trees of axis placeholders as well as batched data.
-            node = object.__new__(kind)
-            for name, value in zip((*static, *data), (*constants, *nested), strict=True):
-                object.__setattr__(node, name, value)
-            layout = PyTreeLayout(frozenset(i for i, _ in fixed), structure, indices)
-            if jax_layout.layout is not None:
-                attach_pytree_layout(node, "jax", jax_layout.layout)
-            attach_pytree_layout(node, "torch", layout)
-            return node
-
-        register_pytree_node(kind, flatten, unflatten)
+        registration = Registration(kind, data, static, tree_flatten, TreeSpec)
+        register_pytree_node(
+            kind,
+            registration.flatten,
+            lambda children, context: registration.unflatten(context, children),
+        )
         _registered.add(kind)

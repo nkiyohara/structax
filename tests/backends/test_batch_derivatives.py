@@ -110,6 +110,7 @@ def test_empty_derivatives(backend):
         assert_close(tangent, 0.0, rtol=2e-10, atol=2e-11)
 
 
+@pytest.mark.torch
 def test_torch_functional_forward():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):

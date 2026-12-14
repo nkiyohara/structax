@@ -91,7 +91,12 @@ def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
     proof="Structax.Closure.diagonal_outer",
 )
 def diagonal_outer(query: DiagonalEntries) -> Array:
-    """Diagonal outer factors scale the corresponding entries of the inner diagonal."""
+    """Diagonal outer factors scale the corresponding entries of the inner diagonal.
+
+    For real diagonal factors, Structax.CheckedProduct.bounds_of_product
+    combines observed reciprocal and multiplication errors on the selected
+    forward program when checked execution is requested.
+    """
     parts = list(query.operator.factors)
     count = query.span()[2]
     scales = []
@@ -148,12 +153,12 @@ def diagonal_thin_product(query: DiagonalEntries, forms: Any) -> Array:
 
     def rows(part: Operator) -> Array:
         if isinstance(part, Dense):
-            return part.oriented(part.matrix)
+            return part.in_orientation(part.matrix)
         if _stored_thin_factor(part):
             leaf = part.factors[-1]
-            return ask(apply(reduce(matmul, part.factors[:-1]), leaf.oriented(leaf.matrix)))
+            return ask(apply(reduce(matmul, part.factors[:-1]), leaf.in_orientation(leaf.matrix)))
         stored = factored_forms.dense.parts(next(formed))[0]
-        return stored.oriented(stored.matrix)
+        return stored.in_orientation(stored.matrix)
 
     return kernels.sum(rows(left.T) * rows(right), axis=0)
 
@@ -446,7 +451,7 @@ def _sandwich_axes(a):
 
 def _sandwich_stored(a):
     if isinstance(a, Dense):
-        return a.oriented(a.matrix)
+        return a.in_orientation(a.matrix)
     if isinstance(a, Product):
         for i, part in enumerate(a.factors):
             if not isinstance(part, Dense) or int(a.shape[0] * a.shape[1]) > int(
@@ -455,7 +460,7 @@ def _sandwich_stored(a):
                 continue
             if int(a.shape[0] * part.shape[1]) > int(part.shape[0] * part.shape[1]):
                 continue
-            value = part.oriented(part.matrix)
+            value = part.in_orientation(part.matrix)
             if i:
                 value = ask(apply(multi_dot(a.factors[:i]), value))
             if i + 1 < len(a.factors):
@@ -687,7 +692,9 @@ def _cuts(a):
 def trace_of_stored_product(a: Product, forms: Any) -> Array:
     """tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product."""
     left, right = (factored_forms.dense.parts(form)[0] for form in forms)
-    return kernels.sum(left.oriented(left.matrix) * kernels.transpose(right.oriented(right.matrix)))
+    return kernels.sum(
+        left.in_orientation(left.matrix) * kernels.transpose(right.in_orientation(right.matrix))
+    )
 
 
 @reduction(

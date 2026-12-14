@@ -102,7 +102,7 @@ library=Library.compose(base,*providers.values())
 for path in sys.modules:
     if path.startswith("structax.families."):
         assert path.split(".")[2] in (*names,"graph"),path
-    assert not path.startswith("structax.structures."),path
+    assert path != "structax.structures",path
     assert not path.startswith(("structax.integrations.","structax.api.defaults")),path
 """,
             name,

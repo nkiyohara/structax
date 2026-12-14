@@ -183,9 +183,13 @@ OK
 (50, 1) (50, 1, 1)
 ```
 
-`filter(y)` returns a `FilteringState` with the filtered moments and $\log p(y)$;
-`filter(y, parallel=True)` runs the same filter as an associative scan of depth
-$O(\log T)$. `smooth(y)` returns a `SmoothingState` whose `cross_covariances[t]` is
+`filter(y)` returns a `FilteringState` with the filtered moments and $\log p(y)$.
+`filter(y, parallel=True)` combines time intervals in a balanced scan of depth
+$O(\log T)$. Each merge checks both linear solves and carries the worst status
+from the two intervals. Use `filter.results` to inspect that status. A failed
+trajectory returns NaNs while independent trajectories retain their own results.
+
+`smooth(y)` returns a `SmoothingState` whose `cross_covariances[t]` is
 $\operatorname{Cov}(x_t, x_{t+1} \mid y)$. A boolean `mask` of shape `(T,)` or
 `(T, m)` marks observed entries with `True`; missing entries, NaNs included, are
 marginalized. `sample(key, num_samples=None)` draws `(states, observations)`, and
@@ -212,7 +216,12 @@ returns it with a status.
 `solve_lyapunov_factor` uses a Schur–Hammarling square-root solve for a stored dense
 $A$ and low-rank ADI or Smith iteration, with only shifted solves and products, for a
 structured one. The two Riccati solvers run Newton iterations in which every step is
-a Lyapunov or Stein solve; an unstable $A$ needs a stabilizing `x0`.
+a Lyapunov or Stein solve. An unstable $A$ needs a stabilizing `x0`.
+
+For PyTorch, plans using Schur, Hessenberg or triangular Sylvester kernels require
+eager CPU execution and SciPy. This includes dense Riccati solves that select
+the Schur path. Passing CUDA tensors to that path raises `stx.Unsupported`.
+Structax keeps the inputs on their original device.
 
 ```python
 import jax

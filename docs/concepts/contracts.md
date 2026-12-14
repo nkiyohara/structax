@@ -106,9 +106,10 @@ for examples.
         inputs and records its measurements; it does not change static planning or
         its cache. Tune outside compiled or differentiated functions.
 
-Every rule behind these contracts states an identity, and each one cites a Lean 4
-theorem: see [Lean proofs](lean-proofs.md) and the full
-[table of rules and theorems](rules-and-theorems.md).
+The [rule inventory](rules-and-theorems.md) distinguishes theorem references
+from numerical proposals. [Verification paths](lean-proofs.md#verification-paths)
+explain which outputs can be checked against their executed programs and
+which assumptions remain.
 
 ## Consequences in the API
 

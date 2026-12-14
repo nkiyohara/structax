@@ -5,7 +5,7 @@ from operator import index as integer_index
 
 import numpy as np
 
-from ..backends import canonical_dtype
+from ..backends import array_dtype, canonical_dtype
 from .cost import Poly
 from .declare import broadcast, elementwise, inexact, kernel, real_inexact
 from .library import Kernels
@@ -72,7 +72,7 @@ def component_abs(x):
 
 @kernel(
     result=lambda x: (x.shape[1:], real_inexact(x)),
-    flops=lambda x: entries(x.shape) * (2 if canonical_dtype(x).kind == "c" else 1),
+    flops=lambda x: entries(x.shape) * (2 if array_dtype(x).kind == "c" else 1),
 )
 def sum_squares(x):
     """The real dot product of each column's components with themselves."""
@@ -136,6 +136,11 @@ def transpose(x): ...
 
 @kernel(result=lambda x, **_: (x.shape, x.dtype), flops=lambda x, **_: 0)
 def flip(x, *, axis=0): ...
+
+
+@kernel(result=lambda x: (x.shape, x.dtype), flops=lambda x: entries(x.shape))
+def prefix_sum(x):
+    """Inclusive cumulative sum along the leading axis, preserving the input dtype."""
 
 
 def _padded(x, *, before=0, after=0):
@@ -532,6 +537,7 @@ KERNELS = Kernels(
     max,
     transpose,
     flip,
+    prefix_sum,
     pad,
     diagonal,
     diag,

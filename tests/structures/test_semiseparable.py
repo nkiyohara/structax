@@ -9,15 +9,15 @@ from support.arrays import assert_close
 from support.cases import representative_cases
 
 import structax as stx
-from structax.kernels.scans import semiseparable_associative_scan, semiseparable_scan
-from structax.structures._semiseparable import (
+from structax.families.semiseparable import (
     Semiseparable,
     SemiseparableTriangular,
     causal_state_space,
     semiseparable,
     semiseparable_triangular,
 )
-from structax.structures._semiseparable.rules import rules
+from structax.families.semiseparable.rules import rules
+from structax.kernels.scans import semiseparable_associative_scan, semiseparable_scan
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -374,6 +374,7 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
     )
 
 
+@pytest.mark.torch
 def test_torch_cpu(root_shapes):
     torch = pytest.importorskip("torch")
     d, u, v, a = entries(np.complex128)
@@ -406,12 +407,12 @@ def test_torch_cpu(root_shapes):
     )
 
 
-PACKAGE = "structax.structures._semiseparable"
+PACKAGE = "structax.families.semiseparable"
 
 
-def test_public_exports_and_scan_aliases():
+def test_public_exports_and_scan_ownership():
     package = importlib.import_module(PACKAGE)
-    assert set(package.__all__) <= set(dir(package))
+    assert package.RULES is rules
     assert Semiseparable.__module__ == "structax.families.semiseparable.operators"
     assert SemiseparableTriangular.__module__ == "structax.families.semiseparable.operators"
     assert package.Semiseparable is Semiseparable
@@ -419,8 +420,8 @@ def test_public_exports_and_scan_aliases():
     assert stx.state_space.semiseparable is semiseparable
     assert stx.state_space.semiseparable_triangular is semiseparable_triangular
     assert stx.state_space.causal_state_space is causal_state_space
-    assert package.semiseparable_scan is semiseparable_scan
-    assert package.semiseparable_associative_scan is semiseparable_associative_scan
+    assert package.algorithms.semiseparable_scan is semiseparable_scan
+    assert package.algorithms.semiseparable_associative_scan is semiseparable_associative_scan
     assert len(rules) == 46
     assert len({rule.name for rule in rules}) == 46
     assert all(rule in stx.default_rules for rule in rules)

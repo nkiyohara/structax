@@ -13,8 +13,8 @@ import structax as stx
 from structax.ir import Region
 from structax.ir.program import column_loops
 from structax.planner.diagnose import method_probes
-from structax.planner.preconditioners import choose
 from structax.planner.pullback import Reverse
+from structax.preconditioning.policy import prefixes
 from structax.queries import Apply, DiagonalEntries, Eigenvalues, LogDet, Trace
 
 
@@ -198,7 +198,13 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
     assert cached["matmul"] < repeated["matmul"]
     prelude, residual, _ = plan._reverse._partition((True, True))
     prelude_counts = counts(prelude)
-    assert prelude_counts["matmul"] + prelude_counts["solve_triangular"] > 0
+    assert prelude_counts["matmul"] == 1
+    assert prelude_counts["solve_triangular"] == 2
+    assert [
+        tuple(map(int, ins.outputs[0].shape)) for ins in prelude.body if ins.op == "matmul"
+    ] == [(12, 3)]
+    repeated_prelude, _, _ = uncached._partition((True, True))
+    assert counts(repeated_prelude)["matmul"] == 3
     assert set(prelude.body).isdisjoint(residual.body)
     for actual, expected in zip(
         built.structured(*built.arrays), built.dense(*built.arrays), strict=True
@@ -206,6 +212,7 @@ def test_reverse_retains_contractions_and_shares_fixed_work(monkeypatch):
         np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-5)
 
 
+@pytest.mark.torch
 def test_torch_woodbury_gradient_matches_dense():
     torch = pytest.importorskip("torch")
 
@@ -241,8 +248,9 @@ def test_auto_preconditioning_is_term_order_independent():
     with Builder((d, t)):
         for order in permutations(terms):
             operator = order[0] + order[1] + order[2]
-            factory, approximation = choose(operator, lambda factory, candidate: True)
-            results.append((factory, repr(approximation)))
+            candidates = tuple(prefixes(operator))
+            assert len(candidates) == 2
+            results.append(tuple(map(repr, candidates)))
     assert all(item == results[0] for item in results)
 
 
@@ -474,3 +482,29 @@ def test_signed_or_singular_middle_shares_the_hermitian_core_smoke(
     backend, promised, middle_values
 ):
     test_signed_or_singular_middle_shares_the_hermitian_core(backend, promised, middle_values)
+
+
+def test_derivative_lookup_is_independent_of_the_cached_forward_graph():
+    from concurrent.futures import ThreadPoolExecutor
+    from weakref import ref
+
+    with stx.use_backend("numpy"):
+        matrix = stx.dense(np.array([[3.0, 1.0], [1.0, 4.0]]), stx.positive_definite)
+        plan = stx.plan(stx.solve(matrix, np.ones(2)))
+        original = plan._assembled.graph.operator_egraph
+        before = tuple(original._terms)
+        reverse = Reverse(plan._assembled, plan.backend)
+        saved = reverse.saved
+        assert saved.forms and saved.egraph is not original
+        operator = next(iter(saved.forms)).operators.read()
+
+        def lookup(i):
+            return saved._class_saved(operator if i % 2 else stx.inv(operator))
+
+        with ThreadPoolExecutor(4) as pool:
+            values = list(pool.map(lookup, range(16)))
+        assert values[1] is not None and all(v == values[1] for v in values[1::2])
+        assert tuple(original._terms) == before
+        owner = ref(reverse)
+        del reverse
+        assert owner() is None

@@ -355,6 +355,7 @@ def test_complex_samples_remain_circular_with_a_real_subcovariance(sample_backen
         np.testing.assert_allclose(part.var(axis=1), np.diag(expected) / 2, atol=tolerance)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dtype", ["float64", "complex128"])
 @pytest.mark.parametrize("count", [None, 4])
 def test_torch_weighted_sample_matches_the_two_seeded_draws(dtype, count):
@@ -386,6 +387,7 @@ def test_torch_weighted_sample_matches_the_two_seeded_draws(dtype, count):
     torch.testing.assert_close(z, expected, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.torch
 def test_torch_diagonal_plus_low_rank():
     torch = pytest.importorskip("torch")
     K = stx.diag(torch.tensor(np.asarray(d)), stx.positive_definite) + stx.low_rank(

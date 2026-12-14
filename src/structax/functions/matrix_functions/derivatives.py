@@ -92,7 +92,7 @@ def _frechet_data(a, held):
     if parts is None:
         raise Unsupported("a matrix-function derivative needs its saved eigen or Schur form")
     _, core = parts
-    entries = core.entries() if isinstance(core, Triangular) else core.oriented(core.matrix)
+    entries = core.entries() if isinstance(core, Triangular) else core.in_orientation(core.matrix)
     lower = core.orientation in ("adjoint", "transpose")
     if isinstance(core, Triangular):
         lower = lower != core.lower

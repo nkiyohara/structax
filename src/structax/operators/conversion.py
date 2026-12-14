@@ -5,11 +5,10 @@ from __future__ import annotations
 from dataclasses import fields, replace
 
 import numpy as np
-from array_api_compat import is_jax_array, is_torch_array
 
 from .. import kernels
 from ..backends import backend_of, canonical_dtype
-from ..fields import Structured, is_structure
+from ..fields import PyTreeNode, is_structure
 from .base import Operator
 from .expressions import Factored
 from .helpers import (
@@ -47,12 +46,9 @@ def _axis_selection(key, n, like):
                 "operator indexing needs concrete indices. Use stx.selection for tracers."
             )
         dtype = canonical_dtype(indices.dtype)
-        comparable = indices
-        if is_torch_array(indices) and dtype.kind == "u" and dtype.itemsize > 1:
-            comparable = kernels.astype(indices, dtype=np.int64)
         largest = -1
         if indices.shape[0]:
-            least, largest = int(comparable.min()), int(comparable.max())
+            least, largest = backend.index_bounds(indices)
             if least < (-n if dtype.kind == "i" else 0) or largest >= n:
                 raise IndexError(f"operator index out of bounds for axis of size {n}")
             if least < 0:
@@ -61,18 +57,11 @@ def _axis_selection(key, n, like):
                 where = np.where if isinstance(indices, np.ndarray) else kernels.where
                 indices = where(indices < 0, indices + n, indices)
                 largest = int(indices.max())
-    if is_torch_array(like) and isinstance(indices, np.ndarray):
-        import torch
-
-        indices = torch.as_tensor(indices, device=like.device)
-    elif like is not None:
-        if not isinstance(indices, np.ndarray) and backend_of(like) is not backend_of(indices):
+    if like is not None:
+        target = backend_of(like)
+        if not isinstance(indices, np.ndarray) and target is not backend_of(indices):
             raise TypeError("operator and index arrays must use the same backend")
-        if is_jax_array(like) and largest > np.iinfo(canonical_dtype(indices)).max:
-            raise ValueError("JAX needs jax_enable_x64 for indices outside the 32-bit range")
-        device = getattr(like, "device", None)
-        if is_jax_array(like) or device is not None:
-            indices = _put_on_device(indices, device)
+        indices = target.selection_indices(indices, largest, like=like)
     return Selection(indices, n)
 
 
@@ -106,7 +95,7 @@ def _convert_operator(operator, device, dtype):
                 if result is not child:
                     changes[item.name] = result
             return replace(value, **changes) if changes else value
-        if isinstance(value, Structured):
+        if isinstance(value, PyTreeNode):
             return replace(
                 value,
                 **{

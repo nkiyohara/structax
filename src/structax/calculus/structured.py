@@ -5,7 +5,7 @@ from operator import add
 from typing import Any
 
 from .. import kernels
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..ir import ask
 from ..operators import Banded, Circulant, Diagonal, Identity, Operator, Sum, Toeplitz, diag
 from ..queries import diagonal
@@ -136,7 +136,7 @@ def combine_terms(a: Sum) -> Operator:
         column = kernels.concatenate((main, below))
         implicit = all(
             part.row is None
-            and canonical_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
+            and array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
             for part, weight in zip(terms, a.weights, strict=True)
         )
         row = None
@@ -163,5 +163,5 @@ def combine_terms(a: Sum) -> Operator:
     if isinstance(first, Circulant):
         columns = map(circulant_column, terms)
         return Circulant(_add_columns(zip(a.weights, columns, strict=True)), properties=properties)
-    values = (part.oriented(part.values) for part in terms)
+    values = (part.in_orientation(part.values) for part in terms)
     return Diagonal(_add_columns(zip(a.weights, values, strict=True)), properties=properties)

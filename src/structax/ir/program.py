@@ -148,6 +148,29 @@ class Instruction:
     static: tuple[tuple[str, Any], ...]
     outputs: tuple[Value, ...]
     work: Work
+    safety_mask: bool = field(default=False, repr=False, compare=False)
+
+    @property
+    def outlined(self):
+        """The closed program called by this instruction, if any."""
+        if self.op == "subprogram":
+            return dict(self.static)["body"].program
+        return None
+
+    def blocks(self):
+        """Every nested block executed at this call site."""
+        yield from (arg for arg in self.inputs if isinstance(arg, Region))
+        if (program := self.outlined) is not None:
+            yield program
+
+    @property
+    def guarded_value(self) -> Value | None:
+        """Operand passed through on success, for ranking a rule's numerical work."""
+        if self.op == "guard":
+            return self.inputs[0]
+        if self.safety_mask:
+            return self.inputs[1]
+        return None
 
     def __str__(self):
         return format_instruction(self)
@@ -201,7 +224,10 @@ class Program:
     """A straight-line program from input arrays to results.
 
     `inputs` stand for the array slots of the queries, in slot order. `results` holds
-    one `Output` for each query.
+    one `Output` for each query. For dense actions, `Structax.IR.sound` relates
+    the scoped arithmetic instructions and the three output edges (guard,
+    status, mask) to the original query at every column. The translation into
+    that fragment and the numerical finiteness observations remain external.
     """
 
     inputs: tuple[Value, ...]
@@ -229,6 +255,14 @@ class Program:
         return Work.sum(instruction.work for instruction in self.body)
 
 
+def instructions(body):
+    """Walk live instructions including regions and shared bodies at each call site."""
+    for instruction in body:
+        yield instruction
+        for block in instruction.blocks():
+            yield from instructions(block.body)
+
+
 def column_loops(program: Program | Region) -> int:
     """Count column maps, including those nested in derivative regions.
 
@@ -236,11 +270,21 @@ def column_loops(program: Program | Region) -> int:
     work for a dense action. Ordinary batch and block maps are not column loops.
     """
 
-    return sum(
-        int(ins.op == "map" and dict(ins.static).get("column_loop", False))
-        + sum(column_loops(v) for v in ins.inputs if isinstance(v, Region))
-        for ins in program.body
-    )
+    counts = {}
+
+    def count(block):
+        # A shared body can be called exponentially often in a compact DAG.
+        # Price each call, computing the count only once per unique definition.
+        key = id(block)
+        if key not in counts:
+            counts[key] = sum(
+                int(ins.op == "map" and dict(ins.static).get("column_loop", False))
+                + sum(count(child) for child in ins.blocks())
+                for ins in block.body
+            )
+        return counts[key]
+
+    return count(program)
 
 
 def dependencies(operands):
@@ -270,12 +314,13 @@ def live(body, results, params=(), *, values_only=False):
     live = []
     for instruction in reversed(body):
         if any(v in needed for v in instruction.outputs):
-            guard = values_only and instruction.op == "guard"
-            if not guard:
+            guarded = instruction.guarded_value if values_only else None
+            if guarded is None:
                 live.append(instruction)
             for v in instruction.outputs:
                 needed.pop(v, None)
-            needed.update(
-                dict.fromkeys(dependencies(instruction.inputs[:1] if guard else instruction.inputs))
-            )
+            if guarded is None:
+                needed.update(dict.fromkeys(dependencies(instruction.inputs)))
+            else:
+                needed[guarded] = None
     return tuple(reversed(live)), tuple(v for v in needed if v not in params)

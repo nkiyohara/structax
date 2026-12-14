@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
-from ..backends import arithmetic_dtype, backend_of, canonical_dtype
+from ..backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype
 from ..fields import ShapeOnlyArray, map_leaves
 from ..kernels.callbacks import ActionCallback, OperatorFactory
 from ..properties import (
@@ -178,7 +178,9 @@ def permutation_from_bijection(indices: Array) -> Permutation:
     return Permutation(indices, properties=frozenset({_bijective_indices}))
 
 
-def selection(indices: Array | slice | range, n: int, *, distinct: bool = False) -> Operator:
+def selection(
+    indices: Array | slice | range, n: int, *, distinct: bool = False, like: Array | None = None
+) -> Operator:
     """The selection `x ↦ x[indices]` of entries of a vector of length `n`.
 
     For k indices this is a k × n operator, and `selection(i, n).H @ y` adds y back
@@ -195,6 +197,8 @@ def selection(indices: Array | slice | range, n: int, *, distinct: bool = False)
             `distinct`.
         n: The static length of the input vector.
         distinct: Promise pairwise distinct indices. Duplicates report `VIOLATED`.
+        like: Optional reference array for index placement. Host coordinates retain
+            their original bounds when an execution backend uses narrower indices.
 
     Raises:
         ValueError: If a slice or range has a step other than 1, or a range leaves
@@ -213,9 +217,14 @@ def selection(indices: Array | slice | range, n: int, *, distinct: bool = False)
         if not 0 <= start <= stop <= n:
             raise ValueError("static selection interval must lie in [0, n]")
         interval = start, stop
-        indices = kernels.arange(n=stop - start) + start
+        length = stop - start
+        offsets = kernels.arange(n=length) if like is None else kernels.arange(like, n=length)
+        indices = offsets + start
         distinct = True
-    indices = _index_array(indices, "selection indices")
+    else:
+        indices = _index_array(indices, "selection indices")
+        if like is not None:
+            indices = backend_of(like).place_indices(indices, like=like)
     if n == 0 and int(indices.shape[0]) != 0:
         raise ValueError("a selection from zero entries requires empty indices")
     return Selection(indices, n, distinct=distinct, interval=interval)
@@ -587,7 +596,7 @@ def hankel(column: Array, *properties: Property, row: Array | None = None) -> Op
 
 
 def tridiagonal_toeplitz(
-    n: int, diagonal=2.0, off_diagonal=-1.0, *properties: Property
+    n: int, diagonal: float | Array = 2.0, off_diagonal: float | Array = -1.0, *properties: Property
 ) -> Operator:
     """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients.
 
@@ -608,9 +617,7 @@ def tridiagonal_toeplitz(
     native = tuple(value for value in coefficients if hasattr(value, "shape"))
     backend = backend_of(*native)
     # NumPy literals follow JAX's width restriction only on the JAX backend.
-    dtypes = tuple(
-        arithmetic_dtype(value if backend.name == "jax" else value.dtype) for value in arrays
-    )
+    dtypes = tuple(arithmetic_dtype(backend.literal_source(value)) for value in arrays)
     if any(dtype.kind == "c" for dtype in dtypes):
         raise ValueError("a symmetric tridiagonal Toeplitz matrix needs real coefficients")
     like = native[0] if native else None
@@ -898,7 +905,7 @@ def reflective_tridiagonal(
     if n < 1:
         raise ValueError("a reflective stencil needs positive order")
     diagonal, off_diagonal = array_input(diagonal, 0), array_input(off_diagonal, 0)
-    if any(canonical_dtype(v).kind == "c" for v in (diagonal, off_diagonal)):
+    if any(array_dtype(v).kind == "c" for v in (diagonal, off_diagonal)):
         raise ValueError("the symmetric reflective stencil needs real coefficients")
     return assume(ReflectiveTridiagonal(diagonal, off_diagonal, n), *properties)
 

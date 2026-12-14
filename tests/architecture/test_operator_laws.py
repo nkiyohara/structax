@@ -164,3 +164,10 @@ def test_shifted_rank_and_gram_lower_bounds(complex_values):
             bounds = operator.norm_bounds()
             assert bounds.lower is not None
             assert 0 <= bounds.lower <= np.linalg.norm(matrix, 2) * (1 + 1e-12)
+
+
+def test_storage_orientation_is_distinct_from_operator_orientation():
+    a = stx.dense(np.array([[1j, 2.0], [3.0, 4.0]]))
+    np.testing.assert_array_equal(a.H.in_orientation(a.matrix), a.matrix.conj().T)
+    with pytest.raises(TypeError, match="orientation"):
+        a.oriented(a.matrix)

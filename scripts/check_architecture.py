@@ -33,15 +33,6 @@ def check_edit(event):
 
 def check():
     subprocess.run(["uv", "run", "--inexact", "lint-imports"], cwd=ROOT, check=True)
-    modules = [
-        "layers",
-        "detectors_fire",
-        "cold_imports",
-        "kernel_tables",
-        "library",
-        "family_libraries",
-        "out_of_tree_extensions",
-    ]
     return subprocess.call(
         [
             "uv",
@@ -49,7 +40,11 @@ def check():
             "--inexact",
             "pytest",
             "-q",
-            *(f"tests/architecture/test_{name}.py" for name in modules),
+            "-n",
+            "auto",
+            "--maxprocesses=4",
+            "--dist=worksteal",
+            "tests/architecture",
         ],
         cwd=ROOT,
     )

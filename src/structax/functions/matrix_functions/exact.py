@@ -116,14 +116,13 @@ def _complex_schur(entries):
     when=normal,
     where=lambda a: hermitian not in properties_of(a),
     forms=_stored,
-    verifies=(normal,),
     proof="Structax.Functions.normal_schur",
     reference="N. J. Higham, Functions of Matrices, 2008",
 )
 def normal_schur_eigen(a: Operator, forms: Any) -> Operator:
     """A triangular normal matrix is diagonal, so a complex Schur form is an eigenform."""
     (stored,) = forms
-    core, basis = _complex_schur(stored.oriented(stored.matrix))
+    core, basis = _complex_schur(stored.in_orientation(stored.matrix))
     n = int(a.shape[0])
     values = kernels.diagonal(core)
     if n:
@@ -153,7 +152,7 @@ def _schur_parts(form):
             basis,
             lower,
         )
-    entries, rotation = _complex_schur(core.oriented(core.matrix))
+    entries, rotation = _complex_schur(core.in_orientation(core.matrix))
     return entries, basis @ orthonormal(rotation), False
 
 

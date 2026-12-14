@@ -17,6 +17,7 @@ from .numpy_batching import batch_kernel
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
+from .table import Capability, native_kind
 
 _REAL = np.dtype("float64")
 _AD = "The NumPy backend is eager-only and has no automatic differentiation"
@@ -427,7 +428,28 @@ class NumPy(Backend):
         initialize_kernels(self, _krylov, np.dtype, scan=_scan)
 
     name = "numpy"
+
+    @staticmethod
+    def mean_dtype(dtype):
+        return np.dtype("float64")
+
+    execution = Capability("native", True, False, True, False, frozenset({"cpu"}), False)
+
+    @staticmethod
+    def native_capability(name):
+        available = name != "directional"
+        return Capability(
+            native_kind(name), available, False, available, False, frozenset({"cpu"}), False
+        )
+
+    @staticmethod
+    def put_on_device(value, device):
+        if device not in (None, "cpu"):
+            raise ValueError('NumPy supports device="cpu" only')
+        return np.asarray(value)
+
     default_dtype = _REAL
+    polygamma = staticmethod(special.polygamma)
     gammaln = staticmethod(special.gammaln)
     while_loop = staticmethod(_while_loop)
 
@@ -529,6 +551,7 @@ class NumPy(Backend):
         "arange": lambda source=None, *, n: np.arange(int(n), dtype=np.int32),
         "one_hot": lambda i, *, n, dtype: (i[..., None] == np.arange(int(n))).astype(dtype),
         "transpose": np.transpose,
+        "prefix_sum": lambda x: np.cumsum(x, axis=0, dtype=x.dtype),
         "flip": lambda x, *, axis=0: np.flip(x, axis=axis),
         "pad": lambda x, *, before=0, after=0: np.pad(
             x, ((integer_index(before), integer_index(after)),) + ((0, 0),) * (x.ndim - 1)

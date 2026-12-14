@@ -6,7 +6,7 @@ from typing import ClassVar
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
-from ...fields import Structured, static
+from ...fields import PyTreeNode, static
 from ...operators import Array, Leaf
 from ...operators.capabilities import is_directly_solvable
 from ...operators.helpers import array_input, promote_dtypes, static_size
@@ -513,7 +513,7 @@ def _hodlr_factor_apply(a, rhs, adjoint, dtype):
 
 
 @dataclass(frozen=True)
-class _ULVNode(Structured):
+class _ULVNode(PyTreeNode):
     # Q rotates the rows, Z rotates the columns. The first local coordinates
     # decouple from every active column after both rotations.
     q: Array
@@ -561,7 +561,7 @@ register_kinds(_ULVNode)
 
 
 @dataclass(frozen=True)
-class _SymmetricNode(Structured):
+class _SymmetricNode(PyTreeNode):
     q: Array
     pivot: Array
     cross: Array
@@ -839,7 +839,7 @@ def hss_compress(op, *, splits, rank, key, oversampling=8):
 
 
 @dataclass(frozen=True)
-class _InverseNode(Structured):
+class _InverseNode(PyTreeNode):
     children: tuple
     lu: Array
     pivots: Array

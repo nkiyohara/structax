@@ -3,9 +3,9 @@
 Each answers a query from products with the operator alone, so it applies to any
 expression. None of them is exact, which is why none is ever chosen for you.
 
-An estimator draws its probes from the query's key and reports the standard error of
-its mean with `measure`. Its value is `OK` once computed: how close it is, is what the
-standard error says.
+Estimators report sampling diagnostics with `measure`. A complete coordinate sweep
+has zero sampling error. Randomized XTrace and XDiag report the spread of correlated
+leave-one-out values separately and leave the standard error unknown (NaN).
 
 A preconditioner is an operator M close to K. The iteration asks for `inv(M) @ r` like
 any other query, inside the region the loop runs, so whatever factorization M needs is
@@ -29,7 +29,7 @@ from ..calculus.named import (
     trace_hutchpp,
     trace_xtrace,
 )
-from ..errors import Unsupported
+from ..errors import MissingQueryKey, Unsupported
 from ..fields import array_leaves
 from ..ir import Builder, ask, guard, hold, measure, norm_witness, require
 from ..ir.statistics import sample_mean
@@ -450,7 +450,7 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
     if k is None or not 0 < k < dimension:
         raise Unsupported(f"RandomizedSVD needs a partial count k smaller than {dimension}")
     if key is None:
-        raise Unsupported("pass key=... to svdvals to draw the RandomizedSVD sketch")
+        raise MissingQueryKey("pass key=... to svdvals to draw the RandomizedSVD sketch")
     width = min(k + int(method.oversampling), dimension - 1)
     # Project onto the shorter side by sampling the range on the longer side.
     if a.shape[0] < a.shape[1]:
@@ -792,4 +792,3 @@ rules = (
     diagonal_xdiag,
     logdet_slq,
 )
-pending = ()

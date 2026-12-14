@@ -868,12 +868,16 @@ def directional(function: Callable[..., Any], points: Any, tangents: Any) -> Any
 def _iterative_regions(action, b, x0, low, high, precondition=None, *, max_iterations, **options):
     steps = Poly.symbol("iters", int(max_iterations))
     count = prod(b.shape[1:])
-    # Includes true residual checks and two actions per BiCGSTAB step.
-    calls = (4 * steps + 3) * count
+    # Two warm-start checks and one terminal residual check. Block and
+    # restarted methods also need actions at projection/restart boundaries.
+    solver = options.get("solver")
+    per_step = {"bicgstab": 2, "flexible_cg": 1, "chebyshev": 1}.get(solver, 4)
+    actions = per_step * steps + (2 if solver == "chebyshev" else 3)
+    inverse = per_step * steps
     parameters = ((b, b.shape[:1]),)
     return (
-        RegionArgument(0, "action", parameters, calls, depth_times=4 * steps + 3),
-        RegionArgument(5, "precondition", parameters, calls, depth_times=4 * steps + 3),
+        RegionArgument(0, "action", parameters, actions * count, depth_times=actions),
+        RegionArgument(5, "precondition", parameters, inverse * count, depth_times=inverse),
     )
 
 
@@ -964,16 +968,15 @@ def _shifted_gmres_regions(action, b, shifts, *, max_iterations, **options):
 def _shifted_gmres_flops(action, b, shifts, *, max_iterations, **options):
     n, s = b.shape[0], shifts.shape[0]
     m = min(n, max_iterations)
-    # Each step solves all s reduced systems with a padded (m+1)-by-m SVD.
-    # This currently costs O(s*m^4) over the whole iteration, plus candidate
-    # reconstruction and residual evaluation in the ambient space.
-    return (m + s) * _body_work(action).flops + (16 + 8 * s) * n * m * m + 30 * s * m**4
+    # Two projections per basis vector, plus one triangular direction
+    # update and a sequence of Givens rotations per shift.
+    return (m + s) * _body_work(action).flops + (8 + 2 * s) * n * m * m + 8 * s * (m * m + n * m)
 
 
 def _shifted_gmres_memory(action, b, shifts, *, max_iterations, **options):
     n, s = b.shape[0], shifts.shape[0]
     m = min(n, max_iterations)
-    return _body_work(action).stored_entries + 4 * n * (m + 1) + 4 * (m + 1) * m + 4 * n * s
+    return _body_work(action).stored_entries + n * (m + 1) + s * m * (n + 2) + 4 * n * s
 
 
 @kernel(

@@ -22,30 +22,77 @@ def discover(roots):
     return SharedInputs(frozenset(value for value, count in users.items() if count > 1))
 
 
-def repeated_fragments(graph):
-    """Find unpriced local products of the same SSA inputs in distinct invocations.
+def _fragments(candidate, actuals, numbers):
+    """Value-number local SSA after binding a call to its actual arguments."""
+    from ..ir import Value
+    from ..ir.program import live
 
-    Calls and form requests already have dedicated graph edges. A local
-    instruction can also be common after substituting actual arguments.
-    """
-    if len(graph.roots) < 2 or len({goal for goal, _ in graph.roots}) != 1:
-        return False
-    owners = {}
-    for i, (goal, actuals) in enumerate(graph.roots):
-        group = graph.candidates.get(goal, ())
-        if len(group) < 2:
+    if not candidate.body:
+        return
+    output = candidate.result.value
+    values = output if isinstance(output, tuple) else (output,)
+    arguments = tuple(v for _, args, _, _, times in candidate.holes if times for v in args)
+    # Match the work counted by fragment(). Common status checks must not
+    # trigger a search through unrelated policies.
+    numeric, _ = live(candidate.body, (*values, *arguments), values_only=True)
+    priced = {id(ins) for ins in numeric}
+    bound = dict(zip(candidate.params, actuals))
+    dependent = set(bound)
+    for ins in candidate.body:
+        # Regions have their own binding scope. Do not equate a captured
+        # value or a result of a subgoal with an outer parameter.
+        if not all(isinstance(v, Value) and v in bound for v in ins.inputs):
             continue
-        for candidate in group:
-            bound = dict(zip(candidate.params, actuals))
-            for ins in candidate.body:
-                if ins.op != "matmul" or not all(v in bound for v in ins.inputs):
-                    continue
-                if any(len(v.shape) != 2 or v.repeats for v in ins.inputs):
-                    continue
-                key = ins.op, ins.static, tuple(bound[v] for v in ins.inputs)
-                if owners.setdefault(key, i) != i:
-                    return True
-    return False
+        operands = tuple(bound[v] for v in ins.inputs)
+        key = ins.op, ins.static, operands
+        number = numbers.setdefault(key, len(numbers))
+        for slot, result in enumerate(ins.outputs):
+            bound[result] = number, slot
+        if not dependent.isdisjoint(ins.inputs):
+            dependent.update(ins.outputs)
+            if (
+                id(ins) in priced
+                and ins.work.flops > 0
+                and any(v.dtype != "key" and v.dtype.kind in "iufc" for v in ins.outputs)
+            ):
+                yield number
+
+
+def repeated_fragments(graph):
+    """Root choices that can share one local expression after binding.
+
+    All users of the same goal must agree on a producer. Multiple shared
+    steps of one expression often have the same producers, so each distinct
+    restriction is considered once. Unconditional sharing needs no search.
+    """
+    if len(graph.roots) < 2:
+        return ()
+    numbers = {}
+    owners = {}
+    for goal, actuals in graph.roots:
+        choices = {}
+        for index, candidate in enumerate(graph.candidates.get(goal, ())):
+            for number in _fragments(candidate, actuals, numbers):
+                choices.setdefault(number, set()).add(index)
+        for number, indices in choices.items():
+            owners.setdefault(number, []).append((goal, indices))
+
+    proposals = {}
+    for users in owners.values():
+        if len(users) < 2:
+            continue
+        allowed = {}
+        for goal, indices in users:
+            if len(indices) < len(graph.candidates[goal]):
+                allowed[goal] = allowed[goal] & indices if goal in allowed else indices
+        if not allowed or not all(allowed.values()):
+            continue
+        key = tuple((goal, tuple(sorted(indices))) for goal, indices in allowed.items())
+        if key not in proposals:
+            proposals[key] = {
+                goal: tuple(graph.candidates[goal][i] for i in indices) for goal, indices in key
+            }
+    return tuple(proposals.values())
 
 
 @dataclass(frozen=True)

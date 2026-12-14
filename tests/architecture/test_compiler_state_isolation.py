@@ -105,7 +105,24 @@ def test_manifests_record_library_and_format_versions(tmp_path):
         saved_operator = json.loads(archive["manifest"].tobytes())
     for manifest in (saved_plan, saved_operator):
         assert manifest["library_version"] == stx.__version__
-        assert manifest["version"] == 1
+    assert saved_plan["version"] == 3
+    assert saved_operator["version"] == 2
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps({**saved_plan, "version": 2}))
+    with pytest.raises(ValueError, match="schema/version"):
+        stx.serialization.load_plan(path)
+
+    for version in (1, 2.0, True):
+        saved_plan["version"] = version
+        saved_operator["version"] = version
+        path = tmp_path / "invalid.json"
+        path.write_text(json.dumps(saved_plan))
+        with pytest.raises(ValueError, match="schema/version"):
+            stx.serialization.load_plan(path)
+        path = tmp_path / "invalid.npz"
+        np.savez(path, manifest=np.frombuffer(json.dumps(saved_operator).encode(), dtype=np.uint8))
+        with pytest.raises(ValueError, match="checkpoint version"):
+            stx.serialization.load_operator(path, backend="numpy")
 
 
 def test_optional_domain_modules_are_lazy_and_discoverable():

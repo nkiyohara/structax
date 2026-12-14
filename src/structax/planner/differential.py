@@ -2,7 +2,7 @@
 
 A derivative or tangent rule runs with the forms of the forward plan held fixed, so
 that it reuses the plan's factors and never differentiates them; a rule declared with
-`holds_forms=False` instead recomputes its forms from the varied inputs, through the
+`differentiates_forms=True` instead recomputes its forms from the varied inputs, through the
 same producer the forward plan selected. `Held` gives those forms.
 
 What a rule asks is then planned by the same search, extraction and assembly as any
@@ -15,13 +15,21 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from inspect import signature
+from threading import RLock
 from types import MappingProxyType
 
 from .. import kernels
 from ..algebra import TensorNetwork, TensorNode
 from ..calculus.derivatives import has_nested_action, operator_variation
 from ..errors import SearchBudgetExceeded, Unsupported
-from ..fields import Structured, array_leaves, dataclass_fields, map_container, map_nodes
+from ..fields import (
+    PyTreeNode,
+    array_leaves,
+    dataclass_fields,
+    map_container,
+    map_leaves,
+    map_nodes,
+)
 from ..ir import ask
 from ..ir.trace import live, variation
 from ..operators import (
@@ -69,7 +77,7 @@ def without_promises(expression):
         expression.retained_factor is not None or expression.guarded_source is not None
     ):
         return without_promises(expression.operator)
-    if isinstance(expression, Structured):
+    if isinstance(expression, PyTreeNode):
         updates = {
             field.name: without_promises(getattr(expression, field.name))
             for field in dataclass_fields(type(expression))
@@ -114,7 +122,7 @@ class Held:
     def __init__(self, assembled):
         self.graph = assembled.graph
         self.choice = assembled.choice
-        self.egraph = self.graph.operator_egraph
+        self._lock = RLock()
         count = len(self.graph.roots)
         self.forms = {
             form: (structure, tuple(i - count for i in positions))
@@ -157,7 +165,7 @@ class Held:
                     raise Unsupported(f"{rule.name} did not declare a child for this query")
                 child_path = (*path, rule)
                 selected = self.differential(rule.kind, child, root, child_path)
-                if not selected.holds_forms:
+                if selected.differentiates_forms:
                     raise Unsupported(f"{selected.name} must recompute its own forward forms")
                 producer, _ = self.retained[root].get(child_path, (None, {}))
                 # A whole-operator form created by the parent is not an input to its child.
@@ -181,6 +189,12 @@ class Held:
 
             extra["delegate"] = delegate
         return rule.body(fixed, *arguments, **extra)
+
+    @cached_property
+    def egraph(self):
+        """Derivative views never intern terms in a cached forward plan."""
+        original = self.graph.operator_egraph
+        return original.lookup_index() if original is not None and self.forms else None
 
     @cached_property
     def _exact_forms(self):
@@ -209,6 +223,10 @@ class Held:
         return saved if saved is not None else self._class_saved(operator, shape)
 
     def _class_saved(self, operator, shape=None):
+        with self._lock:
+            return self._lookup_class(operator, shape)
+
+    def _lookup_class(self, operator, shape):
         if self.egraph is None or not self.forms:
             return None
         classes = self._class_forms.get(shape)
@@ -288,7 +306,7 @@ class Held:
     def _fixed_parts(self, operator, held):
         if isinstance(operator, tuple):
             return tuple(self._fixed(part, held) for part in operator)
-        if not isinstance(operator, Structured):
+        if not isinstance(operator, PyTreeNode):
             return operator
         updates = {
             f.name: self._fixed(getattr(operator, f.name), held)
@@ -352,6 +370,10 @@ class Held:
     @cached_property
     def _inverse_representations(self):
         """Recover selected inverse rewrites that can use a retained inner factor."""
+        with self._lock:
+            return self._index_inverses()
+
+    def _index_inverses(self):
         if self.egraph is None or not self.forms:
             return {}
         inputs = set(self.graph.inputs)
@@ -425,6 +447,26 @@ class _Bindings:
 def primal_query(goal, args):
     """The differentiable map. Its enclosing primal result supplies the status mask."""
     return split_guards(make_query(goal, args))[0]
+
+
+def linearize_nested(query, primal_slots, rules):
+    """Substitute registered first variations while retaining the root derivative."""
+    hooks = rules.nested_linearizations
+    if (
+        not hooks
+        or type(query.operator) in hooks
+        or not any(type(part) in hooks for part in operators_in(query.operator))
+    ):
+        return query
+
+    def linearize(node):
+        hook = hooks.get(type(node))
+        if hook is None or all(slot not in primal_slots for slot in array_leaves(node)):
+            return node
+        fixed = map_leaves(node, lambda _, slot: primal_slots.get(slot, slot))
+        return hook(node, fixed)
+
+    return replace(query, operator=map_nodes(query.operator, linearize))
 
 
 def varied_query(goal, args):

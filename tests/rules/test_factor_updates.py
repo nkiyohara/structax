@@ -242,10 +242,7 @@ def test_planner_rule(registered_backend):
     assert any(i.op == "cholesky_update" for i in plan._program.body)
 
 
-def test_jax_jit_vmap_and_derivatives(registered_backend):
-    name = registered_backend.name
-    if name != "jax":
-        return
+def test_jax_jit_vmap_and_derivatives():
     lower_array = jnp.linalg.cholesky(jnp.eye(4) * 2 + jnp.ones((4, 4)))
     u = jnp.arange(8.0, dtype=jnp.float64).reshape(4, 2) / 30
     weights = jnp.array([1.0, -0.5])
@@ -278,10 +275,9 @@ def test_jax_jit_vmap_and_derivatives(registered_backend):
     assert batched[0].shape == (2, 6, 4)
 
 
+@pytest.mark.parametrize("backend", ["torch"], indirect=True)
 def test_torch_autograd(registered_backend):
-    name, convert = registered_backend.name, registered_backend.array
-    if name != "torch":
-        return
+    convert = registered_backend.array
     torch = pytest.importorskip("torch")
 
     _, lower_array, u, _ = lower_case(convert)
@@ -344,9 +340,8 @@ def test_qr_planner_and_banded_fit(registered_backend):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("backend", ["jax"], indirect=True)
 def test_jax_complex_and_weight_derivatives(registered_backend, complex_):
-    if registered_backend.name != "jax":
-        return
     _, lower, u, _ = lower_case(jnp.asarray, complex_)
     lower, u = jnp.asarray(lower), jnp.asarray(u)
     weights = jnp.array([0.3, -0.2, 0.0])
@@ -377,9 +372,8 @@ def test_jax_complex_and_weight_derivatives(registered_backend, complex_):
     )
 
 
+@pytest.mark.parametrize("backend", ["jax"], indirect=True)
 def test_banded_jax_transformations(registered_backend):
-    if registered_backend.name != "jax":
-        return
     bands = jnp.stack((jnp.full(7, 2.0), jnp.full(7, 0.1)))
     u = jnp.zeros((7, 2)).at[1:3, 0].set(0.1).at[4:6, 1].set(0.2)
     weights = jnp.array([1.0, -0.5])
@@ -407,10 +401,8 @@ def test_mixed_precision_and_zero_weight(registered_backend):
 
 @pytest.mark.parametrize("complex_", [False, True])
 @pytest.mark.parametrize("in_span", [False, True])
-def test_qr_derivative_at_zero_residual(registered_backend, complex_, in_span):
-    name, convert = registered_backend.name, registered_backend.array
-    if name == "numpy":
-        return
+def test_qr_derivative_at_zero_residual(autodiff_backend, complex_, in_span):
+    name, convert = autodiff_backend.name, autodiff_backend.array
     rng = np.random.default_rng(42)
     q, r = np.linalg.qr(random_matrix(rng, (6, 3), complex_))
     u = q[:, :1] * 0.2 if in_span else np.zeros((6, 1), dtype=q.dtype)
@@ -462,5 +454,135 @@ def test_cholesky_signed_rank_k_smoke(registered_backend, complex_):
 
 
 @pytest.mark.parametrize(*representative_cases(("complex_", [False, True])))
+@pytest.mark.parametrize("backend", ["jax"], indirect=True)
 def test_jax_complex_and_weight_derivatives_smoke(registered_backend, complex_):
     test_jax_complex_and_weight_derivatives(registered_backend, complex_)
+
+
+def test_qr_lower_triangle_is_inactive_in_value_and_pullback(autodiff_backend):
+    """R stores only its upper triangle even when the buffer contains other entries."""
+    array = autodiff_backend.array
+    q = array(np.eye(3, 2))
+    r = array(np.array([[2.0, 1.0], [7.0, 3.0]]))
+    u, v = array(np.array([[0.0], [0.0], [1.0]])), array(np.array([[0.3], [0.2]]))
+
+    def evaluate(core):
+        left, right, _ = qr_update(q, core, u, v)
+        return (left @ right).sum()
+
+    clean = array(np.triu(to_host_array(r)))
+    np.testing.assert_allclose(to_host_array(evaluate(r)), to_host_array(evaluate(clean)))
+    if autodiff_backend.name == "jax":
+        gradient = jax.grad(evaluate)(r)
+    else:
+        torch = pytest.importorskip("torch")
+        (gradient,) = torch.autograd.grad(evaluate(r.requires_grad_()), r)
+    np.testing.assert_allclose(to_host_array(gradient), np.triu(np.ones((2, 2))), atol=1e-12)
+
+
+def test_qr_tangent_and_second_derivative_at_zero_update(autodiff_backend):
+    """The orthogonal residual vanishes here while the matrix derivative is nonzero."""
+    array = autodiff_backend.array
+    q = array(np.eye(3, 2))
+    r = array(np.diag([2.0, 3.0]))
+    u = array(np.zeros((3, 1)))
+    v = array(np.array([[1.0], [2.0]]))
+    du = array(np.array([[0.5], [-0.5], [1.5]]))
+
+    def factors(x):
+        return qr_update(q, r, x, v)[:2]
+
+    def objective(x):
+        left, right = factors(x)
+        return ((left @ right) ** 2).sum()
+
+    if autodiff_backend.name == "jax":
+        (left, right), (dl, dr) = jax.jvp(factors, (u,), (du,))
+        hvp = jax.jvp(jax.grad(objective), (u,), (du,))[1]
+    else:
+        torch = pytest.importorskip("torch")
+        (left, right), (dl, dr) = torch.func.jvp(factors, (u,), (du,))
+        (gradient,) = torch.autograd.grad(objective(u.requires_grad_()), u, create_graph=True)
+        (hvp,) = torch.autograd.grad(gradient, u, du)
+    np.testing.assert_allclose(
+        to_host_array(dl @ right + left @ dr), to_host_array(du @ v.T), atol=1e-12
+    )
+    # Solve the triangular and orthogonality constraints for these two columns.
+    np.testing.assert_allclose(to_host_array(dl), [[0, 0.25], [-0.25, 0], [0.75, 1]], atol=1e-12)
+    np.testing.assert_allclose(to_host_array(dr), [[0.5, 0.25], [0, -1]], atol=1e-12)
+    np.testing.assert_allclose(to_host_array(hvp), to_host_array(2 * du @ v.T @ v), atol=1e-12)
+
+
+def test_update_promotion_agrees_with_inexact_kernel_signature(registered_backend):
+    array = registered_backend.array
+    q, r = array(np.eye(3, 2, dtype=np.float32)), array(np.eye(2, dtype=np.float32))
+    u, v = array(np.ones((3, 1), dtype=np.int32)), array(np.ones((2, 1), dtype=np.float32))
+    left, right, status = qr_update(q, r, u, v)
+    assert to_host_array(left).dtype == to_host_array(right).dtype == np.float32
+    assert int(status) == 0
+    np.testing.assert_allclose(to_host_array(left @ right), np.eye(3, 2) + 1, atol=1e-6)
+    lower, status = cholesky_update(r, v, array(np.array([1], dtype=np.int32)))
+    assert to_host_array(lower).dtype == np.float32
+    assert int(status) == 0
+    np.testing.assert_allclose(to_host_array(lower @ lower.T), np.eye(2) + 1, atol=1e-6)
+
+
+@pytest.mark.torch
+def test_torch_bound_qr_and_pullback_compile_in_one_graph():
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+    from structax.kernels.factor_updates import KERNELS
+
+    operation = KERNELS.bind(by_name("torch")).table["qr_update"]
+    compiled = torch.compile(operation, backend="aot_eager", fullgraph=True)
+    q = torch.eye(3, 2, dtype=torch.float64)
+    r = torch.tensor([[2.0, 1.0], [7.0, 3.0]], dtype=q.dtype, requires_grad=True)
+    u = torch.tensor([[0.0], [0.0], [1.0]], dtype=q.dtype, requires_grad=True)
+    v = torch.tensor([[0.3], [0.2]], dtype=q.dtype)
+    left, right, status = compiled(q, r, u, v)
+    assert status == 0
+    torch.testing.assert_close(left @ right, q @ r.triu() + u @ v.T)
+    dr, du = torch.autograd.grad((left @ right).sum(), (r, u))
+    torch.testing.assert_close(dr, torch.ones_like(r).triu())
+    torch.testing.assert_close(du, torch.ones_like(u) * v.sum())
+
+
+@pytest.mark.torch
+def test_qr_rank_threshold_tracks_dynamic_rows_in_one_compiled_caller():
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+    from structax.kernels.factor_updates import KERNELS
+
+    operation = KERNELS.bind(by_name("torch")).table["qr_update"]
+    compiled = torch.compile(operation, backend="aot_eager", fullgraph=True, dynamic=True)
+    dtype = torch.float64
+    # With no change to the matrix, the last pivot lies between the two
+    # rank cutoffs of 8 * rows * eps. A frozen cutoff gives a false success.
+    r = torch.diag(torch.tensor([1.0, 40 * torch.finfo(dtype).eps], dtype=dtype))
+    r.requires_grad_()
+    v = torch.zeros(2, 1, dtype=dtype)
+
+    def run(rows):
+        q = torch.eye(rows, 2, dtype=dtype)
+        u = torch.zeros(rows, 1, dtype=dtype)
+        return compiled(q, r, u, v)
+
+    left, right, status = run(3)
+    assert status == stx.Status.OK
+    torch.testing.assert_close(left @ right, torch.eye(3, 2, dtype=dtype) @ r, atol=0, rtol=1e-13)
+    (dr,) = torch.autograd.grad((left @ right).sum(), r)
+    torch.testing.assert_close(dr, torch.ones_like(r).triu())
+    left, right, status = run(8)
+    assert status == stx.Status.UNRESOLVED
+    assert left.isnan().all() and right.isnan().all()
+
+
+@pytest.mark.parametrize("rtol", [-1, np.inf, np.nan])
+def test_update_tolerances_reject_invalid_scalars(rtol):
+    with stx.use_backend("numpy"):
+        a = np.eye(2)
+        u = np.ones((2, 1))
+        with pytest.raises(ValueError, match="rtol"):
+            qr_update(a, a, u, u, rtol=rtol)
+        with pytest.raises(ValueError, match="rtol"):
+            cholesky_update(a, u, np.ones(1), rtol=rtol)

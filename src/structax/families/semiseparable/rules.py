@@ -4,7 +4,7 @@ from typing import Any
 
 from ... import kernels as k
 from ...algebra import TensorNetwork
-from ...backends import canonical_dtype, working_dtype
+from ...backends import array_dtype, canonical_dtype, working_dtype
 from ...calculus import update_parts as updates
 from ...calculus.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
 from ...calculus.references import WY
@@ -224,7 +224,7 @@ def substitute_semiseparable_triangular(a: Inverse, vector: Array) -> Array:
 
 @fact(
     hermitian,
-    where=lambda a: a.upper_u is None and canonical_dtype(a.diagonal).kind != "c",
+    where=lambda a: a.upper_u is None and array_dtype(a.diagonal).kind != "c",
     proof="Structax.Semiseparable.hermitian_of_mirrored",
 )
 def mirrored_semiseparable_is_hermitian(a: Semiseparable) -> tuple[Operator, ...]:
@@ -235,7 +235,6 @@ def mirrored_semiseparable_is_hermitian(a: Semiseparable) -> tuple[Operator, ...
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(positive_definite,),
     proof="Structax.Semiseparable.cholesky",
     reference=_CELERITE,
 )
@@ -360,7 +359,7 @@ def sum_semiseparable_diagonal(a: Sum) -> Operator:
         values = (
             k.ones((a.shape[0],), dtype=a.dtype, like=base.diagonal)
             if isinstance(term, Identity)
-            else term.oriented(term.values)
+            else term.in_orientation(term.values)
         )
         main = main + w * _cast(values, a.dtype)
     sides = base._sides()[::-1] if _transposed(base) else base._sides()
@@ -604,13 +603,13 @@ def combine_semiseparable_generators(a: Sum) -> Operator:
             values = (
                 k.ones((n,), dtype=dtype, like=main)
                 if isinstance(term, Identity)
-                else _cast(term.oriented(term.values), dtype)
+                else _cast(term.in_orientation(term.values), dtype)
             )
             main = main + weight * values
         else:
             left, center, right = updates.update_parts(term)
-            u = _cast(left.oriented(left.matrix), dtype)
-            v = _cast(right.oriented(right.matrix), dtype)
+            u = _cast(left.in_orientation(left.matrix), dtype)
+            v = _cast(right.in_orientation(right.matrix), dtype)
             if not isinstance(center, Identity):
                 v = ask(apply(center, v), per_column=True)
             u = weight * u

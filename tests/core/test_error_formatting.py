@@ -327,6 +327,7 @@ def test_unwrap_checks_an_exact_integer_result_under_jit():
         pick(jnp.array([1, -1])).block_until_ready()
 
 
+@pytest.mark.torch
 def test_to_dense_checks_the_status_in_torch_func_grad_and_jvp():
     torch = pytest.importorskip("torch")
 

@@ -17,9 +17,9 @@ from typing import Any, Literal
 
 import numpy as np
 
-from .backends import arithmetic_dtype, backend_of, canonical_dtype, working_dtype
+from .backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype, working_dtype
 from .backends import register_kinds as _register_kinds
-from .fields import Structured, array_leaves, coordinate_field, key_field, static
+from .fields import PyTreeNode, array_leaves, coordinate_field, key_field, static
 from .methods import CG, Auto, HagerHigham, Method
 from .operators.base import Leaf, Operator
 from .operators.builders import identity, inv
@@ -41,7 +41,7 @@ def require_method(name: str, method: object) -> None:
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
-class Query(Structured):
+class Query(PyTreeNode):
     """A quantity of `operator`, answered exactly unless a `method` is named.
 
     `key` supplies randomness to queries or methods that need it.
@@ -727,7 +727,7 @@ def entries(a: Operator, rows, cols) -> Entries:
         else None
     )
     rows, cols = (array_input(x, 1, entries=False) for x in (rows, cols))
-    if any(canonical_dtype(x).kind not in "iu" for x in (rows, cols)):
+    if any(array_dtype(x).kind not in "iu" for x in (rows, cols)):
         raise TypeError("entries needs integer index vectors")
     if rows.shape != cols.shape:
         raise ValueError("entries needs equally sized row and column vectors")
@@ -887,23 +887,23 @@ def shifted_solves(
         methods = (method,) * len(shifts)
     if len(shifts) != len(methods):
         raise ValueError("specify one method for every shift")
-    group = tuple(
-        i
+    group = {
+        i: m
         for i, m in enumerate(methods)
         if type(m) is CG and m.preconditioner is None and b.ndim == 1 and int(b.shape[0])
-    )
+    }
 
     family = {}
     if len(group) > 1:
         shared_shifts = tuple(shifts[i] for i in group)
-        shared_methods = tuple(methods[i] for i in group)
+        shared_methods = tuple(group.values())
         family = {
             i: ShiftedSolve(
                 operator=a, vector=b, shifts=shared_shifts, methods=shared_methods, index=j
             )
             for j, i in enumerate(group)
         }
-    result = []
+    result: list[Query] = []
     for i, (shift, m) in enumerate(zip(shifts, methods, strict=True)):
         if i in family:
             result.append(family[i])

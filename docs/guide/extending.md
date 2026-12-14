@@ -85,7 +85,7 @@ and nothing is registered globally. `stx.default_rules.extend(rule)` adds a rule
 | `producers=`, `via=`, `delegate` | `@derivative`, `@tangent` | Reuses what a specific reduction saved |
 | `FactoredForm(name, parts)` | `structax.rules.forms` | Names the form a `factorization` produces, so that queries can be answered from its parts |
 | `norm_witness(v)` | `structax.rules` | Supplies directions for an independent least-squares check |
-| `estimate(flops, operand_bytes, instructions)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
+| `price(cost)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
 
 ## Scope a provider
 
@@ -336,13 +336,13 @@ def stacked_products(a, queries):
 
 @dataclass(frozen=True)
 class MemoryBound:
-    """Estimated seconds: bytes read and written, at a fixed bandwidth."""
+    """Estimate seconds from the bytes transferred at a fixed bandwidth."""
 
     bytes_per_second: float
     name = "memory-bound"
 
-    def estimate(self, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
-        return Fraction(operand_bytes) / Fraction(self.bytes_per_second)
+    def price(self, cost):
+        return Fraction(cost.operand_bytes) / Fraction(self.bytes_per_second)
 
 
 jax.config.update("jax_enable_x64", True)
@@ -421,10 +421,11 @@ bound its norm from below. Renaming or replacing a reduction keeps that check.
 `stx.api.HardwareProfile` estimates seconds from arithmetic rates, bandwidth and
 latency, and `stx.calibrate_hardware()` measures one (see
 [ranking by estimated time](planning-and-limits.md#ranking-by-estimated-time)). Any
-object with a `name` and a method `estimate(flops, operand_bytes, instructions)` that
+object with a `name` and a method `price(cost)` that
 returns a nonnegative duration can take its place in `stx.Limits(cost_model=...)`, as
-`MemoryBound` does above. The planner calls it for each fragment of a candidate plan and
-adds the estimates. Make the cost model immutable and hashable, since plans are cached on
+`MemoryBound` does above. The planner passes a `structax.limits.ExecutionCost` for each fragment.
+The record includes `flops`, `operand_bytes`, `instructions`, `depth` and a breakdown
+by kernel class in `kernel_flops`. The planner adds the fragment prices. Make the cost model immutable and hashable, since plans are cached on
 their limits; a frozen dataclass with serializable fields also lets `stx.serialization.plan_summary`
 record it.
 
@@ -433,7 +434,7 @@ record it.
 Some building blocks work on factors directly rather than on operators. When a
 rank-one change arrives at each step, as in a sequential filter,
 `stx.sparsity.update_sparse_cholesky` updates the lower-triangular factor of a fixed sparsity pattern, given as a
-`structax.structures.sparse_direct.SparseTriangular`, instead of factoring again. Its plan depends
+`structax.families.sparse.direct.SparseTriangular`, instead of factoring again. Its plan depends
 only on the pattern, so it runs inside `lax.scan`, carrying the factor's values.
 
 ```python
@@ -442,7 +443,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
-from structax.structures.sparse_direct import SparseTriangular
+from structax.families.sparse.direct import SparseTriangular
 
 jax.config.update("jax_enable_x64", True)
 rows, cols = (0, 1, 1, 2, 2), (0, 0, 1, 1, 2)  # a lower bidiagonal pattern
@@ -479,3 +480,22 @@ The [rules and theorems](../concepts/rules-and-theorems.md) table lists every bu
 rule, the [planning reference](../reference/planning.md#rules) documents the decorators, and
 [contributing](https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md) explains
 how to propose a rule for the library.
+
+
+## Migrating extensions to v0.4
+
+The top-level API now lists `stx.Library`, `stx.Provider`, `stx.default_library`
+and `stx.default_codecs` in `__all__` and in the reference. They used to be
+available only by attribute lookup.
+
+| Earlier code | v0.4 |
+|---|---|
+| `stx.serialization.default_codecs` | Use `stx.default_codecs` or `library.codecs`. |
+| `structax.rules.core_rules` | Use `stx.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.Library.compose` and use the resulting `.rules`. |
+| `EGraph()` or `OperatorEGraph()` | Pass `rules=library.rules` explicitly so the graph sees the same providers as planning. |
+| `@factorization(..., verifies=...)` | Call `verify_promise` with the measured predicate in the rule body. An unused declaration never checked a promise. |
+| Previously saved plans | Rebuild with the new rule and provider contracts. Source locations are excluded from executable fingerprints. |
+
+Choosing a library explicitly keeps the planner independent of installed
+provider implementations. A reduced library can refuse queries that need an
+omitted provider.

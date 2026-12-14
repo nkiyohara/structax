@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from ... import kernels as k
-from ...backends import canonical_dtype
+from ...backends import array_dtype, canonical_dtype
 from ...errors import Unsupported
 from ...fields import map_leaves
 from ...kernels.factor_updates import cholesky_update, qr_update
@@ -66,7 +66,7 @@ def _columns(values, rows):
         values = k.reshape(values, shape=(values.shape[0], 1))
     if len(values.shape) != 2 or values.shape[0] != rows:
         raise ValueError("The update needs one row per factor row")
-    if canonical_dtype(values).kind not in "fc":
+    if array_dtype(values).kind not in "fc":
         values = k.astype(values, dtype=np.float64)
     return values
 
@@ -74,7 +74,7 @@ def _columns(values, rows):
 def _weights(u, sign, weights):
     if hasattr(sign, "shape") and sign.shape != ():
         raise ValueError("sign must be scalar; pass per-column weights with weights=")
-    if canonical_dtype(sign if hasattr(sign, "dtype") else type(sign)).kind == "c":
+    if array_dtype(sign if hasattr(sign, "dtype") else type(sign)).kind == "c":
         raise TypeError("Cholesky weights must be real")
     if weights is None:
         weights = k.ones((u.shape[1],), dtype=k.real(u).dtype, like=u)
@@ -82,7 +82,7 @@ def _weights(u, sign, weights):
         weights = np.asarray(weights)
     if weights.shape != (u.shape[1],):
         raise ValueError("weights must have one entry per update column")
-    if canonical_dtype(weights).kind == "c":
+    if array_dtype(weights).kind == "c":
         raise TypeError("Cholesky weights must be real")
     return sign * weights
 
@@ -231,7 +231,10 @@ def update_qr(
 ) -> Factored:
     """Factor ``A + U V.H`` from a saved square or tall thin QR form.
 
-    A banded R retains its envelope, or the explicitly enlarged ``bandwidth``.
+    Only the upper triangle of R contributes to the update and its derivatives.
+    The differential uses the updated factors, including when U vanishes or
+    lies in the span of Q. A banded R retains its envelope, or the explicitly
+    enlarged ``bandwidth``.
     The orthonormal Q remains dense, so this path costs O(m n k), including the
     rotations of Q. The temporary n-by-n R is subject to Limits.max_dense_entries; fill
     outside the requested envelope fails with VIOLATED instead of being dropped.

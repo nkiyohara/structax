@@ -15,10 +15,10 @@ import structax as stx
 from structax import default_rules
 from structax.backends import backend_of, canonical_dtype, use_backend
 from structax.distributions import Gaussian, StudentT
+from structax.families.sparse.direct import static_sparse
 from structax.ir import Builder, Value, run
 from structax.operators import Zero, same
 from structax.rules import infer
-from structax.structures.sparse_direct import static_sparse
 
 
 @pytest.mark.parametrize("checked", [True, False])

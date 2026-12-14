@@ -49,8 +49,8 @@ print(stx.plan(queries).cost())
 
 ```text
 stage            | flops | stored entries | depth
-factor           | 20173 |           6662 |    25
-solve(K, y)      |  7189 |           2640 |    29
+factor           | 20673 |           7163 |    26
+solve(K, y)      |  7189 |           2639 |    29
 logdet(K)        |  2549 |           1048 |    34
 diagonal(inv(K)) | 33000 |          11000 |    10
 checks           | 29579 |          12103 |   110
@@ -682,11 +682,24 @@ OK True
 ### The diagonal of a matrix-free operator with XDiag
 
 XDiag estimates the main diagonal from products alone, with an exchangeable
-leave-one-out sketch of rank `num_probes // 2`. Here the operator is a Gauss–Newton
+leave-one-out sketch of up to `num_probes // 2` columns. When the budget
+covers every coordinate and column loops are allowed, XDiag and XTrace use
+one action per coordinate and report zero sampling error. An inner solver
+still has its own numerical checks.
+
+When a sweep is unavailable the randomized sketch uses at most
+`max(1, n - 1)` columns. Leave-one-out samples share data. Even linearly
+independent probes can give identical samples with a common error.
+The sampling standard error is therefore unavailable (`NaN`).
+`diagnostics.sample_spread` gives the sample standard deviation across those
+leave-one-out values. It can be zero for an inaccurate estimate. The status
+`OK` means that the actions and numerical checks succeeded.
+
+Here the operator is a Gauss–Newton
 matrix $J^{\mathsf H} J$ whose Jacobian is known only by its products, as when the
-diagonal preconditions an optimizer. Its rank, 10, is below the sketch rank, 16, so the
-estimate is exact to rounding. For an operator of higher rank, XDiag also estimates the
-remainder and reports a `standard_error` for each entry.
+diagonal preconditions an optimizer. In this example every leave-one-out
+sketch spans the rank-10 image, giving the diagonal to rounding accuracy. For an operator of higher rank, XDiag also estimates the
+remainder. Use independent keys to study variation across runs.
 
 ```python
 import jax

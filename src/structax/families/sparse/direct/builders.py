@@ -5,7 +5,7 @@ from math import prod
 import numpy as np
 
 from .... import kernels as k
-from ....backends import canonical_dtype
+from ....backends import array_dtype
 from ....operators import Operator
 from ....operators.helpers import array_input
 from .analysis import StaticSparse
@@ -30,7 +30,7 @@ def update_sparse_cholesky(factor: Operator, U, *, sign=1) -> SparseCholeskyUpda
         raise ValueError("the update must have one entry per factor row")
     if type(sign) not in (int, float):
         sign = array_input(sign, 0)
-        if canonical_dtype(sign).kind == "c":
+        if array_dtype(sign).kind == "c":
             raise TypeError("the update weight must be real")
     pattern = shape = None
     if isinstance(U, StaticSparse):

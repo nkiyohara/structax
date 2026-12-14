@@ -7,11 +7,33 @@ import numpy as np
 from .. import kernels
 from ..backends import canonical_dtype, native_backend_of, register_kinds
 from ..fields import array_leaves, static, status_field
+from ..properties import diagonally_dominant, positive_diagonal
 from ..result import Status
 from .base import Operator, as_tensor_network
 from .capabilities import register_guarded_capabilities
-from .expressions import Inverse
+from .expressions import Inverse, operators_in
 from .helpers import Array, DType, transposed_properties
+
+
+def diagonal_checks(a):
+    """Yield the promises that stored diagonals and row margins can decide."""
+    for part in operators_in(a):
+        promised = part.properties.intersection((diagonally_dominant, positive_diagonal))
+        if not promised or (margins := part.diagonal_margins()) is None:
+            continue
+        diagonal, off = margins
+        if diagonally_dominant in promised:
+            holds = kernels.all(
+                kernels.isfinite(diagonal) & kernels.isfinite(off) & (kernels.abs(diagonal) > off)
+            )
+            yield diagonally_dominant, part, holds
+        if positive_diagonal in promised:
+            holds = kernels.all(
+                kernels.isfinite(diagonal)
+                & (kernels.real(diagonal) > 0)
+                & kernels.eq(kernels.imag(diagonal), 0)
+            )
+            yield positive_diagonal, part, holds
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -52,7 +74,7 @@ class Guarded(Operator):
         object.__setattr__(self, "properties", properties)
 
     @property
-    def _stored_statuses(self):
+    def stored_statuses(self):
         return (self.status,)
 
     @property

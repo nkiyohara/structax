@@ -17,6 +17,7 @@ def jax_affine_scan(sequential, step, state, *arrays, block_sources=False, dense
     ):
         return sequential(step, state, *arrays)
 
+    import jax
     from jax import lax
     from jax import numpy as jnp
 
@@ -49,29 +50,33 @@ def jax_affine_scan(sequential, step, state, *arrays, block_sources=False, dense
         good = good_left & good_right & in_range(product) & in_range(source)
         return product, source, good
 
-    def prefix(*arrays):
+    def prefix(initial, *arrays):
         if block_sources:
             source, *transfers = arrays
         else:
             _, v, rhs, *transfers = arrays
             source = v[:, :, None] * rhs[:, None, :]
         if not transfers:
-            ends = lax.associative_scan(jnp.add, source)
+            ends = initial + lax.associative_scan(jnp.add, source)
             return ends, source, source, None, True
         transfer = transfers[0] if dense_transfers else transfers[0][:, :, None]
         injection = source if block_sources else transfer * source
         if dense_transfers:
             safe = in_range(transfer) & in_range(injection)
-            _, ends, safe = lax.associative_scan(checked_compose, (transfer, injection, safe))
-            return ends, source, injection, transfer, jnp.all(safe)
-        _, ends = lax.associative_scan(compose, (transfer, injection))
-        return ends, source, injection, transfer, True
+            products, ends, safe = lax.associative_scan(
+                checked_compose, (transfer, injection, safe)
+            )
+            safe = jnp.all(safe)
+        else:
+            products, ends = lax.associative_scan(compose, (transfer, injection))
+            safe = True
+        return ends + transport(products, initial), source, injection, transfer, safe
 
     def starts(ends, state):
         return jnp.concatenate((state[None], ends[:-1]))
 
-    def valid(state, *arrays):
-        ends, source, injection, transfer, safe = prefix(*arrays)
+    def valid(state, trial):
+        ends, source, injection, transfer, safe = trial
         incoming = starts(ends, state)
         transported = incoming if transfer is None else transport(transfer, incoming)
         expected = (
@@ -87,17 +92,40 @@ def jax_affine_scan(sequential, step, state, *arrays, block_sources=False, dense
             & (_magnitude(ends - expected) <= (32 * jnp.finfo(ends.dtype).eps) * scale)
         )
 
-    def parallel():
-        ends, *_ = prefix(*arrays)
-        incoming = starts(ends, state)
-        outputs = incoming if block_sources else (arrays[0][:, None, :] @ incoming)[:, 0, :]
-        return ends[-1], outputs, jnp.zeros((ends.shape[0],), dtype=jnp.int32)
+    def outputs(initial, first, ends):
+        incoming = starts(ends, initial)
+        values = incoming if block_sources else (first[:, None, :] @ incoming)[:, 0, :]
+        return ends[-1], values, jnp.zeros((ends.shape[0],), dtype=jnp.int32)
 
-    arrays = tuple(map(jnp.asarray, arrays))
-    # Reassociation can exceed the working range even when the original sweep succeeds.
-    # Keep the trial out of autodiff so a discarded infinity cannot corrupt cotangents.
-    safe = valid(*map(lax.stop_gradient, (state, *arrays)))
-    return lax.cond(safe, parallel, lambda: sequential(step, state, *arrays))
+    def fallback(initial, *rows):
+        return sequential(step, initial, *rows)
+
+    @jax.custom_jvp
+    def run(initial, *rows):
+        trial = prefix(initial, *rows)
+        return lax.cond(
+            valid(initial, trial),
+            lambda: outputs(initial, rows[0], trial[0]),
+            lambda: fallback(initial, *rows),
+        )
+
+    @run.defjvp
+    def derivative(primals, tangents):
+        # A discarded overflow must never enter the transpose of the scan.
+        # Only differentiation requires a separate, stopped feasibility trial.
+        fixed = tuple(map(lax.stop_gradient, primals))
+        safe = valid(fixed[0], prefix(*fixed))
+
+        def parallel(initial, *rows):
+            return outputs(initial, rows[0], prefix(initial, *rows)[0])
+
+        return lax.cond(
+            safe,
+            lambda: jax.jvp(parallel, primals, tangents),
+            lambda: jax.jvp(fallback, primals, tangents),
+        )
+
+    return run(state, *map(jnp.asarray, arrays))
 
 
 def register_scans(backend, scan):

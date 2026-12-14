@@ -13,10 +13,10 @@ from typing import ClassVar, Literal
 import numpy as np
 
 from .. import kernels
-from ..backends import canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..fields import (
     LiteralFields,
-    Structured,
+    PyTreeNode,
     array_leaves,
     map_leaves,
     static,
@@ -46,7 +46,7 @@ from .traversal import NormBounds
 
 def _binary_parts(value):
     """A mantissa and binary exponent for real or complex entries."""
-    if hasattr(value, "dtype") and canonical_dtype(value).kind == "c":
+    if hasattr(value, "dtype") and array_dtype(value).kind == "c":
         _, exponent = kernels.frexp(kernels.component_abs(value))
         return kernels.ldexp(value, -exponent), exponent
     return kernels.frexp(value)
@@ -147,7 +147,7 @@ class Sum(Operator):
                         diagonal = kernels.conj(diagonal)
                     terms = kernels.conj(entries) * diagonal[:, None] * entries
                     lower = kernels.max(kernels.abs(1 + kernels.sum(terms, axis=0)))
-                    if int(right.shape[0]) and canonical_dtype(entries).kind in "fc":
+                    if int(right.shape[0]) and array_dtype(entries).kind in "fc":
                         # If Re D ≥ 0, the Hermitian part dominates each
                         # I + Re(dᵢ) xᵢᴴ xᵢ. Its largest Rayleigh quotient
                         # bounds the original spectral norm from below.
@@ -243,7 +243,7 @@ class Product(Operator):
             entries = left.stored_matrix
             if (
                 entries is not None
-                and canonical_dtype(entries).kind in "fc"
+                and array_dtype(entries).kind in "fc"
                 and all(map(int, left.shape))
                 and same(left, right.H)
             ):
@@ -701,7 +701,7 @@ class AppliedFunction(Operator):
 
 
 @dataclass(frozen=True, eq=False)
-class FixedExpression(Structured):
+class FixedExpression(PyTreeNode):
     """A fixed defining expression together with any saved ``Factored`` nodes.
 
     This is derivative data, not an interchangeable operator representation.
@@ -891,7 +891,7 @@ class Factored(Operator):
     _preserve_sharing: ClassVar[bool] = True
 
     @property
-    def _stored_statuses(self):
+    def stored_statuses(self):
         return (self.status,)
 
     @property
@@ -985,7 +985,7 @@ def operators_in(value, *, nested=True):
         if isinstance(value, Factored):
             yield from operators_in(value.operator)
             return
-    if isinstance(value, Structured):
+    if isinstance(value, PyTreeNode):
         for f in fields(value):
             if not f.metadata.get("static"):
                 yield from operators_in(getattr(value, f.name), nested=nested)
@@ -1025,7 +1025,7 @@ class _ComplexPart:
     def _apply_parts(self, vector, action):
         part = kernels.imag if self.imaginary else kernels.real
         real = part(action(self.operand, kernels.real(vector)))
-        if canonical_dtype(vector).kind != "c":
+        if array_dtype(vector).kind != "c":
             return real
         return real + 1j * part(action(self.operand, kernels.imag(vector)))
 

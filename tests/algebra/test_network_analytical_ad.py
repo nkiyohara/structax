@@ -220,6 +220,7 @@ def test_analytical_network_jax(analytical_plan, query, reference, shapes, compl
         _check_centered_difference(evaluate, point, direction, tangent, seed, directional)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("query,reference,shapes,complex_slots", _CASES)
 def test_analytical_network_torch(analytical_plan, query, reference, shapes, complex_slots):
     torch = pytest.importorskip("torch")
@@ -315,6 +316,7 @@ def _analytical_report(plan, mode):
     return explanation, diagram
 
 
+@pytest.mark.torch
 def test_torch_degenerate_eigenpairs_with_contraction(analytical_plan):
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):

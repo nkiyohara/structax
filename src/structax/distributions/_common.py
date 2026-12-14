@@ -8,12 +8,12 @@ import numpy as np
 
 from .. import kernels
 from ..api.defaults import default_rules
-from ..backends import backend_of, canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..backends.base import array_namespace
 from ..checks import backward_error_metrics, tolerance
 from ..fields import copy_structure
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
-from ..operators import Operator, selection
+from ..operators import Operator
 from ..properties import assume, positive_definite
 from ..queries import Apply, DiagonalEntries, LogDet, QuadraticForm, Sample, Trace
 from ..result import Diagnostics, Result, Status
@@ -188,17 +188,6 @@ def _adjoint(x):
     return kernels.conj(kernels.transpose(x))
 
 
-def _stop_gradient(x):
-    backend = backend_of(x).name
-    if backend == "torch":
-        return x.detach()
-    if backend == "jax":
-        from jax.lax import stop_gradient
-
-        return stop_gradient(x)
-    return x
-
-
 def _promise_status(finite, holds, *, failure=Status.VIOLATED):
     return kernels.where(
         finite, kernels.where(holds, int(Status.OK), int(failure)), int(Status.UNRESOLVED)
@@ -250,36 +239,6 @@ def _worst(value):
     if prod(value.shape):
         return kernels.max(value)
     return kernels.zeros((), dtype=value.dtype, like=value)
-
-
-def _key(key, like):
-    """Normalize native generators to the scalar keys consumed by core sampling."""
-    backend = backend_of(like).name
-    if backend == "numpy":
-        if isinstance(key, np.random.Generator):
-            key = key.integers(0, 2**63 - 1)
-        return np.asarray(key, dtype=np.int64)
-    if backend == "torch":
-        import torch
-
-        if isinstance(key, torch.Generator):
-            return torch.randint(2**63 - 1, (), generator=key, device=like.device)
-        return torch.as_tensor(key, dtype=torch.int64, device=like.device)
-    from jax import random
-
-    return random.key(key) if isinstance(key, int) else key
-
-
-def _selection(indices, n, like):
-    if backend_of(like).name == "torch":
-        import torch
-
-        if isinstance(indices, slice):
-            indices = range(*indices.indices(n))
-        if isinstance(indices, range):
-            indices = list(indices)
-        indices = torch.as_tensor(indices, dtype=torch.int64, device=like.device)
-    return selection(indices, n, distinct=True)
 
 
 def _restore_batch(value, shape):
@@ -344,7 +303,7 @@ def _result(value, *parts, status=None, batch=None, event_shape=()):
     status = kernels.astype(
         kernels.where(unresolved, int(Status.UNRESOLVED), status), dtype=np.int32
     )
-    fill = 0 if canonical_dtype(value).kind in "iu" else float("nan")
+    fill = 0 if array_dtype(value).kind in "iu" else float("nan")
     value = kernels.where(status == int(Status.OK), value, fill)
     if batch is not None:
         value = _restore_batch(value, (*event_shape, *batch))

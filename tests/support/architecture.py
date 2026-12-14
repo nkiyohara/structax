@@ -12,6 +12,36 @@ BOUNDARIES = {"backends", "interop"}
 FOUNDATION = {"fields", "errors", "limits", "result"}
 
 
+# The root loads each public domain lazily. Neither the structure catalog nor
+# the shared facade may pull those optional modules into a cold import.
+DOMAINS = (
+    "sparsity",
+    "randomized",
+    "factor_updates",
+    "_domain",
+    "distributions",
+    "curvature",
+    "implicit",
+    "riccati",
+    "state_space",
+    "scaling",
+    "interop",
+)
+
+BACKEND_NAMES = FRAMEWORKS | {"numpy"}
+
+
+def names_backend(node):
+    """Look through literal alternatives without interpreting arbitrary expressions."""
+    if isinstance(node, ast.Constant):
+        return node.value in BACKEND_NAMES
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return any(map(names_backend, node.elts))
+    if isinstance(node, ast.Dict):
+        return any(map(names_backend, node.keys))
+    return False
+
+
 def qualified(node, bindings):
     if isinstance(node, ast.Name):
         return bindings.get(node.id, node.id)
@@ -62,7 +92,7 @@ def concrete_types(modules):
     bases = {"Leaf", "Operator", "Entrywise"}
     parents = {}
     for module, (path, _) in modules.items():
-        if module.split(".")[1:2] not in (["operators"], ["structures"], ["families"]):
+        if module.split(".")[1:2] not in (["operators"], ["families"]):
             continue
         for node in ast.parse(path.read_text()).body:
             if isinstance(node, ast.ClassDef):
@@ -98,19 +128,20 @@ class Inspection(ast.NodeVisitor):
 
     def dependency(self, target):
         root, _, path = target.partition(".")
-        if (
-            root in FRAMEWORKS
-            and self.owner not in BOUNDARIES
-            and self.module != "structax.api.torch_capture"
-        ):
+        if root in FRAMEWORKS and self.owner not in BOUNDARIES:
             self.record("framework", target)
         if root != "structax":
             return
         package = path.partition(".")[0]
+        if package == "backends" and self.owner not in BOUNDARIES:
+            parts = path.split(".")
+            if len(parts) > 1 and parts[1].split("_")[0] in FRAMEWORKS | {"numpy"}:
+                self.record("framework", target)
         if self.owner in FOUNDATION and package not in FOUNDATION:
             self.record("upward", target)
         if self.owner in CORE and (
-            package in {"structures", "families", "integrations"}
+            package
+            in {"structures", "families", "integrations", "generic", "functions", "preconditioning"}
             or package == "operators"
             and path.split(".")[-1] in self.concrete
         ):
@@ -129,7 +160,55 @@ class Inspection(ast.NodeVisitor):
             self.bindings[alias.asname or alias.name] = target
             self.dependency(target)
 
+    def is_backend(self, node):
+        if isinstance(node, ast.Call):
+            factory = qualified(node.func, self.bindings).split(".")[-1]
+            return factory in {"backend_of", "native_backend_of", "tree_backend", "by_name"}
+        return qualified(node, self.bindings).endswith("backend")
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        for target in node.targets:
+            if isinstance(target, ast.Name) and self.is_backend(node.value):
+                self.bindings[target.id] = "backend"
+
+    def framework_lookup(self, key):
+        if isinstance(key, ast.Constant) and isinstance(key.value, str):
+            self.dependency(key.value)
+
+    def visit_Subscript(self, node):
+        if qualified(node.value, self.bindings) == "sys.modules":
+            self.framework_lookup(node.slice)
+        self.generic_visit(node)
+
     def visit_Call(self, node):
+        function = qualified(node.func, self.bindings)
+        if (
+            function in {"setattr", "object.__setattr__", "builtins.setattr", "delattr"}
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "__code__"
+        ):
+            self.record("compiler", ast.unparse(node))
+        if function == "sys.modules.get" and node.args:
+            self.framework_lookup(node.args[0])
+        if (
+            self.owner not in BOUNDARIES
+            and function in {"getattr", "builtins.getattr"}
+            and len(node.args) >= 2
+            and self.is_backend(node.args[0])
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "name"
+        ):
+            self.record("backend", ast.unparse(node))
+        if self.owner not in BOUNDARIES and function.split(".")[-1] in {
+            "is_torch_array",
+            "is_jax_array",
+            "is_jax_namespace",
+            "is_torch_namespace",
+            "is_numpy_namespace",
+        }:
+            self.record("backend", ast.unparse(node))
         target = dynamic_import(node, self.bindings, self.package, self.module)
         if target is not None:
             if target == "<computed>":
@@ -153,8 +232,43 @@ class Inspection(ast.NodeVisitor):
                 self.record("dispatch", symbol)
 
     def visit_Compare(self, node):
+        for left, op, right in zip(
+            (node.left, *node.comparators[:-1]), node.ops, node.comparators, strict=True
+        ):
+            if (
+                isinstance(op, (ast.In, ast.NotIn))
+                and qualified(right, self.bindings) == "sys.modules"
+            ):
+                self.framework_lookup(left)
+        if self.owner not in BOUNDARIES:
+            for term in (node.left, *node.comparators):
+                if names_backend(term):
+                    self.record("backend", ast.unparse(node))
+            # Metadata is permitted at binding time. Dispatch must use capabilities.
+            for part in ast.walk(node):
+                if (
+                    isinstance(part, ast.Attribute)
+                    and part.attr == "name"
+                    and self.is_backend(part.value)
+                ):
+                    self.record("backend", ast.unparse(part))
         if self.owner in CORE | LANGUAGE:
             self.dispatch(node)
+        self.generic_visit(node)
+
+    def visit_Match(self, node):
+        if self.owner not in BOUNDARIES:
+            subject = node.subject
+            if (
+                isinstance(subject, ast.Attribute)
+                and subject.attr == "name"
+                and self.is_backend(subject.value)
+            ):
+                self.record("backend", ast.unparse(subject))
+            for case in node.cases:
+                for part in ast.walk(case.pattern):
+                    if isinstance(part, ast.MatchValue) and names_backend(part.value):
+                        self.record("backend", ast.unparse(part))
         self.generic_visit(node)
 
     def visit_MatchClass(self, node):
@@ -162,15 +276,29 @@ class Inspection(ast.NodeVisitor):
             self.dispatch(node.cls)
         self.generic_visit(node)
 
+    def visit_Constant(self, node):
+        if isinstance(node.value, str) and node.value.startswith("_torchdynamo_"):
+            self.record("compiler", ast.unparse(node))
+
     def visit_Attribute(self, node):
-        if self.owner in CORE and node.attr == "name":
-            base = qualified(node.value, self.bindings)
-            if (
-                base.endswith("backend")
-                or isinstance(node.value, ast.Call)
-                and qualified(node.value.func, self.bindings).endswith("backend_of")
-            ):
-                self.record("backend", ast.unparse(node))
+        if node.attr.startswith("_torchdynamo_") or (
+            node.attr == "__code__" and isinstance(node.ctx, (ast.Store, ast.Del))
+        ):
+            self.record("compiler", ast.unparse(node))
+        if (
+            self.owner not in BOUNDARIES
+            and node.attr in {"set", "add", "multiply", "min", "max"}
+            and isinstance(node.value, ast.Subscript)
+            and isinstance(node.value.value, ast.Attribute)
+            and node.value.value.attr == "at"
+        ):
+            self.record("backend", ast.unparse(node))
+        if (
+            (self.owner in CORE or self.owner in (set(DOMAINS) - BOUNDARIES))
+            and node.attr == "name"
+            and self.is_backend(node.value)
+        ):
+            self.record("backend", ast.unparse(node))
         self.generic_visit(node)
 
 
@@ -182,8 +310,7 @@ def violations(modules):
         {
             n: rec
             for n, rec in modules.items()
-            if n.startswith(("structax.families.", "structax.structures."))
-            or n == "structax.operators.leaves"
+            if n.startswith("structax.families.") or n == "structax.operators.leaves"
         }
     ) - {"Dense", "Diagonal", "Identity", "Zero", "Linear"}
     result = Counter()
@@ -200,6 +327,8 @@ def provider_graph(modules, edges):
 
     def owner(module):
         parts = module.split(".")
+        if parts[1:2] and parts[1] in {"preconditioning", "generic", "functions"}:
+            return ".".join(parts[:2])
         if len(parts) < 3:
             return None
         if parts[1] in ("families", "integrations") and parts[1:3] != ["families", "graph"]:
@@ -213,13 +342,12 @@ def provider_graph(modules, edges):
             if origin and (
                 target == "structax.structures" or target.startswith("structax.structures.")
             ):
-                raise ValueError(f"Prohibited compatibility import from {source}")
+                raise ValueError(f"Prohibited catalog import from {source}")
             dependency = owner(target)
             if not dependency or origin == dependency:
                 continue
             if dependency.startswith("integrations.") and (
-                origin
-                or source.startswith(("structax.generic", "structax.functions", "structax.rules"))
+                origin or source.startswith("structax.rules")
             ):
                 raise ValueError(f"Prohibited integration import from {source}")
             if origin:

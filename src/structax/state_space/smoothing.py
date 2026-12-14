@@ -1,0 +1,88 @@
+"""Gaussian smoothing in block precision form."""
+
+from dataclasses import dataclass
+from math import log, pi
+from typing import Any
+
+from array_api_compat import array_namespace
+
+from .._domain import adjoint as _adjoint
+from ..backends import array_dtype, register_kinds
+from ..fields import PyTreeNode
+from ..result import Diagnostics
+from ._numerics import Observations, _eye, _mv, _pd, _result
+from .posterior import _posterior
+
+
+@dataclass(frozen=True)
+class SmoothingState(PyTreeNode):
+    """Smoothed posterior moments of the states given all observations.
+
+    Attributes:
+        means: E[x[t] | y], of shape ``(T, d)``.
+        covariances: Cov(x[t] | y), of shape ``(T, d, d)``.
+        cross_covariances: Cov(x[t], x[t+1] | y), of shape ``(T − 1, d, d)``.
+        log_likelihood: The exact marginal log density log p(y).
+    """
+
+    means: Any
+    covariances: Any
+    cross_covariances: Any
+    log_likelihood: Any
+
+
+register_kinds(SmoothingState)
+
+
+def smooth_observations(data: Observations, *, limits, rules, verify_residuals):
+    f, q, h, r, mean, p, y, mask, status = data
+    xp = array_namespace(f)
+    n, d = y.shape[0], mean.shape[0]
+    pinv, lp, sp = _pd(p, _eye(p), limits, rules, verify_residuals=verify_residuals)
+    rinv_hy, lr, sr = _pd(
+        r,
+        xp.concat((h, y[..., None]), axis=-1),
+        limits,
+        rules,
+        verify_residuals=verify_residuals,
+    )
+    diagonal = _adjoint(h) @ rinv_hy[..., :d]
+    linear = _mv(_adjoint(h), rinv_hy[..., d])
+    first = pinv[None]
+    diagonal = diagonal + xp.concat((first, xp.zeros_like(diagonal[1:])), axis=0)
+    linear = linear + xp.concat((_mv(pinv, mean)[None], xp.zeros_like(linear[1:])), axis=0)
+    constant = xp.real(xp.sum(mean.conj() * _mv(pinv, mean)) + xp.sum(y.conj() * rinv_hy[..., d]))
+    normalization = lp + xp.sum(lr)
+    status = xp.maximum(status, xp.maximum(sp, sr))
+    if n > 1:
+        qinv, lq, sq = _pd(
+            q,
+            xp.broadcast_to(_eye(q), q.shape),
+            limits,
+            rules,
+            verify_residuals=verify_residuals,
+        )
+        lower = -qinv @ f
+        zero = xp.zeros_like(diagonal[:1])
+        diagonal = (
+            diagonal
+            + xp.concat((_adjoint(f) @ qinv @ f, zero), axis=0)
+            + xp.concat((zero, qinv), axis=0)
+        )
+        normalization = normalization + xp.sum(lq)
+        status = xp.maximum(status, sq)
+    else:
+        lower = q
+    mu, cov, cross, ld, ps, error = _posterior(
+        diagonal, lower, linear, limits, rules, verify_residuals=verify_residuals
+    )
+    complex = array_dtype(f).kind == "c"
+    scale, logbase = (1, log(pi)) if complex else (0.5, log(2 * pi))
+    likelihood = -scale * (
+        constant - xp.real(xp.sum(linear.conj() * mu)) + normalization + ld + xp.sum(mask) * logbase
+    )
+    return _result(
+        SmoothingState(mu, cov, cross, likelihood),
+        xp.maximum(status, ps),
+        diagnostics=Diagnostics(backward_error=error),
+    )

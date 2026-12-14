@@ -12,16 +12,16 @@ from support.cases import representative_cases
 import structax as stx
 from structax import default_rules
 from structax.backends import use_backend
-from structax.operators import ToeplitzLevinson
-from structax.structures.displacement import (
+from structax.families.displacement import (
     CauchyLike,
     GKOFactor,
     cauchy_like,
     loewner,
     toeplitz_to_cauchy_like,
 )
-from structax.structures.displacement.rules import rules as displacement_rules
-from structax.structures.lti_state_space import LTIStateSpace, lti_state_space
+from structax.families.displacement.rules import rules as displacement_rules
+from structax.families.lti_state_space import LTIStateSpace, lti_state_space
+from structax.operators import ToeplitzLevinson
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -373,6 +373,7 @@ def test_jax_solve_and_determinant_differentials(kind):
     )
 
 
+@pytest.mark.torch
 def test_torch_cpu_schur_and_gko():
     torch = pytest.importorskip("torch")
     column = torch.tensor([3.0, 0.2, -0.3, 0.1, 0.05], dtype=torch.float64)
@@ -405,16 +406,16 @@ def test_torch_cpu_schur_and_gko():
         assert solved.ok and determinant.ok
 
 
-ROOT = Path(__file__).resolve().parents[2] / "src" / "structax" / "structures"
+ROOT = Path(__file__).resolve().parents[2] / "src" / "structax" / "families"
 
 FAMILIES = ("displacement", "lti_state_space")
 
 
 @pytest.mark.parametrize("family", FAMILIES)
 def test_direct_structure_imports(family):
-    package = import_module(f"structax.structures.{family}")
+    package = import_module(f"structax.families.{family}")
     assert Path(package.__file__).parent == ROOT / family
-    assert set(package.__all__) <= set(dir(package))
+    assert package.RULES is package.rules.rules
     assert all(rule.body.__module__.endswith(f".{family}.rules") for rule in package.rules.rules)
 
 

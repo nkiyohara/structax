@@ -10,7 +10,7 @@ from ..rules.forwarding import as_original
 def matrix_array(a, dtype):
     """Materialize an operator in the requested dtype, using stored entries when available."""
     if isinstance(a, (Dense, Orthonormal)):
-        return as_original(a.oriented(a.matrix), dtype)
+        return as_original(a.in_orientation(a.matrix), dtype)
     if isinstance(a, Triangular):
         return as_original(a.entries(), dtype)
     eye = kernels.eye(n=a.shape[1], dtype=dtype)

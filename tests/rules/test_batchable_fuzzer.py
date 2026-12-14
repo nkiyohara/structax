@@ -15,13 +15,13 @@ import pytest
 import structax as stx
 from structax import kernels
 from structax.backends import use_backend
-from structax.structures._semiseparable import semiseparable, semiseparable_triangular
-from structax.structures.block_bands import block_tridiagonal
-from structax.structures.displacement import cauchy_like
-from structax.structures.hierarchical import hodlr, hss
-from structax.structures.lti_state_space import lti_state_space
-from structax.structures.sparse_direct import static_sparse
-from structax.structures.tiled import tiled_kernel
+from structax.families.block_banded import block_tridiagonal
+from structax.families.displacement import cauchy_like
+from structax.families.hierarchical import hodlr, hss
+from structax.families.lti_state_space import lti_state_space
+from structax.families.semiseparable import semiseparable, semiseparable_triangular
+from structax.families.sparse.direct import static_sparse
+from structax.families.tiled import tiled_kernel
 
 FAMILIES = (
     "dense",
@@ -346,7 +346,7 @@ SPECIALIZATIONS = (
 
 
 def _specialization(name, array):
-    from structax.structures.block_bands import CyclicReduction
+    from structax.structures import CyclicReduction
 
     rules = stx.default_rules
     kind, method, limit = "apply", None, 0
@@ -429,7 +429,7 @@ def _specialization(name, array):
         selection = stx.selection(kernels.astype(array([1, 4, 7, 2]), dtype=np.int64), 9)
         op = selection @ stx.kron(a, a) @ selection.H
     elif name == "apply_structured_block_bidiagonal":
-        from structax.structures.block_bands import block_bidiagonal
+        from structax.families.block_banded import block_bidiagonal
 
         block = stx.diag(array([3.0, 4.0]))
         op = block_bidiagonal((block, block), (block,))

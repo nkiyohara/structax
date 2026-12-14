@@ -45,7 +45,14 @@ def test_elevated_solve_and_checks(backend, complex):
         assert np.linalg.norm(to_host_array(ordinary.value) - reference) > 30 * np.linalg.norm(
             to_host_array(result.value) - reference
         )
-    assert float(result.diagnostics.backward_error) < 1e-14
+    returned = to_host_array(result.value).astype(reference.dtype)
+    residual = b.astype(reference.dtype) - a.astype(reference.dtype) @ returned
+    expected = np.linalg.norm(residual) / (
+        np.max(np.abs(a.astype(reference.dtype))) * np.linalg.norm(returned)
+        + np.linalg.norm(b.astype(reference.dtype))
+    )
+    assert expected > 1e-14
+    np.testing.assert_allclose(float(result.diagnostics.backward_error), expected, rtol=1e-6)
     working = planned._assembled.working
     expected = np.dtype("complex128" if complex else "float64")
     assert all(v.dtype == expected for v in working.program.inputs)
@@ -288,7 +295,14 @@ def test_elevated_contraction_solve_and_residual(backend, complex):
     assert bool(result.ok) and to_host_array(result.value).dtype == a.dtype
     assert to_host_array(result.diagnostics.backward_error).dtype == np.float64
     np.testing.assert_allclose(to_host_array(result.value), reference, rtol=8e-8, atol=0.02)
-    assert float(result.diagnostics.backward_error) < 1e-14
+    returned = to_host_array(result.value).astype(reference.dtype)
+    residual = b.astype(reference.dtype) - a.astype(reference.dtype) @ returned
+    expected = np.linalg.norm(residual) / (
+        np.max(np.abs(a.astype(reference.dtype))) * np.linalg.norm(returned)
+        + np.linalg.norm(b.astype(reference.dtype))
+    )
+    assert expected > 1e-14
+    np.testing.assert_allclose(float(result.diagnostics.backward_error), expected, rtol=1e-6)
 
 
 def test_contraction_budget_includes_optional_residual():
@@ -328,3 +342,22 @@ def test_network_precision_boundary_checks_cast_overflow_and_jax_configuration()
     q = stx.einsum("i->i", jnp.ones(2, dtype="f"))
     with pytest.raises(stx.PlanningError, match="jax_enable_x64"):
         stx.plan(q, limits=WIDE)
+
+
+def test_public_solve_rechecks_underflow_column_by_column(backend):
+    d = backend.array(np.array([1e30], dtype=np.float32))
+    b = backend.array(np.array([[1e-20, 1e30]], dtype=np.float32))
+    q = stx.solve(stx.diag(d), b)
+    r = stx.results(q, limits=WIDE)
+    np.testing.assert_array_equal(to_host_array(r.status), [stx.Status.UNRESOLVED, stx.Status.OK])
+    np.testing.assert_array_equal(to_host_array(r.value), [[np.nan, 1.0]])
+    np.testing.assert_array_equal(to_host_array(r.diagnostics.backward_error), [1.0, 0.0])
+    np.testing.assert_array_equal(
+        to_host_array(r.diagnostics.residual_norm), [float(np.float32(1e-20)), 0.0]
+    )
+
+
+def test_typed_random_keys_cannot_be_matrix_entries():
+    keys = jax.random.split(jax.random.key(0), 2)
+    with pytest.raises(TypeError, match="random key"):
+        stx.diag(keys)

@@ -11,7 +11,7 @@ import pytest
 
 import structax as stx
 from structax.api import clear_plan_caches
-from structax.fields import Structured, static
+from structax.fields import PyTreeNode, static
 from structax.result import values
 
 
@@ -156,10 +156,11 @@ def test_filter_jit_on_module():
     np.testing.assert_allclose(apply(Model(jnp.array([2.0, 4.0])), jnp.ones(2)), [2, 4])
 
 
+@pytest.mark.torch
 def test_torch_compile():
     torch = pytest.importorskip("torch")
 
-    @torch.compile(backend="eager", fullgraph=True)
+    @torch.compile(backend="eager", fullgraph=True, isolate_recompiles=True)
     @stx.compute
     def apply(K, x):
         return K @ x
@@ -171,10 +172,11 @@ def test_torch_compile():
     torch.testing.assert_close(torch.autograd.grad(result.sum(), d)[0], x)
 
 
+@pytest.mark.torch
 def test_fullgraph_raise_checks_each_invocation():
     torch = pytest.importorskip("torch")
 
-    @torch.compile(fullgraph=True, backend="aot_eager")
+    @torch.compile(fullgraph=True, isolate_recompiles=True, backend="aot_eager")
     @stx.compute(errors="raise")
     def solve(d, y):
         return stx.inv(stx.diag(d)) @ y
@@ -187,7 +189,7 @@ def test_fullgraph_raise_checks_each_invocation():
 
 def test_values_preserves_nested_containers_and_static_fields():
     @dataclass(frozen=True)
-    class Record(Structured):
+    class Record(PyTreeNode):
         entries: tuple
         label: str = static()
 
@@ -231,6 +233,7 @@ def test_values_preserves_aliases_and_result_free_subtrees():
     assert a is b is operator
 
 
+@pytest.mark.torch
 def test_torch_compile_contraction_and_fixed_plan():
     torch = pytest.importorskip("torch")
 
@@ -242,7 +245,7 @@ def test_torch_compile_contraction_and_fixed_plan():
     y = torch.tensor([1.0, 2.0, 3.0])
     expected = x @ y
     for actual in (
-        torch.compile(multiply, backend="eager")(x, y),
+        torch.compile(multiply, backend="eager", isolate_recompiles=True)(x, y),
         multiply.plan(x, y).compile(backend="eager")(multiply.build_queries(x, y)),
     ):
         torch.testing.assert_close(actual, expected)
@@ -410,6 +413,7 @@ def _positive_diagonal(d):
     return stx.diag(d, stx.positive_definite)
 
 
+@pytest.mark.torch
 def test_torch_fullgraph_compute_entry_points():
     import warnings
 
@@ -417,7 +421,7 @@ def test_torch_fullgraph_compute_entry_points():
     x = torch.tensor([2.0, 3.0])
 
     def build(offset):
-        @torch.compile(fullgraph=True, backend="eager")
+        @torch.compile(fullgraph=True, isolate_recompiles=True, backend="eager")
         @stx.compute
         def f(d):
             return _positive_diagonal(d + offset) @ d
@@ -447,7 +451,9 @@ def test_torch_fullgraph_compute_entry_points():
                 torch.testing.assert_close(fn(inputs), inputs * (inputs + offset))
         plain, model = Plain(), Model()
         for fn in (lambda y: plain.apply(y), plain.apply, model):
-            compiled = torch.compile(fn, backend="aot_eager", fullgraph=True)
+            compiled = torch.compile(
+                fn, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+            )
             for y in (x, x + 1):
                 torch.testing.assert_close(compiled(y), x * y)
         plan = plain.apply.plan(x)

@@ -9,6 +9,7 @@ backends.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from operator import index as integer_index
 from types import CellType, FunctionType, ModuleType
 from typing import Any
@@ -17,16 +18,16 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ..algebra import TensorNetwork
-from ..backends import backend_of, canonical_dtype
+from ..backends import backend_key, backend_of, canonical_dtype
 from ..fields import (
+    STATIC_METADATA,
+    PyTreeNode,
     ShapeOnlyArray,
-    Structured,
     array_leaves,
     copy_structure,
     dataclass_fields,
     map_container,
     map_leaves,
-    static,
 )
 from ..ir.layout import InputLayout as InputLayout
 from ..ir.layout import InputSlot as InputSlot
@@ -41,22 +42,27 @@ Array = Any
 
 
 @dataclass(frozen=True, eq=False)
-class _Factory(Structured):
+class _Factory(PyTreeNode):
     """A Python factory with its captured array storage exposed to slot binding.
 
     Rebuild only the captured cells and globals; ordinary Python state (for example
     a list recording factory calls) retains its original identity.
     """
 
-    function: Any = static()
+    function: Any = dataclass_field(metadata=STATIC_METADATA)
     bindings: tuple
 
     @property
     def __name__(self):
         return self.function.__name__
 
+    @property
+    def __wrapped__(self):
+        """Expose the current signature, including rebound positional and keyword defaults."""
+        return _rebind(self.function, self.bindings)
+
     def __call__(self, *args, **kwargs):
-        return _rebind(self.function, self.bindings)(*args, **kwargs)
+        return self.__wrapped__(*args, **kwargs)
 
 
 def _rebind(fn, bindings):
@@ -81,10 +87,12 @@ def _rebind(fn, bindings):
 
 def bind_factory(function, bindings):
     """Bind explicit inputs to the captured variables of a Python query factory."""
-    return _Factory(function, tuple(bindings))
+    return _Factory(function=function, bindings=tuple(bindings))
 
 
-_templates = WeakKeyDictionary()
+_templates: WeakKeyDictionary[
+    FunctionType, dict[tuple[tuple[str, int | str], ...], FunctionType]
+] = WeakKeyDictionary()
 
 
 def _static_template(fn, bindings):
@@ -185,17 +193,17 @@ def query_leaves(tree):
 
 
 @dataclass(frozen=True, eq=False)
-class Batch(Structured):
+class Batch(PyTreeNode):
     """Independent queries with explicit leading axes and one scalar structure.
 
     Construct with ``stx.batch``. Batch extents and input broadcasting belong to
     execution, never to the structural cache key. This is not a linear operator.
     """
 
-    layout: InputLayout = static()
+    layout: InputLayout = dataclass_field(metadata=STATIC_METADATA)
     arrays: tuple
-    shape: tuple[int, ...] = static()
-    ndims: tuple[int, ...] = static()
+    shape: tuple[int, ...] = dataclass_field(metadata=STATIC_METADATA)
+    ndims: tuple[int, ...] = dataclass_field(metadata=STATIC_METADATA)
 
     def __repr__(self):
         labels = []
@@ -247,13 +255,18 @@ def batch_queries(function, arrays, ndims):
         raise TypeError("batch function must return a query or a tree of queries")
 
     validate(queries)
-    structure, leaves = separate_inputs(queries, backend=backend_of(*arrays).name)
+    structure, leaves = separate_inputs(queries, backend=backend_key(*arrays))
     if not leaves:
         raise ValueError("batch function must use at least one array")
     bound = tuple(bindings.get(id(leaf), (leaf, 0)) for leaf in leaves)
     # Captured arrays are shared inputs, and still participate in backend validation.
     backend_of(*(array for array, _ in bound), *arrays)
-    return Batch(structure, tuple(a for a, _ in bound), shape, tuple(n for _, n in bound))
+    return Batch(
+        layout=structure,
+        arrays=tuple(a for a, _ in bound),
+        shape=shape,
+        ndims=tuple(n for _, n in bound),
+    )
 
 
 def separate_inputs(
@@ -263,7 +276,7 @@ def separate_inputs(
     are tuples, lists and dicts. Pass `backend` to split something whose leaves are
     not arrays, such as an operator inside a program being built."""
     if isinstance(queries, Batch):
-        if backend_of(*queries.arrays).name != queries.layout.backend:
+        if backend_key(*queries.arrays) != queries.layout.backend:
             raise ValueError("The batch arrays differ from its bound backend")
         if len(queries.arrays) != len(queries.ndims):
             raise ValueError("The batch input count differs from its binding")
@@ -288,8 +301,8 @@ def separated_slots(expected: InputLayout, actual: InputLayout) -> tuple[str, st
     if expected.backend != actual.backend:
         return None
     expected_at = {}
-    signatures = {}
-    first = {}
+    signatures: dict[int, int] = {}
+    first: dict[int, tuple[int, str]] = {}
     separated = None
 
     def record(path, slot):
@@ -343,30 +356,3 @@ def input_path(layout: InputLayout, operator: Any) -> str:
         return next(walk(layout.tree, "K"))
     except StopIteration:
         raise ValueError("operator does not occur in the layout") from None
-
-
-def torch_input_binding(layout):
-    """Prepare the static PyTree matcher used when Dynamo traces a prebuilt plan."""
-    from torch import Tensor
-    from torch.utils._pytree import tree_flatten
-
-    from ..backends.torch import numpy_dtype
-
-    slots, tree = tree_flatten(layout.tree)
-    count = len(input_slots(layout))
-
-    def bind(queries):
-        arrays = [None] * count
-        for slot, value in zip(slots, tree.flatten_up_to(queries), strict=True):
-            if not isinstance(value, Tensor) or tuple(value.shape) != slot.shape:
-                raise ValueError("The query structure differs from this plan")
-            dtype = numpy_dtype(value.dtype)
-            if not (dtype.kind in "iu" if slot.dtype == "key" else dtype == slot.dtype):
-                raise ValueError("The query dtype differs from this plan")
-            previous = arrays[slot.index]
-            if previous is not None and previous is not value:
-                raise ValueError("This plan shares an input array at two query paths")
-            arrays[slot.index] = value
-        return tuple(arrays)
-
-    return bind

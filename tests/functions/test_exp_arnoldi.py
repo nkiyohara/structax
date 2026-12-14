@@ -225,6 +225,7 @@ def test_arnoldi_held_invariant_subspace():
     _check_jax(action, held, (a, b), (e, db))
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("method", ["arnoldi", "thin"])
 def test_torch_frechet(method):
     torch = pytest.importorskip("torch")

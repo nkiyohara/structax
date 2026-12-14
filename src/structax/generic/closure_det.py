@@ -12,6 +12,7 @@ from ..calculus.closure_parts import Array, determinant_of_part
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
+from ..ir.trace import checked_input
 from ..kernels.linalg import mimo_block_slogdet
 from ..operators import (
     AppliedFunction,
@@ -97,7 +98,7 @@ def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
 def slogdet_unitary_form(a: Leaf, forms):
     """Read the phase of a storage-free unitary transform from its budgeted dense form."""
     stored = forms[0]
-    entries = kernels.astype(stored.oriented(stored.matrix), dtype=working_precision(a))
+    entries = kernels.astype(stored.in_orientation(stored.matrix), dtype=working_precision(a))
     phase, _, finite = mimo_block_slogdet(entries)
     zero = kernels.constant(value=0, dtype=logabsdet(a).output_spec(frozenset())[1])
     return guard(phase, require(finite)), zero
@@ -300,7 +301,7 @@ def _needs_definiteness_check(a):
 def logdet_checked_dense(a: Operator, forms: Any) -> Array:
     """Check Hermitian positive definiteness in the budgeted dense form."""
     (matrix,) = forms
-    entries = kernels.astype(matrix.oriented(matrix.matrix), dtype=working_precision(a))
+    entries = kernels.astype(matrix.in_orientation(matrix.matrix), dtype=working_precision(a))
     return _checked_logdet_result(a, *_cholesky_logdet(entries))
 
 
@@ -331,7 +332,7 @@ def logdet_checked_kron(a: Kronecker, forms: Any) -> Array:
             entries = ask(trace(part)).reshape((1, 1))
         else:
             matrix = next(matrices)
-            entries = matrix.oriented(matrix.matrix)
+            entries = matrix.in_orientation(matrix.matrix)
         entries = kernels.astype(entries, dtype=dtype)
         leading = entries[0, 0]
         scale = kernels.component_abs(leading)
@@ -426,11 +427,15 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     nonsingular = kernels.ne(magnitude, -np.inf)
     if isinstance(middle, Diagonal):
         values = middle.values
-        positive = kernels.all(kernels.eq(kernels.imag(values), 0) & (kernels.real(values) > 0))
+        real = kernels.real(values)
+        positive = real > 0
+        if values.dtype.kind == "c":
+            positive = positive & kernels.eq(kernels.imag(values), 0)
+        positive = kernels.all(positive)
         resolved = kernels.all(kernels.isfinite(values))
         status = verify_promise(positive_definite, a, (positive | ~resolved) & nonsingular)
         return guard(
-            2 * magnitude + kernels.sum(kernels.log(kernels.real(values))),
+            2 * magnitude + kernels.sum(kernels.log(checked_input(real, real > 0))),
             status,
             require(finite & resolved),
         )

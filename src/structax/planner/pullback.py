@@ -7,7 +7,7 @@ and its scalar becomes a small program over the original input slots, which the 
 differentiates. So an adjoint solve reuses the factors, and nothing is ever differentiated
 through a factorization or a loop. A candidate whose program would put a factorization
 or an iteration downstream of a varied input is not admissible. A derivative rule
-declared with `holds_forms=False` recomputes its forms from the
+declared with `differentiates_forms=True` recomputes its forms from the
 varied inputs, and a factorization is then admissible; an iteration never is.
 Whether an argument of a sub-query varies is not tracked through the search; the check
 of the assembled program catches a rule that would factor or iterate on one, and the
@@ -17,13 +17,13 @@ whose cotangents are not zero.
 """
 
 from dataclasses import replace
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, partial
+from weakref import proxy
 
 from .. import kernels
 from ..algebra import TensorNetwork
 from ..calculus.network import mask_rhs_columns, network_entries_pairing
 from ..errors import Unsupported
-from ..functions.polar_wy import linearize_nested_singular_maps
 from ..ir import Builder, Output, Program, Value, run
 from ..ir.runtime import validate_execution
 from ..ir.trace import project, variation
@@ -35,6 +35,7 @@ from .differential import (
     Held,
     differentiable,
     finish_derivatives,
+    linearize_nested,
     plan_asked,
     primal_query,
     rhs_entries,
@@ -74,8 +75,9 @@ class Reverse:
         )
         self.restricted = wrt is not None
         self.saved = Held(assembled)
-        self._partition = lru_cache(maxsize=16)(self._split_fixed)
-        self._project = lru_cache(maxsize=16)(self._build_contributions)
+        # Keep the bounded caches per plan without retaining their owner.
+        self._partition = lru_cache(maxsize=16)(partial(type(self)._split_fixed, proxy(self)))
+        self._project = lru_cache(maxsize=16)(partial(type(self)._build_contributions, proxy(self)))
 
     def _checked(self, program, varied, permissions, rewrite):
         for result, (rule, recomputed) in zip(program.results, permissions, strict=True):
@@ -142,7 +144,7 @@ class Reverse:
                 query = primal_query(goal, actuals)
                 rule = self.saved.differential("derivative", query, index)
                 variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
-                variable = linearize_nested_singular_maps(variable, primal_slots)
+                variable = linearize_nested(variable, primal_slots, self.graph.rules)
                 if rule.kind == "variation":
                     # The direction slots are independent variables here. Taking
                     # the gradient of this real scalar transposes the one linear map.
@@ -167,7 +169,7 @@ class Reverse:
                     permissions.append((rule, ()))
                     continue
                 recomputed = ()
-                if not rule.holds_forms:
+                if rule.differentiates_forms:
                     fixed = query
                     n = len(goal.operator.values)
                     args = (*[moving.get(v, v) for v in actuals[:n]], *actuals[n:])
@@ -250,6 +252,15 @@ class Reverse:
         amount = sum((part.work for part, *_ in self._contributions), kernels.Work())
         return prelude.work + kernels.Work(
             3 * amount.flops, 2 * amount.stored_entries, 2 * amount.depth
+        )
+
+    def estimated_seconds(self, target):
+        """Price the fixed prefix once and three traversals of each active region."""
+        from ..ir.trace import target_time
+
+        prefix, _, _ = self._partition((True,) * self.count)
+        return target_time(target, prefix.body, prefix.work) + 3 * sum(
+            target_time(target, part.body, part.work) for part, *_ in self._contributions
         )
 
     @property

@@ -5,8 +5,11 @@ from __future__ import annotations
 from .. import kernels as k
 from ..calculus.derivatives import slq_variation, trace_pullback
 from ..calculus.named import (
+    complete_estimate,
+    complete_sketch,
     diagonal_probe_samples,
     diagonal_xdiag,
+    exchangeable_mean,
     exchangeable_samples,
     exchangeable_sketch,
     operator_product,
@@ -15,27 +18,14 @@ from ..calculus.named import (
 )
 from ..calculus.tangents import trace_tangent
 from ..errors import Unsupported
-from ..ir import ask, guard, measure, require
+from ..ir import ask, guard, require
+from ..ir.statistics import sample_mean
 from ..methods import SLQ, Hutchinson, XDiag, XTrace
 from ..operators import AppliedFunction, Array, Operator
 from ..properties import positive_definite
 from ..queries import DiagonalEntries, LogAbsDet, LogDet, SLogDet, Trace, working_precision
 from ..rules.core import Pullback, derivative, fusion, properties_of, reduction, tangent
 from .named import diagonal_hutchinson, trace_hutchinson
-
-
-def _mean(samples):
-    count = int(samples.shape[-1])
-    mean = k.sum(samples / count, axis=-1)
-    if count == 1:
-        error = k.abs(mean) * float("nan")
-    else:
-        scale = k.max(k.abs(samples), axis=-1)
-        safe = k.where(scale > 0, scale, 1)
-        delta = k.abs(samples / safe[..., None] - (mean / safe)[..., None])
-        error = scale * k.sqrt(k.sum(delta * delta, axis=-1) / count / (count - 1))
-    measure("standard_error", error)
-    return mean
 
 
 def _groups(queries, identify):
@@ -82,7 +72,7 @@ def shared_probes(a: Operator, queries):
                 if isinstance(q, Trace)
                 else diagonal_probe_samples(q, z, y)
             )
-            yield _mean(samples)
+            yield sample_mean(samples)
     else:
         if len({q.method.num_probes for q in queries}) != 1:
             raise Unsupported("shared exchangeable estimators need matching probe counts")
@@ -90,6 +80,10 @@ def shared_probes(a: Operator, queries):
             raise Unsupported("XDiag needs the main diagonal")
         if a.shape[0] != a.shape[1]:
             raise Unsupported("exchangeable sharing needs a square operator")
+        if complete_sketch(a, queries[0].method):
+            for q in queries:
+                yield complete_estimate(a, q.method, q.key, diagonal=isinstance(q, DiagonalEntries))
+            return
         probes, images, basis, projectors = exchangeable_sketch(
             a, queries[0].method, queries[0].key
         )
@@ -97,7 +91,7 @@ def shared_probes(a: Operator, queries):
         adjoint = operator_product(a.H, queries[0].method)(basis)
         for q in queries:
             diagonal = isinstance(q, DiagonalEntries)
-            yield _mean(
+            yield exchangeable_mean(
                 exchangeable_samples(
                     probes,
                     images,
@@ -105,7 +99,7 @@ def shared_probes(a: Operator, queries):
                     projectors,
                     adjoint if diagonal else projected,
                     diagonal=diagonal,
-                )
+                ),
             )
 
 
@@ -204,7 +198,7 @@ def shared_lanczos(a: Operator, queries):
         samples = k.sum(k.real(probes), axis=0)
         valid = k.all(k.isfinite(samples))
     for query in queries:
-        value = guard(_mean(samples), require(valid))
+        value = guard(sample_mean(samples), require(valid))
         yield (
             (k.constant(value=1, dtype=working_precision(a)), value)
             if isinstance(query, SLogDet)

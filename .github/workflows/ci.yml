@@ -2,56 +2,239 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'v*']
   pull_request:
 
 concurrency:
+  # Test the branch tip and the PR merge independently. Supersede only
+  # earlier runs for the same ref, never the other run for this commit.
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
+  # Review the challenge independently before updating this revision.
+  COMPARATOR: b0b4b6cb1cd6e44211e78516b5dc33cc62316261
+  # Keep the original execution requirements even when the PR base predates them.
+  LEAN_BASELINE: ca243bb16162fa1fbd478f66cc566301c556836f
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
   XLA_FLAGS: "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
 
 jobs:
-  architecture:
+  contracts:
+    outputs:
+      base: ${{ steps.compare.outputs.base }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare test obligations with the base revision
+        id: compare
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PREVIOUS: ${{ github.event.before }}
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != main ]]; then
+            BASE=$(git merge-base origin/main "$GITHUB_SHA")
+          fi
+          checker=scripts/check_test_contracts.py
+          git cat-file -e "$GITHUB_SHA:$checker"
+          git cat-file -e "$BASE^{commit}"
+          baseline=$BASE
+          validator=$BASE
+          args=(--summary "$GITHUB_STEP_SUMMARY")
+          if ! git cat-file -e "$BASE:$checker" 2>/dev/null; then
+            # The migration PR predates the guard. Report its history separately
+            # and enforce every change since introduction with a pinned checker.
+            introduction=85547a0f1066846646ce29991aabc09654daa900
+            validator=377e1f8a108524057d76693b1135e2c3c758e62d
+            # A merge can preserve the entire pre-migration tree under a
+            # new commit. Refuse any base-side edits since the common ancestor.
+            git diff --exit-code "$introduction...$BASE" --
+            git merge-base --is-ancestor "$introduction" "$validator"
+            git merge-base --is-ancestor "$validator" "$GITHUB_SHA"
+            echo "::notice::Test comparison starts at $introduction. See the earlier migration in the summary."
+            args+=(--earlier "$BASE")
+            baseline=$introduction
+          fi
+          echo "Comparing $baseline with $GITHUB_SHA using $validator"
+          git show "$validator:$checker" | python3 -I - "$baseline" "$GITHUB_SHA" "${args[@]}"
+          # The migration base predates the verified cases. Compare the test
+          # obligations as well as checking their JUnit outcomes below.
+          if ! git merge-base --is-ancestor "$LEAN_BASELINE" "$baseline"; then
+            git show "$validator:$checker" | python3 -I - "$LEAN_BASELINE" "$GITHUB_SHA"
+          fi
+          # Retain tests added on this branch since the enforcement baseline.
+          # The previous push provides data only. Never execute its checker.
+          if [[ -n "$PREVIOUS" && "$PREVIOUS" != "$BASE" && ! "$PREVIOUS" =~ ^0+$ ]]; then
+            echo "Checking changes since $PREVIOUS with the same validator"
+            git show "$validator:$checker" | python3 -I - "$PREVIOUS" "$CANDIDATE"
+          fi
+          git cat-file -e "$baseline:scripts/check_test_results.py"
+          echo "base=$baseline" >> "$GITHUB_OUTPUT"
+
+  typing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     env:
       UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - run: uv sync --locked
-      - run: python3 scripts/check_architecture.py
-      - if: github.event_name == 'pull_request'
+      - run: uv sync --locked --extra lineax --extra flax
+      - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
+      - name: Check source diagnostics against the base in the same environment
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: uv run --no-sync python scripts/check_ledger.py "$BASE_SHA"
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            BASE=$(git merge-base origin/main "$GITHUB_SHA")
+          fi
+          start=e5e40cdce478496777474b95d21100ca943db2d0
+          if git merge-base --is-ancestor "$start" HEAD && git diff --quiet "$start...$BASE" --; then
+            BASE=$start
+          fi
+          mkdir -p "$RUNNER_TEMP/before"
+          git archive "$BASE" src/structax | tar -xf - -C "$RUNNER_TEMP/before"
+          echo "Source diagnostics against $BASE" >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-sync python scripts/check_typing.py --base "$RUNNER_TEMP/before" --reports typing | tee -a "$GITHUB_STEP_SUMMARY"
+          checked=(
+            src/structax/api/_objective.py
+            src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
+            src/structax/interop/lean/{_actions,_certificates,_checked,_diagonal,_operations,_planning}.py
+            src/structax/interop/lean/{_kernel,_logdet,_registers,_solve_gates,_woodbury}.py
+            src/structax/interop/lean/{_rewrites,_ssa,_symbolic,_tensor}.py
+            src/structax/planner/{differentiate,verification}.py
+            src/structax/serialization/objectives.py
+          )
+          uv run --no-sync mypy --check-untyped-defs "${checked[@]}" src/structax/{fields,result}.py src/structax/backends/{capture,pytree}.py
+          uv run --no-sync pyright "${checked[@]}"
+        shell: bash
+      - name: Report full-source Pyright diagnostics
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p typing
+          code=0
+          uv run --no-sync pyright --outputjson src/structax > typing/pyright.json || code=$?
+          count=$(jq -er '.summary.errorCount' typing/pyright.json)
+          echo "Pyright reported $count source errors (advisory)." >> "$GITHUB_STEP_SUMMARY"
+          test "$code" = 0 || { test "$code" = 1 && test "$count" -gt 0; }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: source-diagnostics
+          path: typing
+          if-no-files-found: error
+          retention-days: 7
 
-  python:
+  layers:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    timeout-minutes: 10
     env:
-      UV_PYTHON: ${{ matrix.python }}
+      UV_PYTHON: "3.13"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - run: uv run --locked ruff check .
-      - run: uv run --locked ruff format --check .
-      - run: uv run --locked pytest -n auto --dist worksteal -q --ignore=tests/architecture/test_docs.py
+      - run: uv sync --locked
+      - run: python3 scripts/check_architecture.py
+
+  py311:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: &python-matrix
+      fail-fast: false
+      matrix:
+        suite: [rules, operators, remaining]
+    env:
+      UV_PYTHON: "3.11"
+    steps: &python-steps
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - if: matrix.suite == 'rules'
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+      - run: >-
+          uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
+          -n auto --dist worksteal --durations=10 --junitxml=results.xml
+      - if: matrix.suite == 'rules'
+        run: python3 scripts/check_test_results.py rules results.xml
+      - if: matrix.suite == 'rules'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-rules-${{ env.UV_PYTHON }}
+          path: results.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  py312:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.12"
+    steps: *python-steps
+
+  py313:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.13"
+    steps: *python-steps
+
+  py314:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.14"
+    steps: *python-steps
+
+  py315:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.15"
+    steps: *python-steps
+
+  # Keep the required checks stable. A failed, skipped or cancelled suite
+  # cannot pass its version's check, even if the other versions succeed.
+  python:
+    name: python (3.${{ matrix.minor }})
+    needs: [py311, py312, py313, py314, py315]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        minor: [11, 12, 13, 14, 15]
+    steps:
+      - name: Require all three suites
+        env:
+          RESULT: ${{ needs[format('py3{0}', matrix.minor)].result }}
+        run: test "$RESULT" = success
 
   torch:
     runs-on: ubuntu-latest
@@ -64,7 +247,46 @@ jobs:
           enable-cache: true
       - run: uv sync
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
-      - run: uv run --no-sync pytest -n auto --dist worksteal -q -k torch --ignore=tests/architecture/test_docs.py
+      - run: >-
+          uv run --no-sync pytest -n auto --dist worksteal -q -rs -m "torch and not slow"
+          --ignore=tests/architecture/test_docs.py --junitxml=torch.xml
+      - run: python3 scripts/check_test_results.py torch torch.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-torch
+          path: torch.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: *python-matrix
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked --extra lineax --extra equinox --extra flax
+      - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
+      # Dedicated jobs execute every docs, Lean and Lineax case.
+      - run: >-
+          uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
+          -n auto --dist worksteal --durations=10 -m slow
+          --ignore=tests/architecture/test_readme.py
+          --ignore=tests/architecture/test_lean.py
+          --ignore=tests/architecture/test_ssa_interpretation.py
+          --ignore=tests/architecture/test_typed_ir.py
+          --ignore=tests/architecture/test_woodbury_ir.py
+          --ignore=tests/architecture/test_checked_solve.py
+          --ignore=tests/architecture/test_error_bounds.py
+          --ignore=tests/architecture/test_product_bounds.py
+          --ignore=tests/architecture/test_verified_planning.py
+          --ignore=tests/architecture/test_symbolic_solve.py
+          --ignore=tests/backends/test_lineax.py
 
   docs:
     name: docs (every example, with every integration)
@@ -79,26 +301,161 @@ jobs:
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
       - name: Run every code block of the README and the site
         run: uv run --no-sync pytest -n auto --dist worksteal -q -m "" tests/architecture/test_docs.py tests/architecture/test_readme.py
-      - name: Test the Flax integration
-        run: uv run --no-sync pytest -n auto --dist worksteal -q tests/backends/test_flax_interop.py
+      - name: Exercise public adapters with all optional packages installed
+        run: >-
+          uv run --no-sync pytest -n auto --dist worksteal -q -rs --junitxml=integrations.xml
+          tests/backends/test_flax_interop.py
+          tests/architecture/test_public_api.py::test_each_public_namespace_lists_exactly_its_curated_names
+          tests/architecture/test_public_api.py::test_every_public_name_resolves
+          tests/architecture/test_public_api.py::test_no_submodule_shares_a_name_with_its_package_attribute
+      - run: python3 scripts/check_test_results.py integrations integrations.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-integrations
+          path: integrations.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   lean:
     name: lean (experimental proofs)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v5
       - name: Install elan
         run: |
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
             | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Build the Structax Lean library
+      - name: Fetch Lean dependencies
         working-directory: lean
+        run: lake exe cache get
+      - name: Build Lean and verify the bundled theorem index
+        run: uv run --locked python scripts/theorem_index.py --check
+      - name: Check the sdist, wheel and isolated proof lookup
         run: |
-          lake exe cache get
-          lake build
+          uv build
+          python3 scripts/check_distribution.py dist
       - name: The library has no sorry, admit or new axioms
         run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\baxiom\\b' lean/Structax lean/Structax.lean"
       - name: Run Lean, Lineax and layer verification
-        run: uv run --extra lineax pytest -n auto --dist worksteal -q -m "" tests/architecture/test_lean.py tests/backends/test_lineax.py tests/architecture/test_layers.py
+        run: >-
+          uv run --extra lineax pytest -n auto --dist worksteal -q -rs -m "" --junitxml=lean.xml
+          tests/architecture/test_lean.py tests/architecture/test_symbolic_solve.py
+          tests/architecture/test_ssa_interpretation.py
+          tests/architecture/test_typed_ir.py
+          tests/architecture/test_woodbury_ir.py
+          tests/architecture/test_checked_solve.py tests/architecture/test_error_bounds.py
+          tests/architecture/test_product_bounds.py tests/architecture/test_verified_planning.py
+          tests/backends/test_lineax.py tests/architecture/test_layers.py
+      - run: python3 scripts/check_test_results.py lineax lean.xml
+      - name: Emit the pinned queries using the candidate Python library
+        shell: bash
+        run: |
+          git show "$COMPARATOR:scripts/comparator/emit.py" |
+            uv run --no-sync python -I - > "$RUNNER_TEMP/StructaxContracts.lean"
+          (cd lean && lake env lean -DwarningAsError=true "$RUNNER_TEMP/StructaxContracts.lean")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: generated-lean
+          path: ${{ runner.temp }}/StructaxContracts.lean
+          if-no-files-found: error
+          overwrite: true
+      - name: Compare ordinary and verified diagonal kernels and costs
+        run: uv run --no-sync python -m benchmarks.verified_solve >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-lineax
+          path: lean.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Use a clean runner. Never import the candidate Python package here.
+  comparator:
+    needs: lean
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: lean
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: generated-lean
+          path: ${{ runner.temp }}/generated
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: junit-lineax
+          path: ${{ runner.temp }}/results
+      - name: Require the pinned execution cases independently of the candidate
+        shell: bash
+        run: |
+          git show "$LEAN_BASELINE:scripts/check_test_results.py" |
+            python3 -I - lineax "$RUNNER_TEMP/results/lean.xml"
+      - name: Check the pinned Lake project and extract the trusted comparator
+        shell: bash
+        run: |
+          git diff --exit-code "$COMPARATOR" HEAD -- scripts/comparator lean/lakefile.lean \
+            lean/lakefile.toml lean/lean-toolchain lean/lake-manifest.json
+          test ! -e lean/.lake
+          git archive "$COMPARATOR" scripts/comparator | tar -C "$RUNNER_TEMP" -xf -
+      - name: Install the sandbox and Lean toolchain
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned Lean dependencies
+        working-directory: lean
+        run: lake exe cache get
+      - name: Compare elaborated statements, replay the kernel and require negative controls
+        run: >-
+          python3 -I "$RUNNER_TEMP/scripts/comparator/check.py"
+          --candidate "$RUNNER_TEMP/generated/StructaxContracts.lean"
+
+  # Keep the required check name. This runner executes only the base revision
+  # of the report checker. Every expected shard is named independently of pytest.
+  architecture:
+    needs: [contracts, layers, typing, py311, py312, py313, py314, py315, torch, docs, lean, comparator, slow]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require all test producers and the source checks
+        env:
+          ALL_PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+          BASE: ${{ needs.contracts.outputs.base }}
+        run: test "$ALL_PASSED" = true && test -n "$BASE"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.contracts.outputs.base }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junit-*
+          path: reports
+      - name: Validate every mandatory result with the base case list
+        shell: bash
+        run: |
+          for version in 3.11 3.12 3.13 3.14 3.15; do
+            python3 -I scripts/check_test_results.py rules "reports/junit-rules-$version/results.xml"
+          done
+          python3 -I scripts/check_test_results.py torch reports/junit-torch/torch.xml
+          python3 -I scripts/check_test_results.py integrations reports/junit-integrations/integrations.xml
+          python3 -I scripts/check_test_results.py lineax reports/junit-lineax/lean.xml

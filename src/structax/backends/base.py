@@ -1,16 +1,19 @@
 """What a backend provides."""
 
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from sys import modules
 from typing import Any, Protocol
 
 import numpy as np
 from array_api_compat import array_namespace as compat_namespace
 
+from ..errors import Unsupported
 from .array_api import component_abs as component_abs
 from .array_api import inexact_routine as inexact_routine
 from .array_api import sum_squares as sum_squares
 from .array_api import working_dtype as working_dtype
+from .table import Capability
 
 Array = Any
 
@@ -34,13 +37,99 @@ class Backend(Protocol):
     """Numerical routines for the kernels, and how to define a derivative."""
 
     name: str
+    key_shape: tuple[int, ...] = ()
+    key_dtype: type[np.integer] = np.int64
+    shared_input_hint: str = ""
+
+    @staticmethod
+    def trace_inputs(build, inputs):
+        """Run a pure query builder and report its storage dependencies."""
+        from .provenance import direct_inputs
+
+        return direct_inputs(build, inputs)
+
+    @staticmethod
+    def plan_static(plan, *args):
+        return plan(*args)
+
+    @staticmethod
+    def prepare_binding(tree, count, call):
+        """Bind a static layout at trace time when required by the compiler."""
+        return None, call
+
+    @staticmethod
+    def checkpointed_repeat(step, initial, steps, *, group_size, groups):
+        """Apply a state transition with a bounded recomputation schedule under AD."""
+        for _ in range(int(steps)):
+            initial = step(initial)
+        return initial
+
+    @staticmethod
+    def map_slices(function, *arrays, count):
+        """Evaluate independent slices, retaining every result field."""
+        xp = array_namespace(arrays[0])
+        rows = [function(*row) for row in zip(*arrays, strict=True)]
+        return tuple(xp.stack(column) for column in zip(*rows, strict=True))
+
+    @staticmethod
+    def index_bounds(indices):
+        return int(indices.min()), int(indices.max())
+
+    @staticmethod
+    def sum_dtype(dtype):
+        return np.dtype("uint64" if dtype.kind == "u" else "int64")
+
+    @staticmethod
+    def mean_dtype(dtype):
+        return np.dtype("float64" if dtype.itemsize >= 8 else "float32")
+
+    @staticmethod
+    def literal_source(value):
+        return value.dtype
+
+    execution: Capability
+
+    @staticmethod
+    def native_capability(name: str) -> Capability:
+        """Modes and devices verified by the owner of a native routine."""
+        raise NotImplementedError
+
+    # The backend can attach custom derivatives to a converged solution.
+    # Individual kernel and transform capabilities are checked separately.
+    supports_implicit_ad: bool = False
+    compiler: Callable | None = None
+
+    @staticmethod
+    def bind_host_input(value, dtype):
+        """Bind host storage even when an identity fold leaves no kernel to do so."""
+        return value
+
+    @staticmethod
+    def require_storage_dtype(dtype):
+        """Reject a cast if the runtime would silently choose a different dtype."""
+        return None
+
+    @staticmethod
+    def put_on_device(value, device):
+        """Place a stored array or a host value on the target device."""
+        raise NotImplementedError
+
+    @staticmethod
+    def synchronize(value):
+        """Wait for the computation producing this value, if asynchronous."""
+        return None
+
+    @staticmethod
+    def no_grad():
+        """Suspend reverse recording for iterations with an implicit derivative."""
+        return nullcontext()
 
     @property
     def default_dtype(self) -> Any:
         """The default real floating dtype of this backend."""
 
     @staticmethod
-    def stop_gradient(x: Array) -> Array:
+    def stop_gradient(x: Array, /) -> Array:
         """Return the same value with zero derivative through this operation."""
         return x
 
@@ -66,32 +155,77 @@ class Backend(Protocol):
         """Normalize a seed or native generator into a key for the supplied array."""
         return self.asarray(key, like=like)
 
+    def accumulation_dtype(self, dtype, *, like: Array):
+        """Use double precision for cancellation-sensitive sums when available."""
+        return working_dtype(dtype, np.float64)
+
     @staticmethod
-    def gammaln(x: Array) -> Array:
+    def grid_coordinate(indices, dtype, stride, width):
+        """Decode one digit of an unsigned or signed mixed-radix index."""
+        coordinate = indices // dtype.type(stride)
+        return coordinate if width is None else coordinate % dtype.type(width)
+
+    def selection_indices(self, indices, largest, *, like):
+        return self.place_indices(indices, like=like)
+
+    def place_indices(self, indices: Array, *, like: Array) -> Array:
+        """Keep host coordinates intact until bounds are checked on input binding."""
+        return indices
+
+    @staticmethod
+    def polygamma(order: int, x: Array, /) -> Array:
+        """Return an integer-order derivative of the digamma function."""
+
+    @staticmethod
+    def gammaln(x: Array, /) -> Array:
         """Return the log of the absolute value of gamma, elementwise."""
 
     @staticmethod
-    def while_loop(predicate: Callable, body: Callable, state: Any) -> Any:
+    def while_loop(predicate: Callable, body: Callable, state: Any, /) -> Any:
         """Apply `body` while `predicate(state)` holds."""
         while predicate(state):
             state = body(state)
         return state
 
     @staticmethod
-    def cond(predicate: Array, yes: Callable, no: Callable) -> Any:
+    def cond(predicate: Array, yes: Callable, no: Callable, /) -> Any:
         """Evaluate one branch of a conditional on an array scalar."""
         return yes() if predicate else no()
 
+    @staticmethod
+    def is_differentiated(value: Any) -> bool:
+        """Whether capturing a value would lose a derivative at a custom AD boundary."""
+        return False
+
+    @staticmethod
+    def tree_flatten(tree: Any):
+        """Return native leaves and a structure with an unflatten method."""
+        raise Unsupported("This backend has no native tree registry")
+
+    @staticmethod
+    def tree_map(function: Callable, tree: Any, /, *rest: Any):
+        """Transform corresponding leaves in the native registry's order."""
+        raise Unsupported("This backend has no native tree map")
+
+    @staticmethod
+    def state_array(value: Any):
+        """Accept one state leaf without converting arrays from a different backend."""
+        raise Unsupported("This backend cannot transform state leaves")
+
+    def map_leading(self, function, arguments, axes, *, count, like):
+        """Map independent calls over specified leading axes, preserving shared arguments."""
+        raise Unsupported(f"No native mapping on {self.name}")
+
     def split_args(self, tree: Any) -> tuple[Callable, tuple[Any, ...]]:
         """Return a restorer and the dynamic leaves of an argument tree."""
-        raise NotImplementedError(f"Cannot split differentiable arguments on {self.name}")
+        raise Unsupported(f"Cannot split differentiable arguments on {self.name}")
 
     def cotangent_fill(self, tree: Any, fill: float) -> Any:
         """Fill inexact cotangents and supply the native zeros for exact leaves."""
-        raise NotImplementedError(f"Cannot build cotangents on {self.name}")
+        raise Unsupported(f"Cannot build cotangents on {self.name}")
 
     @staticmethod
-    def associative_scan(combine: Callable, elements: tuple[Array, ...]) -> tuple[Array, ...]:
+    def associative_scan(combine: Callable, elements: tuple[Array, ...], /) -> tuple[Array, ...]:
         """Inclusive prefixes along the leading axis, with a balanced reduction tree."""
         xp = array_namespace(elements[0])
 
@@ -120,7 +254,7 @@ class Backend(Protocol):
         """Return an explicit reason and remedy for unavailable working precision."""
         return None
 
-    outlines = False
+    outlines: bool = False
 
     @staticmethod
     def outline(function):
@@ -180,6 +314,22 @@ class Backend(Protocol):
         """
         return NotImplemented
 
+    def promote_inexact(self, *arrays: Array) -> tuple[Array, ...]:
+        """Cast the operands of a composite to its declared inexact result type."""
+        dtype = working_dtype(*(x.dtype for x in arrays))
+        if dtype == "real":
+            dtype = self.default_dtype
+        return tuple(self.kernels["astype"](x, dtype=dtype) for x in arrays)
+
+    def apply_jvp(self, value: Callable, tangent: Callable, *inputs: Array) -> tuple[Array, ...]:
+        """Apply an array kernel with a differentiable linearization.
+
+        Inputs are inexact arrays. The tangent takes (inputs, directions, outputs)
+        and returns one direction per output, with None for exact outputs. AD
+        backends transpose this linear map for reverse mode.
+        """
+        return value(*inputs)
+
     def implicit(self, value: Callable, *, vjp: Callable, jvp: Callable | None = None) -> Callable:
         """A function computed by `value` whose derivatives are given, not traced.
 
@@ -203,7 +353,8 @@ class Backend(Protocol):
         """The derivative of `function` at `x` along `tangent`, by the backend's own
         forward mode. `like` provides the result structure for a zero derivative."""
 
-    def grad(self, function: Callable) -> Callable:
+    @staticmethod
+    def grad(function: Callable, /) -> Callable:
         """Return a function differentiating a scalar result with respect to argument zero."""
 
     def output_spec(

@@ -8,11 +8,10 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..calculus.closure_parts import Array, weighted_dense_parts
 from ..calculus.lowrank import push_through_choices, thin_parts
-from ..checks import backward_error, resolved, tolerance
-from ..errors import Unsupported
+from ..checks import resolved
 from ..fields import literal_one
 from ..ir import ask, guard, hold, require, verify_promise
-from ..ir.trace import current
+from ..ir.trace import checked_input
 from ..methods import Method
 from ..operators import (
     Block,
@@ -30,48 +29,12 @@ from ..operators import (
 )
 from ..operators.capabilities import has_specialized_apply
 from ..operators.helpers import weight_value
-from ..planner.internal_queries import ResidualAction
 from ..properties import positive_definite
 from ..queries import Apply, QuadraticForm, apply, diagonal, solve, working_precision
 from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original
-
-
-@reduction(ResidualAction, proof="Structax.Closure.apply_leaf")
-def original_action(a: Operator, vector: Array) -> Array:
-    """Apply the original expression by definition, solving its inverse parts separately."""
-
-    def image(part, x):
-        if isinstance(part, TensorNetwork) and not part._entrywise_operands:
-            if part is a:
-                raise Unsupported("the original tensor coefficient needs a wire contraction")
-            return ask(
-                ResidualAction(operator=part, vector=x), per_column=x.shape[1:] == vector.shape[1:]
-            )
-        if part.composite_action:
-            return part.action(x, image)
-        try:
-            return part.matvec(x)
-        except Unsupported:
-            pass
-
-        aligned = x.shape[1:] == vector.shape[1:]
-        value = ask(apply(part, x), per_column=aligned)
-        if isinstance(part, Inverse) and current().verify_residuals:
-            inner = part.operand
-            restored = image(inner, value)
-            error = backward_error(restored, value, x, inner.norm_bounds().lower)
-            holds = error <= tolerance(max(inner.shape, key=int), value.dtype)
-            status = require(holds if aligned else kernels.all(holds), per_column=aligned)
-            value = guard(value, status)
-        return value
-
-    # The complete coefficient must be evaluated independently of its factorization.
-    if isinstance(a, Inverse) or isinstance(a, TensorNetwork) or a.composite_action:
-        return image(a, vector)
-    return a.matvec(vector)
 
 
 @reduction(
@@ -149,7 +112,7 @@ def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
     if after:
         vector = ask(apply(reduce(matmul, after), vector), per_column=True)
     stored, weight = weighted_dense_parts(right)
-    column = kernels.reshape(stored.oriented(stored.matrix), shape=(stored.shape[0],))
+    column = kernels.reshape(stored.in_orientation(stored.matrix), shape=(stored.shape[0],))
     column = weight * column
     dtype = working_precision(left, column, vector)
     if column.dtype != dtype:
@@ -262,8 +225,8 @@ def apply_hadamard_lowrank(a: TensorNetwork, forms: Any, vector: Array) -> Array
     """A Hadamard low-rank product is a sum of diagonally scaled actions of A."""
     base, _, _ = _hadamard_lowrank_parts(a)
     left_form, right_form = (factored_forms.dense.parts(form)[0] for form in forms)
-    u = left_form.oriented(left_form.matrix)
-    v = right_form.oriented(right_form.matrix)
+    u = left_form.in_orientation(left_form.matrix)
+    v = right_form.in_orientation(right_form.matrix)
     dtype = working_precision(a, vector)
     rank = int(u.shape[1])
     if rank == 0:
@@ -288,10 +251,17 @@ def _inverse_of(kind: type) -> Any:
     Apply, batchable=True, where=_inverse_of(Diagonal), proof="Structax.Closure.inv_diagonal"
 )
 def solve_diagonal(a: Inverse, vector: Array) -> Array:
-    """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`."""
+    """diag(d)⁻¹ x = x / d. A zero entry is reported as `UNRESOLVED`.
+
+    In the opt-in verified path, `Structax.CheckedSolve.bounds_of_solve`
+    combines the exact equation for the selected program with the extra
+    rational check. `Structax.ErrorBounds.diagonal_bounds` derives the
+    perturbation and solution error bounds for the original coefficient.
+    """
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
-    valid = require(kernels.all(kernels.isfinite(values) & kernels.ne(values, 0)))
+    usable = kernels.isfinite(values) & kernels.ne(values, 0)
+    valid = require(kernels.all(usable))
     if positive_definite in core.properties_of(d):
         positive = kernels.all(
             kernels.isfinite(values)
@@ -299,7 +269,9 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
             & kernels.eq(kernels.imag(values), 0)
         )
         valid = kernels.maximum(valid, verify_promise(positive_definite, d, positive))
-    divisor = values if len(vector.shape) == 1 else values[:, None]
+    divisor = checked_input(values, usable)
+    if len(vector.shape) != 1:
+        divisor = divisor[:, None]
     return guard(vector / divisor, valid)
 
 
@@ -341,6 +313,8 @@ def solve_permutation(a: Inverse, vector: Array) -> Array:
     QuadraticForm,
     batchable=True,
     method=Method,
+    # The reduction is an identity. A delegated iteration carries its own guarantee.
+    guarantee="exact",
     offer=lambda q: Apply(operator=q.operator, vector=q.vector, method=q.method, key=q.key),
     proof="Structax.Closure.quad_from_apply",
 )

@@ -5,7 +5,7 @@ from math import factorial
 import numpy as np
 
 from ... import kernels as k
-from ...backends import canonical_dtype
+from ...backends import array_dtype, canonical_dtype
 from ...backends.arrays import time_scan as time_scan
 from ...errors import Unsupported
 from ...ir import ask
@@ -69,7 +69,7 @@ def _step_inputs(transition, b, dt, *, matrix_input=False):
     return b, dt, working_precision(transition, b, dt)
 
 
-def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
+def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Operator, Array]:
     """Discretize ẋ = A x + B u by the bilinear (Tustin) transform with step dt.
 
     The discrete pair is Ā = (I − dt A/2)⁻¹ (I + dt A/2) and
@@ -106,7 +106,7 @@ def bilinear_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
         resolved = _dplr_resolved(denominator, u, w, value, rhs)
         return discrete, k.where(valid & solved & resolved, value, float("nan"))
     if isinstance(transition, Dense):
-        matrix = k.astype(transition.oriented(transition.matrix), dtype=dtype)
+        matrix = k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
         unit = identity(transition.shape[0], dtype=dtype)
         scaled = transition * half
         system = _eye(transition.shape[0], b) - half * matrix
@@ -121,7 +121,7 @@ def _lti_expm1(x):
     """Evaluate exp(x) − 1 accurately near zero."""
 
 
-def zoh_step(transition: Operator, b, dt) -> tuple[Operator, Array]:
+def zoh_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Operator, Array]:
     """Discretize ẋ = A x + B u exactly by zero-order hold with step dt.
 
     The discrete pair is Ā = exp(dt A) and B̄ = ∫₀^dt exp(s A) ds B, which is exact
@@ -183,15 +183,8 @@ def _double_covariance(pair):
 
 
 def _compose_doublings(pair, steps, backend):
-    if backend != "jax":
-        for _ in range(int(steps)):
-            pair = _double_covariance(pair)
-        return pair
-
-    from ...backends.jax_loops import checkpointed_repeat
-
     # 64² covers the doublings needed for products of finite float64 inputs.
-    return checkpointed_repeat(_double_covariance, pair, steps, group_size=64, groups=64)
+    return backend.checkpointed_repeat(_double_covariance, pair, steps, group_size=64, groups=64)
 
 
 def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array, Array]]:
@@ -226,7 +219,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
     """
     from array_api_compat import array_namespace
 
-    from ...backends import backend_of, canonical_dtype
+    from ...backends import backend_of
     from ...kernels.linalg import semisep_matrix_exponential
 
     if scaling not in ("auto", "none"):
@@ -243,7 +236,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
     drift, diffusion = k.astype(drift, dtype=dtype), k.astype(diffusion, dtype=dtype)
     xp = array_namespace(drift)
     if hasattr(dt, "shape"):
-        if len(dt.shape) not in (0, 1) or canonical_dtype(dt).kind == "c":
+        if len(dt.shape) not in (0, 1) or array_dtype(dt).kind == "c":
             raise ValueError("dt must be a real scalar or a one-dimensional array")
         nonnegative, finite_dt = dt >= 0, xp.isfinite(dt)
     else:
@@ -275,7 +268,7 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
     )
     status = xp.where((status == 0) & ~xp.isfinite(dt), int(Status.UNRESOLVED), status)
     diagnostics = Diagnostics(origin="van_loan_step")
-    backend = backend_of(drift).name
+    backend = backend_of(drift)
     if scaling == "auto":
         magnitude = xp.max(xp.abs(drift))
         unit = xp.where(magnitude > 0, magnitude, 1)
@@ -324,32 +317,19 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
         return transition, covariance
 
     def checked(interval, code):
-        if backend == "jax":
-            from ...backends.jax_loops import cond
-
-            def invalid(t):
-                missing = xp.full_like(drift, float("nan"))
-                return missing, missing
-
-            f, q = cond(code == 0, step, invalid, interval)
-        elif code == 0:
-            f, q = step(interval)
-        else:
+        def invalid():
             missing = xp.full_like(drift, float("nan"))
-            return missing, missing, code
+            return missing, missing
+
+        f, q = backend.cond(code == 0, lambda: step(interval), invalid)
         resolved = xp.all(xp.isfinite(f)) & xp.all(xp.isfinite(q))
         code = xp.where((code == 0) & ~resolved, int(Status.UNRESOLVED), code)
         return xp.where(code == 0, f, float("nan")), xp.where(code == 0, q, float("nan")), code
 
     if not len(dt.shape):
         f, q, status = checked(dt, status)
-    elif backend == "jax":
-        from ...backends.jax_loops import map_slices
-
-        f, q, status = map_slices(checked, dt, status, count=dt.shape[0])
     else:
-        rows = [checked(t, code) for t, code in zip(dt, status, strict=True)]
-        f, q, status = (xp.stack(column) for column in zip(*rows, strict=True))
+        f, q, status = backend.map_slices(checked, dt, status, count=dt.shape[0])
     return Result((f, q), status, diagnostics, _masked=True)
 
 

@@ -93,7 +93,9 @@ node per array operation and its cost in the diagram's own size symbols: here
 $n = 200$ and $m = 40$. Paste it into a Mermaid viewer to see the graph. The one
 factorization is the `cholesky` of the $m \times m$ core, $m^3/3$ flops, and the
 costliest node, the product $U^{\mathsf T} \Lambda^{-1} U$ that forms the core, is
-marked `hot`. Nothing of size $n \times n$ appears.
+marked `hot`. A `where` on the diagonal keeps zero or nonfinite entries out
+of the divisor. The solve still fails if any such entry occurs. Nothing of
+size $n \times n$ appears.
 
 ```python
 print(newton_direction.diagram(*stand_in))
@@ -104,49 +106,63 @@ flowchart LR
   v0["lam: f64[n]"]
   v1["U: f64[n, m]"]
   v2["g: f64[n]"]
-  v3["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
-  v4["constant<br/>-1"]
-  v5["transpose"]
-  v6["matmul<br/>m·n FLOPs"]
-  v7["eye"]
-  v8["getitem"]
-  v9["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
-  v10["matmul<br/>m²·n FLOPs"]:::hot
-  v11["add<br/>m² FLOPs"]
-  v12["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
-  v13["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
-  v14["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
-  v15["matmul<br/>m·n FLOPs"]
-  v16["div<br/>n FLOPs"]
-  v17["mul<br/>n FLOPs"]
-  v18["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
-  v19["output 0"]
-  v2 --> v3
+  v3["isfinite<br/>n FLOPs"]
+  v4["constant<br/>0"]
+  v5["ne<br/>n FLOPs"]
+  v6["logical_and<br/>n FLOPs"]
+  v7["constant<br/>1"]
+  v8["where<br/>n FLOPs"]
+  v9["div<br/>n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v10["constant<br/>-1"]
+  v11["transpose"]
+  v12["matmul<br/>m·n FLOPs"]
+  v13["eye"]
+  v14["getitem"]
+  v15["div<br/>m·n FLOPs<br/>! unresolved<br/>! positive_definite"]
+  v16["matmul<br/>m²·n FLOPs"]:::hot
+  v17["add<br/>m² FLOPs"]
+  v18["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+  v19["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v20["solve_triangular<br/>m² FLOPs<br/>! unresolved"]
+  v21["matmul<br/>m·n FLOPs"]
+  v22["div<br/>n FLOPs"]
+  v23["mul<br/>n FLOPs"]
+  v24["add<br/>n FLOPs<br/>! unresolved<br/>! positive_definite<br/>! finite<br/>! residual"]
+  v25["output 0"]
   v0 --> v3
-  v1 --> v5
-  v5 --> v6
+  v0 --> v5
+  v4 --> v5
   v3 --> v6
+  v5 --> v6
+  v6 --> v8
   v0 --> v8
-  v1 --> v9
+  v7 --> v8
+  v2 --> v9
   v8 --> v9
-  v5 --> v10
-  v9 --> v10
-  v7 --> v11
-  v10 --> v11
+  v1 --> v11
   v11 --> v12
-  v12 --> v13
-  v6 --> v13
-  v12 --> v14
-  v13 --> v14
+  v9 --> v12
+  v8 --> v14
   v1 --> v15
   v14 --> v15
+  v11 --> v16
   v15 --> v16
-  v0 --> v16
-  v4 --> v17
+  v13 --> v17
   v16 --> v17
-  v3 --> v18
   v17 --> v18
   v18 --> v19
+  v12 --> v19
+  v18 --> v20
+  v19 --> v20
+  v1 --> v21
+  v20 --> v21
+  v21 --> v22
+  v8 --> v22
+  v10 --> v23
+  v22 --> v23
+  v9 --> v24
+  v23 --> v24
+  v24 --> v25
   classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 ```
 

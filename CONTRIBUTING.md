@@ -10,24 +10,24 @@ the repository.
 
 ## Setting up
 
-Structax uses [uv](https://docs.astral.sh/uv/). Clone the repository and run the fast
-suite; uv creates the environment on the first run.
+Structax uses [uv](https://docs.astral.sh/uv/). Run the development checks after cloning.
+uv creates the environment on the first run.
 
 ```sh
 git clone https://github.com/nkiyohara/structax
 cd structax
-uv run pytest
+uv run --inexact python scripts/run_tests.py smoke
 ```
 
 | What | Command |
 |---|---|
-| The fast suite, with a smoke run of the fuzzer | `uv run pytest` |
+| The default suite, with a smoke run of the fuzzer | `uv run pytest` |
 | Lint and formatting | `uvx ruff check .` and `uvx ruff format --check .` |
-| PyTorch | `uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu`, then `uv run --no-sync pytest -k torch` |
+| PyTorch | `uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu`, then `uv run --no-sync pytest -m 'torch and not slow'` |
 | Flax | `uv run --extra flax pytest tests/backends/test_flax_interop.py` |
 | Every code block of the README and the site | see [Documentation](#documentation) |
-| The full fuzzer and the benchmark checks | `uv run pytest -m slow` |
-| More fuzzer seeds | `STRUCTAX_FUZZ=1000 uv run pytest -m slow tests/rules/test_fuzz.py` |
+| The extra fuzzer seeds and benchmark checks | `uv run pytest -m slow` |
+| More fuzzer seeds | `STRUCTAX_FUZZ=1000 uv run pytest -m "" tests/rules/test_fuzz.py` |
 | Timings against dense JAX | `uv run python -m benchmarks.run` |
 | Lean | see [Lean proofs](#lean-proofs) |
 
@@ -46,9 +46,43 @@ Full column fuzzers, large size checks, complete application examples and additi
 also be dispatched manually. Preserve the original cases when adding a smaller
 representative, and check both collections with `uv run pytest --collect-only -q -m ""`.
 
-To reproduce the four-worker Python job, use
-`uv run pytest -n 4 --dist worksteal -q --durations=60` in an environment without
-PyTorch. Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
+CI compares committed tests before installing project dependencies. Reproduce it with
+`git show BASE:scripts/check_test_contracts.py | python3 -I - BASE HEAD`, replacing
+`BASE` with the base commit. The check reads Git objects and never imports the
+candidate tests. It blocks removed tests and literal cases, wider numeric tolerances,
+new skips and selected weaker assertions. It also reports changes that need context,
+including computed bounds and edits to shared test infrastructure. A rename can
+look like removal. Coordinate intentional contract changes with the code owner
+and keep a regression test for the original behavior. Review the workflow itself
+when it changes, since it selects the comparison revision and runs the check.
+On version branch pushes the comparison starts at the common ancestor with
+`main`. When GitHub supplies a previous head, the same checker also compares
+the two branch revisions to catch changes to newly added tests. The cumulative
+review notes appear in the workflow summary. For the migration from
+v0.3 the summary separately lists all changes before enforcement began.
+
+Each CI producer checks its mandatory test cases against the candidate list.
+The required `architecture` job requires all slow suites and reads eight JUnit reports on a separate
+runner using the base revision's case list. The five Python versions must each
+run the regular fuzz cases. The other reports cover PyTorch, optional integrations
+and Lineax. Missing, skipped, duplicate and unsuccessful cases fail the check.
+This establishes what the runner reported. A test still needs an independent
+expected value or a control that would fail if the behavior disappeared.
+
+For a short edit cycle, run the smoke command above and the affected modules
+or node IDs, for example `uv run --inexact pytest -qx tests/core/test_factor.py`.
+The smoke tests exercise operator laws, error handling, reuse, JIT and gradients,
+extension contracts and an exhaustive planner comparison. Keep the complete
+checks for integration.
+
+Each Python version runs three jobs. Use
+`uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
+in an environment without PyTorch to reproduce one. Substitute `operators`
+for the core, algebra, e-graph and structured operator tests, or `remaining`
+for everything else except the documentation job. The last group includes
+new test directories automatically. A version passes when all its groups pass.
+
+Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
 to avoid nested CPU thread pools. Worker cleanup retains reusable plans and JAX executables
 while resident memory stays below 2 GiB, then clears the caches at module boundaries.
 Workers share an ephemeral compilation cache, created empty for each pytest session
@@ -65,7 +99,7 @@ page explains the design for users. This is the map of the code, under `src/stru
 | Queries | `queries.py` | Quantities of an operator: `inv(K) @ b`, `log det K`, `diag(inv(K))`. |
 | Properties | `properties.py` | The user's promises, such as `positive_definite`. |
 | Tensor networks | `algebra/` | Typed tensor spaces, `einsum` and the NumPy-style builders, as canonical contractions of stored arrays, with their forward and reverse derivatives. |
-| Rules | `rules/`, `structures/` and `functions/` | Small general facts, of seven kinds: rewrite, factorization, reduction, fact, equivalence, derivative and tangent. `structures/` holds the structured families, such as block-banded, semiseparable and tensor operators, with their rules; `functions/` holds spectral, polar, pencil and matrix-function queries. |
+| Rules | `rules/`, `generic/`, `families/` and `functions/` | Rules declare identities and numerical methods. Each family provides its own operators, rules, kernels and codecs. `structures.py` lists the public builders. |
 | Programs | `ir/` | A rule body runs once on symbolic values, and what it does is recorded as a list of kernel instructions. Running, costing, explaining and proving a plan all read the program. |
 | Kernels | `kernels/`, `backends/` | The numerical instructions, and their implementations for JAX, NumPy and PyTorch. |
 | E-graph | `egraph/` | Classes of equal operators: every form a rewrite or an equivalence produces joins the class of the original, so a query on one representation can be answered through another. |
@@ -107,7 +141,7 @@ how to write one.
 - When a rule can apply to one of several parts, such as which term of a sum is the
   update, declare `choices`. Each choice is costed like any other candidate, and
   `explain` names the part it took.
-- Give the rule a `proof` (a Lean theorem name) and, for a published method, a
+- Give an algebraic rule a `proof` (a Lean theorem name) and, for a published method, a
   `reference` in the form "Author, *Title*, venue year", with a DOI or arXiv link.
 - The first paragraph of the rule's docstring is its statement: `explain` prints it,
   and the rules page lists its first sentence. State the fact, not the code.
@@ -122,9 +156,10 @@ theorem counts in the README and on the Lean proofs page if they change;
 
 ## Adding an operator
 
-A new kind of operator is one class and its rules, in one place: a leaf class in
-`operators/` for a general kind, or its own module under `structures/`, as
-`structures/tensor_trains.py` does for tensor trains. Give it a builder in the public API, an entry on the matching page of the API
+Keep the operator class and its rules together under `families/<name>/`.
+For example, see `families/tensor_train/tensor_trains.py`. Declare direct
+prerequisites in `families/families.toml`. Give it a builder in the public API,
+an entry on the matching page of the API
 reference under `docs/reference/`, and an example if it is the reason someone would use
 Structax. Every name in `stx.__all__` must appear in the reference;
 `tests/architecture/test_readme.py` checks this.
@@ -134,22 +169,40 @@ end on one case, with its tests green, before adding rules on top of it.
 
 ## Lean proofs
 
-Every default rule cites a Lean 4 theorem, in the library under `lean/` or in Mathlib;
-the README and the Lean proofs page give the counts. `interop.lean.prove(plan, root)`
-emits plan certificates for the exact steps of a plan. To build the library and check
-the source a plan emits:
+The [rule inventory](docs/concepts/rules-and-theorems.md) distinguishes
+theorem references from numerical proposals. `interop.lean.prove(plan)`
+uses the packaged index to emit source and identify gaps. Compile the
+source separately to check it. To inspect changed Lean sources directly, pass
+`lean_root=Path("lean")`. After editing the library, regenerate the index and
+check the source a plan emits.
 
 ```sh
 cd lean
 lake exe cache get
-lake build
 cd ..
-uv run pytest -m slow tests/architecture/test_lean.py
+uv run --inexact python scripts/theorem_index.py
+uv run --inexact pytest -m "" tests/architecture/test_lean.py
 ```
+
+Commit the regenerated index. CI repeats the build with `--check` and compares
+the source digest, toolchain, Mathlib revision, and public theorem declarations.
+It also runs `python3 scripts/check_distribution.py dist` after `uv build` in
+a clean checkout. This checks both archives and runs a proof example using
+only the installed wheel and its dependencies.
 
 The library stays free of `sorry`, `admit` and new axioms. The
 [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) page
 explains what the theorems state.
+
+For [release verification](ARCHITECTURE.md#verification-requirements-for-v040),
+retain the inputs, conclusions and failure cases of the fixed workloads.
+Write reference statements from the original queries independently of the
+translator. Review changes to the comparator, premises, toolchain and
+allowed axioms. Record the evidence for each public output and path using
+the [verification table](docs/concepts/lean-proofs.md#verification-paths).
+Include the reason for any gap. Only claim the derivative or error bound
+that was checked. CI and publication require successful JUnit results for
+each mandatory Lean case, including controls with a broken or absent checker.
 
 ## Documentation
 
@@ -221,7 +274,8 @@ Write for people: short sentences, plain names, and no claim that something work
       touched those parts.
 - [ ] `uvx ruff check .` and `uvx ruff format --check .` are clean.
 - [ ] New behaviour has a test against an independent computation.
-- [ ] New rules have a `proof`, and a `reference` for a published method.
+- [ ] New algebraic rules name their supporting theorem. Numerical proposals
+      state their assumptions and checks. Published methods have a `reference`.
 - [ ] The README, the guides and the API reference match the public API.
 - [ ] The rules page and the figures are regenerated if they changed.
 - [ ] The change keeps the [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/).

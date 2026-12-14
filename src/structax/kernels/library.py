@@ -12,10 +12,9 @@ from types import CodeType, MappingProxyType
 from uuid import uuid4
 
 from ..backends import backend_of
-from ..backends.table import Capability, KernelTable
+from ..backends.table import EXECUTION_MODES, Capability, KernelTable
 from ..errors import Unsupported
 
-_MODES = ("eager", "compiled", "batched", "differentiated")
 _active = ContextVar("structax_kernel_binding", default=None)
 
 
@@ -84,7 +83,7 @@ class KernelSpec:
             raise ValueError("Expected a namespaced kernel ID")
         if type(self.version) is not int or self.version < 1:
             raise ValueError("Kernel version must be a positive integer")
-        if not self.modes or not set(self.modes) <= set(_MODES):
+        if not self.modes or not set(self.modes) <= set(EXECUTION_MODES):
             raise ValueError(f"Invalid execution modes for {self.name}")
         fn = self.declaration
         if not all(callable(f) for f in (fn.result, fn.flops, fn.regions)):
@@ -134,6 +133,11 @@ def current_binding():
 
 class KernelRef(str):
     """An IR symbol retaining its provider and, for portable calls, its resolution."""
+
+    spec: KernelSpec
+    binding: "Binding | None"
+    library: "Kernels | None"
+    deferred: bool
 
     def __new__(cls, spec, binding=None, *, library=None, deferred=False):
         name = super().__new__(cls, spec.name)
@@ -217,11 +221,11 @@ class Kernels:
     def bind(self, backend, *, mode="eager", device=None, tf32=False):
         if isinstance(mode, tuple) and len(mode) == 1:
             mode = mode[0]
-        if mode not in _MODES and not (
+        if mode not in EXECUTION_MODES and not (
             isinstance(mode, tuple)
             and mode
             and len(set(mode)) == len(mode)
-            and set(mode).issubset(_MODES)
+            and set(mode).issubset(EXECUTION_MODES)
         ):
             raise ValueError(f"Unknown execution mode {mode!r}")
         native = backend.kernels
@@ -306,22 +310,12 @@ def _bind(library, backend, identity, mode, device, tf32):
         routines[name] = (
             partial(fn, backend=backend) if "backend" in signature(fn).parameters else fn
         )
-        requirements = [capabilities[n] for n in spec.requires]
-
-        def supported(request):
-            if request not in spec.modes or (
-                backend.name == "numpy" and request in ("compiled", "differentiated")
-            ):
-                return False
-            answers = [getattr(c, request) for c in requirements]
-            return False if False in answers else None if None in answers else True
-
-        capabilities[name] = Capability(
-            "region" if spec.region else "composite",
-            *(supported(m) for m in _MODES),
-            devices=frozenset({"cpu"}) if backend.name == "numpy" else None,
-            tf32=False if backend.name == "numpy" else None,
-            combinations=frozenset(spec.combinations),
+        capabilities[name] = Capability.composite(
+            backend.execution,
+            kind="region" if spec.region else "composite",
+            modes=spec.modes,
+            combinations=spec.combinations,
+            requirements=[capabilities[n] for n in spec.requires],
         )
     table = KernelTable(backend, routines, capabilities=capabilities, requires=dependencies)
     key = library.fingerprint, backend.name, _key(mode), device, tf32

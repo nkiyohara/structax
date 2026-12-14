@@ -8,3 +8,8 @@ rev = "v4.36.0"
 
 [[lean_lib]]
 name = "Structax"
+
+# The comparator writes its generated candidate here, outside the library.
+[[lean_lib]]
+name = "StructaxContracts"
+srcDir = ".lake/comparator"

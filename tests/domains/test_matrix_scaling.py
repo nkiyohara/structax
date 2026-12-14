@@ -197,6 +197,7 @@ def test_implicit_potential_and_plan_derivatives(backend, kind):
         np.testing.assert_allclose(reverse, fd, atol=5e-7)
 
 
+@pytest.mark.torch
 def test_torch_derivatives_need_no_backend_context():
     """The anchored Jacobian indexes on the marginals' backend, not the default one."""
     torch = pytest.importorskip("torch")
@@ -435,12 +436,12 @@ def test_scaling_uses_caller_planning_options(options):
 
 
 @pytest.mark.parametrize("code", (stx.Status.NOT_CONVERGED, stx.Status.UNRESOLVED))
-def test_scaling_preserves_failed_kernel_status(code):
-    with stx.use_backend("numpy"):
-        k = stx.dense(np.ones((2, 2)))
+def test_scaling_preserves_failed_kernel_status(backend, code):
+    with stx.use_backend(backend.name):
+        k = stx.dense(backend.array(np.ones((2, 2))))
         result = matrix_scaling.results(
-            kernel=stx.operators.Factored(k, k, np.int32(code)),
-            row_sums=np.ones(2),
-            col_sums=np.ones(2),
+            kernel=stx.operators.Factored(k, k, backend.array(np.array(code, dtype=np.int32))),
+            row_sums=backend.array(np.ones(2)),
+            col_sums=backend.array(np.ones(2)),
         )
         assert result.status == code

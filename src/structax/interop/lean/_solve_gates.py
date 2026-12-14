@@ -1,0 +1,272 @@
+"""Bind the solve kernel, original residual, status joins and public masks."""
+
+from dataclasses import dataclass
+from math import isnan
+
+import numpy as np
+
+from ... import checks
+from ... import kernels as k
+from ...errors import Unsupported
+from ...ir import Builder, Output, Program, Value
+from ...ir.layout import InputLayout, bind_inputs
+from ._kernel import Factors, Graph, require
+from ._tensor import _shape
+
+
+@dataclass(frozen=True)
+class Boundary:
+    diagonal: Value
+    divisor: Value
+    answer: Value
+    reapplied: Value
+    gates: str
+
+
+def _success(graph: Graph, condition: Value, columns) -> Value:
+    status, zero = graph.read(condition, "eq", 2)
+    require(
+        _shape(condition) == columns
+        and condition.dtype == np.dtype(bool)
+        and graph.literal(zero, np.dtype("int32")) == 0,
+        "status compared to OK",
+    )
+    return status
+
+
+@dataclass(frozen=True)
+class ResultGates:
+    subject: Value
+    guarded: Value
+    prior: Value
+    final: Value
+    reported: Value
+    mask: Value
+
+    def wires(self, graph: Graph, sites: dict[str, Value]) -> str:
+        """Flatten only pointwise maxima. Lean compares the four sets of sites."""
+        labels = {v: name for name, v in sites.items()}
+        require(len(labels) == len(sites), "distinct status observations")
+        columns = _shape(self.reported)
+
+        def leaves(v: Value) -> list[str]:
+            require(
+                _shape(v) in ((), columns)
+                and v.dtype == np.dtype("int32")
+                and v.per_column == (bool(v.shape) or v is self.final),
+                "status joins preserving the observation scope",
+            )
+            if v in labels:
+                return ["." + labels[v]]
+            if not columns and graph.defs[v].op == "max":
+                (scalar,) = graph.read(v, "max", 1)
+                require(scalar is self.final, "a reduction of the final scalar test")
+                return leaves(scalar)
+            lhs, rhs = graph.read(v, "maximum", 2)
+            require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
+            return leaves(lhs) + leaves(rhs)
+
+        ports = ((self.prior,), self.guarded.guards, (self.reported,), (self.mask,))
+        lists = ["[" + ", ".join(s for v in port for s in leaves(v)) + "]" for port in ports]
+        return "⟨" + ",\n    ".join(lists) + "⟩"
+
+
+def result_gates(graph: Graph, record: Output, shape: tuple[int, ...], dtype) -> ResultGates:
+    """Read the actual result. Its finite test must observe exactly the masked subject."""
+    v = record.value
+    if not isinstance(v, Value):
+        raise Unsupported("Expected a single array result")
+    condition, guarded, sentinel = graph.read(v, "where", 3)
+    subject = graph.unguard(guarded)
+    columns = shape[1:]
+    nan = graph.literal(sentinel, dtype)
+    require(
+        _shape(v) == _shape(guarded) == shape
+        and v.dtype == guarded.dtype == dtype
+        and v.guards == tuple(dict.fromkeys((*condition.guards, *guarded.guards)))
+        and guarded.guards[:-1] == subject.guards
+        and type(nan) is float
+        and isnan(nan),
+        "one final guard with a NaN failure mask",
+    )
+    final = guarded.guards[-1]
+    (test,) = graph.read(final, "check", 1, otherwise=2)
+    ok, finite, skip = graph.read(test, "where", 3)
+    mask = _success(graph, condition, columns)
+    prior = _success(graph, ok, columns)
+    require(
+        final.per_column
+        and test.dtype == np.dtype(bool)
+        and _shape(test)
+        == _shape(final)
+        == _shape(mask)
+        == _shape(prior)
+        == _shape(record.status)
+        == columns
+        and graph.literal(skip, np.dtype(bool)) is True,
+        "the final finite check and status for that output",
+    )
+    with Builder((subject,), default_dtype=dtype) as trace:
+        holds = k.isfinite(subject)
+        if columns:
+            holds = k.all(holds, axis=(0,))
+        expected = k.logical_and(True, holds)
+    graph.match(trace, ((expected, finite),))
+    return ResultGates(subject, guarded, prior, final, record.status, mask)
+
+
+def _metrics(
+    graph: Graph,
+    program: Program,
+    layout: InputLayout,
+    x: Value,
+    b: Value,
+    record: Output,
+    residual: Value,
+) -> Value:
+    """Find the original action by matching all outputs of the scaled norm computation."""
+    names = ("backward_error", "residual_norm", "rhs_norm")
+    require(tuple(name for name, _ in record.diagnostics) == names, "per-column solve diagnostics")
+    ax = Value(b.shape, b.dtype)
+    with Builder((*program.inputs, x, ax), default_dtype=b.dtype) as trace:
+        a = bind_inputs(layout, program.inputs).operator.operand
+        metrics = checks.backward_error_metrics(ax, x, b, a.norm_bounds().lower)
+        valid = metrics[0] <= checks.tolerance(int(b.shape[0]), b.dtype)
+    pairs = tuple((ref, out) for ref, (_, out) in zip(metrics, record.diagnostics, strict=True))
+    return graph.match(trace, (*pairs, (valid, residual)), holes=(ax,))[ax]
+
+
+def _signals(graph: Graph, sites: dict[str, Value], output: ResultGates) -> str:
+    codes = {code: name for name, code in sites.items()}
+    guarded, reported, mask = output.guarded, output.reported, output.mask
+    columns = _shape(guarded)[1:]
+
+    names: dict[Value, str] = {}
+    lines = []
+
+    def status(v: Value) -> str:
+        if v in names:
+            return names[v]
+        require(
+            _shape(v) in ((), columns)
+            and v.per_column == bool(v.shape)
+            and v.dtype == np.dtype("int32"),
+            "a scalar or column status",
+        )
+        if v not in codes:
+            lhs, rhs = graph.read(v, "maximum", 2)
+            require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
+            term = f"max {status(lhs)} {status(rhs)}"
+        else:
+            name = codes[v]
+            flag = "t." + {"finiteSolve": "finite", "upper": "pivots"}.get(name, name)
+            if name == "finiteSolve":
+                flag = f"(if {status(output.prior)} = 0 then {flag} else true)"
+            term = f"if {flag} then 0 else 2"
+        names[v] = result = f"s{len(names)}"
+        lines.append(f"  let {result} : ℕ := {term}")
+        return result
+
+    require(_shape(mask) == _shape(reported) == columns, "column status and mask")
+    guard = status(guarded.guards[0])
+    for code in guarded.guards[1:]:
+        guard = f"(max {guard} {status(code)})"
+    lines.append(f"  ({guard}, {status(reported)}, {status(mask)})")
+    return "\n".join(lines)
+
+
+def verify_positive(trace: Builder, holds: Value) -> Value:
+    return trace.emit("verify", holds, property="positive_definite", otherwise=3)[0]
+
+
+def _kernel_tests(
+    graph: Graph, f: Factors, d: Value, sites: dict[str, Value]
+) -> tuple[Value, Value]:
+    """Check the protected divisor and the numerical tests on the actual factors."""
+    candidates = [
+        i.inputs[0]
+        for i in graph.body
+        if i.op == "getitem"
+        and graph.defs.get(i.inputs[0])
+        and graph.defs[i.inputs[0]].op == "where"
+    ]
+    require(len(candidates) == 1, "one protected row divisor")
+    divisor = candidates[0]
+    require(f.guarded.guards == (sites["base"], sites["factors"]), "shared factor guards")
+    pivots = ("upper",) if f.rows is not None else ("lower", "upper")
+    required = (*f.guarded.guards, *(sites[name] for name in pivots))
+    require(f.solution.guards == required, "all substitution checks")
+    diagonal = d
+    pairs: list[tuple[Value, Value]] = []
+    with Builder((d, f.core, f.packed, f.guarded), default_dtype=d.dtype) as trace:
+        nonzero = k.logical_and(k.isfinite(d), k.ne(d, 0))
+        safe = k.where(nonzero, d, 1)
+        base = trace.emit("check", k.all(nonzero), otherwise=2)[0]
+        finite = k.all(k.isfinite(f.packed))
+        diag = k.abs(k.diagonal(f.guarded))
+        if f.rows is not None:
+            factors = trace.emit("check", finite, otherwise=2)[0]
+            scale = k.max(k.abs(k.triu(f.guarded)), axis=1)
+        else:
+            real = k.eq(k.imag(d), 0)
+            positive = k.all(k.logical_and(k.logical_and(k.isfinite(d), d > 0), real))
+            base = k.maximum(base, verify_positive(trace, positive))
+            factors = k.where(k.all(k.isfinite(f.core)), verify_positive(trace, finite), 2)
+            require(
+                f.intermediate is not None
+                and f.intermediate.guards == (*f.guarded.guards, sites["lower"]),
+                "guarded forward substitution",
+            )
+            lower = k.abs(k.tril(f.guarded))
+            scale = k.max(lower, axis=0)
+            forward = checks.resolved(diag, k.max(lower, axis=1))
+            left = trace.emit("check", forward, otherwise=2)[0]
+            # The promised diagonal also carries a nonnegative check on reapplication.
+            action = [
+                i.inputs[0] for i in graph.body if i.op == "getitem" and i.inputs[0] is not divisor
+            ]
+            require(len(action) == 1 and graph.unguard(action[0]) is d, "the original diagonal")
+            diagonal = action[0]
+            valid = k.all(k.logical_and(k.logical_and(d >= 0, real), k.isfinite(d)))
+            check = trace.emit("check", valid, otherwise=3)[0]
+            expected = trace.emit("guard", d, check)[0]
+            pairs.extend(((left, sites["lower"]), (expected, diagonal)))
+        upper = trace.emit("check", checks.resolved(diag, scale), otherwise=2)[0]
+    pairs.extend(
+        [
+            (safe, divisor),
+            (base, sites["base"]),
+            (factors, sites["factors"]),
+            (upper, sites["upper"]),
+        ]
+    )
+    graph.match(trace, tuple(pairs))
+    return diagonal, divisor
+
+
+def boundary(
+    graph: Graph,
+    program: Program,
+    layout: InputLayout,
+    factors: Factors,
+    d: Value,
+    b: Value,
+    record: Output,
+    *,
+    joint: bool = False,
+) -> Boundary:
+    output = result_gates(graph, record, _shape(b), b.dtype)
+    x = graph.unguard(output.subject)
+    names = ["base", "factors"]
+    if factors.rows is None:
+        names.append("lower")
+    names.extend(("upper", "residual", "finiteSolve"))
+    require(len(output.guarded.guards) == len(names), "all solve checks")
+    sites = dict(zip(names, output.guarded.guards, strict=True))
+    residual = sites["residual"]
+    require(residual.per_column and _shape(residual) == _shape(b)[1:], "a per-column residual")
+    (holds,) = graph.read(residual, "check", 1, otherwise=2)
+    reapplied = _metrics(graph, program, layout, x, b, record, holds)
+    diagonal, divisor = _kernel_tests(graph, factors, d, sites)
+    gates = output.wires(graph, sites) if joint else _signals(graph, sites, output)
+    return Boundary(diagonal, divisor, x, reapplied, gates)

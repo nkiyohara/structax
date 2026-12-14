@@ -6,6 +6,7 @@ what a body uses besides kernels.
 """
 
 from collections.abc import Callable
+from contextvars import Token
 from dataclasses import replace
 from fractions import Fraction
 from math import prod
@@ -16,11 +17,13 @@ import numpy as np
 from .. import kernels
 from ..backends import backend_of, working_dtype
 from ..errors import Unsupported
-from ..fields import array_leaves, literal_key
-from ..kernels.declare import active_builder
+from ..fields import array_leaves, literal_key, map_leaves
+from ..kernels import Poly
+from ..kernels.declare import ProgramBuilder, active_builder
 from ..kernels.library import current_binding
 from ..limits import ExecutionCost, Limits, price_cost
 from ..operators import Operator
+from ..operators.guarded import diagonal_checks
 from ..properties import Property
 from ..queries import Apply, Query
 from ..result import DIAGNOSTIC_FIELDS, DiagnosticName, Status
@@ -79,6 +82,7 @@ class Builder:
         verify_residuals: bool = True,
         limits: Limits = Limits(),
         dense_entry_limit: int | None = None,
+        preserve_alternatives: bool = False,
     ):
         self.symbolic = symbolic
         self.binding = (
@@ -91,19 +95,20 @@ class Builder:
         self.verify_residuals = verify_residuals
         self.limits = limits
         self.dense_entry_limit = dense_entry_limit
-        self.body = []
-        self.holes = []
-        self.verified = []
-        self.certificates = []
-        self.diagnostics = {}
-        self.held = {}
-        self.norm_direction = None
-        self._known = {}
-        self.outlines = {}
-        self._defined = {}
+        self.preserve_alternatives = preserve_alternatives
+        self.body: list[Instruction] = []
+        self.holes: list[tuple[Query, Value | tuple[Value, ...], bool, int | Poly]] = []
+        self.verified: list[tuple[Operator, Property]] = []
+        self.certificates: list[tuple[Operator, Property, Value]] = []
+        self.diagnostics: dict[DiagnosticName, Value] = {}
+        self.held: dict[str, Value] = {}
+        self.norm_direction: Value | None = None
+        self._known: dict[tuple, tuple[Value, ...]] = {}
+        self.outlines: dict[tuple, OutlinedBody] = {}
+        self._defined: dict[Value, int] = {}
         self._define(self.inputs)
-        self._outer = None
-        self._tokens = []
+        self._outer: Builder | None = None
+        self._tokens: list[tuple[Token[ProgramBuilder], tuple[dict[Value, int], ...]]] = []
 
     def __enter__(self):
         parent = active_builder.get(None)
@@ -139,7 +144,15 @@ class Builder:
         key = (function, function.algorithm_id, signature, literal_key(options))
         if key not in self.outlines:
             params = tuple(Value(shape, dtype) for dtype, shape in signature)
-            child = Builder(params, default_dtype=self.default_dtype, limits=self.limits)
+            child = Builder(
+                params,
+                default_dtype=self.default_dtype,
+                limits=self.limits,
+                binding=self.binding,
+                dense_entry_limit=self.dense_entry_limit,
+                preserve_alternatives=self.preserve_alternatives,
+                verify_residuals=self.verify_residuals,
+            )
             child.outlines = self.outlines
             with child:
                 value = function.__wrapped__(*params, **options)
@@ -165,6 +178,9 @@ class Builder:
         one was emitted before, a new instruction's otherwise. Shapes, dtypes and work
         come from the kernel named `op`, and each output inherits the guards of every
         input, so a value always carries the conditions of all it was computed from."""
+        return self._emit(op, inputs, static, safety_mask=False)
+
+    def _emit(self, op, inputs, static, *, safety_mask):
         if isinstance(op, kernels.KernelRef):
             binding = self.binding or op.binding
             if binding is not None:
@@ -213,13 +229,15 @@ class Builder:
             v if isinstance(v, (Value, Region)) else self.constant(v, like) for v in inputs
         )
         if self._outer is not None and not any(v in self._defined for v in dependencies(operands)):
-            return self._outer.emit(op, *operands, per_column=per_column, **static)
+            return self._outer._emit(
+                op, operands, dict(static, per_column=per_column), safety_mask=safety_mask
+            )
         options = tuple(sorted(static.items()))
         if op == "constant":
             scalar = np.asarray(static["value"], dtype=static["dtype"])
             key = op, operands, scalar.dtype, scalar.shape, scalar.tobytes()
         else:
-            key = op, operands, literal_key(options) if options else (), per_column
+            key = op, operands, literal_key(options) if options else (), per_column, safety_mask
         if key not in self._known:
             descriptions, work = kernels.describe(
                 op, *operands, default_dtype=self.default_dtype, **static
@@ -259,7 +277,9 @@ class Builder:
             )
             self._known[key] = outputs
             self._define(outputs)
-            self.body.append(Instruction(op, operands, options, outputs, work))
+            self.body.append(
+                Instruction(op, operands, options, outputs, work, safety_mask=safety_mask)
+            )
         return self._known[key]
 
     def _flipped_guard(self, guard, shape, flip_columns):
@@ -301,6 +321,7 @@ class Builder:
             verify_residuals=self.verify_residuals,
             limits=self.limits,
             dense_entry_limit=self.dense_entry_limit,
+            preserve_alternatives=self.preserve_alternatives,
         )
         child._outer = self
         with child:
@@ -348,6 +369,8 @@ class Builder:
             rhs = query.vector.shape
             if len(rhs) == 2 and rhs[0] == query.operator.shape[1]:
                 shape = (query.operator.shape[0], rhs[1])
+                if isinstance(result, tuple):
+                    raise ValueError("A matrix action must have exactly one output")
                 if result.shape != shape:
                     result = result.reshape(shape)
         return result
@@ -427,7 +450,9 @@ def project(program, results):
 
 def operand_bytes(value):
     """Logical bytes in an array operand. Keys have backend-specific opaque storage."""
-    return 0 if value.dtype == "key" else prod(map(int, value.shape)) * value.dtype.itemsize
+    return (
+        0 if value.dtype == "key" else prod(map(int, value.shape)) * np.dtype(value.dtype).itemsize
+    )
 
 
 def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, kernel_flops=()):
@@ -446,18 +471,7 @@ def estimated_seconds(target, flops, operand_bytes, instructions, *, depth=0, ke
         depth=measured(depth),
         kernel_flops=tuple((name, measured(amount)) for name, amount in kernel_flops),
     )
-    value = price_cost(target, cost)
-    try:
-        if isinstance(value, (bool, np.bool_)):
-            raise TypeError("Expected seconds")
-        if isinstance(value, np.generic):
-            value = value.item()
-        seconds = Fraction(value)
-    except (TypeError, ValueError, OverflowError) as error:
-        raise ValueError("A target must estimate finite, nonnegative seconds") from error
-    if seconds < 0:
-        raise ValueError("A target must estimate finite, nonnegative seconds")
-    return seconds
+    return price_cost(target, cost)
 
 
 def target_time(target, body, work):
@@ -523,12 +537,28 @@ def variation(body, inputs, *, recomputed=frozenset()):
     """The values reached from varying inputs, and any factorization or iteration they reach.
     A kernel's outputs all vary when any of its inputs, or any result of its regions, varies.
 
-    `recomputed` are the forms that a derivative declared with `holds_forms=False`
+    `recomputed` are the forms that a derivative declared with `differentiates_forms=True`
     recomputes from the varied inputs. A factorization that computes one of them is
     admitted; any other factorization, and every iteration, is reported."""
     allowed = set(live(body, recomputed)[0]) if recomputed else set()
     moving, forbidden = set(inputs), set()
     for ins in body:
+        if (program := ins.outlined) is not None:
+            varied = {
+                slot
+                for slot, actual in zip(program.inputs, ins.inputs, strict=True)
+                if actual in moving
+            }
+            if varied:
+                (record,) = program.results
+                results = tuple(record.leaves())
+                permitted = results if ins in allowed else ()
+                local, unsafe = variation(program.body, varied, recomputed=permitted)
+                forbidden.update(unsafe)
+                moving.update(
+                    out for out, value in zip(ins.outputs, results, strict=True) if value in local
+                )
+            continue
         declaration = kernels.declaration(ins.op)
         if declaration.kind == "iteration":
             depends = not moving.isdisjoint(dependencies(ins.inputs))
@@ -557,7 +587,10 @@ def variation(body, inputs, *, recomputed=frozenset()):
 
 def current() -> Builder:
     """The builder a rule body is recording into."""
-    return active_builder.get()
+    builder = active_builder.get()
+    if not isinstance(builder, Builder):
+        raise Unsupported("A rule needs a Structax program builder")
+    return builder
 
 
 def hold(name: str, value: Value) -> Value:
@@ -604,6 +637,14 @@ def require(holds: Value, otherwise: Status = Status.UNRESOLVED, *, per_column=F
     return current().emit("check", holds, otherwise=int(otherwise), per_column=per_column)[0]
 
 
+def verify_promises(a, result):
+    """Guard every result leaf with the checks recorded for its source operator."""
+    statuses = tuple(verify_promise(prop, part, holds) for prop, part, holds in diagonal_checks(a))
+    if not statuses:
+        return result
+    return map_leaves(result, lambda _, value: guard(value, *statuses))
+
+
 def verify_promise(property: Property, of: Operator, holds: Value, *, per_column=False) -> Value:
     """A status value that is `VIOLATED` where the values refute a promised property of
     `of`. The plan lists the property as verified instead of relied on."""
@@ -618,6 +659,16 @@ def verify_promise(property: Property, of: Operator, holds: Value, *, per_column
     )[0]
     builder.certificates.append((of, property, status))
     return status
+
+
+def checked_input(value: Value, valid: Value) -> Value:
+    """Substitute one before division or log where a separate check rejects the answer.
+
+    On every successful path the operand is unchanged. Only the numerical score of
+    the rule can bypass this mask. Execution, differentiation and limits see a where.
+    """
+    where = kernels.KernelRef(kernels.CORE.specs["where"])
+    return current()._emit(where, (valid, value, 1), {}, safety_mask=True)[0]
 
 
 def guard(value: Value, *statuses: Value, per_column=False) -> Value:

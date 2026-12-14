@@ -45,16 +45,6 @@ from .core import recognition as recognition
 from .forms import FactoredForm as FactoredForm
 from .forms import Factorization as Factorization
 
-
-def __getattr__(name):
-    if name == "core_rules":
-        from ..generic.catalog import core_rules
-
-        globals()[name] = core_rules
-        return core_rules
-    raise AttributeError(name)
-
-
 __all__ = [
     "Rule",
     "Pullback",
@@ -63,7 +53,6 @@ __all__ = [
     "preconditioner",
     "Factorization",
     "FactoredForm",
-    "core_rules",
     "fact",
     "factorization",
     "reduction",

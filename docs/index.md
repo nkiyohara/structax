@@ -152,8 +152,8 @@ some for an array you already have.
 -   **More**
 
     Gaussian and Student-t models, curvature for second-order training, state-space
-    models and Riccati equations, adapters for Flax, Equinox, SciPy and Lineax, and a
-    Lean 4 theorem behind every rule.
+    models and Riccati equations, adapters for Flax, Equinox, SciPy and Lineax,
+    and optional Lean 4 verification for supported plans.
     [Distributions](guide/distributions.md) ·
     [State space and control](guide/state-space-and-control.md) ·
     [Lean proofs](concepts/lean-proofs.md)

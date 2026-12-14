@@ -80,6 +80,7 @@ def test_jax_differentiates_batched_compound_updates_under_jit():
     assert np.all(x.status == 0) and np.all(ld.status == 0)
 
 
+@pytest.mark.torch
 def test_torch_batches_compound_updates():
     torch = pytest.importorskip("torch")
     args = compound_update_inputs()

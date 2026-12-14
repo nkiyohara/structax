@@ -12,14 +12,25 @@ from . import canonical_dtype
 
 def map_batch(function, arguments, backend, *, sequential=False):
     """Map a pure scalar function over axis zero of every array in its arguments."""
-    from jax.tree_util import tree_flatten, tree_unflatten
 
-    arrays, inputs = tree_flatten(arguments)
+    # Native registries differ on whether None is a leaf. A batch consists
+    # only of tensors, but absent cotangents must survive the round trip.
+    def flatten(tree):
+        leaves, structure = backend.tree_flatten(tree)
+        present = tuple(leaf is not None for leaf in leaves)
+
+        def restore(values):
+            values = iter(values)
+            return structure.unflatten([next(values) if keep else None for keep in present])
+
+        return tuple(leaf for leaf in leaves if leaf is not None), restore
+
+    arrays, inputs = flatten(arguments)
     output = None
 
     def flat(*values):
         nonlocal output
-        leaves, definition = tree_flatten(function(*tree_unflatten(inputs, values)))
+        leaves, definition = flatten(function(*inputs(values)))
         output = definition
         return tuple(leaves)
 
@@ -33,7 +44,7 @@ def map_batch(function, arguments, backend, *, sequential=False):
         )
     else:
         raise ValueError(f"No program mapping policy for {backend.name!r}")
-    return tree_unflatten(output, values)
+    return output(values)
 
 
 def batch_implicit(backend, value, vjp, jvp, *, validate, empty):
@@ -52,9 +63,7 @@ def batch_implicit(backend, value, vjp, jvp, *, validate, empty):
 
     def derivative(function, mode, arguments):
         if arguments[0][0].shape[0] == 0:
-            from jax.tree_util import tree_map
-
-            return tree_map(zero, arguments[0] if mode == "reverse" else arguments[2])
+            return backend.tree_map(zero, arguments[0] if mode == "reverse" else arguments[2])
         validate(mode, arguments[0][0].shape[0])
         return map_batch(
             function, arguments, backend, sequential=backend.name == "torch" and mode == "forward"

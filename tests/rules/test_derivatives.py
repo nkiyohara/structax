@@ -435,7 +435,8 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     np.testing.assert_allclose(jax.jvp(objective, (0.0,), (1.0,))[1], jax.grad(reference)(0.0))
 
 
-def test_joint_samples_differentiate_the_root_chosen_by_both():
+@pytest.mark.parametrize("permuted", [True, False], ids=["shared-permutation", "shared-sqrt"])
+def test_joint_samples_differentiate_the_root_chosen_by_both(permuted):
     from structax import kernels
     from structax.families.diagonal import roots as factorizations
     from structax.ir import ask
@@ -461,27 +462,44 @@ def test_joint_samples_differentiate_the_root_chosen_by_both():
         return ask(stx.apply(factor, z))
 
     rules = stx.default_rules.without("sample_from_sqrt_factor").extend(permuted_root, draw)
+    # With both reductions present, sharing the unpermuted square root
+    # costs less. Exercise that policy and the pinned shared form separately.
+    if permuted:
+        rules = rules.without("sample_diagonal_congruence")
     keys = jax.random.split(jax.random.key(9))
     d = jnp.array([1.0, 2.0, 4.0])
 
-    def samples(d, joint):
+    def queries(d):
         a = stx.diag(d, stx.positive_definite)
-        one = stx.sample(a, keys[0])
-        if joint:
-            first, _ = stx.compute((one, stx.sample(a, keys[1], num_samples=2)), rules=rules)
-            return first
-        return stx.compute(one, rules=rules)
+        return stx.sample(a, keys[0]), stx.sample(a, keys[1], num_samples=2)
+
+    def samples(d):
+        return stx.compute(queries(d), rules=rules)
+
+    pair = queries(d)
+    plan = stx.plan(pair, rules=rules)
+    selected = {rule.name for rule in plan.rules_used}
+    if permuted:
+        assert {"permuted_root", "draw"} <= selected
+    else:
+        assert "sample_diagonal_congruence" in selected
+        assert "permuted_root" not in selected
 
     z = jax.random.normal(keys[0], (3,), dtype=d.dtype)
-    np.testing.assert_allclose(samples(d, False), jnp.sqrt(d) * z)
-    np.testing.assert_allclose(samples(d, True), jnp.sqrt(d) * z[::-1])
-    np.testing.assert_allclose(
-        jax.grad(lambda t: samples(t, True).sum())(d), z[::-1] / (2 * jnp.sqrt(d))
-    )
-
+    batch = jax.random.normal(keys[1], (3, 2), dtype=d.dtype)
+    np.testing.assert_allclose(stx.compute(pair[0], rules=rules), jnp.sqrt(d) * z)
+    if permuted:
+        z, batch = z[::-1], batch[::-1]
+    one, many = samples(d)
+    np.testing.assert_allclose(one, jnp.sqrt(d) * z)
+    np.testing.assert_allclose(many, jnp.sqrt(d)[:, None] * batch)
+    scale = 1 / (2 * jnp.sqrt(d))
+    np.testing.assert_allclose(jax.grad(lambda t: samples(t)[0].sum())(d), z * scale)
+    np.testing.assert_allclose(jax.grad(lambda t: samples(t)[1].sum())(d), batch.sum(1) * scale)
     direction = jnp.array([0.5, -0.2, 0.1])
-    _, tangent = jax.jvp(lambda t: samples(t, True), (d,), (direction,))
-    np.testing.assert_allclose(tangent, direction * z[::-1] / (2 * jnp.sqrt(d)))
+    _, (first, rest) = jax.jvp(samples, (d,), (direction,))
+    np.testing.assert_allclose(first, direction * z * scale)
+    np.testing.assert_allclose(rest, (direction * scale)[:, None] * batch)
 
 
 def test_sample_refuses_an_iteration_inside_its_selected_root():

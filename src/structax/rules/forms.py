@@ -446,13 +446,17 @@ def identity_weight(a):
 def _separated(operators: tuple[Operator, ...]) -> tuple[Operator, ...] | None:
     if not isinstance(operators, tuple) or len(operators) < 2:
         return None
-    parts = tuple(_congruence(operator) for operator in operators)
-    if not parts or any(part is None for part in parts):
+    first = _congruence(operators[0])
+    if first is None:
         return None
-    basis = parts[0][0]
-    if not all(same(part[0], basis) for part in parts):
-        return None
-    return basis, *(part[1] for part in parts)
+    basis, diagonal = first
+    diagonals = [diagonal]
+    for operator in operators[1:]:
+        part = _congruence(operator)
+        if part is None or not same(part[0], basis):
+            return None
+        diagonals.append(part[1])
+    return basis, *diagonals
 
 
 # The last part name repeats for every diagonal in this variable-length family.
@@ -526,5 +530,5 @@ def in_entry_template(result, template, producer):
     field_name = "matrix" if isinstance(template, Dense) else "values"
     entries = getattr(result, field_name)
     if result.orientation != template.orientation:
-        entries = template.oriented(result.oriented(entries))
+        entries = template.in_orientation(result.in_orientation(entries))
     return replace(template, **{field_name: as_original(entries, template.dtype)})

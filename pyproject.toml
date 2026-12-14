@@ -1,6 +1,6 @@
 [project]
 name = "structax"
-version = "0.3.3"
+version = "0.4.0.dev0"
 description = "Structured linear algebra, planned from the structure of the problem"
 readme = "README.md"
 license = "Apache-2.0"
@@ -40,6 +40,7 @@ flax = ["flax>=0.10"]
 
 [dependency-groups]
 dev = [
+    "filelock>=3.12",
     "equinox>=0.13.8",
     "import-linter>=2.17",
     "mypy>=2.4.1",
@@ -48,6 +49,7 @@ dev = [
     "pytest>=8",
     "pytest-xdist>=3.6",
     "ruff>=0.9",
+    "scipy-stubs>=1.17.1.5",
 ]
 docs = [
     "mkdocstrings-python>=1.16",
@@ -62,7 +64,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.sdist]
 exclude = ["lean/.lake"]
 
+[tool.hatch.build.targets.sdist.force-include]
+"src/structax/interop/lean/theorem_index.json" = "src/structax/interop/lean/theorem_index.json"
+
 [tool.hatch.build.targets.wheel.force-include]
+"src/structax/interop/lean/theorem_index.json" = "structax/interop/lean/theorem_index.json"
 "lean/Structax" = "structax/interop/_lean/Structax"
 "lean/Structax.lean" = "structax/interop/_lean/Structax.lean"
 "lean/lake-manifest.json" = "structax/interop/_lean/lake-manifest.json"
@@ -72,8 +78,11 @@ exclude = ["lean/.lake"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
-markers = ["slow: the full fuzzer and benchmark checks; run them with -m slow"]
-addopts = "--import-mode=importlib -m 'not slow'"
+markers = [
+    "slow: extra fuzzer seeds and benchmark checks; run them with -m slow",
+    "torch: requires PyTorch, including backend parameter cases",
+]
+addopts = "--strict-markers --import-mode=importlib -m 'not slow'"
 
 [tool.ruff]
 target-version = "py311"
@@ -102,19 +111,27 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Foundation and generic search use no native framework"
+name = "The foundation has no path to native frameworks"
 type = "forbidden"
-source_modules = [
-    "structax.errors", "structax.fields", "structax.result", "structax.limits",
-    "structax.planner.search", "structax.egraph",
-]
-forbidden_modules = ["jax", "jaxlib", "torch", "scipy"]
-allow_indirect_imports = true
+source_modules = ["structax.errors", "structax.fields", "structax.result", "structax.limits"]
+forbidden_modules = ["jax", "jaxlib", "torch", "scipy", "cupy", "tensorflow"]
+
+[[tool.importlinter.contracts]]
+name = "Only backend and interop adapters import native frameworks"
+type = "protected"
+protected_modules = ["jax", "torch", "scipy"]
+allowed_importers = ["structax.backends", "structax.interop"]
+
+[[tool.importlinter.contracts]]
+name = "Generic planning depends on contracts and shared calculus"
+type = "forbidden"
+source_modules = ["structax.planner", "structax.egraph", "structax.ir"]
+forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.preconditioning", "structax.integrations"]
 
 [[tool.importlinter.contracts]]
 name = "Optional integrations sit above their providers"
 type = "forbidden"
-source_modules = ["structax.families", "structax.generic", "structax.functions", "structax.rules", "structax.structures"]
+source_modules = ["structax.families", "structax.generic", "structax.functions", "structax.rules", "structax.structures", "structax.preconditioning"]
 forbidden_modules = ["structax.integrations", "structax.api.defaults"]
 
 [[tool.importlinter.contracts]]
@@ -126,4 +143,16 @@ modules = ["structax.families", "structax.functions", "structax.generic"]
 name = "Shared calculus is independent of provider catalogs"
 type = "forbidden"
 source_modules = ["structax.calculus"]
-forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.integrations", "structax.api.defaults"]
+forbidden_modules = ["structax.families", "structax.structures", "structax.functions", "structax.generic", "structax.preconditioning", "structax.integrations", "structax.api.defaults"]
+
+[[tool.importlinter.contracts]]
+name = "Only assembly and consumers may use preconditioning"
+type = "forbidden"
+source_modules = ["structax.generic", "structax.functions", "structax.families", "structax.integrations", "structax.rules"]
+forbidden_modules = ["structax.preconditioning"]
+
+[[tool.importlinter.contracts]]
+name = "Preconditioning only composes generic and family providers"
+type = "forbidden"
+source_modules = ["structax.preconditioning"]
+forbidden_modules = ["structax.functions", "structax.structures"]

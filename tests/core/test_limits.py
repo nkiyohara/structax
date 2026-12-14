@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.limits import ExecutionCost
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
@@ -18,7 +19,7 @@ def test_calibrate_target_returns_usable_rates(backend, dtype):
     assert math.isfinite(profile.flops_per_second) and profile.flops_per_second > 0
     assert math.isfinite(profile.bytes_per_second) and profile.bytes_per_second > 0
     assert math.isfinite(profile.instruction_seconds) and profile.instruction_seconds >= 0
-    assert profile.estimate(10, 10, 1) > 0
+    assert profile.price(ExecutionCost(10, 10, 1)) > 0
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2))
         plan = stx.plan(query, limits=stx.Limits(cost_model=profile))
@@ -59,6 +60,7 @@ def test_calibration_rejects_integer_dtype_and_implicit_jax_narrowing():
         stx.calibrate_hardware(backend="jax", dtype=np.float64, size=8)
 
 
+@pytest.mark.torch
 def test_calibration_accepts_torch_dtype():
     torch = pytest.importorskip("torch")
     profile = stx.calibrate_hardware(backend="torch", dtype=torch.float64, size=8, repeats=1)

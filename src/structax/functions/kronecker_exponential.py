@@ -171,7 +171,7 @@ def exponential_kron_residual(a: AppliedFunction, forms, vector):
         dense(
             kron_axis_exponential(
                 kernels.astype(
-                    weight * form.oriented(form.matrix), dtype=working_precision(a, vector)
+                    weight * form.in_orientation(form.matrix), dtype=working_precision(a, vector)
                 )
             )
         )

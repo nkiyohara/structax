@@ -4,6 +4,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 
 def test_no_ticket_identifiers_in_test_modules():
     root = Path(__file__).resolve().parents[1]
@@ -36,3 +38,59 @@ def test_test_filenames_describe_their_subject():
         for path in root.rglob("test_*.py")
         if opaque.intersection(path.stem.split("_"))
     ]
+
+
+def test_python_ci_partitions_the_suite_exactly_once():
+    import runpy
+
+    root = Path(__file__).resolve().parents[2]
+    targets = runpy.run_path(str(root / "scripts/run_tests.py"))["targets"]
+    includes = [Path(p) for suite in ("rules", "operators") for p in targets(suite)]
+    excludes = {Path(p.removeprefix("--ignore=")) for p in targets("remaining")}
+    docs = Path("tests/architecture/test_docs.py")
+    assert excludes == {*includes, docs}
+    assert len(includes) == len(set(includes))
+    assert all((root / p).is_dir() for p in includes)
+    assert all(p.parent == Path("tests") for p in includes)
+    assert (root / docs).is_file()
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [("torch", True), ("numpy", False), ("jax", False), ("torch_like", False)],
+)
+def test_backend_selection_ignores_test_names(value, expected):
+    from types import SimpleNamespace
+
+    from support.backends import pytest_collection_modifyitems
+
+    marks = []
+    item = SimpleNamespace(
+        nodeid="test_ordinary" if expected else "test_torch_in_name",
+        callspec=SimpleNamespace(params={"backend": value}),
+        add_marker=marks.append,
+    )
+    pytest_collection_modifyitems([item])
+    assert [mark.name for mark in marks] == (["torch"] if expected else [])
+
+
+@pytest.mark.parametrize(
+    "reports,expected",
+    [
+        ('<testcase classname="other" name="check"/>', "missing"),
+        ('<testcase classname="suite" name="check"><skipped/></testcase>', "skipped"),
+        ('<testcase classname="suite" name="check"><failure/></testcase>', "failure"),
+        ('<testcase classname="suite" name="check"><error/></testcase>', "error"),
+        ('<testcase classname="suite" name="check"/>' * 2, "passed, passed"),
+        ('<testcase classname="suite" name="check"><system-out/></testcase>', None),
+    ],
+)
+def test_required_case_needs_one_successful_execution(tmp_path, reports, expected):
+    import runpy
+
+    root = Path(__file__).resolve().parents[2]
+    violations = runpy.run_path(str(root / "scripts/check_test_results.py"))["violations"]
+    report = tmp_path / "results.xml"
+    report.write_text(f"<testsuites><testsuite>{reports}</testsuite></testsuites>")
+    issues = list(violations(report, {("suite", "check")}))
+    assert issues == ([] if expected is None else [f"suite::check: {expected}"])

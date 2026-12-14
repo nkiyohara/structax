@@ -217,14 +217,16 @@ def _solve_dplr(diagonal, off, rhs, lower):
             coefficient = coefficient + weight * _diagonal_entries(part, dtype, rhs)
         left = (
             k.concatenate(
-                tuple(weight * _cast(u.oriented(u.matrix), dtype) for weight, u, _ in updates),
+                tuple(
+                    weight * _cast(u.in_orientation(u.matrix), dtype) for weight, u, _ in updates
+                ),
                 axis=1,
             )
             if updates
             else k.zeros((width, 0), dtype=dtype, like=rhs)
         )
         right = (
-            k.concatenate(tuple(_cast(v.oriented(v.matrix), dtype) for _, _, v in updates))
+            k.concatenate(tuple(_cast(v.in_orientation(v.matrix), dtype) for _, _, v in updates))
             if updates
             else k.zeros((0, width), dtype=dtype, like=rhs)
         )
@@ -659,7 +661,7 @@ def _combine_direct_sum(a, kind):
             entries = []
             for w, t in zip(combined.weights, combined.terms, strict=True):
                 matrix = (
-                    _cast(t.oriented(t.matrix), a.dtype)
+                    _cast(t.in_orientation(t.matrix), a.dtype)
                     if isinstance(t, Dense)
                     else _diagonal_entries(t, a.dtype, like)[:, None] * unit
                 )

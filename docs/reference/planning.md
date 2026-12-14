@@ -30,6 +30,20 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 | [`Rules`](#structax.Rules), [`default_rules`](#structax.default_rules), [`rewrite`](#structax.rules.rewrite), [`factorization`](#structax.rules.factorization), [`reduction`](#structax.rules.reduction) | Rule sets and the decorators that declare a rule |
 | [`save_plan`](#structax.serialization.save_plan), [`load_plan`](#structax.serialization.load_plan) | A plan on disk, restored without searching again |
 
+## Optimization objective
+
+`compute`, `results`, `plan`, `cost` and `explain` default to
+`optimize="forward"`. For `optimize="joint"`, select the reverse work to
+price with `argnums=0` or `argnums=(0, 2)` on a decorated builder. Use
+`wrt=(K,)` for bound operands on a query. The [planning guide](../guide/planning-and-limits.md#choosing-the-optimization-objective)
+covers aliases, opaque dependencies and limits.
+
+`Plan.objective` records the request and selected slots. For joint plans,
+`Plan.joint_cost` and `Plan.cost().joint` report forward, reverse and total
+work plus estimated seconds when a hardware profile is supplied. For forward
+plans both are `None`. Supply `derivative` independently to inspect the
+derivative program.
+
 ## Answering queries
 
 `stx.compute` takes a query, a tuple, list or dict of queries, or a function that
@@ -297,20 +311,26 @@ with `errors="raise"` or `Result.unwrap()`, or for a failed integer or boolean a
       heading_level: 3
       show_root_full_path: false
 
-### `core_rules` { #structax.rules.core_rules }
-
-`structax.rules.core_rules` contains the shared inference rules. In v0.3.3
-the low-rank, Kronecker, periodic circulant and matrix function specializations
-moved to their providers. If you relied on them via `core_rules`, use
-`structax.default_rules` for the full installed selection. [Compose a library](../guide/extending.md) to bind rules, kernels
+Use `structax.default_rules` for the installed selection. [Compose a
+library](../guide/extending.md) to bind a smaller set of rules, kernels
 and codecs together.
 
-::: structax.rules.library.Library
+::: structax.default_library
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.rules.library.Provider
+::: structax.default_codecs
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.Library
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.Provider
     options:
       heading_level: 3
       show_root_full_path: false
@@ -406,6 +426,11 @@ and codecs together.
       show_root_full_path: false
 
 ## Persistence
+
+Version 0.4 uses format 2 for both operators and plans. Recreate older
+checkpoints from the original inputs. The loader rejects unsupported format
+versions before reconstructing records. Extension records require the same
+explicit provider library or codec selection used at save time.
 
 ::: structax.serialization
     options:

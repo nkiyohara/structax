@@ -7,7 +7,7 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax.structures.sparse_direct import SparseQR, analyze_sparse_qr, static_sparse
+from structax.families.sparse.direct import SparseQR, analyze_sparse_qr, static_sparse
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
@@ -160,6 +160,7 @@ def test_jax_implicit_derivatives(pinv, complex_values):
     )
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_torch_implicit_backward(complex_values):
     torch = pytest.importorskip("torch")

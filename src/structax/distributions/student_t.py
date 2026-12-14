@@ -1,6 +1,6 @@
 """Multivariate Student-t laws with a structured scale or inverse scale."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from math import log, pi
 from numbers import Real
@@ -11,13 +11,14 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
+from .._domain import sample_key
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..backends import backend_of, canonical_dtype, register_kinds
-from ..fields import Structured, array_leaves, static
+from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
+from ..fields import PyTreeNode, array_leaves, static
 from ..limits import Limits
 from ..methods import Method
-from ..operators import Operator, inv
+from ..operators import Array, Operator, inv, selection
 from ..operators.positive_scalars import positive_scalar
 from ..queries import Query, apply, quadratic_form, working_precision
 from ..result import Result, Status
@@ -26,10 +27,8 @@ from . import geometry
 from ._common import (
     _array,
     _density_result,
-    _key,
     _positive_operator,
     _result,
-    _selection,
     _unmeasured,
     _validate_method,
     _vector,
@@ -38,7 +37,7 @@ from .gaussian import Gaussian
 
 
 @dataclass(frozen=True, eq=False)
-class StudentT(Structured):
+class StudentT(PyTreeNode):
     """A Student-t distribution with scalar degrees of freedom and an operator scale.
 
     The operator holds the scale matrix or its inverse, as named by `parameterization`, and is
@@ -84,13 +83,13 @@ class StudentT(Structured):
                 (), dtype=working_precision(self.operator), like=arrays[0] if arrays else None
             )
         df = _array(df)
-        if canonical_dtype(df).kind == "c":
+        if array_dtype(df).kind == "c":
             raise TypeError("StudentT requires real degrees of freedom")
         if df.ndim:
             raise ValueError("df must be a scalar")
         if self.loc is not None:
             location = self.loc.value if isinstance(self.loc, Result) else self.loc
-            if canonical_dtype(location).kind == "c":
+            if array_dtype(location).kind == "c":
                 raise TypeError("StudentT requires a real location")
         object.__setattr__(self, "df", df)
 
@@ -246,7 +245,7 @@ class StudentT(Structured):
         """
         gaussian = self._gaussian()
         like = gaussian._parameter_result().value
-        key = _key(key, like)
+        key = sample_key(key, like)
         normal, mixing = kernels.split_key(key, count=2)
         loc, draw, parts = gaussian._sample(normal, num_samples, None)
         df, status = self._degrees()
@@ -264,7 +263,7 @@ class StudentT(Structured):
             self, operator=selected.operator, loc=selected._parameter, parameterization="scale"
         )
 
-    def condition_on_coordinates(self, indices, values) -> "StudentT":
+    def condition_on_coordinates(self, indices: Sequence[int], values: Array) -> "StudentT":
         """The conditional law of the other coordinates given ``x[indices] = values``.
 
         The result is again Student-t, with ν + |B| degrees of freedom for |B|
@@ -291,7 +290,8 @@ class StudentT(Structured):
         location = gaussian._parameter_result()
         if location.value.ndim != 1 or getattr(values, "ndim", 0) != 1:
             raise ValueError("StudentT conditioning requires one output")
-        A, B = _selection(remaining, n, location.value), _selection(observed, n, location.value)
+        A = selection(remaining, n, distinct=True, like=location.value)
+        B = selection(observed, n, distinct=True, like=location.value)
         scale = gaussian._covariance
         aa, bb, ab = A @ scale @ A.H, _positive_operator(B @ scale @ B.H), A @ scale @ B.H
         loc_a, loc_b = gaussian._compute((apply(A, location.value), apply(B, location.value)))

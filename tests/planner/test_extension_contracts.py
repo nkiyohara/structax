@@ -8,9 +8,9 @@ import pytest
 import structax as stx
 from structax.egraph import EGraph
 from structax.errors import RuleDefinitionError, RuleError, Unsupported
+from structax.generic.catalog import core_rules
 from structax.ir import Builder, Value
 from structax.operators import Dense, Diagonal, Product, Sum
-from structax.planner.preconditioners import choose
 from structax.queries import Apply
 from structax.rules import (
     FactoredForm,
@@ -81,8 +81,12 @@ def test_scoped_preconditioner_and_retained_factor():
         return stx.identity(a.shape[0])
 
     a = stx.dense(np.eye(3))
-    factory, op = choose(a, lambda f, c: f is proposal.body, providers=(proposal,))
-    assert factory is proposal.body and op.shape == (3, 3)
+    q = stx.solve(stx.assume(a, stx.positive_definite), np.ones(3), method=stx.CG())
+    rules = stx.default_rules.without("jacobi")
+    assert "no preconditioner" in stx.plan(q, rules=rules).explain()
+    selected = stx.plan(q, rules=rules.extend(proposal))
+    assert "preconditioner: Identity (proposal)" in selected.explain()
+    np.testing.assert_allclose(selected.results(q).unwrap(), np.ones(3))
     b = np.ones(3)
     trial = stx.plan((stx.solve(a, b), stx.solve(a, 2 * b)))
     lu = [w for w in trial.factorizations if w.producer and w.producer.name == "lu"]
@@ -125,7 +129,7 @@ def test_many_sorted_matching_and_bounded_product_gaps():
 
 def test_strict_union_and_numerical_equivalence_are_refused():
     a = stx.dense(np.eye(2))
-    graph = EGraph()
+    graph = EGraph(core_rules)
     i = graph.add(a)
     with pytest.raises(ValueError, match="storage"):
         graph.union(i, graph.add(stx.dense(np.eye(2))))
@@ -168,7 +172,7 @@ def test_metered_incidence_cuts():
 def test_symbolic_sum_uses_scalar_identity_and_emits_no_scalar_operations():
     a, b = stx.dense(np.eye(2)), stx.dense(np.ones((2, 2)))
     w = np.array(2.0)
-    graph = EGraph()
+    graph = EGraph(core_rules)
     grouped = Sum((w,), (Sum((1, 1), (a, b)),))
     flat = Sum((w, w), (b, a))
     other = Sum((w, w.copy()), (b, a))
@@ -181,10 +185,12 @@ def test_derivative_forms_and_theorem_spellings():
 
     for declare in (pullback, tangent):
         rule = declare(Apply, theorem="Demo.change", differentiates_forms=True)(lambda *args: None)
-        assert rule.differentiates_forms and not rule.holds_forms
+        assert rule.differentiates_forms
         assert rule.theorem == "Demo.change"
-        with pytest.raises(RuleDefinitionError):
-            declare(Apply, holds_forms=True, differentiates_forms=True)
+        with pytest.raises(RuleDefinitionError, match="differentiates_forms"):
+            declare(Apply, differentiates_forms=1)(lambda *args: None)
+        with pytest.raises(TypeError, match="holds_forms"):
+            declare(Apply, holds_forms=True)
 
 
 def test_distinct_portable_form_identities():
@@ -205,3 +211,22 @@ def test_distinct_portable_form_identities():
     writer, reader = _PlanCodec(rules), _PlanCodec(rules)
     assert reader.decode(writer.encode(left)) is left
     assert reader.decode(writer.encode(right)) is right
+
+
+def test_nested_linearizations_are_unambiguous_and_immutable():
+    def linearize(operator, fixed):
+        return operator
+
+    @reduction(Apply, linearize=linearize)
+    def direct(a: Dense, x):
+        return a.matrix @ x
+
+    hooks = Rules((direct,)).finalize().nested_linearizations
+    assert hooks == {Dense: linearize}
+    with pytest.raises(TypeError):
+        hooks[Dense] = None
+    conflicting = replace(direct, name="other", linearize=lambda op, fixed: fixed)
+    with pytest.raises(RuleDefinitionError, match="Conflicting linearizations"):
+        Rules((direct, conflicting)).finalize()
+    with pytest.raises(RuleDefinitionError, match="single operator type"):
+        Rules((replace(direct, body=lambda a, x: x),)).finalize()

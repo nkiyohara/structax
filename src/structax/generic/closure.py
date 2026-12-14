@@ -11,7 +11,6 @@ from . import (
     closure_sample,
     closure_updates,
 )
-from .closure_apply import original_action as original_action
 
 rules = (
     *closure_apply.rules,
@@ -21,7 +20,6 @@ rules = (
     *closure_sample.rules,
     *closure_updates.rules,
 )
-pending = ()
 
 
 def __getattr__(name):

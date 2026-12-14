@@ -60,6 +60,7 @@ from .derivatives import (
 from .factorizations import matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
+    coordinate_diagonal,
     diagonal_probe_samples,
     diagonal_xdiag,
     exchangeable_samples,
@@ -139,7 +140,7 @@ def dense_entries_tangent(query: DenseEntries, value: Array, d: Differential, *,
     """Take the directional derivative of every entry of the matrix."""
     a = query.operator
     if isinstance(a, Dense):
-        return d(lambda q: q.operator.oriented(q.operator.matrix))
+        return d(lambda q: q.operator.in_orientation(q.operator.matrix))
 
     def vary(f):
         return d(lambda q: f(matrix_subquery(q)))
@@ -241,6 +242,9 @@ def sketch_action_tangent(fixed, get_operator, d, vector, method):
 def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -> Array:
     """Estimate tr dA on the same fixed sketch bases as the reverse mode."""
 
+    if "basis" not in held:
+        return kernels.sum(_complete_tangent(query, d))
+
     def contraction(seed):
         pairs = sketch_pairs(query, held, seed)
         return d(
@@ -260,6 +264,13 @@ def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -
     return real + 1j * contraction(1j) if value.dtype.kind == "c" else real
 
 
+def _complete_tangent(query, d):
+    return coordinate_diagonal(
+        query.operator,
+        lambda v: sketch_action_tangent(query.operator, lambda q: q.operator, d, v, query.method),
+    )
+
+
 @tangent(
     DiagonalEntries,
     producers=(diagonal_xdiag,),
@@ -272,14 +283,17 @@ def sketch_diagonal_tangent(
 ) -> Array:
     """Estimate diag dA with fixed leave-one-out projectors and inverse actions."""
     a, method = query.operator, query.method
+    if "basis" not in held:
+        return _complete_tangent(query, d)
     basis = held["basis"]
-    probes = sign_probes(a, query.key, method.num_probes // 2)
+    count = int(basis.shape[1])
+    probes = sign_probes(a, query.key, count)
     images = sketch_action_tangent(a, lambda q: q.operator, d, probes, method)
     adjoint = sketch_action_tangent(a.H, lambda q: q.operator.H, d, basis, method)
     samples = exchangeable_samples(
         probes, images, basis, held["leave_one_out"], adjoint, diagonal=True
     )
-    return kernels.sum(samples / (method.num_probes // 2), axis=-1)
+    return kernels.sum(samples / count, axis=-1)
 
 
 @tangent(
@@ -320,7 +334,7 @@ def slogdet_tangent(query: SLogDet, value: Array, d: Differential) -> tuple[Arra
 @tangent(
     Sample,
     where=lambda query: query.method is None or isinstance(query.method, CirculantEmbedding),
-    holds_forms=False,
+    differentiates_forms=True,
     proof="Structax.Derivatives.sample",
 )
 def sample_tangent(query: Sample, value: Array, d: Differential) -> Array:
@@ -514,4 +528,3 @@ rules = (
     svdvals_tangent,
     eigvals_tangent,
 )
-pending = ()

@@ -1,8 +1,6 @@
-"""The layers of Structax, from lowest to highest, and ratchet checks that prevent
-upward imports, new intra-layer cycles, and new cross-package private imports."""
+"""Reject upward imports, runtime cycles and cross-package private imports."""
 
 import ast
-import tomllib
 from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -10,7 +8,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
-from support.architecture import dynamic_import, family_order, violations
+from support.architecture import DOMAINS, dynamic_import, family_order, violations
 
 LAYERS = (
     (("fields", "errors", "limits"), ()),
@@ -21,44 +19,23 @@ LAYERS = (
     (("algebra", "tensors", "operators", "properties", "queries", "methods"), ("kernels",)),
     (("ir", "planner.internal_queries"), ("operators",)),
     (("egraph.contraction", "planner.contraction"), ("algebra", "ir", "checks")),
-    (
-        (
-            "rules",
-            "structures",
-            "families",
-            "functions",
-            "preconditioning",
-            "generic",
-            "calculus",
-            "integrations",
-        ),
-        ("ir", "checks", "egraph.contraction"),
-    ),
-    (("egraph",), ("rules", "egraph.contraction")),
+    (("rules",), ("ir", "checks", "egraph.contraction")),
+    (("calculus",), ("rules",)),
+    (("families",), ("calculus",)),
+    (("functions",), ("calculus",)),
+    (("generic",), ("calculus",)),
+    (("integrations",), ("families",)),
+    (("preconditioning",), ("families", "generic")),
+    (("egraph",), ("rules", "calculus", "egraph.contraction")),
     (("planner",), ("rules", "egraph")),
-    (("api", "structure_suggestion", "serialization", "facade", "structax"), ("planner",)),
     (
-        (
-            "sparsity",
-            "randomized",
-            "factor_updates",
-            "_domain",
-            "distributions",
-            "curvature",
-            "implicit",
-            "riccati",
-            "state_space",
-            "scaling",
-            "interop",
-        ),
-        ("api",),
+        ("api", "structure_suggestion", "serialization"),
+        ("planner", "functions", "integrations", "preconditioning"),
     ),
+    (DOMAINS, ("api",)),
+    (("structures", "facade"), ("api",)),
+    (("structax",), ("structures", "facade", *DOMAINS)),
 )
-
-LEDGER = tomllib.loads(Path(__file__).with_name("legacy_ledger.toml").read_text())
-ALLOWED_CYCLE_EDGES = frozenset(tuple(edge.split(" -> ")) for edge in LEDGER["cycles"])
-
-ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def _is_type_checking_guard(node: ast.AST) -> bool:
@@ -138,9 +115,7 @@ def test_structax_imports_follow_the_layers():
 def _owner(module):
     parts = module.split(".")
     # Structure families have independent internal boundaries.
-    return ".".join(
-        parts[:3] if parts[1:2] in (["structures"], ["families"], ["integrations"]) else parts[:2]
-    )
+    return ".".join(parts[:3] if parts[1:2] in (["families"], ["integrations"]) else parts[:2])
 
 
 def _private_layer_peer(source, target):
@@ -161,7 +136,10 @@ def _private(name):
 @lru_cache(maxsize=1)
 def _import_model():
     """Parse each module once for layering, cycles, and qualified private access."""
-    modules = _structax_modules()
+    return _parse_imports(_structax_modules())
+
+
+def _parse_imports(modules):
     edges = defaultdict(set)
     private = set()
     imports = defaultdict(list)
@@ -200,13 +178,7 @@ def _import_model():
                     # module. Private symbols still belong to the declaring module.
                     if (
                         _owner(target) != _owner(module)
-                        and any(
-                            _private(part)
-                            for part in target.removeprefix(
-                                "structax.structures._semiseparable."
-                            ).split(".")
-                        )
-                        and target != "structax.structures._semiseparable"
+                        and any(_private(part) for part in target.split("."))
                         and not _private_layer_peer(module, target)
                     ):
                         private.add((module, target, symbol or "<module>"))
@@ -295,38 +267,63 @@ def _strongly_connected_components(nodes, edges):
     return sccs
 
 
-def test_no_new_intra_layer_import_cycles():
+def test_no_runtime_import_cycles():
     modules, edges, _ = _runtime_graph_and_private_imports()
-    sccs = _strongly_connected_components(modules, edges)
-    cycle_edges = {
-        (u, v) for scc in sccs for u in scc for v in edges.get(u, ()) if v in frozenset(scc)
+    assert not _strongly_connected_components(modules, edges)
+
+
+def test_no_cross_package_private_imports():
+    _, _, imports = _runtime_graph_and_private_imports()
+    assert not imports, "\n".join(f"{mod} imports {src}.{sym}" for mod, src, sym in sorted(imports))
+
+
+@pytest.mark.parametrize(
+    "check,source,target,allowed,forbidden",
+    [
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.operators.leaf",
+            "structax.ir.program",
+            "import structax.kernels",
+            "from structax.ir import program",
+        ),
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.planner.search",
+            "structax.generic.closure",
+            "import structax.rules",
+            "from structax.generic import closure",
+        ),
+        (
+            test_no_runtime_import_cycles,
+            "structax.ir.first",
+            "structax.ir.second",
+            "if TYPE_CHECKING: from . import second",
+            "def load(): from . import second",
+        ),
+        (
+            test_no_cross_package_private_imports,
+            "structax.ir.reader",
+            "structax.operators.leaf",
+            "from structax.operators.leaf import public",
+            "from structax.operators.leaf import _internal",
+        ),
+    ],
+)
+def test_import_guards_reject_mutated_packages(
+    tmp_path, monkeypatch, check, source, target, allowed, forbidden
+):
+    modules = {
+        name: (tmp_path / (name + ".py"), name.rpartition(".")[0]) for name in (source, target)
     }
-    new_edges = sorted(cycle_edges - ALLOWED_CYCLE_EDGES)
-    assert not new_edges, (
-        "New intra-layer import cycle edge(s) introduced (break the cycle instead of expanding "
-        "ALLOWED_CYCLE_EDGES):\n" + "\n".join(f"  {u} -> {v}" for u, v in new_edges)
-    )
-    stale_edges = sorted(ALLOWED_CYCLE_EDGES - cycle_edges)
-    assert not stale_edges, (
-        "Resolved intra-layer cycle edge(s) still listed in ALLOWED_CYCLE_EDGES (remove them to "
-        "tighten the ratchet):\n" + "\n".join(f"  {u} -> {v}" for u, v in stale_edges)
-    )
-
-
-def test_no_new_cross_package_private_imports():
-    _, _, cross_pkg_private = _runtime_graph_and_private_imports()
-    new_private = sorted(cross_pkg_private - ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS)
-    assert not new_private, (
-        "New cross-package `_private` import(s) introduced (promote shared helpers to public "
-        "internal names instead):\n"
-        + "\n".join(f"  {mod} imports {src}.{sym}" for mod, src, sym in new_private)
-    )
-    stale_private = sorted(ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS - cross_pkg_private)
-    assert not stale_private, (
-        "Resolved cross-package `_private` import(s) still listed in "
-        "ALLOWED_CROSS_PACKAGE_PRIVATE_IMPORTS (remove them to tighten the ratchet):\n"
-        + "\n".join(f"  {mod} imports {src}.{sym}" for mod, src, sym in stale_private)
-    )
+    modules[target][0].write_text("import structax.ir.first" if source.endswith(".first") else "")
+    # Exercise the same parser and final assertion used on the checkout.
+    monkeypatch.setitem(globals(), "_import_model", lambda: _parse_imports(modules))
+    modules[source][0].write_text(allowed)
+    check()
+    modules[source][0].write_text(forbidden)
+    with pytest.raises(AssertionError, match=source):
+        check()
 
 
 def _concrete_dependency(source, target):
@@ -353,9 +350,9 @@ def _concrete_dependency(source, target):
 
 def test_generic_reader_dependency_controls():
     assert _concrete_dependency("structax.planner.search", "structax.families.dense")
-    assert _concrete_dependency("structax.rules.forms", "structax.structures.toeplitz")
+    assert _concrete_dependency("structax.rules.forms", "structax.structures")
     assert _concrete_dependency("structax.generic.structured", "structax.families.diagonal")
-    assert _concrete_dependency("structax.functions.spectral", "structax.structures.toeplitz")
+    assert _concrete_dependency("structax.functions.spectral", "structax.structures")
     assert not _concrete_dependency("structax.rules.forms", "structax.operators")
     assert not _concrete_dependency("structax.families.dense", "structax.families.triangular")
 
@@ -386,19 +383,22 @@ def test_rules_do_not_import_structures():
 )
 def test_builder_modules_do_not_import_their_planner_rules(module):
     _, _, _, imports = _import_model()
-    # Eager randomized builders retain the same promise checks as planned actions.
-    allowed = (
-        {"structax.calculus.soundness"} if module == "families.sketch.randomized_ops" else set()
-    )
     violations = sorted(
         (line, target)
         for line, target in imports[f"structax.{module}"]
         if target.startswith(("structax.rules", "structax.generic", "structax.calculus"))
-        and target not in allowed
     )
     assert not violations, "\n" + "\n".join(
         f"  structax.{module}:{line} imports {target}" for line, target in violations
     )
+
+
+def test_sketch_builder_cannot_import_planner_rules(monkeypatch):
+    builder = "families.sketch.randomized_ops"
+    imports = {"structax." + builder: [(1, "structax.calculus.soundness")]}
+    monkeypatch.setitem(globals(), "_import_model", lambda: ({}, {}, set(), imports))
+    with pytest.raises(AssertionError, match="structax.calculus.soundness"):
+        test_builder_modules_do_not_import_their_planner_rules(builder)
 
 
 def test_structure_capabilities_live_outside_operator():
@@ -442,6 +442,9 @@ def test_structures_form_an_acyclic_dag():
     }
     declared.update(
         {"integrations." + k: row["requires"] for k, row in declarations["integrations"].items()}
+    )
+    declared.update(
+        {"structax." + k: list(row["requires"]) for k, row in declarations["providers"].items()}
     )
     family_order(declared, actual)
 
@@ -641,38 +644,6 @@ def test_semiseparable_family_dependencies_are_explicit():
     }
 
 
-def test_no_new_or_stale_exceptions():
-    allowed = LEDGER["sites"]
-    assert violations(_structax_modules()) == allowed
-
-
-def _forwarding_module(source):
-    for node in ast.parse(source).body:
-        if isinstance(node, ast.ImportFrom):
-            continue
-        if (
-            isinstance(node, ast.Expr)
-            and isinstance(node.value, ast.Constant)
-            and isinstance(node.value.value, str)
-        ):
-            continue
-        if (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id == "__all__"
-        ):
-            names = ast.literal_eval(node.value)
-            if isinstance(names, (list, tuple)) and all(isinstance(name, str) for name in names):
-                continue
-        return False
-    return True
-
-
-def test_legacy_structure_imports_only_forward_names():
-    assert _forwarding_module("from .operators import CauchyLike as CauchyLike")
-    assert not _forwarding_module("class CauchyLike: pass")
-    assert not _forwarding_module("register_kinds()")
-    for name, (path, _) in _structax_modules().items():
-        if name.startswith("structax.structures."):
-            assert _forwarding_module(path.read_text()), name
+def test_architecture_has_no_exceptions():
+    sites = violations(_structax_modules())
+    assert not sites, "\n".join(f"{site} ({n})" for site, n in sorted(sites.items()))

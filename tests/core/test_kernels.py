@@ -152,6 +152,7 @@ def test_scatter_add_rejects_malformed_rows_and_indices(backend):
         k.scatter_add(x[0], i, n=2)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("name", ["ones", "zeros"])
 def test_filled_arrays_follow_the_source_device_and_requested_dtype(name):
     torch = pytest.importorskip("torch")
@@ -404,7 +405,7 @@ def test_schema_preserves_dimensions_and_promotes_types():
 
 def test_kernel_kinds_identify_factorizations_and_iterations():
     from structax import default_rules
-    from structax.structures._semiseparable.mimo import semisep_banded_qr
+    from structax.families.semiseparable.mimo import semisep_banded_qr
 
     marked = {
         name: spec.declaration.kind
@@ -625,6 +626,7 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):
     # The columns have identical relative errors at different scales.
     scales = np.array([1, 8 * np.finfo(dtype).tiny, np.finfo(dtype).max], dtype=dtype)
@@ -769,6 +771,7 @@ def test_inactive_callback_is_never_invoked_in_eager_execution(backend):
     np.testing.assert_array_equal(value, [0.0, 0.0])
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("literal_first", [False, True])
 def test_inactive_torch_callback_accepts_a_literal_beside_its_differentiable_input(literal_first):
     torch = pytest.importorskip("torch")
@@ -1503,6 +1506,7 @@ def test_log_quadrature_factors_propagate_projection_and_action_failures(backend
     assert int(status) == Status.VIOLATED
 
 
+@pytest.mark.torch
 def test_torch_compiles_the_log_quadrature_correction_as_one_graph():
     torch = pytest.importorskip("torch")
     diagonal = torch.arange(1, 7, dtype=torch.float64)
@@ -1682,6 +1686,7 @@ def test_directional_names_discrete_and_mismatched_operands_and_results(symbolic
             k.directional(lambda a: (a * a, a > 0), (x,), (x,))
 
 
+@pytest.mark.torch
 def test_arange_uses_source_device_and_records_the_same_integer_range():
     torch = pytest.importorskip("torch")
     for device in ("cpu", "meta"):
@@ -1708,6 +1713,7 @@ def test_arange_uses_source_device_and_records_the_same_integer_range():
     assert builder.body[0].work == builder.body[1].work
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("dtype", ["float64", "complex128"])
 @pytest.mark.parametrize("in_dims", [(None, 0), (0, None), (0, 0)])
 @pytest.mark.filterwarnings("error:An output with one or more elements was resized:UserWarning")
@@ -1753,3 +1759,155 @@ def test_jax_composite_routines_use_physical_precision():
     assert value.dtype == np.dtype("float32")
     assert valid
     np.testing.assert_allclose(value, np.linalg.solve(core, rhs), rtol=2e-6, atol=2e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.int64])
+def test_native_and_traced_residuals_promote_integers_and_preserve_columns(backend, dtype):
+    from structax.backends.accuracy import Accuracy
+    from structax.backends.operations import Operations
+
+    b = backend.array(np.array([[3, 0, 0], [4, 0, 1]], dtype=dtype))
+    ax = backend.array(np.array([[3, 0, 0], [4, 0, -1]], dtype=dtype))
+    driver = backend_of(b)
+    native = Accuracy(Operations(driver.kernels), canonical_dtype, lambda: driver.default_dtype)
+    direct = native.backward_error(ax, b, b, None)
+    traced = backward_error(ax, b, b, None)
+    assert native.tolerance(2, b.dtype) == tolerance(2, b.dtype)
+    assert canonical_dtype(direct) == canonical_dtype(traced)
+    for value in (direct, traced):
+        np.testing.assert_array_equal(_reference_array(value), [0, 0, 1])
+    large = native.backward_error(ax, b, b, 2.0)
+    small = native.backward_error(ax, b, b, 1.0)
+    np.testing.assert_allclose(_reference_array(large), [0, 0, 2 / 3])
+    np.testing.assert_array_equal(_reference_array(small), [0, 0, 1])
+
+
+@pytest.mark.parametrize("transfer", ["identity", "diagonal", "dense"])
+def test_affine_prefix_transports_nonzero_state_once(monkeypatch, transfer):
+    from structax.backends import scans
+
+    monkeypatch.setattr(scans, "use_parallel_scan", lambda n, array: True)
+    prefix = jax.lax.associative_scan
+    calls = []
+
+    def count(*args):
+        calls.append(1)
+        return prefix(*args)
+
+    monkeypatch.setattr(jax.lax, "associative_scan", count)
+    state = jnp.array([[2.0], [-1.0]])
+    rows = jnp.arange(12.0).reshape(6, 2, 1)
+    matrices = jnp.tile(jnp.array([[0.5, 0.25], [0.0, 0.5]]), (6, 1, 1))
+    extra = {"identity": (), "diagonal": (matrices[:, :, 0],), "dense": (matrices,)}[transfer]
+
+    def fallback(step, initial, *arrays):
+        return initial, jnp.zeros_like(rows), jnp.ones(6, dtype=jnp.int32)
+
+    def run(initial):
+        return scans.jax_affine_scan(
+            fallback,
+            None,
+            initial,
+            rows,
+            *extra,
+            block_sources=True,
+            dense_transfers=transfer == "dense",
+        )
+
+    def reference(initial):
+        history = []
+        for i in range(6):
+            history.append(initial)
+            if transfer == "dense":
+                initial = matrices[i] @ initial
+            elif transfer == "diagonal":
+                initial = matrices[i, :, 0, None] * initial
+            initial = initial + rows[i]
+        return initial, jnp.stack(history)
+
+    ends, outputs, status = run(state)
+    assert len(calls) == 1
+    np.testing.assert_array_equal(status, 0)
+    end, history = reference(state)
+    np.testing.assert_allclose(ends, end)
+    np.testing.assert_allclose(outputs, history)
+
+    def gradient(fn):
+        return jax.jit(jax.grad(lambda x: jnp.sum(fn(x)[1])))(state)
+
+    np.testing.assert_allclose(gradient(run), gradient(reference))
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("complex_values", [False, True])
+def test_torch_core_reuses_checked_factor_for_solve_and_derivatives(monkeypatch, complex_values):
+    torch = pytest.importorskip("torch")
+    matrix = torch.tensor([[1.0, 2.0], [4.0, 3.0]], dtype=torch.float64)
+    if complex_values:
+        matrix = matrix + 0.25j
+    source = torch.tensor([[0.5], [2.0]], dtype=matrix.dtype)
+    from structax.backends.torch import Torch
+
+    expected = torch.linalg.solve
+    calls = []
+    factor = torch.linalg.lu_factor_ex
+
+    def record(*args, **kwargs):
+        calls.append(1)
+        return factor(*args, **kwargs)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("the checked LU was discarded")
+
+    monkeypatch.setattr(torch.linalg, "lu_factor_ex", record)
+    monkeypatch.setattr(torch.linalg, "solve", forbidden)
+    solve = Torch().kernels["_core_solve"]
+    args = (matrix, source)
+    directions = (torch.ones_like(matrix), source * 0.5)
+
+    def checked(a, b):
+        return solve(a, b)[0]
+
+    actual = torch.func.jvp(checked, args, directions)
+    assert len(calls) == 1
+    torch.testing.assert_close(actual, torch.func.jvp(expected, args, directions))
+    value, vjp = torch.func.vjp(checked, *args)
+    torch.testing.assert_close(vjp(value), torch.func.vjp(expected, *args)[1](value))
+    assert len(calls) == 2
+
+
+def test_square_root_divided_difference_rejects_a_zero_eigenspace_without_dividing():
+    from types import SimpleNamespace
+
+    from structax.calculus.differentials import divided_differences
+
+    values = ir.Value((2,), np.dtype("float64"))
+    with stx.use_backend("numpy"), ir.Builder((values,)) as trace:
+        roots = k.sqrt(values)
+        slopes = divided_differences(
+            SimpleNamespace(name="sqrtm"), values, roots, values[0], roots[0]
+        )
+        program = trace.finish(slopes)
+    with np.errstate(divide="raise", invalid="raise"):
+
+        def evaluate(first):
+            data = np.array([first, 4.0])
+            return ir.run(program, (data,), backend_of(data))[0]
+
+        valid = evaluate(1.0)
+        failed = evaluate(0.0)
+    assert valid.status == Status.OK and failed.status == Status.UNRESOLVED
+    np.testing.assert_allclose(valid.value, [0.5, 1 / 3], rtol=1e-14)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex128])
+def test_prefix_sum_keeps_precision_and_has_linear_cost(backend, dtype):
+    data = np.arange(1, 13, dtype=dtype).reshape(6, 2)
+    with stx.use_backend(backend.name):
+        slot = ir.Value(data.shape, data.dtype)
+        with ir.Builder((slot,)) as trace:
+            program = trace.finish(k.prefix_sum(slot))
+        value = k.prefix_sum(backend.array(data))
+    assert int(program.work.flops) == data.size
+    assert canonical_dtype(value) == data.dtype
+    np.testing.assert_array_equal(np.asarray(value), np.cumsum(data, axis=0))

@@ -17,17 +17,41 @@ permissions: {}
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: false
+      - name: Install bubblewrap and elan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Verify source layout and the pinned Lean index
+        run: |
+          (cd lean && lake exe cache get)
+          uv run --locked python scripts/theorem_index.py --check
+          uv run --locked python -I scripts/comparator/check.py
+          python3 scripts/check_architecture.py
+          uv run --locked pytest -q -m "" --junitxml="$RUNNER_TEMP/lean.xml" \
+            tests/architecture/test_lean.py \
+            tests/architecture/test_error_bounds.py tests/architecture/test_product_bounds.py \
+            tests/architecture/test_checked_solve.py tests/architecture/test_verified_planning.py \
+            tests/architecture/test_ssa_interpretation.py tests/architecture/test_symbolic_solve.py \
+            tests/architecture/test_typed_ir.py \
+            tests/architecture/test_woodbury_ir.py \
+            tests/architecture/test_theorem_index.py
+          python3 -I scripts/check_test_results.py lean "$RUNNER_TEMP/lean.xml"
       - run: uv build
+      - run: python3 scripts/check_distribution.py dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: python-distributions

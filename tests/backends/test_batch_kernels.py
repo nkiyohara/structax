@@ -123,6 +123,7 @@ def test_empty_mapped_program_uses_result_types(backend, monkeypatch):
             np.testing.assert_array_equal(answer.status, [0, 0])
 
 
+@pytest.mark.torch
 def test_torch_native_map_keeps_real_errors_visible():
     torch = pytest.importorskip("torch")
     from structax import use_backend

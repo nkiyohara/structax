@@ -10,20 +10,18 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
-from array_api_compat import is_jax_array, is_torch_array
 
 from ..algebra import TensorNetwork, TensorNode, Wire
 from ..api.defaults import default_rules
-from ..backends import by_name, canonical_dtype, use_backend
+from ..backends import by_name, canonical_dtype, host_array, is_device_array, use_backend
 from ..errors import Unsupported
 from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
 from ..operators import MatrixFunction, Operator
 from ..rules.library import select
-from .codecs import operator_records as _record_types
 from .codecs import qualified_name as _type_name
 
-_VERSION = 1
+_VERSION = 2
 
 
 def _library_version():
@@ -81,7 +79,8 @@ def _restore_tensor_network(parts, coefficient_type):
 def _encode(value, array=None, *, records=None):
     """Encode literals, containers and records. A checkpoint supplies an array writer."""
     if records is None:
-        records = _record_types()
+        # Metadata has no authority to reconstruct a checkpoint record.
+        records = {}
     kind = type(value)
 
     def child(part):
@@ -134,9 +133,7 @@ def _encode(value, array=None, *, records=None):
             return {"callable": f"{module}.{qualified}" if qualified else _type_name(kind)}
         if is_dataclass(value) and not isinstance(value, type):
             return {"record": [_type_name(kind), _record(value, child)]}
-    elif (
-        isinstance(value, (np.ndarray, np.generic)) or is_torch_array(value) or is_jax_array(value)
-    ):
+    elif isinstance(value, (np.ndarray, np.generic)) or is_device_array(value):
         return {"array": array(value)}
     raise Unsupported(
         f"Cannot checkpoint {kind.__name__}; rebuild it and any Python callables in code, "
@@ -146,9 +143,7 @@ def _encode(value, array=None, *, records=None):
     )
 
 
-def _decode(value, array, *, records=None):
-    if records is None:
-        records = _record_types()
+def _decode(value, array, *, records):
     if value is None or type(value) in (bool, int, str):
         return value
     if not isinstance(value, dict) or len(value) != 1:
@@ -185,16 +180,10 @@ def _decode(value, array, *, records=None):
         kind = records.get(name)
         if kind is None:
             raise ValueError(f"Unknown checkpoint record {name!r}")
-        if name == "TensorNetwork" and isinstance(parts, dict):
-            # Version-one checkpoints predating typed cancellation have no scalar storage.
-            parts = {"_coefficients": {"tuple": []}, **parts}
         if not isinstance(parts, dict) or parts.keys() != {field.name for field in fields(kind)}:
             raise ValueError(f"Invalid fields for checkpoint record {name!r}")
         decoded = {key: child(part) for key, part in parts.items()}
         if kind is TensorNetwork:
-            if isinstance(coefficient := parts["coefficient"], dict) and "array" in coefficient:
-                # Early manifests could store a static NumPy scalar as a 0D array.
-                decoded["coefficient"] = _array_on_host(decoded["coefficient"]).reshape(())[()]
             return _restore_tensor_network(decoded, records["_Coefficient"])
         return kind(**decoded)
     raise ValueError(f"Unknown checkpoint entry {tag!r}")
@@ -212,9 +201,7 @@ def _decode_scalar(data):
 
 
 def _array_on_host(value):
-    if is_torch_array(value):
-        value = value.detach().resolve_conj().resolve_neg().cpu().numpy()
-    result = np.asarray(value)
+    result = host_array(value)
     _array_dtype(result.dtype)
     return result
 
@@ -237,7 +224,7 @@ def save_operator(operator: Operator, path, *, codecs=None, library=None) -> Non
     if not isinstance(operator, Operator):
         raise TypeError("save_operator expects a Structax operator")
     arrays = {}
-    seen = {}
+    seen: dict[int, int] = {}
 
     def store(value):
         identity = id(value)
@@ -256,21 +243,6 @@ def save_operator(operator: Operator, path, *, codecs=None, library=None) -> Non
     _atomic_write(path, lambda stream: np.savez_compressed(stream, **arrays))
 
 
-def _converter(backend):
-    by_name(backend)
-    if backend == "numpy":
-        return np.asarray
-    if backend == "jax":
-        import jax.numpy as jnp
-
-        return jnp.asarray
-    if backend == "torch":
-        import torch
-
-        return torch.from_numpy
-    raise Unsupported(f"Cannot restore arrays for backend {backend!r}")
-
-
 def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> Operator:
     """Load an operator and preserve its array dtypes on the selected backend.
 
@@ -279,7 +251,7 @@ def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> O
     with restored NumPy operators inside `structax.backends.use_backend("numpy")`.
     """
     _, codecs = select(library, None, codecs, default_rules)
-    convert = _converter(backend)
+    convert = by_name(backend).asarray
     with open(path, "rb") as stream, use_backend(backend):
         archive = np.load(stream, allow_pickle=False)
         if isinstance(archive, np.ndarray):
@@ -289,7 +261,11 @@ def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> O
             if encoded.ndim != 1 or encoded.dtype != np.uint8:
                 raise ValueError("Invalid operator checkpoint manifest")
             manifest = json.loads(encoded.tobytes())
-            if not isinstance(manifest, dict) or manifest.get("version") != _VERSION:
+            if (
+                not isinstance(manifest, dict)
+                or type(manifest.get("version")) is not int
+                or manifest["version"] != _VERSION
+            ):
                 raise ValueError(f"Unsupported operator checkpoint version (expected {_VERSION})")
 
             arrays = {}

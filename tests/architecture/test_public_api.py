@@ -3,7 +3,6 @@
 import ast
 import builtins
 import importlib
-import importlib.util
 import inspect
 import keyword
 import pkgutil
@@ -147,9 +146,18 @@ def test_rules_and_signatures_have_readable_repr():
 
 def test_lean_interop_declares_all():
     assert set(lean.__all__) == {
+        "BoundObligation",
         "Certificate",
         "CertificateGap",
         "CertificateStep",
+        "CheckedActions",
+        "CheckedDiagonalSolve",
+        "CheckedPlan",
+        "CheckedWoodburyPair",
+        "CheckedWoodburySolve",
+        "ColumnBounds",
+        "ProductBound",
+        "ProductObligation",
         "Composition",
         "Coverage",
         "NumericalSpec",
@@ -158,6 +166,12 @@ def test_lean_interop_declares_all():
         "Proof",
         "UnvalidatedStep",
         "Validation",
+        "VerificationAttempt",
+        "VerificationError",
+        "VerificationReport",
+        "VerifiedPlan",
+        "VerifiedRun",
+        "plan",
         "prove",
         "theorems",
     }
@@ -515,6 +529,10 @@ TOP_LEVEL = [
     "Diagnostics",
     "Rules",
     "default_rules",
+    "Library",
+    "Provider",
+    "default_library",
+    "default_codecs",
     "use_backend",
     # 8. Errors (5)
     "StructaxError",
@@ -570,7 +588,6 @@ CURATED = {
         "preconditioner",
         "Factorization",
         "FactoredForm",
-        "core_rules",
         "fact",
         "factorization",
         "reduction",
@@ -677,7 +694,6 @@ CURATED = {
         "Codec",
         "Codecs",
         "codec",
-        "default_codecs",
         "save_operator",
         "load_operator",
         "save_plan",
@@ -722,9 +738,18 @@ CURATED = {
         "to_scipy_linear_operator",
     ],
     "interop.lean": [
+        "BoundObligation",
         "Certificate",
         "CertificateGap",
         "CertificateStep",
+        "CheckedActions",
+        "CheckedDiagonalSolve",
+        "CheckedPlan",
+        "CheckedWoodburyPair",
+        "CheckedWoodburySolve",
+        "ColumnBounds",
+        "ProductBound",
+        "ProductObligation",
         "Composition",
         "Coverage",
         "NumericalSpec",
@@ -733,6 +758,12 @@ CURATED = {
         "Proof",
         "UnvalidatedStep",
         "Validation",
+        "VerificationAttempt",
+        "VerificationError",
+        "VerificationReport",
+        "VerifiedPlan",
+        "VerifiedRun",
+        "plan",
         "prove",
         "theorems",
     ],
@@ -855,7 +886,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 205
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 209
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
@@ -901,7 +932,8 @@ def test_public_namespaces_do_not_share_names():
 
 
 def test_extension_modules_do_not_list_documented_names():
-    families = [m.name for m in pkgutil.iter_modules(stx.structures.__path__)]
+    from structax.families.graph import manifest
+
     names = set(TOP_LEVEL).union(*(v for k, v in CURATED.items() if "." not in k))
     for name in (
         "operators",
@@ -914,7 +946,7 @@ def test_extension_modules_do_not_list_documented_names():
         "kernels",
         "functions",
         "functions.spectral",
-        *("structures." + family for family in families),
+        *("families." + family for family in manifest()["families"]),
     ):
         exported = set(getattr(namespace(name), "__all__", ()))
         if name == "functions":
@@ -983,28 +1015,37 @@ def test_public_names_do_not_shadow_stdlib_or_builtins():
     assert set(TOP_LEVEL) & reserved <= {"sum", "trace"}
 
 
-def test_no_submodule_shares_a_name_with_its_package_attribute():
-    optional = {
-        "structax.api.torch_capture": "torch",
-        "structax.backends.torch": "torch",
-        "structax.backends.torch_banded": "torch",
-        "structax.backends.torch_lapack": "torch",
-        "structax.backends.torch_loops": "torch",
-        "structax.interop.equinox": "equinox",
-        "structax.interop.flax": "flax",
-        "structax.interop.lineax": "lineax",
-        "structax.interop.torch": "torch",
-    }
+OPTIONAL_MODULES = {
+    "structax.backends.torch_capture": "torch",
+    "structax.backends.torch": "torch",
+    "structax.backends.torch_banded": "torch",
+    "structax.backends.torch_lapack": "torch",
+    "structax.backends.torch_loops": "torch",
+    "structax.interop.equinox": "equinox",
+    "structax.interop.flax": "flax",
+    "structax.interop.lineax": "lineax",
+    "structax.interop.torch": "torch",
+}
+
+
+@pytest.mark.parametrize("dependency", [None, *sorted(set(OPTIONAL_MODULES.values()))])
+def test_no_submodule_shares_a_name_with_its_package_attribute(dependency):
+    if dependency:
+        pytest.importorskip(dependency)
+    checked = set()
     for item in pkgutil.walk_packages(stx.__path__, "structax."):
+        if OPTIONAL_MODULES.get(item.name) != dependency:
+            continue
         owner, name = item.name.rsplit(".", 1)
         package = importlib.import_module(owner)
         existing = vars(package).get(name)
         assert existing is None or isinstance(existing, ModuleType), item.name
-        dep = optional.get(item.name)
-        if dep is not None and importlib.util.find_spec(dep) is None:
-            continue
         module = importlib.import_module(item.name)
         assert getattr(package, name) is module, item.name
+        checked.add(item.name)
+    assert checked
+    if dependency:
+        assert checked == {key for key, dep in OPTIONAL_MODULES.items() if dep == dependency}
 
 
 def test_query_classes_do_not_reuse_operator_class_names():
@@ -1169,28 +1210,31 @@ def test_operator_has_no_capability_flags():
         pending.extend(cls.__subclasses__())
 
 
+@pytest.mark.torch
 def test_backends_keep_one_pytree_layout_per_backend():
     import jax
 
     torch = pytest.importorskip("torch")
     from structax.backends import by_name
-    from structax.fields import pytree_layout_of
 
     by_name("torch")
-    op = stx.diag(np.ones(3))
-    leaves, tree = jax.tree.flatten(op)
-    op = tree.unflatten(leaves)
-    initial_tree = tree
-    first = pytree_layout_of(op, "jax")
-    assert first is not None
-    leaves, spec = torch.utils._pytree.tree_flatten(op)
-    rebuilt = torch.utils._pytree.tree_unflatten(leaves, spec)
-    assert pytree_layout_of(rebuilt, "torch") is not None
-    assert pytree_layout_of(rebuilt, "jax") is first
+    data = np.arange(3.0)
+    op = stx.diag(data)
+    leaves, initial_tree = jax.tree.flatten(op)
+    rebuilt = initial_tree.unflatten(leaves)
+    assert rebuilt.tree_layout is not None
+    assert rebuilt.values is data
+    leaves, spec = torch.utils._pytree.tree_flatten(rebuilt)
+    assert spec == torch.utils._pytree.tree_structure(op)
+    rebuilt = spec.unflatten(leaves)
+    assert rebuilt.values is data
     leaves, tree = jax.tree.flatten(rebuilt)
     assert tree == initial_tree
     rebuilt = tree.unflatten(leaves)
-    assert set(rebuilt._pytree_layouts) == {"jax", "torch"}
+    assert rebuilt.values is data
+    assert torch.utils._pytree.tree_structure(rebuilt) == spec
+    assert set(vars(rebuilt)) == set(vars(op))
+    assert not hasattr(rebuilt, "_pytree_layouts")
     assert {"_jax_literals", "_jax_tree", "_torch_literals", "_torch_tree", "_sharing"}.isdisjoint(
         vars(rebuilt)
     )

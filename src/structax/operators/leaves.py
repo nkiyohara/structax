@@ -11,7 +11,7 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
-from ..backends import canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..fields import coordinate_field, static
 from ..kernels.array import check, guard
 from ..kernels.callbacks import ActionCallback
@@ -56,7 +56,7 @@ class Dense(Leaf):
         return canonical_dtype(self.matrix)
 
     def _diagonal_margins(self):
-        entries = kernels.astype(self.oriented(self.matrix), dtype=working_dtype(self.dtype))
+        entries = kernels.astype(self.in_orientation(self.matrix), dtype=working_dtype(self.dtype))
         d = kernels.diagonal(entries)
         index = kernels.arange(entries, n=self.shape[0])
         off = kernels.where(kernels.eq(index[:, None], index), 0, kernels.abs(entries))
@@ -70,7 +70,7 @@ class Dense(Leaf):
         return _matrix_bound(self.matrix)
 
     def matvec(self, x):
-        return kernels.matmul(self.oriented(self.matrix), x)
+        return kernels.matmul(self.in_orientation(self.matrix), x)
 
     @property
     def stored_matrix(self):
@@ -204,14 +204,14 @@ class Triangular(Leaf):
         triangle = self._triangle()
         if self.unit:
             triangle = triangle + kernels.eye(n=self.shape[0], dtype=self.dtype)
-        return self.oriented(triangle)
+        return self.in_orientation(triangle)
 
     def norm_bound(self):
         return _matrix_bound(self._triangle(), diagonal=int(self.unit))
 
     def matvec(self, x):
         matrix = self._triangle()
-        result = kernels.matmul(self.oriented(matrix), x)
+        result = kernels.matmul(self.in_orientation(matrix), x)
         return result + x if self.unit else result
 
 
@@ -273,7 +273,7 @@ class Orthonormal(Leaf):
         return kernels.constant(value=int(all(map(int, self.shape))), dtype="real")
 
     def matvec(self, x):
-        return kernels.matmul(self.oriented(self.matrix), x)
+        return kernels.matmul(self.in_orientation(self.matrix), x)
 
 
 @is_directly_solvable.register
@@ -970,7 +970,7 @@ class DCT(Leaf):
             return (kernels.fft(extended)[:n] * phase.conj()).real / weight
 
         result = transform(x.real)
-        if canonical_dtype(x).kind == "c":
+        if array_dtype(x).kind == "c":
             result = result + 1j * transform(x.imag)
         return kernels.astype(result, dtype=x.dtype)
 

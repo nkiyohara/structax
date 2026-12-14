@@ -9,6 +9,8 @@ from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 from structax.calculus import facts
 from structax.egraph import OperatorEGraph, saturate_operators
 from structax.egraph.operator_egraph import collect_literal_sum
+from structax.families.lti_state_space import LTIStateSpace
+from structax.generic.catalog import core_rules
 from structax.ir import Value, ask, guard, verify_promise
 from structax.operators import (
     Dense,
@@ -30,7 +32,6 @@ from structax.rules import (
     forms as factored_forms,
 )
 from structax.rules.core import RewriteStep
-from structax.structures.lti_state_space import LTIStateSpace
 
 
 @rewrite()
@@ -335,7 +336,7 @@ def test_finite_sum_congruence_uses_exact_binary_rationals():
     overflowed_sum = Sum((1e308, 1e308), (a, a))
     overflowed_product = Sum((2,), (Sum((1e308,), (a,)),))
     nonfinite = Sum((float("inf"), -float("inf")), (a, a))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
 
     assert graph.add(real) == graph.add(Sum((tiny,), (a,)))
     assert graph.add(imaginary) == graph.add(Sum((tiny * 1j,), (a,)))
@@ -376,7 +377,7 @@ def test_sum_cancellation_retains_the_child_equality_in_both_directions():
     a = stx.diag(np.array([2.0, 3.0]))
     b = stx.dense(np.diag(a.values))
     difference = Sum((1, -1), (a, b))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(difference)
     child_step = RewriteStep(diagonal_as_dense, None, None, a, b)
     graph.union(graph.add(a), graph.add(b), child_step)
@@ -442,7 +443,10 @@ def test_plan_saturates_an_operand_created_by_a_delegated_query():
 
     a = stx.diag(np.array([2.0, 3.0]))
     with stx.use_backend("numpy"):
-        plan = stx.plan(TensorEntries(operator=a), rules=Rules((unwrap, delegated, entries)))
+        rules = Rules((unwrap, delegated, entries))
+        with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+            stx.plan(TensorEntries(operator=a), rules=rules, limits=stx.Limits(max_dense_entries=3))
+        plan = stx.plan(TensorEntries(operator=a), rules=rules)
         np.testing.assert_array_equal(plan(TensorEntries(operator=a)), np.diag(a.values))
     (step,) = plan.rewrite_steps
     assert step.rule is unwrap
@@ -511,7 +515,7 @@ def test_lazy_constructor_lifting_reaches_structured_operator_fields():
     parent = LTIStateSpace(dense, np.ones(2), np.ones(2), 4)
     multiplier = stx.dense(np.eye(4))
     outer = Product((parent, multiplier))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     root = graph.add(parent)
     graph.add(outer)
     child_step = RewriteStep(diagonal_as_dense, None, None, diagonal, dense)
@@ -552,7 +556,7 @@ def test_constructor_lifting_flattens_newly_exposed_factors(constructor):
     decomposed = constructor((middle, right))
     original = stx.dense(np.eye(decomposed.shape[0]))
     parent = constructor((left, original))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(parent)
     graph.union(graph.add(original), graph.add(decomposed))
     assert any(op.factors == (left, middle, right) for op, _ in graph.equivalents(parent))
@@ -563,7 +567,7 @@ def test_pseudoinverse_lifting_preserves_the_singular_value_cutoff():
     identity = stx.identity(2, dtype=a.dtype)
     inverse = Pseudoinverse(a, rtol=0.5)
     discarded = Pseudoinverse(a, rtol=1.0)
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(inverse)
     graph.add(discarded)
     graph.union(graph.add(a), graph.add(identity))
@@ -575,7 +579,7 @@ def test_sum_lifting_coalesces_only_exactly_representable_weights():
     a, b = (stx.dense(np.eye(2)) for _ in range(2))
     total = Sum((1, 2), (a, b))
     inexact = Sum((1.0, 2.0**-100), (a, b))
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     graph.add(total)
     graph.add(inexact)
     graph.union(graph.add(a), graph.add(b))
@@ -685,6 +689,56 @@ def test_unchanged_tensor_generator_forwards_custom_properties():
     assert custom not in infer(tensor.T.H, stx.default_rules)
 
 
+@pytest.mark.parametrize(
+    "operation,rule",
+    [
+        *(
+            (op, rule)
+            for op in ("transpose", "adjoint")
+            for rule in facts.tensor_transposed_node_facts
+        ),
+        *(("conjugate", rule) for rule in facts.tensor_conjugated_node_facts),
+    ],
+    ids=lambda x: x.name if hasattr(x, "name") else x,
+)
+def test_tensor_cut_matches_the_claimed_generator_and_premise(operation, rule):
+    prop = rule.when
+    matrix = np.array([[2, 1j], [-1j, 3]])
+    if prop in (stx.isometric, stx.full_column_rank, stx.full_row_rank):
+        matrix = np.array([[0, 1j], [1, 0], [0, 0]])
+        if prop == stx.full_row_rank:
+            matrix = matrix.T
+    elif prop == stx.unitary:
+        matrix = np.array([[0, 1j], [1, 0]])
+    elif prop == stx.skew_hermitian:
+        matrix = 1j * matrix
+    elif prop == stx.symplectic:
+        matrix = np.array([[1.0, 2.0], [0.0, 1.0]])
+    elif prop == stx.symmetric:
+        matrix = np.array([[1, 1j], [1j, 3]])
+
+    rows, cols = (TensorSpace((Axis(n),)) for n in matrix.shape)
+    signature = Signature(outputs=rows, inputs=cols)
+    tensor = TensorNetwork.from_array(matrix, signature, properties=(prop,))
+    cut, expected = {
+        "conjugate": (tensor.T.H, matrix.conj()),
+        "transpose": (tensor.T, matrix.T),
+        "adjoint": (tensor.H, matrix.conj().T),
+    }[operation]
+    with stx.use_backend("numpy"):
+        np.testing.assert_array_equal(stx.to_dense(cut), expected)
+
+    (after,) = rule.implies
+    (generator,) = cut.nodes
+    provenance = {}
+    rules = Rules((rule,))
+    assert after in infer(cut, rules, provenance=provenance)
+    assert provenance[cut, after] == (rule, ((generator, prop),))
+    # A scaled generator or a contraction needs an independent justification.
+    assert after not in infer(-2 * cut, rules)
+    assert after not in infer(cut @ cut.H, rules)
+
+
 def test_reconstructed_kronecker_middle_retains_original_tensor_node_premises():
     space = TensorSpace((Axis(2),))
     wide = space * space
@@ -718,7 +772,7 @@ def test_network_congruence_aligns_reordered_generators(late_parent):
     assert tuple(node.value for node in left.nodes) == (common, diagonal)
     assert tuple(node.value for node in right.nodes) == (dense, common)
 
-    graph = OperatorEGraph()
+    graph = OperatorEGraph(core_rules)
     i = graph.add(left)
     if not late_parent:
         j = graph.add(right)
@@ -753,3 +807,64 @@ def test_explicit_contract_plan_restores_tensor_axes_from_matrix_equivalent(dims
         plan = stx.plan(query, rules=Rules((stored_matrix, entries)))
         np.testing.assert_array_equal(plan(query), matrix.reshape(network.tensor_shape))
     assert tuple(step.rule for step in plan.rewrite_steps) == (stored_matrix,)
+
+
+def test_broken_constructor_propagates_its_programming_error(monkeypatch):
+    graph = OperatorEGraph(rules=stx.default_rules)
+    index = graph.add(stx.diag(np.arange(3.0)))
+
+    def broken(*args, **kwargs):
+        raise AttributeError("constructor defect")
+
+    monkeypatch.setattr(graph, "_canonical_constructor", broken)
+    with pytest.raises(AttributeError, match="constructor defect"):
+        graph._construct(graph._terms[index], ())
+
+
+def test_suspended_saturation_stays_with_its_owner():
+    visited = []
+
+    @rewrite()
+    def alternatives(a: Diagonal):
+        for i in range(3):
+            visited.append(i)
+            yield a
+
+    rules = Rules((alternatives,))
+    source = stx.diag(np.array([2.0, 3.0]))
+    graph = saturate_operators((source,), rules, stx.Limits(search_budget=1))
+    assert not graph.complete
+    assert visited == [0]
+    with pytest.raises(RuntimeError, match="suspended"):
+        graph.fork()
+    index = graph.lookup_index()
+    assert index.add(source) == graph.add(source)
+    index.add(stx.inv(source))
+    assert len(index._terms) > len(graph._terms)
+    graph.saturate(rules, stx.Limits(search_budget=5))
+    assert visited == [0, 1, 2]
+    assert graph.complete
+
+
+def test_interrupted_rewrite_leaves_the_frontier_retryable():
+    from structax.tensors.topology import active_meter
+
+    attempts = []
+
+    @rewrite()
+    def costly(a: Diagonal):
+        attempts.append(a.shape)
+        active_meter.get().charge(3)
+        yield a
+
+    rules = Rules((costly,))
+    graph = OperatorEGraph(rules)
+    for n in (2, 3):
+        graph.add(stx.diag(np.arange(n, dtype=float)))
+    with pytest.raises(stx.SearchBudgetExceeded):
+        graph.saturate(rules, stx.Limits(search_budget=2))
+    assert not graph.complete
+    assert active_meter.get() is None
+    graph.saturate(rules, stx.Limits(search_budget=9))
+    assert graph.complete
+    assert attempts == [(2, 2), (2, 2), (3, 3)]

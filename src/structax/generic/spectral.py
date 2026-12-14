@@ -347,4 +347,3 @@ rules = (
     eigen_direct_sum,
     eigvals_gram,
 )
-pending = ()

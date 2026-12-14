@@ -4,14 +4,15 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import partial, update_wrapper
+from functools import partial
 from inspect import signature
 from math import prod
 from pathlib import Path
 from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
-from ..backends import by_name, storage_backend
+from ..backends import by_name, capturing_graph, run_captured, storage_backend
+from ..backends.capture import ComputeBoundary
 from ..errors import PlanningError
 from ..ir import Diagram
 from ..kernels.cost import Cost
@@ -19,20 +20,23 @@ from ..limits import Limits
 from ..operators import Dense, Operator
 from ..planner import report
 from ..planner.autotune import tune_plan
+from ..planner.differentiate import check_request, operands
 from ..planner.structure import (
     Batch,
     batch_queries,
+    bind_factory,
     separate_inputs,
 )
 from ..queries import Query, dense_entries
-from ..result import Result, values
+from ..result import Result
 from ..rules import Rules
 from ..rules.library import Library, select
 from ._batch_cost import _batch_cost
+from ._objective import build_request, parameter_numbers
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
 from .defaults import default_rules
-from .plans import Plan, _compile_plan, _named_paths
+from .plans import Plan, _compile_plan, _named_paths, _requested_plan
 
 
 def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
@@ -63,6 +67,7 @@ _P = ParamSpec("_P")
 class _ComputePolicy(Generic[_P]):
     """A query builder with a reusable execution policy."""
 
+    _capture: ComputeBoundary
     build_queries: Callable[_P, Any]
     errors: Literal["nan", "raise"]
     _values_errors: Literal["nan", "raise"] | None
@@ -70,14 +75,31 @@ class _ComputePolicy(Generic[_P]):
     rules: Rules
     limits: Limits
 
-    def __init__(self, function, *, errors, verify_residuals, rules, limits):
+    optimize: Literal["forward", "joint"]
+    argnums: tuple[int, ...] | None
+
+    def __init__(
+        self, function, *, errors, verify_residuals, rules, limits, optimize="forward", argnums=None
+    ):
+        check_request(optimize, argnums, option="argnums")
+        if optimize == "joint":
+            argnums = parameter_numbers(function, argnums)
+
+        def execute(build, args, kwargs):
+            query, layout, arrays, objective = build_request(build, args, kwargs, optimize, argnums)
+            planned = _choose(query, layout, arrays, objective, rules, limits, verify_residuals)
+            return planned(query, errors=... if errors is None else errors)
+
         for name, value in (
+            ("_capture", ComputeBoundary(function, bind_factory, execute)),
             ("build_queries", function),
             ("errors", "nan" if errors is None else errors),
             ("_values_errors", errors),
             ("verify_residuals", verify_residuals),
             ("rules", rules),
             ("limits", limits),
+            ("optimize", optimize),
+            ("argnums", argnums),
         ):
             object.__setattr__(self, name, value)
         for name in ("__name__", "__qualname__", "__module__", "__doc__", "__annotations__"):
@@ -89,48 +111,40 @@ class _ComputePolicy(Generic[_P]):
         return f"<compute function {self.__name__}{signature(self.build_queries)}>"
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
-        if _compiling():
-            from .torch_capture import compiled_compute
-
-            return compiled_compute(self, None, args, kwargs)
-        return values(self.results(*args, **kwargs), errors=self._values_errors)
-
-    def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
-        query = self.build_queries(*args, **kwargs)
-        return self._builder_plan(query, args, kwargs).results(query)
-
-    def _query_results(self, query):
-        return results(
-            query,
-            verify_residuals=self.verify_residuals,
-            rules=self.rules,
-            limits=self.limits,
+        if capturing_graph():
+            return run_captured(self._capture, None, args, kwargs)
+        query, planned = self._build_and_plan(args, kwargs)
+        return planned(
+            query, errors=self._values_errors if self._values_errors is not None else ...
         )
 
+    def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
+        query, planned = self._build_and_plan(args, kwargs)
+        return planned.results(query)
+
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
-        query = self.build_queries(*args, **kwargs)
-        return self._builder_plan(query, args, kwargs)
+        return self._build_and_plan(args, kwargs)[1]
 
     def _arguments(self, args, kwargs):
         bound = signature(self.build_queries).bind(*args, **kwargs)
         return [(value, name) for name, value in bound.arguments.items()]
 
-    def _builder_plan(self, query, args, kwargs):
+    def _build_and_plan(self, args, kwargs):
+        query, layout, arrays, objective = build_request(
+            self.build_queries, args, kwargs, self.optimize, self.argnums
+        )
         try:
-            return plan(
-                query, verify_residuals=self.verify_residuals, rules=self.rules, limits=self.limits
+            return query, _choose(
+                query, layout, arrays, objective, self.rules, self.limits, self.verify_residuals
             )
         except PlanningError as error:
             if (graph := getattr(error, "_graph", None)) is not None:
-                paths = _named_paths(
-                    graph, separate_inputs(query)[1], self._arguments(args, kwargs), builder=True
-                )
+                paths = _named_paths(graph, arrays, self._arguments(args, kwargs), builder=True)
                 raise report.named_error(graph, error, paths) from None
             raise
 
     def _inspect(self, args, kwargs):
-        query = self.build_queries(*args, **kwargs)
-        planned = self._builder_plan(query, args, kwargs)
+        query, planned = self._build_and_plan(args, kwargs)
         slots = separate_inputs(query)[1]
         arguments = self._arguments(args, kwargs)
         paths = _named_paths(planned._assembled.graph, slots, arguments, builder=True)
@@ -163,11 +177,6 @@ class _ComputePolicy(Generic[_P]):
         )
 
 
-def _compiling():
-    compiler = sys.modules.get("torch.compiler")
-    return compiler is not None and compiler.is_compiling()
-
-
 def _restore(function, options):
     return ComputeFunction(function, **options)
 
@@ -183,34 +192,24 @@ class ComputeFunction(_ComputePolicy[_P]):
     with its instance when bound.
     """
 
+    _method: tuple["ComputeFunction", object] | None
+
     def __init__(self, function, *, _method=None, **options):
         super().__init__(function, **options)
         # A bound compute function keeps its definition and its receiver.
         object.__setattr__(self, "_method", _method)
 
-        def entry(*args, **kwargs):
-            return self._execute(*args, **kwargs)
-
-        # torch.compile caches by code object and would keep every compute function
-        # in the one cache of `__call__`. Name a function of this one's own as the
-        # compilation target, the way torch.compile names a function it wrapped.
-        entry.__code__ = entry.__code__.replace()
-        object.__setattr__(self, "_torchdynamo_orig_callable", update_wrapper(entry, function))
-        object.__setattr__(self, "_torchdynamo_wrapper_id", id(self))
-
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         return self._execute(*args, **kwargs)
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
-        if self._method is not None and _compiling():
+        if self._method is not None and capturing_graph():
             definition, instance = self._method
             return definition._bound(instance, *args, **kwargs)
         return super()._execute(*args, **kwargs)
 
     def _bound(self, instance, /, *args, **kwargs):
-        from .torch_capture import compiled_compute
-
-        return compiled_compute(self, instance, args, kwargs)
+        return run_captured(self._capture, instance, args, kwargs)
 
     def __set_name__(self, owner, name):
         object.__setattr__(self, "_attribute", name)
@@ -218,7 +217,7 @@ class ComputeFunction(_ComputePolicy[_P]):
     def __get__(self, instance, owner=None):
         if instance is None or self._method is not None:
             return self
-        if _compiling():
+        if capturing_graph():
             return partial(self._bound, instance)
         return ComputeFunction(
             self.build_queries.__get__(instance, owner),
@@ -233,6 +232,8 @@ class ComputeFunction(_ComputePolicy[_P]):
             "verify_residuals": self.verify_residuals,
             "rules": self.rules,
             "limits": self.limits,
+            "optimize": self.optimize,
+            "argnums": self.argnums,
         }
 
     def __reduce__(self):
@@ -261,6 +262,8 @@ def compute(
     queries: _QueryRoot[_Tree],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -274,6 +277,8 @@ def compute(
     queries: Callable[_P, _QueryRoot],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    argnums: int | tuple[int, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -285,6 +290,8 @@ def compute(
 @overload
 def compute(
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    argnums: int | tuple[int, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -299,6 +306,9 @@ def compute(
     *,
     errors: Literal["nan", "raise"] = ...,  # type: ignore[assignment]
     verify_residuals: bool = True,
+    optimize: Literal["forward", "joint"] = "forward",
+    argnums: int | tuple[int, ...] | None = None,
+    wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
     library: Library | None = None,
     limits: Limits = Limits(),
@@ -312,7 +322,8 @@ def compute(
     reuse a cached plan for the same structure.
 
     Stack `@stx.compute` under the framework's compiler: `@jax.jit`,
-    `@eqx.filter_jit` or `@torch.compile` above it, or nothing on NumPy.
+    `@eqx.filter_jit` or `@torch.compile(isolate_recompiles=True)` above it,
+    or nothing on NumPy.
 
     ```python
     @jax.jit
@@ -324,9 +335,8 @@ def compute(
     ```
 
     Args:
-        queries: A query, a tree of queries (tuple, list or dict), a `stx.batch`, or
-            a function that returns one. Given a function, `compute` returns a
-            `ComputeFunction` instead of answering.
+        queries (QueryTree | Batch | Callable): A query, a tree of queries,
+            a `stx.batch` or a function that returns one.
         errors: What a failed answer becomes. By default a failed floating-point or
             complex value is NaN and a failed integer or boolean value raises.
             ``"raise"`` raises `NumericalError` for any failure. ``"nan"`` asks for
@@ -335,14 +345,22 @@ def compute(
         verify_residuals: Check each direct solve's backward error against the
             operator as written. Turning it off skips only this check: an inexact
             value marked `OK` is still finite.
+        optimize: Price evaluation alone (the default) or include one reverse
+            pass with ``"joint"``.
+        argnums: For a joint builder, the zero-based position or tuple of
+            positions in its signature, excluding a bound receiver. Omit to
+            price all differentiable inputs. Gradients remain available for
+            unselected inputs.
+        wrt: For a joint query, a tuple of bound operands such as ``(K,)``.
         rules: The rules to plan with.
         library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use. A plan that needs more is not
             considered.
 
     Returns:
-        The values, in the shape of `queries`, as arrays of the inputs' backend. Use
-        `stx.results` to keep each status and diagnostics.
+        output (PyTree | ComputeFunction): A function input produces a `ComputeFunction`.
+            Queries produce arrays on the inputs' backend in the shape of `queries`.
+            Use `stx.results` to keep each status and diagnostics.
 
     Raises:
         PlanningError: Before anything runs, when no plan answers the queries within
@@ -361,18 +379,29 @@ def compute(
     else:
         raise ValueError('errors must be "nan" or "raise"')
     if queries is ... or _is_builder(queries):
+        if wrt is not None:
+            raise ValueError("wrt selects bound query operands. Use argnums on a builder")
         decorate = partial(
             ComputeFunction,
+            optimize=optimize,
+            argnums=argnums,
             errors=policy,
             verify_residuals=verify_residuals,
             rules=rules,
             limits=limits,
         )
         return decorate if queries is ... else decorate(queries)
-    return values(
-        results(queries, verify_residuals=verify_residuals, rules=rules, limits=limits),
-        errors=policy,
+    if argnums is not None:
+        raise ValueError("argnums selects builder parameters. Use wrt on a bound query")
+    planned = plan(
+        queries,
+        optimize=optimize,
+        wrt=wrt,
+        verify_residuals=verify_residuals,
+        rules=rules,
+        limits=limits,
     )
+    return planned(queries, errors=errors)
 
 
 def _is_builder(queries):
@@ -386,6 +415,8 @@ def results(
     queries: Query | TensorNetwork,
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -398,6 +429,8 @@ def results(
     queries: tuple[Query, Query],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -410,6 +443,8 @@ def results(
     queries: tuple[Query, Query, Query],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -422,6 +457,8 @@ def results(
     queries: tuple[Query, Query, Query, Query],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -434,6 +471,8 @@ def results(
     queries: tuple[Query, ...],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -446,6 +485,8 @@ def results(
     queries: list[_Q],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -458,6 +499,8 @@ def results(
     queries: Mapping[_K, Query],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -470,6 +513,8 @@ def results(
     queries: _QueryRoot[_Tree],
     /,
     *,
+    optimize: Literal["forward", "joint"] = ...,
+    wrt: tuple[Any, ...] | None = ...,
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
@@ -478,10 +523,12 @@ def results(
 
 
 def results(
-    queries,
+    queries: _QueryRoot,
     /,
     *,
     verify_residuals: bool = True,
+    optimize: Literal["forward", "joint"] = "forward",
+    wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
     library: Library | None = None,
     limits: Limits = Limits(),
@@ -497,6 +544,11 @@ def results(
             `results` method instead.
         verify_residuals: Check each direct solve's backward error against the
             operator as written.
+        optimize: Price evaluation alone (the default) or include one reverse
+            pass with ``"joint"``.
+        wrt: In joint mode, price the selected inputs. Pass a tuple of bound
+            operands such as ``(b,)``. Omit for all differentiable
+            inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
         library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use.
@@ -511,9 +563,14 @@ def results(
     rules, _ = select(library, rules, None, default_rules)
     if _is_builder(queries):
         raise TypeError("decorate with @stx.compute and call fn.results(...)")
-    return plan(queries, verify_residuals=verify_residuals, rules=rules, limits=limits).results(
-        queries
-    )
+    return plan(
+        queries,
+        optimize=optimize,
+        wrt=wrt,
+        verify_residuals=verify_residuals,
+        rules=rules,
+        limits=limits,
+    ).results(queries)
 
 
 def plan(
@@ -521,6 +578,8 @@ def plan(
     /,
     *,
     verify_residuals: bool = True,
+    optimize: Literal["forward", "joint"] = "forward",
+    wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
     library: Library | None = None,
     limits: Limits = Limits(),
@@ -540,12 +599,17 @@ def plan(
         queries: A query, a tree of queries, or a `stx.batch`.
         verify_residuals: Check each direct solve's backward error against the
             operator as written.
+        optimize: Price evaluation alone (the default) or include one reverse
+            pass with ``"joint"``.
+        wrt: In joint mode, price the selected inputs. Pass a tuple of bound
+            operands such as ``(b,)``. Omit for all differentiable
+            inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
         library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use.
         names: Labels for operators and right-hand sides in a `PlanningError`, as a
             mapping or as `(object, name)` pairs when an object is unhashable.
-        tune: Time the feasible candidates on the given arrays instead of ranking
+        tune: Forward only. Time feasible candidates on the given arrays instead of ranking
             them by the cost model. Tuning runs on the arrays' current device,
             excludes warmup, and keeps the smallest median time. It never changes
             global settings or the static plan cache. Tune outside JAX
@@ -568,8 +632,45 @@ def plan(
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
     structure, arrays = separate_inputs(queries)
+    objective = operands(structure, arrays, optimize, wrt)
+    return _choose(
+        queries,
+        structure,
+        arrays,
+        objective,
+        rules,
+        limits,
+        verify_residuals,
+        names=names,
+        tune=tune,
+        cache=cache,
+        tune_candidates=tune_candidates,
+        tune_repeats=tune_repeats,
+    )
+
+
+def _choose(
+    queries,
+    structure,
+    arrays,
+    objective,
+    rules,
+    limits,
+    verify_residuals,
+    *,
+    names=(),
+    tune=False,
+    cache=None,
+    tune_candidates=5,
+    tune_repeats=5,
+):
+    mask = objective.mask
+    if tune and mask is not None:
+        raise ValueError("tune=True measures forward execution only and cannot rank joint plans")
 
     def checked(planned):
+        if mask is not None:
+            planned = _requested_plan(planned, objective)
         if isinstance(queries, Batch):
             planned._check_batch_work(prod(queries.shape))
         return planned
@@ -579,21 +680,17 @@ def plan(
             if cache is not None:
                 from ..serialization.plans import load_or_save_plan, plan_cache_key
 
-                key = plan_cache_key(structure, limits, verify_residuals, rules)
+                key = plan_cache_key(structure, limits, verify_residuals, rules, mask=mask)
                 return checked(
                     load_or_save_plan(
                         cache,
                         key,
-                        lambda: _static_plan(
-                            structure,
-                            rules,
-                            limits,
-                            verify_residuals,
-                        ),
+                        lambda: _static_plan(structure, rules, limits, verify_residuals, mask),
                         rules=rules,
+                        mask=mask,
                     )
                 )
-            return checked(_static_plan(structure, rules, limits, verify_residuals))
+            return checked(_static_plan(structure, rules, limits, verify_residuals, mask))
         return tune_plan(
             structure,
             arrays,
@@ -611,19 +708,17 @@ def plan(
         raise
 
 
-def _static_plan(structure, rules, limits, verify_residuals):
-    if structure.backend == "torch":
-        from .torch_capture import plan_outside_dynamo
-
-        return plan_outside_dynamo(_bound_plan, structure, rules, limits, verify_residuals)
-    return _bound_plan(structure, rules, limits, verify_residuals)
+def _static_plan(structure, rules, limits, verify_residuals, mask=None):
+    return by_name(structure.backend).plan_static(
+        _bound_plan, structure, rules, limits, verify_residuals, mask
+    )
 
 
-def _bound_plan(structure, rules, limits, verify_residuals):
+def _bound_plan(structure, rules, limits, verify_residuals, mask):
     # Resolve and fingerprint the binding outside Dynamo, before the cache lookup.
     backend = by_name(structure.backend)
     return _compile_plan(
-        structure, rules, limits, verify_residuals, backend.default_dtype, rules.bind(backend)
+        structure, rules, limits, verify_residuals, backend.default_dtype, rules.bind(backend), mask
     )
 
 
@@ -661,6 +756,8 @@ def explain(
     brief: bool = False,
     derivative: Literal["reverse", "forward"] | None = None,
     verify_residuals: bool = True,
+    optimize: Literal["forward", "joint"] = "forward",
+    wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
     library: Library | None = None,
     limits: Limits = Limits(),
@@ -681,6 +778,11 @@ def explain(
             program, compiled without numerical execution.
         verify_residuals: Check each direct solve's backward error against the
             operator as written.
+        optimize: Price evaluation alone (the default) or include one reverse
+            pass with ``"joint"``.
+        wrt: In joint mode, price the selected inputs. Pass a tuple of bound
+            operands such as ``(b,)``. Omit for all differentiable
+            inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
         library: A composed selection shared with execution and plan loading.
         limits: The resources the plan may use.
@@ -691,6 +793,8 @@ def explain(
     planned = plan(
         queries,
         names=names,
+        optimize=optimize,
+        wrt=wrt,
         rules=rules,
         library=library,
         limits=limits,
@@ -721,6 +825,8 @@ def cost(
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     derivative: Literal["reverse", "forward"] | None = None,
     verify_residuals: bool = True,
+    optimize: Literal["forward", "joint"] = "forward",
+    wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
     library: Library | None = None,
     limits: Limits = Limits(),
@@ -738,6 +844,11 @@ def cost(
             compiled without execution. Reverse work uses the same three-times
             estimate as forward directional regions.
         verify_residuals: Count the residual checks of direct solves.
+        optimize: Price evaluation alone (the default) or include one reverse
+            pass with ``"joint"``.
+        wrt: In joint mode, price the selected inputs. Pass a tuple of bound
+            operands such as ``(b,)``. Omit for all differentiable
+            inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
         library: A composed selection shared with execution and plan loading.
         limits: The resources the plan may use.
@@ -748,6 +859,8 @@ def cost(
     planned = plan(
         queries,
         names=names,
+        optimize=optimize,
+        wrt=wrt,
         rules=rules,
         library=library,
         limits=limits,

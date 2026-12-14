@@ -254,6 +254,7 @@ def test_rank_boundary_tangents_and_cotangents_are_nan(cutoff):
     assert stx.results(query).status == stx.Status.UNRESOLVED
 
 
+@pytest.mark.torch
 def test_pytorch_complex_rank_deficient_pseudoinverse_and_projector():
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(14)

@@ -281,6 +281,7 @@ def test_whitening_preserves_row_batches_and_failure_lanes():
         np.testing.assert_allclose(model.unwhiten(checked.value), rows)
 
 
+@pytest.mark.torch
 @pytest.mark.filterwarnings("error:Dynamo detected a call")
 def test_compiled_torch_gaussian_density():
     torch = pytest.importorskip("torch")
@@ -908,9 +909,10 @@ def test_method_configuration_precision_and_statuses(backend):
         rtol=2e-9,
         atol=1e-7,
     )
-    estimate = model.variance.results(key=0)
-    assert np.isfinite(to_host_array(estimate.diagnostics.standard_error)).all()
-    assert_close(estimate.unwrap(), [1.0, 2.0, 3.0], rtol=2e-9, atol=1.0)
+    for key in (0, 2, 3):
+        estimate = model.variance.results(key=key)
+        assert_close(estimate.unwrap(), [1.0, 2.0, 3.0], rtol=2e-9, atol=2e-9)
+        np.testing.assert_array_equal(to_host_array(estimate.diagnostics.standard_error), 0)
     cg = Gaussian.from_precision(
         stx.diag(a([1.0, 2.0, 3.0])), a([1.0, 1.0, 1.0]), method=stx.CG(rtol=1e-10)
     )
@@ -937,11 +939,25 @@ def test_jit_promises_and_student_condition_gradient():
     for result in evaluate(-1.0, -1.0):
         assert np.all(result.status == stx.Status.VIOLATED)
         assert np.isnan(result.value).all()
-    assert all(np.all(result.ok) for result in evaluate(1.0, 5.0))
+    mean, variance, density, sample = evaluate(1.0, 5.0)
+    np.testing.assert_allclose(mean.unwrap(), 0.5)
+    np.testing.assert_allclose(variance.unwrap(), 0.5)
+    assert np.isfinite(sample.unwrap()).all()
+
+    def log_conditional(df):
+        # Conditional density is the ratio of joint and marginal densities.
+        joint = multivariate_t.logpdf([0.0, 0.3, 0.0], shape=K, df=df)
+        marginal = multivariate_t.logpdf([0.3], shape=K[1:2, 1:2], df=df)
+        return joint - marginal
+
+    np.testing.assert_allclose(density.unwrap(), log_conditional(5.0), rtol=1e-12)
     derivative = jax.grad(lambda df: evaluate(1.0, df)[2].value)(5.0)
-    assert np.isfinite(derivative)
+    h = 1e-4
+    expected = (log_conditional(5.0 + h) - log_conditional(5.0 - h)) / (2 * h)
+    np.testing.assert_allclose(derivative, expected, rtol=1e-7, atol=1e-10)
 
 
+@pytest.mark.torch
 def test_torch_autograd():
     torch = pytest.importorskip("torch")
 
@@ -954,13 +970,22 @@ def test_torch_autograd():
             stx.diag(entries),
             limits=stx.Limits(max_dense_entries=9),
         )
+        draws = student.sample.results(17, num_samples=2).unwrap()
         value = (
             gaussian.log_prob.results(x).unwrap()
             + student.condition_on_coordinates([1], x[1:2]).log_prob.results(x[[0, 2]]).unwrap()
-            + student.sample.results(17, num_samples=2).unwrap().sum()
+            + draws.sum()
         )
         value.backward()
-        assert torch.isfinite(entries.grad).all()
+        # The conditional score is the joint score minus the marginal
+        # score. Each sample coordinate scales with sqrt(entries[i]).
+        d = entries.detach()
+        squared = x.square() / d
+        normal = (squared - 1) / (2 * d)
+        conditional = (9 * squared / (6 + squared.sum()) - 1) / (2 * d)
+        conditional[1] -= (7 * squared[1] / (6 + squared[1]) - 1) / (2 * d[1])
+        expected = normal + conditional + draws.detach().sum(dim=1) / (2 * d)
+        torch.testing.assert_close(entries.grad, expected, rtol=1e-12, atol=1e-12)
 
 
 def test_factored_diagonal_zero_form_and_default_sample_reuse():
@@ -1478,6 +1503,7 @@ def test_nested_vmap_student_condition_and_factor():
     )
 
 
+@pytest.mark.torch
 def test_torch_nested_vmap_factored_gaussian_tree():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):

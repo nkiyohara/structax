@@ -52,7 +52,6 @@ def trace_hierarchical(a: HODLR | HSS) -> Array:
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(hermitian, positive_definite),
     proof="Structax.Hierarchical.hodlr_cholesky",
     reference=_HODLR,
 )
@@ -81,7 +80,6 @@ def slogdet_hodlr_sqrt_factor(a: HODLRFactor) -> tuple[Array, Array]:
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
-    verifies=(hermitian, positive_definite),
     where=lambda a: positive_definite in properties_of(a),
     proof="Structax.HierarchicalSelected.hss_root",
     reference=_ULV,
@@ -258,7 +256,7 @@ def _shifted_hierarchy(a, kind):
         values = (
             k.ones((a.shape[0],), dtype=a.dtype, like=blocks[0])
             if isinstance(term, Identity)
-            else term.oriented(term.values)
+            else term.in_orientation(term.values)
         )
         shift = shift + w * _cast(values, a.dtype)
     if conjugated:

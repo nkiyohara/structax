@@ -186,7 +186,7 @@ the extras are `torch`, `flax`, `equinox` and `lineax`. See
 
 ## Correctness
 
-- **Plans from rules.** A plan is assembled from 915 small rules, such as
+- **Plans from rules.** A plan is assembled from 921 small rules, such as
   `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹`, Woodbury's identity and a Cholesky factorization.
   `plan.explain()` prints the plan, `plan.cost` its work and `plan.diagram()` its
   program before anything runs.
@@ -199,13 +199,20 @@ the extras are `torch`, `flax`, `equinox` and `lineax`. See
   on its own.
 - **Derivatives of the mathematics.** No factorization or iteration is differentiated,
   except the chosen square-root factor of a sample.
-- **Proved identities.** All 915 default rules cite a Lean 4 theorem: 907 cite one of
-  the 610 theorems in `lean/`, and 8 cite Mathlib directly. The library has no `sorry`
-  and no axioms of its own. For a plan, `interop.lean.prove(plan, root)` writes Lean
-  certificates for its exact steps, lists the premises they assume, and reports the
-  iterative and randomized steps it leaves to run-time checks.
+- **Theorem references.** 915 rules cite a Lean 4 theorem. Of these, 907 cite one of
+  the 639 theorems in `lean/`, and 8 cite Mathlib directly. The other six rules
+  propose numerical preconditioners. A citation can be a conditional lemma,
+  including one that assumes a property is preserved by a transformation.
+  The counts measure references only. The library has no `sorry`
+  and no axioms of its own. `interop.lean.prove(plan, root)` exports Lean source
+  and lists open obligations. Checking the source requires a separate Lean run.
+- **Optional checked execution.** With a built Lean project, `interop.lean.plan`
+  selects a verified implementation for supported real NumPy diagonal solves
+  and products. Dedicated checkers cover selected dense actions and Woodbury
+  programs, including a solve and log determinant sharing one factorization.
+  Ordinary planning and execution require no Lean installation.
 
-[![Lean 4: 915/915 rules, 610 theorems](https://img.shields.io/badge/Lean%204-915%2F915%20rules%2C%20610%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
+[![Lean 4 library, 639 theorems](https://img.shields.io/badge/Lean%204%20library-639%20theorems-257de0)](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/)
 
 The [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/) state these precisely, and
 [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) says what is proved and what is not.

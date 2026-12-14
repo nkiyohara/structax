@@ -6,9 +6,10 @@ from operator import add
 from typing import Any
 
 from .. import kernels
-from ..errors import Unsupported
-from ..ir import ask, hold
+from ..errors import MissingQueryKey, Unsupported
+from ..ir import ask, hold, measure
 from ..ir.statistics import sample_mean
+from ..ir.trace import current
 from ..methods import (
     Hutchinson,
     HutchPP,
@@ -45,7 +46,7 @@ def apply_preconditioner(method, *, columns=False):
 def start_vector(a, key, shape):
     """Draw starting vectors in the operator's working precision; require a key."""
     if key is None:
-        raise Unsupported("pass key= for the iteration's starting vectors")
+        raise MissingQueryKey("pass key= for the iteration's starting vectors")
     return kernels.normal(key, shape=shape, dtype=working_precision(a))
 
 
@@ -58,7 +59,7 @@ def ritz_count(k, dimension):
 
 def _probe_key(key):
     if key is None:
-        raise Unsupported("pass key= for the estimator's probes")
+        raise MissingQueryKey("pass key= for the estimator's probes")
     return key
 
 
@@ -147,8 +148,42 @@ def trace_hutchpp(a: Operator, method: HutchPP, key: Array) -> Array:
 XTRACE_REFERENCE = "E. N. Epperly, J. A. Tropp and R. J. Webber, SIMAX 45(1), 1–23 (2024)"
 
 
+def complete_sketch(a, method):
+    """A sketch as wide as the domain can visit every coordinate deterministically."""
+    n = int(a.shape[1])
+    limits = current().limits
+    return method.num_probes // 2 >= n and (not n or limits is None or limits.max_column_loops != 0)
+
+
+def on_coordinates(a, evaluate):
+    """Visit each canonical vector without forming the operator or an identity matrix."""
+    n, dtype = a.shape[1], working_precision(a)
+    if not int(n):
+        return kernels.zeros((n,), dtype=dtype)
+
+    def entry(i):
+        return evaluate(i, kernels.one_hot(i, n=n, dtype=dtype))
+
+    return kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
+
+
+def coordinate_diagonal(a, action):
+    return on_coordinates(a, lambda i, unit: kernels.gather(action(unit), i))
+
+
+def complete_estimate(a, method, key, *, diagonal):
+    _probe_key(key)
+    entries = coordinate_diagonal(a, operator_product(a, method))
+    value = entries if diagonal else kernels.sum(entries)
+    measure("standard_error", kernels.zeros(value.shape, dtype=kernels.real(value).dtype))
+    return value
+
+
 def exchangeable_sketch(a, method, key):
-    probes = sign_probes(a, key, method.num_probes // 2)
+    # A forbidden coordinate sweep leaves the original randomized method
+    # available. Keep the thin sketch strictly narrower than the operator.
+    count = min(method.num_probes // 2, max(1, int(a.shape[1]) - 1))
+    probes = sign_probes(a, key, count)
     images = operator_product(a, method)(probes)
     basis, triangular = kernels.qr(images)
     hold("basis", basis)
@@ -156,6 +191,11 @@ def exchangeable_sketch(a, method, key):
     # sᵢ = R⁻ᴴ eᵢ. In deficient rank, retain the actual leave-one-out range.
     projectors = hold("leave_one_out", kernels.leave_one_out(triangular))
     return probes, images, basis, projectors
+
+
+def exchangeable_mean(samples):
+    """Leave-one-out samples are correlated, even for independent probe directions."""
+    return sample_mean(samples, exchangeable=True)
 
 
 def exchangeable_samples(probes, images, basis, projectors, projected, *, diagonal):
@@ -182,8 +222,10 @@ def exchangeable_samples(probes, images, basis, projectors, projected, *, diagon
 )
 def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
     """Estimate tr A from exchangeable leave-one-out range projectors."""
+    if complete_sketch(a, method):
+        return complete_estimate(a, method, key, diagonal=False)
     probes, images, basis, projectors = exchangeable_sketch(a, method, key)
-    return sample_mean(
+    return exchangeable_mean(
         exchangeable_samples(
             probes,
             images,
@@ -191,7 +233,7 @@ def trace_xtrace(a: Operator, method: XTrace, key: Array) -> Array:
             projectors,
             operator_product(a, method)(basis),
             diagonal=False,
-        )
+        ),
     )
 
 
@@ -207,9 +249,11 @@ def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array
         raise Unsupported("XDiag estimates the main diagonal; use Hutchinson for offset diagonals")
     if a.shape[0] != a.shape[1]:
         raise Unsupported("XDiag needs a square operator; use Hutchinson for rectangular diagonals")
+    if complete_sketch(a, method):
+        return complete_estimate(a, method, key, diagonal=True)
     probes, images, basis, projectors = exchangeable_sketch(a, method, key)
     adjoint = a if hermitian in properties_of(a) else a.H
-    return sample_mean(
+    return exchangeable_mean(
         exchangeable_samples(
             probes,
             images,
@@ -217,5 +261,5 @@ def diagonal_xdiag(a: Operator, method: XDiag, key: Array, offset: int) -> Array
             projectors,
             operator_product(adjoint, method)(basis),
             diagonal=True,
-        )
+        ),
     )

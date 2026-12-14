@@ -8,7 +8,7 @@ from string import ascii_letters
 import numpy as np
 
 from .. import kernels as k
-from ..backends import canonical_dtype
+from ..backends import array_dtype
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard
@@ -17,24 +17,7 @@ from ..operators import (
     Operator,
     operators_in,
 )
-
-# compat(v0.4) Contraction-tree selection lives with the other priced passes.
-from ..planner.contraction import (
-    ContractionTree as ContractionTree,
-)
-from ..planner.contraction import (
-    contraction_node,
-    contraction_ports,
-)
-from ..planner.contraction import (
-    contraction_paths as contraction_paths,
-)
-from ..planner.contraction import (
-    optimize_contraction as optimize_contraction,
-)
-from ..planner.contraction import (
-    price as price,
-)
+from ..planner.contraction import contraction_node, contraction_paths, contraction_ports
 from ..queries import action_dtype, apply, dense_entries, entry_dtype
 
 
@@ -83,7 +66,7 @@ def wire_einsum(values, labels, output):
         return "".join(symbols[w] for w in p)
 
     equation = ",".join(fmt(p) for p in labels) + "->" + fmt(output)
-    if all(canonical_dtype(v).kind == "b" for v in values):
+    if all(array_dtype(v).kind == "b" for v in values):
         # Backends differ in Boolean einsum support. With 0/1 operands the
         # result is true exactly when at least one product is true.
         terms = (k.astype(v, dtype=np.float32) for v in values)
@@ -226,6 +209,7 @@ def wire_contraction_paths(network, vector=None, *, allow_output=False):
         columns=_action_columns(vector),
         dense_entry_limit=_formation_limit(network, builder),
         ssa=True,
+        preserve_alternatives=builder.preserve_alternatives,
         allow_output=allow_output,
     )
 
@@ -266,7 +250,7 @@ def emit_contraction(network, tree, *, vector=None, allow_output=False):
         f = factors[i]
         a = f.value
         if isinstance(a, Operator) and a.stored_matrix is not None:
-            a = a.oriented(a.stored_matrix)
+            a = a.in_orientation(a.stored_matrix)
         elif isinstance(a, Operator):
             a = ask(dense_entries(a))
         return cast(a).reshape(f.signature.outputs.shape + f.signature.inputs.shape)

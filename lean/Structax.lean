@@ -8,6 +8,8 @@ public import Structax.BlockBanded
 public import Structax.BlockBandedDeriv
 public import Structax.BlockToeplitz
 public import Structax.Boundary
+public import Structax.CheckedProduct
+public import Structax.CheckedSolve
 public import Structax.Closure
 public import Structax.CompatibleQZ
 public import Structax.ConditionNumber
@@ -17,6 +19,9 @@ public import Structax.Derivatives
 public import Structax.Diagonal
 public import Structax.ExpClosures
 public import Structax.Displacement
+public import Structax.ErrorBounds.Diagonal
+public import Structax.ErrorBounds.Product
+public import Structax.ErrorBounds.Solve
 public import Structax.Estimators
 public import Structax.FactorUpdates
 public import Structax.Functions
@@ -25,6 +30,8 @@ public import Structax.Hierarchical
 public import Structax.HierarchicalSelected
 public import Structax.Hypergraph
 public import Structax.InverseCancellation
+public import Structax.IR
+public import Structax.IR.Joint
 public import Structax.Kron
 public import Structax.KronBlock
 public import Structax.KronMulti
@@ -53,10 +60,12 @@ public import Structax.Spectral
 public import Structax.SpectralDeriv
 public import Structax.SpectralExtra
 public import Structax.Structured
+public import Structax.TensorCut
 public import Structax.TensorOps
 public import Structax.TensorTrain
 public import Structax.Tiled
 public import Structax.Toeplitz
+public import Structax.Normalization
 public import Structax.Updates
 public import Structax.SymplecticAngles
 public import Structax.WaveletSketch
@@ -78,6 +87,9 @@ The modules group theorems by subject.
 * `Structax.Separable`    sums of Kronecker products
 * `Structax.Closure`      how queries pass through products, Kronecker products and sums
 * `Structax.Diagonal`     diagonal matrix roots
+* `Structax.IR`           scoped registers, dense actions and per-column validation
+* `Structax.IR.Woodbury`  pivoted core solves and low-rank corrections
+* `Structax.IR.LogDet`, `Structax.IR.Joint`  shared factors for a solve and log determinant
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
 * `Structax.Spectral`     eigendecompositions and isometric forms
@@ -91,6 +103,7 @@ The modules group theorems by subject.
 * `Structax.Preconditioning` ADI and graph probing
 * `Structax.PolarWY`      thin polar reductions, Sylvester tangents and compact WY panels
 * `Structax.SamplingLsq`  Perturb-and-MAP sampling and structured least-squares reductions
+* `Structax.TensorCut`    conjugation, transpose, adjoint and row-major coordinates
 * `Structax.TensorTrain`  mode and bond contractions
 * `Structax.Semiseparable` generator and triangular sweeps
 * `Structax.LTI`          causal LTI state-space recurrences, DFT and DPLR resolvents

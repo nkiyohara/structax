@@ -14,19 +14,23 @@ Core Structax never imports from here.
 
 from importlib import import_module as _import_module
 
-_MODULES = frozenset({"jax", "torch", "equinox", "flax", "lineax", "scipy", "lean"})
+_NAMESPACES = {
+    "equinox": lambda: _import_module(".equinox", __name__),
+    "flax": lambda: _import_module(".flax", __name__),
+    "jax": lambda: _import_module(".jax", __name__),
+    "lean": lambda: _import_module(".lean", __name__),
+    "lineax": lambda: _import_module(".lineax", __name__),
+    "scipy": lambda: _import_module(".scipy", __name__),
+    "torch": lambda: _import_module(".torch", __name__),
+}
+__all__ = ["equinox", "flax", "jax", "lean", "lineax", "scipy", "torch"]
 
 
 def __getattr__(name: str):
-    if name in _MODULES:
-        module = _import_module(f"{__name__}.{name}")
-        globals()[name] = module
-        return module
+    if name in _NAMESPACES:
+        return _NAMESPACES[name]()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__():
-    return sorted(set(globals()) | _MODULES)
-
-
-__all__ = ["equinox", "flax", "jax", "lean", "lineax", "scipy", "torch"]
+    return sorted(set(globals()).union(__all__))

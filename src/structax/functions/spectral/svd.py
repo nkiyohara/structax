@@ -70,7 +70,7 @@ def _metric_result(a, left, values, right, k, *, approximate=False):
     symmetry = []
     for metric in (a.left, a.right):
         if isinstance(metric, Dense) and int(metric.shape[0]):
-            stored = metric.oriented(metric.matrix)
+            stored = metric.in_orientation(metric.matrix)
             error = kernels.abs(stored - _adjoint(stored))
             symmetry.append(
                 verify_promise(
@@ -203,7 +203,7 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
                 _columns(right, order),
             )
     else:
-        left, values, vh = kernels.svd(form.oriented(form.matrix))
+        left, values, vh = kernels.svd(form.in_orientation(form.matrix))
         right = _adjoint(vh)
 
     phase = _phase(right)
