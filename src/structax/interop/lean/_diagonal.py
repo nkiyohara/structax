@@ -13,6 +13,7 @@ from ...operators import Diagonal, Inverse, Product
 from ...queries import Apply
 from ...result import Status
 from ._ssa import _protected_divisor, _ssa_reader, _successful_value
+from ._templates import checked_imports, let_body, status_reader
 from ._tensor import _number, _shape
 
 
@@ -167,7 +168,7 @@ def _entry(program, record):
         len(masks) == len(slots) and set(masks.values()) == set(slots.values()),
         "one shared finite, nonzero diagonal mask per input",
     )
-    return "\n".join([*lines, f"  {result}"]), defs, guarded, masks
+    return let_body(lines, result), defs, guarded, masks
 
 
 def _solve_status(program, record, defs, guarded, masks):
@@ -187,8 +188,7 @@ def _solve_status(program, record, defs, guarded, masks):
 def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None):
     """Lower the returned status join. Numerical tests remain opaque Booleans."""
     d = program.inputs[0]
-    checks = set()
-    names: dict[Value, str] = {}
+    checks: set[Value] = set()
     lines: list[str] = []
 
     def predicate(value):
@@ -229,9 +229,7 @@ def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None)
         )
         return f"(if {visit(previous)} = 0 then finite else true)"
 
-    def visit(value):
-        if value in names:
-            return names[value]
+    def lower(value: Value) -> str:
         _require(
             value.dtype == np.dtype("int32")
             and (not columns or value.per_column == bool(value.shape))
@@ -259,10 +257,9 @@ def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None)
             )
             expression = f"if {predicate(condition)} then 0 else {int(Status.UNRESOLVED)}"
             checks.add(value)
-        name = names[value] = f"s{len(names)}"
-        lines.append(f"  let {name} : ℕ := {expression}")
-        return name
+        return expression
 
+    visit = status_reader(lines, lower)
     root = visit(record.status)
     _require(set(defs[guarded].inputs[1:]) == checks, "all value guards in the returned status")
     for ins in program.body:
@@ -274,7 +271,7 @@ def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None)
                 and ins.outputs[0].dtype == ins.inputs[0].dtype,
                 "guard preservation throughout the program",
             )
-    return "\n".join([*lines, f"  {root}"])
+    return let_body(lines, root)
 
 
 def solve_source(layout: InputLayout, program: Program) -> str:
@@ -307,12 +304,7 @@ def solve_source(layout: InputLayout, program: Program) -> str:
     )
 
 
-IMPORTS = """import Structax.CheckedProduct
-import Structax.CheckedSolve
-import Lean
-
-run_cmd IO.println s!"ready with Lean {Lean.versionString}"
-"""
+IMPORTS = checked_imports("CheckedProduct", "CheckedSolve")
 
 _SOURCE = (
     IMPORTS

@@ -12,6 +12,7 @@ from ...operators import Diagonal, Inverse, Product
 from ...queries import DiagonalEntries
 from ._diagonal import IMPORTS, _constant, _fin, _require, _status, _unmask
 from ._ssa import _finite_nonzero, _ssa_reader
+from ._templates import let_body
 from ._tensor import _shape
 
 
@@ -178,7 +179,7 @@ def product_source(
         _SOURCE.replace("ARITY", arity)
         .replace("SLOTS", str(k))
         .replace("QUERY", query)
-        .replace("PROGRAM", "\n".join([*lines, f"  {name(result)}"]))
+        .replace("PROGRAM", let_body(lines, name(result)))
         .replace("VALID", "valid" if masks else "_")
         .replace("STATUS", status)
     )

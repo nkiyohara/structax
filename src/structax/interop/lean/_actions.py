@@ -14,8 +14,15 @@ from ...ir.program import Output
 from ...operators import Dense, Product, Sum
 from ...queries import Apply
 from ...result import Diagnostics, Result
-from ._checked import _CONFIRM, _audit, _CheckedExecution, _result
-from ._registers import Registers, dense_expression, real_weight, shape_type
+from ._checked import _CheckedExecution, _ir_contract, _result
+from ._registers import (
+    Registers,
+    dense_expression,
+    ir_header,
+    real_weight,
+    shape_type,
+    unchanged_inputs,
+)
 from ._tensor import _shape
 
 _ARITHMETIC = frozenset({"matmul", "transpose", "conj", "add", "mul", "neg"})
@@ -212,37 +219,20 @@ def _source(layout: InputLayout, program: Program) -> str:
     )
     dtype = slots[0].dtype
     _require(dtype in _DTYPES, "floating-point or complex inputs")
-    for i, (slot, v) in enumerate(zip(slots, program.inputs, strict=True)):
-        _require(
-            slot.index == i
-            and slot.shape == _shape(v)
-            and slot.dtype == v.dtype == dtype
-            and not (slot.repeats or v.repeats or v.guards or v.per_column or v.source is not None),
-            "unmodified input slots of one dtype",
-        )
+    _require(unchanged_inputs(slots, program.inputs, dtype), "unmodified input slots of one dtype")
 
     specs = [_query(q, slots, dtype) for q in roots]
     lowering = _Lowering(program, dtype)
     outputs = [lowering.output(record) for record in program.results]
     _require(lowering.used == lowering.defs.keys(), "every instruction to be accounted for")
-    inputs = ", ".join(shape_type(slot.shape) for slot in slots)
     result = ", ".join(s for s, _ in specs)
     query = _tuple([x for _, x in specs])
-    return f"""import Structax.IR
-import Lean
-
-run_cmd IO.println s!"ready with Lean {{Lean.versionString}}"
-
-open Structax.IR
-
-def inputs : List Shape := [{inputs}]
+    return f"""{ir_header(slots, "IR")}
 def result : List Shape := [{result}]
 def query : Tuple (Expr inputs) result :=
 {query}
 
-def scope : List Shape := {lowering.registers.shapes()}
-def program : Program inputs scope :=
-{lowering.registers.body()}
+{lowering.registers.region("program", "scope")}
 
 def outputs : Tuple (Output scope) result :=
 {_tuple(outputs)}
@@ -286,9 +276,7 @@ class CheckedActions(_CheckedExecution):
     ):
         deadline = self._freeze(plan._layout, plan._program, timeout)
         source = _source(self._layout, self._program)
-        self._certify(
-            source + _REQUIRED + _audit("checked") + _CONFIRM, lean_root, deadline, evidence
-        )
+        self._certify(_ir_contract(source, _REQUIRED), lean_root, deadline, evidence)
 
     def results(self, query: Apply | tuple[Apply, ...], /) -> tuple[Result, ...]:
         """Run the frozen program once. Always return a tuple in query order."""

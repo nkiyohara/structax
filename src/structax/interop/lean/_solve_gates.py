@@ -11,6 +11,7 @@ from ...errors import Unsupported
 from ...ir import Builder, Output, Program, Value
 from ...ir.layout import InputLayout, bind_inputs
 from ._kernel import Factors, Graph, require
+from ._templates import let_body, status_reader
 from ._tensor import _shape
 
 
@@ -141,12 +142,9 @@ def _signals(graph: Graph, sites: dict[str, Value], output: ResultGates) -> str:
     guarded, reported, mask = output.guarded, output.reported, output.mask
     columns = _shape(guarded)[1:]
 
-    names: dict[Value, str] = {}
-    lines = []
+    lines: list[str] = []
 
-    def status(v: Value) -> str:
-        if v in names:
-            return names[v]
+    def lower(v: Value) -> str:
         require(
             _shape(v) in ((), columns)
             and v.per_column == bool(v.shape)
@@ -163,16 +161,14 @@ def _signals(graph: Graph, sites: dict[str, Value], output: ResultGates) -> str:
             if name == "finiteSolve":
                 flag = f"(if {status(output.prior)} = 0 then {flag} else true)"
             term = f"if {flag} then 0 else 2"
-        names[v] = result = f"s{len(names)}"
-        lines.append(f"  let {result} : ℕ := {term}")
-        return result
+        return term
 
+    status = status_reader(lines, lower)
     require(_shape(mask) == _shape(reported) == columns, "column status and mask")
     guard = status(guarded.guards[0])
     for code in guarded.guards[1:]:
         guard = f"(max {guard} {status(code)})"
-    lines.append(f"  ({guard}, {status(reported)}, {status(mask)})")
-    return "\n".join(lines)
+    return let_body(lines, f"({guard}, {status(reported)}, {status(mask)})")
 
 
 def verify_positive(trace: Builder, holds: Value) -> Value:
