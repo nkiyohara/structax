@@ -1,6 +1,7 @@
 """Check a closed forward program offline and execute only that program."""
 
 import json
+import os
 import re
 import subprocess
 from collections.abc import Callable, Iterable
@@ -80,6 +81,7 @@ class CheckerProtocolError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class _Environment:
+    root: Path
     toolchain: str
     mathlib_revision: str
     allowed_axioms: tuple[str, ...]
@@ -101,14 +103,14 @@ def _environment(root: Path) -> _Environment:
             raise ValueError("Invalid Lean or Mathlib pin")
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise CheckerUnavailable("Cannot read Lean and Mathlib pins at lean_root") from error
-    return _Environment(toolchain, revision, _ALLOWED_AXIOMS, mathlib)
+    return _Environment(root, toolchain, revision, _ALLOWED_AXIOMS, mathlib)
 
 
-def _check(source: str, root: Path, timeout: float) -> None:
+def _check(source: str, environment: _Environment, timeout: float) -> None:
+    """Use the same pins for the checker process, its responses and the saved binding."""
     deadline = monotonic() + timeout
-    if not (root / "Structax.lean").is_file():
+    if not (environment.root / "Structax.lean").is_file():
         raise CheckerUnavailable("Expected a built Structax Lean project at lean_root")
-    environment = _environment(root)
     version = environment.version
     with TemporaryDirectory() as directory:
         path = Path(directory) / "Check.lean"
@@ -116,7 +118,8 @@ def _check(source: str, root: Path, timeout: float) -> None:
         try:
             result = subprocess.run(
                 ["lake", "env", "lean", "-DwarningAsError=true", str(path)],
-                cwd=root,
+                cwd=environment.root,
+                env={**os.environ, "ELAN_TOOLCHAIN": environment.toolchain},
                 text=True,
                 capture_output=True,
                 timeout=timeout,
@@ -410,8 +413,7 @@ class _CheckedExecution:
     def _certify(
         self, source: str, lean_root: str | Path, deadline: float, evidence: str | Path | None
     ) -> None:
-        root = Path(lean_root)
-        environment = _environment(root)
+        environment = _environment(Path(lean_root).resolve())
         object.__setattr__(self, "_environment", environment)
         object.__setattr__(self, "source", source)
         binding = self._evidence()
@@ -420,8 +422,9 @@ class _CheckedExecution:
         remaining = deadline - monotonic()
         if remaining <= 0:
             raise TimeoutError("Lean verification timed out while preparing the proof")
-        _check(source, root, remaining)
-        if _environment(root) != environment:
+        _check(source, environment, remaining)
+        # A final read may veto the check but never selects the pins used to verify it.
+        if _environment(environment.root) != environment:
             raise CheckerProtocolError("Verification environment changed during checking")
         object.__setattr__(self, "fingerprint", sha256(binding).hexdigest())
 

@@ -3,6 +3,7 @@
 import json
 import pickle
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -455,3 +456,64 @@ def test_environment_must_stay_fixed_during_verification(planned, monkeypatch):
     monkeypatch.setattr(_checked, "_check", changed)
     with pytest.raises(_checked.CheckerProtocolError, match="environment changed"):
         lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"toolchain": "leanprover/lean4:v4.0.0"}, "Missing Lean kernel"),
+        ({"mathlib_revision": "1" * 40}, "Mathlib checkout"),
+    ],
+)
+def test_checker_cannot_certify_b_under_a_after_environment_switch(
+    planned, monkeypatch, change, reason
+):
+    original = _checked._environment(ROOT)
+    switched = replace(original, **change)
+    # The old checker read A for the binding, B inside _check and A on return.
+    snapshots = iter((original, switched, original))
+    monkeypatch.setattr(_checked, "_environment", lambda root: next(snapshots))
+
+    def run_under_b(command, **options):
+        if command[0] == "lake":
+            output = f"ready with Lean {switched.version}\nchecked with Lean {switched.version}\n"
+        else:
+            assert command == ["git", "rev-parse", "HEAD"]
+            output = switched.mathlib_revision
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(_checked.subprocess, "run", run_under_b)
+    with pytest.raises(_checked.CheckerProtocolError, match=reason):
+        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+
+
+@pytest.mark.slow
+def test_evidence_reload_in_fresh_process(planned, lean_library, tmp_path):
+    checked = lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+    stx.serialization.save_plan(planned, tmp_path / "plan.json")
+    checked.save_evidence(tmp_path / "evidence.json")
+    script = """
+import sys
+
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    restored = stx.serialization.load_plan("plan.json")
+    fresh = lean.CheckedDiagonalSolve(restored, lean_root=sys.argv[1], evidence="evidence.json")
+    assert fresh.fingerprint == sys.argv[2]
+    rhs = np.array([[9., 3., 12.], [-6., 5., 0.]])
+    query = stx.solve(stx.diag(np.array([3., -2.])), rhs)
+    np.testing.assert_array_equal(fresh.results(query).value, [[3., 1., 4.], [3., -2.5, 0.]])
+    rhs[0, 1] = np.nan
+    result = fresh.results(query)
+    np.testing.assert_array_equal(result.status, [0, 2, 0])
+    assert np.isnan(result.value[:, 1]).all()
+"""
+    subprocess.run(
+        [sys.executable, "-I", "-c", script, str(ROOT), checked.fingerprint],
+        cwd=tmp_path,
+        check=True,
+        timeout=180,
+    )
