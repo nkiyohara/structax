@@ -12,7 +12,7 @@ from . import numpy_banded
 from .array_api import ArrayAPIBackend
 from .base import Backend, component_abs, inexact_routine, sum_squares, working_dtype
 from .krylov import Krylov
-from .lapack import shifted_solve
+from .lapack import sylvester_triangular
 from .numpy_batching import batch_kernel
 from .registration import initialize_kernels
 from .sketches import leave_one_out
@@ -178,57 +178,17 @@ def _similarity(factor, a):
 
 
 def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_roundoff=0.0):
-    m, n = rhs.shape[:2]
     if not rhs.size:
         return rhs, np.zeros(rhs.shape[2:], dtype=np.int32)
-    values = rhs.reshape(m, n, -1)
-    solution = np.zeros_like(values)
-    left = np.triu(left, 0 if left_triangular else -1)
-    right = np.triu(right, -1)
-    scale = np.max(np.abs(left))
-    relative = 8 * max(m, n) * max(np.finfo(rhs.dtype).eps, factor_roundoff)
-
-    def solve(shift, columns):
-        tolerance = relative * max(scale, abs(shift))
-        return shifted_solve(linalg, left, shift, columns, tolerance, left_triangular)
-
-    def substitute():
-        j = 0
-        while j < n:
-            if j + 1 < n and right[j + 1, j] != 0:
-                pair = slice(j, j + 2)
-                upper, basis = linalg.schur(right[pair, pair], output="complex", check_finite=False)
-                residual = values[:, pair] - np.einsum(
-                    "ink,nj->ijk", solution[:, :j], right[:j, pair]
-                )
-                rotated = np.einsum("imk,mn->ink", residual, basis)
-                first = solve(upper[0, 0], rotated[:, 0])
-                if first is None:
-                    return False
-                second = solve(upper[1, 1], rotated[:, 1] - upper[0, 1] * first)
-                if second is None:
-                    return False
-                columns = np.einsum(
-                    "imk,mn->ink", np.stack((first, second), axis=1), basis.conj().T
-                )
-                solution[:, pair] = columns if np.iscomplexobj(solution) else columns.real
-                j += 2
-            else:
-                residual = values[:, j] - np.einsum("ink,n->ik", solution[:, :j], right[:j, j])
-                column = solve(right[j, j], residual)
-                if column is None:
-                    return False
-                solution[:, j] = column
-                j += 1
-        return True
-
-    try:
-        separated = np.isfinite(left).all() and np.isfinite(right).all() and substitute()
-    except np.linalg.LinAlgError:
-        separated = False
-    ok = separated & np.isfinite(solution).all(axis=(0, 1))
-    solution[:, :, ~ok] = np.nan
-    return solution.reshape(rhs.shape), _check(ok, otherwise=2).reshape(rhs.shape[2:])
+    return sylvester_triangular(
+        linalg,
+        left,
+        right,
+        rhs,
+        left_triangular=left_triangular,
+        factor_roundoff=factor_roundoff,
+        order="K",
+    )
 
 
 def _fft(a, *, axis=0, inverse=False):

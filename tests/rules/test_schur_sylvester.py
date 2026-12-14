@@ -454,3 +454,24 @@ def test_sylvester_public_storage(backend, triangular):
         else:
             assert int(result.status) == stx.Status.UNRESOLVED
             assert np.isnan(np.asarray(result.value)).all()
+
+
+@pytest.mark.parametrize("dtype", ["float64", "complex128"])
+def test_sylvester_right_block_ignores_unused_storage(backend, dtype):
+    left = np.diag([2, 3]).astype(dtype)
+    right = np.array([[1, -1, 2], [2, 1, 1], [0, 0, 4]], dtype=dtype)
+    expected = np.arange(6, dtype=dtype).reshape(2, 3)
+    if expected.dtype.kind == "c":
+        expected += 0.5j
+        right *= 1 + 0.25j
+    column = left @ expected + expected @ right
+    rhs = np.stack((column, np.full_like(column, np.nan)), axis=-1)
+    right[2, 0] = np.nan
+
+    args = backend.array((left, right, rhs))
+    solution, status = kernels.sylvester_triangular(*args, left_triangular=True)
+    np.testing.assert_array_equal(status, [stx.Status.OK, stx.Status.UNRESOLVED])
+    solution = np.asarray(solution)
+    assert solution.dtype == expected.dtype
+    np.testing.assert_allclose(solution[:, :, 0], expected, atol=1e-12, rtol=1e-12)
+    assert np.isnan(solution[:, :, 1]).all()
