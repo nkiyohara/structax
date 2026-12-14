@@ -420,6 +420,62 @@ def test_invalid_rhs_cannot_converge_at_step_zero(backend, solver, invalid):
     np.testing.assert_array_equal(np.asarray(value)[:, 1], [0, 1])
 
 
+@pytest.mark.parametrize("solver", ["bicgstab", "block_cg", "block_gmres"])
+def test_krylov_loop_reuses_graph_across_column_stopping_times(backend, solver):
+    run = by_name(backend.name).kernels["iterative_solve"]
+    ok = backend.array(np.int32(0))
+    start = backend.array(np.zeros((3, 2)))
+    traces = []
+
+    def solve(rhs):
+        return run(
+            lambda x: (4 * x, ok),
+            rhs,
+            start,
+            1.0,
+            1.0,
+            solver=solver,
+            rtol=0.0,
+            atol=0.0,
+            max_iterations=2,
+        )
+
+    if backend.name == "jax":
+
+        def traced(rhs):
+            traces.append(1)
+            return solve(rhs)
+
+        evaluators = (jax.jit(traced),)
+    elif backend.name == "torch":
+        import torch
+
+        def capture(graph, inputs):
+            traces.append(1)
+            return graph.forward
+
+        compiled = torch.compile(solve, backend=capture, fullgraph=True, isolate_recompiles=True)
+        evaluators = (solve, compiled)
+    else:
+        evaluators = (solve,)
+
+    # For 4I each nonzero coordinate column takes exactly one step.
+    for diagonal in ([4.0, 0.0], [0.0, -8.0], [4.0, -8.0], [0.0, 0.0]):
+        rhs = np.vstack((np.diag(diagonal), np.zeros(2)))
+        expected = (
+            rhs / 4,
+            np.ones(2, dtype=bool),
+            (np.asarray(diagonal) != 0).astype(np.int32),
+            np.zeros(2, dtype=np.int32),
+        )
+        inputs = backend.array(rhs)
+        for evaluate in evaluators:
+            for actual, reference in zip(evaluate(inputs), expected, strict=True):
+                np.testing.assert_array_equal(np.asarray(actual), reference, strict=True)
+    if backend.name != "numpy":
+        assert len(traces) == 1
+
+
 @pytest.mark.parametrize("solver,per_step", [("bicgstab", 2), ("flexible_cg", 1)])
 def test_krylov_actions_per_iteration(solver, per_step):
     calls = []

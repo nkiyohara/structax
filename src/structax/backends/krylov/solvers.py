@@ -22,6 +22,32 @@ class _BatchedCG(NamedTuple):
     status: Any
 
 
+class _BiCGSTAB(NamedTuple):
+    step: Any
+    value: Any
+    residual: Any
+    direction: Any
+    image: Any
+    rho: Any
+    alpha: Any
+    omega: Any
+    error: Any
+    status: Any
+
+
+class _BlockSolve(NamedTuple):
+    step: Any
+    value: Any
+    residual: Any
+    directions: Any
+    images: Any
+    used: Any
+    done: Any
+    iterations: Any
+    status: Any
+    frontier: Any
+
+
 class _CGColumns(NamedTuple):
     value: Any
     residual: Any
@@ -1058,16 +1084,15 @@ class Solvers(Recurrence):
                 return xp.sum(xp.conj(u) * v)
 
             def step(s):
-                k, x, r, p, v, rho_old, alpha, omega, _, status = s
-                rho = dot(shadow, r)
-                beta = (rho / self.unit(rho_old)) * (alpha / self.unit(omega))
-                p = r + beta * (p - omega * v)
+                rho = dot(shadow, s.residual)
+                beta = (rho / self.unit(s.rho)) * (s.alpha / self.unit(s.omega))
+                p = s.residual + beta * (s.direction - s.omega * s.image)
                 z, ms = precondition(p) if precondition else (p, zero)
                 v, vs = action(z)
                 denominator = dot(shadow, v)
                 alpha = rho / self.unit(denominator)
-                small = r - alpha * v
-                half = x + alpha * z
+                small = s.residual - alpha * v
+                half = s.value + alpha * z
                 half_done = self.norm(small) <= threshold
 
                 def finish():
@@ -1089,29 +1114,39 @@ class Solvers(Recurrence):
                 x, r, omega, extra = self.cond(half_done, finish, stabilize)
                 usable = (xp.abs(rho) > 0) & (xp.abs(denominator) > 0)
                 usable = usable & xp.isfinite(xp.abs(rho)) & xp.isfinite(xp.abs(denominator))
-                status = xp.maximum(status, xp.maximum(ms, vs))
+                status = xp.maximum(s.status, xp.maximum(ms, vs))
                 status = xp.maximum(status, xp.maximum(extra, self.code(usable, 0, 2)))
-                error = self.norm(r)
-                return k + 1, x, r, p, v, rho, alpha, omega, error, status
+                return _BiCGSTAB(
+                    step=s.step + 1,
+                    value=x,
+                    residual=r,
+                    direction=p,
+                    image=v,
+                    rho=rho,
+                    alpha=alpha,
+                    omega=omega,
+                    error=self.norm(r),
+                    status=status,
+                )
 
-            initial = (
-                zero,
-                xp.zeros_like(rhs),
-                rhs,
-                xp.zeros_like(rhs),
-                xp.zeros_like(rhs),
-                one,
-                one,
-                one,
-                self.norm(rhs),
-                initial_status,
+            initial = _BiCGSTAB(
+                step=zero,
+                value=xp.zeros_like(rhs),
+                residual=rhs,
+                direction=xp.zeros_like(rhs),
+                image=xp.zeros_like(rhs),
+                rho=one,
+                alpha=one,
+                omega=one,
+                error=self.norm(rhs),
+                status=initial_status,
             )
             s = self.while_loop(
-                lambda s: (s[0] < max_iterations) & (s[-2] > threshold) & (s[-1] == 0),
+                lambda s: (s.step < max_iterations) & (s.error > threshold) & (s.status == 0),
                 step,
                 initial,
             )
-            return self._checked_iterate(action, rhs, s[1], threshold, s[0], s[-1])
+            return self._checked_iterate(action, rhs, s.value, threshold, s.step, s.status)
 
         return self.columns(column, b, b.shape[0])
 
@@ -1297,18 +1332,22 @@ class Solvers(Recurrence):
         eps = xp.finfo(xp.real(b).dtype).eps
 
         def outer(s):
-            k, x, r, directions, images, used, done, steps, status, frontier = s
+            directions, images, used = s.directions, s.images, s.used
+            done = s.done
             if solver == "block_gmres":
                 reset = used == width
                 directions = xp.where(reset, 0, directions)
                 images = xp.where(reset, 0, images)
                 used = xp.where(reset, zero, used)
-                frontier = xp.where(reset, r, frontier)
-            seeds = frontier if solver == "block_gmres" else r
+                # Start each cycle from the residual. Store frontier vectors as rows
+                # so set_at preserves the loop state strides during graph capture.
+                seeds = xp.where(used == zero, s.residual.T, s.frontier)
+            else:
+                seeds = s.residual.T
 
             def extend(inner):
                 j, x, r, directions, images, used, status, next_frontier = inner
-                seed = self.row(seeds.T, j)
+                seed = self.row(seeds, j)
                 z, ms = precondition(seed) if precondition else (seed, zero)
                 az, ast = action(z)
                 p, ap = z, az
@@ -1317,7 +1356,7 @@ class Solvers(Recurrence):
                         coefficients = xp.conj(directions) @ ap
                         p, ap = p - coefficients @ directions, ap - coefficients @ images
                     curvature = xp.real(xp.sum(xp.conj(p) * ap))
-                    length = xp.sqrt(xp.maximum(curvature, 0))
+                    length = xp.sqrt(xp.maximum(curvature, xp.zeros_like(curvature)))
                     resolved = (length > n * eps * self.norm(z)) & (curvature > 0)
                     overlaps = xp.conj(p) @ r
                 else:
@@ -1346,47 +1385,70 @@ class Solvers(Recurrence):
                     resolved, store, lambda: (directions, images, used)
                 )
                 status = xp.maximum(status, xp.maximum(ms, ast))
-                next_frontier = self.set_at(next_frontier.T, j, ap).T
+                next_frontier = self.set_at(next_frontier, j, ap)
                 return j + 1, x, r, directions, images, used, status, next_frontier
 
             before = used
             _, x, r, directions, images, used, status, next_frontier = self.while_loop(
                 lambda s: s[0] < count,
                 extend,
-                (zero, x, r, directions, images, used, status, xp.zeros_like(r)),
+                (
+                    zero,
+                    s.value,
+                    s.residual,
+                    directions,
+                    images,
+                    used,
+                    s.status,
+                    self.zeros((count, n), s.residual),
+                ),
             )
             ax, ast = self.block_action(action, x)
             r = b - ax
             errors = self.lengths(r)
-            steps = steps + xp.astype(~done, xp.int32)
+            steps = s.iterations + xp.astype(~done, xp.int32)
             done = done | (errors <= threshold)
             status = xp.maximum(status, ast)
             status = xp.maximum(status, self.code((used == before) & ~xp.all(done), 2, 0))
-            return k + 1, x, r, directions, images, used, done, steps, status, next_frontier
+            return _BlockSolve(
+                step=s.step + 1,
+                value=x,
+                residual=r,
+                directions=directions,
+                images=images,
+                used=used,
+                done=done,
+                iterations=steps,
+                status=status,
+                frontier=next_frontier,
+            )
 
-        initial = (
-            zero,
-            x0,
-            residual,
-            storage,
-            xp.zeros_like(storage),
-            zero,
-            done,
-            steps,
-            status,
-            residual,
+        initial = _BlockSolve(
+            step=zero,
+            value=x0,
+            residual=residual,
+            directions=storage,
+            images=xp.zeros_like(storage),
+            used=zero,
+            done=done,
+            iterations=steps,
+            status=status,
+            frontier=self.zeros((count, n), residual),
         )
         s = self.while_loop(
-            lambda s: (s[0] < max_iterations) & ~xp.all(s[6]) & (s[8] == 0), outer, initial
+            lambda s: (s.step < max_iterations) & ~xp.all(s.done) & (s.status == 0),
+            outer,
+            initial,
         )
         # Finished columns remain independent even if a later block breaks down.
         mapper = self.sequential_map or self.map
-        final_images, final_status = mapper(action, s[1].T, count=count)
+        final_images, final_status = mapper(action, s.value.T, count=count)
         error = self.lengths(original_b - final_images.T)
         done = (error <= threshold) & xp.isfinite(error) & (final_status == 0)
-        statuses = xp.maximum(final_status, xp.where(done, 0, xp.maximum(s[8], 1)))
+        failure = xp.maximum(s.status, xp.ones_like(s.status))
+        statuses = xp.maximum(final_status, xp.where(done, 0, failure))
         statuses = xp.maximum(statuses, self.code(valid_columns, 0, 2))
-        return xp.where(done[None, :], s[1], float("nan")), done, s[7], statuses
+        return xp.where(done[None, :], s.value, float("nan")), done, s.iterations, statuses
 
     def shifted_gmres(self, action, b, shifts, *, limits, tolerances, absolute, max_iterations):
         """One Arnoldi basis, one incremental Givens QR per shifted system.
