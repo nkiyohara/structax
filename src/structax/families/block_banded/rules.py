@@ -5,8 +5,7 @@ from typing import Any
 
 from ... import kernels as k
 from ...calculus.closure_parts import determinant_of_part
-from ...calculus.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
-from ...calculus.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
+from ...calculus.determinants import determinant_rules
 from ...errors import Unsupported
 from ...families.banded.direct import banded_lu
 from ...fields import array_leaves
@@ -36,7 +35,6 @@ from ...queries import (
     DiagonalEntries,
     Entries,
     LeastSquares,
-    LogAbsDet,
     LogDet,
     Query,
     SLogDet,
@@ -867,96 +865,21 @@ def _band_determinant_variation(a):
     return variation
 
 
-@derivative(
-    LogDet,
-    specializes=logdet_pullback,
-    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
-    proof="Structax.BlockBandedDeriv.band_logdet",
+_determinant_rules = determinant_rules(
+    BlockBanded,
+    _band_determinant_variation,
+    module=__name__,
+    name="block_banded",
+    statement="Contract the determinant variation on the stored band support.",
+    logdet_theorem="Structax.BlockBandedDeriv.band_logdet",
+    slogdet_theorem="Structax.BlockBandedDeriv.band_slogdet",
 )
-def logdet_block_banded_pullback(query, value, cotangent, *, original):
-    """Contract the determinant variation on the stored band support."""
-    variation = _band_determinant_variation(original.operator)
-    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
-
-
-@tangent(
-    LogDet,
-    specializes=logdet_tangent,
-    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
-    proof="Structax.BlockBandedDeriv.band_logdet",
-)
-def logdet_block_banded_tangent(query, value, d, *, original):
-    """Contract the determinant variation on the stored band support."""
-    variation = _band_determinant_variation(original.operator)
-    change = d(lambda q: variation(q.operator))
-    return k.real(change)
-
-
-@derivative(
-    LogAbsDet,
-    specializes=logabsdet_pullback,
-    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
-    proof="Structax.BlockBandedDeriv.band_slogdet",
-)
-def logabsdet_block_banded_pullback(query, value, cotangent, *, original):
-    """Contract the determinant variation on the stored band support."""
-    variation = _band_determinant_variation(original.operator)
-    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
-
-
-@tangent(
-    LogAbsDet,
-    specializes=logabsdet_tangent,
-    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
-    proof="Structax.BlockBandedDeriv.band_slogdet",
-)
-def logabsdet_block_banded_tangent(query, value, d, *, original):
-    """Contract the determinant variation on the stored band support."""
-    variation = _band_determinant_variation(original.operator)
-    change = d(lambda q: variation(q.operator))
-    return k.real(change)
-
-
-@derivative(
-    SLogDet,
-    specializes=slogdet_pullback,
-    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
-    proof="Structax.BlockBandedDeriv.band_slogdet",
-)
-def slogdet_block_banded_pullback(query, value, cotangent, *, original):
-    """Contract the determinant variation on the stored band support."""
-    variation = _band_determinant_variation(original.operator)
-    phase, _ = value
-    phase_bar, magnitude_bar = cotangent
-    angular_weight = -k.imag(k.conj(phase_bar) * phase)
-
-    def scalar(operator):
-        change = variation(operator)
-        return magnitude_bar * k.real(change) + angular_weight * k.imag(change)
-
-    return Pullback({}, scalar)
-
-
-@tangent(
-    SLogDet,
-    specializes=slogdet_tangent,
-    where=lambda q: isinstance(q.operator, BlockBanded) and q.method is None,
-    proof="Structax.BlockBandedDeriv.band_slogdet",
-)
-def slogdet_block_banded_tangent(query, value, d, *, original):
-    """Contract the determinant variation on the stored band support."""
-    variation = _band_determinant_variation(original.operator)
-    change = d(lambda q: variation(q.operator))
-    phase, _ = value
-    turn = 1j * phase * k.imag(change) if phase.dtype.kind == "c" else phase * 0
-    return turn, k.real(change)
-
-
-rules += (
+(
     logdet_block_banded_pullback,
     logdet_block_banded_tangent,
     logabsdet_block_banded_pullback,
     logabsdet_block_banded_tangent,
     slogdet_block_banded_pullback,
     slogdet_block_banded_tangent,
-)
+) = _determinant_rules
+rules += _determinant_rules

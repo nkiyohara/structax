@@ -6,9 +6,9 @@ from ... import kernels as k
 from ...algebra import TensorNetwork
 from ...backends import array_dtype, canonical_dtype, working_dtype
 from ...calculus import update_parts as updates
-from ...calculus.derivatives import logabsdet_pullback, logdet_pullback, slogdet_pullback
+from ...calculus.derivatives import logdet_pullback
+from ...calculus.determinants import determinant_rules
 from ...calculus.references import WY
-from ...calculus.tangents import logabsdet_tangent, logdet_tangent, slogdet_tangent
 from ...ir import ask, guard, hold, verify_promise
 from ...kernels.linalg import mimo_block_slogdet
 from ...operators import (
@@ -991,99 +991,24 @@ def _triangular_determinant_variation(a):
     return lambda operator: k.sum(_diagonal(operator) / pivots)
 
 
-@derivative(
-    LogDet,
-    specializes=logdet_pullback,
-    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
-    proof="Structax.BlockBandedDeriv.triangular_logdet",
+_determinant_rules = determinant_rules(
+    SemiseparableTriangular,
+    _triangular_determinant_variation,
+    module=__name__,
+    name="semiseparable_triangular",
+    statement="Contract the determinant variation on the stored diagonal.",
+    logdet_theorem="Structax.BlockBandedDeriv.triangular_logdet",
+    slogdet_theorem="Structax.BlockBandedDeriv.triangular_slogdet",
 )
-def logdet_semiseparable_triangular_pullback(query, value, cotangent, *, original):
-    """Contract the determinant variation on the stored diagonal."""
-    variation = _triangular_determinant_variation(original.operator)
-    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
-
-
-@tangent(
-    LogDet,
-    specializes=logdet_tangent,
-    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
-    proof="Structax.BlockBandedDeriv.triangular_logdet",
-)
-def logdet_semiseparable_triangular_tangent(query, value, d, *, original):
-    """Contract the determinant variation on the stored diagonal."""
-    variation = _triangular_determinant_variation(original.operator)
-    change = d(lambda q: variation(q.operator))
-    return k.real(change)
-
-
-@derivative(
-    LogAbsDet,
-    specializes=logabsdet_pullback,
-    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
-    proof="Structax.BlockBandedDeriv.triangular_slogdet",
-)
-def logabsdet_semiseparable_triangular_pullback(query, value, cotangent, *, original):
-    """Contract the determinant variation on the stored diagonal."""
-    variation = _triangular_determinant_variation(original.operator)
-    return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
-
-
-@tangent(
-    LogAbsDet,
-    specializes=logabsdet_tangent,
-    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
-    proof="Structax.BlockBandedDeriv.triangular_slogdet",
-)
-def logabsdet_semiseparable_triangular_tangent(query, value, d, *, original):
-    """Contract the determinant variation on the stored diagonal."""
-    variation = _triangular_determinant_variation(original.operator)
-    change = d(lambda q: variation(q.operator))
-    return k.real(change)
-
-
-@derivative(
-    SLogDet,
-    specializes=slogdet_pullback,
-    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
-    proof="Structax.BlockBandedDeriv.triangular_slogdet",
-)
-def slogdet_semiseparable_triangular_pullback(query, value, cotangent, *, original):
-    """Contract the determinant variation on the stored diagonal."""
-    variation = _triangular_determinant_variation(original.operator)
-    phase, _ = value
-    phase_bar, magnitude_bar = cotangent
-    angular_weight = -k.imag(k.conj(phase_bar) * phase)
-
-    def scalar(operator):
-        change = variation(operator)
-        return magnitude_bar * k.real(change) + angular_weight * k.imag(change)
-
-    return Pullback({}, scalar)
-
-
-@tangent(
-    SLogDet,
-    specializes=slogdet_tangent,
-    where=lambda q: isinstance(q.operator, SemiseparableTriangular) and q.method is None,
-    proof="Structax.BlockBandedDeriv.triangular_slogdet",
-)
-def slogdet_semiseparable_triangular_tangent(query, value, d, *, original):
-    """Contract the determinant variation on the stored diagonal."""
-    variation = _triangular_determinant_variation(original.operator)
-    change = d(lambda q: variation(q.operator))
-    phase, _ = value
-    turn = 1j * phase * k.imag(change) if phase.dtype.kind == "c" else phase * 0
-    return turn, k.real(change)
-
-
-rules += (
+(
     logdet_semiseparable_triangular_pullback,
     logdet_semiseparable_triangular_tangent,
     logabsdet_semiseparable_triangular_pullback,
     logabsdet_semiseparable_triangular_tangent,
     slogdet_semiseparable_triangular_pullback,
     slogdet_semiseparable_triangular_tangent,
-)
+) = _determinant_rules
+rules += _determinant_rules
 
 
 def _boundary_response(a, vector, state, *, adjoint=False):
