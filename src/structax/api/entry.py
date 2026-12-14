@@ -105,10 +105,16 @@ class _ComputePolicy(Generic[_P]):
         for name in ("__name__", "__qualname__", "__module__", "__doc__", "__annotations__"):
             if hasattr(function, name):
                 object.__setattr__(self, name, getattr(function, name))
+            elif name in ("__name__", "__qualname__"):
+                object.__setattr__(self, name, getattr(type(function), name))
         object.__setattr__(self, "__wrapped__", function)
 
     def __repr__(self):
-        return f"<compute function {self.__name__}{signature(self.build_queries)}>"
+        try:
+            display = str(signature(self.build_queries))
+        except (TypeError, ValueError):
+            display = "(...)"
+        return f"<compute function {self.__name__}{display}>"
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         if capturing_graph():
