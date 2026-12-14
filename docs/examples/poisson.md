@@ -139,8 +139,9 @@ with $\Lambda$ diagonal. The solve is a transform, a division and an inverse tra
 $O(n^2 \log n)$; the log determinant is $\sum_{ij} \log(\lambda_i + \lambda_j)$. The
 eigenvalues are all positive, which also shows that $K$ is positive definite:
 `plan.verified` reports it, so no promise was needed. `Limits(max_dense_entries=0)`
-forbade forming any matrix, so nothing of size $n \times n$, let alone $n^2 \times n^2$,
-was built.
+forbade forming any matrix: the sine transforms act on the grid values, reshaped to an
+$n \times n$ array, and neither an $n \times n$ transform matrix nor the
+$n^2 \times n^2$ matrix $K$ was built.
 
 A function decorated with `@stx.compute` builds the queries and returns their
 values. Stacked under `jax.jit`, it compiles once into a single program; a new
@@ -337,9 +338,11 @@ status with Limits(max_dense_entries=k * k): OK
 ```
 
 With room to form one $k \times k$ factor (`Limits(max_dense_entries=k * k)`), the
-planner forms $T$ once, takes its symmetric eigendecomposition and separates both axes
-with it: $O(k^3)$ once, then $O(k^3)$ per solve through two dense $k \times k$ products,
-still far from the $O(k^6)$ of a dense solve. Storing $T$ with
+planner forms $T$ once, takes its symmetric eigendecomposition $T = V \Lambda V^\top$
+and separates both axes with it. That costs $O(k^3)$ once. Each solve then reshapes the
+right-hand side to a $k \times k$ array, applies $V^\top$ along each axis, divides by
+the eigenvalues of $K$ and applies $V$ along each axis: four dense $k \times k$ products,
+$O(k^3)$ in all, far from the $O(k^6)$ of a dense solve. Storing $T$ with
 `stx.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
 
 ??? success "The same as the sine-transform solve"

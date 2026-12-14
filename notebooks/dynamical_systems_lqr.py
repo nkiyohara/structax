@@ -22,7 +22,8 @@
 # computation, and each is checked against SciPy or against a finite difference.
 #
 # The notebook runs on a CPU. A GPU is optional: JAX runs the QZ and Schur steps on the
-# CPU in any case, and the LQR rollout and weight tuning on the GPU.
+# CPU in any case, and the LQR rollout and weight tuning on the GPU when one is
+# available.
 #
 # It uses `stx.generalized_eigenpairs`, `stx.generalized_schur`,
 # `stx.principal_angles`, `stx.symplectic_form`, the `stx.symplectic` property,

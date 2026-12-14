@@ -265,7 +265,8 @@ Hermitian operator from the signs of the diagonal factor of a sparse $LDL^\top$
 factorization; by Sylvester's law of inertia these are the signs of the
 eigenvalues. For $L - \sigma I$, the negative count is the number of eigenvalues of
 $L$ below $\sigma$, with no eigenvalue computed. Only the diagonal values depend on
-$\sigma$, so one compiled program serves every shift.
+$\sigma$, which is a traced argument: a new shift of the same type reuses the compiled
+program.
 
 ```python
 rng = np.random.default_rng(0)
@@ -320,9 +321,15 @@ print(f"40 shortcuts raise the spectral gap {ratio:.1f}-fold")
 
 For each shift the plan computes one sparse $LDL^\top$ factorization of the indefinite
 matrix $L - \sigma I$ and counts the signs on the diagonal of $D$. Bisection on that
-count locates the spectral gap to any requested accuracy, the standard way to locate
-eigenvalues of a large sparse matrix in an interval without computing any of them. All
-80 calls for each graph ran the same compiled program.
+count is the standard way to locate eigenvalues of a large sparse matrix in an interval
+without computing any of them. Here 40 halvings narrow the bracket $[10^{-6}, 1]$ to
+about $10^{-12}$, and the check below compares the result with the dense $\lambda_2$ to
+$10^{-9}$.
+
+Each graph makes 80 calls, 40 for the sweep and 40 for the bisection, and `jax.jit`
+compiles `count_below` twice: once for the NumPy `float64` shifts of the sweep and once
+for the Python floats of the bisection, which JAX treats as weakly typed. Every later
+call reuses one of those two programs.
 
 ??? success "Checked against dense eigenvalues"
 
