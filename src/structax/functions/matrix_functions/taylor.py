@@ -10,7 +10,7 @@ from ...ir import ask, guard, measure, require
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
 from ...kernels.scans import semiseparable_scan
-from ...methods import TaylorExp, tolerance
+from ...methods import TaylorExp, iteration_tolerance
 from ...operators import AppliedFunction, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...result import Status
@@ -95,7 +95,7 @@ def _taylor(action, rhs, bound, method):
         action,
         rhs,
         bound,
-        rtol=tolerance(method, rhs.dtype),
+        rtol=iteration_tolerance(method, rhs.dtype),
         max_terms=int(method.max_terms),
         scale=int(method.num_substeps),
     )

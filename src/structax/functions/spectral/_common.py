@@ -49,11 +49,23 @@ def _orthonormal(vectors):
         return _finite(vectors)
     gram = _adjoint(vectors) @ vectors
     error = gram - kernels.eye(n=gram.shape[0], dtype=gram.dtype)
-    return kernels.all(kernels.abs(error) <= checks.tolerance(vectors.shape[0], vectors.dtype))
+    return kernels.all(
+        kernels.abs(error) <= checks.orthogonality_tolerance(vectors.shape[0], vectors.dtype)
+    )
 
 
-def _rounding(a, dtype):
-    return checks.tolerance(max(a.shape, key=int), dtype, c=32)
+# Multistage spectral decompositions allow 32 n ε for accumulated
+# projection and reconstruction error in the larger ambient dimension.
+def _structure_tolerance(a, dtype):
+    return checks.structure_tolerance(max(a.shape, key=int), dtype, c=32)
+
+
+def _orthogonality_tolerance(a, dtype):
+    return checks.orthogonality_tolerance(max(a.shape, key=int), dtype, c=32)
+
+
+def _relation_tolerance(a, dtype):
+    return checks.relation_tolerance(max(a.shape, key=int), dtype, c=32)
 
 
 def _accurate(a, images, vectors, targets, rtol):

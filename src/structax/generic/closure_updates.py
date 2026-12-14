@@ -16,7 +16,7 @@ from ..calculus.update_parts import (
     positive_capacitance,
     weighted_lowrank_parts,
 )
-from ..checks import tolerance
+from ..checks import structure_tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask, guard, require, verify_promise
@@ -126,7 +126,7 @@ def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
     if adjoint_update_bases(left, right) and positive_definite in core.properties_of(base):
         raise Unsupported("matching adjoints use the Hermitian capacitance matrix")
     phase, magnitude = _factored_update_determinant(a, base, left, middle, right, weight)
-    valid = kernels.abs(phase - 1) <= tolerance(a.shape[0], magnitude.dtype)
+    valid = kernels.abs(phase - 1) <= structure_tolerance(a.shape[0], magnitude.dtype)
     return guard(magnitude, require(valid, Status.VIOLATED))
 
 
@@ -156,7 +156,9 @@ def _selection_hermitian_status(a, base, basis, middle, weight):
     entries = (weight * scale_weight) * middle.in_orientation(middle.matrix)
     adjoint = kernels.conj(kernels.transpose(entries))
     scale = kernels.maximum(kernels.abs(entries), kernels.abs(adjoint))
-    close = kernels.abs(entries - adjoint) <= tolerance(entries.shape[0], scale.dtype) * scale
+    close = (
+        kernels.abs(entries - adjoint) <= structure_tolerance(entries.shape[0], scale.dtype) * scale
+    )
     used = ask(diagonal(basis.H @ basis)) > 0
     active = used[:, None] & used[None, :]
     holds = kernels.all(kernels.where(active, close, True))

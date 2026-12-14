@@ -11,7 +11,7 @@ from ..calculus.schur import triangular_schur as _triangular_schur
 from ..calculus.schur import upper_core as _upper_core
 from ..calculus.schur import without_properties as _without_properties
 from ..calculus.schur_values import magnitude_order, schur_eigenvalues
-from ..checks import tolerance
+from ..checks import gap_tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask, guard, require
@@ -303,7 +303,7 @@ def _stein_columns(t, rhs):
     one = kernels.eye(n=n, dtype=t.dtype)
     nodes = kernels.diagonal(t)
     products = nodes[:, None] * kernels.conj(nodes)[None, :]
-    eps = max(tolerance(n, t.dtype), tolerance(n, rhs.dtype))
+    eps = max(gap_tolerance(n, t.dtype), gap_tolerance(n, rhs.dtype))
     separate = kernels.all(
         kernels.isfinite(products)
         & (kernels.abs(1 - products) > eps * kernels.maximum(1, kernels.abs(products)))

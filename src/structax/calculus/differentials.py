@@ -7,11 +7,10 @@ from dataclasses import replace
 from functools import reduce
 
 from .. import kernels
-from ..checks import tolerance
+from ..checks import gap_tolerance, midpoint_tolerance, pivot_tolerance
 from ..errors import Unsupported
 from ..ir import ask, guard, require
-from ..methods import SLQ, Hutchinson, Lanczos
-from ..methods import tolerance as method_tolerance
+from ..methods import SLQ, Hutchinson, Lanczos, iteration_tolerance
 from ..operators import (
     BlockDiagonal,
     Dense,
@@ -253,7 +252,7 @@ def eigenvalue_variation(fixed, value, k, which, *, original):
         n = int(values.shape[0])
         if n > 1:
             magnitudes = kernels.abs(kernels.gather(values, order))
-            gap = tolerance(n, magnitudes.dtype) * kernels.max(magnitudes)
+            gap = gap_tolerance(n, magnitudes.dtype) * kernels.max(magnitudes)
             # Include the first omitted magnitude, since a tie there changes selection.
             magnitudes = magnitudes if k is None else magnitudes[: k + 1]
             separated = kernels.abs(magnitudes[1:] - magnitudes[:-1]) > gap
@@ -286,7 +285,7 @@ def eigenvalue_separation(values):
     """OK when every two eigenvalues are separated beyond rounding, UNRESOLVED otherwise:
     there the derivative of each one is not defined."""
     n = values.shape[0]
-    gap = tolerance(n, values.dtype) * (kernels.max(kernels.abs(values)) if int(n) else 0)
+    gap = gap_tolerance(n, values.dtype) * (kernels.max(kernels.abs(values)) if int(n) else 0)
     if values.dtype.kind == "c":
         indices = kernels.arange(n=n)
 
@@ -305,10 +304,11 @@ def singular_value_separation(ordered, inactive, dimension):
     """OK when the selected singular values are positive and separated from each other
     and from the rest beyond rounding, UNRESOLVED otherwise."""
     scale = kernels.max(ordered) if int(ordered.shape[0]) else 0
-    gap = tolerance(dimension, ordered.dtype) * scale
+    gap = gap_tolerance(dimension, ordered.dtype) * scale
+    floor = pivot_tolerance(dimension, ordered.dtype) * scale
     apart = kernels.gt(ordered[:-1] - ordered[1:], gap)
     distinct = kernels.all(kernels.where(inactive[:-1] & inactive[1:], True, apart))
-    positive = kernels.all(kernels.where(inactive, True, kernels.gt(ordered, gap)))
+    positive = kernels.all(kernels.where(inactive, True, kernels.gt(ordered, floor)))
     return require(distinct & positive)
 
 
@@ -319,14 +319,15 @@ def ritz_directions(query, held):
     theta, vectors, converged = held["values"], held["vectors"], held["converged"]
     k = query.k
     scale = kernels.max(kernels.abs(theta))
-    rtol = method_tolerance(query.method, theta.dtype)
-    gap = (2 * rtol + tolerance(query.operator.shape[1], theta.dtype)) * scale
+    rtol = iteration_tolerance(query.method, theta.dtype)
+    gap = (2 * rtol + gap_tolerance(query.operator.shape[1], theta.dtype)) * scale
     separated = kernels.all(kernels.gt(kernels.abs(theta[1:] - theta[:-1]), gap))
     valid = kernels.all(converged) & separated
     right = vectors[:, :k]
     left = right
     if isinstance(query, SingularValues):
-        positive = kernels.gt(theta[:k], gap)
+        floor = (2 * rtol + pivot_tolerance(query.operator.shape[1], theta.dtype)) * scale
+        positive = kernels.gt(theta[:k], floor)
         valid = valid & kernels.all(positive)
         singular = kernels.sqrt(kernels.where(positive, theta[:k], 1))
         left = ask(apply(query.operator, right)) / singular[None, :]
@@ -340,7 +341,7 @@ def truncation(sigma, rtol, dimension):
     reciprocal = kernels.where(keep, 1 / kernels.where(keep, sigma, 1), 0)
     scale = kernels.max(sigma) if int(sigma.shape[0]) else 0
     threshold = rtol * scale
-    gap = tolerance(dimension, sigma.dtype) * scale
+    gap = gap_tolerance(dimension, sigma.dtype) * scale
     separated = require(kernels.all(kernels.gt(kernels.abs(sigma - threshold), gap)))
     return keep, reciprocal, separated
 
@@ -375,7 +376,7 @@ def divided_differences(function, values, f, lam, f_lam):
     # The midpoint slope has quadratic relative error in a close pair. It also
     # gives the derivative on an entire repeated-eigenvalue subspace.
     scale = 1 if function.name == "expm" else kernels.maximum(kernels.abs(values), kernels.abs(lam))
-    near = kernels.le(kernels.abs(delta), tolerance(1, values.dtype, c=1.0) ** (1 / 3) * scale)
+    near = kernels.le(kernels.abs(delta), midpoint_tolerance(values.dtype) * scale)
     quotient = (f - f_lam) / kernels.where(near, 1, delta)
     return kernels.where(near, function.slope(lam + 0.5 * delta), quotient)
 

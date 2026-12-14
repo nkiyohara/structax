@@ -9,7 +9,7 @@ from .... import kernels as k
 from ....backends import canonical_dtype
 from ....calculus.derivatives import pseudoinverse_pullback
 from ....calculus.tangents import pseudoinverse_tangent
-from ....checks import tolerance
+from ....checks import structure_tolerance
 from ....errors import Unsupported
 from ....fields import static
 from ....ir import ask, guard, require, verify_promise
@@ -295,7 +295,7 @@ def _verify_hermitian(a, values, pattern):
     # Halve before subtraction so the comparison is defined for large finite values.
     error = k.abs(k.sub(k.mul(lower, 0.5), k.mul(k.conj(upper), 0.5)))
     holds = k.isfinite(scale) & k.all(
-        error <= k.mul(0.5 * tolerance(a.shape[0], values.dtype), scale)
+        error <= k.mul(0.5 * structure_tolerance(a.shape[0], values.dtype), scale)
     )
     return padded, verify_promise(hermitian, a, holds)
 

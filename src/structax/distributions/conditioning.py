@@ -9,7 +9,7 @@ from .. import kernels
 from .._domain import stop_gradient
 from ..algebra import einsum
 from ..backends import backend_of, canonical_dtype
-from ..checks import column_norm, tolerance
+from ..checks import column_norm, relation_tolerance
 from ..operators import (
     Dense,
     Diagonal,
@@ -227,7 +227,7 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
             apply(null_space(materialized.H, rank=rank), innovation),
         )
     )
-    rtol = tolerance(max(1, *design.shape), canonical_dtype(unfit.value))
+    rtol = relation_tolerance(max(1, *design.shape), canonical_dtype(unfit.value))
     scale = kernels.maximum(kernels.abs(innovation), kernels.abs(target))
     scale = kernels.maximum(scale, kernels.abs(previous))
     # A target outside the observed support defines no conditional law, even

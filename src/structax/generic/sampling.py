@@ -43,7 +43,7 @@ def sample_precision(a: Inverse, key: Any, num_samples: int | None, method: Meth
         error = checks.backward_error(product, result, rhs, precision.norm_bounds().lower)
         valid = require(error <= checks.solve_tolerance(precision.shape[0], result.dtype))
     else:
-        rtol = methods.tolerance(method, result.dtype)
+        rtol = methods.iteration_tolerance(method, result.dtype)
         valid = require(
             checks.within_tolerance(product, rhs, rtol, method.atol), Status.NOT_CONVERGED
         )

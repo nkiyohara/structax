@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from ...checks import tolerance
+from ...checks import pivot_tolerance
 from ...ir import ask, guard, require
 from ...operators import (
     Inverse,
@@ -34,7 +34,7 @@ def diagonal_inverse_triangular(query: DiagonalEntries) -> Array:
     a = query.operator.operand
     values = ask(diagonal(a))
     result = checked_reciprocal(a, values)
-    for valid in inverse_diagonal_guards(a, values, rtol=tolerance(1, values.dtype)):
+    for valid in inverse_diagonal_guards(a, values, rtol=pivot_tolerance(1, values.dtype)):
         result = guard(result, require(valid))
     return result
 

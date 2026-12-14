@@ -10,7 +10,7 @@ from .. import kernels
 from ..api.defaults import default_rules
 from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..backends.base import array_namespace
-from ..checks import backward_error_metrics, tolerance
+from ..checks import backward_error_metrics, structure_tolerance
 from ..fields import copy_structure
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from ..operators import Operator
@@ -200,7 +200,9 @@ def _hermitian_storage(operator):
     indices = kernels.arange(values, n=values.shape[0])
     eye = kernels.astype(indices[:, None] == indices, dtype=canonical_dtype(values))
     safe = kernels.where(finite, values, eye)
-    rounding = tolerance(values.shape[0], canonical_dtype(values)) * kernels.max(kernels.abs(safe))
+    rounding = structure_tolerance(values.shape[0], canonical_dtype(values)) * kernels.max(
+        kernels.abs(safe)
+    )
     symmetric = kernels.all(kernels.abs(safe - _adjoint(safe)) <= rounding)
     status = _promise_status(finite, symmetric)
     return (

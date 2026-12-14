@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 from .. import kernels
-from ..checks import tolerance
+from ..checks import structure_tolerance
 from ..errors import Unsupported
 from ..fields import map_nodes
 from ..ir import ask, guard, require
@@ -61,7 +61,9 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     correction = (eigenvalues[-1] - eigenvalues) / values
     # A failed projected check refutes the promise. Passing only tests the sketched subspace.
     scale_gram = kernels.maximum(kernels.max(kernels.abs(gram)), 1)
-    hermitian = kernels.max(kernels.abs(gram - adjoint)) <= tolerance(n, gram.dtype) * scale_gram
+    hermitian = (
+        kernels.max(kernels.abs(gram - adjoint)) <= structure_tolerance(n, gram.dtype) * scale_gram
+    )
     projected_psd = hermitian & kernels.all(kernels.isfinite(chol))
     consistent = kernels.where(kernels.all(kernels.isfinite(gram)), projected_psd, True)
     violated = require(consistent, Status.VIOLATED)

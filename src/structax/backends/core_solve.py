@@ -27,7 +27,8 @@ def register_core_solve(backend, dtype_of):
         magnitude = k.abs(fixed)
         scale = k.max(magnitude)
         valid = finite & k.all(
-            k.isfinite(pivots_size) & (pivots_size > accuracy.tolerance(size, core.dtype) * scale)
+            k.isfinite(pivots_size)
+            & (pivots_size > accuracy.pivot_tolerance(size, core.dtype) * scale)
         )
         packed = k.where(valid, packed, unit)
         permutation = k.pivots_to_permutation(pivots)

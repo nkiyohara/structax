@@ -3,9 +3,9 @@
 from ... import kernels
 from ...backends import working_dtype
 from ...calculus.derivatives import operator_variation
-from ...checks import tolerance as roundoff
+from ...checks import orthogonality_tolerance, relation_tolerance
 from ...ir import ask, guard, hold, measure, require
-from ...methods import ArnoldiFunction, tolerance
+from ...methods import ArnoldiFunction, iteration_tolerance
 from ...operators import AppliedFunction
 from ...queries import Apply, apply, working_precision
 from ...result import Status
@@ -27,7 +27,7 @@ def _basis(action, vector, steps):
     active = magnitude > 0
     direction = vector / kernels.where(active, magnitude, 1)
     basis, images, active_columns = [], [], []
-    threshold = roundoff(n, vector.dtype)
+    threshold = orthogonality_tolerance(n, vector.dtype)
     for step in range(steps):
         basis.append(direction[:, None])
         active_columns.append(active[None])
@@ -70,7 +70,9 @@ def _basis(action, vector, steps):
     valid = kernels.all(kernels.isfinite(images)) & (orthogonal <= threshold)
     count = kernels.sum(kernels.astype(present, dtype="index"))
     complete = kernels.where(kernels.eq(count, n), True, kernels.eq(active, False))
-    invariant = complete & (_length(defect) <= threshold * _length(images))
+    invariant = complete & (
+        _length(defect) <= relation_tolerance(n, vector.dtype) * _length(images)
+    )
     return q, h, defect, magnitude, count, invariant, valid
 
 
@@ -135,7 +137,7 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
             error = magnitude * _length(f[:, 0] - kernels.pad(previous[:, 0], after=1))
             defined &= kernels.where(invariant, True, prior_ok)
         error = kernels.where(invariant, 0, kernels.maximum(error, residual))
-        passed = error <= tolerance(method, dtype) * _length(image)
+        passed = error <= iteration_tolerance(method, dtype) * _length(image)
         values.append(as_original(image, dtype)[:, None])
         passes.append(passed[None])
         checks.append((valid & defined & kernels.all(kernels.isfinite(image)))[None])

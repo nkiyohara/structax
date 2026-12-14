@@ -590,7 +590,7 @@ class Fragments:
             valid = require(error <= cutoff, per_column=True)
         else:
             method = query.method
-            rtol = methods.tolerance(method, output_dtype)
+            rtol = methods.iteration_tolerance(method, output_dtype)
             if least_squares:
                 goal, args = self.graph.roots[index]
                 direction = self.norm_directions.get((self.choice[goal], args))

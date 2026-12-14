@@ -24,7 +24,7 @@ from .api import results as execute_results
 from .api.defaults import default_rules
 from .api.domain_functions import domain_function
 from .backends import array_dtype, backend_of, canonical_dtype, register_kinds
-from .checks import tolerance
+from .checks import relation_tolerance
 from .families.tiled.tiled import tiled_kernel
 from .fields import STATIC_METADATA, PyTreeNode, array_leaves, map_leaves, static
 from .kernels.callbacks import TileCallback
@@ -194,7 +194,7 @@ class ScalingSolution(PyTreeNode):
         dr, dc = d_rows / scale, d_cols / scale
         discrepancy = xp.abs(xp.sum(dr) - xp.sum(dc))
         magnitude = xp.maximum(xp.sum(xp.abs(dr)), xp.sum(xp.abs(dc)))
-        allowed = tolerance(max(len(dr), len(dc)), self.log_u.dtype) * magnitude
+        allowed = relation_tolerance(max(len(dr), len(dc)), self.log_u.dtype) * magnitude
         status = xp.where(discrepancy <= allowed, int(Status.OK), int(Status.VIOLATED))
         Result(
             None, status, Diagnostics(origin="marginal directions must have equal total mass")
@@ -529,7 +529,7 @@ def matrix_scaling(
     rows, cols = xp.astype(rows, dtype, copy=False), xp.astype(cols, dtype, copy=False)
 
     if rtol is None:
-        rtol = tolerance(max(shape), dtype)
+        rtol = relation_tolerance(max(shape), dtype)
     if limits is None:
         # Direct sensitivities can form the anchored marginal Jacobian.
         limits = Limits(max_dense_entries=(sum(shape) - 1) ** 2) if method is None else Limits()

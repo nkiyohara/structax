@@ -51,7 +51,7 @@ from ..methods import (
     Hutchinson,
     Lanczos,
     RandomizedSVD,
-    tolerance,
+    iteration_tolerance,
 )
 from ..operators import Identity, Operator, Product, Sum, coefficient
 from ..properties import hermitian, positive_definite
@@ -132,7 +132,7 @@ def conjugate_gradients(a: Operator, vector: Array, method: CG) -> Array:
         lambda v: ask(apply(a, v)),
         rhs,
         precondition=apply_preconditioner(method),
-        rtol=tolerance(method, rhs.dtype),
+        rtol=iteration_tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=limit,
     )
@@ -157,7 +157,7 @@ def solve_minres(a: Operator, vector: Array, method: MINRES) -> Array:
         lambda v: ask(apply(a, v)),
         rhs,
         precondition=apply_preconditioner(method),
-        rtol=tolerance(method, rhs.dtype),
+        rtol=iteration_tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=10 * int(a.shape[0])
         if method.max_iterations is None
@@ -186,7 +186,7 @@ def generalized_minimal_residual(a: Operator, vector: Array, method: GMRES) -> A
         lambda v: ask(apply(a, v)),
         rhs,
         precondition=apply_preconditioner(method),
-        rtol=tolerance(method, rhs.dtype),
+        rtol=iteration_tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=10 * n if method.max_iterations is None else method.max_iterations,
         restart=min(n, method.restart),
@@ -230,7 +230,7 @@ def least_squares_minimal_residual(
 
     options = dict(
         columns=a.shape[1],
-        rtol=tolerance(method, rhs.dtype),
+        rtol=iteration_tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=10 * min(map(int, a.shape))
         if method.max_iterations is None
@@ -255,7 +255,7 @@ def least_squares_minimal_residual(
         length = checks.column_norm(witness)
         bound = checks.column_norm(ask(apply(a, witness))) / kernels.where(length > 0, length, 1)
         error = checks.column_norm(residual)
-        relative = tolerance(method, rhs.dtype)
+        relative = iteration_tolerance(method, rhs.dtype)
         primal = error <= method.atol + relative * checks.column_norm(rhs)
         optimal = checks.column_norm(normal) <= method.atol + relative * bound * error
         value = guard(
@@ -279,7 +279,7 @@ def _iterative(a, vector, method, solver):
         high,
         apply_preconditioner(method),
         solver=solver,
-        rtol=tolerance(method, rhs.dtype),
+        rtol=iteration_tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=10 * int(a.shape[0])
         if method.max_iterations is None
@@ -407,7 +407,7 @@ def lanczos_eigenvalues(a: Operator, k: int, which: str, method: Lanczos, key: A
         start,
         k=ritz_count(k, n),
         largest=which == "largest",
-        rtol=tolerance(method, start.dtype),
+        rtol=iteration_tolerance(method, start.dtype),
         max_iterations=n if method.max_iterations is None else method.max_iterations,
     )
     return _ritz_values(result, k)
@@ -429,7 +429,7 @@ def lanczos_singular_values(a: Operator, k: int, method: Lanczos, key: Array) ->
         start,
         k=ritz_count(k, min(a.shape, key=int)),
         largest=True,
-        rtol=tolerance(method, start.dtype),
+        rtol=iteration_tolerance(method, start.dtype),
         max_iterations=n if method.max_iterations is None else method.max_iterations,
     )
     return kernels.sqrt(kernels.maximum(_ritz_values(result, k), 0))
@@ -486,7 +486,7 @@ def lobpcg_eigenvalues(a: Operator, k: int, which: str, method: LOBPCG, key: Arr
         start,
         precondition=apply_preconditioner(method),
         largest=which == "largest",
-        rtol=tolerance(method, start.dtype),
+        rtol=iteration_tolerance(method, start.dtype),
         max_iterations=10 * n if method.max_iterations is None else method.max_iterations,
     )
     return _ritz_values(result, k)
@@ -654,7 +654,7 @@ def shared_krylov(a: Operator, queries, *, precondition):
     n = int(a.shape[0])
     rhs = kernels.concatenate(blocks, axis=1)
     options = dict(
-        rtol=tolerance(method, rhs.dtype),
+        rtol=iteration_tolerance(method, rhs.dtype),
         atol=method.atol,
         max_iterations=10 * n if method.max_iterations is None else method.max_iterations,
     )
@@ -749,7 +749,7 @@ def shared_shifted_gmres(a: Operator, queries, *, precondition):
             raise Unsupported("shared shifted GMRES requires budgets within one restart")
         shifts.append(shift)
         limits.append(limit)
-        tolerances.append(tolerance(method, rhs.dtype))
+        tolerances.append(iteration_tolerance(method, rhs.dtype))
         absolute.append(method.atol)
     shift_array = kernels.concatenate(
         tuple(kernels.constant(value=s, dtype=rhs.dtype)[None] for s in shifts)

@@ -5,7 +5,7 @@ from ...calculus.named import apply_preconditioner, ritz_count, start_vector
 from ...calculus.schur_values import magnitude_order, real_schur_blocks, schur_eigenvalues
 from ...errors import Unsupported
 from ...ir import ask, guard, measure, require, verify_promise
-from ...methods import LOBPCG, Arnoldi, Lanczos, tolerance
+from ...methods import LOBPCG, Arnoldi, Lanczos, iteration_tolerance
 from ...operators import DFT, Array, Operator, Triangular
 from ...properties import hermitian, normal
 from ...queries import complex_dtype, diagonal, real_dtype, working_precision
@@ -26,7 +26,8 @@ from ._common import (
     _orthonormal,
     _phase,
     _real_fourier_columns,
-    _rounding,
+    _relation_tolerance,
+    _structure_tolerance,
     matrix_array,
 )
 from .krylov import restarted_arnoldi
@@ -56,7 +57,7 @@ def _hermitian_basis(a, basis):
 
 def _unit_columns(vectors):
     error = kernels.abs(checks.column_norm(vectors) - 1)
-    return kernels.all(error <= checks.tolerance(vectors.shape[0], vectors.dtype))
+    return kernels.all(error <= checks.orthogonality_tolerance(vectors.shape[0], vectors.dtype))
 
 
 def _ordinary(a):
@@ -127,15 +128,18 @@ def _schur_vectors(core):
     indices = kernels.arange(core, n=n)
     vectors = kernels.zeros((0, n), dtype=core.dtype, like=core)
     valid = kernels.isfinite(values)
-    rounding = checks.tolerance(n, core.dtype)
+    separation = checks.gap_tolerance(n, core.dtype)
+    rounding = checks.relation_tolerance(n, core.dtype)
     for i in reversed(range(int(n))):
         rhs = core[i, i + 1 :] @ vectors if i + 1 < int(n) else values * 0
         gap = values - values[i]
-        resolvable = kernels.abs(gap) > rounding
+        resolvable = kernels.abs(gap) > separation
         later = indices > i
         scale = kernels.maximum(1, checks.column_norm(vectors))
         valid = valid & kernels.where(
-            later, kernels.where(resolvable, True, kernels.abs(rhs) <= rounding * scale), True
+            later,
+            kernels.where(resolvable, True, kernels.abs(rhs) <= rounding * scale),
+            True,
         )
         entry = rhs / kernels.where(resolvable, gap, 1)
         entry = kernels.where(later & resolvable, entry, kernels.eq(indices, i))
@@ -168,11 +172,14 @@ def hermitian_eigenpairs(a: Operator, forms, k: int | None, which: End):
     vectors = vectors * _phase(vectors)
     images = _action(a, vectors)
     projected = _adjoint(vectors) @ images
-    rounding = _rounding(a, vectors.dtype)
+    rounding = _relation_tolerance(a, vectors.dtype)
     valid_basis = _orthonormal(vectors)
     finite = _finite(values, vectors, images, projected)
     scale = kernels.max(kernels.abs(projected))
-    symmetric = kernels.all(kernels.abs(projected - _adjoint(projected)) <= rounding * scale)
+    symmetric = kernels.all(
+        kernels.abs(projected - _adjoint(projected))
+        <= _structure_tolerance(a, vectors.dtype) * scale
+    )
     promise = verify_promise(hermitian, a, kernels.where(valid_basis & finite, symmetric, True))
     valid = require(
         finite & valid_basis & _accurate(a, images, vectors, vectors * values, rounding)
@@ -214,7 +221,7 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
                 a,
                 kernels.where(
                     _finite(upper),
-                    kernels.all(kernels.abs(diagonal) <= _rounding(a, upper.dtype)),
+                    kernels.all(kernels.abs(diagonal) <= _structure_tolerance(a, upper.dtype)),
                     True,
                 ),
             ),
@@ -229,7 +236,9 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
         kernels.all(kernels.gather(resolved, order))
         & _finite(values, vectors)
         & valid_basis
-        & _accurate(a, _action(a, vectors), vectors, vectors * values, _rounding(a, vectors.dtype))
+        & _accurate(
+            a, _action(a, vectors), vectors, vectors * values, _relation_tolerance(a, vectors.dtype)
+        )
     )
     return guard(values, valid, *normality), vectors
 
@@ -251,7 +260,7 @@ def lanczos_eigenpairs(a: Operator, k: int, which: End, method: Lanczos, key: Ar
         start,
         k=ritz_count(k, n),
         largest=largest,
-        rtol=tolerance(method, start.dtype),
+        rtol=iteration_tolerance(method, start.dtype),
         max_iterations=n if method.max_iterations is None else method.max_iterations,
     )
     return _ritz_pairs(result, k)
@@ -275,7 +284,7 @@ def lobpcg_eigenpairs(a: Operator, k: int, which: End, method: LOBPCG, key: Arra
         start,
         precondition=apply_preconditioner(method),
         largest=largest,
-        rtol=tolerance(method, start.dtype),
+        rtol=iteration_tolerance(method, start.dtype),
         max_iterations=10 * n if method.max_iterations is None else method.max_iterations,
     )
     return _ritz_pairs(result, k)
@@ -308,7 +317,7 @@ def arnoldi_eigenpairs(a: Operator, k: int, which: End, method: Arnoldi, key: Ar
         retain=retain,
         cycles=int(method.num_restarts),
         largest=which == "largest",
-        rtol=tolerance(method, start.dtype),
+        rtol=iteration_tolerance(method, start.dtype),
     )
     measure("iterations", iterations)
     return values, vectors * _phase(vectors)

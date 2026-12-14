@@ -501,14 +501,16 @@ def _star_squared_norm(a, layout):
         entries = k.sum(columns, axis=1)
         squared = k.sum(k.real(entries.conj() * entries))
         magnitude = k.max(k.sum(k.abs(columns), axis=1))
-        resolved = k.max(k.abs(entries)) > checks.tolerance(rank, entries.dtype) * magnitude
+        resolved = (
+            k.max(k.abs(entries)) > checks.cancellation_tolerance(rank, entries.dtype) * magnitude
+        )
     else:
         gram = gram_matrix(factors)
         gram = weights.conj()[:, None] * gram * weights
         squared = k.real(k.sum(gram))
         magnitude = k.sum(k.abs(gram))
         terms = rank**2 + sum(f.shape[0] for f in factors)
-        resolved = squared > checks.tolerance(terms, gram.dtype) * magnitude
+        resolved = squared > checks.cancellation_tolerance(terms, gram.dtype) * magnitude
     return squared, exponent, (require(k.isfinite(magnitude) & (k.all(~active) | resolved)),)
 
 

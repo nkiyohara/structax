@@ -11,7 +11,7 @@ import numpy as np
 from ... import kernels
 from ...algebra import TensorNetwork
 from ...backends import arithmetic_dtype, canonical_dtype, register_kinds, working_dtype
-from ...checks import tolerance
+from ...checks import structure_tolerance
 from ...fields import static
 from ...ir import ask, guard, verify_promise
 from ...kernels.callbacks import TileCallback
@@ -730,7 +730,7 @@ def logdet_periodic_convolution(a: Circulant | Product) -> Array:
     scale = kernels.max(magnitude)
     skew = kernels.max(kernels.abs(kernels.imag(values)))
     symmetric = kernels.isfinite(scale) & (
-        skew <= tolerance(values.shape[0], magnitude.dtype) * scale
+        skew <= structure_tolerance(values.shape[0], magnitude.dtype) * scale
     )
     positive = kernels.all(kernels.real(values) > 0)
     return guard(

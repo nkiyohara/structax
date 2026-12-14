@@ -267,7 +267,7 @@ def _map_weights(a, s, statuses):
             retained = order[-rank:] if rank else order[:0]
             enough = (rank <= int(s.shape[0])) & kernels.all(retained > 0)
             statuses.append(require(kernels.where(finite, enough, True), Status.VIOLATED))
-            threshold = checks.tolerance(max(a.shape), s.dtype) * (
+            threshold = checks.gap_tolerance(max(a.shape), s.dtype) * (
                 order[-1] if int(s.shape[0]) else 0
             )
             tail = order[-rank - 1] if rank < int(s.shape[0]) else 0
@@ -410,7 +410,7 @@ def _variation_factors(varied, held, fixed, *, centered=False):
         slope = _scalar_slope(varied.function, s)
         # A rotation of a repeated singular space can split its computed nodes
         # by a few ulps. The midpoint slope avoids subtractive cancellation.
-        close = kernels.abs(gap) <= checks.tolerance(max(varied.shape), s.dtype) * scale
+        close = kernels.abs(gap) <= checks.gap_tolerance(max(varied.shape), s.dtype) * scale
         midpoint = s[:, None] + (s - s[:, None]) / 2
         diff = kernels.where(close, _scalar_slope(varied.function, midpoint), diff)
     core = kernels.where(equal, slope, diff) * herm + kernels.where(zeros, slope, plus) * skew
@@ -554,7 +554,7 @@ def _read_variation(q, a, value, data):
             )
         magnitudes = kernels.abs(w)
         top = kernels.max(magnitudes)
-        leading = top - magnitudes <= checks.tolerance(max(a.shape), w.dtype) * top
+        leading = top - magnitudes <= checks.gap_tolerance(max(a.shape), w.dtype) * top
         unique = kernels.eq(kernels.sum(kernels.astype(leading, dtype="index")), 1)
         return guard(
             kernels.sum(kernels.where(leading, dw * kernels.where(w >= 0, 1, -1), 0)),

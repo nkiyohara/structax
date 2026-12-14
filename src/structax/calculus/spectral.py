@@ -4,7 +4,7 @@ from functools import reduce
 from typing import Any
 
 from .. import kernels
-from ..checks import tolerance
+from ..checks import pivot_tolerance
 from ..errors import Unsupported
 from ..operators import (
     BlockDiagonal,
@@ -68,7 +68,7 @@ def kept_singular_values(values, rtol):
 def resolved_singular_values(a, values):
     """The singular values that exceed the rounding error at the scale of A."""
     scale = kernels.max(values) if int(values.shape[0]) else 0
-    return values > tolerance(max(a.shape, key=int), values.dtype) * scale
+    return values > pivot_tolerance(max(a.shape, key=int), values.dtype) * scale
 
 
 def pseudoinverse_fit(a: Pseudoinverse, vector: Array) -> LeastSquares:

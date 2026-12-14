@@ -214,12 +214,17 @@ class Auto(_Iteration):
         _check_preconditioner(self)
 
 
-def tolerance(method, dtype):
+def iteration_tolerance(method, dtype):
     """The relative tolerance an iteration is held to in `dtype`: the method's `rtol`, or
-    max(10⁻⁸, 100 ε) when it gives none."""
+    max(10⁻⁸, 100 ε) when it gives none. The default leaves headroom for
+    roundoff in the working precision. Each method supplies its residual
+    or indicator scale and any absolute allowance."""
     if method.rtol is not None:
         return method.rtol
     return max(1e-8, 100 * float(np.finfo(canonical_dtype(dtype)).eps))
+
+
+tolerance = iteration_tolerance  # Compatibility for existing method callers.
 
 
 def _cg_spectral_steps(n, lower, upper, rtol):
