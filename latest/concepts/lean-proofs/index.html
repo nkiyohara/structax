@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/concepts/lean-proofs/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/concepts/lean-proofs/">
       
       
       
@@ -2117,28 +2117,57 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#the-library" class="md-nav__link">
+  <a href="#verification-paths" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        The library
+        Verification paths
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Verification paths">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#evidence-for-each-output-and-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Evidence for each output and path
       </span>
     </span>
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
-  <a href="#the-theorems-behind-a-plan" class="md-nav__link">
+        
+          <li class="md-nav__item">
+  <a href="#trust-assumptions" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        The theorems behind a plan
+        Trust assumptions
       </span>
     </span>
   </a>
   
 </li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
+  <a href="#offline-audit-with-leanprove" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Offline audit with <code>lean.prove</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Offline audit with lean.prove">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#a-certificate-for-a-plan" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2148,12 +2177,83 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
-  <a href="#what-a-proof-contains" class="md-nav__link">
+        
+          <li class="md-nav__item">
+  <a href="#contents-of-a-proof" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What a <code>Proof</code> contains
+        Contents of a <code>Proof</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bound-obligations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bound obligations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-an-export-proves" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What an export proves
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-theorem-library" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The theorem library
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#theorems-cited-by-a-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Theorems cited by a plan
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interpreting-rule-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Interpreting rule references
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exact-agreement-of-a-frozen-program" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Exact agreement of a frozen program
       </span>
     </span>
   </a>
@@ -2161,10 +2261,115 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-is-proved-and-what-is-not" class="md-nav__link">
+  <a href="#checking-dense-actions-before-execution" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What is proved, and what is not
+        Checking dense actions before execution
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-a-woodbury-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a Woodbury solve
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-a-woodbury-solve-and-logdet-together" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a Woodbury solve and logdet together
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rechecking-a-saved-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rechecking a saved plan
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#conditional-runtime-error-bounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Conditional runtime error bounds
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-a-solve-before-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a solve before execution
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Checking a solve before execution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reading-the-bounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading the bounds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#products-of-rounded-factors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Products of rounded factors
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#selecting-a-plan-with-a-proof-requirement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Selecting a plan with a proof requirement
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#statement-comparison-with-comparator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Statement comparison with Comparator
       </span>
     </span>
   </a>
@@ -2864,28 +3069,57 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#the-library" class="md-nav__link">
+  <a href="#verification-paths" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        The library
+        Verification paths
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Verification paths">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#evidence-for-each-output-and-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Evidence for each output and path
       </span>
     </span>
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
-  <a href="#the-theorems-behind-a-plan" class="md-nav__link">
+        
+          <li class="md-nav__item">
+  <a href="#trust-assumptions" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        The theorems behind a plan
+        Trust assumptions
       </span>
     </span>
   </a>
   
 </li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
+  <a href="#offline-audit-with-leanprove" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Offline audit with <code>lean.prove</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Offline audit with lean.prove">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#a-certificate-for-a-plan" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2895,12 +3129,83 @@
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
-  <a href="#what-a-proof-contains" class="md-nav__link">
+        
+          <li class="md-nav__item">
+  <a href="#contents-of-a-proof" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What a <code>Proof</code> contains
+        Contents of a <code>Proof</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bound-obligations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bound obligations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-an-export-proves" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What an export proves
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-theorem-library" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The theorem library
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#theorems-cited-by-a-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Theorems cited by a plan
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interpreting-rule-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Interpreting rule references
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exact-agreement-of-a-frozen-program" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Exact agreement of a frozen program
       </span>
     </span>
   </a>
@@ -2908,10 +3213,115 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-is-proved-and-what-is-not" class="md-nav__link">
+  <a href="#checking-dense-actions-before-execution" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What is proved, and what is not
+        Checking dense actions before execution
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-a-woodbury-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a Woodbury solve
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-a-woodbury-solve-and-logdet-together" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a Woodbury solve and logdet together
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rechecking-a-saved-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rechecking a saved plan
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#conditional-runtime-error-bounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Conditional runtime error bounds
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checking-a-solve-before-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a solve before execution
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Checking a solve before execution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reading-the-bounds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading the bounds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#products-of-rounded-factors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Products of rounded factors
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#selecting-a-plan-with-a-proof-requirement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Selecting a plan with a proof requirement
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#statement-comparison-with-comparator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Statement comparison with Comparator
       </span>
     </span>
   </a>
@@ -3002,121 +3412,283 @@
 
 
 <h1 id="lean-proofs">Lean proofs<a class="headerlink" href="#lean-proofs" title="Permanent link">&para;</a></h1>
-<p>Every rule in Structax states one identity of linear algebra, and every one of the 910
-default rules cites a theorem in <a href="https://lean-lang.org">Lean 4</a> for it: 902 cite one of
-the 610 theorems in the Structax library under <code>lean/</code>, and 8 cite a lemma of Mathlib
-directly. The library is built on Mathlib and covers real and complex matrices. It has
-no <code>sorry</code> and no <code>admit</code>, and it declares no axioms of its own, so its proofs rest only
-on the standard axioms Mathlib uses. CI builds it and checks for <code>sorry</code>, <code>admit</code> and
-<code>axiom</code> on every change.</p>
-<p>For a plan, <code>structax.interop.lean.prove(plan, root)</code> goes one step further. It writes
-Lean source that restates the plan's exact steps for the shapes of your problem and
-proves them, and it reports which parts of the plan it could not certify and why. This
-page shows what that source proves, what it assumes, and what it leaves to run-time
-checks.</p>
+<p>The six automatic preconditioner proposals of the default rule set are numerical
+heuristics. The other 915 default rules cite <a href="https://lean-lang.org">Lean 4</a> theorems.
+Of these, 907 cite one of the 639 theorems in the Structax library under <code>lean/</code>, and
+8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
+complex matrices. It contains no <code>sorry</code> or <code>admit</code> and declares no axioms of its own,
+so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
+and checks for <code>sorry</code>, <code>admit</code> and <code>axiom</code> on every change.</p>
+<p>Ordinary planning and execution do not require Lean. The module
+<code>structax.interop.lean</code> provides three kinds of evidence about a plan, described in
+<a href="#verification-paths">verification paths</a>: an offline audit of the exported proof
+obligations, exact agreement of a frozen program with its query, and conditional error
+bounds evaluated at run time. Each has its own scope and trust assumptions.</p>
+<div class="admonition warning">
+<p class="admonition-title">Experimental interfaces</p>
+<p><code>lean.plan</code>, <code>VerifiedPlan</code>, <code>CheckedPlan</code>, <code>CheckedDiagonalSolve</code>,
+<code>CheckedActions</code>, <code>CheckedWoodburySolve</code> and <code>CheckedWoodburyPair</code>, the typed SSA
+representation they check and the <code>structax.lean.evidence</code> record format are
+experimental in v0.4.0. Their scope, signatures and formats may change in later
+releases.</p>
+</div>
 <ul>
 <li>Leonardo de Moura and Sebastian Ullrich, <em>The Lean 4 Theorem Prover and Programming
   Language</em>, CADE 2021. <a href="https://doi.org/10.1007/978-3-030-79876-5_37">doi:10.1007/978-3-030-79876-5_37</a></li>
 <li>The mathlib Community, <em>The Lean Mathematical Library</em>, CPP 2020.
   <a href="https://doi.org/10.1145/3372885.3373824">doi:10.1145/3372885.3373824</a></li>
 </ul>
-<h2 id="the-library">The library<a class="headerlink" href="#the-library" title="Permanent link">&para;</a></h2>
-<p><code>structax.interop.lean.theorems(root)</code> lists the theorems the library declares. The
-examples on this page run from a checkout of the repository, where <code>lean/</code> is the
-library.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lean</span><span class="o">.</span><span class="n">theorems</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="s2">"lean"</span><span class="p">))))</span>
+<h2 id="verification-paths">Verification paths<a class="headerlink" href="#verification-paths" title="Permanent link">&para;</a></h2>
+<p>The three kinds of evidence differ in what they establish and in what they leave to
+the caller.</p>
+<table>
+<thead>
+<tr>
+<th>Guarantee</th>
+<th>Entry points</th>
+<th>Established</th>
+<th>Not established</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Offline audit</td>
+<td><code>lean.prove(plan)</code></td>
+<td>Lean source for the supported exact steps of a plan: an end-to-end certificate for each supported query, its premises and the remaining gaps. A certificate is a proof once Lean compiles the source.</td>
+<td>No program is executed or bound to an execution. Iterative, randomized and floating-point methods are listed as numerical specifications.</td>
+</tr>
+<tr>
+<td>Exact agreement of a frozen SSA program</td>
+<td><code>CheckedActions</code>, <code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code>, and the exact part of <code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code> and <code>lean.plan</code></td>
+<td>Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program.</td>
+<td>Floating-point accuracy. The Woodbury checkers assume exact kernel equations for the factorization and substitutions on successful columns.</td>
+</tr>
+<tr>
+<td>Conditional runtime error bounds</td>
+<td><code>CheckedDiagonalSolve.run</code>, <code>CheckedPlan.run</code>, <code>VerifiedPlan.run</code></td>
+<td>Lean proves an implication from numerical tests to an error bound before execution. Each call evaluates the tests in exact rational arithmetic on the actual inputs and outputs, and returns a bound for each successful column or product.</td>
+<td>Bounds for other operations. A bound applies only to the call that produced it.</td>
+</tr>
+</tbody>
+</table>
+<p>The supported programs in v0.4.0 are narrow.</p>
+<table>
+<thead>
+<tr>
+<th>Entry point</th>
+<th>Supported programs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lean.prove(plan)</code></td>
+<td>Supported exact expressions; other steps become numerical specifications or gaps</td>
+</tr>
+<tr>
+<td><code>lean.plan(query, ...)</code></td>
+<td>Real NumPy diagonal solves with matrix right-hand sides, and diagonals of products of diagonals</td>
+</tr>
+<tr>
+<td><code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code></td>
+<td>The same operations in an existing plan</td>
+</tr>
+<tr>
+<td><code>CheckedActions</code></td>
+<td>NumPy dense actions, including shared intermediate values</td>
+</tr>
+<tr>
+<td><code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code></td>
+<td>Real NumPy diagonal bases with supported low-rank updates</td>
+</tr>
+</tbody>
+</table>
+<p>Evidence belongs to one requested output on one path. For example, in the
+<a href="https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py">two reference Woodbury pairs</a>,
+the dedicated checker accepted both outputs of each pair, the generic exporter emitted
+no complete output certificate for either pair, and automatic selection did not support
+these queries. These results describe different operations on the same inputs and are
+reported separately.</p>
+<p>An explicit verification request succeeds only if every requested output meets every
+requested condition. An unsupported operation, a rejected proof, an unavailable
+verifier and a timeout have distinct outcomes. If no acceptable program is found,
+selection fails; ordinary execution remains available through a separate request.
+An ordinary plan can run with gaps reported by <code>prove</code>, and every answer carries its
+runtime status. Verified selection and checked execution do not substitute an
+unchecked answer.</p>
+<p>The checked program is fixed for each execution. Save the ordinary plan, check it
+again after loading and evaluate data-dependent conditions afresh. The
+<a href="https://github.com/nkiyohara/structax/issues/41">release requirements</a> track these
+examples separately from extensions to other programs.</p>
+<h3 id="evidence-for-each-output-and-path">Evidence for each output and path<a class="headerlink" href="#evidence-for-each-output-and-path" title="Permanent link">&para;</a></h3>
+<p>The Lean CI job generates a table with one row for each requested public output and
+each route, for the workloads pinned at <code>ca243bb</code>: the inputs used by Comparator, the
+two reference Woodbury pairs and the pivoted Woodbury solve with one failed column.</p>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Case, Root, Output</td>
+<td>The workload, the zero-based position of the public output and its operation</td>
+</tr>
+<tr>
+<td>Route</td>
+<td><code>lean.plan</code> (selection under the joint objective), <code>checked</code> (the dedicated checker) or <code>lean.prove</code> (the generic exporter)</td>
+</tr>
+<tr>
+<td>Checker</td>
+<td>The checker or exporter that produced the row</td>
+</tr>
+<tr>
+<td>Generated, Accepted</td>
+<td>Whether a complete proof was generated, and whether Lean accepted it</td>
+</tr>
+<tr>
+<td>Bound SSA</td>
+<td>Whether the accepted proof is bound to the frozen program that was executed</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>The status of each column in that execution: 0 is <code>OK</code> and 2 is <code>UNRESOLVED</code></td>
+</tr>
+<tr>
+<td>Error evidence or gap</td>
+<td>The exact arithmetic contract and any rational error bound, or the reason for a gap</td>
+</tr>
+</tbody>
+</table>
+<p>The job publishes the table in its summary and uploads <code>verification.json</code> and
+<code>verification.md</code> in the <code>verification-evidence</code> artifact. The JSON also records
+citations, premises, caller assumptions, diagnostics and trust assumptions for each
+row. To reproduce the table from the repository root with the pinned Lean project
+built, run both commands in the same environment.</p>
+<div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>python<span class="w"> </span>scripts/verification_evidence.py<span class="w"> </span>build/evidence
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uv<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>python<span class="w"> </span>scripts/verification_evidence.py<span class="w"> </span>build/evidence<span class="w"> </span>--check
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>610
-</code></pre></div>
-<h2 id="the-theorems-behind-a-plan">The theorems behind a plan<a class="headerlink" href="#the-theorems-behind-a-plan" title="Permanent link">&para;</a></h2>
-<p><code>plan.rules_used</code> gives each rule of a plan with its theorem and its published source.
-<code>plan.explain()</code> prints the same names under the rule tree, and the
-<a href="../rules-and-theorems/">rules and theorems</a> page lists every rule.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)))</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="k">for</span> <span class="n">rule</span> <span class="ow">in</span> <span class="n">plan</span><span class="o">.</span><span class="n">rules_used</span><span class="p">:</span>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">rule</span><span class="o">.</span><span class="n">name</span><span class="si">:</span><span class="s2">18</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">rule</span><span class="o">.</span><span class="n">proof</span><span class="si">:</span><span class="s2">34</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">rule</span><span class="o">.</span><span class="n">reference</span><span class="w"> </span><span class="ow">or</span><span class="w"> </span><span class="s1">''</span><span class="si">}</span><span class="s2">"</span><span class="o">.</span><span class="n">rstrip</span><span class="p">())</span>
-</code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>through_a_form     Structax.Closure.through_a_form
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>cholesky           Structax.Dense.cholesky            Golub &amp; Van Loan, Matrix Computations, 4th ed., §4.2
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>apply_product      Structax.Closure.mul_mulVec
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>solve_triangular   Structax.Closure.solve_triangular  Golub &amp; Van Loan, §3.1
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>logdet_congruent   Structax.Closure.inertia
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>logabsdet_leaf     Structax.Closure.logabsdet_leaf
-</code></pre></div>
-<p>A theorem per rule says that each step, on its own, is a true identity. It does not say
-that the steps of a plan fit together. That is what a plan certificate adds.</p>
-<h2 id="a-certificate-for-a-plan">A certificate for a plan<a class="headerlink" href="#a-certificate-for-a-plan" title="Permanent link">&para;</a></h2>
-<p><code>lean.prove(plan, Path("lean"))</code> returns a <code>Proof</code>. For each query whose steps are all
+<p>The second command reruns every request and compares both files byte for byte. All
+proofs cover the forward computation only. An unsupported tuple request records its
+refusal on each requested root.</p>
+<p>For generic exports the script compiles complete certificates and audits their axioms.
+Plan references, open propositions and separately exported bound obligations do not
+establish a proof for a root. Only rows with a frozen execution report a status and
+observations. Exact fractions are strings in the JSON. Residual diagnostics can vary
+with the numerical environment. A column can fail even when Lean accepted the program.
+JUnit tracks execution of the required tests separately.</p>
+<h3 id="trust-assumptions">Trust assumptions<a class="headerlink" href="#trust-assumptions" title="Permanent link">&para;</a></h3>
+<p>Every path relies on components outside the Lean proof.</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Lean toolchain, Mathlib revision and the permitted axioms <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code></td>
+<td>Check the proofs</td>
+</tr>
+<tr>
+<td>The built Lean project and its build artifacts</td>
+<td>Supply the compiled library; they must be trusted</td>
+</tr>
+<tr>
+<td>Python translation from operators and the final program to Lean, and the SSA interpreter</td>
+<td>Connect the proved statement to the executed program</td>
+</tr>
+<tr>
+<td>NumPy kernels and their binding to SSA instructions</td>
+<td>Produce the observed values</td>
+</tr>
+<tr>
+<td>Python rational arithmetic</td>
+<td>Evaluates runtime premises and bounds exactly</td>
+</tr>
+<tr>
+<td><code>checks.backward_error_metrics</code> and <code>checks.solve_tolerance</code></td>
+<td>Define the residual tests shared by execution and the Woodbury checkers</td>
+</tr>
+<tr>
+<td>Caller promises, such as positive definiteness of the full matrix on the LU route</td>
+<td>Remain premises of the theorem</td>
+</tr>
+</tbody>
+</table>
+<p>The comparator check described in <a href="#statement-comparison-with-comparator">statement comparison</a>
+guards the generated statements against weakening, but not the correspondence between
+the Python execution and its Lean encoding.</p>
+<h2 id="offline-audit-with-leanprove">Offline audit with <code>lean.prove</code><a class="headerlink" href="#offline-audit-with-leanprove" title="Permanent link">&para;</a></h2>
+<p><code>lean.prove(plan)</code> exports Lean source for the exact steps of a plan. It runs no Lean
+process and executes nothing. Compiling the source establishes the certificates it
+contains.</p>
+<h3 id="a-certificate-for-a-plan">A certificate for a plan<a class="headerlink" href="#a-certificate-for-a-plan" title="Permanent link">&para;</a></h3>
+<p><code>lean.prove(plan)</code> returns a <code>Proof</code>. For each query whose steps are all
 exact and have a symbolic meaning, it emits one theorem, a <em>plan certificate</em>, that
 states the value the recorded program computes and the value of the query as written,
-for your shapes, and proves them equal. Queries it cannot certify are listed as gaps,
+for the given shapes, and proves them equal. Queries it cannot certify are listed as gaps,
 each with its reason.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>    <span class="n">D</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">5.0</span><span class="p">]),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>    <span class="n">A</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]])</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>    <span class="n">y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">])</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="n">queries</span> <span class="o">=</span> <span class="p">{</span>
-<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>        <span class="s2">"solved"</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">D</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">,</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>        <span class="s2">"contracted"</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">einsum</span><span class="p">(</span><span class="s2">"ij,j-&gt;i"</span><span class="p">,</span> <span class="n">A</span><span class="p">,</span> <span class="n">y</span><span class="p">),</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>        <span class="s2">"estimated"</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">A</span><span class="p">),</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Hutchinson</span><span class="p">(</span><span class="n">num_probes</span><span class="o">=</span><span class="mi">2</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">(</span><span class="mi">7</span><span class="p">)),</span>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>    <span class="p">}</span>
-<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>    <span class="n">proof</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">prove</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">),</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"lean"</span><span class="p">))</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>
-<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="nb">print</span><span class="p">(</span><span class="n">proof</span><span class="o">.</span><span class="n">full_plan</span><span class="p">)</span>
-<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="k">for</span> <span class="n">certificate</span> <span class="ow">in</span> <span class="n">proof</span><span class="o">.</span><span class="n">coverage</span><span class="o">.</span><span class="n">end_to_end</span><span class="p">:</span>
-<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">certificate</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="n">certificate</span><span class="o">.</span><span class="n">declaration</span><span class="p">,</span> <span class="p">[</span><span class="n">step</span><span class="o">.</span><span class="n">rule</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">step</span> <span class="ow">in</span> <span class="n">certificate</span><span class="o">.</span><span class="n">steps</span><span class="p">])</span>
-<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="k">for</span> <span class="n">spec</span> <span class="ow">in</span> <span class="n">proof</span><span class="o">.</span><span class="n">numerical_specs</span><span class="p">:</span>
-<a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">spec</span><span class="o">.</span><span class="n">rule</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="p">[</span><span class="n">method</span><span class="o">.</span><span class="vm">__name__</span> <span class="k">for</span> <span class="n">method</span> <span class="ow">in</span> <span class="n">spec</span><span class="o">.</span><span class="n">methods</span><span class="p">],</span> <span class="n">spec</span><span class="o">.</span><span class="n">supporting_theorem</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    <span class="n">D</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">5.0</span><span class="p">]),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    <span class="n">A</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]])</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="n">y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">])</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>    <span class="n">queries</span> <span class="o">=</span> <span class="p">{</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>        <span class="s2">"solved"</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">D</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">,</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>        <span class="s2">"contracted"</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">einsum</span><span class="p">(</span><span class="s2">"ij,j-&gt;i"</span><span class="p">,</span> <span class="n">A</span><span class="p">,</span> <span class="n">y</span><span class="p">),</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>        <span class="s2">"estimated"</span><span class="p">:</span> <span class="n">stx</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">A</span><span class="p">),</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Hutchinson</span><span class="p">(</span><span class="n">num_probes</span><span class="o">=</span><span class="mi">2</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">(</span><span class="mi">7</span><span class="p">)),</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>    <span class="p">}</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>    <span class="n">proof</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">prove</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">))</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="nb">print</span><span class="p">(</span><span class="n">proof</span><span class="o">.</span><span class="n">full_plan</span><span class="p">)</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="k">for</span> <span class="n">certificate</span> <span class="ow">in</span> <span class="n">proof</span><span class="o">.</span><span class="n">coverage</span><span class="o">.</span><span class="n">end_to_end</span><span class="p">:</span>
+<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">certificate</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="n">certificate</span><span class="o">.</span><span class="n">declaration</span><span class="p">,</span> <span class="p">[</span><span class="n">step</span><span class="o">.</span><span class="n">rule</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">step</span> <span class="ow">in</span> <span class="n">certificate</span><span class="o">.</span><span class="n">steps</span><span class="p">])</span>
+<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="k">for</span> <span class="n">spec</span> <span class="ow">in</span> <span class="n">proof</span><span class="o">.</span><span class="n">numerical_specs</span><span class="p">:</span>
+<a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">spec</span><span class="o">.</span><span class="n">rule</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="p">[</span><span class="n">method</span><span class="o">.</span><span class="vm">__name__</span> <span class="k">for</span> <span class="n">method</span> <span class="ow">in</span> <span class="n">spec</span><span class="o">.</span><span class="n">methods</span><span class="p">],</span> <span class="n">spec</span><span class="o">.</span><span class="n">supporting_theorem</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>False
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>solved plan_certificate_0 ['solve_diagonal']
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>contracted plan_certificate_1 ['contract_network']
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>trace_hutchinson ['Hutchinson'] Structax.Estimators.trace_hutchinson
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>False
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>solved plan_certificate_0 ['solve_diagonal']
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>contracted plan_certificate_1 ['contract_network']
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>trace_hutchinson ['Hutchinson'] Structax.Estimators.trace_hutchinson
 </code></pre></div>
 <p>The solve and the contraction are certified: <code>plan_certificate_0</code> and
 <code>plan_certificate_1</code> are theorems in <code>proof.source</code>. The trace estimate is not, and
 <code>full_plan</code> is false because of it. Hutchinson's estimator is random, so no equality
 holds between its output and the trace; it is reported as a numerical specification
 instead, with the theorem that supports it, <span class="arithmatex">\(\operatorname{tr} A = \mathbb E[z^{\mathsf H} A z]\)</span>.</p>
-<p>The certificate for the diagonal solve reads, in part:</p>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>theorem plan_certificate_0 {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ)
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    (nonzero_0 : ((x0 0) : 𝕜) ≠ (0 : 𝕜))
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    (nonzero_1 : ((x0 1) : 𝕜) ≠ (0 : 𝕜)) :
+<p>The diagonal solve generates a proposition for its input conditions and an
+equality under those conditions. Here is the start of the declaration.</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>structure plan_certificate_0_Conditions {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ) : Prop where
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    (nonzero_0 : ((x0 0) : 𝕜) ≠ (0 : 𝕜))
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    (nonzero_1 : ((x0 1) : 𝕜) ≠ (0 : 𝕜))
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>variable {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ)
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>theorem plan_certificate_0 :
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>    plan_certificate_0_Conditions (𝕜 := 𝕜) x0 x1 →
 </code></pre></div>
-<p><code>x0</code> is the stored diagonal and <code>x1</code> the right-hand side. The hypotheses <code>nonzero_0</code> and
-<code>nonzero_1</code> are the plan's <em>premises</em>: facts about the values in your arrays that the
-proof needs and that Lean cannot know. Each is a <code>Premise</code> with a name, its Lean
-statement and its origin, here "Exact invertibility of a diagonal entry". A premise is
-never proved; at run time, the plan checks it instead, and a zero diagonal entry gives
-the status <code>UNRESOLVED</code>, not a number.</p>
-<p>Save <code>proof.source</code> to a file and check it from the <code>lean/</code> directory:</p>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>lake env lean Certificate.lean
+<p><code>x0</code> holds the diagonal and <code>x1</code> holds the right-hand side. Each <code>Premise</code>
+records a name, a Lean statement, its origin and the runtime evidence.
+A zero entry makes this solve return <code>UNRESOLVED</code>. Other plans may rely on
+properties supplied by the caller without checking them at run time.</p>
+<p>The conditions record the full domain of the selected plan. A particular
+equality can hold on a larger domain. For example, cancellation of a guarded
+divisor uses <code>conditions.nonzero_0</code> for the first entry. A property used only
+to select a plan can appear in the conditions without being used by the
+algebraic proof. When calling a generated conditional theorem from Lean,
+pass the conditions together, for example <code>⟨h0, h1⟩</code> for this solve.</p>
+<p>Save <code>proof.source</code> to a file and check it from the <code>lean/</code> directory.</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>lake env lean -DwarningAsError=true Certificate.lean
 </code></pre></div>
-<p>The certificate is a proof only once Lean accepts it. The exporter writes the statement
-and a proof script; Lean checks both.</p>
-<h2 id="what-a-proof-contains">What a <code>Proof</code> contains<a class="headerlink" href="#what-a-proof-contains" title="Permanent link">&para;</a></h2>
+<p>The certificate is a proof only once Lean accepts the source. The tests
+compile the generated declarations with warnings promoted to errors.</p>
+<h3 id="contents-of-a-proof">Contents of a <code>Proof</code><a class="headerlink" href="#contents-of-a-proof" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
@@ -3147,7 +3719,7 @@ and a proof script; Lean checks both.</p>
 </tr>
 <tr>
 <td><code>unvalidated</code></td>
-<td>The exact steps not instantiated for your shapes</td>
+<td>The exact steps not instantiated for the given shapes</td>
 </tr>
 <tr>
 <td><code>full_plan</code></td>
@@ -3166,31 +3738,656 @@ and a proof script; Lean checks both.</p>
 <p>With <code>derivative="forward"</code> or <code>"reverse"</code>, <code>prove</code> also certifies the tangent or
 reverse program against the derivative of the query, and each certificate carries a
 <code>derivative_declaration</code>.</p>
-<h2 id="what-is-proved-and-what-is-not">What is proved, and what is not<a class="headerlink" href="#what-is-proved-and-what-is-not" title="Permanent link">&para;</a></h2>
-<p><strong>Proved</strong>, once Lean accepts the source:</p>
+<h3 id="bound-obligations">Bound obligations<a class="headerlink" href="#bound-obligations" title="Permanent link">&para;</a></h3>
+<p><code>lean.prove(plan).coverage.bounds</code> lists emitted
+<a href="../../reference/interop/#structax.interop.lean.BoundObligation"><code>BoundObligation</code></a>
+records for solves and
+<a href="../../reference/interop/#structax.interop.lean.ProductObligation"><code>ProductObligation</code></a>
+records for diagonal products. Each includes original input slots, the output
+number and standalone Lean source. <code>coverage.bound_gaps</code> identifies other outputs and
+the reason each lacks a conditional guarantee. This partition is independent
+of <code>coverage.end_to_end</code>, which tracks exact equalities. Exporting source
+runs neither the checker nor the numerical tests. <code>lean.plan</code> checks the
+conditional theorem for the selected program. A call to <code>run</code> records the
+actual evidence for that invocation.</p>
+<h3 id="what-an-export-proves">What an export proves<a class="headerlink" href="#what-an-export-proves" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Proved once Lean accepts the source</td>
+<td>Each Lean declaration under its own hypotheses, including any preservation premise. For each certified query, that the recorded exact program computes the value of the query for the given shapes under the premises.</td>
+</tr>
+<tr>
+<td>Assumed and checked at run time</td>
+<td>The premises of a certificate, such as a nonzero pivot or a positive definite block. The promises made with <code>stx.assume</code> or a property argument, which the plan either verifies as a side effect of its own work or lists in <code>plan.relied_on</code>.</td>
+</tr>
+<tr>
+<td>Specified, not proved equal</td>
+<td>Iterative, randomized and floating-point methods such as CG, Lanczos, SLQ and Hutchinson, listed in <code>numerical_specs</code>. Their answers carry a status from run-time checks, such as the residual of a solve (<code>verify_residuals=True</code>, the default) or a convergence test. No theorem states that the computed number equals the exact one.</td>
+</tr>
+<tr>
+<td>Trusted</td>
+<td>The components named in <code>proof.trusted</code>: the translation from Python operator trees to Lean matrices, the meaning of each supported kernel, the indexing conventions of Kronecker products and block matrices, and the numerical kernels.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="the-theorem-library">The theorem library<a class="headerlink" href="#the-theorem-library" title="Permanent link">&para;</a></h3>
+<p><code>structax.interop.lean.theorems()</code> reads the index bundled in the wheel.
+It works offline without Lean or Lake. Each name is checked against the
+elaborated library during the build. The index records the Lean toolchain,
+the Mathlib revision and a digest of the sources and build configuration.</p>
+<p>To inspect a separate checkout, pass its Lean directory to
+<code>lean.theorems(root)</code> or <code>lean.prove(plan, lean_root=root)</code>. These calls read
+the local theorem declarations. Compile the generated source against that
+checkout to check the proof.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lean</span><span class="o">.</span><span class="n">theorems</span><span class="p">()))</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>639
+</code></pre></div>
+<h3 id="theorems-cited-by-a-plan">Theorems cited by a plan<a class="headerlink" href="#theorems-cited-by-a-plan" title="Permanent link">&para;</a></h3>
+<p><code>plan.rules_used</code> gives each rule of a plan with its theorem and its published source.
+<code>plan.explain()</code> prints the same names under the rule tree, and the
+<a href="../rules-and-theorems/">rules and theorems</a> page lists every rule.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)))</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="k">for</span> <span class="n">rule</span> <span class="ow">in</span> <span class="n">plan</span><span class="o">.</span><span class="n">rules_used</span><span class="p">:</span>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">rule</span><span class="o">.</span><span class="n">name</span><span class="si">:</span><span class="s2">18</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">rule</span><span class="o">.</span><span class="n">proof</span><span class="si">:</span><span class="s2">34</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">rule</span><span class="o">.</span><span class="n">reference</span><span class="w"> </span><span class="ow">or</span><span class="w"> </span><span class="s1">''</span><span class="si">}</span><span class="s2">"</span><span class="o">.</span><span class="n">rstrip</span><span class="p">())</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>through_a_form     Structax.Closure.through_a_form
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>cholesky           Structax.Dense.cholesky            Golub &amp; Van Loan, Matrix Computations, 4th ed., §4.2
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>apply_product      Structax.Closure.mul_mulVec
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>solve_triangular   Structax.Closure.solve_triangular  Golub &amp; Van Loan, §3.1
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>logdet_congruent   Structax.Closure.inertia
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>logabsdet_leaf     Structax.Closure.logabsdet_leaf
+</code></pre></div>
+<h3 id="interpreting-rule-references">Interpreting rule references<a class="headerlink" href="#interpreting-rule-references" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Evidence</th>
+<th>Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Does a reference resolve?</td>
+<td>915 of 921 registered rules cite a declaration</td>
+<td>A name check only. Source comments never enter this count.</td>
+</tr>
+<tr>
+<td>Does a theorem prove the specific rule under its advertised premises?</td>
+<td>Review the statement and premises for that rule</td>
+<td>No verified library-wide count is available.</td>
+</tr>
+<tr>
+<td>Is a selected step linked to an expression?</td>
+<td><code>proof.validations</code> and <code>proof.unvalidated</code></td>
+<td>The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them.</td>
+</tr>
+<tr>
+<td>How many outputs have complete exported certificates?</td>
+<td><code>proof.coverage.certified_roots</code> out of <code>proof.coverage.roots</code></td>
+<td>This plan and derivative mode only. Compilation and execution checks are separate.</td>
+</tr>
+<tr>
+<td>What did Lean accept?</td>
+<td>Check the statement, hypotheses and permitted axioms in the selected Lean environment.</td>
+<td>A caller promise such as positive definiteness of the full LU example remains a premise.</td>
+</tr>
+<tr>
+<td>Which computation ran?</td>
+<td>Bind the accepted program, inputs, aliases, kernels, results, guards and masks.</td>
+<td>Report each requested public output separately. Internal factors can serve several outputs.</td>
+</tr>
+<tr>
+<td>What numerical bound holds?</td>
+<td>Inspect the conditional theorem and evidence for this execution and column.</td>
+<td>A successful status alone gives no general rounding guarantee.</td>
+</tr>
+<tr>
+<td>Which derivatives were checked?</td>
+<td>Record the differentiated program, active slots, mode and assumptions.</td>
+<td><code>joint</code> prices a reverse pass. A forward certificate leaves the derivative unproved.</td>
+</tr>
+</tbody>
+</table>
+<p>For one tensor generator, 26 rules use 13 <a href="../rules-and-theorems/">matrix laws</a>
+in <code>Structax.TensorCut</code>. Each law states the effect of conjugation and, where
+valid, transpose and adjoint on a specific property. For example, rank is
+unchanged, so a transposed full-row-rank generator has full column rank.
+The tests ask Lean to apply the cited law to each rule's input property and
+derive its advertised output. They assume the planner has correctly identified
+a single generator with distinct ports, no contractions and no extra weights.
+They do not establish the soundness of that Python match.</p>
+<p>Two further rules reshape between the tensor and matrix coordinates.
+<code>Structax.TensorCut.row_major_reshape</code> proves the flat and paired indices round
+trip. The exporter classifies this as a coordinate definition. A recurrence
+identity such as <code>Structax.RandNLA.ic0_entry</code> alone cannot establish the accuracy
+of incomplete Cholesky.</p>
+<h2 id="exact-agreement-of-a-frozen-program">Exact agreement of a frozen program<a class="headerlink" href="#exact-agreement-of-a-frozen-program" title="Permanent link">&para;</a></h2>
+<p>The checkers in this section run Lean when they are constructed. Lean checks that the
+selected final program, frozen as SSA, computes the requested outputs of the original
+query in exact arithmetic, including the guard, status and failure mask of each
+output. Later calls run the same frozen program on new arrays of the same layout.
+The following four sections describe these checkers and the persistence of their
+evidence.</p>
+<h2 id="checking-dense-actions-before-execution">Checking dense actions before execution<a class="headerlink" href="#checking-dense-actions-before-execution" title="Permanent link">&para;</a></h2>
+<p><code>lean.CheckedActions</code> checks a NumPy plan against the original query using
+the <a href="https://github.com/nkiyohara/structax/blob/47b1191/lean/Structax/IR.lean">typed SSA semantics</a>.
+Build the trusted Lean project with <code>cd lean &amp;&amp; lake --wfail build</code> first.
+Run the following example from the repository root. The second output
+reuses the intermediate <code>B x</code> of the first.</p>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>    <span class="n">a</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]])</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">5.0</span><span class="p">,</span> <span class="mf">7.0</span><span class="p">]])</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>    <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]])</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>    <span class="n">A</span><span class="p">,</span> <span class="n">B</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">a</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>    <span class="n">queries</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">A</span> <span class="o">@</span> <span class="n">B</span><span class="p">,</span> <span class="n">x</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">B</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedActions</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>    <span class="n">first</span><span class="p">,</span> <span class="n">second</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">queries</span><span class="p">)</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">first</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">b</span><span class="p">)</span> <span class="o">@</span> <span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">second</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">b</span> <span class="o">@</span> <span class="n">x</span><span class="p">)</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">first</span><span class="o">.</span><span class="n">status</span><span class="p">,</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span>
+</code></pre></div>
+<p>The query uses only the original input slots. The final program binds each
+arithmetic instruction once. A register can refer only to an input or an
+earlier result of the required shape. A vector and a one-column matrix have
+distinct types. The checker compares the normalized query to the expression
+for each output in order. It pushes a right operand through products, sums
+and real scalar multiples. For instance, it accepts <code>(A B) x</code> and <code>A (B x)</code>
+as equal without expanding any coordinates.</p>
+<p><code>Structax.IR.sound</code> proves that acceptance implies both of the following
+for every input and every pattern of per-column finite-result observations.</p>
 <ul>
-<li>the identity each of the 910 default rules states, in the library, for all sizes;</li>
-<li>for each certified query, that the recorded exact program computes the query's
-  value, for your shapes, given the premises.</li>
+<li>Each unmasked result equals its query in exact arithmetic.</li>
+<li>The guard, status and failure mask use the observation of that result.
+  A passing column has code 0 and carries its value. A failing column has
+  code 2 and no usable value. The NumPy execution masks it with NaNs.</li>
 </ul>
-<p><strong>Assumed and checked at run time:</strong></p>
+<p>The checker is conservative. It accepts plain dense actions, including
+transposes and conjugates, in this grammar. Use nonempty vectors or matrices
+with one common float32, float64, complex64 or complex128 dtype. Static real
+weights denote their exact values after storage rounding. Construction checks
+the complete program for one query or a flat tuple and runs Lean. Unsupported
+instructions and failed proofs stop construction. Reuse <code>results</code> with new
+arrays of the same layout and sharing pattern. It always returns a tuple.</p>
+<p>The Python lowering, binding of kernels, and the actual numerical observations
+remain trusted. No floating-point accuracy bound follows from equality in
+exact arithmetic. The separate diagonal contracts below can provide such
+bounds after checking the returned values. The generic <code>lean.prove</code> exporter
+keeps its own coverage accounting.</p>
+<h2 id="checking-a-woodbury-solve">Checking a Woodbury solve<a class="headerlink" href="#checking-a-woodbury-solve" title="Permanent link">&para;</a></h2>
+<p>Use <code>lean.CheckedWoodburySolve</code> to check a selected NumPy solve with coefficient
+<span class="arithmatex">\(D + U W\)</span>, where <span class="arithmatex">\(D\)</span> is diagonal. The following rank-two example has a zero
+first pivot in the small system. Its LU decomposition must exchange rows.
+The dense reference in the last assertion is outside the plan.</p>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>    <span class="n">d</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">6</span><span class="p">)</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>    <span class="n">u</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>    <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]])</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">18.0</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>    <span class="n">q</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">u</span><span class="p">)</span> <span class="o">@</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">w</span><span class="p">),</span> <span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedWoodburySolve</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a>    <span class="n">answer</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">q</span><span class="p">)</span>
+<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">status</span><span class="p">,</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span>
+<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">u</span> <span class="o">@</span> <span class="n">w</span><span class="p">,</span> <span class="n">b</span><span class="p">))</span>
+</code></pre></div>
+<p>Start with a built Lean project as above. The query must have a nonempty
+matrix right-hand side and plain inputs of one real float32 or float64 dtype.
+The update can also share a factor, as in <code>stx.low_rank(u)</code>. The selected
+program must use a protected diagonal division, pivoted LU of the small core,
+two triangular solves and a residual check. A different realization, including
+a solve of a fully formed coefficient, can be rejected.</p>
+<p>The <a href="https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/Kernel.lean">kernel contract</a>
+uses a bijection <span class="arithmatex">\(P\)</span> of the rows. For <span class="arithmatex">\(C = I + W D^{-1} U\)</span> and
+<span class="arithmatex">\(R = W D^{-1} B\)</span>, it assumes <span class="arithmatex">\(L T = P C\)</span> and, on a successful column <span class="arithmatex">\(j\)</span>,
+<span class="arithmatex">\(L y_j = P R_j\)</span> and <span class="arithmatex">\(T z_j = y_j\)</span>. Lean derives <span class="arithmatex">\(C z_j = R_j\)</span>.
+The <a href="https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/Woodbury.lean">composition proof</a>
+uses the nonzero diagonal and these equations to prove</p>
+<div class="arithmatex">\[
+(D + U W) x_j = b_j, \qquad x_j = D^{-1} b_j - D^{-1} U z_j.
+\]</div>
+<p>It also checks the original coefficient action used by the residual.
+The first region prepares the two operands of the core solve. The second
+can read the core solution and reuse earlier registers. The program does not
+need a dense diagonal matrix for either action.</p>
+<p>For all 32 patterns of the five tests, Lean checks the guard, status and
+mask. An invalid diagonal, nonfinite LU or unresolved pivot fails every
+column. A failed residual or nonfinite result fails the affected column.
+A failed column requires no exact triangular equations.</p>
+<p>Python binds the observations to the final SSA, including the pivot gather,
+norm calculation and failure sentinel. This translation and the numerical
+kernels remain trusted. Floating-point LU and substitution need not satisfy
+the exact equations. A successful runtime check gives the plan's ordinary
+diagnostics. It does not establish the exact premises, uniqueness or a
+floating-point error bound. This path checks an already selected plan and
+does not change <code>lean.prove</code> coverage or candidate selection.</p>
+<h2 id="checking-a-woodbury-solve-and-logdet-together">Checking a Woodbury solve and logdet together<a class="headerlink" href="#checking-a-woodbury-solve-and-logdet-together" title="Permanent link">&para;</a></h2>
+<p>Use <code>lean.CheckedWoodburyPair</code> on the tuple in either order. Both queries
+must have the same coefficient, including its array identities and promises.
+This example uses a positive diagonal and a Gram update. Only the small
+Cholesky factor is needed, and the two results share it.</p>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>    <span class="n">d</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">)</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>    <span class="n">u</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">16.0</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">%</span> <span class="mi">7</span><span class="p">)</span> <span class="o">/</span> <span class="mi">8</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">24.0</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>    <span class="n">a</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">assume</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a>    <span class="n">queries</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">a</span><span class="p">)</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedWoodburyPair</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a>    <span class="n">solution</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">queries</span><span class="p">)</span>
+<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a>    <span class="k">assert</span> <span class="n">solution</span><span class="o">.</span><span class="n">ok</span> <span class="ow">and</span> <span class="n">logdet</span><span class="o">.</span><span class="n">ok</span>
+<a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a>    <span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">u</span> <span class="o">@</span> <span class="n">u</span><span class="o">.</span><span class="n">T</span>
+<a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">reference</span> <span class="o">@</span> <span class="n">solution</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">logdet</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">slogdet</span><span class="p">(</span><span class="n">reference</span><span class="p">)[</span><span class="mi">1</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+</code></pre></div>
+<p>For <span class="arithmatex">\(D = \operatorname{diag}(d)\)</span>, the
+<a href="https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/LogDet.lean">determinant proof</a>
+derives <span class="arithmatex">\(\det(D + U W) = (\prod_i d_i)\det C\)</span> from the actual core <span class="arithmatex">\(C\)</span>
+prepared by the solve. Two routes are supported.</p>
 <ul>
-<li>the premises of a certificate, such as a nonzero pivot or a positive definite block;</li>
-<li>the promises you make with <code>stx.assume</code> or a property argument, which the plan
-  either verifies as a side effect of its own work or lists in <code>plan.relied_on</code>.</li>
+<li>With <span class="arithmatex">\(d_i &gt; 0\)</span> and <span class="arithmatex">\(W = U^\mathsf{T}\)</span>, Lean proves that the full matrix is
+  positive definite. For the shared <span class="arithmatex">\(C = L L^\mathsf{T}\)</span>, the answer is
+  <span class="arithmatex">\(\sum_i \log d_i + 2 \sum_k \log |L_{kk}|\)</span>.</li>
+<li>With <code>stx.assume(stx.diag(d) + stx.dense(u) @ stx.dense(w), stx.positive_definite)</code>,
+  positive definiteness of the full sum is a caller premise. For nonzero <span class="arithmatex">\(d_i\)</span>
+  and <span class="arithmatex">\(P C = L T\)</span> with unit lower <span class="arithmatex">\(L\)</span> and upper <span class="arithmatex">\(T\)</span>, the answer is
+  <span class="arithmatex">\(\sum_i \log |d_i| + \sum_k \log |T_{kk}|\)</span>. The proof also derives the
+  sign from the base, the same permutation used for the RHS, and the upper
+  diagonal. A positive sign alone cannot establish positive definiteness.</li>
 </ul>
-<p><strong>Specified, not proved equal:</strong> iterative, randomized and floating-point methods, such
-as CG, Lanczos, SLQ and Hutchinson, appear in <code>numerical_specs</code>. Their answers carry a
-status from run-time checks, such as the residual of a solve (<code>verify_residuals=True</code>,
-the default) or a convergence test; no theorem says the computed number equals the
-exact one.</p>
-<p><strong>Trusted:</strong> <code>proof.trusted</code> names what the certificates rely on outside Lean: the
-translation from Python operator trees to Lean matrices, the meaning of each supported
-kernel, the indexing conventions of Kronecker products and block matrices, and the
-numerical kernels themselves.</p>
-<p>A plan that <code>prove</code> cannot certify still runs, and every answer still carries the status
-of its run-time checks. The certificate is an extra assurance for the exact steps, not
-a condition for running them.</p>
+<p>The <a href="https://github.com/nkiyohara/structax/blob/43b30cd/lean/Structax/IR/Joint.lean">joint guarantee</a>
+uses one witness for the factors. It checks the prior status, value guard,
+reported status and failure mask of each result. A failed RHS column needs
+no substitution equations. Even if every column fails, the log determinant
+can still succeed. A failed log determinant needs no positivity premise to
+establish a successful column's equation.</p>
+<p>The same real NumPy storage and matrix RHS restrictions apply as above.
+Lean checks exact arithmetic under the local factorization and substitution
+contracts. Python binds the reductions and numerical predicates to the frozen
+SSA. A runtime success does not certify floating-point accuracy or prove a
+caller promise. This is an opt-in check of a selected program.</p>
+<p>The Python checker matches the residual to the returned register and its
+original operands. It uses the same <code>checks.backward_error_metrics</code> and
+<code>checks.solve_tolerance</code> helpers as execution. The agreement checks the wiring.
+A mistake in a shared helper could affect both paths. The numerical
+definitions and their floating-point evaluation remain trusted.</p>
+<h2 id="rechecking-a-saved-plan">Rechecking a saved plan<a class="headerlink" href="#rechecking-a-saved-plan" title="Permanent link">&para;</a></h2>
+<p>Save the ordinary plan and its verification record separately. For example,
+given a NumPy diagonal solve plan and a trusted, built Lean project, use
+the same checker before and after loading.</p>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedDiagonalSolve</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">stx</span><span class="o">.</span><span class="n">serialization</span><span class="o">.</span><span class="n">save_plan</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="s2">"plan.json"</span><span class="p">)</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="n">checked</span><span class="o">.</span><span class="n">save_evidence</span><span class="p">(</span><span class="s2">"evidence.json"</span><span class="p">)</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="n">restored</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">serialization</span><span class="o">.</span><span class="n">load_plan</span><span class="p">(</span><span class="s2">"plan.json"</span><span class="p">)</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="n">fresh</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedDiagonalSolve</span><span class="p">(</span><span class="n">restored</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">,</span> <span class="n">evidence</span><span class="o">=</span><span class="s2">"evidence.json"</span><span class="p">)</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">fresh</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
+</code></pre></div>
+<p>The same <code>save_evidence</code> and <code>evidence=</code> interface applies to <code>CheckedPlan</code>,
+<code>CheckedActions</code>, <code>CheckedWoodburySolve</code> and <code>CheckedWoodburyPair</code>. Supply the
+same selected <code>outputs</code> to <code>CheckedPlan</code> on both calls. The experimental
+<code>structax.lean.evidence</code> version 1 record binds the frozen SSA and input layout,
+kernel contracts, proof source and witnesses to the full Lean toolchain,
+Lean version, Mathlib revision and permitted axioms (<code>propext</code>,
+<code>Classical.choice</code>, <code>Quot.sound</code>). Keep the file byte-for-byte intact.
+The checker compares it with a fresh record and rejects any difference.
+It still runs Lean, audits the proof dependencies and checks the Mathlib Git
+checkout against <code>lake-manifest.json</code>. The project and build artifacts must
+be trusted. The record is unsigned.</p>
+<p>Ordinary plan schema 3 stays unchanged. Loading a plan alone confers no
+checked status. Omit <code>evidence=</code> for an independent new verification, including
+when migrating a plan without a record. Rebuild incompatible ordinary plans
+from their queries. Selection with <code>lean.plan</code> still requires a new search.
+No array values, success flags or runtime bounds are saved in the record.
+Each call checks the new values and preserves independent column failures.</p>
+<h2 id="conditional-runtime-error-bounds">Conditional runtime error bounds<a class="headerlink" href="#conditional-runtime-error-bounds" title="Permanent link">&para;</a></h2>
+<p>For diagonal solves and diagonals of diagonal products, Lean also proves an
+implication from numerical tests to an error bound. Each call evaluates the tests in
+exact rational arithmetic on the actual inputs and returned values, and reports the
+resulting bound with the result. The following sections describe the diagonal solve
+and product checkers and selection under a proof requirement.</p>
+<h2 id="checking-a-solve-before-execution">Checking a solve before execution<a class="headerlink" href="#checking-a-solve-before-execution" title="Permanent link">&para;</a></h2>
+<p><code>lean.CheckedDiagonalSolve(plan, lean_root="lean")</code> runs Lean during construction.
+It accepts one NumPy solve whose coefficient is a diagonal or a product
+of plain diagonals. Each diagonal has shape <code>(n,)</code> and the right-hand side
+has shape <code>(n, m)</code>. All arrays must have the same real float32
+or float64 dtype, with nonempty dimensions and residual checking enabled.
+Run <code>lake build</code> in the trusted <code>lean/</code> project first. From the checkout root,
+use the following example.</p>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>    <span class="n">d</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">2.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">4.0</span><span class="p">])</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">6.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">4.0</span><span class="p">,</span> <span class="mf">8.0</span><span class="p">]])</span>
+<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>    <span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedDiagonalSolve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a>    <span class="n">run</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
+<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>    <span class="p">(</span><span class="n">result</span><span class="p">,)</span> <span class="o">=</span> <span class="n">run</span><span class="o">.</span><span class="n">results</span>
+<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>    <span class="p">(</span><span class="n">columns</span><span class="p">,)</span> <span class="o">=</span> <span class="n">run</span><span class="o">.</span><span class="n">bounds</span>
+<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>    <span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">column</span><span class="o">.</span><span class="n">forward_squared</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">for</span> <span class="n">column</span> <span class="ow">in</span> <span class="n">columns</span><span class="p">)</span>
+<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">status</span><span class="p">,</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span>
+<a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="p">[[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">2.0</span><span class="p">]])</span>
+<a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a>
+<a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a>    <span class="c1"># Reuse the plan with a new diagonal. The first column contains -4/3.</span>
+<a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+<a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a>
+<a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a>    <span class="n">updated</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">3.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">3.0</span><span class="p">])),</span> <span class="n">b</span><span class="p">))</span>
+<a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a>    <span class="n">y</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">updated</span><span class="o">.</span><span class="n">results</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">value</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">]))</span>
+<a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a>    <span class="n">bound</span> <span class="o">=</span> <span class="n">updated</span><span class="o">.</span><span class="n">bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span>
+<a id="__codelineno-13-23" name="__codelineno-13-23" href="#__codelineno-13-23"></a>    <span class="k">assert</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">Fraction</span><span class="p">(</span><span class="o">-</span><span class="mi">4</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">==</span> <span class="n">bound</span><span class="o">.</span><span class="n">forward_squared</span>
+</code></pre></div>
+<p>Lean checks a typed expression for each selected output. A protected vector
+must be expanded to a column before it can broadcast over the RHS. Input
+indices carry range proofs. The ordered factor list comes from the query.
+For <code>stx.solve(d @ e @ d, b)</code> the program may reuse the same check for <code>d</code>.
+The coefficient still contains <code>d</code> twice.</p>
+<p>The independent specification in <code>Structax.CheckedSolve.Solves</code> requires each
+successful column to satisfy <span class="arithmatex">\(d_i x_{ij} = b_{ij}\)</span> over the reals, where
+<span class="arithmatex">\(d_i\)</span> is the product of all factor entries at row <span class="arithmatex">\(i\)</span>. It also
+requires success exactly when the diagonal is nonsingular and the two
+numerical checks pass. The latter checks enter the theorem as arbitrary
+Boolean inputs. The translator reads the actual row expression, protected
+divisor, status joins, guards and failure mask from the final program.
+It refuses unsupported kernels and index changes. A modified arithmetic
+expression must prove the same equation. The theorem must use only standard
+Lean axioms. A missing checker, timeout or failed proof prevents construction.</p>
+<p><code>checked.source</code> shows the proof. <code>checked.results</code> runs the same frozen program
+on each new input of the checked layout. A fingerprint covers the program,
+kernel contracts, proof text and verification environment. Local kernel identities are
+also rechecked. Save the original plan and check it again after loading.
+Treat the project, Lean toolchain, Python translator, SSA interpreter,
+NumPy primitives and Python rational arithmetic as trusted. This contract covers the forward computation.
+Floating-point rounding, numerical diagnostics and derivatives remain outside
+the theorem.</p>
+<p>For each successful column, the checked path also converts the original
+floating-point inputs and returned solution to exact rational numbers.
+It independently tests <span class="arithmatex">\(\lVert D x-b\rVert_2 \leq
+\tau(\lVert D\rVert_2 \lVert x\rVert_2 + \lVert b\rVert_2)\)</span> with the ordinary
+solve tolerance. A failed check returns <code>UNRESOLVED</code> and masks that column
+with NaNs. This extra runtime work and the offline Lean invocation are opt-in.
+Ordinary planning and <code>lean.prove</code> do not run a Lean process.</p>
+<h3 id="reading-the-bounds">Reading the bounds<a class="headerlink" href="#reading-the-bounds" title="Permanent link">&para;</a></h3>
+<p><code>run.results</code> and <code>run.bounds</code> are tuples in output order, even for a single
+query. An unselected output has <code>None</code> in <code>run.bounds</code>. Each selected solve
+has one entry per RHS column. A failed column has <code>None</code>. A successful column
+records the original input slots, the column number and exact fractions.
+The array values at the time of the call determine these numbers.</p>
+<p>For a returned column <span class="arithmatex">\(y\)</span>, let <span class="arithmatex">\(r=b-Dy\)</span>, and let <span class="arithmatex">\(x\)</span> denote the exact solution.
+<code>Structax.CheckedSolve.bounds_of_solve</code> combines the exact program equation
+with the independent test on <span class="arithmatex">\(y\)</span>. Lean checks the implication before execution.
+Python evaluates the premises on every call. It multiplies the original binary
+factors as rationals, preserving repeated uses. With <code>a</code> equal to
+<span class="arithmatex">\(\|D\|_2^2 \|y\|_2^2\)</span> and <code>b2</code> equal to <span class="arithmatex">\(\|b\|_2^2\)</span>, the test accepts when
+<span class="arithmatex">\(t=\|r\|_2^2-\tau^2(a+\mathrm{b2})\)</span> is nonpositive or
+<span class="arithmatex">\(t^2\leq 4\tau^4 a\,\mathrm{b2}\)</span>. Lean proves this squared test equivalent
+to the norm inequality above, including when both sides vanish.</p>
+<ul>
+<li><code>joint_backward</code> is the accepted tolerance <span class="arithmatex">\(\tau\)</span>. There exist perturbations
+  with <span class="arithmatex">\((D+\Delta D)y=b+\Delta b\)</span>, <span class="arithmatex">\(\|\Delta D\|_2\leq\tau\|D\|_2\)</span> and
+  <span class="arithmatex">\(\|\Delta b\|_2\leq\tau\|b\|_2\)</span>. The matrix perturbation may be unstructured
+  and may differ between columns.</li>
+<li><code>residual_squared</code> is <span class="arithmatex">\(\|r\|_2^2\)</span>. The field <code>inverse_norm</code> is
+  <span class="arithmatex">\(\max_i |1/d_i|\)</span>. Their combination <code>forward_squared</code> bounds
+  <span class="arithmatex">\(\|y-x\|_2^2\)</span> by <span class="arithmatex">\(\|D^{-1}\|_2^2\|r\|_2^2\)</span>. Squared values avoid rounding
+  a square root. Converting these fractions to floats can lose this property.</li>
+</ul>
+<p>The general real and complex perturbation theorems also cover RHS-only
+and matrix-only changes. A relative RHS tolerance of <span class="arithmatex">\(1/8\)</span> can require
+a relative matrix change of <span class="arithmatex">\(1/7\)</span> for <span class="arithmatex">\(A=b=1\)</span> and <span class="arithmatex">\(y=7/8\)</span>.</p>
+<h3 id="products-of-rounded-factors">Products of rounded factors<a class="headerlink" href="#products-of-rounded-factors" title="Permanent link">&para;</a></h3>
+<p>Use <code>lean.CheckedPlan</code> to verify an existing program. It accepts a single query
+or a flat tuple, including mixed solves and products. Check a saved plan again
+after loading. This checks the supplied implementation and makes no claim
+about cheaper alternatives.</p>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>    <span class="n">d</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">7.0</span><span class="p">]))</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>    <span class="n">e</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">5.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">]))</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>    <span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">d</span> <span class="o">@</span> <span class="n">e</span><span class="p">))</span>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedPlan</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>    <span class="n">run</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a>    <span class="p">(</span><span class="n">bound</span><span class="p">,)</span> <span class="o">=</span> <span class="n">run</span><span class="o">.</span><span class="n">bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a>    <span class="k">assert</span> <span class="n">bound</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a>    <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">bound</span><span class="o">.</span><span class="n">operands</span>
+<a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a>    <span class="k">assert</span> <span class="n">a</span><span class="o">.</span><span class="n">error</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">b</span><span class="o">.</span><span class="n">error</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">bound</span><span class="o">.</span><span class="n">local_error</span> <span class="o">&gt;</span> <span class="mi">0</span>
+<a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a>    <span class="n">y</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">run</span><span class="o">.</span><span class="n">results</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">value</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span>
+<a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a>    <span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">15</span><span class="p">))</span> <span class="o">&lt;=</span> <span class="n">bound</span><span class="o">.</span><span class="n">error</span>
+</code></pre></div>
+<p>The scope is the main diagonal of a product of two or more plain real
+NumPy diagonals or their inverses. Their vectors must have the same
+nonempty shape and float32 or float64 dtype. The final program must use
+elementwise multiplication and, for inverses, guarded reciprocals.
+Every product has a single status for the vector. A failed result has
+<code>(None,)</code> as its bound and NaNs in its value.</p>
+<p><code>Structax.CheckedProduct.bounds_of_product</code> proves an implication for
+arbitrary vector lengths and arbitrary observed arithmetic results.
+The program must use the query's input slots, inverse flags and multiplicities.
+Its success condition must check the required nonzero diagonals and finiteness.
+The translator tracks full slices, the status joins, value guards and the
+failure mask. Lean checks the arithmetic tree with its instruction indices,
+including repeated edges. The interpreter observes those instructions during
+the same execution. Each reciprocal is compared to the exact inverse of its
+original binary input. For a multiply with observed inputs <span class="arithmatex">\(\widehat A\)</span>,
+<span class="arithmatex">\(\widehat B\)</span> and output <span class="arithmatex">\(C\)</span>, <code>local_error</code> is
+<span class="arithmatex">\(\delta=\lVert C-\widehat A\widehat B\rVert_2\)</span>. All three are diagonal matrices,
+so this norm is the largest absolute entry of the difference.</p>
+<p><code>Structax.ErrorBounds.product</code> supplies the propagation step. Given upper
+bounds <span class="arithmatex">\(U_A,U_B\)</span> on the exact factors and absolute error bounds <span class="arithmatex">\(e_A,e_B\)</span>,
+the new <code>norm_upper</code> is <span class="arithmatex">\(U_A U_B\)</span> and <code>error</code> satisfies</p>
+<div class="arithmatex">\[
+\lVert C-AB\rVert_2 \leq \delta + e_A U_B + U_A e_B + e_A e_B.
+\]</div>
+<p>A shared square uses the same observation twice in this formula.
+The execution checks the returned vector against the observed root.
+Missing or nonfinite evidence invalidates every dependent result. An upper
+bound may be large even when the status is <code>OK</code>. The product contract sets
+no accuracy threshold. As for solves, the Python translation, interpreter,
+NumPy kernels and rational checks are trusted. General matrix products,
+arbitrary compressed systems and stochastic confidence statements remain
+outside this contract.</p>
+<h2 id="selecting-a-plan-with-a-proof-requirement">Selecting a plan with a proof requirement<a class="headerlink" href="#selecting-a-plan-with-a-proof-requirement" title="Permanent link">&para;</a></h2>
+<p>Use <a href="../../reference/interop/#structax.interop.lean.plan"><code>lean.plan</code></a> to
+consider other implementations when a cheaper one fails verification.
+Supply a trusted built Lean project as above. The default requires a proof for
+every output. A nonempty <code>outputs</code> tuple selects zero-based positions in a
+flat tuple of queries. In this example only the second output needs a proof.</p>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>    <span class="n">d</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">2.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">4.0</span><span class="p">])</span>
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">6.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">4.0</span><span class="p">,</span> <span class="mf">8.0</span><span class="p">]])</span>
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>    <span class="n">a</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
+<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>    <span class="n">queries</span> <span class="o">=</span> <span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">b</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">))</span>
+<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>    <span class="n">selected</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">outputs</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span><span class="p">,),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>    <span class="n">run</span> <span class="o">=</span> <span class="n">selected</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">queries</span><span class="p">)</span>
+<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>    <span class="n">product</span><span class="p">,</span> <span class="n">solution</span> <span class="o">=</span> <span class="n">run</span><span class="o">.</span><span class="n">results</span>
+<a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>    <span class="k">assert</span> <span class="n">run</span><span class="o">.</span><span class="n">bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span>
+<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>    <span class="k">assert</span> <span class="n">run</span><span class="o">.</span><span class="n">bounds</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">residual_squared</span> <span class="o">==</span> <span class="mi">0</span>
+<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">product</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">d</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">solution</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">b</span> <span class="o">/</span> <span class="n">d</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">])</span>
+<a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">selected</span><span class="o">.</span><span class="n">explain</span><span class="p">())</span>
+</code></pre></div>
+<p>The shared program runs once. Every selected output must meet one of the
+diagonal solve or product contracts above. Other outputs retain their ordinary
+checks. The full program must use the supported core array operations.
+For each selected output the proof follows all live instructions for its
+value, guards, status and diagnostics. Using a different RHS slot fails
+even when the arrays have equal values. The fingerprint binds the complete
+program, input layout including aliases, and output selection. Changing
+the proof request starts a fresh search. Ordinary <code>stx.plan</code> and
+<code>stx.compute</code> keep their existing caches and work without Lean.</p>
+<p>The search enumerates feasible policies within <code>limits.search_budget</code> and
+prices the final instructions after sharing and fusion. The default forward
+order uses action calls, FLOPs, stored entries and instruction count.
+A hardware cost model replaces the first criterion with estimated seconds.
+For <code>optimize="joint", wrt=(b,)</code> the cost includes one reverse pass for
+the bound right-hand side <code>b</code>. Omit <code>wrt</code> to price every differentiable input.
+As in <a href="../../guide/planning-and-limits/#choosing-the-optimization-objective">ordinary planning</a>,
+the joint objective uses combined FLOPs or the sum of estimated times under
+a hardware profile. Both objectives require the same forward proof.
+The certificate makes no claim about the reverse pass.</p>
+<p>All programs pay for their own numerical checks. Each eligible program also
+reports <code>selected.rational_entries</code> as the total number of solution entries
+and distinct product elements to check. For a product this counts each input
+and arithmetic result once, even across multiple outputs. The final comparison
+to the returned vector is an additional pass. Identical outputs share the pass only when their
+coefficient slots, RHS, value, status and diagnostics agree. Each distinct
+coefficient also requires a pass over its factors. This count is reported separately
+because arbitrary precision time depends on the bits of the data.
+<code>selected.report.check_seconds</code> measures offline checking, including translation.</p>
+<p><code>max_attempts</code> (default 16) bounds the number of final programs submitted to
+the verifier, including unsupported translations. <code>timeout</code> (120 seconds)
+bounds search and checking together. Expansion and assembly check the deadline
+between stages and candidates. A large tuple can exhaust the deadline while
+ranking alternatives, before Lean starts. If a suitable program already
+exists, <code>lean.CheckedPlan</code> verifies it without enumerating alternatives.
+Each Lean process receives the remaining time,
+also capped by <code>attempt_timeout</code> when supplied. These budgets are independent
+of the planner's resource and exploration limits.</p>
+<p>Inspect <code>selected.report.attempts</code> for each price, outcome and reason.
+For example, in the four-rule regression a division without a guard costs
+259 FLOPs and fails translation. A guarded multiplication costs 273 FLOPs
+and Lean rejects its equation. The reciprocal implementation costs 275 FLOPs
+and passes. The 285 FLOP alternative needs no checker call. An earlier timeout
+leaves <code>report.optimal</code> false even if a later policy succeeds. An optimality
+claim covers the generated policies under the chosen checker and objective.</p>
+<p>An unsupported query raises <code>Unsupported</code> before search. A
+<code>lean.VerificationError</code> carries a report and a <code>reason</code> of
+<code>checker_unavailable</code>, <code>timeout</code>, <code>attempt_limit</code>, <code>no_joint_policy</code> or
+<code>exhausted</code>. Exhaustion means all attempted policies failed, leaving open
+whether some other implementation could work. Within the report,
+<code>unsupported</code> means translation failed and <code>rejected</code> means Lean rejected
+the candidate. Ordinary planning and search budget errors remain distinct.
+Every failure leaves the request without an executable.</p>
+<h2 id="statement-comparison-with-comparator">Statement comparison with Comparator<a class="headerlink" href="#statement-comparison-with-comparator" title="Permanent link">&para;</a></h2>
+<p>A proof can still typecheck if a generator weakens the claim. Structax uses
+<a href="https://github.com/leanprover/comparator#deprecation">Lean Comparator</a>
+to compare seventeen declarations against a fixed reference. The reference project
+loads the diagonal models and error bounds from commit <code>d950540</code>, the typed
+IR from <code>47b1191</code> and the Woodbury, kernel and logdet modules from
+<code>43b30cd</code>. The candidate
+uses the current library and the source emitted for the same queries. Lake
+compares the elaborated statements and follows definitions they depend on.
+Proof scripts may differ. The default Lean kernel replays the candidate proof
+with only <code>propext</code>, <code>Classical.choice</code> and <code>Quot.sound</code> permitted.</p>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>What the comparison covers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Real diagonal solve with two right-hand sides</td>
+<td>The selected equation, column status and conditional bound</td>
+</tr>
+<tr>
+<td>Diagonal of an inverse product sharing one input with the solve</td>
+<td>Ordered factors, observed intermediates, status and conditional bound</td>
+</tr>
+<tr>
+<td>Product of two 2 by 2 matrices applied to a vector</td>
+<td>The coordinate identity between the two contraction orders</td>
+</tr>
+<tr>
+<td>Matrix of size 20 by 20 applied to a vector</td>
+<td>The symbolic equality with a witness supplied only by this check</td>
+</tr>
+<tr>
+<td>Both actions in one program</td>
+<td>The general soundness theorem and the typed query, instructions and output checks for the selected plan</td>
+</tr>
+<tr>
+<td>Rank-two update with three RHS columns</td>
+<td>The row permutation contract, composition across the core solve, the selected SSA and conditional premises</td>
+</tr>
+<tr>
+<td>Pivoted LU shared by solve and logdet</td>
+<td>The two input factors, parity, log magnitudes and separate status paths</td>
+</tr>
+<tr>
+<td>Cholesky shared by solve and logdet</td>
+<td>The transpose pair, two substitutions, doubled log diagonal and conditional promises</td>
+</tr>
+</tbody>
+</table>
+<p>The first two examples contribute two declarations each. The general solve
+and product bound theorems and the two original matrix action checks bring
+the total to eight. The shared actions add <code>Structax.IR.sound</code> and <code>Typed.checked</code>.
+The update adds <code>Structax.IR.PivotedSolve.solve</code>, <code>Structax.IR.Woodbury.sound</code>
+and <code>Update.checked</code>. The two joint cases add
+<code>Structax.IR.Woodbury.Joint.logdet</code>, <code>Structax.IR.Woodbury.Joint.sound</code>,
+<code>LUPair.checked</code> and <code>GramPair.checked</code>.
+For the 20 by 20 action, the open equation from <code>lean.prove</code> still requires a
+witness. The separate <code>CheckedActions</code> proof uses the checker directly for both
+outputs. The Python translator, input binding and floating-point kernel
+implementations still need separate validation.</p>
+<p>The coordinate and symbolic forms now share one interpreter for live SSA operands,
+shape checks, reductions and scalar operations. A scalar literal is interpreted
+at its recorded dtype. For instance, <code>0.1</code> stored as <code>float32</code> denotes
+<code>13421773 / 134217728</code>. Subsequent field arithmetic in these identities is exact.
+The finite renderer can also expand static gathers and mapped regions. The
+symbolic renderer reports a gap for an operation it cannot express.</p>
+<p>To reproduce the check, use a full Git checkout containing all reference commits
+and a Linux system with <code>elan</code> and a working <code>bubblewrap</code> sandbox. From the
+repository root run</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="o">(</span><span class="nb">cd</span><span class="w"> </span>lean<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>lake<span class="w"> </span>exe<span class="w"> </span>cache<span class="w"> </span>get<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>lake<span class="w"> </span>--wfail<span class="w"> </span>build<span class="o">)</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>uv<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>python<span class="w"> </span>-I<span class="w"> </span>scripts/comparator/check.py
+</code></pre></div>
+<p>The check requires six distinct rejections. One candidate adds a premise,
+one changes the failure code while preserving the success equivalence, and one
+uses a forbidden axiom. The fourth reverses the order of the matrices in both
+the query and the program. Those two still agree with each other, so the
+independent statement matters. The fifth changes the Woodbury theorem to
+require exact triangular solves even on failed columns. This excludes failures
+from its guarantee and must be rejected even though its proof still compiles.
+The sixth requires a valid factorization even for a failed Gram logdet.
+A build failure or missing sandbox fails the check.
+CI runs the comparator in a separate job that receives Lean source from the
+Python job. Review the <a href="https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean">challenge</a>
+and the reference definitions before changing the pinned revision.</p>
 
 
 

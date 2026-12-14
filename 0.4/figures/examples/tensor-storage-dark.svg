@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Stored entries against the entries of the represented matrix">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="379" rx="8"/>
+<text class="title" x="24" y="32">Stored entries against the entries of the represented matrix</text>
+<text class="subtitle" x="24" y="52">Counted from the operators built in this notebook</text>
+<text class="legend" x="72.0" y="84.0">density operator, spin 1</text>
+<line class="grid" x1="72.0" x2="367.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="64.0" y="332.0" text-anchor="end">10</text>
+<line class="grid" x1="72.0" x2="367.0" y1="291.1" y2="291.1"/>
+<text class="tick" x="64.0" y="295.1" text-anchor="end">10⁷</text>
+<line class="grid" x1="72.0" x2="367.0" y1="254.1" y2="254.1"/>
+<text class="tick" x="64.0" y="258.1" text-anchor="end">10¹³</text>
+<line class="grid" x1="72.0" x2="367.0" y1="217.2" y2="217.2"/>
+<text class="tick" x="64.0" y="221.2" text-anchor="end">10¹⁹</text>
+<line class="grid" x1="72.0" x2="367.0" y1="180.2" y2="180.2"/>
+<text class="tick" x="64.0" y="184.2" text-anchor="end">10²⁵</text>
+<line class="grid" x1="72.0" x2="367.0" y1="143.3" y2="143.3"/>
+<text class="tick" x="64.0" y="147.3" text-anchor="end">10³¹</text>
+<line class="grid" x1="72.0" x2="367.0" y1="106.3" y2="106.3"/>
+<text class="tick" x="64.0" y="110.3" text-anchor="end">10³⁷</text>
+<line class="grid" x1="72.0" x2="72.0" y1="94.0" y2="328.0"/>
+<text class="tick" x="72.0" y="346.0" text-anchor="middle">0</text>
+<line class="grid" x1="145.8" x2="145.8" y1="94.0" y2="328.0"/>
+<text class="tick" x="145.8" y="346.0" text-anchor="middle">10</text>
+<line class="grid" x1="219.5" x2="219.5" y1="94.0" y2="328.0"/>
+<text class="tick" x="219.5" y="346.0" text-anchor="middle">20</text>
+<line class="grid" x1="293.2" x2="293.2" y1="94.0" y2="328.0"/>
+<text class="tick" x="293.2" y="346.0" text-anchor="middle">30</text>
+<line class="grid" x1="367.0" x2="367.0" y1="94.0" y2="328.0"/>
+<text class="tick" x="367.0" y="346.0" text-anchor="middle">40</text>
+<rect class="frame" x="72.0" y="94.0" width="295.0" height="234.0"/>
+<text class="axis-label" x="219.5" y="366.0" text-anchor="middle">sites d</text>
+<text class="axis-label" x="22.0" y="211.0" text-anchor="middle" transform="rotate(-90 22.0 211.0)">entries</text>
+<clipPath id="tensor-storage-clip-0"><rect x="72.0" y="94.0" width="295.0" height="234.0"/></clipPath>
+<g clip-path="url(#tensor-storage-clip-0)">
+<polyline class="line s-muted" points="86.8,322.4 101.5,310.7 116.2,298.9 131.0,287.1 145.8,275.4 160.5,263.6 175.2,251.9 190.0,240.1 204.8,228.4 219.5,216.6 234.2,204.9 249.0,193.1 263.8,181.4 278.5,169.6 293.2,157.9 308.0,146.1 322.8,134.4 337.5,122.6 352.2,110.9 367.0,99.1"/>
+<polyline class="line s-blue" points="86.8,322.7 101.5,318.4 116.2,316.8 131.0,315.9 145.8,315.1 160.5,314.6 175.2,314.1 190.0,313.7 204.8,313.4 219.5,313.1 234.2,312.8 249.0,312.5 263.8,312.3 278.5,312.1 293.2,311.9 308.0,311.7 322.8,311.6 337.5,311.4 352.2,311.2 367.0,311.1"/>
+</g>
+<rect class="legend-box" x="78.0" y="100.0" width="184.0" height="42.0" rx="4"/>
+<text class="legend" x="112.0" y="116.0">matrix, 9ᵈ</text>
+<line class="line s-muted" x1="86.0" x2="104.0" y1="112.0" y2="112.0"/>
+<text class="legend" x="112.0" y="133.0">tensor train, bond 4</text>
+<line class="line s-blue" x1="86.0" x2="104.0" y1="129.0" y2="129.0"/>
+<text class="legend" x="445.0" y="84.0">unfolded tensor, mode size 50</text>
+<line class="grid" x1="445.0" x2="740.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="437.0" y="332.0" text-anchor="end">10²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="292.5" y2="292.5"/>
+<text class="tick" x="437.0" y="296.5" text-anchor="end">10¹²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="257.1" y2="257.1"/>
+<text class="tick" x="437.0" y="261.1" text-anchor="end">10²²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="221.6" y2="221.6"/>
+<text class="tick" x="437.0" y="225.6" text-anchor="end">10³²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="186.2" y2="186.2"/>
+<text class="tick" x="437.0" y="190.2" text-anchor="end">10⁴²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="150.7" y2="150.7"/>
+<text class="tick" x="437.0" y="154.7" text-anchor="end">10⁵²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="115.3" y2="115.3"/>
+<text class="tick" x="437.0" y="119.3" text-anchor="end">10⁶²</text>
+<line class="grid" x1="445.0" x2="445.0" y1="94.0" y2="328.0"/>
+<text class="tick" x="445.0" y="346.0" text-anchor="middle">0</text>
+<line class="grid" x1="518.8" x2="518.8" y1="94.0" y2="328.0"/>
+<text class="tick" x="518.8" y="346.0" text-anchor="middle">10</text>
+<line class="grid" x1="592.5" x2="592.5" y1="94.0" y2="328.0"/>
+<text class="tick" x="592.5" y="346.0" text-anchor="middle">20</text>
+<line class="grid" x1="666.2" x2="666.2" y1="94.0" y2="328.0"/>
+<text class="tick" x="666.2" y="346.0" text-anchor="middle">30</text>
+<line class="grid" x1="740.0" x2="740.0" y1="94.0" y2="328.0"/>
+<text class="tick" x="740.0" y="346.0" text-anchor="middle">40</text>
+<rect class="frame" x="445.0" y="94.0" width="295.0" height="234.0"/>
+<text class="axis-label" x="592.5" y="366.0" text-anchor="middle">modes d</text>
+<clipPath id="tensor-storage-clip-1"><rect x="445.0" y="94.0" width="295.0" height="234.0"/></clipPath>
+<g clip-path="url(#tensor-storage-clip-1)">
+<polyline class="line s-muted" points="459.8,323.0 474.5,311.0 489.2,298.9 504.0,286.9 518.8,274.9 533.5,262.8 548.2,250.8 563.0,238.7 577.8,226.7 592.5,214.6 607.2,202.6 622.0,190.5 636.8,178.5 651.5,166.4 666.2,154.4 681.0,142.3 695.8,130.3 710.5,118.2 725.2,106.2 740.0,94.1"/>
+<polyline class="line s-orange" points="459.8,325.8 474.5,324.4 489.2,321.9 504.0,318.0 518.8,313.7 533.5,309.5 548.2,305.2 563.0,300.9 577.8,296.7 592.5,292.4 607.2,288.1 622.0,283.9 636.8,279.6 651.5,275.3 666.2,271.1 681.0,266.8 695.8,262.5 710.5,258.2 725.2,254.0 740.0,249.7"/>
+<polyline class="line s-blue" points="459.8,324.8 474.5,323.7 489.2,323.1 504.0,322.7 518.8,322.3 533.5,322.0 548.2,321.8 563.0,321.6 577.8,321.4 592.5,321.3 607.2,321.1 622.0,321.0 636.8,320.8 651.5,320.7 666.2,320.6 681.0,320.5 695.8,320.4 710.5,320.3 725.2,320.3 740.0,320.2"/>
+</g>
+<rect class="legend-box" x="451.0" y="100.0" width="149.0" height="59.0" rx="4"/>
+<text class="legend" x="485.0" y="116.0">matrix, 50ᵈ</text>
+<line class="line s-muted" x1="459.0" x2="477.0" y1="112.0" y2="112.0"/>
+<text class="legend" x="485.0" y="133.0">Tucker, core 4ᵈ</text>
+<line class="line s-orange" x1="459.0" x2="477.0" y1="129.0" y2="129.0"/>
+<text class="legend" x="485.0" y="150.0">CP, rank 8</text>
+<line class="line s-blue" x1="459.0" x2="477.0" y1="146.0" y2="146.0"/>
+</svg>

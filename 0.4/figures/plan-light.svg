@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img" font-family="system-ui, sans-serif" aria-label="Two queries on one expression, the rule chosen for each, and the work they share">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .box { fill: #f6f6f6; stroke: #d4d4d4; }
+  .shared { fill: #eaf2fd; stroke: #257de0; stroke-width: 1.5; }
+  .head { fill: #666666; font-size: 12px; }
+  .name { fill: #191919; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .note { fill: #666666; font-size: 12px; }
+  .strong { fill: #191919; font-size: 13px; font-weight: 600; }
+  .arrow { stroke: #8a8a8a; stroke-width: 1.5; fill: none; }
+  .tip { fill: #8a8a8a; }
+</style>
+<defs>
+  <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+    <path class="tip" d="M0,0 L8,4 L0,8 z"/>
+  </marker>
+</defs>
+<rect class="surface" x="0.5" y="0.5" width="719" height="299" rx="8"/>
+
+<text class="head" x="24" y="34">You write</text>
+<text class="head" x="268" y="34">The rule chosen for each query</text>
+<text class="head" x="512" y="34">The work that runs</text>
+
+<rect class="box" x="24" y="50" width="204" height="40" rx="6"/>
+<text class="name" x="36" y="75">K = diag(d) + low_rank(U)</text>
+
+<rect class="box" x="24" y="124" width="204" height="40" rx="6"/>
+<text class="name" x="36" y="149">solve(K, y)</text>
+<rect class="box" x="24" y="214" width="204" height="40" rx="6"/>
+<text class="name" x="36" y="239">logdet(K)</text>
+
+<rect class="box" x="268" y="118" width="204" height="52" rx="6"/>
+<text class="name" x="280" y="140">woodbury</text>
+<text class="note" x="280" y="158">Woodbury identity</text>
+<rect class="box" x="268" y="208" width="204" height="52" rx="6"/>
+<text class="name" x="280" y="230">logdet_lowrank_update</text>
+<text class="note" x="280" y="248">matrix determinant lemma</text>
+
+<rect class="box" x="512" y="70" width="184" height="52" rx="6"/>
+<text class="strong" x="524" y="92">Divide by d</text>
+<text class="note" x="524" y="110">n operations</text>
+<rect class="shared" x="512" y="163" width="184" height="52" rx="6"/>
+<text class="strong" x="524" y="185">One k × k Cholesky</text>
+<text class="note" x="524" y="203">shared by both queries</text>
+<rect class="box" x="512" y="232" width="184" height="52" rx="6"/>
+<text class="strong" x="524" y="254">Sum of log d</text>
+<text class="note" x="524" y="272">n operations</text>
+
+<path class="arrow" marker-end="url(#tip)" d="M228,144 L264,144"/>
+<path class="arrow" marker-end="url(#tip)" d="M228,234 L264,234"/>
+<path class="arrow" marker-end="url(#tip)" d="M472,136 C492,136 490,96 508,96"/>
+<path class="arrow" marker-end="url(#tip)" d="M472,152 C492,152 490,180 508,180"/>
+<path class="arrow" marker-end="url(#tip)" d="M472,226 C492,226 490,198 508,198"/>
+<path class="arrow" marker-end="url(#tip)" d="M472,242 C492,242 490,258 508,258"/>
+</svg>

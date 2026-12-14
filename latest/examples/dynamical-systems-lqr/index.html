@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/dynamical-systems-lqr/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/dynamical-systems-lqr/">
       
       
       
@@ -3093,9 +3093,10 @@ them, a conserved energy when the damping is removed, and an input that can driv
 some directions of the state much more easily than others. This notebook follows one
 such chain from its modes to an optimal controller. Each step is a structured
 computation, and each is checked against SciPy or against a finite difference.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional (JAX runs QZ and Schur steps on CPU, while the
-LQR rollout and weight tuning run on GPU).</p>
-<p><strong>You will use:</strong> <code>stx.generalized_eigenpairs</code>, <code>stx.generalized_schur</code>,
+<p>The notebook runs on a CPU. A GPU is optional: JAX runs the QZ and Schur steps on the
+CPU in any case, and the LQR rollout and weight tuning on the GPU when one is
+available.</p>
+<p>It uses <code>stx.generalized_eigenpairs</code>, <code>stx.generalized_schur</code>,
 <code>stx.principal_angles</code>, <code>stx.symplectic_form</code>, the <code>stx.symplectic</code> property,
 <code>stx.riccati.solve_lyapunov_factor</code> and <code>stx.riccati.finite_horizon_lqr</code>
 (<a href="../../reference/riccati/">Riccati equations and control</a>,
@@ -3305,8 +3306,8 @@ entries when the query runs.</p>
 </code></pre></div>
 <p>Two contrasts. The explicit Euler step <span class="arithmatex">\(I + hJH_z\)</span> is not symplectic: its determinant
 exceeds one, so it inflates phase-space volume and the energy drifts upward. And a
-promise that the entries do not keep is reported, not trusted: perturb one entry of
-the kick by <span class="arithmatex">\(10^{-3}\)</span> and the answer is <code>VIOLATED</code>.</p>
+promise that the entries do not keep is reported: perturb one entry of the kick by
+<span class="arithmatex">\(10^{-3}\)</span> and the answer is <code>VIOLATED</code>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="n">euler</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">n</span><span class="p">)</span> <span class="o">+</span> <span class="n">h</span> <span class="o">*</span> <span class="n">Jm</span> <span class="o">@</span> <span class="n">H</span>
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"explicit Euler: log|det| &gt; 0:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">logabsdet</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">euler</span><span class="p">)))</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">))</span>
 <a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
@@ -3402,8 +3403,8 @@ optimal trajectory and cost. Check the recursion against a few lines of NumPy.</
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>P[0] matches the NumPy recursion to 1e-10: True
 <a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>K[0] matches the NumPy recursion to 1e-10: True
 </code></pre></div>
-<p>The weights <span class="arithmatex">\(Q\)</span> and <span class="arithmatex">\(R\)</span> are design parameters, not the goal. Suppose the
-specification is the output energy plus a small control penalty,
+<p>The weights <span class="arithmatex">\(Q\)</span> and <span class="arithmatex">\(R\)</span> are design parameters; the goal is stated separately.
+Suppose the specification is the output energy plus a small control penalty,
 <span class="arithmatex">\(\ell = \sum_t y_t^2 + \rho\, u_t^2\)</span> with <span class="arithmatex">\(\rho = 0.1\)</span>, averaged over the six initial
 states that displace one mass by one unit. Design with a diagonal
 <span class="arithmatex">\(Q = \operatorname{diag}(e^{\theta})\)</span> and <span class="arithmatex">\(R = 1\)</span>, starting from <span class="arithmatex">\(\theta = 0\)</span>. The

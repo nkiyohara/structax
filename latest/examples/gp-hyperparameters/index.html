@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/gp-hyperparameters/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/gp-hyperparameters/">
       
       
       
@@ -1511,10 +1511,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#fit-in-your-framework" class="md-nav__link">
+  <a href="#fitting-in-jax-pytorch-and-numpy" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Fit in your framework
+        Fitting in JAX, PyTorch and NumPy
       </span>
     </span>
   </a>
@@ -2925,10 +2925,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#fit-in-your-framework" class="md-nav__link">
+  <a href="#fitting-in-jax-pytorch-and-numpy" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Fit in your framework
+        Fitting in JAX, PyTorch and NumPy
       </span>
     </span>
   </a>
@@ -3112,8 +3112,8 @@
 <a class="md-button notebook-download" download="gp_hyperparameters.ipynb" href="https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/gp_hyperparameters.ipynb">Download .ipynb</a></p>
 </div>
 <p>A Gaussian process fits a curve through noisy data, and three numbers decide what
-that curve looks like: a <strong>length scale</strong> <span class="arithmatex">\(\ell\)</span> (how quickly the function can wiggle),
-an <strong>amplitude</strong> <span class="arithmatex">\(a\)</span> (how far it strays from zero) and a <strong>noise level</strong> <span class="arithmatex">\(\sigma\)</span> (how
+that curve looks like: a <em>length scale</em> <span class="arithmatex">\(\ell\)</span> (how quickly the function can wiggle),
+an <em>amplitude</em> <span class="arithmatex">\(a\)</span> (how far it strays from zero) and a <em>noise level</em> <span class="arithmatex">\(\sigma\)</span> (how
 much of the scatter is measurement error rather than signal). The standard way to
 choose them is to maximize the probability of the data under the model, the
 <em>marginal likelihood</em>, with a gradient-based optimizer.</p>
@@ -3130,10 +3130,10 @@ observations, the covariance of <span class="arithmatex">\(n\)</span> noisy obse
 \operatorname{NLL}(\ell, a, \sigma)
   = \tfrac12 \left( \sigma^{-2} y^{\mathsf T} K^{-1} y + \log\det K + n \log 2\pi\sigma^2 \right).
 \]</div>
-<p><strong>Why structure matters.</strong> <span class="arithmatex">\(K\)</span> is <span class="arithmatex">\(n \times n\)</span>. At <span class="arithmatex">\(n = 10{,}000\)</span> a dense <span class="arithmatex">\(K\)</span> holds
+<p><span class="arithmatex">\(K\)</span> is <span class="arithmatex">\(n \times n\)</span>. At <span class="arithmatex">\(n = 10{,}000\)</span> a dense <span class="arithmatex">\(K\)</span> holds
 <span class="arithmatex">\(10^8\)</span> entries, and factoring it costs about <span class="arithmatex">\(3 \times 10^{11}\)</span> operations, at
-<em>every</em> evaluation of the objective. But <span class="arithmatex">\(K\)</span> is the identity plus a rank-<span class="arithmatex">\(m\)</span> term.
-Structax sees that and answers both queries through the <span class="arithmatex">\(m \times m\)</span> core
+every evaluation of the objective. But <span class="arithmatex">\(K\)</span> is the identity plus a rank-<span class="arithmatex">\(m\)</span> term.
+Structax uses that structure and answers both queries through the <span class="arithmatex">\(m \times m\)</span> core
 <span class="arithmatex">\(I + \tilde\Phi^{\mathsf T} \tilde\Phi\)</span>: the Woodbury identity for the solve and the
 matrix determinant lemma for the log determinant, at <span class="arithmatex">\(O(n m^2)\)</span> cost. The gradient
 is a few more solves with the same factor; no factorization is differentiated.</p>
@@ -3144,8 +3144,8 @@ shared by every framework: it builds <span class="arithmatex">\(K = I + \tilde\P
 same kind. Only the automatic differentiation and the optimizer change: JAX with
 SciPy's L-BFGS, PyTorch with <code>torch.optim.LBFGS</code>, and NumPy with a derivative-free
 grid search.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger networks or datasets.</p>
-<p><strong>You will use:</strong> <a href="../../reference/operators/"><code>stx.identity</code> and <code>stx.low_rank</code></a>,
+<p>The notebook runs on a CPU. A GPU is optional, for larger datasets.</p>
+<p>It uses <a href="../../reference/operators/"><code>stx.identity</code> and <code>stx.low_rank</code></a>,
 <a href="../../reference/queries/"><code>stx.inv</code> and <code>stx.logdet</code></a> in one <code>@stx.compute</code> function,
 its <code>.explain</code>, <code>.cost</code> and <code>.diagram</code> (<a href="../../reference/planning/">planning</a>), inside
 <code>jax.value_and_grad</code> or <code>torch.autograd</code>, and
@@ -3209,10 +3209,10 @@ operations.</p>
 <a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>factor        | 41067863 |          24581 |    10
 <a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>solve(Phi, y) |  1321252 |          39226 |    27
 <a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>logdet(Phi)   |      337 |            214 |    22
-<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>checks        |  3420128 |         790212 |    92
+<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>checks        |  1506515 |         148409 |    95
 </code></pre></div>
 <p>Read it from the top. <code>woodbury</code> answers the solve and <code>logdet_lowrank_update</code> the
-log determinant, and both lean on <strong>one</strong> Cholesky factorization of the <span class="arithmatex">\(64 \times 64\)</span>
+log determinant, and both use one Cholesky factorization of the <span class="arithmatex">\(64 \times 64\)</span>
 core, marked <code>[shared by solve(K, y), logdet(K)]</code>. Forming and factoring that core is
 the <code>factor</code> row, about <span class="arithmatex">\(8 \times 10^7\)</span> operations; a dense <span class="arithmatex">\(K\)</span> would need roughly
 4,000 times as many, and storage for <span class="arithmatex">\(10^8\)</span> numbers.</p>
@@ -3284,7 +3284,7 @@ the checks each output carries (<code>!</code>).</p>
 <span class="arithmatex">\(d(y^{\mathsf T} K^{-1} y) = -\alpha^{\mathsf T} dK\,\alpha\)</span> and
 <span class="arithmatex">\(d \log\det K = \operatorname{tr}(K^{-1} dK)\)</span>, so each partial derivative is a few
 more products and solves with the core, not a derivative of the Cholesky algorithm.</p>
-<h2 id="fit-in-your-framework">Fit in your framework<a class="headerlink" href="#fit-in-your-framework" title="Permanent link">&para;</a></h2>
+<h2 id="fitting-in-jax-pytorch-and-numpy">Fitting in JAX, PyTorch and NumPy<a class="headerlink" href="#fitting-in-jax-pytorch-and-numpy" title="Permanent link">&para;</a></h2>
 <p>Pick a tab. Each one writes the negative log likelihood the same way and hands it
 to that framework's optimizer.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:3"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">JAX</label><label for="__tabbed_1_2">PyTorch</label><label for="__tabbed_1_3">NumPy / SciPy</label></div>

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/guide/results-and-failures/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/guide/results-and-failures/">
       
       
       
@@ -1778,13 +1778,30 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#two-ways-to-read-an-answer" class="md-nav__link">
+  <a href="#values-and-results" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Two ways to read an answer
+        Values and results
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Values and results">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-solve-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What a solve checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1800,10 +1817,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#failing-loudly-or-quietly" class="md-nav__link">
+  <a href="#masking-and-raising" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Failing loudly or quietly
+        Masking and raising
       </span>
     </span>
   </a>
@@ -1822,15 +1839,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#each-failure-in-one-example" class="md-nav__link">
+  <a href="#examples-of-each-failure-status" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Each failure in one example
+        Examples of each failure status
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Each failure in one example">
+    <nav class="md-nav" aria-label="Examples of each failure status">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2953,13 +2970,30 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#two-ways-to-read-an-answer" class="md-nav__link">
+  <a href="#values-and-results" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Two ways to read an answer
+        Values and results
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Values and results">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-solve-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What a solve checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2975,10 +3009,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#failing-loudly-or-quietly" class="md-nav__link">
+  <a href="#masking-and-raising" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Failing loudly or quietly
+        Masking and raising
       </span>
     </span>
   </a>
@@ -2997,15 +3031,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#each-failure-in-one-example" class="md-nav__link">
+  <a href="#examples-of-each-failure-status" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Each failure in one example
+        Examples of each failure status
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Each failure in one example">
+    <nav class="md-nav" aria-label="Examples of each failure status">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -3192,11 +3226,15 @@
 
 
 <h1 id="results-and-failures">Results and failures<a class="headerlink" href="#results-and-failures" title="Permanent link">&para;</a></h1>
-<p>Every answer is checked. A failure never returns a plausible wrong number: by default
-its value is NaN, and <a href="../../reference/planning/"><code>stx.results</code></a> tells you why, with a
-status and diagnostics such as the backward error of a solve or the iteration count of
-a named method.</p>
-<h2 id="two-ways-to-read-an-answer">Two ways to read an answer<a class="headerlink" href="#two-ways-to-read-an-answer" title="Permanent link">&para;</a></h2>
+<p>Every answer carries a status. With the default <code>verify_residuals=True</code>, a direct
+solve is accepted only when its backward-error estimate is at most the tolerance
+<span class="arithmatex">\(\tau(n, \mathrm{dtype})\)</span> defined <a href="#what-a-solve-checks">below</a>, and a named iteration
+only when it meets its own stopping tolerance. By default a failed floating-point or
+complex answer is returned as NaN. <a href="../../reference/planning/"><code>stx.results</code></a> returns
+the status and diagnostics, such as the backward error of a solve or the iteration
+count of a named method. An accepted solve has a small backward error. Its forward
+error can still be large when the matrix is ill conditioned.</p>
+<h2 id="values-and-results">Values and results<a class="headerlink" href="#values-and-results" title="Permanent link">&para;</a></h2>
 <p><code>stx.compute</code> returns the arrays, shaped like the queries you passed: a tuple for a
 tuple, a dict for a dict. <code>stx.results</code> takes the same queries and returns a
 <a href="../../reference/planning/"><code>Result</code></a> for each, holding the <code>value</code>, the <code>status</code> and
@@ -3218,24 +3256,90 @@ the <code>diagnostics</code>.</p>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">logdet</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="n">x</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">((</span><span class="n">K_inv</span> <span class="o">@</span> <span class="n">y</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)))</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">x</span><span class="o">.</span><span class="n">ok</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">backward_error</span> <span class="o">&lt;</span> <span class="mf">1e-15</span><span class="p">))</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">x</span><span class="o">.</span><span class="n">ok</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">backward_error</span> <span class="o">&lt;</span> <span class="mf">1e-13</span><span class="p">))</span>
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>(200,) ()
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>OK True True
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>Result(value=(200,) float64, status=OK, backward_error=8.39e-18, residual_norm=1e-13, rhs_norm=15.1)
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>Result(value=(200,) float64, status=OK, backward_error=4.33e-17, residual_norm=1e-13, rhs_norm=15.1)
 </code></pre></div>
 <p><code>result.ok</code> is true when every entry of the status is <code>OK</code>, and <code>result.status_name</code>
 gives the name of a concrete scalar status. <code>result.unwrap()</code> returns the value, or
 raises <code>stx.NumericalError</code> with the status, the diagnostics and a remedy.
 <code>stx.values(results)</code> turns a tree of results into the tree of arrays that
 <code>stx.compute</code> would have returned.</p>
-<p>By default a direct solve checks that its backward error
-<span class="arithmatex">\(\lVert b - K x \rVert / (\lVert K \rVert \lVert x \rVert + \lVert b \rVert)\)</span> is at the
-level of rounding, with <span class="arithmatex">\(K\)</span> applied as you wrote it, not through the factors the plan
-used. Pass <code>verify_residuals=False</code> to <code>stx.compute</code>, <code>stx.results</code> or <code>stx.plan</code> to
-skip that independent check. Every other check stays on, including the one that an
-answer marked <code>OK</code> is finite.</p>
+<h3 id="what-a-solve-checks">What a solve checks<a class="headerlink" href="#what-a-solve-checks" title="Permanent link">&para;</a></h3>
+<p>For an ordinary square solve, verification applies the original operator once
+more to the computed <span class="arithmatex">\(x\)</span>. The independent residual is <span class="arithmatex">\(r=b-Ax\)</span>. A direct
+solve reports the per-column diagnostic</p>
+<div class="arithmatex">\[
+\eta = \frac{\|r\|_2}{M\|x\|_2 + \|b\|_2},
+\qquad 0 \leq M \leq \|A\|_2 .
+\]</div>
+<p>A lower bound <span class="arithmatex">\(M\)</span> makes this an upper estimate of joint backward error.
+For a stored <span class="arithmatex">\(m \times n\)</span> matrix the check uses
+<span class="arithmatex">\(M=\max(\max_{ij}|a_{ij}|,\|A\|_F/\sqrt{\min(m,n)})\)</span>.
+Each entry is a component of <span class="arithmatex">\(A e_j\)</span>, and the sum of squared singular values
+is at most <span class="arithmatex">\(\min(m,n)\|A\|_2^2\)</span>. The check scales entries before squaring
+and keeps the largest entry magnitude if it is subnormal or if the
+stronger endpoint would overflow. Rounding a subnormal norm to the
+nearest representable value can substantially overstate the lower bound.
+The same estimates apply to disjoint subsets of stored entries, including
+the main diagonal blocks of a block-banded matrix. Direct sums take the
+largest available block bound and Kronecker products multiply factor bounds
+when all the necessary endpoints are known. Products of independent
+factors combine binary exponents before rescaling. If the final product
+exceeds the finite range, the largest finite value is still a valid
+lower bound. The corresponding upper bound is positive infinity.
+If the lower endpoint is unknown the check reuses
+<span class="arithmatex">\(\|Ax\|_2\)</span> in place of <span class="arithmatex">\(M\|x\|_2\)</span>. These implications assume exact arithmetic
+and the stated structural promises. A loose upper bound cannot justify acceptance.
+A zero numerator and denominator give zero.</p>
+<p>The default direct check measures the returned solution in working
+precision. Let <span class="arithmatex">\(n\)</span> be the larger matrix dimension and <span class="arithmatex">\(\epsilon\)</span> the machine
+epsilon of the returned dtype. For <span class="arithmatex">\(n&gt;0\)</span> the acceptance policy is</p>
+<div class="arithmatex">\[
+\frac{\eta}{8n\epsilon}+\frac{\eta}{\sqrt{\epsilon}}\leq 1
+\quad\Longleftrightarrow\quad
+\eta \leq \tau(n, \mathrm{dtype}) = \frac{8n\epsilon}{1+8n\sqrt{\epsilon}}.
+\]</div>
+<p>The first term allows for roundoff accumulating with dimension. The
+second asks for about half the significand bits of relative accuracy in
+the measured residual. At this scale <span class="arithmatex">\(\eta^2\leq\epsilon\)</span>. Adding the two
+fractions enforces both requirements and avoids switching policies at
+a particular dimension. The cutoff increases monotonically with <span class="arithmatex">\(n\)</span>. It is
+close to <span class="arithmatex">\(8n\epsilon\)</span> when <span class="arithmatex">\(8n\sqrt{\epsilon}\ll1\)</span> and increases smoothly toward
+<span class="arithmatex">\(\sqrt{\epsilon}\)</span>. At <span class="arithmatex">\(n=0\)</span> it is zero.</p>
+<p>Execution and the program check use the same cutoff rounded to the real
+component dtype. Adjacent dimensions can share a cutoff. The limit stays
+well below one, so a zero solution for a nonzero right-hand side fails
+with <span class="arithmatex">\(\eta=1\)</span>. This is an acceptance policy. It neither bounds the
+roundoff of every solver nor predicts the forward error. A loose lower
+norm estimate or cancellation may still leave a column unresolved.</p>
+<p>Direct least squares uses the same dimensionless cutoff for stationarity.
+It compares <span class="arithmatex">\(\|B r\|_2/(M\|x\|_2+\|b\|_2)\)</span> to the cutoff. Ordinarily
+<span class="arithmatex">\(B=A^\mathsf{H}/M\)</span> with <span class="arithmatex">\(M\)</span> the operator norm estimate. With a singular
+value cutoff, <span class="arithmatex">\(B=U_\mathrm{kept}^\mathsf{H}\)</span> and <span class="arithmatex">\(M=\sigma_\mathrm{max}\)</span>.
+Both tests measure the part of the residual relevant to the fit, in
+residual units. They can vanish for a nonzero residual and do not give
+the square solve's joint backward-error bound.</p>
+<p>For CG the independent check requires
+<span class="arithmatex">\(\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}\)</span>.
+The absolute term matters for a small or zero right-hand side. Least squares
+can additionally apply <span class="arithmatex">\(A^\mathsf{H}\)</span> to test stationarity.</p>
+<p><code>verify_residuals=False</code> on <code>stx.compute</code>, <code>stx.results</code> or <code>stx.plan</code> skips the
+independent verification actions and their measurements. The solver still
+checks its own stopping condition. Factorization failures, detected promise
+violations and nonfinite output checks still contribute to the status.
+A passing floating-point check records runtime acceptance. It gives no general
+forward-error guarantee for an ill-conditioned matrix. Exact-arithmetic
+implications and bounds for rounded arithmetic require separate proofs.</p>
+<p><code>result.status_axes</code> labels independent batch axes and a possible final
+<code>"column"</code> axis. For a batched solve with <span class="arithmatex">\(k\)</span> right-hand sides the status
+has shape <code>(*batch_shape, k)</code>. With <code>errors="nan"</code> a failed column masks
+that column in its batch item. A scalar failure applies to the whole answer.
+For accuracy-sensitive float32 inputs, see
+<a href="../planning-and-limits/#precision-and-search-limits">working precision</a>.</p>
 <h2 id="status">Status<a class="headerlink" href="#status" title="Permanent link">&para;</a></h2>
 <p><a href="../../reference/planning/"><code>stx.Status</code></a> has four values, ordered by severity. An
 answer built from several parts takes the worst status of its parts.</p>
@@ -3270,7 +3374,7 @@ answer built from several parts takes the worst status of its parts.</p>
 </tr>
 </tbody>
 </table>
-<h2 id="failing-loudly-or-quietly">Failing loudly or quietly<a class="headerlink" href="#failing-loudly-or-quietly" title="Permanent link">&para;</a></h2>
+<h2 id="masking-and-raising">Masking and raising<a class="headerlink" href="#masking-and-raising" title="Permanent link">&para;</a></h2>
 <p><code>errors=</code> chooses what <code>stx.compute</code> does with a failed answer.</p>
 <table>
 <thead>
@@ -3318,9 +3422,13 @@ domain functions, such as <code>Gaussian.log_prob</code>. Derivatives of a NaN a
 <a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>[nan nan nan]
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>Structax result failed at output with UNRESOLVED, rhs_norm=1.73. Use higher precision or reformulate the operator.
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>Structax result failed at output with UNRESOLVED, backward_error=0.211, residual_norm=1, rhs_norm=1.73. Use higher precision or reformulate the operator.
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>output has dtype int32, which cannot represent errors="nan". Use stx.results(...) or errors="raise".
 </code></pre></div>
+<p>The diagonal solve substitutes one for the zero divisor so it can finish
+the checks. The residual and backward error describe that trial vector
+against the original matrix. The zero still makes the solve <code>UNRESOLVED</code>,
+so the returned value is NaN even if the residual happens to be zero.</p>
 <p><code>stx.inertia</code> counts eigenvalues, so its answer is integral. An explicit
 <code>errors="nan"</code> on it is refused before anything runs, since an integer cannot be NaN.</p>
 <h2 id="inside-jit-vmap-and-grad">Inside <code>jit</code>, <code>vmap</code> and <code>grad</code><a class="headerlink" href="#inside-jit-vmap-and-grad" title="Permanent link">&para;</a></h2>
@@ -3348,7 +3456,7 @@ keeps its own status.</p>
 <p><code>result.unwrap(mode="checkify")</code> works with <code>jax.experimental.checkify</code>, and
 <code>mode="assert"</code> uses PyTorch assertions or a JAX debug callback. PyTorch's eager
 <code>torch.func.grad</code> and <code>torch.func.jvp</code> also check the status.</p>
-<h2 id="each-failure-in-one-example">Each failure in one example<a class="headerlink" href="#each-failure-in-one-example" title="Permanent link">&para;</a></h2>
+<h2 id="examples-of-each-failure-status">Examples of each failure status<a class="headerlink" href="#examples-of-each-failure-status" title="Permanent link">&para;</a></h2>
 <h3 id="violated">VIOLATED<a class="headerlink" href="#violated" title="Permanent link">&para;</a></h3>
 <p>A false promise does not change the plan; it is caught by the work the plan does
 anyway. Here the matrix is promised positive definite but has eigenvalues 3 and −1. The
@@ -3396,10 +3504,10 @@ conjugate gradients on a 20 × 20 system does not reach the default tolerance.</
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>NOT_CONVERGED 1
 </code></pre></div>
-<p>In a training loop, this is the difference between a step that is skipped and weights
-that silently fill with NaN or with a half-converged update.</p>
+<p>In a training loop, the status lets the caller skip a step instead of applying NaN
+or a partially converged update to the weights.</p>
 <h2 id="promises">Promises<a class="headerlink" href="#promises" title="Permanent link">&para;</a></h2>
-<p>A property such as <code>stx.positive_definite</code> is a promise about values the planner never
+<p>A property such as <code>stx.positive_definite</code> is a promise about values the planner does not
 reads. Pass it when you build a leaf, as in <code>stx.dense(M, stx.positive_definite)</code>, or
 add it to any expression with <code>stx.assume(K, ...)</code>. A plan reports which promises it
 checks and which it uses unchecked: <code>plan.verified</code> and <code>plan.relied_on</code> are tuples of
@@ -3443,12 +3551,12 @@ as in <code>s * stx.identity(n)</code> inside <code>jax.grad</code>, carries no 
 is not known to be positive definite. Write such a term as
 <code>stx.positive_scalar(s) * stx.identity(n)</code>, or as
 <code>stx.diag(jnp.full(n, s), stx.positive_definite)</code>, to promise it.
-<a href="../curvature/#damping-you-differentiate">Damping you differentiate</a> shows the refusal
+<a href="../curvature/#differentiable-damping">Differentiable damping</a> shows the refusal
 this avoids.</p>
-<p>If you start from a concrete dense array and want to know which structure and promises
-fit it, <code>stx.suggest_structure(array)</code> inspects its entries and suggests builders for
-you to check; see <a href="../planning-and-limits/#starting-from-an-array">starting from an array</a>.
-The planner itself never inspects entries.</p>
+<p>To find which structure and promises fit an existing dense array,
+<code>stx.suggest_structure(array)</code> inspects its entries and suggests builders to check;
+see <a href="../planning-and-limits/#starting-from-an-array">starting from an array</a>.
+The planner itself does not inspect entries.</p>
 <h2 id="types">Types<a class="headerlink" href="#types" title="Permanent link">&para;</a></h2>
 <h3 id="static-result-types">Static result types<a class="headerlink" href="#static-result-types" title="Permanent link">&para;</a></h3>
 <p><code>stx.results</code> and <code>Plan.results</code> are typed by the shape of the queries, so a type

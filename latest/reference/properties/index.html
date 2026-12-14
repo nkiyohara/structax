@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/properties/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/properties/">
       
       
       
@@ -3380,13 +3380,13 @@
 
 
 <h1 id="properties">Properties<a class="headerlink" href="#properties" title="Permanent link">&para;</a></h1>
-<p>Promises about an operator. A plan depends on the promises, never on array values: one
-<code>stx.positive_definite</code> turns a general solve into a Cholesky factorization and makes
+<p>Promises about an operator. A plan depends on the promises and not on the array values.
+A <code>stx.positive_definite</code> promise lets a solve use a Cholesky factorization and makes
 <code>stx.logdet</code> and <code>stx.sample</code> answerable. The planner takes a promise on trust, checks
-it where its own work makes that free, and reports a false one as <code>VIOLATED</code>. Pass
-properties as trailing arguments of a builder, as in
-<code>stx.dense(M, stx.positive_definite)</code>, or attach them to any expression with
-<code>stx.assume</code>.</p>
+it where the selected work already tests it, as a Cholesky factorization does, and
+reports a promise found false as <code>VIOLATED</code>. Pass properties as trailing arguments of a
+builder, as in <code>stx.dense(M, stx.positive_definite)</code>, or attach them to any expression
+with <code>stx.assume</code>.</p>
 <p>Guide → <a href="../../guide/results-and-failures/">Results and failures</a> ·
 <a href="../../concepts/contracts/">Contracts</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
@@ -3483,22 +3483,12 @@ to: <code>stx.assume(A + B, stx.positive_definite)</code> says nothing about <co
 
 
 <a href="#structax.assume" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">assume</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">assume</span><span class="p">(</span><span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.properties._Operator">_Operator</span></span><span class="p">,</span> <span class="o">*</span><span class="n">properties</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Property
 
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="o">*</span><span class="n">properties</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Property
-
-
-  
-      dataclass
-   (structax.properties.Property)" href="./#structax.Property">Property</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
-
-
-  
-      dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
+   (structax.properties.Property)" href="./#structax.Property">Property</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.properties._Operator">_Operator</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/state_space/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/state_space/">
       
       
       
@@ -3740,23 +3740,61 @@ are marginalized, including when the observation noise has correlations.</p>
 
 <a href="#structax.state_space.LinearGaussianStateSpace" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">LinearGaussianStateSpace</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">transitions</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">process_noise</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">observation_matrices</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observation_noise</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">initial_mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">initial_covariance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">transitions</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">process_noise</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">observation_matrices</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observation_noise</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">initial_mean</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">initial_covariance</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"stationary"</span><span class="p">]</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 
@@ -3787,6 +3825,12 @@ invariant model has a one-point sampling horizon. Inference takes T from y.</p>
                 <code>transitions</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3803,6 +3847,12 @@ model. T entries are also accepted, with entry zero unused.</p>
                 <code>process_noise</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3818,6 +3868,12 @@ model. T entries are also accepted, with entry zero unused.</p>
                 <code>observation_matrices</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3833,6 +3889,12 @@ model. T entries are also accepted, with entry zero unused.</p>
                 <code>observation_noise</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3848,6 +3910,7 @@ model. T entries are also accepted, with entry zero unused.</p>
                 <code>initial_mean</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3863,6 +3926,12 @@ model. T entries are also accepted, with entry zero unused.</p>
                 <code>initial_covariance</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a> | <span title="typing.Literal">Literal</span>[&#39;stationary&#39;] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3880,6 +3949,12 @@ infinite-time covariance.</p>
                 <code>limits</code>
             </td>
             <td>
+                  <code><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3895,6 +3970,12 @@ infinite-time covariance.</p>
                 <code>rules</code>
             </td>
             <td>
+                  <code><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3907,6 +3988,18 @@ infinite-time covariance.</p>
           </tr>
       </tbody>
     </table>
+
+
+<p><span class="doc-section-title">Examples:</span></p>
+    <p>A scalar random walk observed with unit noise:</p>
+    <div class="language-pycon highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">structax.state_space</span><span class="w"> </span><span class="kn">import</span> <span class="n">LinearGaussianStateSpace</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">model</span> <span class="o">=</span> <span class="n">LinearGaussianStateSpace</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">0.5</span><span class="p">],</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">]])</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">log_likelihood</span><span class="p">(</span><span class="n">y</span><span class="p">))</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="go">-4.3085</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">smooth</span><span class="p">(</span><span class="n">y</span><span class="p">)</span><span class="o">.</span><span class="n">means</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]),</span> <span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="go">[0.3462 0.5385 0.2692]</span>
+</code></pre></div>
 
 
 
@@ -3942,19 +4035,31 @@ infinite-time covariance.</p>
 
 <a href="#structax.state_space.LinearGaussianStateSpace.from_continuous" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">from_continuous</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">drift</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">diffusion</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">times</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observation_matrices</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">observation_noise</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">initial_mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">initial_covariance</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">drift</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">diffusion</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">times</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">observation_matrices</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">observation_noise</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">initial_mean</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">initial_covariance</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"stationary"</span><span class="p">]</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -3985,6 +4090,7 @@ the interval between consecutive times.</p>
                 <code>drift</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4000,6 +4106,7 @@ the interval between consecutive times.</p>
                 <code>diffusion</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4015,6 +4122,7 @@ the interval between consecutive times.</p>
                 <code>times</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4030,6 +4138,7 @@ the interval between consecutive times.</p>
                 <code>observation_matrices</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4045,6 +4154,7 @@ the interval between consecutive times.</p>
                 <code>observation_noise</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4060,6 +4170,7 @@ the interval between consecutive times.</p>
                 <code>initial_mean</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4075,6 +4186,7 @@ the interval between consecutive times.</p>
                 <code>initial_covariance</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | <span title="typing.Literal">Literal</span>[&#39;stationary&#39;] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4090,6 +4202,12 @@ the interval between consecutive times.</p>
                 <code>limits</code>
             </td>
             <td>
+                  <code><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4105,6 +4223,12 @@ the interval between consecutive times.</p>
                 <code>rules</code>
             </td>
             <td>
+                  <code><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4159,7 +4283,9 @@ the interval between consecutive times.</p>
 
 
 <a href="#structax.state_space.LinearGaussianStateSpace.smooth" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">smooth</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">smooth</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">y</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -4169,7 +4295,7 @@ the interval between consecutive times.</p>
 
   
       dataclass
-   (structax.state_space.SmoothingState)" href="./#structax.state_space.SmoothingState">SmoothingState</a></span><span class="p">]</span>
+   (structax.state_space.smoothing.SmoothingState)" href="./#structax.state_space.SmoothingState">SmoothingState</a></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4198,6 +4324,7 @@ factorization.</p>
                 <code>y</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4213,6 +4340,7 @@ factorization.</p>
                 <code>mask</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4249,7 +4377,7 @@ observed. Missing coordinates are marginalized.</p>
 
   
       dataclass
-   (structax.state_space.SmoothingState)" href="./#structax.state_space.SmoothingState">SmoothingState</a>]</code>
+   (structax.state_space.smoothing.SmoothingState)" href="./#structax.state_space.SmoothingState">SmoothingState</a>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4273,7 +4401,9 @@ observed. Missing coordinates are marginalized.</p>
 
 
 <a href="#structax.state_space.LinearGaussianStateSpace.log_likelihood" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_likelihood</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">log_likelihood</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">y</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -4302,6 +4432,7 @@ observed. Missing coordinates are marginalized.</p>
                 <code>y</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4317,6 +4448,7 @@ observed. Missing coordinates are marginalized.</p>
                 <code>mask</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4373,8 +4505,11 @@ observed. Missing coordinates are marginalized.</p>
 
 <a href="#structax.state_space.LinearGaussianStateSpace.filter" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">filter</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">mask</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parallel</span><span class="o">=</span><span class="kc">False</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">y</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">mask</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">parallel</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -4384,7 +4519,7 @@ observed. Missing coordinates are marginalized.</p>
 
   
       dataclass
-   (structax.state_space.FilteringState)" href="./#structax.state_space.FilteringState">FilteringState</a></span><span class="p">]</span>
+   (structax.state_space.filtering.FilteringState)" href="./#structax.state_space.FilteringState">FilteringState</a></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4409,6 +4544,7 @@ observed. Missing coordinates are marginalized.</p>
                 <code>y</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4424,6 +4560,7 @@ observed. Missing coordinates are marginalized.</p>
                 <code>mask</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4440,6 +4577,7 @@ observed. Missing coordinates are marginalized.</p>
                 <code>parallel</code>
             </td>
             <td>
+                  <code><span title="bool">bool</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4478,7 +4616,7 @@ sequential scan.</p>
 
   
       dataclass
-   (structax.state_space.FilteringState)" href="./#structax.state_space.FilteringState">FilteringState</a>]</code>
+   (structax.state_space.filtering.FilteringState)" href="./#structax.state_space.FilteringState">FilteringState</a>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4503,14 +4641,14 @@ sequential scan.</p>
 
 <a href="#structax.state_space.LinearGaussianStateSpace.bridge" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bridge</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">start</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">end</span><span class="p">,</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">start</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">end</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">length</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">start_noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">end_noise</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">key</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">num_samples</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">length</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">start_noise</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">end_noise</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">key</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">num_samples</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -4521,7 +4659,7 @@ sequential scan.</p>
 
   
       dataclass
-   (structax.state_space.BridgeState)" href="./#structax.state_space.BridgeState">BridgeState</a></span><span class="p">]</span>
+   (structax.state_space.bridging.BridgeState)" href="./#structax.state_space.BridgeState">BridgeState</a></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4547,6 +4685,7 @@ observe the first and last states directly.</p>
                 <code>start</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4562,6 +4701,7 @@ observe the first and last states directly.</p>
                 <code>end</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4577,6 +4717,7 @@ observe the first and last states directly.</p>
                 <code>length</code>
             </td>
             <td>
+                  <code><span title="int">int</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4593,6 +4734,7 @@ Defaults to the grid given at construction.</p>
                 <code>start_noise</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4609,6 +4751,7 @@ to fix the first state exactly.</p>
                 <code>end_noise</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4625,6 +4768,7 @@ fix the last state exactly.</p>
                 <code>key</code>
             </td>
             <td>
+                  <code><span title="int">int</span> | <span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4640,6 +4784,7 @@ fix the last state exactly.</p>
                 <code>num_samples</code>
             </td>
             <td>
+                  <code><span title="int">int</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4675,7 +4820,7 @@ fix the last state exactly.</p>
 
   
       dataclass
-   (structax.state_space.BridgeState)" href="./#structax.state_space.BridgeState">BridgeState</a>]</code>
+   (structax.state_space.bridging.BridgeState)" href="./#structax.state_space.BridgeState">BridgeState</a>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4695,7 +4840,7 @@ fix the last state exactly.</p>
 
   
       dataclass
-   (structax.state_space.BridgeState)" href="./#structax.state_space.BridgeState">BridgeState</a>]</code>
+   (structax.state_space.bridging.BridgeState)" href="./#structax.state_space.BridgeState">BridgeState</a>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4719,7 +4864,9 @@ fix the last state exactly.</p>
 
 
 <a href="#structax.state_space.LinearGaussianStateSpace.sample" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">sample</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">num_samples</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">sample</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">key</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">num_samples</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -4748,6 +4895,7 @@ fix the last state exactly.</p>
                 <code>key</code>
             </td>
             <td>
+                  <code><span title="int">int</span> | <span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4763,6 +4911,7 @@ fix the last state exactly.</p>
                 <code>num_samples</code>
             </td>
             <td>
+                  <code><span title="int">int</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4853,7 +5002,7 @@ fix the last state exactly.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 
@@ -4958,7 +5107,7 @@ fix the last state exactly.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 
@@ -5074,7 +5223,7 @@ fix the last state exactly.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 
@@ -5182,7 +5331,7 @@ can be streamed in chunks. <code>stx.structures</code> exports the same builders
 <a href="#structax.state_space.causal_state_space" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">causal_state_space</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span> <span class="o">|</span> <span class="n"><span title="structax.structures._semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span> <span class="o">|</span> <span class="n"><span title="structax.families.semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5207,7 +5356,7 @@ All channel counts use the updated state for the output, y[t] = C[t] h[t+1] + D[
 <a href="#structax.state_space.block_causal_state_space" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">block_causal_state_space</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.BlockSemiseparable">BlockSemiseparable</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5274,7 +5423,7 @@ s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 <a href="#structax.state_space.diagonal_low_rank_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">diagonal_low_rank_transitions</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">diagonal</span><span class="p">,</span> <span class="n">left</span><span class="p">,</span> <span class="n">right</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5296,7 +5445,7 @@ s[t+1] = A s[t] + B x[t] and y[t] = C s[t+1] + D x[t].</p>
 
 
 <a href="#structax.state_space.compact_wy_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">compact_wy_transitions</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">compact_wy_transitions</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5320,7 +5469,7 @@ Scale may be scalar or have shape (steps,) or (steps,state).</p>
 <a href="#structax.state_space.householder_transitions" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">householder_transitions</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">y</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.algorithms.DiagonalLowRank">DiagonalLowRank</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5358,7 +5507,7 @@ Zero beta and negative eigenvalues are allowed, without division by beta.</p>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">upper_v</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">upper_transitions</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">chunk_size</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.Semiseparable">Semiseparable</span></span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.Semiseparable">Semiseparable</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5392,7 +5541,7 @@ strictly between one and n batches the local work into blocks.</p>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">lower</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">chunk_size</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.SemiseparableTriangular">SemiseparableTriangular</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5418,8 +5567,11 @@ strictly between one and n batches the local work into blocks.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">vector</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">initial_state</span><span class="o">=</span><span class="kc">None</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.structures._semiseparable.operators.StateResponse">StateResponse</span></span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">vector</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">initial_state</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.families.semiseparable.operators.StateResponse">StateResponse</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5470,6 +5622,7 @@ for a boundary query, or omit transitions for the identity. Transposed maps and
                 <code>vector</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5485,6 +5638,7 @@ for a boundary query, or omit transitions for the identity. Transposed maps and
                 <code>initial_state</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5511,7 +5665,7 @@ or <code>(state, k)</code> for k columns. Defaults to zero.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="structax.structures._semiseparable.operators.StateResponse">StateResponse</span></code>
+                  <code><span title="structax.families.semiseparable.operators.StateResponse">StateResponse</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5521,7 +5675,7 @@ or <code>(state, k)</code> for k columns. Defaults to zero.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="structax.structures._semiseparable.operators.StateResponse">StateResponse</span></code>
+                  <code><span title="structax.families.semiseparable.operators.StateResponse">StateResponse</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5556,7 +5710,7 @@ exponential.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">dt</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="n">dt</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Array">Array</span></span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
@@ -5609,6 +5763,7 @@ B̄ = (I − dt A/2)⁻¹ dt B.</p>
                 <code>b</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5624,6 +5779,7 @@ B̄ = (I − dt A/2)⁻¹ dt B.</p>
                 <code>dt</code>
             </td>
             <td>
+                  <code><span title="float">float</span> | <span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5694,7 +5850,7 @@ B̄ = (I − dt A/2)⁻¹ dt B.</p>
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">dt</span>
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span> <span class="n">dt</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="n"><span title="structax.operators.Array">Array</span></span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
@@ -5747,6 +5903,7 @@ when u is constant over each step.</p>
                 <code>b</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5762,6 +5919,7 @@ when u is constant over each step.</p>
                 <code>dt</code>
             </td>
             <td>
+                  <code><span title="float">float</span> | <span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5821,7 +5979,7 @@ when u is constant over each step.</p>
   </span>
 
 <a href="#structax.state_space.van_loan_step" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">van_loan_step</span> <span class="o">=</span> <span class="n"><span title="structax.api.domain_functions.domain_function">domain_function</span></span><span class="p">(</span><span class="n"><span title="structax.structures.lti_state_space.algorithms.van_loan_step">checked_van_loan_step</span></span><span class="p">)</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">van_loan_step</span> <span class="o">=</span> <span class="n"><span title="structax.api.domain_functions.domain_function">domain_function</span></span><span class="p">(</span><span class="n"><span title="structax.families.lti_state_space.algorithms.van_loan_step">checked_van_loan_step</span></span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">

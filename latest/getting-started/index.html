@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/getting-started/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/getting-started/">
       
       
       
@@ -541,10 +541,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#write-the-model-once" class="md-nav__link">
+  <a href="#a-gaussian-likelihood" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Write the model once
+        A Gaussian likelihood
       </span>
     </span>
   </a>
@@ -607,10 +607,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#answers-that-fail-loudly" class="md-nav__link">
+  <a href="#statuses-of-failed-answers" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Answers that fail loudly
+        Statuses of failed answers
       </span>
     </span>
   </a>
@@ -2925,10 +2925,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#write-the-model-once" class="md-nav__link">
+  <a href="#a-gaussian-likelihood" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Write the model once
+        A Gaussian likelihood
       </span>
     </span>
   </a>
@@ -2991,10 +2991,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#answers-that-fail-loudly" class="md-nav__link">
+  <a href="#statuses-of-failed-answers" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Answers that fail loudly
+        Statuses of failed answers
       </span>
     </span>
   </a>
@@ -3052,25 +3052,26 @@
 
 
 <h1 id="get-started">Get started<a class="headerlink" href="#get-started" title="Permanent link">&para;</a></h1>
-<p>This page writes a Gaussian model once, runs it on three structured covariance
-matrices, differentiates it, and reads what Structax did. It takes about fifteen
-minutes.</p>
+<p>This page computes the terms of a Gaussian log-likelihood for three structured
+covariance matrices, differentiates the result with respect to a parameter, and
+inspects the plan that Structax chose.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <p>Structax needs Python 3.11 or later and JAX.</p>
 <div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>structax
 </code></pre></div>
-<p>On an NVIDIA GPU, install a CUDA-enabled JAX build alongside Structax. Structax depends
-only on <code>jax</code>, so an existing GPU or TPU installation is never overwritten:</p>
+<p>On an NVIDIA GPU, install a CUDA-enabled JAX build alongside Structax. Structax requires
+<code>jax</code> without an accelerator extra, so pip keeps an existing GPU or TPU build of JAX
+that satisfies the version requirement:</p>
 <div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"jax[cuda12]"</span><span class="w"> </span>structax
 </code></pre></div>
 <p>Optional integrations are extras: <code>structax[torch]</code> for PyTorch, and <code>structax[flax]</code>,
-<code>structax[equinox]</code> and <code>structax[lineax]</code> for those JAX libraries. Every example here
-enables 64-bit JAX, which float64 and complex128 inputs need.</p>
-<h2 id="write-the-model-once">Write the model once<a class="headerlink" href="#write-the-model-once" title="Permanent link">&para;</a></h2>
+<code>structax[equinox]</code> and <code>structax[lineax]</code> for those JAX libraries. The examples on
+this page enable 64-bit JAX, which float64 and complex128 inputs need.</p>
+<h2 id="a-gaussian-likelihood">A Gaussian likelihood<a class="headerlink" href="#a-gaussian-likelihood" title="Permanent link">&para;</a></h2>
 <p>A Gaussian model <span class="arithmatex">\(y \sim \mathcal N(0, K)\)</span> needs <span class="arithmatex">\(K^{-1} y\)</span> and <span class="arithmatex">\(\log\det K\)</span> for its
-likelihood, and <span class="arithmatex">\(\operatorname{diag}(K^{-1})\)</span> for its posterior variances. Keep both the
-operator structure and the queries inside <code>@stx.compute</code>: regular arrays go in, regular
-arrays come out. <code>stx.inv(K)</code> is an expression, not a computed inverse: <code>K_inv @ y</code>
+likelihood, and <span class="arithmatex">\(\operatorname{diag}(K^{-1})\)</span> for its posterior variances. The operator
+and the queries go inside <code>@stx.compute</code>, which takes and returns ordinary arrays.
+<code>stx.inv(K)</code> is an expression, not a computed inverse: <code>K_inv @ y</code>
 asks for a solve, and <code>stx.diagonal(K_inv)</code> for the diagonal of the inverse.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3111,7 +3112,7 @@ asks for a solve, and <code>stx.diagonal(K_inv)</code> for the diagonal of the i
 </details>
 <p><code>stx.positive_definite</code> is a promise: Structax takes it on trust, uses it to choose
 algorithms, and reports a false one when the plan's work checks it. The 1,000 × 1,000
-matrix is never formed. The plan applies the Woodbury identity and the matrix
+matrix is not formed. The plan applies the Woodbury identity and the matrix
 determinant lemma, and factors only the 10 × 10 matrix <span class="arithmatex">\(I + U^{\mathsf T} D^{-1} U\)</span>,
 which all three queries share.</p>
 <h2 id="swap-the-structure">Swap the structure<a class="headerlink" href="#swap-the-structure" title="Permanent link">&para;</a></h2>
@@ -3166,9 +3167,9 @@ same three queries:</p>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>block tridiagonal   2000  3930.244130
 </code></pre></div>
 <p>For the Kronecker product <span class="arithmatex">\(A \otimes B\)</span>, the plan factors the 40 × 40 and 50 × 50
-factors and never the 2,000 × 2,000 product. For the block-tridiagonal matrix, it runs
-one block Cholesky factorization and reads the variances by selected inversion. The
-<a href="../guide/operators-and-queries/">operators guide</a> lists every structure, and
+factors and does not form the 2,000 × 2,000 product. For the block-tridiagonal matrix,
+it runs one block Cholesky factorization and reads the variances by selected inversion. The
+<a href="../guide/operators-and-queries/">operators guide</a> lists the structures, and
 <a href="../guide/tensors-and-networks/">tensors and networks</a> shows how to write your own as a
 contraction.</p>
 <h2 id="differentiate-it">Differentiate it<a class="headerlink" href="#differentiate-it" title="Permanent link">&para;</a></h2>
@@ -3220,10 +3221,10 @@ matrix keeps the positive definite base that the determinant lemma needs.
 <a href="../guide/derivatives/">Derivatives</a> covers forward mode, PyTorch and the derivative
 plans.</p>
 <h2 id="planning-happens-once-at-trace-time">Planning happens once, at trace time<a class="headerlink" href="#planning-happens-once-at-trace-time" title="Permanent link">&para;</a></h2>
-<p>A plan depends only on the structure of the queries and the promises, never on the
-numbers. Under <code>jax.jit</code>, Structax plans while JAX traces the function, and later calls
-with new numbers run only the compiled program. <code>stx.record_plans()</code> counts the plans
-made inside its block:</p>
+<p>A plan depends on the structure of the queries, the shapes and dtypes of the arrays,
+the promises and the limits. It does not depend on the array values. Under <code>jax.jit</code>,
+Structax plans while JAX traces the function, and later calls with new numbers run only
+the compiled program. <code>stx.record_plans()</code> counts the plans made inside its block:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3252,8 +3253,10 @@ made inside its block:</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>1 plan for 10 calls
 </code></pre></div>
-<p>The compiled program contains the factorizations and nothing else, so a training loop
-pays for planning once. The same holds for <code>@torch.compile</code> over <code>@stx.compute</code>; see
+<p>The compiled program contains the factorizations, the evaluation of each query and the
+run-time checks, which appear as the <code>checks</code> stage in the next section. Planning runs
+once per trace, so a training loop with fixed shapes and dtypes plans once. The same
+holds for <code>@torch.compile</code> over <code>@stx.compute</code>; see
 <a href="../guide/frameworks-and-backends/">frameworks and backends</a>.</p>
 <h2 id="see-what-it-did">See what it did<a class="headerlink" href="#see-what-it-did" title="Permanent link">&para;</a></h2>
 <p>A function decorated with <code>@stx.compute</code> can show its plan without running it.
@@ -3284,20 +3287,27 @@ share; <code>.cost(...)</code> gives the work of each stage, counted from the sh
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>          cholesky  (intermediate of K)  [shared by solve(K, y), logdet(K), diagonal(inv(K))]
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>            materialize_dense  (intermediate of K)  [shared by solve(K, y), logdet(K), diagonal(inv(K))]
 <a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>stage            |  flops | stored entries | depth
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>factor           | 240839 |          36612 |    25
-<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>solve(K, y)      |  48624 |          10370 |    29
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>factor           | 242839 |          38613 |    26
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>solve(K, y)      |  48624 |          10369 |    29
 <a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>logdet(K)        |  10074 |           4063 |    34
 <a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>diagonal(inv(K)) | 452000 |          74000 |    10
-<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>checks           | 164084 |          64115 |   112
+<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>checks           | 168089 |          48113 |   110
 </code></pre></div>
 <p>One Cholesky factorization of the 10 × 10 core serves the solve, the log determinant
 and the variances. A dense Cholesky factorization of <span class="arithmatex">\(K\)</span> alone would take
-<span class="arithmatex">\(n^3 / 3 \approx 2.7 \times 10^9\)</span> flops. <code>.diagram(...)</code> draws the program, and
+<span class="arithmatex">\(n^3 / 3 \approx 2.7 \times 10^9\)</span> flops. Most of the <code>checks</code> stage is the residual check
+of the solve, which the default <code>verify_residuals=True</code> enables and
+<a href="../guide/results-and-failures/#what-a-solve-checks">results and failures</a> defines.
+<code>.diagram(...)</code> draws the program as a graph of kernels, and <code>.program(...)</code> prints it
+as SSA text, one kernel instruction per line, with the check instructions omitted;
+<code>gaussian_terms.plan(K, y).program(checks="full")</code> includes them.
+<a href="../guide/planning-and-limits/#the-program-as-text">Planning and limits</a> shows an
+example and states the scope of this experimental display, and
 <a href="../concepts/how-it-works/">how it works</a> explains how the plan is chosen.</p>
 <h2 id="when-there-is-no-cheap-plan">When there is no cheap plan<a class="headerlink" href="#when-there-is-no-cheap-plan" title="Permanent link">&para;</a></h2>
-<p>By default a plan may form no matrix larger than your largest input array. When no plan
-fits, Structax refuses before running anything and lists what would work. A sparse
-matrix with no promises can be applied, but not factored without forming it:</p>
+<p>By default a plan may form no matrix with more entries than the largest input array.
+When no plan fits, Structax refuses before running anything and lists what would work.
+A sparse matrix with no promises can be applied, but not factored without forming it:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>
@@ -3322,13 +3332,13 @@ matrix with no promises can be applied, but not factored without forming it:</p>
 <a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>           stx.assume(A, stx.positive_definite) with method=stx.CG() (also Chebyshev, FlexibleCG, BlockCG)
 <a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>           stx.assume(A, stx.hermitian) with method=stx.MINRES()
 </code></pre></div>
-<p>Each option has been tried by the planner. Structax never switches to an iterative
-method, adds jitter or forms the matrix on its own; you choose.
+<p>The planner has tried each listed option. It does not switch to an iterative method,
+add jitter or form the matrix unless the call requests it.
 <a href="../guide/planning-and-limits/">Planning and limits</a> follows the fourth option.</p>
-<h2 id="answers-that-fail-loudly">Answers that fail loudly<a class="headerlink" href="#answers-that-fail-loudly" title="Permanent link">&para;</a></h2>
-<p><code>stx.compute</code> returns values, and a failed answer is NaN, never a plausible wrong
-number. <code>stx.results</code> returns each value with a status that says why it failed, and
-<code>errors="raise"</code> raises instead. Here the promise of a positive definite diagonal is
+<h2 id="statuses-of-failed-answers">Statuses of failed answers<a class="headerlink" href="#statuses-of-failed-answers" title="Permanent link">&para;</a></h2>
+<p><code>stx.compute</code> returns NaN for a floating-point answer that fails its checks. <code>stx.results</code>
+returns each value with a status that says why it failed, and <code>errors="raise"</code> raises
+<code>stx.NumericalError</code> instead. Here the promise of a positive definite diagonal is
 false, and the factorization that would rely on it detects that:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3350,7 +3360,7 @@ false, and the factorization that would rely on it detects that:</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>['VIOLATED', 'VIOLATED']
 <a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>VIOLATED
 </code></pre></div>
-<p><a href="../guide/results-and-failures/">Results and failures</a> lists every status and how to
+<p><a href="../guide/results-and-failures/">Results and failures</a> lists the statuses and how to
 handle each one, including inside <code>jax.jit</code>.</p>
 <h2 id="starting-from-a-dense-array">Starting from a dense array<a class="headerlink" href="#starting-from-a-dense-array" title="Permanent link">&para;</a></h2>
 <p>Structax does not find structure in a dense array; you write it. If you already have an
@@ -3372,24 +3382,14 @@ for you to check before you use them.</p>
 <a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>  stx.dense(..., stx.positive_definite)
 </code></pre></div>
 <h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
 <ul>
-<li>
-<p><strong><a href="../examples/">Examples</a></strong></p>
-<p>Worked problems, from Gaussian processes to PDEs, with JAX, Flax, Equinox and
-PyTorch.</p>
-</li>
-<li>
-<p><strong><a href="../guide/operators-and-queries/">Guides</a></strong></p>
-<p>Every operator and query, tensor networks, limits, derivatives, and the other
-libraries.</p>
-</li>
-<li>
-<p><strong><a href="../concepts/how-it-works/">How it works</a></strong></p>
-<p>How a plan is chosen, from the expression to the program that runs.</p>
-</li>
+<li><a href="../examples/">Examples</a>: worked problems, from Gaussian processes to PDEs, with
+  JAX, Flax, Equinox and PyTorch.</li>
+<li><a href="../guide/operators-and-queries/">Guides</a>: operators and queries, tensor networks,
+  limits, derivatives, and the other libraries.</li>
+<li><a href="../concepts/how-it-works/">How it works</a>: how a plan is chosen, from the expression
+  to the program that runs.</li>
 </ul>
-</div>
 
 
 

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/kalman-smoothing/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/kalman-smoothing/">
       
       
       
@@ -3057,17 +3057,18 @@ vector of <span class="arithmatex">\(n d\)</span> numbers. Its posterior is Gaus
 J = \Sigma_{\text{prior}}^{-1} + (I_n \otimes H)^\top (I_n \otimes R^{-1}) (I_n \otimes H)
 \]</div>
 <p>is block tridiagonal: under the Markov dynamics each state interacts only with the
-states just before and after it, and each measurement touches only its own state.
+states immediately before and after it, and each measurement touches only its own state.
 The smoothed means, the marginal variances, the log determinant and posterior draws
 are then queries on <span class="arithmatex">\(J\)</span>. Asked for together, they share one block Cholesky factor,
 and the forward and backward sweeps of that factor are the filter and the smoother.
-You write the model's precision once and never derive the recursions.</p>
+The model is written once, as its precision, and the recursions are not derived by
+hand.</p>
 <p>Each computation below is a function decorated with <code>@stx.compute</code>, written in the
 notation of the equations: <span class="arithmatex">\(J^{-1} b\)</span>, <span class="arithmatex">\(\operatorname{diag}(J^{-1})\)</span>, <span class="arithmatex">\(\log\det J\)</span>.
 It returns plain arrays. Wrapped in <code>jax.jit</code>, its plan is chosen and compiled once,
 and later calls with new data reuse the compiled program.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger problem sizes.</p>
-<p><strong>You'll use:</strong> <code>stx.structures.block_tridiagonal</code>
+<p>The notebook runs on a CPU. A GPU is optional, for larger problem sizes.</p>
+<p>It uses <code>stx.structures.block_tridiagonal</code>
 (<a href="../../reference/structures/">Structures</a>); <code>stx.inv</code>, <code>stx.diagonal</code>, <code>stx.logdet</code>
 and <code>stx.sample</code> (<a href="../../reference/queries/">Queries</a>); <code>@stx.compute</code> with its
 <code>.explain</code> and <code>.diagram</code> (<a href="../../guide/planning-and-limits/">Planning and limits</a>);
@@ -3150,7 +3151,7 @@ Over <span class="arithmatex">\(n = 2000\)</span> steps, <span class="arithmatex
 <a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a>    solve_block_bidiagonal  (the square-root factor of K, adjoint)
 <a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>shapes: (8000,) (8000,) (8000,)
 </code></pre></div>
-<p><strong>What Structax did.</strong> One block Cholesky factor <span class="arithmatex">\(J = LL^\top\)</span>, with <span class="arithmatex">\(L\)</span> block
+<p>One block Cholesky factor <span class="arithmatex">\(J = LL^\top\)</span>, with <span class="arithmatex">\(L\)</span> block
 bidiagonal, serves all four queries in <span class="arithmatex">\(O(n d^3)\)</span>. The smoothed mean is a forward and
 a backward block substitution, the same sweeps a Kalman filter and an RTS smoother
 make. The variances come from the block-tridiagonal inverse recursion, and a posterior
@@ -3306,7 +3307,7 @@ differentiates it through the plan, so a gradient-based optimizer can recover <s
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>L-BFGS converged: True
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>maximum-likelihood q within 20% of the true 0.3: True
 </code></pre></div>
-<p><strong>What Structax did.</strong> The solve and the log determinant share one block Cholesky
+<p>The solve and the log determinant share one block Cholesky
 factor. The gradient is assembled from the derivative rules of the two queries,
 <span class="arithmatex">\(\mathrm{d}\log\det J = \operatorname{tr}(J^{-1}\mathrm{d}J)\)</span> and
 <span class="arithmatex">\(\mathrm{d}(J^{-1}b) = -J^{-1}\,\mathrm{d}J\,J^{-1}b\)</span>, so the backward pass works with

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/sparse-matrices/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/sparse-matrices/">
       
       
       
@@ -3085,8 +3085,8 @@ computes the entries of <span class="arithmatex">\(Q^{-1}\)</span> on the patter
 pass (Erisman and Tinney, 1975; Lin et al., 2011). On a fine grid the factor itself
 fills in, and the last section switches to conjugate gradients, which only multiply
 by <span class="arithmatex">\(Q\)</span>.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for longer sequences or larger meshes.</p>
-<p><strong>You will use:</strong> <code>static_sparse</code> from <code>stx.sparsity</code> with a fixed pattern, or
+<p>The notebook runs on a CPU. A GPU is optional, for larger grids.</p>
+<p>It uses <code>static_sparse</code> from <code>stx.sparsity</code> with a fixed pattern, or
 <a href="../../reference/interop/#structax.interop.scipy.from_scipy_sparse"><code>from_scipy_sparse</code></a>;
 three queries in one <code>stx.compute</code>, written as <span class="arithmatex">\(Q^{-1} y\)</span>, <span class="arithmatex">\(\log\det Q\)</span> and
 <span class="arithmatex">\(\operatorname{diag}(Q^{-1})\)</span>; <code>jax.grad</code> of a log determinant; <code>analyze_sparse</code>
@@ -3336,7 +3336,7 @@ XDiag, that Structax provides for them.</p>
 <li>A. M. Erisman and W. F. Tinney, <em>On computing certain elements of the inverse of a
   sparse matrix</em>, Communications of the ACM 1975.
   <a href="https://doi.org/10.1145/360680.360704">doi:10.1145/360680.360704</a></li>
-<li>Lin Lin, Chao Yang, Juan C. Meza, Jianfeng Lu, Lexing Ying and Weinan E, <em>SelInv—an
+<li>Lin Lin, Chao Yang, Juan C. Meza, Jianfeng Lu, Lexing Ying and Weinan E, <em>SelInv: an
   algorithm for selected inversion of a sparse symmetric matrix</em>, ACM Transactions on
   Mathematical Software 2011.
   <a href="https://doi.org/10.1145/1916461.1916464">doi:10.1145/1916461.1916464</a></li>

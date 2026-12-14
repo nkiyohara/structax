@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/">
       
       
       
@@ -2777,10 +2777,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#start-here" class="md-nav__link">
+  <a href="#introductory-examples" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Start here
+        Introductory examples
       </span>
     </span>
   </a>
@@ -2922,155 +2922,164 @@
 
 <h1 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h1>
 <p>Each example is a complete notebook that solves one problem, checks the answer against
-an independent computation, and draws its figures from its own results. Every page opens
-in Google Colab or downloads as a <code>.ipynb</code>; the page and the notebook come from one
-source. Pages with JAX, Flax, Equinox and PyTorch tabs remember the framework you pick.</p>
-<h2 id="start-here">Start here<a class="headerlink" href="#start-here" title="Permanent link">&para;</a></h2>
-<p>Four problems, four different reasons to reach for Structax.</p>
-<div class="grid cards">
-<ul>
-<li>
-<p><strong><a href="gaussian-processes/">Gaussian processes without a dense Cholesky</a></strong></p>
-<p>Toeplitz, hierarchical, tiled-kernel and Kronecker-plus-low-rank covariances, each
-giving posterior means, variances and gradients from one shared factor instead of
-a dense Cholesky.</p>
-</li>
-<li>
-<p><strong><a href="laplace-uncertainty/">Laplace uncertainty for a trained network</a></strong></p>
-<p>Error bars for a trained network from weight variances and predictive solves that
-share one factorization, without forming the <span class="arithmatex">\(p \times p\)</span> precision.</p>
-</li>
-<li>
-<p><strong><a href="kalman-smoothing/">Kalman smoothing as one block-tridiagonal precision</a></strong></p>
-<p>Means, variances, draws and a differentiable marginal likelihood for a whole
-trajectory, all from one block-tridiagonal factor.</p>
-</li>
-<li>
-<p><strong><a href="poisson/">Poisson's equation with fast sine transforms</a></strong></p>
-<p>A 65,025-unknown heated plate solved exactly by a few sine transforms, where
-conjugate gradients slow down as the grid is refined.</p>
-</li>
-</ul>
-</div>
+an independent computation and draws its figures from its own results. Every page can
+be opened in Google Colab or downloaded as a <code>.ipynb</code> file; the page and the notebook
+are generated from one source. Pages with JAX, Flax, Equinox and PyTorch tabs remember
+the selected framework.</p>
+<h2 id="introductory-examples">Introductory examples<a class="headerlink" href="#introductory-examples" title="Permanent link">&para;</a></h2>
+<p>These four examples show the main kinds of structure that Structax exploits:
+low-rank and Kronecker covariances, curvature of a trained network, block-tridiagonal
+precisions and fast transforms.</p>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="gaussian-processes/">Gaussian processes without a dense Cholesky</a></td>
+<td>Toeplitz, hierarchical, tiled-kernel and Kronecker-plus-low-rank covariances, each giving posterior means, variances and gradients from one shared factor instead of a dense Cholesky.</td>
+</tr>
+<tr>
+<td><a href="laplace-uncertainty/">Laplace uncertainty for a trained network</a></td>
+<td>Error bars for a trained network from weight variances and predictive solves that share one factorization, without forming the <span class="arithmatex">\(p \times p\)</span> precision.</td>
+</tr>
+<tr>
+<td><a href="kalman-smoothing/">Kalman smoothing as one block-tridiagonal precision</a></td>
+<td>Means, variances, draws and a differentiable marginal likelihood for a whole trajectory, all from one block-tridiagonal factor.</td>
+</tr>
+<tr>
+<td><a href="poisson/">Poisson's equation with fast sine transforms</a></td>
+<td>A 65,025-unknown heated plate solved exactly by a few sine transforms, where conjugate gradients slow down as the grid is refined.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="statistics-and-gaussian-processes">Statistics and Gaussian processes<a class="headerlink" href="#statistics-and-gaussian-processes" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
-<ul>
-<li>
-<p><strong><a href="state-space-gp/">Continuous-time Gaussian processes as state-space models</a></strong></p>
-<p>A Matérn process on irregular times in linear time: exact discretization,
-sequential and parallel filters, smoothing across missing data, and bridges.</p>
-</li>
-<li>
-<p><strong><a href="gp-hyperparameters/">Fit Gaussian-process hyperparameters on 10,000 points</a></strong></p>
-<p>Length scale, amplitude and noise by L-BFGS, with every step costing a <span class="arithmatex">\(64 \times 64\)</span>
-core instead of a <span class="arithmatex">\(10{,}000 \times 10{,}000\)</span> matrix. JAX, PyTorch and NumPy / SciPy.</p>
-</li>
-<li>
-<p><strong><a href="gaussian-models/">Gaussian models: mean, variances, draws and evidence</a></strong></p>
-<p>A smoothing spline and a Laplace approximation where the mean, selected-inversion
-variances, draws and log evidence all come from one sparse Cholesky factor.</p>
-</li>
-<li>
-<p><strong><a href="sparse-matrices/">Solves, log determinants and variances of a sparse matrix</a></strong></p>
-<p>The mean, log determinant and every marginal variance of a sparse precision from
-one factor, and conjugate gradients when that factor fills in.</p>
-</li>
-</ul>
-</div>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="state-space-gp/">Continuous-time Gaussian processes as state-space models</a></td>
+<td>A Matérn process on irregular times in linear time: exact discretization, sequential and parallel filters, smoothing across missing data, and bridges.</td>
+</tr>
+<tr>
+<td><a href="gp-hyperparameters/">Fit Gaussian-process hyperparameters on 10,000 points</a></td>
+<td>Length scale, amplitude and noise by L-BFGS, with every step costing a <span class="arithmatex">\(64 \times 64\)</span> core instead of a <span class="arithmatex">\(10{,}000 \times 10{,}000\)</span> matrix. JAX, PyTorch and NumPy / SciPy.</td>
+</tr>
+<tr>
+<td><a href="gaussian-models/">Gaussian models: mean, variances, draws and evidence</a></td>
+<td>A smoothing spline and a Laplace approximation where the mean, selected-inversion variances, draws and log evidence all come from one sparse Cholesky factor.</td>
+</tr>
+<tr>
+<td><a href="sparse-matrices/">Solves, log determinants and variances of a sparse matrix</a></td>
+<td>The mean, log determinant and every marginal variance of a sparse precision from one factor, and conjugate gradients when that factor fills in.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="differential-equations-and-control">Differential equations and control<a class="headerlink" href="#differential-equations-and-control" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
-<ul>
-<li>
-<p><strong><a href="stiff-pdes/">Stiff PDEs and exponential integrators</a></strong></p>
-<p>Exponential time steps for a stiff 2D advection–diffusion–reaction equation, from
-Krylov actions that never form <span class="arithmatex">\(e^{tA}\)</span>, with parameter gradients.</p>
-</li>
-<li>
-<p><strong><a href="lyapunov/">Lyapunov equations and Gramians</a></strong></p>
-<p>Controllability Gramians by Bartels–Stewart and low-rank ADI, without the
-<span class="arithmatex">\(n^2 \times n^2\)</span> system.</p>
-</li>
-<li>
-<p><strong><a href="dynamical-systems-lqr/">Generalized pencils, symplectic flows and differentiable LQR</a></strong></p>
-<p>Damped modes from a generalized eigenproblem, structure-preserving flows, and LQR
-weights tuned with <code>jax.grad</code>.</p>
-</li>
-<li>
-<p><strong><a href="graphs/">Diffusion, resistances and spectral counts on a graph</a></strong></p>
-<p>Heat diffusion by matrix-free Lanczos, effective resistances by selected inversion,
-and eigenvalue counts from sparse inertia.</p>
-</li>
-</ul>
-</div>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="stiff-pdes/">Stiff PDEs and exponential integrators</a></td>
+<td>Exponential time steps for a stiff 2D advection–diffusion–reaction equation, from Krylov actions that do not form <span class="arithmatex">\(e^{tA}\)</span>, with parameter gradients.</td>
+</tr>
+<tr>
+<td><a href="lyapunov/">Lyapunov equations and Gramians</a></td>
+<td>Controllability Gramians by Bartels–Stewart and low-rank ADI, without the <span class="arithmatex">\(n^2 \times n^2\)</span> system.</td>
+</tr>
+<tr>
+<td><a href="dynamical-systems-lqr/">Generalized pencils, symplectic flows and differentiable LQR</a></td>
+<td>Damped modes from a generalized eigenproblem, structure-preserving flows, and LQR weights tuned with <code>jax.grad</code>.</td>
+</tr>
+<tr>
+<td><a href="graphs/">Diffusion, resistances and spectral counts on a graph</a></td>
+<td>Heat diffusion by matrix-free Lanczos, effective resistances by selected inversion, and eigenvalue counts from sparse inertia.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="machine-learning-and-optimization">Machine learning and optimization<a class="headerlink" href="#machine-learning-and-optimization" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
-<ul>
-<li>
-<p><strong><a href="second-order-training/">Train a network with matrix-free Gauss–Newton steps</a></strong></p>
-<p>Conjugate-gradient steps on <span class="arithmatex">\(J^{\mathsf T} J + \lambda I\)</span> that never form the
-curvature matrix, in JAX, Flax, Equinox and PyTorch.</p>
-</li>
-<li>
-<p><strong><a href="state-space-layers/">Train a state-space layer on long sequences</a></strong></p>
-<p>A diagonal state-space layer on 4,096-step sequences, trained through a scan and
-streamed in chunks.</p>
-</li>
-<li>
-<p><strong><a href="structured-layers/">Structured layers and determinants</a></strong></p>
-<p>Kronecker DPPs, LoRA, Monarch, Walsh–Hadamard and RoPE layers applied without being
-formed, and normalizing-flow log determinants in linear time.</p>
-</li>
-<li>
-<p><strong><a href="implicit-differentiation/">Tune a regularizer by differentiating through the optimum</a></strong></p>
-<p>Gradients through an optimum and through an entropic transport plan, each one
-structured solve rather than a backward pass through the iterations.</p>
-</li>
-<li>
-<p><strong><a href="structured-optimization/">Polar steps, Kronecker curvature and streamed recurrences</a></strong></p>
-<p>Orthogonalized updates through the exact polar factor, and natural-gradient steps
-with Kronecker-factored curvature.</p>
-</li>
-<li>
-<p><strong><a href="optimal-transport-bures/">Optimal transport and Bures–Wasserstein geometry</a></strong></p>
-<p>Sinkhorn scaling with a Kronecker Gibbs kernel that is never formed, and implicit
-derivatives of the transport cost.</p>
-</li>
-</ul>
-</div>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="second-order-training/">Train a network with matrix-free Gauss–Newton steps</a></td>
+<td>Conjugate-gradient steps on <span class="arithmatex">\(J^{\mathsf T} J + \lambda I\)</span> without forming the curvature matrix, in JAX, Flax, Equinox and PyTorch.</td>
+</tr>
+<tr>
+<td><a href="state-space-layers/">Train a state-space layer on long sequences</a></td>
+<td>A diagonal state-space layer on 4,096-step sequences, trained through a scan and streamed in chunks.</td>
+</tr>
+<tr>
+<td><a href="structured-layers/">Structured layers and determinants</a></td>
+<td>Kronecker DPPs, LoRA, Monarch, Walsh–Hadamard and RoPE layers applied without being formed, and normalizing-flow log determinants in linear time.</td>
+</tr>
+<tr>
+<td><a href="implicit-differentiation/">Tune a regularizer by differentiating through the optimum</a></td>
+<td>Gradients through an optimum and through an entropic transport plan, each one structured solve rather than a backward pass through the iterations.</td>
+</tr>
+<tr>
+<td><a href="structured-optimization/">Polar steps, Kronecker curvature and streamed recurrences</a></td>
+<td>Orthogonalized updates through the exact polar factor, and natural-gradient steps with Kronecker-factored curvature.</td>
+</tr>
+<tr>
+<td><a href="optimal-transport-bures/">Optimal transport and Bures–Wasserstein geometry</a></td>
+<td>Sinkhorn scaling with a Kronecker Gibbs kernel that is not formed, and implicit derivatives of the transport cost.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="signals-and-tensors">Signals and tensors<a class="headerlink" href="#signals-and-tensors" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
-<ul>
-<li>
-<p><strong><a href="tensor-contractions/">Partial traces and tensor unfoldings</a></strong></p>
-<p>Spectra and entropy of a 40-site spin chain, an operator of order <span class="arithmatex">\(3^{40}\)</span>, from
-its partial traces.</p>
-</li>
-<li>
-<p><strong><a href="tensor-trains/">A Laplacian on a million grid points as a tensor train</a></strong></p>
-<p>Conjugate gradients on a million unknowns, and an exact quadratic form on <span class="arithmatex">\(10^{30}\)</span>
-grid points.</p>
-</li>
-<li>
-<p><strong><a href="deblurring/">Deblur an image with Tikhonov regularization</a></strong></p>
-<p>One Fourier-domain division per regularization strength, swept with <code>jax.vmap</code>.</p>
-</li>
-<li>
-<p><strong><a href="signals/">Nonuniform signals and Hankel maps</a></strong></p>
-<p>Irregular Fourier samples inverted by a superfast Toeplitz solve, and hidden
-frequencies from a Hankel matrix's singular vectors.</p>
-</li>
-<li>
-<p><strong><a href="wavelets-and-sketching/">Wavelets, sparse sketches and randomized trace estimation</a></strong></p>
-<p>Wavelet denoising tuned by Stein's unbiased risk estimate, sketched least squares,
-and Hutchinson, Hutch++ and XTrace estimates of a covariance trace.</p>
-</li>
-<li>
-<p><strong><a href="lineax/">Use Structax operators with Lineax solvers</a></strong></p>
-<p>A Kronecker covariance handed to Lineax's CG, and a Lineax operator brought back
-for a log determinant and variances.</p>
-</li>
-</ul>
-</div>
+<table>
+<thead>
+<tr>
+<th>Example</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="tensor-contractions/">Partial traces and tensor unfoldings</a></td>
+<td>Spectra and entropy of a 40-site spin chain, an operator of order <span class="arithmatex">\(3^{40}\)</span>, from its partial traces.</td>
+</tr>
+<tr>
+<td><a href="tensor-trains/">A Laplacian on a million grid points as a tensor train</a></td>
+<td>Conjugate gradients on a million unknowns, and an exact quadratic form on <span class="arithmatex">\(10^{30}\)</span> grid points.</td>
+</tr>
+<tr>
+<td><a href="deblurring/">Deblur an image with Tikhonov regularization</a></td>
+<td>One Fourier-domain division per regularization strength, swept with <code>jax.vmap</code>.</td>
+</tr>
+<tr>
+<td><a href="signals/">Nonuniform signals and Hankel maps</a></td>
+<td>Irregular Fourier samples inverted by a superfast Toeplitz solve, and hidden frequencies from a Hankel matrix's singular vectors.</td>
+</tr>
+<tr>
+<td><a href="wavelets-and-sketching/">Wavelets, sparse sketches and randomized trace estimation</a></td>
+<td>Wavelet denoising tuned by Stein's unbiased risk estimate, sketched least squares, and Hutchinson, Hutch++ and XTrace estimates of a covariance trace.</td>
+</tr>
+<tr>
+<td><a href="lineax/">Use Structax operators with Lineax solvers</a></td>
+<td>A Kronecker covariance handed to Lineax's CG, and a Lineax operator brought back for a log determinant and variances.</td>
+</tr>
+</tbody>
+</table>
 <p>Examples that use PyTorch, Flax, Equinox or Lineax need the matching extra, as in
 <code>pip install "structax[torch]"</code>.</p>
 

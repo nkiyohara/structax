@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/wavelets-and-sketching/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/wavelets-and-sketching/">
       
       
       
@@ -3071,13 +3071,13 @@ coefficients and costs <span class="arithmatex">\(O(n)\)</span> to apply. A spar
 matrix to a short one while preserving the geometry of its column space. And a
 randomized trace estimator reads the trace of an operator from a handful of products
 with it. Each is an operator here, and each is checked against an exact answer.</p>
-<p><strong>You'll use:</strong> <code>stx.wavelet</code>, <code>sparse_sketch</code> from <code>stx.randomized</code>, <code>stx.kron_sum</code>
+<p>The notebook uses <code>stx.wavelet</code>, <code>sparse_sketch</code> from <code>stx.randomized</code>, <code>stx.kron_sum</code>
 and <code>stx.Limits</code> (<a href="../../reference/operators/">Operators</a>), <code>stx.Hutchinson</code>,
 <code>stx.HutchPP</code> and <code>stx.XTrace</code> (<a href="../../reference/methods/">Methods</a>), <code>stx.inv</code>,
 <code>stx.trace</code> and <code>stx.lstsq</code> (<a href="../../reference/queries/">Queries</a>), and the
 <code>@stx.compute</code> decorator with <code>stx.explain</code> (<a href="../../reference/planning/">Planning</a>).</p>
-<p><strong>Hardware: GPU optional, recommended only for larger sizes.</strong> Every cell runs on a
-CPU, and the sizes are kept small so that the notebook finishes quickly. A Colab GPU
+<p>Every cell runs on a CPU, and the sizes are kept small so that the notebook finishes
+quickly. A GPU is optional. A Colab GPU
 runtime helps when you raise the sizes, as described in the last section.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/concepts/how-it-works/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/concepts/how-it-works/">
       
       
       
@@ -2063,10 +2063,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-an-expression-and-queries" class="md-nav__link">
+  <a href="#1-expression-and-queries" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        1. An expression and queries
+        1. Expression and queries
       </span>
     </span>
   </a>
@@ -2074,10 +2074,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#2-rules-that-could-apply" class="md-nav__link">
+  <a href="#2-candidate-rules" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        2. Rules that could apply
+        2. Candidate rules
       </span>
     </span>
   </a>
@@ -2085,10 +2085,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#3-one-rule-per-goal" class="md-nav__link">
+  <a href="#3-rule-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        3. One rule per goal
+        3. Rule selection
       </span>
     </span>
   </a>
@@ -2096,10 +2096,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#4-one-program" class="md-nav__link">
+  <a href="#4-program-assembly" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        4. One program
+        4. Program assembly
       </span>
     </span>
   </a>
@@ -2107,10 +2107,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#5-run-and-check" class="md-nav__link">
+  <a href="#5-execution-and-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        5. Run and check
+        5. Execution and checks
       </span>
     </span>
   </a>
@@ -2129,10 +2129,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#your-own-rules" class="md-nav__link">
+  <a href="#user-defined-rules" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Your own rules
+        User-defined rules
       </span>
     </span>
   </a>
@@ -2886,10 +2886,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-an-expression-and-queries" class="md-nav__link">
+  <a href="#1-expression-and-queries" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        1. An expression and queries
+        1. Expression and queries
       </span>
     </span>
   </a>
@@ -2897,10 +2897,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#2-rules-that-could-apply" class="md-nav__link">
+  <a href="#2-candidate-rules" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        2. Rules that could apply
+        2. Candidate rules
       </span>
     </span>
   </a>
@@ -2908,10 +2908,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#3-one-rule-per-goal" class="md-nav__link">
+  <a href="#3-rule-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        3. One rule per goal
+        3. Rule selection
       </span>
     </span>
   </a>
@@ -2919,10 +2919,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#4-one-program" class="md-nav__link">
+  <a href="#4-program-assembly" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        4. One program
+        4. Program assembly
       </span>
     </span>
   </a>
@@ -2930,10 +2930,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#5-run-and-check" class="md-nav__link">
+  <a href="#5-execution-and-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        5. Run and check
+        5. Execution and checks
       </span>
     </span>
   </a>
@@ -2952,10 +2952,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#your-own-rules" class="md-nav__link">
+  <a href="#user-defined-rules" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Your own rules
+        User-defined rules
       </span>
     </span>
   </a>
@@ -3046,24 +3046,53 @@
 
 
 <h1 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h1>
-<p>Structax turns an expression and a set of queries into one program, in five steps:</p>
-<ol>
-<li><strong>An expression and queries.</strong> You write the matrix and the quantities you want.</li>
-<li><strong>Rules that could apply.</strong> The planner collects every rule that could meet each goal.</li>
-<li><strong>One rule per goal.</strong> It chooses, for the plan as a whole, the cheapest set of rules
-   that fits your limits, counting shared work once.</li>
-<li><strong>One program.</strong> The chosen rules are recorded as one program of numerical kernels.</li>
-<li><strong>Run and check.</strong> The program runs on your arrays, and each answer is checked.</li>
-</ol>
-<p>The first four steps read only the structure of the expression: which operators it is
-built from, their shapes, and the properties you promised. They never look at the
-numbers in the arrays. That is why a plan can be shown, costed and refused before it
-runs, and why the same plan is reused when the numbers change.</p>
-<p>The page follows one example through the steps: a diagonal plus a low-rank term, with a
-solve and a log determinant. This picture is the whole story.</p>
+<p>Structax turns an expression and a set of queries into one program in five stages.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Input</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Expression and queries</td>
+<td>Operators and the quantities requested of them</td>
+<td>Goals, one per query</td>
+</tr>
+<tr>
+<td>2. Candidate rules</td>
+<td>Goals</td>
+<td>A graph of goals and the rules that could meet them</td>
+</tr>
+<tr>
+<td>3. Rule selection</td>
+<td>The goal graph and the limits</td>
+<td>The cheapest feasible set of rules, with shared work counted once</td>
+</tr>
+<tr>
+<td>4. Program assembly</td>
+<td>The selected rules</td>
+<td>One program of numerical kernels</td>
+</tr>
+<tr>
+<td>5. Execution and checks</td>
+<td>The program and the arrays</td>
+<td>Values with a status for each answer</td>
+</tr>
+</tbody>
+</table>
+<p>The first four stages read only the structure of the expression: the operators it is
+built from, their shapes and the promised properties. They do not read array values.
+A plan can therefore be shown, costed and refused before it runs, and the same plan is
+reused when the values change.</p>
+<p>The page follows one example through the stages: a diagonal plus a low-rank term, with
+a solve and a log determinant. The figure shows the goals, the candidate rules, the
+selected rules and the work they share.</p>
 <p><img alt="The planner's goals, the rules that could meet them, the ones chosen and the work they share" src="../../figures/goal-graph-light.svg#only-light" />
 <img alt="The planner's goals, the rules that could meet them, the ones chosen and the work they share" src="../../figures/goal-graph-dark.svg#only-dark" /></p>
-<h2 id="1-an-expression-and-queries">1. An expression and queries<a class="headerlink" href="#1-an-expression-and-queries" title="Permanent link">&para;</a></h2>
+<h2 id="1-expression-and-queries">1. Expression and queries<a class="headerlink" href="#1-expression-and-queries" title="Permanent link">&para;</a></h2>
 <p>An operator is an expression for a matrix, and a query names a quantity of an operator.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3083,14 +3112,15 @@ solve and a log determinant. This picture is the whole story.</p>
 </code></pre></div>
 <p><code>K</code> is a sum of a diagonal and a product of a 200 × 5 matrix with its adjoint.
 <code>stx.inv(K) @ y</code> is a query: the product of <code>inv(K)</code> with a vector, which Structax
-answers by a solve, never by forming the inverse. The diagonal carries the
-promise <code>positive_definite</code>, which you made and Structax takes on trust.</p>
+answers by a solve without forming the inverse. The diagonal carries the
+promise <code>positive_definite</code>, which Structax accepts without checking the values.</p>
 <p>Expressions use a common normal form for simplifications that always apply: nested
 products are flattened, weights sit on sum terms, and adjoints move to leaves. Other
 equal expressions remain choices for rewrite rules.</p>
-<h2 id="2-rules-that-could-apply">2. Rules that could apply<a class="headerlink" href="#2-rules-that-could-apply" title="Permanent link">&para;</a></h2>
-<p>A rule is one fact of numerical linear algebra, written as a function. There are 910
-of them. This is the rule for solving with a diagonal:</p>
+<h2 id="2-candidate-rules">2. Candidate rules<a class="headerlink" href="#2-candidate-rules" title="Permanent link">&para;</a></h2>
+<p>A rule is one fact of numerical linear algebra, written as a function. The default
+rule set has more than 900; <a href="../rules-and-theorems/">rules and theorems</a> lists them.
+This is the rule for solving with a diagonal:</p>
 <div class="language-py highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nd">@reduction</span><span class="p">(</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">Apply</span><span class="p">,</span> <span class="n">batchable</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">where</span><span class="o">=</span><span class="n">_inverse_of</span><span class="p">(</span><span class="n">Diagonal</span><span class="p">),</span> <span class="n">proof</span><span class="o">=</span><span class="s2">"Structax.Closure.inv_diagonal"</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="p">)</span>
@@ -3120,7 +3150,7 @@ surveys its history, from Woodbury's 1950 report onwards):</p>
 update, and returns another expression for the same matrix. It does not compute
 anything. The new expression contains <code>inv(base)</code> and the inverse of a small matrix,
 and other rules answer those.</p>
-<p>Rules come in seven kinds.</p>
+<p>The default rules are of eight kinds.</p>
 <table>
 <thead>
 <tr>
@@ -3134,6 +3164,11 @@ and other rules answer those.</p>
 <td><code>rewrite</code></td>
 <td>Offers an equal expression</td>
 <td>Woodbury, block elimination</td>
+</tr>
+<tr>
+<td><code>preconditioner</code></td>
+<td>Proposes an approximation whose inverse must have an exact plan</td>
+<td>Jacobi, Chan's circulant approximation</td>
 </tr>
 <tr>
 <td><code>factorization</code></td>
@@ -3184,8 +3219,8 @@ answered through any other. A Kronecker product, the same product written with
 <code>stx.einsum</code>, and a tensor network with the same cut are one class; see
 <a href="../../guide/tensors-and-networks/">Tensors and networks</a>. <code>Limits.search_budget</code> bounds
 the search; an expression with too many alternatives is refused with
-<code>SearchBudgetExceeded</code> and is never silently given a worse plan.</p>
-<h2 id="3-one-rule-per-goal">3. One rule per goal<a class="headerlink" href="#3-one-rule-per-goal" title="Permanent link">&para;</a></h2>
+<code>SearchBudgetExceeded</code> instead of receiving an arbitrary plan.</p>
+<h2 id="3-rule-selection">3. Rule selection<a class="headerlink" href="#3-rule-selection" title="Permanent link">&para;</a></h2>
 <p>Most goals can be met in more than one way. K itself could be formed as a 200 × 200
 matrix and factored, or solved through Woodbury. The work of a rule is the numerical
 routines its body calls, and each routine declares its cost, so every way has a cost in
@@ -3199,6 +3234,15 @@ by several goals is counted once, the solve and log determinant below share the 
 differently. Choosing a program by searching over rewrites and kernels with a cost
 follows <a href="https://doi.org/10.1145/3446632">Barthels, Psarras and Bientinesi, <em>Linnea: Automatic Generation of Efficient
 Linear Algebra Programs</em>, ACM TOMS 2021</a>.</p>
+<p>Two rules can also compute the same intermediate without requesting an explicit
+factorization. For example, a trace and a diagonal can both use the entrywise
+product of a matrix and a transposed factor. The planner follows the original
+array identities through the instructions of each root and proposes a common
+implementation for the users of each repeated expression. It compares the
+assembled programs, including checks, and keeps the original choice on a tie.
+This local search can miss savings that require several simultaneous changes.
+The internal <code>select_dag</code> search can certify the optimum over all generated
+policies when it finishes within its budget.</p>
 <p><code>stx.explain</code> prints the choice as a tree. Each line is a rule and, in parentheses, the
 part of the expression it applies to.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3260,17 +3304,17 @@ a sum, or the square-root factor a factorization produced.</dd>
 <dt><code>[shared by ...]</code>, <code>[shared]</code></dt>
 <dd>Work that several queries use and that runs once.</dd>
 </dl>
-<p>Every rule name is a row of the <a href="../rules-and-theorems/">rules and theorems</a> table, with
-its statement and its Lean theorem.</p>
+<p>The <a href="../rules-and-theorems/">rules and theorems</a> table lists each default rule,
+its statement and any supporting Lean reference.</p>
 <p>When no choice answers a query, planning fails with what is missing and what would
 work. <a href="../../guide/planning-and-limits/">Planning and limits</a> shows these messages.</p>
-<h2 id="4-one-program">4. One program<a class="headerlink" href="#4-one-program" title="Permanent link">&para;</a></h2>
+<h2 id="4-program-assembly">4. Program assembly<a class="headerlink" href="#4-program-assembly" title="Permanent link">&para;</a></h2>
 <p>A rule body is ordinary Python written with the kernels in <code>structax.kernels</code>: <code>matmul</code>,
 <code>cholesky</code>, <code>solve_triangular</code>, <code>fft</code> and about a hundred others. The planner runs each
 chosen body once, on symbolic values that have a shape and a dtype and no numbers, and
 records the kernel calls. The recorded calls of all the chosen rules, joined and with
 duplicates merged, are the program.</p>
-<p>Everything Structax reports is read from this program.</p>
+<p>The reports and checks of a plan are derived from this program.</p>
 <table>
 <thead>
 <tr>
@@ -3296,12 +3340,20 @@ duplicates merged, are the program.</p>
 <td>The instructions of the program, their costs and their checks</td>
 </tr>
 <tr>
+<td><code>Plan.program()</code></td>
+<td>The same instructions as SSA text, for display</td>
+</tr>
+<tr>
 <td>Limits</td>
 <td>A program that forms a matrix over <code>Limits.max_dense_entries</code>, or costs more than <code>Limits.max_flops</code>, is refused</td>
 </tr>
 <tr>
 <td><code>interop.lean.prove</code></td>
-<td>The exact steps of the program, stated and proved for its shapes</td>
+<td>Lean source for supported steps and the remaining proof obligations</td>
+</tr>
+<tr>
+<td><code>interop.lean.plan</code></td>
+<td>Opt-in <a href="../lean-proofs/#verification-paths">verified selection</a> for supported diagonal outputs (experimental)</td>
 </tr>
 </tbody>
 </table>
@@ -3327,164 +3379,202 @@ and outputs named:</p>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>  v0["d: f64[n]"]
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>  v1["U: f64[n, m]"]
 <a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>  v2["y: f64[n]"]
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>  v3["div&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>  v4["constant&lt;br/&gt;-1"]
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>  v5["transpose"]
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>  v6["matmul&lt;br/&gt;m·n FLOPs"]
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>  v7["eye"]
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>  v8["getitem"]
-<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>  v9["div&lt;br/&gt;m·n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
-<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>  v10["matmul&lt;br/&gt;m²·n FLOPs"]:::hot
-<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>  v11["add&lt;br/&gt;m² FLOPs"]
-<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>  v12["cholesky&lt;br/&gt;1/3·m³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]
-<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>  v13["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
-<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>  v14["diagonal&lt;br/&gt;! finite"]
-<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a>  v15["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
-<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>  v16["matmul&lt;br/&gt;m·n FLOPs"]
-<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a>  v17["div&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>  v18["mul&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a>  v19["add&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! residual"]
-<a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a>  v20["constant&lt;br/&gt;2"]
-<a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a>  v21["constant&lt;br/&gt;0"]
-<a id="__codelineno-7-24" name="__codelineno-7-24" href="#__codelineno-7-24"></a>  v22["log&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-7-25" name="__codelineno-7-25" href="#__codelineno-7-25"></a>  v23["sum&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-7-26" name="__codelineno-7-26" href="#__codelineno-7-26"></a>  v24["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
-<a id="__codelineno-7-27" name="__codelineno-7-27" href="#__codelineno-7-27"></a>  v25["abs&lt;br/&gt;m FLOPs"]
-<a id="__codelineno-7-28" name="__codelineno-7-28" href="#__codelineno-7-28"></a>  v26["log&lt;br/&gt;m FLOPs"]
-<a id="__codelineno-7-29" name="__codelineno-7-29" href="#__codelineno-7-29"></a>  v27["sum&lt;br/&gt;m FLOPs"]
-<a id="__codelineno-7-30" name="__codelineno-7-30" href="#__codelineno-7-30"></a>  v28["mul&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
-<a id="__codelineno-7-31" name="__codelineno-7-31" href="#__codelineno-7-31"></a>  v29["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved&lt;br/&gt;! finite"]
-<a id="__codelineno-7-32" name="__codelineno-7-32" href="#__codelineno-7-32"></a>  v30["solve"]
-<a id="__codelineno-7-33" name="__codelineno-7-33" href="#__codelineno-7-33"></a>  v31["logdet"]
-<a id="__codelineno-7-34" name="__codelineno-7-34" href="#__codelineno-7-34"></a>  v2 --&gt; v3
-<a id="__codelineno-7-35" name="__codelineno-7-35" href="#__codelineno-7-35"></a>  v0 --&gt; v3
-<a id="__codelineno-7-36" name="__codelineno-7-36" href="#__codelineno-7-36"></a>  v1 --&gt; v5
-<a id="__codelineno-7-37" name="__codelineno-7-37" href="#__codelineno-7-37"></a>  v5 --&gt; v6
-<a id="__codelineno-7-38" name="__codelineno-7-38" href="#__codelineno-7-38"></a>  v3 --&gt; v6
-<a id="__codelineno-7-39" name="__codelineno-7-39" href="#__codelineno-7-39"></a>  v0 --&gt; v8
-<a id="__codelineno-7-40" name="__codelineno-7-40" href="#__codelineno-7-40"></a>  v1 --&gt; v9
-<a id="__codelineno-7-41" name="__codelineno-7-41" href="#__codelineno-7-41"></a>  v8 --&gt; v9
-<a id="__codelineno-7-42" name="__codelineno-7-42" href="#__codelineno-7-42"></a>  v5 --&gt; v10
-<a id="__codelineno-7-43" name="__codelineno-7-43" href="#__codelineno-7-43"></a>  v9 --&gt; v10
-<a id="__codelineno-7-44" name="__codelineno-7-44" href="#__codelineno-7-44"></a>  v7 --&gt; v11
-<a id="__codelineno-7-45" name="__codelineno-7-45" href="#__codelineno-7-45"></a>  v10 --&gt; v11
-<a id="__codelineno-7-46" name="__codelineno-7-46" href="#__codelineno-7-46"></a>  v11 --&gt; v12
-<a id="__codelineno-7-47" name="__codelineno-7-47" href="#__codelineno-7-47"></a>  v12 --&gt; v13
-<a id="__codelineno-7-48" name="__codelineno-7-48" href="#__codelineno-7-48"></a>  v6 --&gt; v13
-<a id="__codelineno-7-49" name="__codelineno-7-49" href="#__codelineno-7-49"></a>  v12 --&gt; v14
-<a id="__codelineno-7-50" name="__codelineno-7-50" href="#__codelineno-7-50"></a>  v12 --&gt; v15
-<a id="__codelineno-7-51" name="__codelineno-7-51" href="#__codelineno-7-51"></a>  v13 --&gt; v15
-<a id="__codelineno-7-52" name="__codelineno-7-52" href="#__codelineno-7-52"></a>  v1 --&gt; v16
-<a id="__codelineno-7-53" name="__codelineno-7-53" href="#__codelineno-7-53"></a>  v15 --&gt; v16
-<a id="__codelineno-7-54" name="__codelineno-7-54" href="#__codelineno-7-54"></a>  v16 --&gt; v17
-<a id="__codelineno-7-55" name="__codelineno-7-55" href="#__codelineno-7-55"></a>  v0 --&gt; v17
-<a id="__codelineno-7-56" name="__codelineno-7-56" href="#__codelineno-7-56"></a>  v4 --&gt; v18
-<a id="__codelineno-7-57" name="__codelineno-7-57" href="#__codelineno-7-57"></a>  v17 --&gt; v18
-<a id="__codelineno-7-58" name="__codelineno-7-58" href="#__codelineno-7-58"></a>  v3 --&gt; v19
-<a id="__codelineno-7-59" name="__codelineno-7-59" href="#__codelineno-7-59"></a>  v18 --&gt; v19
-<a id="__codelineno-7-60" name="__codelineno-7-60" href="#__codelineno-7-60"></a>  v0 --&gt; v22
-<a id="__codelineno-7-61" name="__codelineno-7-61" href="#__codelineno-7-61"></a>  v22 --&gt; v23
-<a id="__codelineno-7-62" name="__codelineno-7-62" href="#__codelineno-7-62"></a>  v21 --&gt; v24
-<a id="__codelineno-7-63" name="__codelineno-7-63" href="#__codelineno-7-63"></a>  v23 --&gt; v24
-<a id="__codelineno-7-64" name="__codelineno-7-64" href="#__codelineno-7-64"></a>  v14 --&gt; v25
-<a id="__codelineno-7-65" name="__codelineno-7-65" href="#__codelineno-7-65"></a>  v25 --&gt; v26
-<a id="__codelineno-7-66" name="__codelineno-7-66" href="#__codelineno-7-66"></a>  v26 --&gt; v27
-<a id="__codelineno-7-67" name="__codelineno-7-67" href="#__codelineno-7-67"></a>  v20 --&gt; v28
-<a id="__codelineno-7-68" name="__codelineno-7-68" href="#__codelineno-7-68"></a>  v27 --&gt; v28
-<a id="__codelineno-7-69" name="__codelineno-7-69" href="#__codelineno-7-69"></a>  v24 --&gt; v29
-<a id="__codelineno-7-70" name="__codelineno-7-70" href="#__codelineno-7-70"></a>  v28 --&gt; v29
-<a id="__codelineno-7-71" name="__codelineno-7-71" href="#__codelineno-7-71"></a>  v19 --&gt; v30
-<a id="__codelineno-7-72" name="__codelineno-7-72" href="#__codelineno-7-72"></a>  v29 --&gt; v31
-<a id="__codelineno-7-73" name="__codelineno-7-73" href="#__codelineno-7-73"></a>  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>  v3["isfinite&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>  v4["constant&lt;br/&gt;0"]
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>  v5["ne&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>  v6["logical_and&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>  v7["constant&lt;br/&gt;1"]
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>  v8["where&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>  v9["div&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>  v10["gt&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>  v11["constant&lt;br/&gt;-1"]
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>  v12["transpose"]
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>  v13["matmul&lt;br/&gt;m·n FLOPs"]
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>  v14["eye"]
+<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a>  v15["getitem"]
+<a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>  v16["div&lt;br/&gt;m·n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
+<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a>  v17["matmul&lt;br/&gt;m²·n FLOPs"]:::hot
+<a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>  v18["add&lt;br/&gt;m² FLOPs"]
+<a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a>  v19["cholesky&lt;br/&gt;1/3·m³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]
+<a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a>  v20["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
+<a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a>  v21["diagonal&lt;br/&gt;! finite"]
+<a id="__codelineno-7-24" name="__codelineno-7-24" href="#__codelineno-7-24"></a>  v22["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
+<a id="__codelineno-7-25" name="__codelineno-7-25" href="#__codelineno-7-25"></a>  v23["matmul&lt;br/&gt;m·n FLOPs"]
+<a id="__codelineno-7-26" name="__codelineno-7-26" href="#__codelineno-7-26"></a>  v24["div&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-27" name="__codelineno-7-27" href="#__codelineno-7-27"></a>  v25["mul&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-28" name="__codelineno-7-28" href="#__codelineno-7-28"></a>  v26["add&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! residual"]
+<a id="__codelineno-7-29" name="__codelineno-7-29" href="#__codelineno-7-29"></a>  v27["constant&lt;br/&gt;2"]
+<a id="__codelineno-7-30" name="__codelineno-7-30" href="#__codelineno-7-30"></a>  v28["constant&lt;br/&gt;0"]
+<a id="__codelineno-7-31" name="__codelineno-7-31" href="#__codelineno-7-31"></a>  v29["where&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-32" name="__codelineno-7-32" href="#__codelineno-7-32"></a>  v30["log&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-33" name="__codelineno-7-33" href="#__codelineno-7-33"></a>  v31["sum&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-7-34" name="__codelineno-7-34" href="#__codelineno-7-34"></a>  v32["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
+<a id="__codelineno-7-35" name="__codelineno-7-35" href="#__codelineno-7-35"></a>  v33["abs&lt;br/&gt;m FLOPs"]
+<a id="__codelineno-7-36" name="__codelineno-7-36" href="#__codelineno-7-36"></a>  v34["log&lt;br/&gt;m FLOPs"]
+<a id="__codelineno-7-37" name="__codelineno-7-37" href="#__codelineno-7-37"></a>  v35["sum&lt;br/&gt;m FLOPs"]
+<a id="__codelineno-7-38" name="__codelineno-7-38" href="#__codelineno-7-38"></a>  v36["mul&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
+<a id="__codelineno-7-39" name="__codelineno-7-39" href="#__codelineno-7-39"></a>  v37["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved&lt;br/&gt;! finite"]
+<a id="__codelineno-7-40" name="__codelineno-7-40" href="#__codelineno-7-40"></a>  v38["solve"]
+<a id="__codelineno-7-41" name="__codelineno-7-41" href="#__codelineno-7-41"></a>  v39["logdet"]
+<a id="__codelineno-7-42" name="__codelineno-7-42" href="#__codelineno-7-42"></a>  v0 --&gt; v3
+<a id="__codelineno-7-43" name="__codelineno-7-43" href="#__codelineno-7-43"></a>  v0 --&gt; v5
+<a id="__codelineno-7-44" name="__codelineno-7-44" href="#__codelineno-7-44"></a>  v4 --&gt; v5
+<a id="__codelineno-7-45" name="__codelineno-7-45" href="#__codelineno-7-45"></a>  v3 --&gt; v6
+<a id="__codelineno-7-46" name="__codelineno-7-46" href="#__codelineno-7-46"></a>  v5 --&gt; v6
+<a id="__codelineno-7-47" name="__codelineno-7-47" href="#__codelineno-7-47"></a>  v6 --&gt; v8
+<a id="__codelineno-7-48" name="__codelineno-7-48" href="#__codelineno-7-48"></a>  v0 --&gt; v8
+<a id="__codelineno-7-49" name="__codelineno-7-49" href="#__codelineno-7-49"></a>  v7 --&gt; v8
+<a id="__codelineno-7-50" name="__codelineno-7-50" href="#__codelineno-7-50"></a>  v2 --&gt; v9
+<a id="__codelineno-7-51" name="__codelineno-7-51" href="#__codelineno-7-51"></a>  v8 --&gt; v9
+<a id="__codelineno-7-52" name="__codelineno-7-52" href="#__codelineno-7-52"></a>  v0 --&gt; v10
+<a id="__codelineno-7-53" name="__codelineno-7-53" href="#__codelineno-7-53"></a>  v4 --&gt; v10
+<a id="__codelineno-7-54" name="__codelineno-7-54" href="#__codelineno-7-54"></a>  v1 --&gt; v12
+<a id="__codelineno-7-55" name="__codelineno-7-55" href="#__codelineno-7-55"></a>  v12 --&gt; v13
+<a id="__codelineno-7-56" name="__codelineno-7-56" href="#__codelineno-7-56"></a>  v9 --&gt; v13
+<a id="__codelineno-7-57" name="__codelineno-7-57" href="#__codelineno-7-57"></a>  v8 --&gt; v15
+<a id="__codelineno-7-58" name="__codelineno-7-58" href="#__codelineno-7-58"></a>  v1 --&gt; v16
+<a id="__codelineno-7-59" name="__codelineno-7-59" href="#__codelineno-7-59"></a>  v15 --&gt; v16
+<a id="__codelineno-7-60" name="__codelineno-7-60" href="#__codelineno-7-60"></a>  v12 --&gt; v17
+<a id="__codelineno-7-61" name="__codelineno-7-61" href="#__codelineno-7-61"></a>  v16 --&gt; v17
+<a id="__codelineno-7-62" name="__codelineno-7-62" href="#__codelineno-7-62"></a>  v14 --&gt; v18
+<a id="__codelineno-7-63" name="__codelineno-7-63" href="#__codelineno-7-63"></a>  v17 --&gt; v18
+<a id="__codelineno-7-64" name="__codelineno-7-64" href="#__codelineno-7-64"></a>  v18 --&gt; v19
+<a id="__codelineno-7-65" name="__codelineno-7-65" href="#__codelineno-7-65"></a>  v19 --&gt; v20
+<a id="__codelineno-7-66" name="__codelineno-7-66" href="#__codelineno-7-66"></a>  v13 --&gt; v20
+<a id="__codelineno-7-67" name="__codelineno-7-67" href="#__codelineno-7-67"></a>  v19 --&gt; v21
+<a id="__codelineno-7-68" name="__codelineno-7-68" href="#__codelineno-7-68"></a>  v19 --&gt; v22
+<a id="__codelineno-7-69" name="__codelineno-7-69" href="#__codelineno-7-69"></a>  v20 --&gt; v22
+<a id="__codelineno-7-70" name="__codelineno-7-70" href="#__codelineno-7-70"></a>  v1 --&gt; v23
+<a id="__codelineno-7-71" name="__codelineno-7-71" href="#__codelineno-7-71"></a>  v22 --&gt; v23
+<a id="__codelineno-7-72" name="__codelineno-7-72" href="#__codelineno-7-72"></a>  v23 --&gt; v24
+<a id="__codelineno-7-73" name="__codelineno-7-73" href="#__codelineno-7-73"></a>  v8 --&gt; v24
+<a id="__codelineno-7-74" name="__codelineno-7-74" href="#__codelineno-7-74"></a>  v11 --&gt; v25
+<a id="__codelineno-7-75" name="__codelineno-7-75" href="#__codelineno-7-75"></a>  v24 --&gt; v25
+<a id="__codelineno-7-76" name="__codelineno-7-76" href="#__codelineno-7-76"></a>  v9 --&gt; v26
+<a id="__codelineno-7-77" name="__codelineno-7-77" href="#__codelineno-7-77"></a>  v25 --&gt; v26
+<a id="__codelineno-7-78" name="__codelineno-7-78" href="#__codelineno-7-78"></a>  v10 --&gt; v29
+<a id="__codelineno-7-79" name="__codelineno-7-79" href="#__codelineno-7-79"></a>  v0 --&gt; v29
+<a id="__codelineno-7-80" name="__codelineno-7-80" href="#__codelineno-7-80"></a>  v7 --&gt; v29
+<a id="__codelineno-7-81" name="__codelineno-7-81" href="#__codelineno-7-81"></a>  v29 --&gt; v30
+<a id="__codelineno-7-82" name="__codelineno-7-82" href="#__codelineno-7-82"></a>  v30 --&gt; v31
+<a id="__codelineno-7-83" name="__codelineno-7-83" href="#__codelineno-7-83"></a>  v28 --&gt; v32
+<a id="__codelineno-7-84" name="__codelineno-7-84" href="#__codelineno-7-84"></a>  v31 --&gt; v32
+<a id="__codelineno-7-85" name="__codelineno-7-85" href="#__codelineno-7-85"></a>  v21 --&gt; v33
+<a id="__codelineno-7-86" name="__codelineno-7-86" href="#__codelineno-7-86"></a>  v33 --&gt; v34
+<a id="__codelineno-7-87" name="__codelineno-7-87" href="#__codelineno-7-87"></a>  v34 --&gt; v35
+<a id="__codelineno-7-88" name="__codelineno-7-88" href="#__codelineno-7-88"></a>  v27 --&gt; v36
+<a id="__codelineno-7-89" name="__codelineno-7-89" href="#__codelineno-7-89"></a>  v35 --&gt; v36
+<a id="__codelineno-7-90" name="__codelineno-7-90" href="#__codelineno-7-90"></a>  v32 --&gt; v37
+<a id="__codelineno-7-91" name="__codelineno-7-91" href="#__codelineno-7-91"></a>  v36 --&gt; v37
+<a id="__codelineno-7-92" name="__codelineno-7-92" href="#__codelineno-7-92"></a>  v26 --&gt; v38
+<a id="__codelineno-7-93" name="__codelineno-7-93" href="#__codelineno-7-93"></a>  v37 --&gt; v39
+<a id="__codelineno-7-94" name="__codelineno-7-94" href="#__codelineno-7-94"></a>  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 </code></pre></div>
 <p>Rendered:</p>
 <pre class="mermaid"><code>flowchart LR
   v0["d: f64[n]"]
   v1["U: f64[n, m]"]
   v2["y: f64[n]"]
-  v3["div&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
-  v4["constant&lt;br/&gt;-1"]
-  v5["transpose"]
-  v6["matmul&lt;br/&gt;m·n FLOPs"]
-  v7["eye"]
-  v8["getitem"]
-  v9["div&lt;br/&gt;m·n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
-  v10["matmul&lt;br/&gt;m²·n FLOPs"]:::hot
-  v11["add&lt;br/&gt;m² FLOPs"]
-  v12["cholesky&lt;br/&gt;1/3·m³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]
-  v13["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
-  v14["diagonal&lt;br/&gt;! finite"]
-  v15["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
-  v16["matmul&lt;br/&gt;m·n FLOPs"]
-  v17["div&lt;br/&gt;n FLOPs"]
-  v18["mul&lt;br/&gt;n FLOPs"]
-  v19["add&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! residual"]
-  v20["constant&lt;br/&gt;2"]
-  v21["constant&lt;br/&gt;0"]
-  v22["log&lt;br/&gt;n FLOPs"]
-  v23["sum&lt;br/&gt;n FLOPs"]
-  v24["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
-  v25["abs&lt;br/&gt;m FLOPs"]
-  v26["log&lt;br/&gt;m FLOPs"]
-  v27["sum&lt;br/&gt;m FLOPs"]
-  v28["mul&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
-  v29["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved&lt;br/&gt;! finite"]
-  v30["solve"]
-  v31["logdet"]
-  v2 --&gt; v3
+  v3["isfinite&lt;br/&gt;n FLOPs"]
+  v4["constant&lt;br/&gt;0"]
+  v5["ne&lt;br/&gt;n FLOPs"]
+  v6["logical_and&lt;br/&gt;n FLOPs"]
+  v7["constant&lt;br/&gt;1"]
+  v8["where&lt;br/&gt;n FLOPs"]
+  v9["div&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
+  v10["gt&lt;br/&gt;n FLOPs"]
+  v11["constant&lt;br/&gt;-1"]
+  v12["transpose"]
+  v13["matmul&lt;br/&gt;m·n FLOPs"]
+  v14["eye"]
+  v15["getitem"]
+  v16["div&lt;br/&gt;m·n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite"]
+  v17["matmul&lt;br/&gt;m²·n FLOPs"]:::hot
+  v18["add&lt;br/&gt;m² FLOPs"]
+  v19["cholesky&lt;br/&gt;1/3·m³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]
+  v20["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
+  v21["diagonal&lt;br/&gt;! finite"]
+  v22["solve_triangular&lt;br/&gt;m² FLOPs&lt;br/&gt;! unresolved"]
+  v23["matmul&lt;br/&gt;m·n FLOPs"]
+  v24["div&lt;br/&gt;n FLOPs"]
+  v25["mul&lt;br/&gt;n FLOPs"]
+  v26["add&lt;br/&gt;n FLOPs&lt;br/&gt;! unresolved&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! residual"]
+  v27["constant&lt;br/&gt;2"]
+  v28["constant&lt;br/&gt;0"]
+  v29["where&lt;br/&gt;n FLOPs"]
+  v30["log&lt;br/&gt;n FLOPs"]
+  v31["sum&lt;br/&gt;n FLOPs"]
+  v32["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
+  v33["abs&lt;br/&gt;m FLOPs"]
+  v34["log&lt;br/&gt;m FLOPs"]
+  v35["sum&lt;br/&gt;m FLOPs"]
+  v36["mul&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved"]
+  v37["add&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! unresolved&lt;br/&gt;! finite"]
+  v38["solve"]
+  v39["logdet"]
   v0 --&gt; v3
-  v1 --&gt; v5
-  v5 --&gt; v6
+  v0 --&gt; v5
+  v4 --&gt; v5
   v3 --&gt; v6
+  v5 --&gt; v6
+  v6 --&gt; v8
   v0 --&gt; v8
-  v1 --&gt; v9
+  v7 --&gt; v8
+  v2 --&gt; v9
   v8 --&gt; v9
-  v5 --&gt; v10
-  v9 --&gt; v10
-  v7 --&gt; v11
-  v10 --&gt; v11
-  v11 --&gt; v12
+  v0 --&gt; v10
+  v4 --&gt; v10
+  v1 --&gt; v12
   v12 --&gt; v13
-  v6 --&gt; v13
-  v12 --&gt; v14
-  v12 --&gt; v15
-  v13 --&gt; v15
+  v9 --&gt; v13
+  v8 --&gt; v15
   v1 --&gt; v16
   v15 --&gt; v16
+  v12 --&gt; v17
   v16 --&gt; v17
-  v0 --&gt; v17
-  v4 --&gt; v18
+  v14 --&gt; v18
   v17 --&gt; v18
-  v3 --&gt; v19
   v18 --&gt; v19
-  v0 --&gt; v22
+  v19 --&gt; v20
+  v13 --&gt; v20
+  v19 --&gt; v21
+  v19 --&gt; v22
+  v20 --&gt; v22
+  v1 --&gt; v23
   v22 --&gt; v23
-  v21 --&gt; v24
   v23 --&gt; v24
-  v14 --&gt; v25
+  v8 --&gt; v24
+  v11 --&gt; v25
+  v24 --&gt; v25
+  v9 --&gt; v26
   v25 --&gt; v26
-  v26 --&gt; v27
-  v20 --&gt; v28
-  v27 --&gt; v28
-  v24 --&gt; v29
-  v28 --&gt; v29
-  v19 --&gt; v30
-  v29 --&gt; v31
+  v10 --&gt; v29
+  v0 --&gt; v29
+  v7 --&gt; v29
+  v29 --&gt; v30
+  v30 --&gt; v31
+  v28 --&gt; v32
+  v31 --&gt; v32
+  v21 --&gt; v33
+  v33 --&gt; v34
+  v34 --&gt; v35
+  v27 --&gt; v36
+  v35 --&gt; v36
+  v32 --&gt; v37
+  v36 --&gt; v37
+  v26 --&gt; v38
+  v37 --&gt; v39
   classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px</code></pre>
-<p>Nothing in the program is 200 × 200. The most expensive instruction, highlighted, is the
-<span class="arithmatex">\(m^2 n\)</span> product that forms the 5 × 5 core <span class="arithmatex">\(I + U^{\mathsf T} D^{-1} U\)</span>; one Cholesky
-factorization of the core feeds both outputs. Each <code>!</code> badge is a check that
-instruction carries: <code>positive_definite</code> from the factorization that verifies the
-promise, <code>unresolved</code> for a zero pivot, and <code>residual</code> for the backward error of the
-solve against K as written.</p>
-<h2 id="5-run-and-check">5. Run and check<a class="headerlink" href="#5-run-and-check" title="Permanent link">&para;</a></h2>
-<p>By default, a direct solve applies the original K to the answer and compares the
-product with the right-hand side. The solve is <code>OK</code> only when this backward error
-is at the level of rounding. With <code>verify_residuals=False</code>, the independent residual
-check is skipped. A Cholesky factorization that breaks down still returns <code>VIOLATED</code>.
-Failed floating-point and complex values are NaN. Failed integers are zero and
-failed booleans are false. <a href="../../guide/results-and-failures/">Results and failures</a>
-shows how to read and handle each status.</p>
+<p>No instruction in the program forms a 200 × 200 matrix. The most expensive
+instruction, highlighted, is the <span class="arithmatex">\(m^2 n\)</span> product that forms the 5 × 5 core
+<span class="arithmatex">\(I + U^{\mathsf T} D^{-1} U\)</span>; one Cholesky factorization of the core feeds both
+outputs. Each <code>!</code> badge is a check that instruction carries: <code>positive_definite</code> from
+the factorization that verifies the promise, <code>unresolved</code> for a zero pivot, and
+<code>residual</code> for the backward error of the solve against K as written. The two <code>where</code>
+nodes protect division and the logarithm. Their costs count toward the plan's limits,
+and the checks still reject invalid inputs.</p>
+<p><code>plan.program()</code> prints the same program as SSA text, one instruction per line, with
+its cost as a comment and its checks after <code>!</code>:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3494,30 +3584,97 @@ shows how to read and handle each status.</p>
 <a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 <a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="n">d</span><span class="p">,</span> <span class="n">U</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">200</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">200</span><span class="p">,</span> <span class="mi">5</span><span class="p">))</span>
-<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="n">y</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">200</span><span class="p">)</span>
-<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a>
-<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>
-<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">)</span>
-<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">backward_error</span> <span class="o">&lt;</span> <span class="mf">1e-15</span><span class="p">))</span>
-<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a>
-<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="n">broken</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="o">-</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>  <span class="c1"># the promise is false</span>
-<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">broken</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">)</span>
-<a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">value</span><span class="p">))))</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">200</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)))</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="nb">print</span><span class="p">(</span><span class="n">plan</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">input_names</span><span class="o">=</span><span class="p">(</span><span class="s2">"d"</span><span class="p">,</span> <span class="s2">"U"</span><span class="p">,</span> <span class="s2">"y"</span><span class="p">),</span> <span class="n">output_names</span><span class="o">=</span><span class="p">(</span><span class="s2">"solve"</span><span class="p">,</span> <span class="s2">"logdet"</span><span class="p">)))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>OK True
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>VIOLATED True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>// checks omitted: use checks="full"
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>program(d: f64[n], U: f64[n, m], y: f64[n]) {  # n=200, m=5
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>  %0 = isfinite(d)  # n
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>  %1 = constant(dtype=f64, value=0)
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>  %2 = ne(d, %1)  # n
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>  %3 = logical_and(%0, %2)  # n
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>  %4 = constant(dtype=f64, value=1)
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>  %5 = where(%3, d, %4)  # n
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>  %6 = div(y, %5)  ! unresolved, positive_definite  # n
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>  %7 = gt(d, %1)  # n
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>  %8 = constant(dtype=f64, value=-1)
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>  %9 = transpose(U)
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>  %10 = matmul(%9, %6)  # m·n
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>  %11 = eye(dtype=f64, n=m)
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>  %12 = %5[:, None]
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>  %13 = div(U, %12)  ! unresolved, positive_definite  # m·n
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>  %14 = matmul(%9, %13)  # m²·n
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>  %15 = add(%11, %14)  # m²
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a>  %16 = cholesky(%15)  ! positive_definite, finite  # 1/3·m³
+<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a>  %17 = solve_triangular(%16, %10, lower=True, orientation='plain', unit=False)  ! unresolved  # m²
+<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a>  %18 = diagonal(%16)  ! finite
+<a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a>  %19 = solve_triangular(%16, %17, lower=True, orientation='adjoint', unit=False)  ! unresolved  # m²
+<a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a>  %20 = matmul(U, %19)  # m·n
+<a id="__codelineno-9-24" name="__codelineno-9-24" href="#__codelineno-9-24"></a>  %21 = div(%20, %5)  # n
+<a id="__codelineno-9-25" name="__codelineno-9-25" href="#__codelineno-9-25"></a>  %22 = mul(%8, %21)  # n
+<a id="__codelineno-9-26" name="__codelineno-9-26" href="#__codelineno-9-26"></a>  %23 = add(%6, %22)  ! unresolved, positive_definite, finite, residual  # n
+<a id="__codelineno-9-27" name="__codelineno-9-27" href="#__codelineno-9-27"></a>  %24 = constant(dtype=f64, value=2)
+<a id="__codelineno-9-28" name="__codelineno-9-28" href="#__codelineno-9-28"></a>  %25 = constant(dtype=f64, value=0)
+<a id="__codelineno-9-29" name="__codelineno-9-29" href="#__codelineno-9-29"></a>  %26 = where(%7, d, %4)  # n
+<a id="__codelineno-9-30" name="__codelineno-9-30" href="#__codelineno-9-30"></a>  %27 = log(%26)  # n
+<a id="__codelineno-9-31" name="__codelineno-9-31" href="#__codelineno-9-31"></a>  %28 = sum(%27)  # n
+<a id="__codelineno-9-32" name="__codelineno-9-32" href="#__codelineno-9-32"></a>  %29 = add(%25, %28)  ! positive_definite, unresolved  # 1
+<a id="__codelineno-9-33" name="__codelineno-9-33" href="#__codelineno-9-33"></a>  %30 = abs(%18)  # m
+<a id="__codelineno-9-34" name="__codelineno-9-34" href="#__codelineno-9-34"></a>  %31 = log(%30)  # m
+<a id="__codelineno-9-35" name="__codelineno-9-35" href="#__codelineno-9-35"></a>  %32 = sum(%31)  # m
+<a id="__codelineno-9-36" name="__codelineno-9-36" href="#__codelineno-9-36"></a>  %33 = mul(%24, %32)  ! positive_definite, unresolved  # 1
+<a id="__codelineno-9-37" name="__codelineno-9-37" href="#__codelineno-9-37"></a>  %34 = add(%29, %33)  ! positive_definite, unresolved, finite  # 1
+<a id="__codelineno-9-38" name="__codelineno-9-38" href="#__codelineno-9-38"></a>  return (solve=%23, logdet=%34)
+<a id="__codelineno-9-39" name="__codelineno-9-39" href="#__codelineno-9-39"></a>}
+</code></pre></div>
+<p>Register <code>%14</code> is the product that forms the core, <code>%16</code> its Cholesky factorization,
+and <code>%23</code> and <code>%34</code> the two outputs. The first line records that the check
+instructions are omitted, as they are by default; <code>plan.program(checks="full")</code>
+includes them. <a href="../../guide/planning-and-limits/#the-program-as-text">Planning and limits</a>
+describes the options and the scope of this experimental display.</p>
+<h2 id="5-execution-and-checks">5. Execution and checks<a class="headerlink" href="#5-execution-and-checks" title="Permanent link">&para;</a></h2>
+<p>By default, a direct solve applies the original K to the answer and compares the
+product with the right-hand side. The solve is <code>OK</code> only when the resulting
+backward-error estimate is at most the tolerance <span class="arithmatex">\(\tau(n, \mathrm{dtype})\)</span> described in
+<a href="../contracts/#3-status-of-each-answer">contracts</a>. With <code>verify_residuals=False</code>, the
+independent residual check is skipped. A Cholesky factorization that breaks down
+still returns <code>VIOLATED</code>. <code>stx.compute</code> returns NaN for failed floating-point and
+complex values and raises <code>NumericalError</code> for failed integer and boolean values.
+<a href="../../guide/results-and-failures/">Results and failures</a> shows how to read and handle
+each status.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">d</span><span class="p">,</span> <span class="n">U</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">200</span><span class="p">),</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">200</span><span class="p">,</span> <span class="mi">5</span><span class="p">))</span>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="n">y</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">200</span><span class="p">)</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>
+<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">)</span>
+<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">backward_error</span> <span class="o">&lt;</span> <span class="mf">1e-13</span><span class="p">))</span>
+<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a>
+<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a><span class="n">broken</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="o">-</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">U</span><span class="p">)</span>  <span class="c1"># the promise is false</span>
+<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">broken</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">)</span>
+<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">value</span><span class="p">))))</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>OK True
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>VIOLATED True
 </code></pre></div>
 <h2 id="derivatives">Derivatives<a class="headerlink" href="#derivatives" title="Permanent link">&para;</a></h2>
 <p>Derivatives are rules too. The derivative of a query is written as further queries on
 the same operator: the cotangent of <code>solve(K, b)</code> is a solve with the adjoint of K, and
 the tangent of <code>logdet(K)</code> is <code>trace(inv(K) @ dK)</code>. These queries are planned like any
-others and reuse the factorizations the plan already holds, so <code>jax.grad</code> never
-differentiates through a Cholesky factorization or the iterations of CG. The one
-exception is <code>sample</code>, whose derivative differentiates the square-root factor the plan
-chose.
+others and reuse the factorizations the plan already holds, so <code>jax.grad</code> does not
+differentiate through a Cholesky factorization or the iterations of CG. The exception
+is <code>sample</code>, whose derivative differentiates the square-root factor the plan chose.
 <a href="../../guide/derivatives/">Derivatives</a> has examples.</p>
-<h2 id="your-own-rules">Your own rules<a class="headerlink" href="#your-own-rules" title="Permanent link">&para;</a></h2>
-<p>A rule you write joins the search like the built-in ones.
+<h2 id="user-defined-rules">User-defined rules<a class="headerlink" href="#user-defined-rules" title="Permanent link">&para;</a></h2>
+<p>A user-defined rule enters the search in the same way as the built-in rules.
 <a href="../../guide/extending/">Extending Structax</a> shows how.</p>
 
 

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/second-order-training/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/second-order-training/">
       
       
       
@@ -3111,32 +3111,31 @@
 <p><a class="md-button md-button--primary notebook-colab" href="https://colab.research.google.com/github/nkiyohara/structax/blob/main/notebooks/second_order_training.ipynb" rel="noopener" target="_blank">Open in Colab</a>
 <a class="md-button notebook-download" download="second_order_training.ipynb" href="https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/second_order_training.ipynb">Download .ipynb</a></p>
 </div>
-<p>Gradient descent and Adam move the weights along the slope of the loss, and a
-learning rate decides how far. A <strong>Gauss–Newton</strong> step also uses the curvature, so
-it knows how far to go. For a least-squares loss <span class="arithmatex">\(\tfrac12 \lVert r(\theta) \rVert^2\)</span>
-with residuals <span class="arithmatex">\(r\)</span> and Jacobian <span class="arithmatex">\(J = \partial r / \partial \theta\)</span>, the damped step
-<span class="arithmatex">\(\delta\)</span> solves</p>
+<p>Gradient descent and Adam move the weights along the slope of the loss, and a learning
+rate decides how far. A <em>Gauss–Newton</em> step also uses the curvature, which sets the
+length of the step. For a least-squares loss <span class="arithmatex">\(\tfrac12 \lVert r(\theta) \rVert^2\)</span> with
+residuals <span class="arithmatex">\(r\)</span> and Jacobian <span class="arithmatex">\(J = \partial r / \partial \theta\)</span>, the damped step <span class="arithmatex">\(\delta\)</span>
+solves</p>
 <div class="arithmatex">\[
 (J^{\mathsf T} J + \lambda I)\,\delta = -J^{\mathsf T} r ,
 \]</div>
 <p>the Levenberg–Marquardt system: <span class="arithmatex">\(J^{\mathsf T} J\)</span> is the curvature of the residuals
 linearized at <span class="arithmatex">\(\theta\)</span>, and the damping <span class="arithmatex">\(\lambda\)</span> keeps the step short where that
 linearization is not trusted.</p>
-<p><strong>Why it is matrix-free.</strong> <span class="arithmatex">\(J\)</span> has one row per residual and one column per parameter,
+<p><span class="arithmatex">\(J\)</span> has one row per residual and one column per parameter,
 and <span class="arithmatex">\(J^{\mathsf T} J\)</span> is <span class="arithmatex">\(p \times p\)</span> for <span class="arithmatex">\(p\)</span> parameters. The network below is small,
 <span class="arithmatex">\(p = 1{,}153\)</span>, but at a million parameters <span class="arithmatex">\(J^{\mathsf T} J\)</span> would hold <span class="arithmatex">\(10^{12}\)</span>
 entries. Conjugate gradients never needs it: each iteration takes one product
 <span class="arithmatex">\(J v\)</span>, a forward-mode derivative of the model (a JVP), and one product <span class="arithmatex">\(J^{\mathsf T} u\)</span>,
 a reverse-mode derivative (a VJP). Structax builds the operator from the model,
-and <code>stx.Limits(max_dense_entries=0)</code> turns "never forms a matrix" from a hope into a
-guarantee
-that the planner enforces.</p>
+and under <code>stx.Limits(max_dense_entries=0)</code> the planner rejects any plan that would
+form a matrix.</p>
 <p>The same step runs in five frameworks below. Each wraps its own model in flat
 parameter coordinates, with <code>module_coordinates(model)</code> for a module or
 <code>pytree_coordinates(params)</code> for a tree of arrays; from there the Structax lines are
 identical.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger networks or datasets.</p>
-<p><strong>You will use:</strong> <code>module_coordinates(model).jacobian</code> and <code>pytree_coordinates</code> from
+<p>The notebook runs on a CPU. A GPU is optional, for larger networks or datasets.</p>
+<p>It uses <code>module_coordinates(model).jacobian</code> and <code>pytree_coordinates</code> from
 <a href="../../reference/interop/"><code>structax.interop</code></a>,
 <a href="../../reference/curvature/"><code>curvature.gauss_newton</code></a>, a named
 <a href="../../reference/methods/"><code>stx.CG</code></a>,
@@ -3202,7 +3201,7 @@ diagnostics so the loop can print the CG iteration count:</p>
 <li>the step is mapped back into the framework's own parameter structure.</li>
 </ol>
 <p>The step's status is <code>OK</code> only when CG meets the tolerance you set; otherwise it is
-<code>NOT_CONVERGED</code> and the value is NaN, so a failed solve cannot slip into the weights
+<code>NOT_CONVERGED</code> and the value is NaN, so a failed solve cannot enter the weights
 unnoticed. Each initialization is the framework's own, so the loss curves differ in
 detail.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:5"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><input id="__tabbed_1_4" name="__tabbed_1" type="radio" /><input id="__tabbed_1_5" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">JAX</label><label for="__tabbed_1_2">Flax NNX</label><label for="__tabbed_1_3">Flax Linen</label><label for="__tabbed_1_4">Equinox</label><label for="__tabbed_1_5">PyTorch</label></div>
@@ -3277,8 +3276,8 @@ whole step, model derivatives and CG iterations included, into one program.</p>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">delta</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">expected</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-9</span><span class="p">)</span>
 </code></pre></div>
 </details>
-<p><strong>Against a first-order method.</strong> Train the same network from the same start with
-Adam (learning rate <span class="arithmatex">\(10^{-2}\)</span>, from Optax). Steps are not the fair currency, since
+<p>For comparison, train the same network from the same start with
+Adam (learning rate <span class="arithmatex">\(10^{-2}\)</span>, from Optax). Steps are not a fair unit of comparison, since
 a Gauss–Newton step does more work, so also count <em>network products</em>: a gradient is
 one VJP, and each CG iteration costs one JVP and one VJP.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">optax</span>
@@ -3617,7 +3616,7 @@ and eight steps bring it to the loss of <span class="arithmatex">\(\sin x\)</spa
 learning rate to tune. CG needs only 8 to 15 iterations per step here: the damping
 <span class="arithmatex">\(\lambda = 1\)</span> keeps <span class="arithmatex">\(J^{\mathsf T} J + I\)</span> well conditioned.</p>
 <h2 id="gaussnewton-against-adam">Gauss–Newton against Adam<a class="headerlink" href="#gaussnewton-against-adam" title="Permanent link">&para;</a></h2>
-<p>From the JAX tab. Per step (left), Gauss–Newton is in a different league: eight
+<p>From the JAX tab. Per step (left), Gauss–Newton is far ahead: eight
 steps reach a loss that Adam needs about two hundred steps for, after an early
 overshoot that is its learning rate at work. Per network product (right), the two
 are level on this small problem, because each Gauss–Newton step spends its products
@@ -3642,7 +3641,7 @@ can only be applied: a product <span class="arithmatex">\(J v\)</span> is a Jaco
 <span class="arithmatex">\(1{,}153 \times 1{,}153\)</span> curvature matrix exists at any point, and
 <code>stx.Limits(max_dense_entries=0)</code> would have refused a plan that built one. The dense checks
 in each tab form both, once, only to confirm the answer.</p>
-<p>The same code scales: the memory of a step is a few parameter-sized vectors, and
+<p>For larger models, the memory of a step is a few parameter-sized vectors, and
 its cost is the CG iterations times a forward and a backward pass. See
 <a href="../../guide/curvature/">curvature</a> for the other curvature operators, and
 <a href="../../guide/results-and-failures/">results and failures</a> for statuses such as

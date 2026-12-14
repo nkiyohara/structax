@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Matérn-3/2 posterior from the state-space smoother">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="379" rx="8"/>
+<text class="title" x="24" y="32">Matérn-3/2 posterior from the state-space smoother</text>
+<text class="subtitle" x="24" y="52">160 irregular times; observations between t = 5 and 6.5 are missing</text>
+<line class="grid" x1="72.0" x2="740.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="64.0" y="332.0" text-anchor="end">-4</text>
+<line class="grid" x1="72.0" x2="740.0" y1="266.0" y2="266.0"/>
+<text class="tick" x="64.0" y="270.0" text-anchor="end">-2</text>
+<line class="grid" x1="72.0" x2="740.0" y1="204.0" y2="204.0"/>
+<text class="tick" x="64.0" y="208.0" text-anchor="end">0</text>
+<line class="grid" x1="72.0" x2="740.0" y1="142.0" y2="142.0"/>
+<text class="tick" x="64.0" y="146.0" text-anchor="end">2</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">4</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="72.0" y="346.0" text-anchor="middle">0</text>
+<line class="grid" x1="205.6" x2="205.6" y1="80.0" y2="328.0"/>
+<text class="tick" x="205.6" y="346.0" text-anchor="middle">2.5</text>
+<line class="grid" x1="339.2" x2="339.2" y1="80.0" y2="328.0"/>
+<text class="tick" x="339.2" y="346.0" text-anchor="middle">5</text>
+<line class="grid" x1="472.8" x2="472.8" y1="80.0" y2="328.0"/>
+<text class="tick" x="472.8" y="346.0" text-anchor="middle">7.5</text>
+<line class="grid" x1="606.4" x2="606.4" y1="80.0" y2="328.0"/>
+<text class="tick" x="606.4" y="346.0" text-anchor="middle">10</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="740.0" y="346.0" text-anchor="middle">12.5</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="248.0"/>
+<text class="axis-label" x="406.0" y="366.0" text-anchor="middle">time</text>
+<text class="axis-label" x="22.0" y="204.0" text-anchor="middle" transform="rotate(-90 22.0 204.0)">f(t)</text>
+<clipPath id="state-space-gp-posterior-clip-0"><rect x="72.0" y="80.0" width="668.0" height="248.0"/></clipPath>
+<g clip-path="url(#state-space-gp-posterior-clip-0)">
+<polygon class="band f-blue" points="76.4,243.1 82.3,243.0 87.5,240.7 89.8,238.5 92.4,235.5 98.2,226.0 99.3,223.5 104.7,209.6 110.1,197.0 113.6,189.3 116.3,183.9 118.9,178.5 121.3,173.8 124.7,168.7 128.5,162.7 132.5,154.9 138.9,144.3 144.2,141.1 148.6,142.7 155.0,151.0 157.2,153.7 159.1,155.8 163.5,157.1 164.8,157.5 166.0,158.2 169.8,162.5 173.4,167.8 179.4,173.9 183.8,178.0 187.6,182.3 191.3,184.8 193.7,186.1 194.9,187.3 197.0,189.8 201.7,193.4 203.9,195.8 206.9,200.3 208.0,201.8 213.5,205.8 215.4,207.1 217.9,209.8 223.7,215.4 227.5,220.2 233.1,228.9 237.6,234.6 242.6,242.5 244.1,246.2 248.1,257.8 251.9,268.1 257.6,277.6 260.6,281.1 264.9,283.5 266.3,283.2 269.4,280.4 272.2,274.9 274.1,269.5 279.5,249.0 282.6,240.6 288.9,241.7 293.1,246.5 297.4,247.2 301.9,245.5 306.6,243.0 308.5,241.6 311.9,238.2 314.2,234.4 317.5,227.3 319.0,222.8 325.3,199.2 327.5,190.8 332.2,174.6 334.8,167.8 340.6,168.2 345.2,175.3 346.9,178.6 352.5,189.7 358.7,201.2 364.6,210.6 368.7,215.8 370.5,217.8 372.6,219.7 378.6,223.7 382.7,224.9 384.7,225.1 390.5,223.9 395.0,221.3 399.1,217.6 402.2,214.0 405.4,209.5 407.8,205.8 409.1,203.7 414.8,193.7 418.4,187.9 422.4,184.5 425.2,186.7 430.2,193.8 431.5,194.6 434.5,194.8 435.7,194.4 437.5,193.4 443.7,186.2 448.3,184.8 451.6,187.1 455.5,192.7 461.2,205.8 464.2,213.1 468.4,222.5 473.1,225.1 476.1,222.7 479.9,215.6 485.1,199.1 491.0,182.9 492.9,179.8 498.9,173.0 500.0,171.4 505.1,164.7 510.5,165.1 512.3,166.1 515.6,168.6 521.1,176.1 522.2,177.8 526.6,183.7 531.9,184.9 535.7,185.6 540.7,188.0 543.0,189.9 545.1,192.3 548.1,194.8 550.1,195.9 553.1,198.9 559.2,209.2 563.3,215.7 566.2,218.2 568.7,218.8 574.9,217.4 578.3,216.0 584.6,212.1 588.5,207.7 592.3,204.9 598.2,205.3 603.2,208.8 607.4,210.7 610.7,211.1 616.5,212.8 619.8,211.4 625.8,208.1 627.2,207.8 630.6,209.4 634.4,214.2 640.6,218.2 643.0,218.2 648.3,214.7 653.0,208.8 657.9,203.4 662.4,202.6 668.6,205.4 671.5,206.0 674.7,205.9 676.8,206.6 678.2,208.0 678.2,195.1 676.8,196.0 674.7,195.9 671.5,195.2 668.6,193.4 662.4,189.7 657.9,190.9 653.0,196.3 648.3,202.1 643.0,206.5 640.6,206.3 634.4,201.8 630.6,198.3 627.2,197.3 625.8,197.1 619.8,199.3 616.5,200.5 610.7,199.0 607.4,199.0 603.2,196.4 598.2,192.2 592.3,192.4 588.5,195.9 584.6,199.5 578.3,203.5 574.9,204.9 568.7,207.2 566.2,207.4 563.3,204.5 559.2,196.6 553.1,187.2 550.1,185.6 548.1,184.8 545.1,182.4 543.0,179.8 540.7,177.1 535.7,173.6 531.9,172.6 526.6,171.6 522.2,167.0 521.1,165.2 515.6,157.2 512.3,155.4 510.5,154.1 505.1,152.4 500.0,160.4 498.9,161.9 492.9,168.3 491.0,171.3 485.1,186.1 479.9,203.4 476.1,211.3 473.1,213.6 468.4,210.5 464.2,201.6 461.2,193.9 455.5,180.4 451.6,175.6 448.3,173.0 443.7,173.4 437.5,182.8 435.7,184.9 434.5,185.5 431.5,184.7 430.2,183.4 425.2,174.9 422.4,169.7 418.4,159.5 414.8,150.7 409.1,139.2 407.8,137.2 405.4,133.8 402.2,129.7 399.1,126.6 395.0,123.2 390.5,120.2 384.7,117.0 382.7,116.0 378.6,114.1 372.6,111.6 370.5,110.9 368.7,110.3 364.6,109.3 358.7,109.1 352.5,111.7 346.9,118.2 345.2,121.3 340.6,132.6 334.8,153.0 332.2,162.9 327.5,179.5 325.3,187.6 319.0,211.8 317.5,216.9 314.2,224.2 311.9,227.9 308.5,231.2 306.6,232.2 301.9,233.4 297.4,235.1 293.1,234.4 288.9,228.9 282.6,228.3 279.5,237.1 274.1,258.5 272.2,264.6 269.4,270.2 266.3,273.1 264.9,273.2 260.6,269.9 257.6,265.6 251.9,255.8 248.1,246.4 244.1,235.5 242.6,231.6 237.6,222.3 233.1,216.1 227.5,207.8 223.7,203.0 217.9,198.5 215.4,196.6 213.5,195.1 208.0,191.4 206.9,190.3 203.9,185.7 201.7,182.8 197.0,179.6 194.9,177.9 193.7,176.8 191.3,174.6 187.6,170.9 183.8,166.0 179.4,161.1 173.4,155.5 169.8,151.3 166.0,148.6 164.8,148.0 163.5,147.4 159.1,145.6 157.2,143.5 155.0,139.7 148.6,129.8 144.2,128.5 138.9,130.9 132.5,142.2 128.5,151.0 124.7,157.5 121.3,163.3 118.9,168.3 116.3,173.7 113.6,178.5 110.1,185.0 104.7,196.9 99.3,212.4 98.2,215.0 92.4,224.3 89.8,227.8 87.5,229.5 82.3,229.9 76.4,226.5"/>
+<polyline class="line s-muted thin" points="76.4,233.5 82.3,235.4 87.5,233.4 89.8,231.8 92.4,227.1 98.2,218.7 99.3,217.4 104.7,200.8 110.1,187.7 113.6,181.3 116.3,177.9 118.9,174.2 121.3,168.8 124.7,162.6 128.5,156.4 132.5,143.2 138.9,136.0 144.2,136.1 148.6,136.3 155.0,145.2 157.2,147.9 159.1,150.5 163.5,153.1 164.8,153.9 166.0,155.2 169.8,156.9 173.4,158.3 179.4,161.8 183.8,169.3 187.6,175.1 191.3,179.4 193.7,180.3 194.9,180.7 197.0,182.5 201.7,186.5 203.9,190.1 206.9,198.2 208.0,200.1 213.5,202.7 215.4,204.2 217.9,207.0 223.7,209.5 227.5,214.9 233.1,220.8 237.6,226.6 242.6,236.2 244.1,239.4 248.1,247.8 251.9,259.0 257.6,266.3 260.6,272.3 264.9,279.0 266.3,278.4 269.4,273.7 272.2,268.8 274.1,262.6 279.5,242.3 282.6,237.9 288.9,237.9 293.1,242.0 297.4,242.5 301.9,240.1 306.6,234.6 308.5,233.1 311.9,231.6 314.2,228.4 317.5,219.0 319.0,213.6 325.3,196.1 327.5,186.6 332.2,168.6 334.8,160.8 340.6,148.6 345.2,148.0 346.9,146.8 352.5,149.0 358.7,150.8 364.6,154.6 368.7,149.5 370.5,145.0 372.6,140.6 378.6,132.5 382.7,131.5 384.7,131.6 390.5,144.4 395.0,156.4 399.1,162.7 402.2,168.8 405.4,175.0 407.8,178.1 409.1,178.6 414.8,172.6 418.4,171.0 422.4,175.9 425.2,181.4 430.2,190.8 431.5,191.4 434.5,191.6 435.7,189.6 437.5,187.4 443.7,176.7 448.3,173.8 451.6,177.0 455.5,185.3 461.2,197.7 464.2,203.7 468.4,210.3 473.1,215.4 476.1,216.0 479.9,211.6 485.1,194.5 491.0,177.9 492.9,174.6 498.9,165.6 500.0,163.0 505.1,154.1 510.5,157.3 512.3,161.1 515.6,164.8 521.1,170.3 522.2,172.5 526.6,175.4 531.9,176.8 535.7,179.5 540.7,184.8 543.0,189.2 545.1,194.8 548.1,196.6 550.1,195.1 553.1,193.9 559.2,201.0 563.3,209.8 566.2,212.4 568.7,212.8 574.9,209.6 578.3,204.6 584.6,198.2 588.5,198.6 592.3,197.9 598.2,199.5 603.2,200.8 607.4,202.0 610.7,204.0 616.5,209.7 619.8,207.4 625.8,203.6 627.2,204.3 630.6,205.9 634.4,207.2 640.6,209.1 643.0,210.7 648.3,210.9 653.0,200.9 657.9,198.5 662.4,201.6 668.6,202.7 671.5,204.1 674.7,202.5 676.8,201.6 678.2,199.9"/>
+<polyline class="line s-blue" points="76.4,234.8 82.3,236.5 87.5,235.1 89.8,233.1 92.4,229.9 98.2,220.5 99.3,218.0 104.7,203.3 110.1,191.0 113.6,183.9 116.3,178.8 118.9,173.4 121.3,168.5 124.7,163.1 128.5,156.8 132.5,148.5 138.9,137.6 144.2,134.8 148.6,136.2 155.0,145.3 157.2,148.6 159.1,150.7 163.5,152.3 164.8,152.7 166.0,153.4 169.8,156.9 173.4,161.6 179.4,167.5 183.8,172.0 187.6,176.6 191.3,179.7 193.7,181.5 194.9,182.6 197.0,184.7 201.7,188.1 203.9,190.7 206.9,195.3 208.0,196.6 213.5,200.4 215.4,201.9 217.9,204.1 223.7,209.2 227.5,214.0 233.1,222.5 237.6,228.4 242.6,237.0 244.1,240.9 248.1,252.1 251.9,262.0 257.6,271.6 260.6,275.5 264.9,278.4 266.3,278.2 269.4,275.3 272.2,269.7 274.1,264.0 279.5,243.1 282.6,234.4 288.9,235.3 293.1,240.5 297.4,241.2 301.9,239.5 306.6,237.6 308.5,236.4 311.9,233.1 314.2,229.3 317.5,222.1 319.0,217.3 325.3,193.4 327.5,185.1 332.2,168.7 334.8,160.4 340.6,150.4 345.2,148.3 346.9,148.4 352.5,150.7 358.7,155.2 364.6,159.9 368.7,163.0 370.5,164.3 372.6,165.7 378.6,168.9 382.7,170.4 384.7,171.0 390.5,172.1 395.0,172.3 399.1,172.1 402.2,171.9 405.4,171.6 407.8,171.5 409.1,171.5 414.8,172.2 418.4,173.7 422.4,177.1 425.2,180.8 430.2,188.6 431.5,189.6 434.5,190.2 435.7,189.6 437.5,188.1 443.7,179.8 448.3,178.9 451.6,181.4 455.5,186.6 461.2,199.8 464.2,207.4 468.4,216.5 473.1,219.4 476.1,217.0 479.9,209.5 485.1,192.6 491.0,177.1 492.9,174.1 498.9,167.5 500.0,165.9 505.1,158.5 510.5,159.6 512.3,160.7 515.6,162.9 521.1,170.6 522.2,172.4 526.6,177.6 531.9,178.8 535.7,179.6 540.7,182.5 543.0,184.9 545.1,187.3 548.1,189.8 550.1,190.7 553.1,193.0 559.2,202.9 563.3,210.1 566.2,212.8 568.7,213.0 574.9,211.1 578.3,209.8 584.6,205.8 588.5,201.8 592.3,198.6 598.2,198.7 603.2,202.6 607.4,204.9 610.7,205.1 616.5,206.6 619.8,205.4 625.8,202.6 627.2,202.6 630.6,203.9 634.4,208.0 640.6,212.2 643.0,212.4 648.3,208.4 653.0,202.6 657.9,197.2 662.4,196.1 668.6,199.4 671.5,200.6 674.7,200.9 676.8,201.3 678.2,201.5"/>
+<circle class="dot f-orange" cx="76.4" cy="234.7" r="2.5"/>
+<circle class="dot f-orange" cx="82.3" cy="236.5" r="2.5"/>
+<circle class="dot f-orange" cx="87.5" cy="236.2" r="2.5"/>
+<circle class="dot f-orange" cx="89.8" cy="234.5" r="2.5"/>
+<circle class="dot f-orange" cx="92.4" cy="227.0" r="2.5"/>
+<circle class="dot f-orange" cx="98.2" cy="223.6" r="2.5"/>
+<circle class="dot f-orange" cx="99.3" cy="219.0" r="2.5"/>
+<circle class="dot f-orange" cx="104.7" cy="200.0" r="2.5"/>
+<circle class="dot f-orange" cx="110.1" cy="191.9" r="2.5"/>
+<circle class="dot f-orange" cx="113.6" cy="180.5" r="2.5"/>
+<circle class="dot f-orange" cx="116.3" cy="185.3" r="2.5"/>
+<circle class="dot f-orange" cx="118.9" cy="172.4" r="2.5"/>
+<circle class="dot f-orange" cx="121.3" cy="163.4" r="2.5"/>
+<circle class="dot f-orange" cx="124.7" cy="164.7" r="2.5"/>
+<circle class="dot f-orange" cx="128.5" cy="159.8" r="2.5"/>
+<circle class="dot f-orange" cx="132.5" cy="147.7" r="2.5"/>
+<circle class="dot f-orange" cx="138.9" cy="135.0" r="2.5"/>
+<circle class="dot f-orange" cx="144.2" cy="137.0" r="2.5"/>
+<circle class="dot f-orange" cx="148.6" cy="132.2" r="2.5"/>
+<circle class="dot f-orange" cx="155.0" cy="145.7" r="2.5"/>
+<circle class="dot f-orange" cx="157.2" cy="147.1" r="2.5"/>
+<circle class="dot f-orange" cx="159.1" cy="157.8" r="2.5"/>
+<circle class="dot f-orange" cx="163.5" cy="149.0" r="2.5"/>
+<circle class="dot f-orange" cx="164.8" cy="152.8" r="2.5"/>
+<circle class="dot f-orange" cx="166.0" cy="152.7" r="2.5"/>
+<circle class="dot f-orange" cx="169.8" cy="153.6" r="2.5"/>
+<circle class="dot f-orange" cx="173.4" cy="165.9" r="2.5"/>
+<circle class="dot f-orange" cx="179.4" cy="166.8" r="2.5"/>
+<circle class="dot f-orange" cx="183.8" cy="168.9" r="2.5"/>
+<circle class="dot f-orange" cx="187.6" cy="180.3" r="2.5"/>
+<circle class="dot f-orange" cx="191.3" cy="181.8" r="2.5"/>
+<circle class="dot f-orange" cx="193.7" cy="175.2" r="2.5"/>
+<circle class="dot f-orange" cx="194.9" cy="179.4" r="2.5"/>
+<circle class="dot f-orange" cx="197.0" cy="194.8" r="2.5"/>
+<circle class="dot f-orange" cx="201.7" cy="182.0" r="2.5"/>
+<circle class="dot f-orange" cx="203.9" cy="187.8" r="2.5"/>
+<circle class="dot f-orange" cx="206.9" cy="200.0" r="2.5"/>
+<circle class="dot f-orange" cx="208.0" cy="199.0" r="2.5"/>
+<circle class="dot f-orange" cx="213.5" cy="198.5" r="2.5"/>
+<circle class="dot f-orange" cx="215.4" cy="199.1" r="2.5"/>
+<circle class="dot f-orange" cx="217.9" cy="207.7" r="2.5"/>
+<circle class="dot f-orange" cx="223.7" cy="207.7" r="2.5"/>
+<circle class="dot f-orange" cx="227.5" cy="213.1" r="2.5"/>
+<circle class="dot f-orange" cx="233.1" cy="225.0" r="2.5"/>
+<circle class="dot f-orange" cx="237.6" cy="228.8" r="2.5"/>
+<circle class="dot f-orange" cx="242.6" cy="232.4" r="2.5"/>
+<circle class="dot f-orange" cx="244.1" cy="241.3" r="2.5"/>
+<circle class="dot f-orange" cx="248.1" cy="252.6" r="2.5"/>
+<circle class="dot f-orange" cx="251.9" cy="265.7" r="2.5"/>
+<circle class="dot f-orange" cx="257.6" cy="268.6" r="2.5"/>
+<circle class="dot f-orange" cx="260.6" cy="275.7" r="2.5"/>
+<circle class="dot f-orange" cx="264.9" cy="280.2" r="2.5"/>
+<circle class="dot f-orange" cx="266.3" cy="278.4" r="2.5"/>
+<circle class="dot f-orange" cx="269.4" cy="273.5" r="2.5"/>
+<circle class="dot f-orange" cx="272.2" cy="274.2" r="2.5"/>
+<circle class="dot f-orange" cx="274.1" cy="266.9" r="2.5"/>
+<circle class="dot f-orange" cx="279.5" cy="243.9" r="2.5"/>
+<circle class="dot f-orange" cx="282.6" cy="224.1" r="2.5"/>
+<circle class="dot f-orange" cx="288.9" cy="234.6" r="2.5"/>
+<circle class="dot f-orange" cx="293.1" cy="247.7" r="2.5"/>
+<circle class="dot f-orange" cx="297.4" cy="240.0" r="2.5"/>
+<circle class="dot f-orange" cx="301.9" cy="237.4" r="2.5"/>
+<circle class="dot f-orange" cx="306.6" cy="238.5" r="2.5"/>
+<circle class="dot f-orange" cx="308.5" cy="235.2" r="2.5"/>
+<circle class="dot f-orange" cx="311.9" cy="235.9" r="2.5"/>
+<circle class="dot f-orange" cx="314.2" cy="225.8" r="2.5"/>
+<circle class="dot f-orange" cx="317.5" cy="226.6" r="2.5"/>
+<circle class="dot f-orange" cx="319.0" cy="218.4" r="2.5"/>
+<circle class="dot f-orange" cx="325.3" cy="188.8" r="2.5"/>
+<circle class="dot f-orange" cx="327.5" cy="187.3" r="2.5"/>
+<circle class="dot f-orange" cx="332.2" cy="172.5" r="2.5"/>
+<circle class="dot f-orange" cx="334.8" cy="154.7" r="2.5"/>
+<circle class="dot f-orange" cx="422.4" cy="176.5" r="2.5"/>
+<circle class="dot f-orange" cx="425.2" cy="177.0" r="2.5"/>
+<circle class="dot f-orange" cx="430.2" cy="194.2" r="2.5"/>
+<circle class="dot f-orange" cx="431.5" cy="188.4" r="2.5"/>
+<circle class="dot f-orange" cx="434.5" cy="189.7" r="2.5"/>
+<circle class="dot f-orange" cx="435.7" cy="190.7" r="2.5"/>
+<circle class="dot f-orange" cx="437.5" cy="191.2" r="2.5"/>
+<circle class="dot f-orange" cx="443.7" cy="174.8" r="2.5"/>
+<circle class="dot f-orange" cx="448.3" cy="178.9" r="2.5"/>
+<circle class="dot f-orange" cx="451.6" cy="183.3" r="2.5"/>
+<circle class="dot f-orange" cx="455.5" cy="183.5" r="2.5"/>
+<circle class="dot f-orange" cx="461.2" cy="200.3" r="2.5"/>
+<circle class="dot f-orange" cx="464.2" cy="205.5" r="2.5"/>
+<circle class="dot f-orange" cx="468.4" cy="220.3" r="2.5"/>
+<circle class="dot f-orange" cx="473.1" cy="219.7" r="2.5"/>
+<circle class="dot f-orange" cx="476.1" cy="215.7" r="2.5"/>
+<circle class="dot f-orange" cx="479.9" cy="215.4" r="2.5"/>
+<circle class="dot f-orange" cx="485.1" cy="188.2" r="2.5"/>
+<circle class="dot f-orange" cx="491.0" cy="176.7" r="2.5"/>
+<circle class="dot f-orange" cx="492.9" cy="170.6" r="2.5"/>
+<circle class="dot f-orange" cx="498.9" cy="173.2" r="2.5"/>
+<circle class="dot f-orange" cx="500.0" cy="168.1" r="2.5"/>
+<circle class="dot f-orange" cx="505.1" cy="149.8" r="2.5"/>
+<circle class="dot f-orange" cx="510.5" cy="161.7" r="2.5"/>
+<circle class="dot f-orange" cx="512.3" cy="165.6" r="2.5"/>
+<circle class="dot f-orange" cx="515.6" cy="156.9" r="2.5"/>
+<circle class="dot f-orange" cx="521.1" cy="170.1" r="2.5"/>
+<circle class="dot f-orange" cx="522.2" cy="173.5" r="2.5"/>
+<circle class="dot f-orange" cx="526.6" cy="181.8" r="2.5"/>
+<circle class="dot f-orange" cx="531.9" cy="176.3" r="2.5"/>
+<circle class="dot f-orange" cx="535.7" cy="180.0" r="2.5"/>
+<circle class="dot f-orange" cx="540.7" cy="181.1" r="2.5"/>
+<circle class="dot f-orange" cx="543.0" cy="181.4" r="2.5"/>
+<circle class="dot f-orange" cx="545.1" cy="191.3" r="2.5"/>
+<circle class="dot f-orange" cx="548.1" cy="196.5" r="2.5"/>
+<circle class="dot f-orange" cx="550.1" cy="185.5" r="2.5"/>
+<circle class="dot f-orange" cx="553.1" cy="190.4" r="2.5"/>
+<circle class="dot f-orange" cx="559.2" cy="201.7" r="2.5"/>
+<circle class="dot f-orange" cx="563.3" cy="211.4" r="2.5"/>
+<circle class="dot f-orange" cx="566.2" cy="218.6" r="2.5"/>
+<circle class="dot f-orange" cx="568.7" cy="209.3" r="2.5"/>
+<circle class="dot f-orange" cx="574.9" cy="210.3" r="2.5"/>
+<circle class="dot f-orange" cx="578.3" cy="209.7" r="2.5"/>
+<circle class="dot f-orange" cx="584.6" cy="208.2" r="2.5"/>
+<circle class="dot f-orange" cx="588.5" cy="201.2" r="2.5"/>
+<circle class="dot f-orange" cx="592.3" cy="197.1" r="2.5"/>
+<circle class="dot f-orange" cx="598.2" cy="197.0" r="2.5"/>
+<circle class="dot f-orange" cx="603.2" cy="203.0" r="2.5"/>
+<circle class="dot f-orange" cx="607.4" cy="210.9" r="2.5"/>
+<circle class="dot f-orange" cx="610.7" cy="197.5" r="2.5"/>
+<circle class="dot f-orange" cx="616.5" cy="212.6" r="2.5"/>
+<circle class="dot f-orange" cx="619.8" cy="203.7" r="2.5"/>
+<circle class="dot f-orange" cx="625.8" cy="200.9" r="2.5"/>
+<circle class="dot f-orange" cx="627.2" cy="204.6" r="2.5"/>
+<circle class="dot f-orange" cx="630.6" cy="198.4" r="2.5"/>
+<circle class="dot f-orange" cx="634.4" cy="211.8" r="2.5"/>
+<circle class="dot f-orange" cx="640.6" cy="210.9" r="2.5"/>
+<circle class="dot f-orange" cx="643.0" cy="215.3" r="2.5"/>
+<circle class="dot f-orange" cx="648.3" cy="208.0" r="2.5"/>
+<circle class="dot f-orange" cx="653.0" cy="203.5" r="2.5"/>
+<circle class="dot f-orange" cx="657.9" cy="195.0" r="2.5"/>
+<circle class="dot f-orange" cx="662.4" cy="194.9" r="2.5"/>
+<circle class="dot f-orange" cx="668.6" cy="199.4" r="2.5"/>
+<circle class="dot f-orange" cx="671.5" cy="205.5" r="2.5"/>
+<circle class="dot f-orange" cx="674.7" cy="194.7" r="2.5"/>
+<circle class="dot f-orange" cx="676.8" cy="204.8" r="2.5"/>
+<circle class="dot f-orange" cx="678.2" cy="200.8" r="2.5"/>
+<line class="ref" x1="339.2" x2="339.2" y1="80.0" y2="328.0"/>
+<line class="ref" x1="419.4" x2="419.4" y1="80.0" y2="328.0"/>
+</g>
+<rect class="legend-box" x="78.0" y="246.0" width="156.0" height="76.0" rx="4"/>
+<text class="legend" x="112.0" y="262.0">posterior ± 2 sd</text>
+<rect class="band f-blue" x="86.0" y="253.0" width="18" height="10"/>
+<text class="legend" x="112.0" y="279.0">true path</text>
+<line class="line s-muted" x1="86.0" x2="104.0" y1="275.0" y2="275.0"/>
+<text class="legend" x="112.0" y="296.0">posterior mean</text>
+<line class="line s-blue" x1="86.0" x2="104.0" y1="292.0" y2="292.0"/>
+<text class="legend" x="112.0" y="313.0">observations</text>
+<circle class="dot f-orange" cx="95.0" cy="309.0" r="3.5"/>
+</svg>

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/scaling/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/scaling/">
       
       
       
@@ -3170,8 +3170,8 @@ finding positive <span class="arithmatex">\(u\)</span> and <span class="arithmat
 <p>by alternating normalization in the log domain (Sinkhorn–Knopp). With
 <span class="arithmatex">\(K_{ij} = e^{-C_{ij}/\varepsilon}\)</span> this is entropic optimal transport. The kernel may be
 a structured operator, stored log entries, or a callable that evaluates blocks of log
-entries, so it is never formed, and the derivative is one implicit solve rather than a
-pass back through every iteration.</p>
+entries, and it is not formed. The derivative is one implicit solve; the iterations are
+not differentiated.</p>
 <p>Guide → <a href="../../guide/state-space-and-control/">State space and control</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
 <table>
@@ -3254,7 +3254,7 @@ is a <code>ScalingSolution</code> with implicit first derivatives.</p>
   
       dataclass
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">log_kernel</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span> <span class="o">|</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">log_kernel</span><span class="p">:</span> <span class="n"><span title="structax.scaling.Array">Array</span></span> <span class="o">|</span> <span class="n"><span title="structax.kernels.callbacks.TileCallback">TileCallback</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">parameters</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">1000</span><span class="p">,</span>
@@ -3376,7 +3376,7 @@ chooses a representative of the cotangent on this constrained domain.</p>
                 <code>log_kernel</code>
             </td>
             <td>
-                  <code><span title="structax.scaling.Array">Array</span> | <span title="collections.abc.Callable">Callable</span> | None</code>
+                  <code><span title="structax.scaling.Array">Array</span> | <span title="structax.kernels.callbacks.TileCallback">TileCallback</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3649,7 +3649,7 @@ the shapes disagree.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 

@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/signals/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/signals/">
       
       
       
@@ -3113,19 +3113,19 @@
 <p>An MRI scanner, a radio telescope or a radar does not sample a signal directly; it
 measures Fourier coefficients of it, at frequencies set by the hardware and rarely
 on a uniform grid. Fitting a signal to such samples by least squares leads to a
-normal matrix whose entry <span class="arithmatex">\((j, k)\)</span> depends only on <span class="arithmatex">\(j - k\)</span>: a <strong>Toeplitz</strong> matrix,
+normal matrix whose entry <span class="arithmatex">\((j, k)\)</span> depends only on <span class="arithmatex">\(j - k\)</span>: a <em>Toeplitz</em> matrix,
 defined by one sequence of <span class="arithmatex">\(2n - 1\)</span> numbers instead of <span class="arithmatex">\(n^2\)</span>.</p>
 <p>A signal made of a few damped oscillations, <span class="arithmatex">\(h_k = \sum_{q=1}^{r} a_q z_q^k\)</span>, fills
-its <strong>Hankel</strong> matrix <span class="arithmatex">\(H_{ij} = h_{i+j}\)</span> with a matrix of rank <span class="arithmatex">\(r\)</span>, because each
+its <em>Hankel</em> matrix <span class="arithmatex">\(H_{ij} = h_{i+j}\)</span> with a matrix of rank <span class="arithmatex">\(r\)</span>, because each
 oscillation contributes the outer product of <span class="arithmatex">\((z_q^i)_i\)</span> and <span class="arithmatex">\((z_q^j)_j\)</span>. With noise,
 the top <span class="arithmatex">\(r\)</span> singular vectors still carry the oscillations, and their shift
-structure gives away the frequencies.</p>
+structure determines the frequencies.</p>
 <p>Structax builds both matrices from their generating sequences and applies them by
 FFT, so the solve and the singular value decomposition below never form either
 matrix. You will see a profile recovered from irregular samples, why it needs
 regularization, and two hidden frequencies read off from a noisy signal.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger grids or higher dimensions.</p>
-<p><strong>You'll use:</strong> <code>stx.toeplitz</code>, <code>stx.hankel</code> and <code>stx.assume</code>
+<p>The notebook runs on a CPU. A GPU is optional, for longer signals.</p>
+<p>It uses <code>stx.toeplitz</code>, <code>stx.hankel</code> and <code>stx.assume</code>
 (<a href="../../reference/operators/">Operators</a>), <code>stx.RandomizedSVD</code>
 (<a href="../../reference/methods/">Methods</a>), <code>stx.inv</code> and <code>stx.singular_triplets</code>
 (<a href="../../reference/queries/">Queries</a>), and <code>@stx.compute</code> and <code>stx.explain</code>
@@ -3210,15 +3210,15 @@ FFT does that step in <span class="arithmatex">\(O(S + n \log n)\)</span>.</p>
 <a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>      superfast_toeplitz  (the combination of K)
 <a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    solve_toeplitz  (the factorization of K)
 </code></pre></div>
-<p><strong>What Structax did.</strong> It combined the Toeplitz Gram and <span class="arithmatex">\(\lambda I\)</span> into one
+<p>The planner combined the Toeplitz Gram and <span class="arithmatex">\(\lambda I\)</span> into one
 Toeplitz matrix (<code>combine_terms</code>), factored it by the superfast Schur algorithm, and
 solved with the factor: <span class="arithmatex">\(O(n \log^2 n)\)</span> after the moments, instead of <span class="arithmatex">\(O(n^3)\)</span> for a
 dense solve or <span class="arithmatex">\(O(n^2)\)</span> per iteration for CG with a dense Gram.</p>
 <h2 id="how-much-to-regularize">How much to regularize<a class="headerlink" href="#how-much-to-regularize" title="Permanent link">&para;</a></h2>
 <p><span class="arithmatex">\(\lambda\)</span> enters the plan as an array. Decorated with <code>@stx.compute</code>, the solve is
 an ordinary function of <span class="arithmatex">\(\lambda\)</span>: <code>jax.jit</code> compiles the superfast solve once and
-<code>jax.vmap</code> runs it for a grid of values. Had any solve failed its checks, its
-answer would be NaN, never a plausible wrong number.</p>
+<code>jax.vmap</code> runs it for a grid of values. A solve that fails its checks returns NaN
+in place of its answer.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">vmap</span>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">limits</span><span class="o">=</span><span class="n">NO_FORM</span><span class="p">)</span>
@@ -3334,7 +3334,7 @@ oscillation.</p>
 </code></pre></div>
 <p>Both moduli and frequencies come back to the four digits printed. On the left, the
 periodogram of the signal has two peaks, broadened by the damping, and the ESPRIT
-frequencies sit on them. On the right, the singular values tell the same story: two
+frequencies sit on them. On the right, the singular values show the same: two
 stand far above the rest, and the remaining 798 sit at the noise level, three orders
 of magnitude lower.</p>
 <p><img alt="Two damped oscillations hidden in a noisy signal" src="../../figures/examples/signals-hankel-light.svg#only-light" />
@@ -3352,7 +3352,7 @@ of magnitude lower.</p>
   <a href="https://doi.org/10.1137/S1064827597329254">doi:10.1137/S1064827597329254</a></li>
 <li>G. S. Ammar and W. B. Gragg, <em>Superfast solution of real positive definite Toeplitz
   systems</em>, SIAM J. Matrix Anal. Appl. 9 (1988).</li>
-<li>R. Roy and T. Kailath, <em>ESPRIT—estimation of signal parameters via rotational
+<li>R. Roy and T. Kailath, <em>ESPRIT: estimation of signal parameters via rotational
   invariance techniques</em>, IEEE Trans. Acoust. Speech Signal Process. 37 (1989).</li>
 <li>N. Halko, P.-G. Martinsson and J. A. Tropp, <em>Finding structure with randomness:
   Probabilistic algorithms for constructing approximate matrix decompositions</em>,

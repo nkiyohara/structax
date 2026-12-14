@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/graphs/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/graphs/">
       
       
       
@@ -1031,6 +1031,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         References
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
       </span>
     </span>
   </a>
@@ -2913,6 +2924,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3068,8 +3090,8 @@ of diffusion, and needs only the signs of a sparse <span class="arithmatex">\(LD
 small-world network. The shortcuts are a small fraction of the edges, but the
 figures show how much they change: heat reaches the far side of the grid at once,
 and the slowest modes of diffusion speed up.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger problem sizes.</p>
-<p><strong>You will use:</strong> <code>stx.sparsity.static_sparse</code>, <code>stx.expm</code> with
+<p>The notebook runs on a CPU. A GPU is optional, for larger problem sizes.</p>
+<p>It uses <code>stx.sparsity.static_sparse</code>, <code>stx.expm</code> with
 <code>stx.LanczosFunction</code>, <code>stx.sparsity.selected_inverse_entries</code>, <code>stx.inertia</code>, and
 <code>stx.results</code> where a status is read
 (<a href="../../reference/operators/">Operators</a>, <a href="../../reference/structures/">Structures</a>,
@@ -3162,7 +3184,7 @@ traced, so <code>jax.jit</code> compiles the whole computation once per graph.</
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>heat at the left edge after t = 2: 2e-06 with shortcuts
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>  and below 1e-20 on the plain grid: True
 </code></pre></div>
-<p><strong>What Structax did.</strong> <code>apply_function_lanczos</code> runs the Lanczos recurrence on the
+<p><code>apply_function_lanczos</code> runs the Lanczos recurrence on the
 scaled operator <span class="arithmatex">\(-tL\)</span>, one pass over the nonzeros of <span class="arithmatex">\(L\)</span> per step, and nothing of
 size <span class="arithmatex">\(n \times n\)</span> is formed. The heat sums to one at every time: <span class="arithmatex">\(L\)</span> has zero row
 sums, so <span class="arithmatex">\(e^{-tL}\)</span> conserves the total.</p>
@@ -3227,12 +3249,12 @@ with 40 shortcuts and random weights keeps the dense check cheap.</p>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>w·R on grid edges: mean 0.50
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>w·R on shortcuts:  mean 0.56
 </code></pre></div>
-<p><strong>What Structax did.</strong> One sparse Cholesky factor of <span class="arithmatex">\(Q\)</span> after a fill-reducing
-ordering, then the Takahashi recursion over the factor's pattern, which contains
-every requested <span class="arithmatex">\((i, j)\)</span>. The storage is proportional to the factor's nonzeros, and
-the work grows with the sum of the squares of its column counts: far less than
-forming the dense <span class="arithmatex">\(n \times n\)</span> inverse. <code>stx.results</code> keeps the status next to the
-value, as an array, so it can leave <code>jax.jit</code> and be checked below.</p>
+<p>The plan computes one sparse Cholesky factor of <span class="arithmatex">\(Q\)</span> after a fill-reducing ordering, then
+runs the Takahashi recursion over the factor's pattern, which contains every requested
+<span class="arithmatex">\((i, j)\)</span>. The storage is proportional to the factor's nonzeros, and the work grows with
+the sum of the squares of its column counts: far less than forming the dense
+<span class="arithmatex">\(n \times n\)</span> inverse. <code>stx.results</code> keeps the status next to the value, as an array, so
+it can leave <code>jax.jit</code> and be checked below.</p>
 <p>The two means read as fractions of each edge's own resistance <span class="arithmatex">\(1/w\)</span>. A grid edge
 carries half of the current between its ends, the rest going around through
 neighbouring squares: on an infinite square lattice with unit resistors every edge
@@ -3263,7 +3285,8 @@ Hermitian operator from the signs of the diagonal factor of a sparse <span class
 factorization; by Sylvester's law of inertia these are the signs of the
 eigenvalues. For <span class="arithmatex">\(L - \sigma I\)</span>, the negative count is the number of eigenvalues of
 <span class="arithmatex">\(L\)</span> below <span class="arithmatex">\(\sigma\)</span>, with no eigenvalue computed. Only the diagonal values depend on
-<span class="arithmatex">\(\sigma\)</span>, so one compiled program serves every shift.</p>
+<span class="arithmatex">\(\sigma\)</span>, which is a traced argument: a new shift of the same type reuses the compiled
+program.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">spectra</span> <span class="o">=</span> <span class="p">{</span>
 <a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>    <span class="s2">"40 shortcuts"</span><span class="p">:</span> <span class="n">small_world</span><span class="p">(</span><span class="n">w_small</span><span class="p">,</span> <span class="mi">40</span><span class="p">,</span> <span class="n">rng</span><span class="p">)[</span><span class="mi">3</span><span class="p">],</span>
@@ -3311,11 +3334,16 @@ eigenvalues. For <span class="arithmatex">\(L - \sigma I\)</span>, the negative 
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>   plain grid: 150 eigenvalues below 0.98, spectral gap 0.0062
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>40 shortcuts raise the spectral gap 3.3-fold
 </code></pre></div>
-<p><strong>What Structax did.</strong> For each shift, one sparse <span class="arithmatex">\(LDL^\top\)</span> factorization of the
-indefinite matrix <span class="arithmatex">\(L - \sigma I\)</span> and a count of the signs on the diagonal of <span class="arithmatex">\(D\)</span>.
-Bisection on that count pins the spectral gap to any accuracy, the standard way to
-locate eigenvalues of a large sparse matrix in an interval without computing any of
-them. All 80 calls for each graph ran the same compiled program.</p>
+<p>For each shift the plan computes one sparse <span class="arithmatex">\(LDL^\top\)</span> factorization of the indefinite
+matrix <span class="arithmatex">\(L - \sigma I\)</span> and counts the signs on the diagonal of <span class="arithmatex">\(D\)</span>. Bisection on that
+count is the standard way to locate eigenvalues of a large sparse matrix in an interval
+without computing any of them. Here 40 halvings narrow the bracket <span class="arithmatex">\([10^{-6}, 1]\)</span> to
+about <span class="arithmatex">\(10^{-12}\)</span>, and the check below compares the result with the dense <span class="arithmatex">\(\lambda_2\)</span> to
+<span class="arithmatex">\(10^{-9}\)</span>.</p>
+<p>Each graph makes 80 calls, 40 for the sweep and 40 for the bisection, and <code>jax.jit</code>
+compiles <code>count_below</code> twice: once for the NumPy <code>float64</code> shifts of the sweep and once
+for the Python floats of the bisection, which JAX treats as weakly typed. Every later
+call reuses one of those two programs.</p>
 <details class="success">
 <summary>Checked against dense eigenvalues</summary>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">spectra</span><span class="p">:</span>
@@ -3360,11 +3388,15 @@ is why heat spread so much faster in the first section.</p>
   <a href="https://doi.org/10.1080/14786445208647087">doi:10.1080/14786445208647087</a></li>
 <li>F. R. K. Chung, <em>Spectral Graph Theory</em>, AMS (1997).</li>
 </ul>
-<p><strong>Next:</strong> <a href="../sparse-matrices/">Sparse matrices</a> for sparse Cholesky, orderings and
-selected inversion from a SciPy matrix, <a href="../poisson/">Poisson's equation</a> for the grid
-Laplacian with fast transforms instead of a sparse factor, and
-<a href="../../guide/operators-and-queries/">Operators and queries</a> for matrix functions such
-as <code>stx.expm</code>.</p>
+<h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../sparse-matrices/">Sparse matrices</a>: sparse Cholesky, orderings and selected
+  inversion from a SciPy matrix.</li>
+<li><a href="../poisson/">Poisson's equation</a>: the grid Laplacian with fast transforms instead of
+  a sparse factor.</li>
+<li><a href="../../guide/operators-and-queries/">Operators and queries</a>: matrix functions such as
+  <code>stx.expm</code>.</li>
+</ul>
 
 
 

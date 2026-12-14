@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/riccati/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/riccati/">
       
       
       
@@ -3174,8 +3174,8 @@
 <h1 id="riccati-and-lyapunov-equations">Riccati and Lyapunov equations<a class="headerlink" href="#riccati-and-lyapunov-equations" title="Permanent link">&para;</a></h1>
 <p><code>stx.riccati</code> solves the matrix equations of linear control: Lyapunov equations for
 Gramian factors, the continuous and discrete algebraic Riccati equations, and the
-finite-horizon linear-quadratic regulator. Every solve is a sequence of Structax
-queries, so a structured <span class="arithmatex">\(A\)</span> keeps its cost, the answers carry a status, and first
+finite-horizon linear-quadratic regulator. Each solver is built from Structax queries,
+so it is planned from the structure of <span class="arithmatex">\(A\)</span>, each answer carries a status, and first
 derivatives are implicit.</p>
 <p>Guide → <a href="../../guide/state-space-and-control/">State space and control</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
@@ -3957,21 +3957,31 @@ equations. A nonzero stabilizing <code>x0</code> is required when A is unstable.
 
 <a href="#structax.riccati.finite_horizon_lqr" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">finite_horizon_lqr</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">q</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">r</span><span class="p">,</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">a</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">q</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">r</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">terminal_q</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">cross_cost</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">linear_state</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">linear_control</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">terminal_linear</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">offset</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">x0</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">horizon</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">terminal_q</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">cross_cost</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">linear_state</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">linear_control</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">terminal_linear</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">offset</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">x0</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">horizon</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -3982,7 +3992,7 @@ equations. A nonzero stabilizing <code>x0</code> is required when A is unstable.
 
   
       dataclass
-   (structax.riccati.FiniteHorizonLQR)" href="./#structax.riccati.FiniteHorizonLQR">FiniteHorizonLQR</a></span><span class="p">]</span>
+   (structax.riccati.lqr.FiniteHorizonLQR)" href="./#structax.riccati.FiniteHorizonLQR">FiniteHorizonLQR</a></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -4012,6 +4022,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>a</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4027,6 +4038,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>b</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4042,6 +4054,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>q</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4057,6 +4070,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>r</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4072,6 +4086,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>terminal_q</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4087,6 +4102,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>cross_cost</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4102,6 +4118,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>linear_state</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4117,6 +4134,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>linear_control</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4132,6 +4150,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>terminal_linear</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4147,6 +4166,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>offset</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4162,6 +4182,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>x0</code>
             </td>
             <td>
+                  <code><span title="structax.operators.Array">Array</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4177,6 +4198,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>horizon</code>
             </td>
             <td>
+                  <code><span title="int">int</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4192,6 +4214,12 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>limits</code>
             </td>
             <td>
+                  <code><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4207,6 +4235,12 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
                 <code>rules</code>
             </td>
             <td>
+                  <code><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4242,7 +4276,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
 
   
       dataclass
-   (structax.riccati.FiniteHorizonLQR)" href="./#structax.riccati.FiniteHorizonLQR">FiniteHorizonLQR</a>]</code>
+   (structax.riccati.lqr.FiniteHorizonLQR)" href="./#structax.riccati.FiniteHorizonLQR">FiniteHorizonLQR</a>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4284,7 +4318,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="structax.fields.Structured">Structured</span></code></p>
+              Bases: <code><span title="structax.fields.PyTreeNode">PyTreeNode</span></code></p>
 
 
 

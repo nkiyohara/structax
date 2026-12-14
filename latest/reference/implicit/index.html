@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/implicit/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/implicit/">
       
       
       
@@ -3140,8 +3140,8 @@
 <h1 id="implicit-functions">Implicit functions<a class="headerlink" href="#implicit-functions" title="Permanent link">&para;</a></h1>
 <p><code>stx.implicit</code> finds roots, stationary points and fixed points by iterations whose
 linear steps are Structax solves with a structured Jacobian or Hessian. The iterations
-are never differentiated: the first derivative is one more planned solve at the
-solution, by the implicit function theorem, so memory does not grow with the number of
+are not differentiated. By the implicit function theorem the first derivative is one
+more planned solve at the solution, so memory does not grow with the number of
 iterations.</p>
 <p>Guide → <a href="../../guide/derivatives/">Derivatives</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
@@ -3230,10 +3230,10 @@ Call the function’s <code>.results(...)</code> method to retain status and dia
 
 <a href="#structax.implicit.find_root" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">find_root</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">residual</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">residual</span><span class="p">:</span> <span class="n"><span title="structax.kernels.callbacks.TreeCallback">TreeCallback</span></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">x0</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">jacobian</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">jacobian</span><span class="p">:</span> <span class="n"><span title="structax.kernels.callbacks.OperatorFactory">OperatorFactory</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
@@ -3317,6 +3317,19 @@ Iterative derivatives retain the operator. Diagnostics are nondifferentiable.
 Only first derivatives are supported.</p>
 
 
+<p><span class="doc-section-title">Examples:</span></p>
+    <p>Square roots, and the derivative of a root with respect to its argument:</p>
+    <div class="language-pycon highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">structax.implicit</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_root</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">&gt;&gt;&gt; </span><span class="k">def</span><span class="w"> </span><span class="nf">residual</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">c</span><span class="p">):</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="gp">... </span>    <span class="k">return</span> <span class="n">x</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="n">c</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="n">find_root</span><span class="p">(</span><span class="n">residual</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">2</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">4.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">])))</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">[2. 3.]</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="k">lambda</span> <span class="n">c</span><span class="p">:</span> <span class="n">find_root</span><span class="p">(</span><span class="n">residual</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">c</span><span class="p">)[</span><span class="mi">0</span><span class="p">])(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">4.0</span><span class="p">])))</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="go">[0.25]</span>
+</code></pre></div>
+
+
     </div>
 
 </div>
@@ -3330,10 +3343,10 @@ Only first derivatives are supported.</p>
 
 <a href="#structax.implicit.minimize" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">minimize</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">objective</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">objective</span><span class="p">:</span> <span class="n"><span title="structax.kernels.callbacks.TreeCallback">TreeCallback</span></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">x0</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">hessian</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">hessian</span><span class="p">:</span> <span class="n"><span title="structax.kernels.callbacks.OperatorFactory">OperatorFactory</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
@@ -3344,12 +3357,12 @@ Only first derivatives are supported.</p>
 
   
       dataclass
-   (structax.implicit._solvers.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            LBFGS
+   (structax.implicit.quasi_newton.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            LBFGS
 
 
   
       dataclass
-   (structax.implicit._solvers.LBFGS)" href="./#structax.implicit.LBFGS">LBFGS</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.implicit.quasi_newton.LBFGS)" href="./#structax.implicit.LBFGS">LBFGS</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">inner_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
@@ -3407,7 +3420,10 @@ are shared across independent batches. Constrained results are
 Arguments and the numeric leaves of <code>constraints=(A, b)</code> are differentiable.
 As in <code>find_root</code>, a differentiable array captured by the objective raises
 <code>ValueError</code>; pass it as an argument.</p>
-<p><code>BFGS()</code> and <code>LBFGS(history_size=10)</code> select Armijo quasi-Newton iterations;
+<p><code>BFGS()</code> and <code>LBFGS(history_size=10)</code> select Armijo quasi-Newton iterations.
+When both the predicted decrease and the observed increase fit within
+twice machine epsilon times the objective magnitude, a finite descent
+step may finish if its gradient norm already meets <code>atol</code>.
 <code>method=None</code> selects Newton, with <code>inner_method</code> choosing its linear solver.
 Constraints cannot be combined
 with BFGS or LBFGS. Every method differentiates the exact final Hessian/KKT
@@ -3434,10 +3450,10 @@ value is UNRESOLVED, even when its gradient and Hessian are finite.</p>
 
 <a href="#structax.implicit.fixed_point" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">fixed_point</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">function</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">function</span><span class="p">:</span> <span class="n"><span title="structax.kernels.callbacks.TreeCallback">TreeCallback</span></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">x0</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">residual_jacobian</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">residual_jacobian</span><span class="p">:</span> <span class="n"><span title="structax.kernels.callbacks.OperatorFactory">OperatorFactory</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
@@ -3548,7 +3564,7 @@ DOI: 10.1145/321296.321305.</p>
 
 
 
-        <p>BFGS primal iterations; implicit derivatives use the exact final Hessian.</p>
+        <p>BFGS forward iterations with implicit derivatives of the exact final Hessian.</p>
 <p><code>scale</code> is the positive initial inverse-Hessian scale. <code>inner_method</code> optionally
 names the linear method used for implicit derivatives, such as <code>stx.CG()</code>.
 The full history is retained, bounded by <code>max_iterations</code>.</p>
@@ -3614,7 +3630,7 @@ The full history is retained, bounded by <code>max_iterations</code>.</p>
 
   
       dataclass
-   (structax.implicit._solvers.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></code></p>
+   (structax.implicit.quasi_newton.BFGS)" href="./#structax.implicit.BFGS">BFGS</a></code></p>
 
 
 

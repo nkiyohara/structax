@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/reference/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/">
       
       
       
@@ -2884,13 +2884,13 @@
 
 
 <h1 id="api-reference">API reference<a class="headerlink" href="#api-reference" title="Permanent link">&para;</a></h1>
-<p>Every public name of Structax, grouped by what it does. Builders, queries, properties,
+<p>The public names of Structax, grouped by function. Builders, queries, properties,
 methods and entry points are top-level names such as <code>stx.diag</code>, <code>stx.solve</code> and
 <code>stx.CG</code>; fifteen namespaces, such as <code>stx.structures</code> and <code>stx.distributions</code>, hold
 the rest.</p>
-<p>A program has three parts: build an operator that keeps its structure, ask queries of
-it, and answer them together with <code>stx.compute</code>. Queries answered together share every
-factorization they have in common.</p>
+<p>A typical program builds an operator that keeps its structure, states queries about
+it and answers them together with <code>stx.compute</code>. Queries answered together share the
+factorizations they have in common.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
@@ -2915,49 +2915,46 @@ factorization they have in common.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>(100000,) (100000,)
 </code></pre></div>
 <p>The three answers share one 20 × 20 Cholesky factor. The dense <code>K</code> would hold 10¹⁰
-entries, 80 GB in float64; no plan forms it.</p>
+entries, 80 GB in float64, and the plan does not form it.</p>
 <h2 id="core">Core<a class="headerlink" href="#core" title="Permanent link">&para;</a></h2>
-<div class="grid cards">
-<ul>
-<li>
-<p><strong><a href="planning/">Planning and execution</a></strong></p>
-<p><code>compute</code>, <code>results</code>, <code>plan</code>, <code>factor</code>, <code>explain</code>, <code>cost</code>; <code>Result</code>, <code>Status</code>,
-<code>Limits</code>, errors, rules and persistence. Namespaces <code>stx.api</code>, <code>stx.rules</code>,
-<code>stx.serialization</code>.</p>
-</li>
-<li>
-<p><strong><a href="operators/">Operators</a></strong></p>
-<p><code>dense</code>, <code>diag</code>, <code>low_rank</code>, <code>kron</code>, <code>block</code>, <code>inv</code>, transforms, maps known by
-their action, and the tensor algebra of <code>einsum</code>.</p>
-</li>
-<li>
-<p><strong><a href="structures/">Structured families</a></strong></p>
-<p>Block-banded, multilevel Toeplitz, displacement, hierarchical, tiled kernels,
-tensor trains and static sparse patterns. Namespaces <code>stx.structures</code>,
-<code>stx.sparsity</code>.</p>
-</li>
-<li>
-<p><strong><a href="functions/">Matrix functions</a></strong></p>
-<p><code>expm</code>, <code>logm</code>, <code>sqrtm</code> and other <span class="arithmatex">\(f(A)\)</span>; functions of singular values;
-Chebyshev and <span class="arithmatex">\(\varphi\)</span>-function actions.</p>
-</li>
-<li>
-<p><strong><a href="queries/">Queries</a></strong></p>
-<p><code>solve</code>, <code>logdet</code>, <code>diagonal</code>, <code>sample</code>, spectra, pencils and subspaces; updates
-of saved factors. Namespace <code>stx.factor_updates</code>.</p>
-</li>
-<li>
-<p><strong><a href="methods/">Methods and preconditioners</a></strong></p>
-<p>Named Krylov solvers, eigensolvers and estimators; preconditioners and randomized
-approximations. Namespaces <code>stx.preconditioning</code>, <code>stx.randomized</code>.</p>
-</li>
-<li>
-<p><strong><a href="properties/">Properties</a></strong></p>
-<p><code>positive_definite</code>, <code>hermitian</code>, <code>unitary</code> and the other promises a plan relies
-on.</p>
-</li>
-</ul>
-</div>
+<table>
+<thead>
+<tr>
+<th>Page</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="planning/">Planning and execution</a></td>
+<td><code>compute</code>, <code>results</code>, <code>plan</code>, <code>factor</code>, <code>explain</code>, <code>cost</code>; <code>Result</code>, <code>Status</code>, <code>Limits</code>, errors, rules and persistence. Namespaces <code>stx.api</code>, <code>stx.rules</code>, <code>stx.serialization</code>.</td>
+</tr>
+<tr>
+<td><a href="operators/">Operators</a></td>
+<td><code>dense</code>, <code>diag</code>, <code>low_rank</code>, <code>kron</code>, <code>block</code>, <code>inv</code>, transforms, maps known by their action, and the tensor algebra of <code>einsum</code>.</td>
+</tr>
+<tr>
+<td><a href="structures/">Structured families</a></td>
+<td>Block-banded, multilevel Toeplitz, displacement, hierarchical, tiled kernels, tensor trains and static sparse patterns. Namespaces <code>stx.structures</code>, <code>stx.sparsity</code>.</td>
+</tr>
+<tr>
+<td><a href="functions/">Matrix functions</a></td>
+<td><code>expm</code>, <code>logm</code>, <code>sqrtm</code> and other <span class="arithmatex">\(f(A)\)</span>; functions of singular values; Chebyshev and <span class="arithmatex">\(\varphi\)</span>-function actions.</td>
+</tr>
+<tr>
+<td><a href="queries/">Queries</a></td>
+<td><code>solve</code>, <code>logdet</code>, <code>diagonal</code>, <code>sample</code>, spectra, pencils and subspaces; updates of saved factors. Namespace <code>stx.factor_updates</code>.</td>
+</tr>
+<tr>
+<td><a href="methods/">Methods and preconditioners</a></td>
+<td>Named Krylov solvers, eigensolvers and estimators; preconditioners and randomized approximations. Namespaces <code>stx.preconditioning</code>, <code>stx.randomized</code>.</td>
+</tr>
+<tr>
+<td><a href="properties/">Properties</a></td>
+<td><code>positive_definite</code>, <code>hermitian</code>, <code>unitary</code> and the other promises a plan relies on.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="domain-modules">Domain modules<a class="headerlink" href="#domain-modules" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2993,7 +2990,7 @@ on.</p>
 </tr>
 <tr>
 <td><a href="interop/"><code>stx.interop</code></a></td>
-<td>JAX PyTrees, Flax, Equinox, PyTorch, SciPy, Lineax and Lean 4</td>
+<td>JAX PyTrees, Flax, Equinox, PyTorch, SciPy, Lineax and Lean 4; the Lean checkers are experimental</td>
 </tr>
 </tbody>
 </table>
@@ -3002,8 +2999,12 @@ on.</p>
 <p>Each page opens with a summary table that links to the full entries below it. An entry
 shows the signature, the mathematical statement and the conditions under which it
 holds. Builders return operators whose concrete classes live in their defining
-modules; you need those classes only to match on types, as a
+modules; these classes are needed only to match on types, as a
 <a href="../guide/extending/">rule</a> does.</p>
+<p>The examples in an entry assume <code>import numpy as np</code> and <code>import structax as stx</code>. NumPy
+inputs run on JAX by default, in 32-bit precision unless <code>jax_enable_x64</code> is set, which
+is why most printed results are float32. The test suite runs every example and compares
+what it prints.</p>
 
 
 

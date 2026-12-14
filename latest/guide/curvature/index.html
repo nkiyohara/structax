@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/guide/curvature/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/guide/curvature/">
       
       
       
@@ -1930,10 +1930,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#damping-you-differentiate" class="md-nav__link">
+  <a href="#differentiable-damping" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Damping you differentiate
+        Differentiable damping
       </span>
     </span>
   </a>
@@ -2930,10 +2930,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#damping-you-differentiate" class="md-nav__link">
+  <a href="#differentiable-damping" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Damping you differentiate
+        Differentiable damping
       </span>
     </span>
   </a>
@@ -3061,14 +3061,14 @@
 <p><code>structax.curvature</code> builds the curvature matrices of second-order training and Laplace
 approximations: K-FAC, eigenvalue-corrected K-FAC, generalized Gauss–Newton and the
 empirical Fisher, plus the Jacobians of softmax and normalization layers. Each builder
-returns an ordinary operator, so any query applies: <code>stx.inv(H) @ g</code> for a
-natural-gradient step, <code>stx.logdet(H)</code> for a Laplace evidence,
+returns an ordinary operator, on which the planner answers queries such as
+<code>stx.inv(H) @ g</code> for a natural-gradient step, <code>stx.logdet(H)</code> for a Laplace evidence,
 <code>stx.diagonal(stx.inv(H))</code> for marginal variances and <code>stx.sample</code> for a posterior
-draw. Core Structax never imports this module.</p>
+draw. Core Structax does not import this module.</p>
 <p>The builders add no damping unless you pass <code>damping</code>. Factors given as arrays are
 promised positive semidefinite, and a positive Python number <code>damping</code> makes the damped
-result positive definite. A damping you differentiate needs one more step; see
-<a href="#damping-you-differentiate">damping you differentiate</a>. Array-valued <code>damping</code> and
+result positive definite. A differentiable damping needs one more step; see
+<a href="#differentiable-damping">differentiable damping</a>. Array-valued <code>damping</code> and
 normalization <code>eps</code> are checked at execution: negative or non-finite values give
 <code>VIOLATED</code> and masked NaNs.</p>
 <h2 id="k-fac">K-FAC<a class="headerlink" href="#k-fac" title="Permanent link">&para;</a></h2>
@@ -3109,7 +3109,7 @@ solve with several right-hand sides and the log determinant.</p>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>      separate_with_identity  (K.terms[0].factors[1])  [shared by solve(K, y), logdet(K)]
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>        eigh  (K.terms[0].factors[1])  [shared by solve(K, y), logdet(K)]
 </code></pre></div>
-<p>The plan diagonalizes the 20 × 20 and 30 × 30 factors, never the 600 × 600 matrix, and
+<p>The plan diagonalizes the 20 × 20 and 30 × 30 factors instead of the 600 × 600 matrix, and
 the log determinant reuses both eigendecompositions.</p>
 <p><code>factored_kfac(A, G, damping_a=α, damping_g=γ)</code> is <span class="arithmatex">\((A + \alpha I) \otimes (G + \gamma I)\)</span>, the
 damping of the original K-FAC paper, which expands to cross terms.</p>
@@ -3227,7 +3227,7 @@ directions as the columns of one right-hand side, as for influence scores
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>solve(K, y)
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>  woodbury  (K)  [update: K.terms[0]]
 </code></pre></div>
-<h2 id="damping-you-differentiate">Damping you differentiate<a class="headerlink" href="#damping-you-differentiate" title="Permanent link">&para;</a></h2>
+<h2 id="differentiable-damping">Differentiable damping<a class="headerlink" href="#differentiable-damping" title="Permanent link">&para;</a></h2>
 <p>A Python number <code>damping</code> is part of the structure, so the builder knows that it is
 positive and that the damped matrix is positive definite. An array, or a value traced by
 <code>jax.grad</code> or <code>jax.jit</code>, carries no sign. The matrix determinant lemma then has no
@@ -3245,15 +3245,16 @@ positive definite base to update, and a log determinant is refused when it is pl
 <a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="n">G</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">p</span><span class="p">,</span> <span class="n">m</span><span class="p">)))</span>  <span class="c1"># per-example gradients in the columns</span>
 <a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>
 <a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a>
-<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="k">def</span><span class="w"> </span><span class="nf">log_evidence_term</span><span class="p">(</span><span class="n">lam</span><span class="p">):</span>
-<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">empirical_fisher</span><span class="p">(</span><span class="n">G</span><span class="p">,</span> <span class="n">damping</span><span class="o">=</span><span class="n">lam</span><span class="p">)</span>
-<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">H</span><span class="p">))</span>
-<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>
+<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
+<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="k">def</span><span class="w"> </span><span class="nf">log_evidence_term</span><span class="p">(</span><span class="n">lam</span><span class="p">):</span>
+<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">curvature</span><span class="o">.</span><span class="n">empirical_fisher</span><span class="p">(</span><span class="n">G</span><span class="p">,</span> <span class="n">damping</span><span class="o">=</span><span class="n">lam</span><span class="p">)</span>
+<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">H</span><span class="p">)</span>
 <a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a>
-<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a><span class="k">try</span><span class="p">:</span>
-<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a>    <span class="n">jax</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="n">log_evidence_term</span><span class="p">)(</span><span class="mf">0.1</span><span class="p">)</span>
-<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a><span class="k">except</span> <span class="n">stx</span><span class="o">.</span><span class="n">PlanningError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
-<a id="__codelineno-10-22" name="__codelineno-10-22" href="#__codelineno-10-22"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
+<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a>
+<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a><span class="k">try</span><span class="p">:</span>
+<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a>    <span class="n">jax</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="n">log_evidence_term</span><span class="p">)(</span><span class="mf">0.1</span><span class="p">)</span>
+<a id="__codelineno-10-22" name="__codelineno-10-22" href="#__codelineno-10-22"></a><span class="k">except</span> <span class="n">stx</span><span class="o">.</span><span class="n">PlanningError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+<a id="__codelineno-10-23" name="__codelineno-10-23" href="#__codelineno-10-23"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>cannot answer  logdet(K)
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>  at       K
@@ -3280,25 +3281,26 @@ low-rank term <span class="arithmatex">\(G G^{\mathsf H} / m\)</span> as <code>s
 <a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="n">G</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">p</span><span class="p">,</span> <span class="n">m</span><span class="p">)))</span>
 <a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>
 <a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>
-<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="k">def</span><span class="w"> </span><span class="nf">log_evidence_term</span><span class="p">(</span><span class="n">lam</span><span class="p">):</span>
-<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_scalar</span><span class="p">(</span><span class="n">lam</span><span class="p">)</span> <span class="o">*</span> <span class="n">stx</span><span class="o">.</span><span class="n">identity</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">G</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">m</span><span class="p">))</span>
-<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">H</span><span class="p">))</span>
-<a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a>
+<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
+<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a><span class="k">def</span><span class="w"> </span><span class="nf">log_evidence_term</span><span class="p">(</span><span class="n">lam</span><span class="p">):</span>
+<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a>    <span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_scalar</span><span class="p">(</span><span class="n">lam</span><span class="p">)</span> <span class="o">*</span> <span class="n">stx</span><span class="o">.</span><span class="n">identity</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">G</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">m</span><span class="p">))</span>
+<a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">H</span><span class="p">)</span>
 <a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a>
-<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a><span class="n">value</span><span class="p">,</span> <span class="n">gradient</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">value_and_grad</span><span class="p">(</span><span class="n">log_evidence_term</span><span class="p">)(</span><span class="mf">0.1</span><span class="p">)</span>
-<a id="__codelineno-12-19" name="__codelineno-12-19" href="#__codelineno-12-19"></a>
-<a id="__codelineno-12-20" name="__codelineno-12-20" href="#__codelineno-12-20"></a><span class="n">dense</span> <span class="o">=</span> <span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">/</span> <span class="n">m</span> <span class="o">+</span> <span class="mf">0.1</span> <span class="o">*</span> <span class="n">jnp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">p</span><span class="p">)</span>
-<a id="__codelineno-12-21" name="__codelineno-12-21" href="#__codelineno-12-21"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">slogdet</span><span class="p">(</span><span class="n">dense</span><span class="p">)[</span><span class="mi">1</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
-<a id="__codelineno-12-22" name="__codelineno-12-22" href="#__codelineno-12-22"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">gradient</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">dense</span><span class="p">)),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
-<a id="__codelineno-12-23" name="__codelineno-12-23" href="#__codelineno-12-23"></a><span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">gradient</span><span class="p">),</span> <span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a>
+<a id="__codelineno-12-19" name="__codelineno-12-19" href="#__codelineno-12-19"></a><span class="n">value</span><span class="p">,</span> <span class="n">gradient</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">value_and_grad</span><span class="p">(</span><span class="n">log_evidence_term</span><span class="p">)(</span><span class="mf">0.1</span><span class="p">)</span>
+<a id="__codelineno-12-20" name="__codelineno-12-20" href="#__codelineno-12-20"></a>
+<a id="__codelineno-12-21" name="__codelineno-12-21" href="#__codelineno-12-21"></a><span class="n">dense</span> <span class="o">=</span> <span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">/</span> <span class="n">m</span> <span class="o">+</span> <span class="mf">0.1</span> <span class="o">*</span> <span class="n">jnp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">p</span><span class="p">)</span>
+<a id="__codelineno-12-22" name="__codelineno-12-22" href="#__codelineno-12-22"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">slogdet</span><span class="p">(</span><span class="n">dense</span><span class="p">)[</span><span class="mi">1</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<a id="__codelineno-12-23" name="__codelineno-12-23" href="#__codelineno-12-23"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">gradient</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">dense</span><span class="p">)),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
+<a id="__codelineno-12-24" name="__codelineno-12-24" href="#__codelineno-12-24"></a><span class="nb">print</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">gradient</span><span class="p">),</span> <span class="mi">4</span><span class="p">))</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>2840.9192
 </code></pre></div>
 <p>The gradient is <span class="arithmatex">\(\operatorname{tr}(H^{-1})\)</span>, from the same <span class="arithmatex">\(m \times m\)</span> Cholesky factor as
-the value. The promise is yours: a damping that is not positive gives <code>VIOLATED</code> and
-NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
+the value. The caller is responsible for the promise: a damping that is not positive
+gives <code>VIOLATED</code> and NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
 The <code>damping=</code> argument of <code>empirical_fisher</code>, <code>gauss_newton</code> and <code>kfac</code> takes a number
-or an array, not a <code>positive_scalar</code>, so a damping you differentiate there also needs
+or an array, not a <code>positive_scalar</code>, so a differentiable damping there also needs
 the sum written out. The
 <a href="../../examples/laplace-uncertainty/">Laplace uncertainty example</a> uses this form to tune
 the prior precision of a trained network, with <span class="arithmatex">\(\operatorname{tr}(H^{-1})\)</span> from this

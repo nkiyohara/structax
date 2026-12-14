@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/gaussian-processes/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/gaussian-processes/">
       
       
       
@@ -3126,7 +3126,7 @@ kernel on sorted inputs makes its off-diagonal blocks rank one; a separable kern
 a product grid makes it a Kronecker product. Write that structure down, ask for the
 solve and the log determinant together, and Structax picks the route and shares the
 work between the two. This notebook does that for four kinds of inputs, plots what
-the fitted models look like and how the routes scale, and checks every answer
+the fitted models look like and how the routes scale, and checks each result
 against an independent computation.</p>
 <table>
 <thead>
@@ -3165,8 +3165,8 @@ model in the notation of the equations, <span class="arithmatex">\(K^{-1} y\)</s
 plan is chosen and compiled once, and later calls with new values reuse the compiled
 program. For the same arguments, the function also answers <code>.explain</code>, <code>.cost</code> and
 <code>.diagram</code> about its plan, and <code>.results</code> with each answer's status and diagnostics.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger problem sizes.</p>
-<p><strong>You'll use:</strong> <code>stx.toeplitz</code>, <code>stx.kron</code> and <code>stx.low_rank</code>
+<p>The notebook runs on a CPU. A GPU is optional, for larger problem sizes.</p>
+<p>It uses <code>stx.toeplitz</code>, <code>stx.kron</code> and <code>stx.low_rank</code>
 (<a href="../../reference/operators/">Operators</a>); <code>stx.structures.hodlr</code> and
 <code>stx.structures.tiled_kernel</code> (<a href="../../reference/structures/">Structures</a>); <code>stx.inv</code>,
 <code>stx.logdet</code> and <code>stx.diagonal</code> (<a href="../../reference/queries/">Queries</a>);
@@ -3237,7 +3237,7 @@ the fit, its uncertainty and the marginal likelihood.</p>
 <a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    superfast_toeplitz  (K)  [shared]
 <a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    diagonal_inverse_toeplitz  (inv(the factorization of K))
 </code></pre></div>
-<p><strong>What Structax did.</strong> It factored <span class="arithmatex">\(K\)</span> once with the superfast Schur algorithm,
+<p>The plan factored <span class="arithmatex">\(K\)</span> once with the superfast Schur algorithm,
 <span class="arithmatex">\(O(n \log^2 n)\)</span>, and answered all three queries from that factor: the tree marks it
 <code>[shared by …]</code> once and <code>[shared]</code> after. <code>Limits(max_dense_entries=0)</code> forbids
 forming any matrix, so the plan cannot fall back to dense. The fit is read off the
@@ -3292,8 +3292,8 @@ e^{-(t_j - t_i)/\ell} = e^{-(\tau - t_i)/\ell}\, e^{-(t_j - \tau)/\ell},
 \]</div>
 <p>the past and the future interact only through the state at <span class="arithmatex">\(\tau\)</span>. So the
 hierarchically off-diagonal low-rank (HODLR) matrix below, with <span class="arithmatex">\(128 \times 128\)</span>
-leaves and rank-one blocks above them, is the covariance itself, not a compression
-of it.</p>
+leaves and rank-one blocks above them, represents the covariance exactly, with
+no compression error.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">exponential_hodlr</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">lengthscale</span><span class="p">,</span> <span class="n">noise</span><span class="p">,</span> <span class="n">leaf</span><span class="o">=</span><span class="mi">128</span><span class="p">):</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">    </span><span class="sd">"""K = exp(-|s - t| / ℓ) + σ² I on sorted inputs, as an exact HODLR matrix."""</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">levels</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log2</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="o">//</span> <span class="n">leaf</span><span class="p">))</span>
@@ -3350,7 +3350,7 @@ of it.</p>
 <a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a>RMS error against the hidden curve: 0.10
 <a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a>hidden curve within ± 2 sd at 90% of inputs: True
 </code></pre></div>
-<p><strong>What Structax did.</strong> One hierarchical Cholesky factor, shared by the three queries:
+<p>The plan uses one hierarchical Cholesky factor, shared by the three queries:
 two triangular HODLR solves for <span class="arithmatex">\(K^{-1} y\)</span>, the log determinant read off the factor's
 diagonal blocks, and the diagonal of <span class="arithmatex">\(K^{-1}\)</span> from the inverse of the root. Only the
 eight <span class="arithmatex">\(128 \times 128\)</span> leaves and the rank-one factors are stored.</p>
@@ -3458,7 +3458,7 @@ determinant from random probes, with a standard error.</p>
 <a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>CG converged in under 200 iterations: True
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>log det K ≈ -2149 ± 7
 </code></pre></div>
-<p><strong>What Structax did.</strong> One shared Krylov pass applies <span class="arithmatex">\(K\)</span> to the CG direction and all
+<p>One shared Krylov pass applies <span class="arithmatex">\(K\)</span> to the CG direction and all
 32 Lanczos probes together, so each sweep over the kernel tiles serves both queries.
 With <code>derivative="logdet"</code>, <code>jax.grad</code> of this estimate uses Jacobi's formula
 <span class="arithmatex">\(\operatorname{tr}(K^{-1}\,\mathrm{d}K)\)</span> on the same probes instead of
@@ -3517,9 +3517,9 @@ has a Gaussian prior with variance <span class="arithmatex">\(c\)</span>, integr
 <a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>factor      |  6374795 |         172895 |    72
 <a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>solve(K, y) | 10608021 |         132028 |    35
 <a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>logdet(K)   |     1137 |            705 |    47
-<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>checks      |  3037719 |         240943 |   118
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>checks      |  2892043 |         180059 |    66
 </code></pre></div>
-<p><strong>What Structax did.</strong> <span class="arithmatex">\(K\)</span> has <span class="arithmatex">\(n = 12{,}000\)</span> rows, but the plan factors only the
+<p><span class="arithmatex">\(K\)</span> has <span class="arithmatex">\(n = 12{,}000\)</span> rows, but the plan factors only the
 <span class="arithmatex">\(100 \times 100\)</span> and <span class="arithmatex">\(120 \times 120\)</span> blocks and a <span class="arithmatex">\(1 \times 1\)</span> core: Woodbury for the
 solve, the matrix determinant lemma for the log determinant, and the same three
 Cholesky factors for both. The gradient reuses them; nothing is backpropagated

@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 380" width="900" height="380" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="What the structure buys: the planned work of a solve and a log determinant">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="899" height="379" rx="8"/>
+<text class="title" x="24" y="32">What the structure buys: the planned work of a solve and a log determinant</text>
+<text class="subtitle" x="24" y="52">From stx.cost, without running anything; dense is the textbook Cholesky</text>
+<line class="grid" x1="72.0" x2="437.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="64.0" y="332.0" text-anchor="end">10⁵</text>
+<line class="grid" x1="72.0" x2="437.0" y1="257.1" y2="257.1"/>
+<text class="tick" x="64.0" y="261.1" text-anchor="end">10⁷</text>
+<line class="grid" x1="72.0" x2="437.0" y1="186.3" y2="186.3"/>
+<text class="tick" x="64.0" y="190.3" text-anchor="end">10⁹</text>
+<line class="grid" x1="72.0" x2="437.0" y1="115.4" y2="115.4"/>
+<text class="tick" x="64.0" y="119.4" text-anchor="end">10¹¹</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="72.0" y="346.0" text-anchor="middle">10²</text>
+<line class="grid" x1="254.5" x2="254.5" y1="80.0" y2="328.0"/>
+<text class="tick" x="254.5" y="346.0" text-anchor="middle">10³</text>
+<line class="grid" x1="437.0" x2="437.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="437.0" y="346.0" text-anchor="middle">10⁴</text>
+<rect class="frame" x="72.0" y="80.0" width="365.0" height="248.0"/>
+<text class="axis-label" x="254.5" y="366.0" text-anchor="middle">n</text>
+<text class="axis-label" x="22.0" y="204.0" text-anchor="middle" transform="rotate(-90 22.0 204.0)">flops</text>
+<clipPath id="gp-cost-scaling-clip-0"><rect x="72.0" y="80.0" width="365.0" height="248.0"/></clipPath>
+<g clip-path="url(#gp-cost-scaling-clip-0)">
+<polyline class="line s-muted" points="146.5,265.7 201.4,233.9 256.4,202.0 311.3,170.1 366.3,138.1 421.2,106.1"/>
+<circle class="dot f-muted" cx="146.5" cy="265.7" r="3.5"/>
+<circle class="dot f-muted" cx="201.4" cy="233.9" r="3.5"/>
+<circle class="dot f-muted" cx="256.4" cy="202.0" r="3.5"/>
+<circle class="dot f-muted" cx="311.3" cy="170.1" r="3.5"/>
+<circle class="dot f-muted" cx="366.3" cy="138.1" r="3.5"/>
+<circle class="dot f-muted" cx="421.2" cy="106.1" r="3.5"/>
+<polyline class="line s-violet" points="146.5,285.0 201.4,274.1 256.4,263.1 311.3,252.1 366.3,241.1 421.2,230.1"/>
+<circle class="dot f-violet" cx="146.5" cy="285.0" r="3.5"/>
+<circle class="dot f-violet" cx="201.4" cy="274.1" r="3.5"/>
+<circle class="dot f-violet" cx="256.4" cy="263.1" r="3.5"/>
+<circle class="dot f-violet" cx="311.3" cy="252.1" r="3.5"/>
+<circle class="dot f-violet" cx="366.3" cy="241.1" r="3.5"/>
+<circle class="dot f-violet" cx="421.2" cy="230.1" r="3.5"/>
+<polyline class="line s-blue" points="146.5,318.9 201.4,304.0 256.4,291.0 311.3,278.1 366.3,265.4 421.2,252.8"/>
+<circle class="dot f-blue" cx="146.5" cy="318.9" r="3.5"/>
+<circle class="dot f-blue" cx="201.4" cy="304.0" r="3.5"/>
+<circle class="dot f-blue" cx="256.4" cy="291.0" r="3.5"/>
+<circle class="dot f-blue" cx="311.3" cy="278.1" r="3.5"/>
+<circle class="dot f-blue" cx="366.3" cy="265.4" r="3.5"/>
+<circle class="dot f-blue" cx="421.2" cy="252.8" r="3.5"/>
+</g>
+<rect class="legend-box" x="78.0" y="86.0" width="142.0" height="59.0" rx="4"/>
+<text class="legend" x="112.0" y="102.0">dense Cholesky</text>
+<line class="line s-muted" x1="86.0" x2="104.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="112.0" y="119.0">HODLR</text>
+<line class="line s-violet" x1="86.0" x2="104.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="112.0" y="136.0">Toeplitz</text>
+<line class="line s-blue" x1="86.0" x2="104.0" y1="132.0" y2="132.0"/>
+<line class="grid" x1="515.0" x2="880.0" y1="328.0" y2="328.0"/>
+<text class="tick" x="507.0" y="332.0" text-anchor="end">10⁴</text>
+<line class="grid" x1="515.0" x2="880.0" y1="266.0" y2="266.0"/>
+<text class="tick" x="507.0" y="270.0" text-anchor="end">10⁵</text>
+<line class="grid" x1="515.0" x2="880.0" y1="204.0" y2="204.0"/>
+<text class="tick" x="507.0" y="208.0" text-anchor="end">10⁶</text>
+<line class="grid" x1="515.0" x2="880.0" y1="142.0" y2="142.0"/>
+<text class="tick" x="507.0" y="146.0" text-anchor="end">10⁷</text>
+<line class="grid" x1="515.0" x2="880.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="507.0" y="84.0" text-anchor="end">10⁸</text>
+<line class="grid" x1="515.0" x2="515.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="515.0" y="346.0" text-anchor="middle">10²</text>
+<line class="grid" x1="697.5" x2="697.5" y1="80.0" y2="328.0"/>
+<text class="tick" x="697.5" y="346.0" text-anchor="middle">10³</text>
+<line class="grid" x1="880.0" x2="880.0" y1="80.0" y2="328.0"/>
+<text class="tick" x="880.0" y="346.0" text-anchor="middle">10⁴</text>
+<rect class="frame" x="515.0" y="80.0" width="365.0" height="248.0"/>
+<text class="axis-label" x="697.5" y="366.0" text-anchor="middle">n</text>
+<text class="axis-label" x="465.0" y="204.0" text-anchor="middle" transform="rotate(-90 465.0 204.0)">stored entries</text>
+<clipPath id="gp-cost-scaling-clip-1"><rect x="515.0" y="80.0" width="365.0" height="248.0"/></clipPath>
+<g clip-path="url(#gp-cost-scaling-clip-1)">
+<polyline class="line s-muted" points="589.5,277.4 644.4,240.1 699.4,202.7 754.3,165.4 809.3,128.1 864.2,90.7"/>
+<circle class="dot f-muted" cx="589.5" cy="277.4" r="3.5"/>
+<circle class="dot f-muted" cx="644.4" cy="240.1" r="3.5"/>
+<circle class="dot f-muted" cx="699.4" cy="202.7" r="3.5"/>
+<circle class="dot f-muted" cx="754.3" cy="165.4" r="3.5"/>
+<circle class="dot f-muted" cx="809.3" cy="128.1" r="3.5"/>
+<circle class="dot f-muted" cx="864.2" cy="90.7" r="3.5"/>
+<polyline class="line s-violet" points="589.5,265.4 644.4,245.8 699.4,226.1 754.3,206.2 809.3,186.2 864.2,166.1"/>
+<circle class="dot f-violet" cx="589.5" cy="265.4" r="3.5"/>
+<circle class="dot f-violet" cx="644.4" cy="245.8" r="3.5"/>
+<circle class="dot f-violet" cx="699.4" cy="226.1" r="3.5"/>
+<circle class="dot f-violet" cx="754.3" cy="206.2" r="3.5"/>
+<circle class="dot f-violet" cx="809.3" cy="186.2" r="3.5"/>
+<circle class="dot f-violet" cx="864.2" cy="166.1" r="3.5"/>
+<polyline class="line s-blue" points="589.5,313.1 644.4,268.5 699.4,249.8 754.3,231.2 809.3,212.5 864.2,193.8"/>
+<circle class="dot f-blue" cx="589.5" cy="313.1" r="3.5"/>
+<circle class="dot f-blue" cx="644.4" cy="268.5" r="3.5"/>
+<circle class="dot f-blue" cx="699.4" cy="249.8" r="3.5"/>
+<circle class="dot f-blue" cx="754.3" cy="231.2" r="3.5"/>
+<circle class="dot f-blue" cx="809.3" cy="212.5" r="3.5"/>
+<circle class="dot f-blue" cx="864.2" cy="193.8" r="3.5"/>
+</g>
+<rect class="legend-box" x="521.0" y="86.0" width="142.0" height="59.0" rx="4"/>
+<text class="legend" x="555.0" y="102.0">dense Cholesky</text>
+<line class="line s-muted" x1="529.0" x2="547.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="555.0" y="119.0">HODLR</text>
+<line class="line s-violet" x1="529.0" x2="547.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="555.0" y="136.0">Toeplitz</text>
+<line class="line s-blue" x1="529.0" x2="547.0" y1="132.0" y2="132.0"/>
+</svg>

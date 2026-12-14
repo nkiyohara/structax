@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/guide/planning-and-limits/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/guide/planning-and-limits/">
       
       
       
@@ -1805,10 +1805,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-the-default-limit-guarantees" class="md-nav__link">
+  <a href="#the-default-formation-limit" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What the default limit guarantees
+        The default formation limit
       </span>
     </span>
   </a>
@@ -1816,10 +1816,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#structure-not-values" class="md-nav__link">
+  <a href="#promises-and-plan-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Structure, not values
+        Promises and plan selection
       </span>
     </span>
   </a>
@@ -1831,6 +1831,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Planning happens at trace time
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-the-optimization-objective" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing the optimization objective
       </span>
     </span>
   </a>
@@ -1860,10 +1871,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cost-before-it-runs" class="md-nav__link">
+  <a href="#the-program-as-text" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Cost before it runs
+        The program as text
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost-estimates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cost estimates
       </span>
     </span>
   </a>
@@ -1878,6 +1900,45 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Limits">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#precision-and-search-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Precision and search limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#automatic-preconditioning" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic preconditioning
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing-the-cg-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproducing the CG comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2941,10 +3002,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-the-default-limit-guarantees" class="md-nav__link">
+  <a href="#the-default-formation-limit" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What the default limit guarantees
+        The default formation limit
       </span>
     </span>
   </a>
@@ -2952,10 +3013,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#structure-not-values" class="md-nav__link">
+  <a href="#promises-and-plan-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Structure, not values
+        Promises and plan selection
       </span>
     </span>
   </a>
@@ -2967,6 +3028,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Planning happens at trace time
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-the-optimization-objective" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing the optimization objective
       </span>
     </span>
   </a>
@@ -2996,10 +3068,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cost-before-it-runs" class="md-nav__link">
+  <a href="#the-program-as-text" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Cost before it runs
+        The program as text
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cost-estimates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cost estimates
       </span>
     </span>
   </a>
@@ -3014,6 +3097,45 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Limits">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#precision-and-search-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Precision and search limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#automatic-preconditioning" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic preconditioning
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing-the-cg-comparison" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reproducing the CG comparison
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -3173,11 +3295,11 @@ before any number is read. This page covers what a plan guarantees about memory,
 planning happens, how to read a plan and its cost, how to tighten the limits, and how
 to find work that runs twice. <a href="../../concepts/how-it-works/">How it works</a> explains how
 the planner searches.</p>
-<h2 id="what-the-default-limit-guarantees">What the default limit guarantees<a class="headerlink" href="#what-the-default-limit-guarantees" title="Permanent link">&para;</a></h2>
+<h2 id="the-default-formation-limit">The default formation limit<a class="headerlink" href="#the-default-formation-limit" title="Permanent link">&para;</a></h2>
 <p>With the default <a href="../../reference/planning/"><code>stx.Limits()</code></a>, a plan forms no matrix
-larger than your largest input array. It never falls back to a dense factorization
-because a structured route is missing, and it never switches to an iterative method on
-its own. A query that has no plan within the limits is refused before anything runs,
+larger than the largest input array. It does not fall back to a dense factorization
+when a structured route is missing, and it does not switch to an iterative method that
+the query did not name or permit. A query that has no plan within the limits is refused before anything runs,
 with a list of changes that would give one.</p>
 <p>A coordinate-sparse matrix with no promises can be applied, but not factored without
 forming it, and forming this one needs 160,000 entries against an input of 1,920:</p>
@@ -3206,7 +3328,7 @@ forming it, and forming this one needs 160,000 entries against an input of 1,920
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>           stx.assume(A, stx.positive_definite) with method=stx.CG() (also Chebyshev, FlexibleCG, BlockCG)
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>           stx.assume(A, stx.hermitian) with method=stx.MINRES()
 </code></pre></div>
-<p>Each option has been tried by the planner. The fourth promises that <span class="arithmatex">\(A\)</span> is positive
+<p>The planner has tried each option. The fourth promises that <span class="arithmatex">\(A\)</span> is positive
 definite, which a graph Laplacian with a Dirichlet boundary is, and names conjugate
 gradients:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3240,9 +3362,9 @@ and <a href="../frameworks-and-backends/#scipy-sparse-matrices">SciPy sparse mat
 <p><code>stx.Limits(max_dense_entries=0)</code> is stricter than the default: it forbids forming any
 matrix, even a small core such as the <span class="arithmatex">\(k \times k\)</span> capacitance matrix of a Woodbury
 solve. Use it to insist on a matrix-free plan.</p>
-<h2 id="structure-not-values">Structure, not values<a class="headerlink" href="#structure-not-values" title="Permanent link">&para;</a></h2>
-<p>Two operators with the same structure and promises get the same plan, whatever their
-entries. A different promise is a different structure.</p>
+<h2 id="promises-and-plan-selection">Promises and plan selection<a class="headerlink" href="#promises-and-plan-selection" title="Permanent link">&para;</a></h2>
+<p>Two operators with the same structure and promises receive the same plan, whatever
+their entries. A different promise counts as a different structure.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
@@ -3280,12 +3402,16 @@ entries. A different promise is a different structure.</p>
 <a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>      solve_triangular  (factor 2 of the factorization of K)
 </code></pre></div>
 <p>Without the promise, the planner cannot use a Cholesky factorization and chooses LU.
-It never inspects the matrix to find out that it is positive definite.</p>
+It does not inspect the matrix to determine whether it is positive definite.</p>
 <h2 id="planning-happens-at-trace-time">Planning happens at trace time<a class="headerlink" href="#planning-happens-at-trace-time" title="Permanent link">&para;</a></h2>
-<p>Plans are cached by structure, so planning runs once per structure, not once per call.
-Under <code>jax.jit</code> it runs while JAX traces the function. The compiled program holds the
-chosen factorizations and checks and nothing else: a warm call runs no Python and no
-planner.</p>
+<p>A plan can be reused when the query and operator structure, shared input slots,
+shapes, dtypes, promises, method options, backend, rules, verification policy
+and limits match. Array values can change without a new search. Replacing a
+shared array by two independent arrays changes the input layout. A cached plan
+still evaluates its numerical factors on the supplied arrays.
+Under <code>jax.jit</code> planning runs while JAX traces the function. The compiled program
+contains only the array operations of the chosen factorizations, query evaluation and
+checks, so a warm call runs neither Python code nor the planner.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3320,49 +3446,149 @@ Python. The same holds for <code>@torch.compile</code> over <code>@stx.compute</
 calls run through <code>jax.jit</code> or <code>torch.compile</code>. Operators pass through the <code>jax.jit</code>
 boundary like any pytree, so a function can take <code>K</code> as an argument, as above, or build
 it inside from arrays.</p>
+<h2 id="choosing-the-optimization-objective">Choosing the optimization objective<a class="headerlink" href="#choosing-the-optimization-objective" title="Permanent link">&para;</a></h2>
+<p>By default, <code>optimize="forward"</code> chooses a plan for evaluating your function.
+Structax plans derivatives on demand and can reuse the chosen factors. This
+keeps ordinary inference free of derivative planning and dependency tracing.</p>
+<p>If you expect a backward pass, <code>optimize="joint"</code> prices evaluation plus one
+reverse pass. A plan that forms a shared product once can cost more to
+evaluate and save work across several right-hand sides in reverse.</p>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>Reverse work included in plan selection</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>optimize="forward"</code></td>
+<td>None</td>
+</tr>
+<tr>
+<td><code>optimize="joint"</code></td>
+<td>All differentiable inputs</td>
+</tr>
+<tr>
+<td><code>optimize="joint", argnums=0</code> on a builder</td>
+<td>Inputs that depend on its first parameter</td>
+</tr>
+<tr>
+<td><code>optimize="joint", argnums=(0, 2)</code> on a builder</td>
+<td>Inputs that depend on the first or third parameter</td>
+</tr>
+<tr>
+<td><code>optimize="joint", wrt=(b,)</code> on a query</td>
+<td>The bound array <code>b</code></td>
+</tr>
+<tr>
+<td><code>optimize="joint"</code> and an empty tuple for the selector</td>
+<td>None, with a separate joint cache entry</td>
+</tr>
+</tbody>
+</table>
+<p><code>argnums</code> counts parameters from zero in the declared signature. A single
+integer and a one-element tuple have the same meaning. Passing keywords in
+a different order keeps their positions. A bound method starts at the first
+parameter after its receiver. Each variadic parameter counts as one container.</p>
+<p>Here the first parameter is <code>theta</code>. The diagonal depends on it through an
+exponential. The plan prices its reverse work, and the derivative with
+respect to <code>b</code> is still available.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">optimize</span><span class="o">=</span><span class="s2">"joint"</span><span class="p">,</span> <span class="n">argnums</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="k">def</span><span class="w"> </span><span class="nf">solve_scaled</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">b</span><span class="p">):</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">theta</span><span class="p">)),</span> <span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="n">theta</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]))</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="n">b</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">6.0</span><span class="p">,</span> <span class="mf">8.0</span><span class="p">])</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">solve_scaled</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="k">assert</span> <span class="n">plan</span><span class="o">.</span><span class="n">objective</span><span class="o">.</span><span class="n">argnums</span> <span class="o">==</span> <span class="p">(</span><span class="mi">0</span><span class="p">,)</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="k">assert</span> <span class="n">plan</span><span class="o">.</span><span class="n">objective</span><span class="o">.</span><span class="n">selected</span> <span class="o">==</span> <span class="p">(</span><span class="mi">0</span><span class="p">,)</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="n">db</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="k">lambda</span> <span class="n">rhs</span><span class="p">:</span> <span class="n">solve_scaled</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">rhs</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())(</span><span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a><span class="k">assert</span> <span class="n">jnp</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.25</span><span class="p">]))</span>
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">theta</span><span class="p">))</span>
+<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="n">rhs_plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">b</span><span class="p">),</span> <span class="n">optimize</span><span class="o">=</span><span class="s2">"joint"</span><span class="p">,</span> <span class="n">wrt</span><span class="o">=</span><span class="p">(</span><span class="n">b</span><span class="p">,))</span>
+<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a><span class="k">assert</span> <span class="n">rhs_plan</span><span class="o">.</span><span class="n">joint_cost</span><span class="o">.</span><span class="n">selected</span> <span class="o">==</span> <span class="p">(</span><span class="mi">1</span><span class="p">,)</span>
+</code></pre></div>
+<p>For a query, pass an operator such as <code>K</code> or its bound array leaves.
+A constructed query has no builder signature, so <code>wrt</code> matches operands by
+identity. An equal copy or an earlier input like <code>theta</code> has no link to the
+already constructed diagonal. Invalid positions, selectors with no
+differentiable arrays and selectors on the forward objective raise
+<code>ValueError</code>. Keys, indices and statuses are excluded.</p>
+<p>Keep builders pure. Structax traces JAX equations and observes PyTorch
+tensor operations, retaining all paths to shared arrays in nested arguments.
+A derived slot can depend on several parameters. For opaque calculations,
+including derived NumPy arrays, a nonempty request expands to include
+potentially affected slots. Inspect <code>plan.explain()</code> for the request, paths,
+widening and effective slots. A JAX builder that needs concrete host values
+may run again in eager mode. For compiled code, use traceable array operations.</p>
+<p>The joint score uses combined FLOPs or estimated seconds with a hardware
+profile. It counts shared work once and charges the selected reverse work
+against FLOP, storage and column-loop limits. The derivative estimate covers
+the Structax program beginning at its input slots. Outer operations like
+<code>exp</code> remain in the framework. A request for a derivative report, such as
+<code>plan.cost(derivative="forward")</code> for a JVP, is independent of this score.
+The hint does not prevent a supported gradient. An unselected derivative may
+need more resources than the selected one.</p>
+<p>Selection compares generated feasible programs. For up to ten tensor operands
+the joint search retains feasible contraction orders within the search budget.
+Larger networks use greedy contraction. Exhausting the budget raises
+<code>SearchBudgetExceeded</code>. If no generated plan can serve the selected reverse
+pass within limits, planning fails. Measured tuning (<code>tune=True</code>) is available
+only for the forward objective.</p>
+<p>Plans with the same effective slots can share a compiled program while
+retaining their own explanations. Saved plans use schema 3. Recreate older
+plan files from the original queries. Saved operators still use schema 2.</p>
 <h2 id="reading-explain">Reading <code>explain</code><a class="headerlink" href="#reading-explain" title="Permanent link">&para;</a></h2>
 <p><a href="../../reference/planning/"><code>plan.explain()</code></a> prints the rule tree, then each rule's
 statement and source, then the promises: those the plan verifies as a side effect of
 its own work, and those it relies on unverified. The cost table comes last.
 <code>stx.explain(queries, names={...})</code> labels operands by your names instead of their
 paths.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
-<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>
-<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">100</span>
-<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">n</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="n">y</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">explain</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)),</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">K</span><span class="p">:</span> <span class="s2">"K"</span><span class="p">}))</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">100</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">n</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">y</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">explain</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)),</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">K</span><span class="p">:</span> <span class="s2">"K"</span><span class="p">}))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>solve(K, y)
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>  through_a_form  (K)
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>    cholesky  (K)  [shared by solve(K, y), logdet(K)]
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    apply_product  (K)
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>      solve_triangular  (the square-root factor of K)
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>      solve_triangular  (the square-root factor of K, adjoint)
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>logdet(K)
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>  through_a_form  (K)
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>    cholesky  (K)  [shared]
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>    logdet_congruent  (K)
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>      logabsdet_leaf  (the square-root factor of K)
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>
-<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a>Rules
-<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a>through_a_form  A query on A is the same query on any operator equal to A. For a product with an operator that has no action of its own (an inverse or a matrix function), a determinant or a diagonal, this asks for A in a form that can be solved with or that shows its spectrum, and answers on that. A real query answered through a complex form takes the real part, which is exact. A log determinant is answered on the form only by a rule that shows the form's definiteness.  [Structax.Closure.through_a_form]
-<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a>cholesky  A = L Lᴴ with L lower triangular. For finite input, a breakdown refutes positive definiteness given that A is Hermitian. The factorization uses the lower triangle.  [Golub &amp; Van Loan, Matrix Computations, 4th ed., §4.2 · Structax.Dense.cholesky]
-<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>apply_product  (A B) x = A (B x).  [Structax.Closure.mul_mulVec]
-<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>solve_triangular  T⁻¹ x by substitution, in the orientation of T. A diagonal entry that is zero relative to its row is reported as `UNRESOLVED`.  [Golub &amp; Van Loan, §3.1 · Structax.Closure.solve_triangular]
-<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a>logdet_congruent  log det(X M Xᴴ) = log det M + 2 log |det X| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia.  [Structax.Closure.inertia]
-<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a>logabsdet_leaf  The log |det| of a diagonal or triangular matrix is the sum of the logs of the magnitudes of its diagonal; that of a permutation is zero.  [Structax.Closure.logabsdet_leaf]
-<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a>verified  K positive_definite
-<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a>relied on  K hermitian
-<a id="__codelineno-10-22" name="__codelineno-10-22" href="#__codelineno-10-22"></a>stage       |  flops | stored entries | depth
-<a id="__codelineno-10-23" name="__codelineno-10-23" href="#__codelineno-10-23"></a>factor      | 373335 |          30005 |     7
-<a id="__codelineno-10-24" name="__codelineno-10-24" href="#__codelineno-10-24"></a>solve(K, y) |  51204 |          21507 |    23
-<a id="__codelineno-10-25" name="__codelineno-10-25" href="#__codelineno-10-25"></a>logdet(K)   |    508 |            312 |    13
-<a id="__codelineno-10-26" name="__codelineno-10-26" href="#__codelineno-10-26"></a>checks      |  42260 |          11580 |    86
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>solve(K, y)
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>  through_a_form  (K)
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>    cholesky  (K)  [shared by solve(K, y), logdet(K)]
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>    apply_product  (K)
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>      solve_triangular  (the square-root factor of K)
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>      solve_triangular  (the square-root factor of K, adjoint)
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>logdet(K)
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>  through_a_form  (K)
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>    cholesky  (K)  [shared]
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a>    logdet_congruent  (K)
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>      logabsdet_leaf  (the square-root factor of K)
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a>
+<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a>Rules
+<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a>through_a_form  A query on A is the same query on any operator equal to A. For a product with an operator that has no action of its own (an inverse or a matrix function), a determinant or a diagonal, this asks for A in a form that can be solved with or that shows its spectrum, and answers on that. A real query answered through a complex form takes the real part, which is exact. A log determinant is answered on the form only by a rule that shows the form's definiteness.  [Structax.Closure.through_a_form]
+<a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a>cholesky  A = L Lᴴ with L lower triangular. For finite input, a breakdown refutes positive definiteness given that A is Hermitian. The factorization uses the lower triangle.  [Golub &amp; Van Loan, Matrix Computations, 4th ed., §4.2 · Structax.Dense.cholesky]
+<a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a>apply_product  (A B) x = A (B x).  [Structax.Closure.mul_mulVec]
+<a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a>solve_triangular  T⁻¹ x by substitution, in the orientation of T. A diagonal entry that is zero relative to its row is reported as `UNRESOLVED`.  [Golub &amp; Van Loan, §3.1 · Structax.Closure.solve_triangular]
+<a id="__codelineno-11-18" name="__codelineno-11-18" href="#__codelineno-11-18"></a>logdet_congruent  log det(X M Xᴴ) = log det M + 2 log |det X| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia.  [Structax.Closure.inertia]
+<a id="__codelineno-11-19" name="__codelineno-11-19" href="#__codelineno-11-19"></a>logabsdet_leaf  The log |det| of a diagonal or triangular matrix is the sum of the logs of the magnitudes of its diagonal; that of a permutation is zero.  [Structax.Closure.logabsdet_leaf]
+<a id="__codelineno-11-20" name="__codelineno-11-20" href="#__codelineno-11-20"></a>verified  K positive_definite
+<a id="__codelineno-11-21" name="__codelineno-11-21" href="#__codelineno-11-21"></a>relied on  K hermitian
+<a id="__codelineno-11-22" name="__codelineno-11-22" href="#__codelineno-11-22"></a>stage       |  flops | stored entries | depth
+<a id="__codelineno-11-23" name="__codelineno-11-23" href="#__codelineno-11-23"></a>factor      | 373335 |          30005 |     7
+<a id="__codelineno-11-24" name="__codelineno-11-24" href="#__codelineno-11-24"></a>solve(K, y) |  51204 |          21507 |    23
+<a id="__codelineno-11-25" name="__codelineno-11-25" href="#__codelineno-11-25"></a>logdet(K)   |    508 |            312 |    13
+<a id="__codelineno-11-26" name="__codelineno-11-26" href="#__codelineno-11-26"></a>checks      |  52167 |          21491 |    93
 </code></pre></div>
 <p>Each line of the tree is a rule and, in parentheses, the part of the expression it
 applies to. <code>[shared by ...]</code> marks a node that several queries use and that runs once.
@@ -3376,52 +3602,52 @@ decorated with <code>@stx.compute</code> has a <code>.diagram(...)</code> method
 its arguments. The result renders to Mermaid or Graphviz DOT, and to SVG, PNG or PDF
 when Graphviz is installed. The hottest instructions are highlighted, and the checks
 each instruction carries are shown as <code>!</code> badges.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>
-<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>
-<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>
-<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
-<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="k">def</span><span class="w"> </span><span class="nf">gaussian_terms</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
-<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)</span>
-<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a>
-<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a>
-<a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a><span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a><span class="nb">print</span><span class="p">(</span><span class="n">gaussian_terms</span><span class="o">.</span><span class="n">diagram</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">))</span><span class="o">.</span><span class="n">to_mermaid</span><span class="p">())</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>
+<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
+<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a><span class="k">def</span><span class="w"> </span><span class="nf">gaussian_terms</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)</span>
+<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a>
+<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a>
+<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a><span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a><span class="nb">print</span><span class="p">(</span><span class="n">gaussian_terms</span><span class="o">.</span><span class="n">diagram</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">))</span><span class="o">.</span><span class="n">to_mermaid</span><span class="p">())</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>flowchart LR
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>  v0["K: f64[n, n]"]
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>  v1["y: f64[n]"]
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>  v2["cholesky&lt;br/&gt;1/3·n³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]:::hot
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>  v3["solve_triangular&lt;br/&gt;n² FLOPs&lt;br/&gt;! unresolved"]
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>  v4["diagonal&lt;br/&gt;! finite"]
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>  v5["solve_triangular&lt;br/&gt;n² FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! unresolved&lt;br/&gt;! residual"]
-<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>  v6["constant&lt;br/&gt;2"]
-<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>  v7["abs&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a>  v8["log&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>  v9["sum&lt;br/&gt;n FLOPs"]
-<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>  v10["mul&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! unresolved"]
-<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a>  v11["output 0"]
-<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a>  v12["output 1"]
-<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a>  v0 --&gt; v2
-<a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a>  v2 --&gt; v3
-<a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a>  v1 --&gt; v3
-<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a>  v2 --&gt; v4
-<a id="__codelineno-12-19" name="__codelineno-12-19" href="#__codelineno-12-19"></a>  v2 --&gt; v5
-<a id="__codelineno-12-20" name="__codelineno-12-20" href="#__codelineno-12-20"></a>  v3 --&gt; v5
-<a id="__codelineno-12-21" name="__codelineno-12-21" href="#__codelineno-12-21"></a>  v4 --&gt; v7
-<a id="__codelineno-12-22" name="__codelineno-12-22" href="#__codelineno-12-22"></a>  v7 --&gt; v8
-<a id="__codelineno-12-23" name="__codelineno-12-23" href="#__codelineno-12-23"></a>  v8 --&gt; v9
-<a id="__codelineno-12-24" name="__codelineno-12-24" href="#__codelineno-12-24"></a>  v6 --&gt; v10
-<a id="__codelineno-12-25" name="__codelineno-12-25" href="#__codelineno-12-25"></a>  v9 --&gt; v10
-<a id="__codelineno-12-26" name="__codelineno-12-26" href="#__codelineno-12-26"></a>  v5 --&gt; v11
-<a id="__codelineno-12-27" name="__codelineno-12-27" href="#__codelineno-12-27"></a>  v10 --&gt; v12
-<a id="__codelineno-12-28" name="__codelineno-12-28" href="#__codelineno-12-28"></a>  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>flowchart LR
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>  v0["K: f64[n, n]"]
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>  v1["y: f64[n]"]
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>  v2["cholesky&lt;br/&gt;1/3·n³ FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite"]:::hot
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>  v3["solve_triangular&lt;br/&gt;n² FLOPs&lt;br/&gt;! unresolved"]
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>  v4["diagonal&lt;br/&gt;! finite"]
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>  v5["solve_triangular&lt;br/&gt;n² FLOPs&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! unresolved&lt;br/&gt;! residual"]
+<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>  v6["constant&lt;br/&gt;2"]
+<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a>  v7["abs&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a>  v8["log&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>  v9["sum&lt;br/&gt;n FLOPs"]
+<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>  v10["mul&lt;br/&gt;1 FLOP&lt;br/&gt;! positive_definite&lt;br/&gt;! finite&lt;br/&gt;! unresolved"]
+<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>  v11["output 0"]
+<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a>  v12["output 1"]
+<a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a>  v0 --&gt; v2
+<a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a>  v2 --&gt; v3
+<a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a>  v1 --&gt; v3
+<a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a>  v2 --&gt; v4
+<a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a>  v2 --&gt; v5
+<a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a>  v3 --&gt; v5
+<a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a>  v4 --&gt; v7
+<a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a>  v7 --&gt; v8
+<a id="__codelineno-13-23" name="__codelineno-13-23" href="#__codelineno-13-23"></a>  v8 --&gt; v9
+<a id="__codelineno-13-24" name="__codelineno-13-24" href="#__codelineno-13-24"></a>  v6 --&gt; v10
+<a id="__codelineno-13-25" name="__codelineno-13-25" href="#__codelineno-13-25"></a>  v9 --&gt; v10
+<a id="__codelineno-13-26" name="__codelineno-13-26" href="#__codelineno-13-26"></a>  v5 --&gt; v11
+<a id="__codelineno-13-27" name="__codelineno-13-27" href="#__codelineno-13-27"></a>  v10 --&gt; v12
+<a id="__codelineno-13-28" name="__codelineno-13-28" href="#__codelineno-13-28"></a>  classDef hot fill:#ffdfac,stroke:#a45a00,stroke-width:2px
 </code></pre></div>
 <p>The same diagram, rendered:</p>
 <pre class="mermaid"><code>flowchart LR
@@ -3459,40 +3685,98 @@ positive-definiteness verified by the factorization and the residual of the solv
 <p><code>diagram.to_dot()</code> gives the Graphviz source, and <code>diagram.save("plan.svg")</code> writes a
 file in the format its suffix names. <code>Plan.diagram(derivative="reverse")</code> draws the
 reverse-mode program instead, and <code>checks="full"</code> expands every check into its own
-instruction. <a href="../../concepts/how-it-works/#4-one-program">How it works</a> shows the
+instruction. <a href="../../concepts/how-it-works/#4-program-assembly">How it works</a> shows the
 diagram of a larger plan.</p>
-<h2 id="cost-before-it-runs">Cost before it runs<a class="headerlink" href="#cost-before-it-runs" title="Permanent link">&para;</a></h2>
+<h2 id="the-program-as-text">The program as text<a class="headerlink" href="#the-program-as-text" title="Permanent link">&para;</a></h2>
+<p><code>Plan.program()</code> prints the same program as SSA text without executing it, and a
+function decorated with <code>@stx.compute</code> has a <code>.program(...)</code> method that names the
+inputs after its arguments. Each line assigns one kernel call to a register <code>%k</code>. The
+comment after <code>#</code> gives its flops as a formula in the input sizes, whose values are
+listed on the first line of the program, and the list after <code>!</code> names the checks that
+guard the value.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="k">def</span><span class="w"> </span><span class="nf">gaussian_terms</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">)</span>
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a>
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a>
+<a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a><span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a><span class="nb">print</span><span class="p">(</span><span class="n">gaussian_terms</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">)))</span>
+<a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a>
+<a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">gaussian_terms</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">))</span>
+<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="n">full</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">checks</span><span class="o">=</span><span class="s2">"full"</span><span class="p">,</span> <span class="n">output_names</span><span class="o">=</span><span class="p">[</span><span class="s2">"x"</span><span class="p">,</span> <span class="s2">"logdet"</span><span class="p">])</span>
+<a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">full</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()),</span> <span class="s2">"lines"</span><span class="p">)</span>
+<a id="__codelineno-14-22" name="__codelineno-14-22" href="#__codelineno-14-22"></a><span class="nb">print</span><span class="p">(</span><span class="n">full</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()[</span><span class="o">-</span><span class="mi">2</span><span class="p">]</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>// checks omitted: use checks="full"
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>program(K: f64[n, n], y: f64[n]) {  # n=4
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>  %0 = cholesky(K)  ! positive_definite, finite  # 1/3·n³
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>  %1 = solve_triangular(%0, y, lower=True, orientation='plain', unit=False)  ! unresolved  # n²
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>  %2 = diagonal(%0)  ! finite
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>  %3 = solve_triangular(%0, %1, lower=True, orientation='adjoint', unit=False)  ! positive_definite, finite, unresolved, residual  # n²
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>  %4 = constant(dtype=f64, value=2)
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>  %5 = abs(%2)  # n
+<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>  %6 = log(%5)  # n
+<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>  %7 = sum(%6)  # n
+<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>  %8 = mul(%4, %7)  ! positive_definite, finite, unresolved  # 1
+<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>  return (%3, %8)
+<a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>}
+<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>160 lines
+<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>return (x=output(%151, status=%149, backward_error=%131, residual_norm=%132, rhs_norm=%133), logdet=output(%161, status=%159))
+</code></pre></div>
+<p>With the default <code>checks="summary"</code> the check instructions are left out, and the first
+line says so. <code>checks="full"</code> includes every check, diagnostic and status; the full
+program of this plan has 160 lines and returns each output with its status, and the
+solve with its backward error and the norms it is computed from. The options are those
+of <code>diagram</code> without <code>format</code>: <code>derivative="reverse"</code> or <code>"forward"</code> shows a derivative
+program, and <code>input_names</code> and <code>output_names</code> label the inputs and outputs.</p>
+<p><code>str(text)</code> and <code>text.source</code> give the text, and notebooks show it as preformatted
+text. <code>text.save(path)</code> writes it to a file after two comment lines that name the
+Structax version and the plan fingerprint. The text is an experimental display: its
+syntax may change, it has no parser, and a hash of it is not a verification
+fingerprint. The checked executables of <a href="../../concepts/lean-proofs/">Lean proofs</a>
+compute their own fingerprints from the program, the kernels and the toolchain.</p>
+<h2 id="cost-estimates">Cost estimates<a class="headerlink" href="#cost-estimates" title="Permanent link">&para;</a></h2>
 <p><a href="../../reference/planning/"><code>stx.cost</code></a> evaluates the plan's program symbolically. Name
 the sizes of stored operands to get a formula in those names; <code>plan.cost()</code> gives the
 same table in numbers.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>
-<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="n">m</span><span class="p">,</span> <span class="n">n</span> <span class="o">=</span> <span class="mi">40</span><span class="p">,</span> <span class="mi">64</span>
-<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="n">G</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">m</span><span class="p">,</span> <span class="n">m</span><span class="p">))</span>
-<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">m</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">m</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="n">c</span><span class="p">[[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]]</span> <span class="o">=</span> <span class="mf">3.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span>
-<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="n">C</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">circulant</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">C</span><span class="p">)</span>
-<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">m</span> <span class="o">*</span> <span class="n">n</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">))</span>
-<a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">cost</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">A</span><span class="p">:</span> <span class="s2">"m"</span><span class="p">,</span> <span class="n">C</span><span class="p">:</span> <span class="s2">"n"</span><span class="p">}))</span>
-<a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">)</span><span class="o">.</span><span class="n">cost</span><span class="p">())</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="n">m</span><span class="p">,</span> <span class="n">n</span> <span class="o">=</span> <span class="mi">40</span><span class="p">,</span> <span class="mi">64</span>
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="n">G</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">m</span><span class="p">,</span> <span class="n">m</span><span class="p">))</span>
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">m</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">m</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="n">c</span><span class="p">[[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]]</span> <span class="o">=</span> <span class="mf">3.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span>
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="n">C</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">circulant</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">C</span><span class="p">)</span>
+<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">m</span> <span class="o">*</span> <span class="n">n</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">))</span>
+<a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">cost</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">A</span><span class="p">:</span> <span class="s2">"m"</span><span class="p">,</span> <span class="n">C</span><span class="p">:</span> <span class="s2">"n"</span><span class="p">}))</span>
+<a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">)</span><span class="o">.</span><span class="n">cost</span><span class="p">())</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>stage       |                                                    flops |                  stored entries | depth
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 4 n + 7 | 6 m n + 2 m^2 + 13 m + 3 n + 14 |    34
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>logdet(K)   |                                           5 m + 8 n + 30 |                  3 m + 5 n + 41 |    43
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>checks      |    2 m n log₂(n) + m^2 n + 22 m n + 3 m^2 + 2 m + n + 62 |         17 m n + m^2 + 2 m + 81 |    93
-<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>m = 40, n = 64
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>stage       |  flops | stored entries | depth
-<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>factor      |  28633 |           5323 |    23
-<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>solve(K, y) | 246183 |          19286 |    34
-<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a>logdet(K)   |    742 |            481 |    43
-<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>checks      | 194446 |          45281 |    93
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>stage       |                                                    flops |                  stored entries | depth
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 14 |    35
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>logdet(K)   |                                           5 m + 6 n + 30 |                  3 m + 3 n + 41 |    41
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>m = 40, n = 64
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>stage       |  flops | stored entries | depth
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>factor      |  28633 |           5323 |    23
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>solve(K, y) | 246247 |          19350 |    35
+<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a>logdet(K)   |    614 |            353 |    41
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>checks      | 184363 |          41017 |    66
 </code></pre></div>
 <p>The formula is <span class="arithmatex">\(O(m^3 + m^2 n + m n \log n)\)</span>: a Cholesky factorization of <span class="arithmatex">\(A\)</span>, an FFT
 of <span class="arithmatex">\(C\)</span>, and their application along each axis of <span class="arithmatex">\(y\)</span>. The dense equivalent would
@@ -3503,8 +3787,8 @@ the backward-error measurement of the solve and finiteness checks on both answer
 <code>stx.structures.convolution</code>, for example, transforms its kernel once. That work is
 not part of the plan's cost.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
-<p><a href="../../reference/planning/"><code>stx.Limits</code></a> caps what a plan may use. Three fields cover
-almost every need:</p>
+<p><a href="../../reference/planning/"><code>stx.Limits</code></a> caps the resources of a plan. The three
+main fields are:</p>
 <table>
 <thead>
 <tr>
@@ -3527,27 +3811,27 @@ almost every need:</p>
 </tr>
 </tbody>
 </table>
-<p>A plan over a limit is refused before it runs. It is never replaced by a cheaper
+<p>A plan over a limit is refused before it runs. It is not replaced by a cheaper
 approximation; the error states the limit that was exceeded and the limit that would
 admit the plan.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">100</span>
-<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">n</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">))</span>
-<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a><span class="k">try</span><span class="p">:</span>
-<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_flops</span><span class="o">=</span><span class="mi">100_000</span><span class="p">),</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">K</span><span class="p">:</span> <span class="s2">"K"</span><span class="p">})</span>
-<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a><span class="k">except</span> <span class="n">stx</span><span class="o">.</span><span class="n">PlanningError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
-<a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">100</span>
+<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">n</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">))</span>
+<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a><span class="k">try</span><span class="p">:</span>
+<a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_flops</span><span class="o">=</span><span class="mi">100_000</span><span class="p">),</span> <span class="n">names</span><span class="o">=</span><span class="p">{</span><span class="n">K</span><span class="p">:</span> <span class="s2">"K"</span><span class="p">})</span>
+<a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a><span class="k">except</span> <span class="n">stx</span><span class="o">.</span><span class="n">PlanningError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+<a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>cannot answer  solve(K, y), logdet(K)
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>  at       K
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>  missing  the plan needs 1/3·n³ + 13·n² + 39·n + 74 = 467,307 flops (n = 100); Limits.max_flops is 100,000
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>  options  limits=stx.Limits(max_flops=467308)
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>cannot answer  solve(K, y), logdet(K)
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>  at       K
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>  missing  the plan needs 1/3·n³ + 14·n² + 38·n + 81 = 477,214 flops (n = 100); Limits.max_flops is 100,000
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>  options  limits=stx.Limits(max_flops=477215)
 </code></pre></div>
 <details class="note">
 <summary>Advanced limits</summary>
@@ -3578,45 +3862,143 @@ admit the plan.</p>
 </tbody>
 </table>
 </details>
-<h2 id="finding-and-reusing-repeated-work">Finding and reusing repeated work<a class="headerlink" href="#finding-and-reusing-repeated-work" title="Permanent link">&para;</a></h2>
-<p>A plan shares work only among the queries passed to one <code>stx.compute</code>. Queries made
-later on the same values factor again unless you keep the factorization. Two tools
-help:</p>
-<ul>
-<li><code>with stx.record_plans() as recording:</code> records every plan that runs inside the
-  block. <code>recording.duplicate_factorizations</code> lists the factorizations of the same
-  arrays that ran more than once, each with a remedy, and <code>print(recording)</code> lists
-  every call with its location, its cost and the promises it relied on.</li>
-<li><a href="../../reference/planning/"><code>stx.factor(K, for_queries=...)</code></a> factors once and returns
-  an operator that holds the factors.</li>
-</ul>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>
-<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>
-<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">200</span>
-<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="n">G</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">n</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a><span class="n">y1</span><span class="p">,</span> <span class="n">y2</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="n">n</span><span class="p">)))</span>
-<a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a>
-<a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
-<a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y1</span><span class="p">)</span>
-<a id="__codelineno-17-16" name="__codelineno-17-16" href="#__codelineno-17-16"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y2</span><span class="p">)</span>
-<a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a><span class="k">for</span> <span class="n">repeat</span> <span class="ow">in</span> <span class="n">recording</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">:</span>
-<a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">repeat</span><span class="o">.</span><span class="n">remedy</span><span class="p">)</span>
-<a id="__codelineno-17-19" name="__codelineno-17-19" href="#__codelineno-17-19"></a>
-<a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a><span class="n">F</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">factor</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">for_queries</span><span class="o">=</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">))</span>
-<a id="__codelineno-17-21" name="__codelineno-17-21" href="#__codelineno-17-21"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
-<a id="__codelineno-17-22" name="__codelineno-17-22" href="#__codelineno-17-22"></a>    <span class="n">x1</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">F</span><span class="p">)</span> <span class="o">@</span> <span class="n">y1</span><span class="p">)</span>
-<a id="__codelineno-17-23" name="__codelineno-17-23" href="#__codelineno-17-23"></a>    <span class="n">x2</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">F</span><span class="p">)</span> <span class="o">@</span> <span class="n">y2</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">F</span><span class="p">)))</span>
-<a id="__codelineno-17-24" name="__codelineno-17-24" href="#__codelineno-17-24"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">recording</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">))</span>
+<h3 id="precision-and-search-limits">Precision and search limits<a class="headerlink" href="#precision-and-search-limits" title="Permanent link">&para;</a></h3>
+<p>For a poorly conditioned float32 solve, pass
+<code>limits=stx.Limits(working_dtype="float64")</code> to <code>stx.plan</code> or <code>@stx.compute</code>.
+The plan widens intermediate work and casts the answer back to its query dtype.
+With verification enabled, the residual and backward error describe the rounded
+answer. The plan evaluates the residual of the original equation in working
+precision and compares the backward-error estimate with
+<span class="arithmatex">\(\tau(n, \mathrm{dtype})\)</span> for the answer dtype, as described in
+<a href="../results-and-failures/#what-a-solve-checks">what a solve checks</a>. The rounding of
+the final cast can therefore make one column <code>UNRESOLVED</code> while the other columns
+remain usable. Widening reduces the rounding error committed inside the
+computation. The forward error of the returned answer still grows with the condition
+number, in units of the working precision, and includes the rounding of the final
+cast.
+Input derivatives retain their input dtypes. Widening cannot recover information
+lost before the call. Enable <code>jax_enable_x64</code> before planning on JAX. A request
+for unsupported double precision raises a planning error.</p>
+<p><code>search_budget</code> limits each search stage independently. Exhaustion raises
+<code>stx.SearchBudgetExceeded</code> even if a candidate has been seen. Inspect the
+reported stage and raise the budget or narrow the set of candidate methods.
+A larger search budget leaves formation limits and solver iteration limits intact.</p>
+<h3 id="automatic-preconditioning">Automatic preconditioning<a class="headerlink" href="#automatic-preconditioning" title="Permanent link">&para;</a></h3>
+<p><code>stx.CG()</code> defaults to <code>preconditioner="auto"</code>. The planner considers candidates
+whose setup and application fit the structure, promises and limits. Jacobi
+uses a structured diagonal query, which can be cheap for <code>diag + low_rank</code>,
+a stored <span class="arithmatex">\(J^\mathsf{T}J+\lambda I\)</span>, banded matrices and block diagonals.
+A matrix-free Jacobian may lack an affordable diagonal. Other candidates include
+block Jacobi and Chan's circulant approximation for Toeplitz matrices.
+For each feasible inverse, the planner prices preparation once and variable
+work per iteration with the selected cost model. All candidates use the same
+iteration budget. A cheaper step can still take more iterations to converge.
+Inspect <code>plan.explain()</code> to see which candidate was selected.
+<code>stx.CG(preconditioner=None)</code> disables automatic preconditioning.</p>
+<p>For a timing comparison, hold the operator, tolerance, precision, initial
+guess and preconditioner fixed. Report the iteration count, independent residual
+checks and preconditioner setup cost. Compare automatic preconditioning separately.
+The script <code>benchmarks/compare_cg.py</code> warms up each compiled function and waits
+for each device result before stopping the timer. Record the device with the
+numbers. A speedup measured on one GPU is specific to that configuration.</p>
+<h3 id="reproducing-the-cg-comparison">Reproducing the CG comparison<a class="headerlink" href="#reproducing-the-cg-comparison" title="Permanent link">&para;</a></h3>
+<p>The measurements below used the JAX 0.12.1 implementation and the Structax 0.3.3
+development wheel on a shared NVIDIA RTX 6000 Ada. Both solvers used a zero initial guess,
+a limit of 512 steps, the highest JAX matrix multiplication precision and
+the same preconditioner. Each run used 15 synchronized solves after warmup.
+The automatic choice was Jacobi in both problems. Its construction is part
+of each solve. The table gives Structax iteration counts and the largest
+independently recomputed relative residual across both solvers and both
+settings of Structax's additional verification action.</p>
+<table>
+<thead>
+<tr>
+<th>Problem, order 1,024</th>
+<th>Dtype</th>
+<th style="text-align: right;">Relative tolerance</th>
+<th style="text-align: right;">No preconditioner</th>
+<th style="text-align: right;">Jacobi</th>
+<th style="text-align: right;">Residual upper bound</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gauss–Newton</td>
+<td>float64</td>
+<td style="text-align: right;">1e-9</td>
+<td style="text-align: right;">33</td>
+<td style="text-align: right;">33</td>
+<td style="text-align: right;">6.10e-10</td>
+</tr>
+<tr>
+<td>Diagonal plus rank 16</td>
+<td>float64</td>
+<td style="text-align: right;">1e-9</td>
+<td style="text-align: right;">105</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">9.03e-10</td>
+</tr>
+<tr>
+<td>Gauss–Newton</td>
+<td>float32</td>
+<td style="text-align: right;">1e-5</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">7.49e-6</td>
+</tr>
+<tr>
+<td>Diagonal plus rank 16</td>
+<td>float32</td>
+<td style="text-align: right;">1e-5</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">9.87e-6</td>
+</tr>
+</tbody>
+</table>
+<p>The GPU was shared, so these runs support a comparison of iterations and
+residuals only. To repeat the float64 run, use the following command with
+and without <code>--verify</code>. For float32 set <code>--dtype float32 --rtol 1e-5</code>.</p>
+<div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="nv">JAX_PLATFORMS</span><span class="o">=</span>cuda<span class="w"> </span><span class="nv">JAX_DEFAULT_MATMUL_PRECISION</span><span class="o">=</span>highest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="w">  </span>python<span class="w"> </span>benchmarks/compare_cg.py<span class="w"> </span>--size<span class="w"> </span><span class="m">1024</span><span class="w"> </span>--steps<span class="w"> </span><span class="m">512</span><span class="w"> </span>--repeats<span class="w"> </span><span class="m">15</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="w">  </span>--dtype<span class="w"> </span>float64<span class="w"> </span>--rtol<span class="w"> </span>1e-9<span class="w"> </span>--verify
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, for_queries=...).
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>0
+<h2 id="finding-and-reusing-repeated-work">Finding and reusing repeated work<a class="headerlink" href="#finding-and-reusing-repeated-work" title="Permanent link">&para;</a></h2>
+<p>A plan shares work only among the queries passed to one <code>stx.compute</code>. Later queries
+on the same values factor again unless the factorization is kept.
+<code>with stx.record_plans() as recording:</code> records every plan that runs inside the
+block. <code>recording.duplicate_factorizations</code> lists the factorizations of the same
+arrays that ran more than once, each with a remedy, and <code>print(recording)</code> lists
+every call with its location, its cost and the promises it relied on.
+<a href="../../reference/planning/"><code>stx.factor(K, for_queries=...)</code></a> factors once and returns
+an operator that holds the factors.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">200</span>
+<a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a><span class="n">G</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-21-11" name="__codelineno-21-11" href="#__codelineno-21-11"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">n</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-21-12" name="__codelineno-21-12" href="#__codelineno-21-12"></a><span class="n">y1</span><span class="p">,</span> <span class="n">y2</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="n">n</span><span class="p">)))</span>
+<a id="__codelineno-21-13" name="__codelineno-21-13" href="#__codelineno-21-13"></a>
+<a id="__codelineno-21-14" name="__codelineno-21-14" href="#__codelineno-21-14"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
+<a id="__codelineno-21-15" name="__codelineno-21-15" href="#__codelineno-21-15"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y1</span><span class="p">)</span>
+<a id="__codelineno-21-16" name="__codelineno-21-16" href="#__codelineno-21-16"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y2</span><span class="p">)</span>
+<a id="__codelineno-21-17" name="__codelineno-21-17" href="#__codelineno-21-17"></a><span class="k">for</span> <span class="n">repeat</span> <span class="ow">in</span> <span class="n">recording</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">:</span>
+<a id="__codelineno-21-18" name="__codelineno-21-18" href="#__codelineno-21-18"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">repeat</span><span class="o">.</span><span class="n">remedy</span><span class="p">)</span>
+<a id="__codelineno-21-19" name="__codelineno-21-19" href="#__codelineno-21-19"></a>
+<a id="__codelineno-21-20" name="__codelineno-21-20" href="#__codelineno-21-20"></a><span class="n">F</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">factor</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">for_queries</span><span class="o">=</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">))</span>
+<a id="__codelineno-21-21" name="__codelineno-21-21" href="#__codelineno-21-21"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
+<a id="__codelineno-21-22" name="__codelineno-21-22" href="#__codelineno-21-22"></a>    <span class="n">x1</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">F</span><span class="p">)</span> <span class="o">@</span> <span class="n">y1</span><span class="p">)</span>
+<a id="__codelineno-21-23" name="__codelineno-21-23" href="#__codelineno-21-23"></a>    <span class="n">x2</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">F</span><span class="p">)</span> <span class="o">@</span> <span class="n">y2</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">F</span><span class="p">)))</span>
+<a id="__codelineno-21-24" name="__codelineno-21-24" href="#__codelineno-21-24"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">recording</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">))</span>
+</code></pre></div>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, for_queries=...).
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>0
 </code></pre></div>
 <p><code>F</code> is an operator like any other. <code>F + stx.low_rank(U)</code> is solved by the Woodbury
 identity around the kept factor, and solves on <code>F</code> still measure their backward error
@@ -3626,24 +4008,24 @@ against <code>K</code> as written.</p>
 a priori bound on its relative residual. <code>stx.CG.from_spectrum</code> turns that bound into a
 maximum iteration count. The bound holds in exact arithmetic; the run still checks
 convergence on the operator as written.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>
-<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="n">d</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mi">64</span><span class="p">)</span>
-<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="n">b</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
-<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="o">.</span><span class="n">from_spectrum</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-5</span><span class="p">)</span>
-<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span>
-<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span>
-<a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">SLQ</span><span class="p">(</span><span class="n">num_probes</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">num_steps</span><span class="o">=</span><span class="mi">12</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">)),</span>
-<a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a><span class="p">)</span>
-<a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a><span class="n">solution</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-<a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="n">residual</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span> <span class="o">-</span> <span class="n">d</span> <span class="o">*</span> <span class="n">solution</span><span class="o">.</span><span class="n">value</span><span class="p">)</span> <span class="o">/</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
-<a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a><span class="nb">print</span><span class="p">(</span><span class="n">solution</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">logdet</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">residual</span> <span class="o">&lt;=</span> <span class="n">cg</span><span class="o">.</span><span class="n">rtol</span><span class="p">))</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a>
+<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a><span class="n">d</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mi">64</span><span class="p">)</span>
+<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a><span class="n">b</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
+<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="o">.</span><span class="n">from_spectrum</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-5</span><span class="p">)</span>
+<a id="__codelineno-23-10" name="__codelineno-23-10" href="#__codelineno-23-10"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-23-11" name="__codelineno-23-11" href="#__codelineno-23-11"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span>
+<a id="__codelineno-23-12" name="__codelineno-23-12" href="#__codelineno-23-12"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">SLQ</span><span class="p">(</span><span class="n">num_probes</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">num_steps</span><span class="o">=</span><span class="mi">12</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">)),</span>
+<a id="__codelineno-23-13" name="__codelineno-23-13" href="#__codelineno-23-13"></a><span class="p">)</span>
+<a id="__codelineno-23-14" name="__codelineno-23-14" href="#__codelineno-23-14"></a><span class="n">solution</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-23-15" name="__codelineno-23-15" href="#__codelineno-23-15"></a><span class="n">residual</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span> <span class="o">-</span> <span class="n">d</span> <span class="o">*</span> <span class="n">solution</span><span class="o">.</span><span class="n">value</span><span class="p">)</span> <span class="o">/</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
+<a id="__codelineno-23-16" name="__codelineno-23-16" href="#__codelineno-23-16"></a><span class="nb">print</span><span class="p">(</span><span class="n">solution</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="n">logdet</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">residual</span> <span class="o">&lt;=</span> <span class="n">cg</span><span class="o">.</span><span class="n">rtol</span><span class="p">))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>OK OK True
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>OK OK True
 </code></pre></div>
 <p>CG solves and SLQ estimates on the same operator in one <code>stx.compute</code> share their
 products with the operator. Each keeps its own preconditioner, stopping test and
@@ -3671,18 +4053,18 @@ one objective: estimated seconds on a device. The estimate adds arithmetic time,
 time to read and write each operand, and an optional latency per instruction and
 sequential step. <code>stx.calibrate_hardware()</code> measures GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch rates on the active device and returns a profile.
-Calibration is explicit and never changes a global setting.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>
-<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">float32</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
-<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a><span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">float32</span><span class="p">))</span>
-<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">HardwareProfile</span><span class="p">(</span><span class="s2">"gpu"</span><span class="p">,</span> <span class="n">flops_per_second</span><span class="o">=</span><span class="mf">1e13</span><span class="p">,</span> <span class="n">bytes_per_second</span><span class="o">=</span><span class="mf">1e12</span><span class="p">)</span>
-<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">cost_model</span><span class="o">=</span><span class="n">profile</span><span class="p">))</span>
-<a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a><span class="nb">print</span><span class="p">([</span><span class="n">line</span> <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">plan</span><span class="o">.</span><span class="n">explain</span><span class="p">()</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span> <span class="k">if</span> <span class="n">line</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"objective"</span><span class="p">)])</span>
+Calibration is explicit and does not change a global setting.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>
+<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">float32</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
+<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a><span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">float32</span><span class="p">))</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">HardwareProfile</span><span class="p">(</span><span class="s2">"gpu"</span><span class="p">,</span> <span class="n">flops_per_second</span><span class="o">=</span><span class="mf">1e13</span><span class="p">,</span> <span class="n">bytes_per_second</span><span class="o">=</span><span class="mf">1e12</span><span class="p">)</span>
+<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">cost_model</span><span class="o">=</span><span class="n">profile</span><span class="p">))</span>
+<a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a><span class="nb">print</span><span class="p">([</span><span class="n">line</span> <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">plan</span><span class="o">.</span><span class="n">explain</span><span class="p">()</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span> <span class="k">if</span> <span class="n">line</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"objective"</span><span class="p">)])</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>['objective  gpu: estimated 9.68e-11 s for numerical work before assembly']
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>['objective  gpu: estimated 9.68e-11 s for numerical work before assembly']
 </code></pre></div>
 <p>The estimate counts logical reads and writes, so backend fusion and cache hits can make
 the real time lower. To rank with a cost model of your own, see
@@ -3696,24 +4078,24 @@ reads values and clocks, so use it outside <code>jax.jit</code> and differentiat
 plan can then be closed over by compiled functions. <code>plan.tuning</code> records the
 candidate times, and <code>plan.telemetry</code> the work of each stage.</p>
 <h2 id="starting-from-an-array">Starting from an array<a class="headerlink" href="#starting-from-an-array" title="Permanent link">&para;</a></h2>
-<p>The planner never reads entries, so it cannot discover structure in a matrix you
-already have. <a href="../../reference/planning/"><code>stx.suggest_structure(array)</code></a> can: it
-inspects a concrete 2D array once, reports the properties it observes, and suggests
-builders and promises. It is a hint for you to check, not an input to the planner.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>
-<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>
-<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">6</span>
-<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a><span class="n">a</span> <span class="o">=</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">suggest_structure</span><span class="p">(</span><span class="n">a</span><span class="p">))</span>
+<p>The planner does not read entries, so it cannot discover structure in an existing
+matrix. <a href="../../reference/planning/"><code>stx.suggest_structure(array)</code></a> inspects a concrete
+2D array once, reports the properties it observes and suggests builders and promises.
+Its output is a suggestion for the user to check; the planner does not use it.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">6</span>
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a><span class="n">a</span> <span class="o">=</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">suggest_structure</span><span class="p">(</span><span class="n">a</span><span class="p">))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>StructureSuggestion(shape=(6, 6), dtype=float64, density=44.4%, bandwidth=(1, 1))
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>Observed: symmetric, hermitian, positive_definite
-<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>Suggestions (check before promising):
-<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>  stx.toeplitz(..., stx.positive_definite)
-<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a>  stx.banded(..., ..., stx.positive_definite)
-<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a>  stx.dense(..., stx.positive_definite)
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>StructureSuggestion(shape=(6, 6), dtype=float64, density=44.4%, bandwidth=(1, 1))
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>Observed: symmetric, hermitian, positive_definite
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>Suggestions (check before promising):
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>  stx.toeplitz(..., stx.positive_definite)
+<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a>  stx.banded(..., ..., stx.positive_definite)
+<a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>  stx.dense(..., stx.positive_definite)
 </code></pre></div>
 <p>Comparisons are relative to the largest entry (<code>rtol=1e-8</code> by default), and
 <code>positive_definite</code> is tested only for nonempty Hermitian inputs of order at most 512.</p>

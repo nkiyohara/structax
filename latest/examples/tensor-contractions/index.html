@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/tensor-contractions/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/tensor-contractions/">
       
       
       
@@ -3258,13 +3258,13 @@ through which tensor decompositions are fitted and analysed. When the operator o
 the tensor is stored in factored form, both can be carried out on the factors. This
 notebook checks each result against a dense <code>einsum</code> on a small instance, and then
 repeats it at sizes where the dense object could not be stored.</p>
-<p><strong>You will use:</strong> <code>stx.einsum</code>, <code>stx.partial_trace</code>, <code>stx.kron</code>, <code>stx.cp_unfold</code>,
+<p>The notebook uses <code>stx.einsum</code>, <code>stx.partial_trace</code>, <code>stx.kron</code>, <code>stx.cp_unfold</code>,
 <code>stx.tucker_unfold</code>, <code>stx.axis_permutation</code>, <code>stx.batch</code>, <code>stx.Limits</code> and the
 <code>@stx.compute</code> decorator with its <code>plan</code>, <code>cost</code> and <code>diagram</code> (see the
 <a href="../../reference/operators/">operator</a>, <a href="../../reference/structures/">structure</a>,
 <a href="../../reference/queries/">query</a> and <a href="../../reference/planning/">planning</a>
 references).</p>
-<p><strong>Hardware: GPU optional.</strong> Every cell runs on a CPU in well under a minute. A GPU
+<p>Every cell runs on a CPU in well under a minute, and a GPU is optional. A GPU
 (in Colab, Runtime → Change runtime type) helps only if you raise the mode sizes in
 the cell <em>A CP unfolding with 3.6 × 10¹⁰ entries</em>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">reduce</span>
@@ -3319,22 +3319,21 @@ values; it also exposes the plan, its cost and its diagram for the same argument
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>same log determinant: True
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>stage       |  flops | stored entries | depth
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>factor      |  40337 |           7509 |    14
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>solve(K, y) | 176349 |          10726 |    47
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>logdet(K)   |    365 |            233 |    25
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>checks      | 115707 |          19529 |    99
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>solve(K, y) | 176349 |          10728 |    47
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>logdet(K)   |    365 |            231 |    25
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>checks      | 118165 |          21996 |   127
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>stage       |  flops | stored entries | depth
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>factor      |  40337 |           7509 |    14
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>solve(K, y) | 176349 |          10726 |    47
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>logdet(K)   |    365 |            233 |    25
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>checks      | 115751 |          19583 |   143
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>solve(K, y) | 176349 |          10728 |    47
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>logdet(K)   |    365 |            231 |    25
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>checks      | 118165 |          21996 |   127
 </code></pre></div>
-<p>The two plans do the same work: two Cholesky factorizations, of <span class="arithmatex">\(30 \times 30\)</span> and
-<span class="arithmatex">\(40 \times 40\)</span>, shared by the solve and the log determinant, and never the
-<span class="arithmatex">\(1200 \times 1200\)</span> matrix. Only the checks differ slightly, because the residual
-check applies <span class="arithmatex">\(K\)</span> as written, once through the Kronecker factors and once through
-the contraction. The plan of the <code>einsum</code> shows how it got there:
-<code>disconnected_kronecker</code> recognises that the network falls apart into two
-components, one per factor, and hands the planner the Kronecker product.</p>
+<p>Both plans share the <span class="arithmatex">\(30 \times 30\)</span> and <span class="arithmatex">\(40 \times 40\)</span> Cholesky factors between
+the solve and the log determinant. Each residual check applies <span class="arithmatex">\(K\)</span> as written
+and multiplies the two factors' lower bounds on the spectral norm. This gives
+the same verification cost without forming the <span class="arithmatex">\(1200 \times 1200\)</span> matrix.
+In the <code>einsum</code> plan, <code>disconnected_kronecker</code> recognises two independent
+components and hands the planner the Kronecker product.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">print</span><span class="p">(</span><span class="n">contraction</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">y</span><span class="p">)</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">brief</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>solve(K, y)

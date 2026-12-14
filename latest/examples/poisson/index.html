@@ -8,11 +8,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Structured linear algebra in JAX, planned from the structure of the problem.">
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.3/examples/poisson/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/poisson/">
       
       
       
@@ -935,10 +935,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#why-not-iterate-conjugate-gradients-on-the-same-matrix" class="md-nav__link">
+  <a href="#conjugate-gradients-on-the-same-matrix" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Why not iterate? Conjugate gradients on the same matrix
+        Conjugate gradients on the same matrix
       </span>
     </span>
   </a>
@@ -946,10 +946,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#store-a-band-an-explicit-refusal" class="md-nav__link">
+  <a href="#the-factor-stored-as-a-general-band" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Store a band: an explicit refusal
+        The factor stored as a general band
       </span>
     </span>
   </a>
@@ -957,10 +957,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#store-a-sparse-pattern-sparse-cholesky-under-jit" class="md-nav__link">
+  <a href="#the-operator-stored-as-a-sparse-pattern" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Store a sparse pattern: sparse Cholesky under <code>jit</code>
+        The operator stored as a sparse pattern
       </span>
     </span>
   </a>
@@ -972,6 +972,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         References
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
       </span>
     </span>
   </a>
@@ -2914,10 +2925,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#why-not-iterate-conjugate-gradients-on-the-same-matrix" class="md-nav__link">
+  <a href="#conjugate-gradients-on-the-same-matrix" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Why not iterate? Conjugate gradients on the same matrix
+        Conjugate gradients on the same matrix
       </span>
     </span>
   </a>
@@ -2925,10 +2936,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#store-a-band-an-explicit-refusal" class="md-nav__link">
+  <a href="#the-factor-stored-as-a-general-band" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Store a band: an explicit refusal
+        The factor stored as a general band
       </span>
     </span>
   </a>
@@ -2936,10 +2947,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#store-a-sparse-pattern-sparse-cholesky-under-jit" class="md-nav__link">
+  <a href="#the-operator-stored-as-a-sparse-pattern" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Store a sparse pattern: sparse Cholesky under <code>jit</code>
+        The operator stored as a sparse pattern
       </span>
     </span>
   </a>
@@ -2951,6 +2962,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         References
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
       </span>
     </span>
   </a>
@@ -3112,8 +3134,8 @@ diagonal, and solving is a transform, a division and an inverse transform.</p>
 transform, measures the discretization error as the grid is refined, compares it
 with conjugate gradients on the same matrix, and shows what changes when <span class="arithmatex">\(T\)</span> is
 stored as a general band or a sparse pattern instead.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger problem sizes.</p>
-<p><strong>You will use:</strong> <code>stx.tridiagonal_toeplitz</code>, <code>stx.kron_sum</code>, <code>stx.banded</code>,
+<p>The notebook runs on a CPU. A GPU is optional, for larger problem sizes.</p>
+<p>It uses <code>stx.tridiagonal_toeplitz</code>, <code>stx.kron_sum</code>, <code>stx.banded</code>,
 <code>static_sparse</code> and <code>analyze_sparse</code> from <code>stx.sparsity</code>, <code>stx.inv</code>, <code>stx.logdet</code>
 and <code>stx.diagonal</code>, with <code>stx.CG</code>, <code>stx.Limits</code> and the <code>@stx.compute</code> decorator
 (<a href="../../reference/operators/">Operators</a>, <a href="../../reference/structures/">Structures</a>,
@@ -3193,14 +3215,15 @@ coefficients, and <code>stx.kron_sum</code> stores <span class="arithmatex">\(K\
 <a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>      logabsdet_unitary  (the eigenvectors of K)
 <a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>(('K', positive_definite),)
 </code></pre></div>
-<p><strong>What Structax did.</strong> It recognized that both terms of the Kronecker sum are
-diagonalized by the same sine basis (<code>separate_eigen_axes</code>), so
-<span class="arithmatex">\(K = (S \otimes S)\,\Lambda\,(S \otimes S)^{-1}\)</span> with <span class="arithmatex">\(\Lambda\)</span> diagonal. The solve
-is a transform, a division and an inverse transform, <span class="arithmatex">\(O(n^2 \log n)\)</span>; the log
-determinant is <span class="arithmatex">\(\sum_{ij} \log(\lambda_i + \lambda_j)\)</span>. The eigenvalues are all
-positive, which also proves <span class="arithmatex">\(K\)</span> positive definite: <code>plan.verified</code> reports it, so no
-promise was needed. <code>Limits(max_dense_entries=0)</code> forbade forming any matrix, so
-nothing of size <span class="arithmatex">\(n \times n\)</span>, let alone <span class="arithmatex">\(n^2 \times n^2\)</span>, was built.</p>
+<p>The planner recognized that both terms of the Kronecker sum are diagonalized by the same
+sine basis (<code>separate_eigen_axes</code>), so <span class="arithmatex">\(K = (S \otimes S)\,\Lambda\,(S \otimes S)^{-1}\)</span>
+with <span class="arithmatex">\(\Lambda\)</span> diagonal. The solve is a transform, a division and an inverse transform,
+<span class="arithmatex">\(O(n^2 \log n)\)</span>; the log determinant is <span class="arithmatex">\(\sum_{ij} \log(\lambda_i + \lambda_j)\)</span>. The
+eigenvalues are all positive, which also shows that <span class="arithmatex">\(K\)</span> is positive definite:
+<code>plan.verified</code> reports it, so no promise was needed. <code>Limits(max_dense_entries=0)</code>
+forbade forming any matrix: the sine transforms act on the grid values, reshaped to an
+<span class="arithmatex">\(n \times n\)</span> array, and neither an <span class="arithmatex">\(n \times n\)</span> transform matrix nor the
+<span class="arithmatex">\(n^2 \times n^2\)</span> matrix <span class="arithmatex">\(K\)</span> was built.</p>
 <p>A function decorated with <code>@stx.compute</code> builds the queries and returns their
 values. Stacked under <code>jax.jit</code>, it compiles once into a single program; a new
 source of the same size reuses it.</p>
@@ -3259,7 +3282,7 @@ error is a few percent of a degree, invisible at this scale. On the right the er
 falls by a factor of four each time <span class="arithmatex">\(h\)</span> halves, parallel to the dashed <span class="arithmatex">\(h^2\)</span> line,
 down to <span class="arithmatex">\(3 \times 10^{-5}\)</span> at <span class="arithmatex">\(n = 255\)</span>. Smaller errors need finer grids, which is
 where the cost of each solve starts to matter.</p>
-<h2 id="why-not-iterate-conjugate-gradients-on-the-same-matrix">Why not iterate? Conjugate gradients on the same matrix<a class="headerlink" href="#why-not-iterate-conjugate-gradients-on-the-same-matrix" title="Permanent link">&para;</a></h2>
+<h2 id="conjugate-gradients-on-the-same-matrix">Conjugate gradients on the same matrix<a class="headerlink" href="#conjugate-gradients-on-the-same-matrix" title="Permanent link">&para;</a></h2>
 <p><span class="arithmatex">\(K\)</span> is symmetric positive definite, so conjugate gradients (CG) applies, using only
 products with <span class="arithmatex">\(K\)</span>. Its convergence is governed by the condition number: the
 eigenvalues of <span class="arithmatex">\(K\)</span> run from about <span class="arithmatex">\(2\pi^2\)</span> to <span class="arithmatex">\(8/h^2\)</span>, so
@@ -3326,9 +3349,9 @@ predicts. The sine-transform solve has no iterations to count: one pass reaches
 rounding level, below the dashed horizontal line at every size here. (That level
 itself grows like <span class="arithmatex">\(\kappa\)</span> times the machine precision, the accuracy any solver can
 promise for the residual of an ill-conditioned matrix.) A good preconditioner
-narrows the gap for CG, but only when the structure is known does the solve become
-exact in <span class="arithmatex">\(O(n^2 \log n)\)</span>.</p>
-<h2 id="store-a-band-an-explicit-refusal">Store a band: an explicit refusal<a class="headerlink" href="#store-a-band-an-explicit-refusal" title="Permanent link">&para;</a></h2>
+narrows the gap for CG. The sine-transform solve is exact up to rounding and costs
+<span class="arithmatex">\(O(n^2 \log n)\)</span> because the structure is declared.</p>
+<h2 id="the-factor-stored-as-a-general-band">The factor stored as a general band<a class="headerlink" href="#the-factor-stored-as-a-general-band" title="Permanent link">&para;</a></h2>
 <p>The fast route depends on how <span class="arithmatex">\(T\)</span> is stored, not on its values. Stored as a general
 band, <span class="arithmatex">\(T\)</span> carries no promise that a sine transform diagonalizes it. An eigenbasis is
 still possible, but only after forming the <span class="arithmatex">\(n \times n\)</span> factor, and
@@ -3364,11 +3387,13 @@ still possible, but only after forming the <span class="arithmatex">\(n \times n
 <a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>           stx.solve(K, y, method=stx.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
 <a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>status with Limits(max_dense_entries=k * k): OK
 </code></pre></div>
-<p><strong>What Structax did.</strong> With room to form one <span class="arithmatex">\(k \times k\)</span> factor
-(<code>Limits(max_dense_entries=k * k)</code>), it forms <span class="arithmatex">\(T\)</span> once, takes its symmetric eigendecomposition and
-separates both axes with it: <span class="arithmatex">\(O(k^3)\)</span> once, then <span class="arithmatex">\(O(k^3)\)</span> per solve through two
-dense <span class="arithmatex">\(k \times k\)</span> products, still far from the <span class="arithmatex">\(O(k^6)\)</span> of a dense solve. Storing
-<span class="arithmatex">\(T\)</span> with <code>stx.tridiagonal_toeplitz</code>, as above, skips the eigendecomposition entirely.</p>
+<p>With room to form one <span class="arithmatex">\(k \times k\)</span> factor (<code>Limits(max_dense_entries=k * k)</code>), the
+planner forms <span class="arithmatex">\(T\)</span> once, takes its symmetric eigendecomposition <span class="arithmatex">\(T = V \Lambda V^\top\)</span>
+and separates both axes with it. That costs <span class="arithmatex">\(O(k^3)\)</span> once. Each solve then reshapes the
+right-hand side to a <span class="arithmatex">\(k \times k\)</span> array, applies <span class="arithmatex">\(V^\top\)</span> along each axis, divides by
+the eigenvalues of <span class="arithmatex">\(K\)</span> and applies <span class="arithmatex">\(V\)</span> along each axis: four dense <span class="arithmatex">\(k \times k\)</span> products,
+<span class="arithmatex">\(O(k^3)\)</span> in all, far from the <span class="arithmatex">\(O(k^6)\)</span> of a dense solve. Storing <span class="arithmatex">\(T\)</span> with
+<code>stx.tridiagonal_toeplitz</code>, as above, skips the eigendecomposition entirely.</p>
 <details class="success">
 <summary>The same as the sine-transform solve</summary>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="n">u_sine</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">poisson</span><span class="p">(</span><span class="n">f_band</span><span class="p">)</span>
@@ -3378,7 +3403,7 @@ dense <span class="arithmatex">\(k \times k\)</span> products, still far from th
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>banded eigenbasis solve matches the sine-transform solve: True
 </code></pre></div>
 </details>
-<h2 id="store-a-sparse-pattern-sparse-cholesky-under-jit">Store a sparse pattern: sparse Cholesky under <code>jit</code><a class="headerlink" href="#store-a-sparse-pattern-sparse-cholesky-under-jit" title="Permanent link">&para;</a></h2>
+<h2 id="the-operator-stored-as-a-sparse-pattern">The operator stored as a sparse pattern<a class="headerlink" href="#the-operator-stored-as-a-sparse-pattern" title="Permanent link">&para;</a></h2>
 <p>As a coordinate sparse matrix, the same operator is factored by sparse Cholesky
 after a fill-reducing ordering. The pattern is static and the values are traced, so
 the whole computation compiles under <code>jax.jit</code>, and one factor serves the solve, the
@@ -3417,7 +3442,7 @@ dense check cheap.</p>
 <a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>nested_dissection: factor nonzeros 10463
 <a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>solve, log determinant and variances: (900,) () (900,)
 </code></pre></div>
-<p><strong>What Structax did.</strong> The orderings trade fill-in: the natural row-by-row order
+<p>The orderings trade fill-in: the natural row-by-row order
 fills the whole band of the factor, while nested dissection, which splits the grid
 by separators recursively, keeps the factor about 2.6 times sparser. One sparse
 Cholesky factor answers the solve and the log determinant, and selected inversion
@@ -3451,10 +3476,12 @@ traced, a new set of values reuses the compiled program.</p>
   algorithm</em>, SIAM J. Matrix Anal. Appl. 17 (1996).
   <a href="https://doi.org/10.1137/S0895479894278952">doi:10.1137/S0895479894278952</a></li>
 </ul>
-<p><strong>Next:</strong> <a href="../tensor-trains/">Tensor trains</a> for the same Laplacian in ten
-dimensions, <a href="../sparse-matrices/">Sparse matrices</a> for sparse Cholesky and orderings
-in more depth, and <a href="../../guide/planning-and-limits/">Planning and limits</a> for
-reading a planning error.</p>
+<h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../tensor-trains/">Tensor trains</a>: the same Laplacian in ten dimensions.</li>
+<li><a href="../sparse-matrices/">Sparse matrices</a>: sparse Cholesky and orderings in more depth.</li>
+<li><a href="../../guide/planning-and-limits/">Planning and limits</a>: reading a planning error.</li>
+</ul>
 
 
 
