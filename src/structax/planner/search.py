@@ -10,7 +10,7 @@ expansion finished within the budget.
 from collections import deque
 from contextlib import contextmanager
 from copy import copy
-from dataclasses import fields, replace
+from dataclasses import dataclass, fields, replace
 from functools import lru_cache
 from inspect import Parameter, signature
 from itertools import chain, product
@@ -315,6 +315,14 @@ def _joint_answers(builder, rule, queries, answers):
     return records
 
 
+@dataclass(frozen=True, slots=True)
+class _FormationBudget:
+    dense_entry_limit: int
+
+    def allowing(self, entries: int):
+        return self if entries <= self.dense_entry_limit else _FormationBudget(entries)
+
+
 class _Search:
     def __init__(
         self,
@@ -336,8 +344,7 @@ class _Search:
         self.state = Expansion(
             OperatorEGraph(rules, backend=backend), limits.search_budget, set(varied)
         )
-        self.dense_entry_limit = dense_entry_limit
-        self.default_dense_entry_limit = dense_entry_limit
+        self.default_budget = self.budget = _FormationBudget(dense_entry_limit)
         self.prune_column_loops = False
         self.defer_rewrites = True
         self.preserve_alternatives = False
@@ -345,6 +352,18 @@ class _Search:
         self.available = self.binding.table.keys()
         self.default_dtype = default_dtype
         self.inputs = tuple(inputs)
+
+    @property
+    def dense_entry_limit(self):
+        return self.budget.dense_entry_limit
+
+    def _with_budget(self, budget: _FormationBudget):
+        """Share the expansion, including rewrite charges, across formation scopes."""
+        if budget is self.budget:
+            return self
+        scoped = copy(self)
+        scoped.budget = budget
+        return scoped
 
     def properties(self, operator):
         # Builders can span several fusion proposals. Resolve the accepted
@@ -526,18 +545,16 @@ class _Search:
         # finishes before its parent. Publish the reasons when expansion ends.
         self.state.refusals[goal] = ()
         self.state.active[goal] = []
-        previous_limit = self.dense_entry_limit
+        # A child starts from the default, never its parent's readout allowance.
         subject = goal.operators if isinstance(goal, Form) else goal.operator
-        self.dense_entry_limit = max(
-            self.default_dense_entry_limit, self.state.readout_limits.get(subject, 0)
-        )
+        budget = self.default_budget.allowing(self.state.readout_limits.get(subject, 0))
+        scoped = self._with_budget(budget)
         try:
-            found = tuple(self._form(goal) if isinstance(goal, Form) else self._answer(goal))
+            found = tuple(scoped._form(goal) if isinstance(goal, Form) else scoped._answer(goal))
         except Exception:
             del self.state.refusals[goal]
             raise
         finally:
-            self.dense_entry_limit = previous_limit
             reasons = self.state.active.pop(goal)
         if (
             isinstance(goal, Form)
@@ -1235,10 +1252,12 @@ class _Search:
             holes=(),
             factory=None,
             *,
+            budget=self.budget,
             from_saved_form=False,
             rewrite_statuses=(),
             structured_rhs=False,
         ):
+            scoped = self._with_budget(budget)
             result_shape = None if structured_rhs else flat_shape
             if not structured_rhs and isinstance(current, (Apply, QuadraticForm)):
                 # A matrix rewrite can expose a tensor cut whose (n, 1)
@@ -1252,7 +1271,7 @@ class _Search:
                     and rhs.shape == sig.inputs.shape
                     and rhs.shape == (current.operator.shape[1], 1)
                 ):
-                    with self.builder(params) as align:
+                    with scoped.builder(params) as align:
                         current = replace(current, vector=rhs.reshape((rhs.shape[0],)))
                     prefix = (*prefix, *align.body)
                     result_shape = (
@@ -1280,15 +1299,15 @@ class _Search:
             )
             if rule.choices is None:
                 if self._promises(goal, rule, current.operator):
-                    yield from self._trials(match)
+                    yield from scoped._trials(match)
                 return
             refusals = self.state.active[goal]
             for index, (label, value) in enumerate(
-                self._choices(rule, current.operator, query=current)
+                scoped._choices(rule, current.operator, query=current)
             ):
                 start = len(refusals)
                 if self._promises(goal, rule, current.operator):
-                    yield from self._trials(
+                    yield from scoped._trials(
                         match, choice_label=label, choice_index=index, choice=value
                     )
                 refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
@@ -1366,6 +1385,17 @@ class _Search:
             # A reduction may take either the operator or the whole query.
             matching = frozenset(self.rules.reductions_for(type(query), type(operator)))
             matching |= frozenset(self.rules.reductions_for(type(query), type(query)))
+            # A delegated readout can return to an explicitly requested
+            # operand through a rewrite. Grant its allowance only while
+            # matching this operand, never to unrelated subgoals.
+            budget = self.budget
+            if (
+                rewrites
+                and self.state.readout_limits
+                and isinstance(query, (DenseEntries, TensorEntries))
+            ):
+                allowance = self.state.readout_limits.get(operand(operator, self.backend), 0)
+                budget = budget.allowing(allowance)
             routes = (
                 candidate
                 for rule in reductions
@@ -1377,27 +1407,12 @@ class _Search:
                     (*prefix_builder.body, *prefix),
                     prefix_builder.holes,
                     factory_choice,
+                    budget=budget,
                     from_saved_form=from_saved_form,
                     rewrite_statuses=codes,
                 )
             )
-            # A delegated readout can return to an explicitly requested
-            # operand through a rewrite. Grant its allowance only while
-            # matching this operand, never to unrelated subgoals.
-            if (
-                rewrites
-                and self.state.readout_limits
-                and isinstance(query, (DenseEntries, TensorEntries))
-            ):
-                previous = self.dense_entry_limit
-                allowance = self.state.readout_limits.get(operand(operator, self.backend), 0)
-                self.dense_entry_limit = max(previous, allowance)
-                try:
-                    yield from self._after_rewrites(goal, rewrites, routes)
-                finally:
-                    self.dense_entry_limit = previous
-            else:
-                yield from self._after_rewrites(goal, rewrites, routes)
+            yield from self._after_rewrites(goal, rewrites, routes)
 
     def _preconditioner(self, a, method, builder):
         setting = method.preconditioner
