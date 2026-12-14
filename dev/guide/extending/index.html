@@ -1967,10 +1967,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#start-with-an-operator" class="md-nav__link">
+  <a href="#custom-operators" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Start with an operator
+        Custom operators
       </span>
     </span>
   </a>
@@ -1978,10 +1978,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#rules-are-functions" class="md-nav__link">
+  <a href="#rule-kinds" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Rules are functions
+        Rule kinds
       </span>
     </span>
   </a>
@@ -1989,10 +1989,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#scope-a-provider" class="md-nav__link">
+  <a href="#providers-and-libraries" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Scope a provider
+        Providers and libraries
       </span>
     </span>
   </a>
@@ -2033,15 +2033,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#several-queries-in-one-computation" class="md-nav__link">
+  <a href="#fusion-of-several-queries" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Several queries in one computation
+        Fusion of several queries
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Several queries in one computation">
+    <nav class="md-nav" aria-label="Fusion of several queries">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2980,10 +2980,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#start-with-an-operator" class="md-nav__link">
+  <a href="#custom-operators" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Start with an operator
+        Custom operators
       </span>
     </span>
   </a>
@@ -2991,10 +2991,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#rules-are-functions" class="md-nav__link">
+  <a href="#rule-kinds" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Rules are functions
+        Rule kinds
       </span>
     </span>
   </a>
@@ -3002,10 +3002,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#scope-a-provider" class="md-nav__link">
+  <a href="#providers-and-libraries" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Scope a provider
+        Providers and libraries
       </span>
     </span>
   </a>
@@ -3046,15 +3046,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#several-queries-in-one-computation" class="md-nav__link">
+  <a href="#fusion-of-several-queries" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Several queries in one computation
+        Fusion of several queries
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Several queries in one computation">
+    <nav class="md-nav" aria-label="Fusion of several queries">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -3246,14 +3246,14 @@
 
 
 <h1 id="extending-structax">Extending Structax<a class="headerlink" href="#extending-structax" title="Permanent link">&para;</a></h1>
-<p>Structax knows linear algebra through rules: small, general facts such as
-<span class="arithmatex">\((A \otimes B)^{-1} = A^{-1} \otimes B^{-1}\)</span> or a Cholesky factorization. A rule you write
-joins the planner's search like the built-in ones. This page is for writing rules; you
-do not need it to use Structax. <a href="../../concepts/how-it-works/">How it works</a> explains
+<p>Structax represents linear algebra as rules: small, general facts such as
+<span class="arithmatex">\((A \otimes B)^{-1} = A^{-1} \otimes B^{-1}\)</span> or a Cholesky factorization. A user-defined
+rule enters the planner's search in the same way as the built-in rules. This page
+describes how to write rules; it is not needed for ordinary use. <a href="../../concepts/how-it-works/">How it works</a> explains
 how the planner combines rules, and <a href="https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md">contributing</a>
 explains how to propose one for the library.</p>
-<h2 id="start-with-an-operator">Start with an operator<a class="headerlink" href="#start-with-an-operator" title="Permanent link">&para;</a></h2>
-<p>A frozen dataclass derived from <code>stx.Operator</code> can implement just <code>shape</code>,
+<h2 id="custom-operators">Custom operators<a class="headerlink" href="#custom-operators" title="Permanent link">&para;</a></h2>
+<p>A frozen dataclass derived from <code>stx.Operator</code> can implement only <code>shape</code>,
 <code>dtype</code> and <code>matvec(x)</code>. The default traversal reads declared fields, treats
 array contents as dynamic and preserves repeated operands. For example, the
 following map accepts a rectangular array.</p>
@@ -3290,7 +3290,7 @@ applicable rule. For a composite operator, implement <code>action(x, apply_opera
 to delegate child calls. The optional <code>norm_bounds()</code> returns
 <code>structax.operators.NormBounds(lower=..., upper=...)</code> for the induced
 2-norm. Either endpoint may be unknown. <code>norm_bound()</code> reads the upper one.</p>
-<h2 id="rules-are-functions">Rules are functions<a class="headerlink" href="#rules-are-functions" title="Permanent link">&para;</a></h2>
+<h2 id="rule-kinds">Rule kinds<a class="headerlink" href="#rule-kinds" title="Permanent link">&para;</a></h2>
 <p>A rule is a function whose docstring states the mathematics. The decorators in
 <code>structax.rules</code> declare its kind:</p>
 <table>
@@ -3355,8 +3355,9 @@ to delegate child calls. The optional <code>norm_bounds()</code> returns
 </tbody>
 </table>
 <p><code>when=</code> lists the properties the rule assumes. Use <code>theorem=</code> to name the
-Lean theorem for an identity. Existing <code>proof=</code> declarations remain valid. Rules are values: a <code>Rules</code> set is passed to <code>stx.plan</code> or <code>stx.compute</code>,
-and nothing is registered globally. <code>stx.default_rules.extend(rule)</code> adds a rule, and
+Lean theorem for an identity. Existing <code>proof=</code> declarations remain valid. Rules are
+values: a <code>Rules</code> set is passed to <code>stx.plan</code> or <code>stx.compute</code>, and no rule is
+registered globally. <code>stx.default_rules.extend(rule)</code> adds a rule, and
 <code>.without("name")</code> removes one. <code>Rules.of_kind(...)</code>, <code>Rules.equivalences</code> and
 <code>Rules.fusion_rules</code> list the rules of a set by kind.</p>
 <table>
@@ -3420,7 +3421,7 @@ and nothing is registered globally. <code>stx.default_rules.extend(rule)</code> 
 </tr>
 </tbody>
 </table>
-<h2 id="scope-a-provider">Scope a provider<a class="headerlink" href="#scope-a-provider" title="Permanent link">&para;</a></h2>
+<h2 id="providers-and-libraries">Providers and libraries<a class="headerlink" href="#providers-and-libraries" title="Permanent link">&para;</a></h2>
 <p>Define a form with <code>FactoredForm(id="vendor.form", version=1, part_names=("basis",))</code>.
 A <code>recognition</code> rule reads a tuple of existing parts without computing arrays.
 A <code>factorization</code> rule pays for the work of producing the representation.
@@ -3434,7 +3435,7 @@ two occurrences of one operand. Use static predicates such as <code>u.square</co
 pattern guards. A keyword-only <code>bindings</code> argument receives the named matches.</p>
 <p>A library selects rules, kernels and checkpoint codecs together. Use
 <code>stx.Library.compose(stx.default_library, provider)</code> to extend the installed
-defaults. A provider can contribute just one of these collections. Here the
+defaults. A provider can contribute only one of these collections. Here the
 operator supplies its own action and the provider supplies its wire identity.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
@@ -3593,7 +3594,7 @@ of the built-in <code>trace_kron</code>.</p>
 as a program, so the rule runs on every backend, its cost is counted, and <code>explain</code> names
 it. A body may not branch on array values, and does numerical work only through
 <code>structax.kernels</code>.</p>
-<h2 id="several-queries-in-one-computation">Several queries in one computation<a class="headerlink" href="#several-queries-in-one-computation" title="Permanent link">&para;</a></h2>
+<h2 id="fusion-of-several-queries">Fusion of several queries<a class="headerlink" href="#fusion-of-several-queries" title="Permanent link">&para;</a></h2>
 <p>A <code>fusion</code> rule answers a group of queries together. Its matcher,
 <code>groups(queries, identify)</code>, reads only structure and yields pairs of a common operator
 and the queries it can answer; <code>identify(operator)</code> tells operators that share their
@@ -3715,8 +3716,8 @@ object with a <code>name</code> and a method <code>price(cost)</code> that
 returns a nonnegative duration can take its place in <code>stx.Limits(cost_model=...)</code>, as
 <code>MemoryBound</code> does above. The planner passes a <code>structax.limits.ExecutionCost</code> for each fragment.
 The record includes <code>flops</code>, <code>operand_bytes</code>, <code>instructions</code>, <code>depth</code> and a breakdown
-by kernel class in <code>kernel_flops</code>. The planner adds the fragment prices. Make the cost model immutable and hashable, since plans are cached on
-their limits; a frozen dataclass with serializable fields also lets <code>stx.serialization.plan_summary</code>
+by kernel class in <code>kernel_flops</code>. The planner adds the fragment prices. Make the cost model immutable and hashable,
+since plans are cached on their limits; a frozen dataclass with serializable fields also lets <code>stx.serialization.plan_summary</code>
 record it.</p>
 <h2 id="updating-a-sparse-factor-step-by-step">Updating a sparse factor step by step<a class="headerlink" href="#updating-a-sparse-factor-step-by-step" title="Permanent link">&para;</a></h2>
 <p>Some building blocks work on factors directly rather than on operators. When a
@@ -3768,7 +3769,7 @@ available only by attribute lookup.</p>
 <table>
 <thead>
 <tr>
-<th>Earlier code</th>
+<th>Earlier code or area</th>
 <th>v0.4</th>
 </tr>
 </thead>
@@ -3790,8 +3791,24 @@ available only by attribute lookup.</p>
 <td>Call <code>verify_promise</code> with the measured predicate in the rule body. An unused declaration never checked a promise.</td>
 </tr>
 <tr>
+<td>Traversal records</td>
+<td>Derive from <code>structax.fields.PyTreeNode</code>. Expose status inputs through <code>stored_statuses</code> or <code>status_field</code>.</td>
+</tr>
+<tr>
+<td>Oriented operators and storage</td>
+<td>Use <code>operator.oriented(by)</code> for an operator transform and <code>leaf.in_orientation(array)</code> for stored data.</td>
+</tr>
+<tr>
+<td>Derivative and tangent rules</td>
+<td>Forms are held fixed by default. Declare <code>differentiates_forms=True</code> for a rule that recomputes the varied form.</td>
+</tr>
+<tr>
+<td>Cost models</td>
+<td><code>price(cost)</code> takes one <code>structax.limits.ExecutionCost</code> record. Every planning pass rejects negative, nonnumeric and nonfinite prices.</td>
+</tr>
+<tr>
 <td>Previously saved plans</td>
-<td>Rebuild with the new rule and provider contracts. Source locations are excluded from executable fingerprints.</td>
+<td>Rebuild from the original queries with the new rule and provider contracts. Plans use schema 3 and operators keep schema 2. Source locations are excluded from executable fingerprints.</td>
 </tr>
 </tbody>
 </table>

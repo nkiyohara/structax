@@ -1805,10 +1805,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-the-default-limit-guarantees" class="md-nav__link">
+  <a href="#the-default-formation-limit" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What the default limit guarantees
+        The default formation limit
       </span>
     </span>
   </a>
@@ -1816,10 +1816,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#structure-not-values" class="md-nav__link">
+  <a href="#promises-and-plan-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Structure, not values
+        Promises and plan selection
       </span>
     </span>
   </a>
@@ -1871,10 +1871,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cost-before-it-runs" class="md-nav__link">
+  <a href="#cost-estimates" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Cost before it runs
+        Cost estimates
       </span>
     </span>
   </a>
@@ -2991,10 +2991,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-the-default-limit-guarantees" class="md-nav__link">
+  <a href="#the-default-formation-limit" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What the default limit guarantees
+        The default formation limit
       </span>
     </span>
   </a>
@@ -3002,10 +3002,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#structure-not-values" class="md-nav__link">
+  <a href="#promises-and-plan-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Structure, not values
+        Promises and plan selection
       </span>
     </span>
   </a>
@@ -3057,10 +3057,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cost-before-it-runs" class="md-nav__link">
+  <a href="#cost-estimates" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Cost before it runs
+        Cost estimates
       </span>
     </span>
   </a>
@@ -3273,11 +3273,11 @@ before any number is read. This page covers what a plan guarantees about memory,
 planning happens, how to read a plan and its cost, how to tighten the limits, and how
 to find work that runs twice. <a href="../../concepts/how-it-works/">How it works</a> explains how
 the planner searches.</p>
-<h2 id="what-the-default-limit-guarantees">What the default limit guarantees<a class="headerlink" href="#what-the-default-limit-guarantees" title="Permanent link">&para;</a></h2>
+<h2 id="the-default-formation-limit">The default formation limit<a class="headerlink" href="#the-default-formation-limit" title="Permanent link">&para;</a></h2>
 <p>With the default <a href="../../reference/planning/"><code>stx.Limits()</code></a>, a plan forms no matrix
-larger than your largest input array. It never falls back to a dense factorization
-because a structured route is missing, and it never switches to an iterative method on
-its own. A query that has no plan within the limits is refused before anything runs,
+larger than the largest input array. It does not fall back to a dense factorization
+when a structured route is missing, and it does not switch to an iterative method that
+the query did not name or permit. A query that has no plan within the limits is refused before anything runs,
 with a list of changes that would give one.</p>
 <p>A coordinate-sparse matrix with no promises can be applied, but not factored without
 forming it, and forming this one needs 160,000 entries against an input of 1,920:</p>
@@ -3306,7 +3306,7 @@ forming it, and forming this one needs 160,000 entries against an input of 1,920
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>           stx.assume(A, stx.positive_definite) with method=stx.CG() (also Chebyshev, FlexibleCG, BlockCG)
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>           stx.assume(A, stx.hermitian) with method=stx.MINRES()
 </code></pre></div>
-<p>Each option has been tried by the planner. The fourth promises that <span class="arithmatex">\(A\)</span> is positive
+<p>The planner has tried each option. The fourth promises that <span class="arithmatex">\(A\)</span> is positive
 definite, which a graph Laplacian with a Dirichlet boundary is, and names conjugate
 gradients:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3340,9 +3340,9 @@ and <a href="../frameworks-and-backends/#scipy-sparse-matrices">SciPy sparse mat
 <p><code>stx.Limits(max_dense_entries=0)</code> is stricter than the default: it forbids forming any
 matrix, even a small core such as the <span class="arithmatex">\(k \times k\)</span> capacitance matrix of a Woodbury
 solve. Use it to insist on a matrix-free plan.</p>
-<h2 id="structure-not-values">Structure, not values<a class="headerlink" href="#structure-not-values" title="Permanent link">&para;</a></h2>
-<p>Two operators with the same structure and promises get the same plan, whatever their
-entries. A different promise is a different structure.</p>
+<h2 id="promises-and-plan-selection">Promises and plan selection<a class="headerlink" href="#promises-and-plan-selection" title="Permanent link">&para;</a></h2>
+<p>Two operators with the same structure and promises receive the same plan, whatever
+their entries. A different promise counts as a different structure.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
@@ -3380,16 +3380,16 @@ entries. A different promise is a different structure.</p>
 <a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>      solve_triangular  (factor 2 of the factorization of K)
 </code></pre></div>
 <p>Without the promise, the planner cannot use a Cholesky factorization and chooses LU.
-It never inspects the matrix to find out that it is positive definite.</p>
+It does not inspect the matrix to determine whether it is positive definite.</p>
 <h2 id="planning-happens-at-trace-time">Planning happens at trace time<a class="headerlink" href="#planning-happens-at-trace-time" title="Permanent link">&para;</a></h2>
 <p>A plan can be reused when the query and operator structure, shared input slots,
 shapes, dtypes, promises, method options, backend, rules, verification policy
 and limits match. Array values can change without a new search. Replacing a
 shared array by two independent arrays changes the input layout. A cached plan
 still evaluates its numerical factors on the supplied arrays.
-Under <code>jax.jit</code> it runs while JAX traces the function. The compiled program holds the
-chosen factorizations and checks and nothing else: a warm call runs no Python and no
-planner.</p>
+Under <code>jax.jit</code> planning runs while JAX traces the function. The compiled program
+contains only the array operations of the chosen factorizations and checks, so a warm
+call runs neither Python code nor the planner.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3513,7 +3513,7 @@ against FLOP, storage and column-loop limits. The derivative estimate covers
 the Structax program beginning at its input slots. Outer operations like
 <code>exp</code> remain in the framework. A request for a derivative report, such as
 <code>plan.cost(derivative="forward")</code> for a JVP, is independent of this score.
-The hint never stops a supported gradient. An unselected derivative may
+The hint does not prevent a supported gradient. An unselected derivative may
 need more resources than the selected one.</p>
 <p>Selection compares generated feasible programs. For up to ten tensor operands
 the joint search retains feasible contraction orders within the search budget.
@@ -3663,9 +3663,9 @@ positive-definiteness verified by the factorization and the residual of the solv
 <p><code>diagram.to_dot()</code> gives the Graphviz source, and <code>diagram.save("plan.svg")</code> writes a
 file in the format its suffix names. <code>Plan.diagram(derivative="reverse")</code> draws the
 reverse-mode program instead, and <code>checks="full"</code> expands every check into its own
-instruction. <a href="../../concepts/how-it-works/#4-one-program">How it works</a> shows the
+instruction. <a href="../../concepts/how-it-works/#4-program-assembly">How it works</a> shows the
 diagram of a larger plan.</p>
-<h2 id="cost-before-it-runs">Cost before it runs<a class="headerlink" href="#cost-before-it-runs" title="Permanent link">&para;</a></h2>
+<h2 id="cost-estimates">Cost estimates<a class="headerlink" href="#cost-estimates" title="Permanent link">&para;</a></h2>
 <p><a href="../../reference/planning/"><code>stx.cost</code></a> evaluates the plan's program symbolically. Name
 the sizes of stored operands to get a formula in those names; <code>plan.cost()</code> gives the
 same table in numbers.</p>
@@ -3707,8 +3707,8 @@ the backward-error measurement of the solve and finiteness checks on both answer
 <code>stx.structures.convolution</code>, for example, transforms its kernel once. That work is
 not part of the plan's cost.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
-<p><a href="../../reference/planning/"><code>stx.Limits</code></a> caps what a plan may use. Three fields cover
-almost every need:</p>
+<p><a href="../../reference/planning/"><code>stx.Limits</code></a> caps the resources of a plan. The three
+main fields are:</p>
 <table>
 <thead>
 <tr>
@@ -3731,7 +3731,7 @@ almost every need:</p>
 </tr>
 </tbody>
 </table>
-<p>A plan over a limit is refused before it runs. It is never replaced by a cheaper
+<p>A plan over a limit is refused before it runs. It is not replaced by a cheaper
 approximation; the error states the limit that was exceeded and the limit that would
 admit the plan.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3787,9 +3787,15 @@ admit the plan.</p>
 <code>limits=stx.Limits(working_dtype="float64")</code> to <code>stx.plan</code> or <code>@stx.compute</code>.
 The plan widens intermediate work and casts the answer back to its query dtype.
 With verification enabled, the residual and backward error describe the rounded
-answer. The plan evaluates the original equation in working precision and uses
-the answer dtype for default tolerances. A cast can invalidate one column while
-the other columns remain usable.
+answer. The plan evaluates the residual of the original equation in working
+precision and compares the backward-error estimate with
+<span class="arithmatex">\(\tau(n, \mathrm{dtype})\)</span> for the answer dtype, as described in
+<a href="../results-and-failures/#what-a-solve-checks">what a solve checks</a>. The rounding of
+the final cast can therefore make one column <code>UNRESOLVED</code> while the other columns
+remain usable. Widening reduces the rounding error committed inside the
+computation. The forward error of the returned answer still grows with the condition
+number, in units of the working precision, and includes the rounding of the final
+cast.
 Input derivatives retain their input dtypes. Widening cannot recover information
 lost before the call. Enable <code>jax_enable_x64</code> before planning on JAX. A request
 for unsupported double precision raises a planning error.</p>
@@ -3816,8 +3822,8 @@ The script <code>benchmarks/compare_cg.py</code> warms up each compiled function
 for each device result before stopping the timer. Record the device with the
 numbers. A speedup measured on one GPU is specific to that configuration.</p>
 <h3 id="reproducing-the-cg-comparison">Reproducing the CG comparison<a class="headerlink" href="#reproducing-the-cg-comparison" title="Permanent link">&para;</a></h3>
-<p>On a shared NVIDIA RTX 6000 Ada, we ran the JAX 0.12.1 implementation with
-the Structax 0.3.3 development wheel. Both solvers used a zero initial guess,
+<p>The measurements below used the JAX 0.12.1 implementation and the Structax 0.3.3
+development wheel on a shared NVIDIA RTX 6000 Ada. Both solvers used a zero initial guess,
 a limit of 512 steps, the highest JAX matrix multiplication precision and
 the same preconditioner. Each run used 15 synchronized solves after warmup.
 The automatic choice was Jacobi in both problems. Its construction is part
@@ -3878,17 +3884,14 @@ and without <code>--verify</code>. For float32 set <code>--dtype float32 --rtol 
 <a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">  </span>--dtype<span class="w"> </span>float64<span class="w"> </span>--rtol<span class="w"> </span>1e-9<span class="w"> </span>--verify
 </code></pre></div>
 <h2 id="finding-and-reusing-repeated-work">Finding and reusing repeated work<a class="headerlink" href="#finding-and-reusing-repeated-work" title="Permanent link">&para;</a></h2>
-<p>A plan shares work only among the queries passed to one <code>stx.compute</code>. Queries made
-later on the same values factor again unless you keep the factorization. Two tools
-help:</p>
-<ul>
-<li><code>with stx.record_plans() as recording:</code> records every plan that runs inside the
-  block. <code>recording.duplicate_factorizations</code> lists the factorizations of the same
-  arrays that ran more than once, each with a remedy, and <code>print(recording)</code> lists
-  every call with its location, its cost and the promises it relied on.</li>
-<li><a href="../../reference/planning/"><code>stx.factor(K, for_queries=...)</code></a> factors once and returns
-  an operator that holds the factors.</li>
-</ul>
+<p>A plan shares work only among the queries passed to one <code>stx.compute</code>. Later queries
+on the same values factor again unless the factorization is kept.
+<code>with stx.record_plans() as recording:</code> records every plan that runs inside the
+block. <code>recording.duplicate_factorizations</code> lists the factorizations of the same
+arrays that ran more than once, each with a remedy, and <code>print(recording)</code> lists
+every call with its location, its cost and the promises it relied on.
+<a href="../../reference/planning/"><code>stx.factor(K, for_queries=...)</code></a> factors once and returns
+an operator that holds the factors.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3970,7 +3973,7 @@ one objective: estimated seconds on a device. The estimate adds arithmetic time,
 time to read and write each operand, and an optional latency per instruction and
 sequential step. <code>stx.calibrate_hardware()</code> measures GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch rates on the active device and returns a profile.
-Calibration is explicit and never changes a global setting.</p>
+Calibration is explicit and does not change a global setting.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>
 <a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
@@ -3995,10 +3998,10 @@ reads values and clocks, so use it outside <code>jax.jit</code> and differentiat
 plan can then be closed over by compiled functions. <code>plan.tuning</code> records the
 candidate times, and <code>plan.telemetry</code> the work of each stage.</p>
 <h2 id="starting-from-an-array">Starting from an array<a class="headerlink" href="#starting-from-an-array" title="Permanent link">&para;</a></h2>
-<p>The planner never reads entries, so it cannot discover structure in a matrix you
-already have. <a href="../../reference/planning/"><code>stx.suggest_structure(array)</code></a> can: it
-inspects a concrete 2D array once, reports the properties it observes, and suggests
-builders and promises. It is a hint for you to check, not an input to the planner.</p>
+<p>The planner does not read entries, so it cannot discover structure in an existing
+matrix. <a href="../../reference/planning/"><code>stx.suggest_structure(array)</code></a> inspects a concrete
+2D array once, reports the properties it observes and suggests builders and promises.
+Its output is a suggestion for the user to check; the planner does not use it.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>
 <a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>

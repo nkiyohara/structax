@@ -3036,13 +3036,13 @@
 
 
 <h1 id="state-space-and-control">State space and control<a class="headerlink" href="#state-space-and-control" title="Permanent link">&para;</a></h1>
-<p>Linear state-space systems appear twice in Structax. As <strong>operators</strong>, a causal
+<p>Linear state-space systems appear in two forms in Structax. As operators, a causal
 recurrence maps an input sequence to an output sequence, and solves, log determinants
-and derivatives of that map are planned like any other. As <strong>models</strong>,
+and derivatives of that map are planned like any other. As models,
 <code>structax.state_space</code> filters, smooths and samples linear-Gaussian trajectories, and
 <code>structax.riccati</code> solves the Lyapunov and Riccati equations of linear control. This
 page also covers <code>structax.scaling</code>, which balances a structured positive kernel. The
-domain modules are imported on their own; core Structax never imports them.</p>
+domain modules are imported on their own; core Structax does not import them.</p>
 <h2 id="causal-recurrences-as-operators">Causal recurrences as operators<a class="headerlink" href="#causal-recurrences-as-operators" title="Permanent link">&para;</a></h2>
 <p><code>stx.state_space.causal_state_space(a, b, c, d)</code> is the linear map <span class="arithmatex">\(u \mapsto y\)</span> defined by</p>
 <div class="arithmatex">\[
@@ -3055,7 +3055,7 @@ inputs and outputs and transitions given as operators, such as
 <code>compact_wy_transitions</code>, and <code>lti_state_space(transition, b, c, length=L)</code> is the
 time-invariant case, a causal convolution. All of them live in <code>stx.state_space</code>. As a matrix, the map is lower triangular and
 semiseparable: entry <span class="arithmatex">\((t, s)\)</span> is <span class="arithmatex">\(C_t A_t \cdots A_{s+1} B_s\)</span> for <span class="arithmatex">\(s &lt; t\)</span>. A product
-costs one scan, and a solve with an invertible direct term is a substitution, never a
+costs one scan, and a solve with an invertible direct term is a substitution, not a
 dense factorization. The <a href="../../examples/state-space-layers/">state-space layers example</a>
 trains such layers with each framework.</p>
 <h2 id="streaming-a-recurrence-in-chunks">Streaming a recurrence in chunks<a class="headerlink" href="#streaming-a-recurrence-in-chunks" title="Permanent link">&para;</a></h2>
@@ -3116,8 +3116,8 @@ Q_{\Delta t} = \int_0^{\Delta t} e^{A s} Q e^{A^{\mathsf H} s}\, \mathrm{d}s .
 \]</div>
 <p><code>stx.state_space.van_loan_step(A, Q, dt)</code> computes both from one block exponential
 (<a href="https://doi.org/10.1109/TAC.1978.1101743">Van Loan, 1978</a>) and returns <code>(F, Q_dt)</code>;
-<code>van_loan_step.results(...)</code> returns them with their status. <span class="arithmatex">\(Q\)</span> is the instantaneous covariance, not its square root, and must
-be Hermitian positive semidefinite. A vector of intervals gives a leading axis and one
+<code>van_loan_step.results(...)</code> returns them with their status. <span class="arithmatex">\(Q\)</span> is the instantaneous
+covariance, not its square root, and must be Hermitian positive semidefinite. A vector of intervals gives a leading axis and one
 status per interval. Stiff steps are evaluated on a shorter interval and composed by
 covariance doubling; pass <code>scaling="none"</code> for the literal block exponential.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3204,10 +3204,9 @@ at strictly increasing sample times with <code>van_loan_step</code>. Every plan 
 model's <code>limits</code> and <code>rules</code>. The <a href="../../examples/kalman-smoothing/">Kalman smoothing example</a>
 works through a larger model.</p>
 <h2 id="lyapunov-and-riccati-equations">Lyapunov and Riccati equations<a class="headerlink" href="#lyapunov-and-riccati-equations" title="Permanent link">&para;</a></h2>
-<p><code>structax.riccati</code> solves the matrix equations of linear control. Each answer is
-checked, its residual is measured against the equation as written, and first
-derivatives come from one more linear matrix equation at the solution, not from the
-iteration. Each function returns the solution, NaN on failure, and its <code>.results(...)</code>
+<p><code>structax.riccati</code> solves the matrix equations of linear control. The residual of each
+answer is measured against the equation as written, and first derivatives come from
+one more linear matrix equation at the solution, not from the iteration. Each function returns the solution, NaN on failure, and its <code>.results(...)</code>
 returns it with a status.</p>
 <table>
 <thead>
@@ -3306,7 +3305,7 @@ Gramians of large structured systems without forming the <span class="arithmatex
 sums <span class="arithmatex">\(c\)</span>, by alternating normalization in the log domain (Sinkhorn–Knopp). With a Gibbs
 kernel <span class="arithmatex">\(K_{ij} = e^{-\lVert x_i - y_j \rVert^2 / \varepsilon}\)</span>, <span class="arithmatex">\(P\)</span> is the entropic
 optimal transport plan between the two point clouds. The kernel may be any operator
-with an action, such as a <code>stx.structures.tiled_kernel</code> that is never stored, stored log entries, or a
+with an action, such as a <code>stx.structures.tiled_kernel</code> that is not stored, stored log entries, or a
 callable that evaluates blocks of log entries:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>

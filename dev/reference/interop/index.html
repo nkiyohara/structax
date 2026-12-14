@@ -5344,9 +5344,9 @@
 
 
 <h1 id="interop">Interop<a class="headerlink" href="#interop" title="Permanent link">&para;</a></h1>
-<p>Adapters to other libraries and to Lean 4. Core Structax never imports them, and each
-needs only its own library: <code>stx.interop.jax</code>, <code>scipy</code> and <code>lean</code> need nothing extra;
-<code>flax</code>, <code>equinox</code>, <code>torch</code> and <code>lineax</code> need the extra of the same name, as in
+<p>Adapters to other libraries and to Lean 4. Core Structax does not import them, and
+each depends only on its own library: <code>stx.interop.jax</code>, <code>scipy</code> and <code>lean</code> need no
+extra; <code>flax</code>, <code>equinox</code>, <code>torch</code> and <code>lineax</code> need the extra of the same name, as in
 <code>pip install structax[torch]</code>.</p>
 <p>Guide → <a href="../../guide/frameworks-and-backends/">Frameworks and backends</a></p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
@@ -5392,7 +5392,7 @@ needs only its own library: <code>stx.interop.jax</code>, <code>scipy</code> and
 <tr>
 <td><code>scipy</code></td>
 <td><a href="#structax.interop.scipy.from_scipy_sparse"><code>from_scipy_sparse</code></a><code>(m)</code>, <a href="#structax.interop.scipy.to_scipy_sparse"><code>to_scipy_sparse</code></a><code>(A)</code></td>
-<td>SciPy sparse arrays to and from operators, never dense</td>
+<td>SciPy sparse arrays to and from operators without forming a dense matrix</td>
 </tr>
 <tr>
 <td><code>scipy</code></td>
@@ -5406,73 +5406,8 @@ needs only its own library: <code>stx.interop.jax</code>, <code>scipy</code> and
 </tr>
 <tr>
 <td><code>lean</code></td>
-<td><a href="#structax.interop.lean.prove"><code>prove</code></a><code>(plan, lean_root=None)</code>, <a href="#structax.interop.lean.Proof"><code>Proof</code></a></td>
-<td>Lean source for a plan's exact steps, and what it covers</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.plan"><code>plan</code></a><code>(query, *, lean_root, outputs=None, ...)</code></td>
-<td>Select a program under a forward proof requirement</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.VerifiedRun"><code>VerifiedRun</code></a>, <a href="#structax.interop.lean.ColumnBounds"><code>ColumnBounds</code></a></td>
-<td>Inspect bounds and results together for each output and column</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.CheckedWoodburyPair"><code>CheckedWoodburyPair</code></a></td>
-<td>Check a solve and logdet using one small LU or Cholesky factorization</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.CheckedWoodburySolve"><code>CheckedWoodburySolve</code></a></td>
-<td>Check a NumPy low-rank solve and its residual action across a pivoted LU</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.CheckedActions"><code>CheckedActions</code></a></td>
-<td>Check a NumPy dense action plan and its column masks in Lean</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.CheckedPlan"><code>CheckedPlan</code></a></td>
-<td>Verify an existing program for a single query or a flat tuple</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.ProductObligation"><code>ProductObligation</code></a>, <a href="#structax.interop.lean.ProductBound"><code>ProductBound</code></a></td>
-<td>Inspect the emitted theorem and the measured error for a diagonal product</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.VerifiedPlan"><code>VerifiedPlan</code></a></td>
-<td>Run the selected program on new inputs of the same layout</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.VerificationReport"><code>VerificationReport</code></a></td>
-<td>Inspect the objective, candidate counts and optimality</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.VerificationAttempt"><code>VerificationAttempt</code></a></td>
-<td>Inspect one proposal's costs, outcome and rejection reason</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.VerificationError"><code>VerificationError</code></a></td>
-<td>Read the reason and report when selection fails</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.CheckedDiagonalSolve"><code>CheckedDiagonalSolve</code></a><code>(plan, *, lean_root, timeout=120)</code></td>
-<td>Check and execute a real NumPy diagonal solve with multiple columns</td>
-</tr>
-<tr>
-<td><code>lean</code></td>
-<td><a href="#structax.interop.lean.theorems"><code>theorems</code></a><code>(root)</code></td>
-<td>The theorems of a Lean library</td>
+<td>See <a href="#lean">Lean</a></td>
+<td>Proof export, checked execution and selection under a proof requirement</td>
 </tr>
 </tbody>
 </table>
@@ -6950,10 +6885,131 @@ it is.</p>
 
 </div><h2 id="lean">Lean<a class="headerlink" href="#lean" title="Permanent link">&para;</a></h2>
 <p>The <a href="../../concepts/lean-proofs/#verification-paths">verification paths</a>
-distinguish exporting a proof, checking a selected program and selecting a
-program under a proof requirement. The specialized checkers, internal
-representation and evidence formats are experimental. Save the ordinary
-plan and check it again after loading.</p>
+describe three kinds of evidence. The tables below group the module by them.
+Save the ordinary plan and check it again after loading.</p>
+<div class="admonition warning">
+<p class="admonition-title">Experimental</p>
+<p>The checked-execution and selection interfaces below, the typed SSA
+representation they check and the evidence record format are experimental in
+v0.4.0 and may change in later releases.</p>
+</div>
+<p>The offline audit exports Lean source for a plan without executing it.</p>
+<table>
+<thead>
+<tr>
+<th>Symbol</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#structax.interop.lean.prove"><code>prove</code></a><code>(plan, lean_root=None)</code></td>
+<td>Lean source for the exact steps of a plan, with certificates, premises and gaps</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.Proof"><code>Proof</code></a>, <a href="#structax.interop.lean.Coverage"><code>Coverage</code></a></td>
+<td>The exported source and the classification of each step and output</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.Certificate"><code>Certificate</code></a>, <a href="#structax.interop.lean.CertificateStep"><code>CertificateStep</code></a>, <a href="#structax.interop.lean.CertificateGap"><code>CertificateGap</code></a></td>
+<td>A certified query, one of its steps, or the reason a query has no certificate</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.Obligation"><code>Obligation</code></a>, <a href="#structax.interop.lean.NumericalSpec"><code>NumericalSpec</code></a>, <a href="#structax.interop.lean.Premise"><code>Premise</code></a></td>
+<td>A cited theorem, a numerical method's specification, or a condition of a certificate</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.BoundObligation"><code>BoundObligation</code></a>, <a href="#structax.interop.lean.ProductObligation"><code>ProductObligation</code></a></td>
+<td>The exported conditional bound theorem for a solve or a diagonal product</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.theorems"><code>theorems</code></a><code>(root)</code></td>
+<td>The theorems of a Lean library</td>
+</tr>
+</tbody>
+</table>
+<p>The following experimental checkers establish exact agreement of a frozen program.
+Lean checks the selected program against the query before execution, and each call
+runs that program.</p>
+<table>
+<thead>
+<tr>
+<th>Symbol</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#structax.interop.lean.CheckedActions"><code>CheckedActions</code></a></td>
+<td>NumPy dense actions and their column masks</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.CheckedWoodburySolve"><code>CheckedWoodburySolve</code></a></td>
+<td>A NumPy low-rank solve and its residual action across a pivoted LU</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.CheckedWoodburyPair"><code>CheckedWoodburyPair</code></a></td>
+<td>A solve and logdet that share one small LU or Cholesky factorization</td>
+</tr>
+</tbody>
+</table>
+<p>The following experimental interfaces add conditional runtime error bounds. Lean
+proves an implication before execution, and each call evaluates its premises in exact
+rational arithmetic.</p>
+<table>
+<thead>
+<tr>
+<th>Symbol</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#structax.interop.lean.CheckedDiagonalSolve"><code>CheckedDiagonalSolve</code></a><code>(plan, *, lean_root, timeout=120)</code></td>
+<td>A real NumPy diagonal solve with several right-hand-side columns</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.CheckedPlan"><code>CheckedPlan</code></a></td>
+<td>An existing program for one query or a flat tuple of supported solves and products</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.VerifiedRun"><code>VerifiedRun</code></a></td>
+<td>The results and bounds of one call, for each output and column</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.ColumnBounds"><code>ColumnBounds</code></a>, <a href="#structax.interop.lean.ProductBound"><code>ProductBound</code></a></td>
+<td>The exact bounds for one solve column or one diagonal product</td>
+</tr>
+</tbody>
+</table>
+<p>Experimental selection under a proof requirement searches for the cheapest program
+whose selected outputs meet the contracts above.</p>
+<table>
+<thead>
+<tr>
+<th>Symbol</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#structax.interop.lean.plan"><code>plan</code></a><code>(query, *, lean_root, outputs=None, ...)</code></td>
+<td>Select a program under a forward proof requirement</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.VerifiedPlan"><code>VerifiedPlan</code></a></td>
+<td>Run the selected program on new inputs of the same layout</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.VerificationReport"><code>VerificationReport</code></a>, <a href="#structax.interop.lean.VerificationAttempt"><code>VerificationAttempt</code></a></td>
+<td>The objective, candidate counts and optimality; the cost, outcome and reason for one proposal</td>
+</tr>
+<tr>
+<td><a href="#structax.interop.lean.VerificationError"><code>VerificationError</code></a></td>
+<td>The reason and report when selection fails</td>
+</tr>
+</tbody>
+</table>
 <p>Use <a href="#structax.interop.lean.CheckedPlan"><code>CheckedPlan</code></a>,
 <a href="#structax.interop.lean.CheckedDiagonalSolve.run"><code>CheckedDiagonalSolve.run</code></a>
 or <a href="#structax.interop.lean.VerifiedPlan.run"><code>VerifiedPlan.run</code></a> to retrieve

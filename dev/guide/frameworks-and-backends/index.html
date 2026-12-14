@@ -1940,15 +1940,15 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#compiling-a-function-that-computes" class="md-nav__link">
+  <a href="#compiled-functions" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Compiling a function that computes
+        Compiled functions
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Compiling a function that computes">
+    <nav class="md-nav" aria-label="Compiled functions">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -1979,10 +1979,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#adapters-at-a-glance" class="md-nav__link">
+  <a href="#adapter-overview" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Adapters at a glance
+        Adapter overview
       </span>
     </span>
   </a>
@@ -2001,15 +2001,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#backend-rules" class="md-nav__link">
+  <a href="#backend-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Backend rules
+        Backend selection
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Backend rules">
+    <nav class="md-nav" aria-label="Backend selection">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2986,15 +2986,15 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#compiling-a-function-that-computes" class="md-nav__link">
+  <a href="#compiled-functions" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Compiling a function that computes
+        Compiled functions
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Compiling a function that computes">
+    <nav class="md-nav" aria-label="Compiled functions">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -3025,10 +3025,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#adapters-at-a-glance" class="md-nav__link">
+  <a href="#adapter-overview" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Adapters at a glance
+        Adapter overview
       </span>
     </span>
   </a>
@@ -3047,15 +3047,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#backend-rules" class="md-nav__link">
+  <a href="#backend-selection" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Backend rules
+        Backend selection
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Backend rules">
+    <nav class="md-nav" aria-label="Backend selection">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -3258,16 +3258,17 @@
 
 
 <h1 id="frameworks-and-backends">Frameworks and backends<a class="headerlink" href="#frameworks-and-backends" title="Permanent link">&para;</a></h1>
-<p>Structax runs on JAX, PyTorch, and NumPy. The arrays you pass choose the backend: the
+<p>Structax runs on JAX, PyTorch and NumPy. The input arrays select the backend: the
 same operators, queries and rules plan and run on JAX arrays, PyTorch tensors and NumPy
-arrays. The adapters in <code>structax.interop</code> connect it to the libraries around them:
-they turn model parameters into flat coordinates, wrap linear layers as operators, and
-convert sparse matrices and Lineax operators. Core Structax never imports an adapter,
-and each one needs only its own library.</p>
-<h2 id="compiling-a-function-that-computes">Compiling a function that computes<a class="headerlink" href="#compiling-a-function-that-computes" title="Permanent link">&para;</a></h2>
+arrays. The adapters in <code>structax.interop</code> convert model parameters to flat
+coordinates, wrap linear layers as operators, and convert sparse matrices and Lineax
+operators. Core Structax does not import an adapter, and each adapter depends only on
+its own library.</p>
+<h2 id="compiled-functions">Compiled functions<a class="headerlink" href="#compiled-functions" title="Permanent link">&para;</a></h2>
 <p><code>@stx.compute</code> turns a function that returns queries into one that returns their
-values. It stacks under each framework's compiler: Structax plans while the compiler
-traces, and the compiled program contains only the array operations of the plan.</p>
+values. It can be placed under each framework's compiler: Structax plans while the
+compiler traces, and the compiled program contains only the array operations of the
+plan.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:4"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><input id="__tabbed_1_4" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">JAX</label><label for="__tabbed_1_2">Equinox</label><label for="__tabbed_1_3">PyTorch</label><label for="__tabbed_1_4">NumPy / SciPy</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
@@ -3488,13 +3489,13 @@ the matrix is <span class="arithmatex">\(-u x^\mathsf{H}\)</span>, projected ont
 <span class="arithmatex">\(F(x,\theta)=0\)</span> uses the same idea with <span class="arithmatex">\(F_x\)</span> as the coefficient and
 <span class="arithmatex">\(-F_\theta\,d\theta\)</span> as the right-hand side. These rules differentiate the
 equations. They require a valid solution and do not retain an iteration tape.</p>
-<h2 id="adapters-at-a-glance">Adapters at a glance<a class="headerlink" href="#adapters-at-a-glance" title="Permanent link">&para;</a></h2>
+<h2 id="adapter-overview">Adapter overview<a class="headerlink" href="#adapter-overview" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
 <tr>
 <th>Framework</th>
-<th>Use</th>
-<th>What it gives you</th>
+<th>Entry points</th>
+<th>Provides</th>
 <th>Install</th>
 </tr>
 </thead>
@@ -3547,13 +3548,12 @@ equations. They require a valid solution and do not retain an iteration tape.</p
 <a href="../../examples/">examples</a> show each framework in tabs, on the same task.</p>
 <h2 id="devices">Devices<a class="headerlink" href="#devices" title="Permanent link">&para;</a></h2>
 <p>A plan runs on the device that holds its arrays. CI tests the JAX, PyTorch and NumPy
-backends on CPU. CUDA GPUs have been verified for JAX and PyTorch across float32, float64, complex64 and
-complex128: direct solves and log determinants, CG, MINRES and GMRES, the XTrace, XDiag
+backends on CPU. JAX and PyTorch have been tested on CUDA GPUs in float32, float64,
+complex64 and complex128 for direct solves and log determinants, CG, MINRES and GMRES, the XTrace, XDiag
 and SLQ estimators, sparse, batched, semiseparable and structured block-bidiagonal
-operators, implicit roots, sampling, and derivatives. The exception is JAX's <code>schur</code> and
-<code>hessenberg</code>, which have no CUDA implementation upstream, so on a JAX GPU, functions of
-non-Hermitian matrices and Bartels–Stewart Sylvester and Lyapunov solves do not run.
-TPUs are untested.</p>
+operators, implicit roots, sampling and derivatives. JAX has no CUDA implementation
+of <code>schur</code> and <code>hessenberg</code>, so functions of non-Hermitian matrices and Bartels–Stewart
+Sylvester and Lyapunov solves do not run on a JAX GPU. TPUs are untested.</p>
 <p>To keep part of a program on the CPU, for example a function of a non-Hermitian matrix
 on a JAX GPU, create its arrays and run it under <code>jax.default_device</code>. A factorization
 kept with <code>stx.factor</code> stays on the CPU with its arrays:</p>
@@ -3574,22 +3574,33 @@ kept with <code>stx.factor</code> stays on the CPU with its arrays:</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>True True
 </code></pre></div>
 <p>Move a result to another device with <code>jax.device_put</code>.</p>
-<h2 id="backend-rules">Backend rules<a class="headerlink" href="#backend-rules" title="Permanent link">&para;</a></h2>
-<ul>
-<li><strong>The arrays choose the backend.</strong> JAX arrays plan and run with JAX, PyTorch tensors
-  with PyTorch. A NumPy array is taken as a JAX input, except inside
-  <code>stx.use_backend("numpy")</code>.</li>
-<li><strong>One backend per plan.</strong> An expression that mixes arrays of two backends is
-  refused with "Cannot mix array backends".</li>
-<li><strong>Precision is yours.</strong> JAX computes in float32 unless you enable
-  <code>jax_enable_x64</code>; the examples that need double precision enable it. On NVIDIA Ampere and newer GPUs, JAX also
-  defaults <code>float32</code> and <code>complex64</code> matrix products to TF32; set
-  <code>jax_default_matmul_precision</code> to <code>"highest"</code> when you want full single-precision
-  accuracy in matmul-based plans.</li>
-<li><strong>Derivatives follow the backend.</strong> JAX transformations (<code>jit</code>, <code>vmap</code>, <code>grad</code>, <code>jvp</code>)
-  and <code>torch.autograd</code> receive the same derivative rules (see
-  <a href="../derivatives/">Derivatives</a>). NumPy has no derivatives.</li>
-</ul>
+<h2 id="backend-selection">Backend selection<a class="headerlink" href="#backend-selection" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Aspect</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Selection</td>
+<td>JAX arrays plan and run with JAX, PyTorch tensors with PyTorch. A NumPy array is treated as a JAX input, except inside <code>stx.use_backend("numpy")</code>.</td>
+</tr>
+<tr>
+<td>Mixed inputs</td>
+<td>An expression that mixes arrays of two backends is refused with "Cannot mix array backends".</td>
+</tr>
+<tr>
+<td>Precision</td>
+<td>JAX computes in float32 unless <code>jax_enable_x64</code> is enabled; the examples that need double precision enable it. On NVIDIA Ampere and newer GPUs, JAX also defaults <code>float32</code> and <code>complex64</code> matrix products to TF32. Set <code>jax_default_matmul_precision</code> to <code>"highest"</code> for full single-precision accuracy in plans based on matrix products.</td>
+</tr>
+<tr>
+<td>Derivatives</td>
+<td>JAX transformations (<code>jit</code>, <code>vmap</code>, <code>grad</code>, <code>jvp</code>) and <code>torch.autograd</code> receive the same derivative rules; see <a href="../derivatives/">Derivatives</a>. NumPy plans have no derivatives.</td>
+</tr>
+</tbody>
+</table>
 <h3 id="numpy">NumPy<a class="headerlink" href="#numpy" title="Permanent link">&para;</a></h3>
 <p>Inside <code>stx.use_backend("numpy")</code>, operators built from NumPy arrays are planned and run
 eagerly with NumPy, and the values come back as NumPy arrays.</p>
@@ -3773,9 +3784,9 @@ Gauss–Newton step for a small regression network.</p>
 <a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">step</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">dense_H</span><span class="p">,</span> <span class="n">g</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-9</span><span class="p">)</span>
 </code></pre></div>
 </details>
-<p>The parameters are float64 because CG is held to its tolerance: with float32 parameters
-a tight <code>rtol</code> cannot be met: the status says <code>NOT_CONVERGED</code>, and <code>errors="raise"</code>
-raises. <code>interop.flax.linear</code>
+<p>The parameters are float64 because CG is held to its tolerance. With float32
+parameters a tight <code>rtol</code> cannot be met, the status is <code>NOT_CONVERGED</code>, and
+<code>errors="raise"</code> raises. <code>interop.flax.linear</code>
 wraps a linear NNX module, such as an <code>nnx.Conv</code> or an <code>nnx.Linear</code> with
 <code>use_bias=False</code>, as an operator.</p>
 <h2 id="equinox">Equinox<a class="headerlink" href="#equinox" title="Permanent link">&para;</a></h2>
@@ -3865,7 +3876,7 @@ module's <code>__setstate__</code>, or pass the coefficient as an explicit input
 <p><code>structax.interop.lineax.from_lineax</code> keeps the structure of Lineax matrices,
 diagonals, tridiagonals and their sums, products and scalings, and turns the symmetric
 and positive semidefinite tags into promises. <code>to_lineax</code> goes the other way: a Lineax
-solver applies the Structax plan for <code>K @ x</code>, never forms <code>K</code> beyond <code>limits</code>, and
+solver applies the Structax plan for <code>K @ x</code>, does not form <code>K</code> beyond <code>limits</code>, and
 works under <code>jax.grad</code>. The result carries tags from the promises on <code>K</code>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3899,20 +3910,18 @@ works under <code>jax.grad</code>. The result carries tags from the promises on 
 <p>The <a href="../../examples/lineax/">Lineax example</a> converts a Lineax tridiagonal operator and
 solves the same system with both libraries.</p>
 <h2 id="gpu-execution">GPU execution<a class="headerlink" href="#gpu-execution" title="Permanent link">&para;</a></h2>
-<p>Structax compiles plans to standard JAX and PyTorch array primitives, so the same code
-runs on CPU or GPU without changes once a CUDA-enabled JAX or PyTorch build is installed
-(for JAX, <code>pip install "jax[cuda12]" structax</code>; Structax depends only on <code>jax</code> and leaves
-an existing GPU/TPU installation untouched).</p>
-<p>Two structural advantages become especially pronounced on GPU:</p>
-<ul>
-<li><strong>VRAM bounds.</strong> Dense float64 matrices exhaust 48 GB VRAM around <span class="arithmatex">\(n \approx 75{,}000\)</span>.
-  With <code>Limits(max_dense_entries=0)</code> (or a small cap), Structax never forms the ambient matrix.</li>
-<li><strong>Parallel scans.</strong> Associative prefix scans such as
-  <code>LinearGaussianStateSpace.filter(y, parallel=True)</code> reduce depth from <span class="arithmatex">\(O(T)\)</span> to <span class="arithmatex">\(O(\log T)\)</span>
-  and saturate GPU cores.</li>
-</ul>
-<p>Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (median of
-15 calls, with backward-error checks included):</p>
+<p>Plans compile to standard JAX and PyTorch array primitives, so the same code runs on
+CPU or GPU once a CUDA-enabled JAX or PyTorch build is installed (for JAX,
+<code>pip install "jax[cuda12]" structax</code>). Structax depends only on <code>jax</code> and does not
+replace an existing GPU or TPU installation.</p>
+<p>Two properties of structured plans matter most on a GPU. Device memory limits the
+size of a dense matrix: a float64 matrix of order <span class="arithmatex">\(n \approx 75{,}000\)</span> fills 48 GB.
+With <code>Limits(max_dense_entries=0)</code> or a small cap, the plan does not form the full
+matrix. Associative prefix scans, such as
+<code>LinearGaussianStateSpace.filter(y, parallel=True)</code>, reduce the sequential depth from
+<span class="arithmatex">\(O(T)\)</span> to <span class="arithmatex">\(O(\log T)\)</span>.</p>
+<p>The following timings were measured on one NVIDIA RTX 6000 Ada (48 GB) in float64
+after JIT compilation, as the median of 15 calls including the backward-error checks.</p>
 <table>
 <thead>
 <tr>
@@ -3961,15 +3970,45 @@ an existing GPU/TPU installation untouched).</p>
 </tr>
 </tbody>
 </table>
-<p><strong>Current JAX CUDA caveat:</strong> JAX does not yet ship CUDA lowerings for <code>schur</code> or
-<code>hessenberg</code>. Non-Hermitian matrix functions (Schur–Parlett), Bartels–Stewart Sylvester
-and Lyapunov solves, and generalized Schur pencils therefore run on CPU under JAX; all
-Cholesky, Hermitian eigensolvers, Krylov iterations, sketches, transforms, sparse
-factorizations, parallel scans, sampling and derivatives run natively on GPU.</p>
+<p>JAX does not provide CUDA lowerings for <code>schur</code> or <code>hessenberg</code>. Under JAX,
+non-Hermitian matrix functions (Schur–Parlett), Bartels–Stewart Sylvester and Lyapunov
+solves and generalized Schur pencils therefore do not run on a GPU; place them on the
+CPU as described in <a href="#devices">devices</a>. Cholesky
+factorizations, Hermitian eigensolvers, Krylov iterations, sketches, transforms,
+sparse factorizations, parallel scans, sampling and derivatives run on the GPU.</p>
 <h2 id="lean">Lean<a class="headerlink" href="#lean" title="Permanent link">&para;</a></h2>
-<p><code>structax.interop.lean.prove(plan)</code> assembles a Lean 4 certificate for a plan,
-with the theorems of its rules and the premises it rests on.
-<a href="../../concepts/lean-proofs/">Lean proofs</a> shows how to check one.</p>
+<p><code>structax.interop.lean</code> relates plans to Lean 4 theorems. It needs no extra package,
+and ordinary planning and execution do not use it. It provides three kinds of
+evidence, described in <a href="../../concepts/lean-proofs/#verification-paths">verification paths</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Evidence</th>
+<th>Entry points</th>
+<th>Status in v0.4.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Offline audit of a plan's proof obligations</td>
+<td><code>lean.prove(plan)</code></td>
+<td>Exports Lean source; compiling it checks the certificates</td>
+</tr>
+<tr>
+<td>Exact agreement of a frozen program with its query</td>
+<td><code>CheckedActions</code>, <code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code></td>
+<td>Experimental; NumPy dense actions and real Woodbury solves</td>
+</tr>
+<tr>
+<td>Conditional error bounds evaluated at run time</td>
+<td><code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code>, <code>lean.plan</code></td>
+<td>Experimental; real NumPy diagonal solves and diagonal products</td>
+</tr>
+</tbody>
+</table>
+<p>The checkers run Lean when they are constructed and require a built Lean project.
+Their results rest on the trust assumptions listed in
+<a href="../../concepts/lean-proofs/#trust-assumptions">Lean proofs</a>.</p>
 
 
 

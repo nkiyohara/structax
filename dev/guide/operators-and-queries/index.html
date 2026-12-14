@@ -1724,10 +1724,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#one-expression-several-quantities" class="md-nav__link">
+  <a href="#several-queries-on-a-diagonal-plus-low-rank-operator" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        One expression, several quantities
+        Several queries on a diagonal plus low-rank operator
       </span>
     </span>
   </a>
@@ -1735,10 +1735,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#each-factor-on-its-own-terms" class="md-nav__link">
+  <a href="#kronecker-products-of-structured-factors" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Each factor on its own terms
+        Kronecker products of structured factors
       </span>
     </span>
   </a>
@@ -1801,10 +1801,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#low-rank-updates-without-forming-them" class="md-nav__link">
+  <a href="#low-rank-updates-and-the-push-through-identity" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Low-rank updates without forming them
+        Low-rank updates and the push-through identity
       </span>
     </span>
   </a>
@@ -3002,10 +3002,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#one-expression-several-quantities" class="md-nav__link">
+  <a href="#several-queries-on-a-diagonal-plus-low-rank-operator" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        One expression, several quantities
+        Several queries on a diagonal plus low-rank operator
       </span>
     </span>
   </a>
@@ -3013,10 +3013,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#each-factor-on-its-own-terms" class="md-nav__link">
+  <a href="#kronecker-products-of-structured-factors" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Each factor on its own terms
+        Kronecker products of structured factors
       </span>
     </span>
   </a>
@@ -3079,10 +3079,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#low-rank-updates-without-forming-them" class="md-nav__link">
+  <a href="#low-rank-updates-and-the-push-through-identity" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Low-rank updates without forming them
+        Low-rank updates and the push-through identity
       </span>
     </span>
   </a>
@@ -3290,10 +3290,13 @@
 
 
 <h1 id="operators-and-queries">Operators and queries<a class="headerlink" href="#operators-and-queries" title="Permanent link">&para;</a></h1>
-<p>An operator is an expression for a linear map. A query is a quantity of one. Every
-operator composes with every other through sums, products, Kronecker products, blocks
-and inverses, and every query applies to every expression. You write the mathematics;
-the planner finds the algorithm.</p>
+<p>An operator is an expression for a linear map, and a query is a quantity derived from
+one. Operators compose through sums, products, Kronecker products, blocks and inverses,
+and a query can be written for any operator expression. The planner then searches for
+a combination of rules that answers the queries within the limits. When the supported
+rules give no such combination, for example for a structure with no applicable
+factorization under the formation limit, planning fails with <code>stx.PlanningError</code>,
+which lists what is missing and the options that would give a plan.</p>
 <table>
 <thead>
 <tr>
@@ -3332,7 +3335,7 @@ the planner finds the algorithm.</p>
 operator on the right, <code>K_inv @ dK</code> is another operator. Nothing is computed until
 <a href="../../reference/planning/"><code>stx.compute</code></a> receives the queries, plans them together and
 runs the plan.</p>
-<h2 id="one-expression-several-quantities">One expression, several quantities<a class="headerlink" href="#one-expression-several-quantities" title="Permanent link">&para;</a></h2>
+<h2 id="several-queries-on-a-diagonal-plus-low-rank-operator">Several queries on a diagonal plus low-rank operator<a class="headerlink" href="#several-queries-on-a-diagonal-plus-low-rank-operator" title="Permanent link">&para;</a></h2>
 <p><code>stx.diag(d) + stx.low_rank(U)</code> is a sum of two operators. No rule in Structax solves
 "diagonal plus low rank" as one kind. The Woodbury identity is a rule about any sum in
 which one term is a low-rank product, and the matrix determinant lemma is its
@@ -3382,10 +3385,10 @@ bounds <span class="arithmatex">\(\lVert K\rVert_2\)</span> from below. These ch
 <span class="arithmatex">\(I + U^{\mathsf T} D^{-1} U\)</span>, and its one Cholesky factor serves all three queries, so
 the work is linear in <span class="arithmatex">\(n\)</span>. <a href="../../concepts/how-it-works/">How it works</a> prints this plan
 as a tree and reads it line by line.</p>
-<h2 id="each-factor-on-its-own-terms">Each factor on its own terms<a class="headerlink" href="#each-factor-on-its-own-terms" title="Permanent link">&para;</a></h2>
-<p>Each factor of a Kronecker product is planned on its own terms: the banded factor by a
-banded Cholesky, the circulant one by the Fourier transform. The log determinant reads
-both off the same factorizations.</p>
+<h2 id="kronecker-products-of-structured-factors">Kronecker products of structured factors<a class="headerlink" href="#kronecker-products-of-structured-factors" title="Permanent link">&para;</a></h2>
+<p>Each factor of a Kronecker product is planned according to its own structure: the
+banded factor by a banded Cholesky factorization, the circulant factor by the Fourier
+transform. The log determinant is read from the same factorizations.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3419,9 +3422,9 @@ both off the same factorizations.</p>
 <a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">logdet</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">slogdet</span><span class="p">(</span><span class="n">dense</span><span class="p">)[</span><span class="mi">1</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
 </code></pre></div>
 </details>
-<p>The full tree is longer; the two lines that matter say that one banded Cholesky of <span class="arithmatex">\(T\)</span>
-and one diagonalization of <span class="arithmatex">\(C\)</span> serve both queries. A <span class="arithmatex">\(640 \times 640\)</span> factorization is
-never attempted.</p>
+<p>The full tree is longer. The two lines shown state that one banded Cholesky
+factorization of <span class="arithmatex">\(T\)</span> and one diagonalization of <span class="arithmatex">\(C\)</span> serve both queries. No
+<span class="arithmatex">\(640 \times 640\)</span> factorization is formed.</p>
 <h2 id="a-gaussian-log-likelihood">A Gaussian log-likelihood<a class="headerlink" href="#a-gaussian-log-likelihood" title="Permanent link">&para;</a></h2>
 <p>The quadratic form <span class="arithmatex">\(y^{\mathsf T} K^{-1} y\)</span> is <code>stx.quadratic_form(stx.inv(K), y)</code>.
 With a Toeplitz <code>K</code>, the plan runs the Levinson recursion once and answers both terms
@@ -3558,7 +3561,7 @@ backend; for PyTorch, build them inside <code>with stx.use_backend("torch"):</co
 <p><a href="../../reference/operators/"><code>stx.rowwise_kron(L, R)</code></a> stores two arrays with <span class="arithmatex">\(N\)</span> rows
 and represents the <span class="arithmatex">\(N \times d_1 d_2\)</span> matrix whose row <span class="arithmatex">\(i\)</span> is
 <span class="arithmatex">\(L_{i,:} \otimes R_{i,:}\)</span>, with the right index varying fastest (the face-splitting
-product). Its actions contract the reshaped argument with both factors and never form
+product). Its actions contract the reshaped argument with both factors and do not form
 the matrix. The diagonals of <span class="arithmatex">\(R R^{\mathsf H}\)</span> and <span class="arithmatex">\(R^{\mathsf H} W R\)</span> with diagonal
 <span class="arithmatex">\(W\)</span> are read from the factors with nothing formed:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3622,14 +3625,14 @@ With these real entries, <code>.T</code> gives the same facts and Woodbury solve
 entries require the conjugate transpose <code>.H</code>. The one permitted dense entry
 holds the rank-one inner system. Writing <code>stx.dense(U @ U.T)</code> would first allocate
 the whole matrix and hide its factors from the planner.</p>
-<h2 id="low-rank-updates-without-forming-them">Low-rank updates without forming them<a class="headerlink" href="#low-rank-updates-without-forming-them" title="Permanent link">&para;</a></h2>
+<h2 id="low-rank-updates-and-the-push-through-identity">Low-rank updates and the push-through identity<a class="headerlink" href="#low-rank-updates-and-the-push-through-identity" title="Permanent link">&para;</a></h2>
 <p>For an isometric <span class="arithmatex">\(U\)</span> (columns promised orthonormal) and a scalar <span class="arithmatex">\(\sigma\)</span>,</p>
 <div class="arithmatex">\[
 A = \sigma I + U \operatorname{diag}(d)\, U^{\mathsf H}
 \]</div>
 <p>has eigenvalues <span class="arithmatex">\(\sigma + d_i\)</span> on the range of <span class="arithmatex">\(U\)</span> and <span class="arithmatex">\(\sigma\)</span> on its orthogonal
 complement. Solves, log determinants, inverse diagonals and samples use this thin
-spectrum and never form a square matrix, at <span class="arithmatex">\(O(nr)\)</span> per vector and <span class="arithmatex">\(O(r)\)</span> for the log
+spectrum and do not form a square matrix, at <span class="arithmatex">\(O(nr)\)</span> per vector and <span class="arithmatex">\(O(r)\)</span> for the log
 determinant. Log determinants, samples and the positive definite promise need
 <span class="arithmatex">\(\sigma &gt; 0\)</span> and <span class="arithmatex">\(\sigma + d_i &gt; 0\)</span>; values are checked when the plan runs.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3701,7 +3704,7 @@ expression.</p>
 <h2 id="sampling-from-a-sum">Sampling from a sum<a class="headerlink" href="#sampling-from-a-sum" title="Permanent link">&para;</a></h2>
 <p>A draw from <span class="arithmatex">\(\mathcal N(0, D + U U^{\mathsf H})\)</span> is the sum of independent draws from
 <span class="arithmatex">\(\mathcal N(0, D)\)</span> and <span class="arithmatex">\(\mathcal N(0, U U^{\mathsf H})\)</span>. The plan uses a square-root
-factor of each term and never forms the covariance. The same key gives the same draws.</p>
+factor of each term and does not form the covariance. The same key gives the same draws.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>
@@ -3887,9 +3890,10 @@ diagnostics instead of the bare array; see
 </tr>
 </tbody>
 </table>
-<p>A query takes any operator, so the quantity is written as the mathematics states it:
+<p>A query is written for an operator expression in the form the mathematics states it:
 the diagonal of an inverse is <code>diagonal(inv(K))</code>, and the trace term of a likelihood
-gradient is <code>trace(inv(K) @ dK)</code>. The <a href="../../reference/queries/">queries reference</a> has
+gradient is <code>trace(inv(K) @ dK)</code>. Whether a plan exists is decided when the queries
+are planned. The <a href="../../reference/queries/">queries reference</a> has
 every signature.</p>
 <h2 id="named-methods">Named methods<a class="headerlink" href="#named-methods" title="Permanent link">&para;</a></h2>
 <p>Iterative and randomized methods run only when you name one on a query, or when
@@ -4060,7 +4064,7 @@ remainder. Use independent keys to study variation across runs.</p>
 </code></pre></div>
 </details>
 <h3 id="cg-and-slq-on-a-kernel-matrix">CG and SLQ on a kernel matrix<a class="headerlink" href="#cg-and-slq-on-a-kernel-matrix" title="Permanent link">&para;</a></h3>
-<p>CG and SLQ need only matrix products, so they suit a kernel matrix that is never
+<p>CG and SLQ need only matrix products, so they suit a kernel matrix that is not
 stored. <a href="../../reference/structures/"><code>stx.structures.tiled_kernel(k, X)</code></a> evaluates
 <span class="arithmatex">\(k(x_i, x_j)\)</span> tile by tile, and while the two iterations overlap the planner applies
 the kernel to both sets of vectors together.</p>

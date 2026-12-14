@@ -1930,10 +1930,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#damping-you-differentiate" class="md-nav__link">
+  <a href="#differentiable-damping" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Damping you differentiate
+        Differentiable damping
       </span>
     </span>
   </a>
@@ -2930,10 +2930,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#damping-you-differentiate" class="md-nav__link">
+  <a href="#differentiable-damping" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Damping you differentiate
+        Differentiable damping
       </span>
     </span>
   </a>
@@ -3061,14 +3061,14 @@
 <p><code>structax.curvature</code> builds the curvature matrices of second-order training and Laplace
 approximations: K-FAC, eigenvalue-corrected K-FAC, generalized Gauss–Newton and the
 empirical Fisher, plus the Jacobians of softmax and normalization layers. Each builder
-returns an ordinary operator, so any query applies: <code>stx.inv(H) @ g</code> for a
-natural-gradient step, <code>stx.logdet(H)</code> for a Laplace evidence,
+returns an ordinary operator, on which the planner answers queries such as
+<code>stx.inv(H) @ g</code> for a natural-gradient step, <code>stx.logdet(H)</code> for a Laplace evidence,
 <code>stx.diagonal(stx.inv(H))</code> for marginal variances and <code>stx.sample</code> for a posterior
-draw. Core Structax never imports this module.</p>
+draw. Core Structax does not import this module.</p>
 <p>The builders add no damping unless you pass <code>damping</code>. Factors given as arrays are
 promised positive semidefinite, and a positive Python number <code>damping</code> makes the damped
-result positive definite. A damping you differentiate needs one more step; see
-<a href="#damping-you-differentiate">damping you differentiate</a>. Array-valued <code>damping</code> and
+result positive definite. A differentiable damping needs one more step; see
+<a href="#differentiable-damping">differentiable damping</a>. Array-valued <code>damping</code> and
 normalization <code>eps</code> are checked at execution: negative or non-finite values give
 <code>VIOLATED</code> and masked NaNs.</p>
 <h2 id="k-fac">K-FAC<a class="headerlink" href="#k-fac" title="Permanent link">&para;</a></h2>
@@ -3109,7 +3109,7 @@ solve with several right-hand sides and the log determinant.</p>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>      separate_with_identity  (K.terms[0].factors[1])  [shared by solve(K, y), logdet(K)]
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>        eigh  (K.terms[0].factors[1])  [shared by solve(K, y), logdet(K)]
 </code></pre></div>
-<p>The plan diagonalizes the 20 × 20 and 30 × 30 factors, never the 600 × 600 matrix, and
+<p>The plan diagonalizes the 20 × 20 and 30 × 30 factors instead of the 600 × 600 matrix, and
 the log determinant reuses both eigendecompositions.</p>
 <p><code>factored_kfac(A, G, damping_a=α, damping_g=γ)</code> is <span class="arithmatex">\((A + \alpha I) \otimes (G + \gamma I)\)</span>, the
 damping of the original K-FAC paper, which expands to cross terms.</p>
@@ -3227,7 +3227,7 @@ directions as the columns of one right-hand side, as for influence scores
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>solve(K, y)
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>  woodbury  (K)  [update: K.terms[0]]
 </code></pre></div>
-<h2 id="damping-you-differentiate">Damping you differentiate<a class="headerlink" href="#damping-you-differentiate" title="Permanent link">&para;</a></h2>
+<h2 id="differentiable-damping">Differentiable damping<a class="headerlink" href="#differentiable-damping" title="Permanent link">&para;</a></h2>
 <p>A Python number <code>damping</code> is part of the structure, so the builder knows that it is
 positive and that the damped matrix is positive definite. An array, or a value traced by
 <code>jax.grad</code> or <code>jax.jit</code>, carries no sign. The matrix determinant lemma then has no
@@ -3297,10 +3297,10 @@ low-rank term <span class="arithmatex">\(G G^{\mathsf H} / m\)</span> as <code>s
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>2840.9192
 </code></pre></div>
 <p>The gradient is <span class="arithmatex">\(\operatorname{tr}(H^{-1})\)</span>, from the same <span class="arithmatex">\(m \times m\)</span> Cholesky factor as
-the value. The promise is yours: a damping that is not positive gives <code>VIOLATED</code> and
-NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
+the value. The caller is responsible for the promise: a damping that is not positive
+gives <code>VIOLATED</code> and NaN. The same form works in PyTorch, with a damping tensor that requires a gradient.
 The <code>damping=</code> argument of <code>empirical_fisher</code>, <code>gauss_newton</code> and <code>kfac</code> takes a number
-or an array, not a <code>positive_scalar</code>, so a damping you differentiate there also needs
+or an array, not a <code>positive_scalar</code>, so a differentiable damping there also needs
 the sum written out. The
 <a href="../../examples/laplace-uncertainty/">Laplace uncertainty example</a> uses this form to tune
 the prior precision of a trained network, with <span class="arithmatex">\(\operatorname{tr}(H^{-1})\)</span> from this

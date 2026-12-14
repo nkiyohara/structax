@@ -3105,14 +3105,14 @@
 <p><code>structax.distributions</code> gives multivariate Gaussian and Student-t distributions whose
 covariance, precision or scale is any Structax operator. Densities, means, variances,
 draws and conditioning become queries on that operator, so they get the plan its
-structure allows: a diagonal plus low-rank covariance is never formed, and a Kronecker
-precision is factored one factor at a time. Core Structax never imports this module.</p>
+structure allows: a diagonal plus low-rank covariance is not formed, and a Kronecker
+precision is factored one factor at a time. Core Structax does not import this module.</p>
 <h2 id="gaussian-densities">Gaussian densities<a class="headerlink" href="#gaussian-densities" title="Permanent link">&para;</a></h2>
 <p><code>Gaussian.from_covariance(K, mean=None)</code> takes any square real or complex operator as
 the covariance and defaults to zero mean. <code>log_prob</code> asks for <span class="arithmatex">\((x - \mu)^\mathsf{T} K^{-1} (x - \mu)\)</span> and <span class="arithmatex">\(\log\det K\)</span> in one
 plan, so both read the same factorization. Here the covariance is a diagonal plus a
 rank-5 term, and the plan uses the Woodbury identity and the matrix determinant lemma
-with a 5 × 5 Cholesky factor; the 200 × 200 matrix is never formed.</p>
+with a 5 × 5 Cholesky factor; the 200 × 200 matrix is not formed.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3154,10 +3154,10 @@ queries. Every method that computes a value works the same way, including <code>
 <code>event_axis</code> also sets the layout of <code>sample</code>. <code>log_prob_terms(x)</code> returns the queries
 <code>log_prob</code> asks, so <code>stx.plan(model.log_prob_terms(x)).explain()</code> shows the plan before
 it runs.</p>
-<p><code>from_covariance</code> and <code>from_precision</code> promise the operator positive definite unless
-the rules already infer it. The promise is the user's (see
-<a href="../../concepts/contracts/">contracts</a>): a covariance that is not positive
-definite gives <code>VIOLATED</code> and NaN where a Cholesky factorization confirms it.</p>
+<p><code>from_covariance</code> and <code>from_precision</code> promise that the operator is positive definite
+unless the rules already infer it. The caller is responsible for this promise (see
+<a href="../../concepts/contracts/">contracts</a>): a covariance that is not positive definite
+gives <code>VIOLATED</code> and NaN where a Cholesky factorization checks it.</p>
 <h2 id="precision-form-and-factor-reuse">Precision form and factor reuse<a class="headerlink" href="#precision-form-and-factor-reuse" title="Permanent link">&para;</a></h2>
 <p><code>Gaussian.from_precision(P, mean=mu)</code> takes a precision, and
 <code>Gaussian.from_precision(P, h)</code> the canonical form with linear term <span class="arithmatex">\(h = P\mu\)</span>.
