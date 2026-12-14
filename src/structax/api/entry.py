@@ -110,7 +110,11 @@ class _ComputePolicy(Generic[_P]):
         object.__setattr__(self, "__wrapped__", function)
 
     def __repr__(self):
-        return f"<compute function {self.__name__}{signature(self.build_queries)}>"
+        try:
+            display = str(signature(self.build_queries))
+        except (TypeError, ValueError):
+            display = "(...)"
+        return f"<compute function {self.__name__}{display}>"
 
     def _execute(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         if capturing_graph():

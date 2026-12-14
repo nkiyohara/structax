@@ -78,6 +78,14 @@ def test_compute_callable_repr():
             assert repr(run) == f"<compute function {display}>"
 
 
+def test_compute_repr_without_builtin_signature():
+    run = stx.compute(partial(max, key=id))
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.ones(2)), np.ones(2))
+        np.testing.assert_allclose(run([query]), [1.0, 1.0])
+    assert repr(run) == "<compute function partial(...)>"
+
+
 def test_cache_under_jit_and_grad():
     @jax.jit
     @stx.compute
