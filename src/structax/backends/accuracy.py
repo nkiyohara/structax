@@ -1,5 +1,6 @@
 """The same scaled residual arithmetic for traced rules and native solves."""
 
+from math import sqrt
 from typing import Any
 
 import numpy as np
@@ -7,6 +8,37 @@ import numpy as np
 from .array_api import working_dtype
 
 Array = Any
+
+
+def stored_norm_lower_bound(k, magnitude, peak, rank_bound, dtype):
+    """Lower-bound ‖A‖₂ from disjoint stored entries of A (possibly a subset).
+
+    Both the largest entry and ‖A‖_F / √rank_bound are lower bounds, since
+    each singular value is at most ‖A‖₂. Normalize before squaring and divide
+    before rescaling so even an unrepresentable Frobenius norm can be used.
+    """
+    if not magnitude.shape:
+        return peak
+    info = np.finfo(dtype)
+    # A subnormal endpoint can round up by a large relative amount (e.g.
+    # √3 times the smallest subnormal rounds to twice that value). Keep
+    # the entry itself and avoid a division by a subnormal or zero.
+    # In a backend's default precision the float64 threshold can become zero.
+    tiny = k.constant(peak, value=float(info.tiny), dtype=dtype)
+    normal = k.logical_and(k.isfinite(peak), k.ge(peak, tiny))
+    divisor = k.where(normal, peak, 1)
+    unit = magnitude / divisor
+    # Even a sum of unit squares can exceed the range of half precision.
+    if dtype == np.float16:
+        unit = k.astype(unit, dtype=np.float32)
+    energy = k.sum(k.sum_squares(unit))
+    gain = k.sqrt(k.maximum(energy / rank_bound, 1))
+    # If the improved endpoint would overflow, keep the entry witness.
+    gain = k.where(k.lt(peak, float(info.max) / gain), gain, 1)
+    result = peak * gain
+    if dtype == np.float16:
+        result = k.astype(result, dtype=dtype)
+    return k.where(normal, result, peak)
 
 
 class Accuracy:
@@ -17,14 +49,34 @@ class Accuracy:
         self.dtype = dtype
         self.default_dtype = default_dtype
 
-    def tolerance(self, n: int, dtype: Any, c: float = 8.0) -> float:
-        """`c · n · ε` for the working precision of `dtype`."""
+    def _precision(self, dtype: Any) -> np.finfo:
         dtype = self.dtype(dtype)
         if dtype.kind in "biu":
             dtype = working_dtype(dtype)
             if dtype == "real":
                 dtype = self.default_dtype()
-        return c * int(n) * np.finfo(dtype).eps
+        return np.finfo(dtype)
+
+    def tolerance(self, n: int, dtype: Any, c: float = 8.0) -> float:
+        """`c · n · ε` for the working precision of `dtype`."""
+        return float(c * int(n) * self._precision(dtype).eps)
+
+    def solve_tolerance(self, n: int, dtype: Any) -> float:
+        """Smooth relative residual budget for the returned precision.
+
+        Require η/(8 n ε) + η/√ε ≤ 1. The first term budgets accumulated
+        roundoff. The second reserves half the significand for accuracy in
+        the measured residual (η² ≤ ε). The policy screens residuals and
+        gives no forward-error guarantee.
+        """
+        info = self._precision(dtype)
+        eps = float(info.eps)
+        # Only the denominator varies, so rounding cannot reverse the
+        # ordering even when the dimension loses bits in host precision.
+        scale = 8 * int(n)
+        cutoff = eps / (sqrt(eps) + 1 / scale) if scale else 0.0
+        # Execution, the SSA check and the exact audit use the same literal.
+        return float(info.dtype.type(cutoff))
 
     def backward_error(self, a_x: Array, x: Array, b: Array, norm: Array | None) -> Array:
         """‖b − A x‖ / (norm ‖x‖ + ‖b‖) per column, in the 2-norm, with 0/0 = 0,

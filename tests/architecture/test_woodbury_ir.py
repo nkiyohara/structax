@@ -9,7 +9,7 @@ import pytest
 import structax as stx
 from structax.errors import Unsupported
 from structax.interop import lean
-from structax.interop.lean import _checked, _woodbury
+from structax.interop.lean import _checked, _diagonal, _woodbury
 from structax.planner.verification import ProofRejected
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
@@ -46,6 +46,37 @@ def _edit(program, ins, **changes):
     new = replace(ins, **changes)
     assert new != ins and any(i is ins for i in program.body)
     return replace(program, body=tuple(new if i is ins else i for i in program.body))
+
+
+@pytest.mark.parametrize("update", [False, True], ids=["diagonal", "woodbury"])
+def test_large_float32_solve_rejects_a_stale_unit_threshold(update):
+    # Broadcast scalar storage to inspect the actual SSA at 8 n ε = 1 cheaply.
+    n = 2**20
+    a = stx.diag(np.broadcast_to(np.float32(2), (n,)))
+    if update:
+        u = stx.dense(np.broadcast_to(np.float32(1), (n, 2)))
+        w = stx.dense(np.broadcast_to(np.float32(3), (2, n)))
+        a = a + u @ w
+    rhs = np.broadcast_to(np.float32(4), (n, 2))
+    plan = stx.plan(stx.solve(a, rhs), limits=LIMIT)
+    program = plan._program
+    emit = _woodbury._source if update else _diagonal.solve_source
+    assert "theorem checked" in emit(plan._layout, program)
+
+    error = dict(program.results[0].diagnostics)["backward_error"]
+    bound = next(i.inputs[1] for i in program.body if i.op == "le" and i.inputs[0] is error)
+    literal = next(i for i in program.body if bound in i.outputs)
+    # At 8 n ε = 1 the reciprocal budget is 1 + 1/√ε.
+    expected = np.float32(1 / (1 + 2**11.5))
+    assert dict(literal.static)["value"] == float(expected)
+    stale = _edit(
+        program, literal, static=tuple((k, 1.0 if k == "value" else v) for k, v in literal.static)
+    )
+    reason = (
+        "constant in the numerical predicate" if update else "backward error and standard tolerance"
+    )
+    with pytest.raises(Unsupported, match=reason):
+        emit(plan._layout, stale)
 
 
 @pytest.mark.slow

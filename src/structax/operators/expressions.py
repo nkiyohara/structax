@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
 from functools import reduce
-from math import prod
+from math import frexp, prod
 from math import sqrt as scalar_sqrt
 from numbers import Real
 from operator import add, mul
@@ -36,6 +36,7 @@ from .helpers import (
     orientations,
     promote_dtypes,
     spectral_rank,
+    stored_matrix_lower_bound,
     transposed_properties,
     weight_dtype,
 )
@@ -52,8 +53,8 @@ def _binary_parts(value):
     return kernels.frexp(value)
 
 
-def _scaled_product(values, *, exponent=0, divisor=None):
-    """Multiply broadcastable factors, postponing their combined binary scale."""
+def _product_parts(values, *, exponent=0, divisor=None):
+    """Multiply broadcastable factors, keeping the final binary scale separate."""
     values = iter(values)
     fraction, power = _binary_parts(next(values))
     exponent = exponent + power
@@ -63,9 +64,26 @@ def _scaled_product(values, *, exponent=0, divisor=None):
         exponent = exponent + power + shift
     if divisor is not None:
         part, power = _binary_parts(divisor)
-        fraction = fraction / part
-        exponent = exponent - power
-    return kernels.ldexp(fraction, exponent)
+        fraction, shift = _binary_parts(fraction / part)
+        exponent = exponent - power + shift
+    return fraction, exponent
+
+
+def _norm_endpoint(fraction, exponent, *, lower):
+    """Rescale a nonnegative norm product in the direction of its bound."""
+    info = np.finfo(array_dtype(fraction))
+    # Zero factors annihilate the product even if the other exponents are
+    # huge. Preserve nonfinite inputs so they cannot certify a solve.
+    positive = kernels.logical_and(kernels.isfinite(fraction), kernels.gt(fraction, 0))
+    exponent = kernels.where(positive, exponent, 0)
+    if lower:
+        # Below the normal range round down to a power of two or zero.
+        fraction = kernels.where(kernels.le(exponent, info.minexp), 0.5, fraction)
+    # A normalized fraction is in [1/2, 1). At larger exponents the
+    # largest finite number is a lower bound, but only +∞ is an upper bound.
+    overflow = kernels.gt(exponent, info.maxexp)
+    value = kernels.ldexp(fraction, kernels.where(overflow, 0, exponent))
+    return kernels.where(overflow, float(info.max) if lower else float("inf"), value)
 
 
 def column_norm_product(columns, *, divisor=None, exponent=0):
@@ -88,19 +106,47 @@ def column_norm_product(columns, *, divisor=None, exponent=0):
             power = power + shift
         lengths.append(length)
         exponent = exponent + power
-    return _scaled_product(lengths, exponent=exponent, divisor=divisor)
+    return _norm_endpoint(*_product_parts(lengths, exponent=exponent, divisor=divisor), lower=False)
 
 
-def _product_bound(bounds):
-    # A single multiply cannot overflow before its final result.
-    if len(bounds) <= 2:
-        return prod(bounds)
+def product_bound(bounds, *, lower=False, scale=1):
+    """Combine norm endpoints and a nonnegative scalar before rescaling once."""
+    if len(bounds) == 1 and scale == 1:
+        return bounds[0]
     # Static multiplicities must become IR constants before binary decomposition.
     dtype = next((canonical_dtype(b) for b in bounds if hasattr(b, "dtype")), "real")
-    return _scaled_product(
+    factors = [
         kernels.constant(value=float(b), dtype=getattr(b, "dtype", dtype)) if np.isscalar(b) else b
         for b in bounds
-    )
+    ]
+    exponent = 0
+    if scale != 1:
+        mantissa, exponent = frexp(scale)
+        factors.append(kernels.constant(factors[0], value=mantissa, dtype=dtype))
+    return _norm_endpoint(*_product_parts(factors, exponent=exponent), lower=lower)
+
+
+def _combined_norm_bounds(parts, dtype, lower, upper):
+    bounds = tuple(part.norm_bounds() for part in parts)
+    lows = tuple(b.lower for b in bounds)
+    highs = tuple(b.upper for b in bounds)
+    # Implicit zero and identity blocks use the backend's default real type.
+    # Use coefficient precision before checking the product's exponent.
+    # A product that fits the default type may overflow on a final cast.
+    if isinstance(dtype, np.dtype) and dtype.kind in "fc":
+        target = real_dtype(dtype)
+        lows = tuple(
+            kernels.astype(x, dtype=target)
+            if hasattr(x, "dtype") and canonical_dtype(x) != target
+            else x
+            for x in lows
+        )
+    low = None if any(x is None for x in lows) else lower(lows)
+    return NormBounds(low, None if any(x is None for x in highs) else upper(highs))
+
+
+def _max_bound(bounds):
+    return reduce(kernels.maximum, bounds)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -269,7 +315,7 @@ class Product(Operator):
                 bound = grid.norm_bound()
                 picks = int(left.shape[0]) * int(right.shape[1])
                 bounds.extend((scalar_sqrt(picks), bound))
-        return None if any(bound is None for bound in bounds) else _product_bound(bounds)
+        return None if any(bound is None for bound in bounds) else product_bound(bounds)
 
     def _apply_parts(self, x, action):
         for group in reversed(tuple(self._action_groups())):
@@ -322,8 +368,17 @@ class Kronecker(Operator):
     def dtype(self):
         return promote_dtypes(*(part.dtype for part in self.factors))
 
+    def norm_bounds(self):
+        # Singular values of a Kronecker product are pairwise products.
+        return _combined_norm_bounds(
+            self.factors,
+            self.dtype,
+            lambda bounds: product_bound(bounds, lower=True),
+            product_bound,
+        )
+
     def norm_bound(self):
-        return _combine_bounds(self.factors, _product_bound)
+        return _combine_bounds(self.factors, product_bound)
 
     def matvec(self, x):
         if not all(isinstance(p, Diagonal) for p in self.factors):
@@ -343,7 +398,7 @@ class Kronecker(Operator):
             shape = [1] * grid.ndim
             shape[axis] = dims[axis]
             entries.append(kernels.reshape(values, shape=tuple(shape)))
-        return kernels.reshape(_scaled_product((grid, *entries)), shape=x.shape)
+        return kernels.reshape(kernels.ldexp(*_product_parts((grid, *entries))), shape=x.shape)
 
     def _apply_parts(self, vector, action):
         """The operator applied to `vector`, given `action(part, x)` for applying one part:
@@ -461,8 +516,11 @@ class BlockDiagonal(Operator):
     def dtype(self):
         return promote_dtypes(*(part.dtype for part in self.blocks))
 
+    def norm_bounds(self):
+        return _combined_norm_bounds(self.blocks, self.dtype, _max_bound, _max_bound)
+
     def norm_bound(self):
-        return _combine_bounds(self.blocks, lambda bounds: reduce(kernels.maximum, bounds))
+        return _combine_bounds(self.blocks, _max_bound)
 
     variation_from_operands: ClassVar[bool] = True
 
@@ -503,6 +561,11 @@ class Block(Operator):
     @property
     def dtype(self):
         return promote_dtypes(*(part.dtype for row in self.rows for part in row))
+
+    def norm_bounds(self):
+        # Restrict the input to one column block and project onto one row block.
+        parts = (part for row in self.rows for part in row)
+        return _combined_norm_bounds(parts, self.dtype, _max_bound, _euclidean_bound)
 
     def norm_bound(self):
         return _combine_bounds((part for row in self.rows for part in row), _euclidean_bound)
@@ -572,6 +635,13 @@ class MappedDirectSum(Operator):
         if arrays is not None and isinstance(block, Inverse) and not block.properties:
             return self._syntax.inverse(block.operand)
         return block
+
+    def norm_bounds(self):
+        # Each stacked entry occurs once in the direct sum.
+        entries = self.block.stored_matrix
+        if entries is None:
+            return super().norm_bounds()
+        return NormBounds(stored_matrix_lower_bound(entries, self.shape), self.norm_bound())
 
     def norm_bound(self):
         if not bounded(self.block):

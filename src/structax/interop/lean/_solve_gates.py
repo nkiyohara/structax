@@ -132,7 +132,7 @@ def _metrics(
     with Builder((*program.inputs, x, ax), default_dtype=b.dtype) as trace:
         a = bind_inputs(layout, program.inputs).operator.operand
         metrics = checks.backward_error_metrics(ax, x, b, a.norm_bounds().lower)
-        valid = metrics[0] <= checks.tolerance(int(b.shape[0]), b.dtype)
+        valid = metrics[0] <= checks.solve_tolerance(int(b.shape[0]), b.dtype)
     pairs = tuple((ref, out) for ref, (_, out) in zip(metrics, record.diagnostics, strict=True))
     return graph.match(trace, (*pairs, (valid, residual)), holes=(ax,))[ax]
 

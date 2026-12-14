@@ -100,13 +100,12 @@ print(kronecker.cost(a, b, y))
 print(contraction.cost(a, b, y))
 
 # %% [markdown]
-# The two plans do the same work: two Cholesky factorizations, of $30 \times 30$ and
-# $40 \times 40$, shared by the solve and the log determinant, and never the
-# $1200 \times 1200$ matrix. Only the checks differ slightly, because the residual
-# check applies $K$ as written, once through the Kronecker factors and once through
-# the contraction. The plan of the `einsum` shows how it got there:
-# `disconnected_kronecker` recognises that the network falls apart into two
-# components, one per factor, and hands the planner the Kronecker product.
+# Both plans share the $30 \times 30$ and $40 \times 40$ Cholesky factors between
+# the solve and the log determinant. Each residual check applies $K$ as written
+# and multiplies the two factors' lower bounds on the spectral norm. This gives
+# the same verification cost without forming the $1200 \times 1200$ matrix.
+# In the `einsum` plan, `disconnected_kronecker` recognises two independent
+# components and hands the planner the Kronecker product.
 
 # %%
 print(contraction.plan(a, b, y).explain(brief=True))

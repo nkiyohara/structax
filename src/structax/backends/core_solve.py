@@ -1,6 +1,6 @@
 """Checked small-system solves with equation-based derivatives."""
 
-from .accuracy import Accuracy
+from .accuracy import Accuracy, stored_norm_lower_bound
 from .operations import Operations
 
 
@@ -24,7 +24,8 @@ def register_core_solve(backend, dtype_of):
         finite = k.all(k.isfinite(fixed))
         packed, pivots = k.lu(k.where(finite, fixed, unit))
         pivots_size = k.abs(k.diagonal(packed))
-        scale = k.max(k.abs(fixed))
+        magnitude = k.abs(fixed)
+        scale = k.max(magnitude)
         valid = finite & k.all(
             k.isfinite(pivots_size) & (pivots_size > accuracy.tolerance(size, core.dtype) * scale)
         )
@@ -50,10 +51,10 @@ def register_core_solve(backend, dtype_of):
             # Differentiate A x = b by solving A dx = db − dA x with the same factors.
             matrix = k.where(valid, core, unit)
             value = linear_solve(matrix, safe_rhs, substitute, substitute_transpose)
-        # Every entry magnitude lower-bounds the spectral norm. An upper
-        # bound in the denominator would make the acceptance test too loose.
-        error = accuracy.backward_error(k.matmul(core, value), value, rhs, scale)
-        return value, valid & k.all(error <= accuracy.tolerance(size, core.dtype))
+        # Pivot tests keep their entry scale. Residuals use spectral norm evidence.
+        lower = stored_norm_lower_bound(k, magnitude, scale, size, canonical_dtype(magnitude))
+        error = accuracy.backward_error(k.matmul(core, value), value, rhs, lower)
+        return value, valid & k.all(error <= accuracy.solve_tolerance(size, core.dtype))
 
     if backend.name == "jax":
         from jax.lax import custom_linear_solve, stop_gradient

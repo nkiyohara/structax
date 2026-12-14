@@ -135,14 +135,14 @@ for K in (stx.kron(A, B), stx.einsum("ij,kl->ik|jl", A, B)):
 ```text
 stage       |  flops | stored entries | depth
 factor      |  40337 |           7509 |    14
-solve(K, y) | 176349 |          10726 |    47
-logdet(K)   |    365 |            233 |    25
-checks      | 105643 |          15659 |    63
+solve(K, y) | 176349 |          10728 |    47
+logdet(K)   |    365 |            231 |    25
+checks      | 118165 |          21996 |   127
 stage       |  flops | stored entries | depth
 factor      |  40337 |           7509 |    14
-solve(K, y) | 176349 |          10726 |    47
-logdet(K)   |    365 |            233 |    25
-checks      | 105643 |          15659 |    63
+solve(K, y) | 176349 |          10728 |    47
+logdet(K)   |    365 |            231 |    25
+checks      | 118165 |          21996 |   127
 ```
 
 Each plan factors the 30 × 30 and 40 × 40 factors and never the 1200 × 1200 product.

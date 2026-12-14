@@ -255,7 +255,7 @@ caller promise. This is an opt-in check of a selected program.
 
 The Python checker matches the residual to the returned register and its
 original operands. It uses the same `checks.backward_error_metrics` and
-`checks.tolerance` helpers as execution. The agreement checks the wiring.
+`checks.solve_tolerance` helpers as execution. The agreement checks the wiring.
 A mistake in a shared helper could affect both paths. The numerical
 definitions and their floating-point evaluation remain trusted.
 

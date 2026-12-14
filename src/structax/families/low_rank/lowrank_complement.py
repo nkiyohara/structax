@@ -8,7 +8,7 @@ from ...calculus import derivatives, tangents
 from ...calculus import update_parts as updates
 from ...calculus.lowrank import push_through_choices
 from ...calculus.schur import without_properties as _without_properties
-from ...checks import backward_error_metrics, column_norm, tolerance
+from ...checks import backward_error_metrics, column_norm, solve_tolerance
 from ...errors import Unsupported
 from ...fields import literal_one
 from ...ir import ask, guard, measure, require
@@ -231,9 +231,8 @@ def apply_push_through(a: Product, vector, *, choice):
         measure("backward_error", error)
         measure("residual_norm", residual)
         measure("rhs_norm", rhs_norm)
-        value = guard(
-            value, require(error <= tolerance(coefficient.shape[0], value.dtype), per_column=True)
-        )
+        cutoff = solve_tolerance(coefficient.shape[0], value.dtype)
+        value = guard(value, require(error <= cutoff, per_column=True))
     return ask(apply(multi_dot(a.factors[:i]), value), per_column=True) if i else value
 
 

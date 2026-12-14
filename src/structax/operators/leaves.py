@@ -29,6 +29,7 @@ from .helpers import (
     checked_index_data,
     checked_psd_diagonal,
     promote_dtypes,
+    stored_matrix_lower_bound,
 )
 from .traversal import ActionCost, NormBounds
 
@@ -63,8 +64,7 @@ class Dense(Leaf):
         return d, kernels.sum(off, axis=1)
 
     def norm_bounds(self):
-        lower = kernels.max(kernels.abs(self.matrix)) if all(map(int, self.shape)) else 0
-        return NormBounds(lower=lower, upper=self.norm_bound())
+        return NormBounds(stored_matrix_lower_bound(self.matrix, self.shape), self.norm_bound())
 
     def norm_bound(self):
         return _matrix_bound(self.matrix)

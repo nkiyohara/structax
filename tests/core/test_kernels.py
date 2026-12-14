@@ -1747,6 +1747,40 @@ def test_torch_binary_scaling_batches_values_and_exponents_without_warnings(dtyp
         torch.testing.assert_close(gradient, torch.tensor(expected_gradient).to(x.dtype))
 
 
+def test_core_solve_checks_the_returned_subnormal_solution():
+    from structax.backends.numpy import NumPy
+
+    core = 1024 * np.eye(16, dtype=np.float32)
+    rhs = np.zeros(16, dtype=np.float32)
+    solve = NumPy().kernels["_core_solve"]
+    # Both solutions round to 2^14 subnormal units. An extra half unit
+    # in the exact answer gives a relative backward error of 1/65537.
+    for fraction, expected in ((0, True), (0.5, False)):
+        rhs[0] = np.ldexp(2**14 + fraction, -139)
+        value, valid = solve(core, rhs)
+        assert value[0] == 2**-135
+        assert bool(valid) is expected
+
+
+def test_core_and_public_lu_use_the_same_hadamard_norm():
+    from structax.backends.numpy import NumPy
+
+    # ‖H‖₂ = 4 max|Hᵢⱼ|. A half-unit rounding error gives η = 1/(4m + 1)
+    # for an answer of m subnormal units. The two cases straddle the cutoff.
+    core = 1024 * la.hadamard(16, dtype=np.float32)
+    solve = NumPy().kernels["_core_solve"]
+    with stx.use_backend("numpy"):
+        for m, expected in ((16384, False), (20480, True)):
+            rhs = np.full(16, np.ldexp(m + 0.5, -139), np.float32)
+            value, valid = solve(core, rhs)
+            assert value[0] == np.ldexp(float(m), -149)
+            assert not np.any(value[1:])
+            assert bool(valid) is expected
+            checked = stx.results(stx.solve(stx.dense(core), rhs))
+            assert checked.status == (Status.OK if expected else Status.UNRESOLVED)
+            np.testing.assert_allclose(checked.diagnostics.backward_error, 1 / (4 * m + 1))
+
+
 @pytest.mark.usefixtures("jax_x64_disabled")
 def test_jax_composite_routines_use_physical_precision():
 

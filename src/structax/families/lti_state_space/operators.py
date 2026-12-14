@@ -12,7 +12,7 @@ import numpy as np
 from ... import kernels as k
 from ...backends import array_dtype, canonical_dtype, register_kinds, working_dtype
 from ...calculus import update_parts as updates
-from ...checks import backward_error, tolerance
+from ...checks import backward_error, solve_tolerance, tolerance
 from ...errors import Unsupported
 from ...families.toeplitz import Toeplitz
 from ...fields import literal_one, static
@@ -20,7 +20,6 @@ from ...ir import guard, require
 from ...ir.trace import Value
 from ...kernels.library import Kernels
 from ...kernels.scans import (
-    length,
     semiseparable_associative_scan,
     semiseparable_scan,
 )
@@ -411,14 +410,16 @@ def _eye(n, like):
 
 
 @k.kernel(
+    version=4,
     result=lambda core, rhs: ((rhs.shape, core.dtype), ((), "bool")),
     # Allow for a separate checked factorization and implicit solve on Torch.
     flops=lambda core, rhs: (
         4 * core.shape[0] ** 3 / 3
-        + 8 * core.shape[0] ** 2
+        + 10 * core.shape[0] ** 2
+        + core.shape[0]
         + (3 * core.shape[0] + 32) * prod(rhs.shape)
     ),
-    memory=lambda core, rhs: 5 * prod(core.shape) + 10 * prod(rhs.shape),
+    memory=lambda core, rhs: 7 * prod(core.shape) + 10 * prod(rhs.shape),
 )
 def _core_solve(core, rhs):
     """Solve a stored system with an equation-based derivative and residual check."""
@@ -472,9 +473,9 @@ def _dplr_inverse_parts(denominator, u, w, scale):
 
 def _dplr_resolved(denominator, u, w, value, rhs):
     applied = denominator * value - k.matmul(u, k.matmul(w, value))
-    bound = k.max(k.abs(denominator)) + length(u) * length(w)
-    error = backward_error(applied, value, rhs, bound)
-    return error <= tolerance(denominator.shape[0], denominator.dtype)
+    # The two terms can cancel. Use the measured action as a lower scale.
+    error = backward_error(applied, value, rhs, None)
+    return error <= solve_tolerance(denominator.shape[0], denominator.dtype)
 
 
 def _transfer(zeta, lam, b, c, update):

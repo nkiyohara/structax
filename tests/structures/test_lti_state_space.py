@@ -267,6 +267,62 @@ def test_dense_bilinear_step(size):
     assert_close(dense_b, dt * np.linalg.solve(unit - dt / 2 * full, b), rtol=5e-13, atol=5e-13)
 
 
+@pytest.mark.parametrize("legacy_version", [1, 2, 3])
+def test_lti_checkpoint_rejects_the_old_core_solve_contract(tmp_path, legacy_version):
+    from structax import kernels
+    from structax.families.lti_state_space import operators
+    from structax.ir.program import instructions
+    from structax.serialization import load_plan, save_plan
+
+    # Keep the source, rules and all other declarations fixed across the two saves.
+    current = operators._core_solve
+    legacy = kernels.kernel(
+        version=legacy_version, result=current.result, flops=current.flops, memory=current.memory
+    )(current)
+    specs = RULES.kernels.specs.values()
+    old_table = kernels.Kernels(*(legacy if s is current.spec else s.declaration for s in specs))
+    assert old_table.fingerprint != RULES.kernels.fingerprint
+    old_rules = RULES.with_kernels(old_table)
+    lam, b, c, u, v = data(np.float64, rank=1)
+    a = stx.diag(lam) - stx.low_rank(u, v)
+    rhs = np.arange(4.0)
+    query = lti_state_space(a, b, c_tilde=c, length=len(rhs)) @ rhs
+    expected = spectrum_matrix(np.diag(lam) - u @ v.T, b, c, 0, len(rhs)) @ rhs
+    path = tmp_path / "lti.json"
+
+    def round_trip(rules, version):
+        save_plan(stx.plan(query, rules=rules, limits=LIMITS), path)
+        restored = load_plan(path, rules=rules)
+        body = instructions(restored._program.body)
+        assert {i.op.spec.version for i in body if i.op == "_core_solve"} == {version}
+        assert_close(restored(query, errors="raise"), expected, rtol=5e-13, atol=5e-13)
+
+    with use_backend("numpy"):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(operators, "_core_solve", legacy)
+            round_trip(old_rules, legacy_version)
+        with pytest.raises(ValueError, match="Incompatible plan rule-set fingerprint"):
+            load_plan(path)
+        round_trip(RULES, 4)
+
+
+def test_dplr_residual_rejects_lost_solutions_and_cancelling_scales():
+    from structax.families.lti_state_space.operators import _dplr_resolved
+
+    with use_backend("numpy"):
+        d = np.ones(128, np.float16)
+        u = np.zeros((128, 1), np.float16)
+        assert _dplr_resolved(d, u, u.T, d, d)
+        assert not _dplr_resolved(d, u, u.T, np.zeros_like(d), d)
+
+        # D − U Uᵀ = diag(0, 1). The separate terms can mask a unit residual.
+        d = np.array([2.0**60, 1.0])
+        u = np.array([[2.0**30], [0.0]])
+        rhs = np.array([0.0, 1.0])
+        assert _dplr_resolved(d, u, u.T, np.ones(2), rhs)
+        assert not _dplr_resolved(d, u, u.T, np.array([1.0, 0.0]), rhs)
+
+
 @pytest.mark.parametrize("rank", [1, 2])
 def test_dplr_removable_base_poles(rank):
     with use_backend("numpy"), np.errstate(divide="raise", invalid="raise"):

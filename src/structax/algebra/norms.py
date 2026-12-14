@@ -1,14 +1,48 @@
 """A contraction bound from generator Frobenius norms and wire degrees."""
 
 from collections import Counter
-from math import frexp, sqrt
+from math import frexp, prod, sqrt
 
 import numpy as np
 
 from .. import kernels
 from ..backends import canonical_dtype
 from ..operators import Operator
-from ..operators.expressions import column_norm_product
+from ..operators.expressions import column_norm_product, product_bound
+from ..operators.helpers import stored_matrix_lower_bound
+
+
+def tensor_product_lower_bound(network):
+    """Independent stored factors, up to permutations of rows and columns.
+
+    Each free axis belongs to one factor or passes through as an identity.
+    A contracted or repeated index can change the entries by cancellation
+    or selection, so the stored magnitudes then give no such evidence.
+    """
+    rows, cols = set(network.output_ports), set(network.input_ports)
+    if (
+        not network.nodes
+        or len(rows) != len(network.output_ports)
+        or len(cols) != len(network.input_ports)
+        or len(rows | cols) != len(network.wires)
+        or any(w.weight is not None for w in network.wires)
+        or sorted(w for f in network.nodes for w in f.ports) != sorted(rows ^ cols)
+    ):
+        return None
+    if not all(map(int, network.shape)):
+        return 0
+    bounds = []
+    for node in network.nodes:
+        value = node.value
+        data = value.stored_matrix if isinstance(value, Operator) else value
+        if data is None:
+            return None
+        shape = tuple(
+            prod(network.wires[w].axis.size for w in node.ports if w in side)
+            for side in (rows, cols)
+        )
+        bounds.append(stored_matrix_lower_bound(data, shape))
+    return product_bound(bounds, lower=True, scale=abs(network.coefficient))
 
 
 def network_norm_bound(network):
