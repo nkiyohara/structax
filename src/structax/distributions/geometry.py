@@ -11,7 +11,7 @@ from .. import kernels
 from .._domain import stop_gradient
 from ..api import factor
 from ..backends import array_dtype, canonical_dtype, working_dtype
-from ..checks import column_norm, tolerance
+from ..checks import column_norm, pivot_tolerance
 from ..fields import array_leaves
 from ..functions.matrix_functions import fractional_matrix_power
 from ..limits import Limits
@@ -161,7 +161,7 @@ def _polar_alignment(left, right):
     u, sigma, vh = kernels.svd(cross)
     # Positivity is exact for SPD roots. Use the pair's working precision to
     # decide whether the polar factor is numerically resolved.
-    cutoff = tolerance(left.shape[0], sigma.dtype) * kernels.max(sigma)
+    cutoff = pivot_tolerance(left.shape[0], sigma.dtype) * kernels.max(sigma)
     valid = kernels.all(kernels.isfinite(sigma) & (sigma > cutoff))
     status = kernels.where(valid, int(Status.OK), int(Status.UNRESOLVED))
     return _result(right @ (u @ vh), status=status)

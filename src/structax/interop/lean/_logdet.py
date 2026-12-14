@@ -100,7 +100,7 @@ class _Scalars:
         # The sign, including parity, is a separate operand of the positivity test.
         sign = Value((), d.dtype)
         with Builder((d, sign), default_dtype=d.dtype) as trace:
-            ok = k.abs(sign - 1) <= checks.tolerance(int(d.shape[0]), d.dtype)
+            ok = k.abs(sign - 1) <= checks.structure_tolerance(int(d.shape[0]), d.dtype)
             positive = trace.emit("check", ok, otherwise=3)[0]
             finite = trace.emit("check", k.all(k.isfinite(d)), otherwise=2)[0]
         bound = graph.match(

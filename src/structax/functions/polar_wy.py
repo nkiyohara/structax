@@ -267,16 +267,25 @@ def _map_weights(a, s, statuses):
             retained = order[-rank:] if rank else order[:0]
             enough = (rank <= int(s.shape[0])) & kernels.all(retained > 0)
             statuses.append(require(kernels.where(finite, enough, True), Status.VIOLATED))
-            threshold = checks.tolerance(max(a.shape), s.dtype) * (
-                order[-1] if int(s.shape[0]) else 0
-            )
-            tail = order[-rank - 1] if rank < int(s.shape[0]) else 0
-            separated = retained[0] - tail > threshold if int(retained.shape[0]) else True
-            statuses.append(require(kernels.where(finite, separated, True)))
+            scale = order[-1] if int(s.shape[0]) else 0
+            n = max(a.shape)
+            pivot = checks.pivot_tolerance(n, s.dtype)
+            floor = pivot * scale
+            has_tail = rank < int(s.shape[0])
+            tail = order[-rank - 1] if has_tail else 0
+            resolved = True
+            if int(retained.shape[0]):
+                gap = checks.gap_tolerance(n, s.dtype) if has_tail else pivot
+                resolved = retained[0] - tail > gap * scale
+                # The tail is nonnegative, so the gap already proves the
+                # retained pivot bound unless that bound is stricter.
+                if pivot > gap:
+                    resolved = resolved & (retained[0] > floor)
+            statuses.append(require(kernels.where(finite, resolved, True)))
             statuses.append(
-                require(kernels.where(finite & separated, tail <= threshold, True), Status.VIOLATED)
+                require(kernels.where(finite & resolved, tail <= floor, True), Status.VIOLATED)
             )
-            kept = s > threshold
+            kept = s > floor
         return kernels.astype(kept, dtype=s.dtype)
 
     weights, allowed, resolved = singular_nodes(a, s)
@@ -410,7 +419,8 @@ def _variation_factors(varied, held, fixed, *, centered=False):
         slope = _scalar_slope(varied.function, s)
         # A rotation of a repeated singular space can split its computed nodes
         # by a few ulps. The midpoint slope avoids subtractive cancellation.
-        close = kernels.abs(gap) <= checks.tolerance(max(varied.shape), s.dtype) * scale
+        cutoff = checks.midpoint_tolerance(s.dtype, rule="singular", n=max(varied.shape))
+        close = kernels.abs(gap) <= cutoff * scale
         midpoint = s[:, None] + (s - s[:, None]) / 2
         diff = kernels.where(close, _scalar_slope(varied.function, midpoint), diff)
     core = kernels.where(equal, slope, diff) * herm + kernels.where(zeros, slope, plus) * skew
@@ -554,7 +564,7 @@ def _read_variation(q, a, value, data):
             )
         magnitudes = kernels.abs(w)
         top = kernels.max(magnitudes)
-        leading = top - magnitudes <= checks.tolerance(max(a.shape), w.dtype) * top
+        leading = top - magnitudes <= checks.gap_tolerance(max(a.shape), w.dtype) * top
         unique = kernels.eq(kernels.sum(kernels.astype(leading, dtype="index")), 1)
         return guard(
             kernels.sum(kernels.where(leading, dw * kernels.where(w >= 0, 1, -1), 0)),

@@ -4,7 +4,7 @@ from typing import Any
 
 from ... import kernels
 from ...backends import working_dtype
-from ...checks import tolerance as roundoff
+from ...checks import structure_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
 from ...operators import AppliedFunction, Dense, Operator, Triangular, diag, orthonormal
@@ -41,7 +41,7 @@ def _spectral_parts(a, form):
         finite = kernels.isfinite(stored)
         scale = kernels.max(kernels.where(finite, kernels.abs(stored), 0))
         error = kernels.abs(stored - kernels.conj(stored).T)
-        matches = error <= roundoff(operand.shape[0], stored.dtype) * scale
+        matches = error <= structure_tolerance(operand.shape[0], stored.dtype) * scale
         status = verify_promise(
             hermitian, operand, kernels.all(kernels.where(finite & finite.T, matches, True))
         )
@@ -129,7 +129,7 @@ def normal_schur_eigen(a: Operator, forms: Any) -> Operator:
         magnitude = kernels.max(kernels.abs(core))
         finite = kernels.all(kernels.isfinite(core))
         diagonal_core = kernels.all(
-            kernels.abs(kernels.triu(core, k=1)) <= roundoff(n, core.dtype) * magnitude
+            kernels.abs(kernels.triu(core, k=1)) <= structure_tolerance(n, core.dtype) * magnitude
         )
         values = guard(
             values, verify_promise(normal, a, kernels.where(finite, diagonal_core, True))

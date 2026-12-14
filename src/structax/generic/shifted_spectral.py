@@ -11,7 +11,7 @@ from ..errors import Unsupported
 from ..ir import ask, guard, measure, require
 from ..kernels.declare import RegionArgument, kernel
 from ..kernels.library import Kernels
-from ..methods import tolerance
+from ..methods import iteration_tolerance
 from ..operators import (
     DCT,
     Array,
@@ -304,7 +304,7 @@ def shared_shifted_lanczos(a: Operator, vector: Array, shifts, methods):
     b = as_original(vector, working_precision(a, vector))
     n = int(a.shape[0])
     budgets = tuple(10 * n if m.max_iterations is None else int(m.max_iterations) for m in methods)
-    tolerances = tuple(tolerance(m, b.dtype) for m in methods)
+    tolerances = tuple(iteration_tolerance(m, b.dtype) for m in methods)
     absolute = tuple(float(m.atol) for m in methods)
     return shifted_lanczos(
         lambda v: ask(apply(a, v)),
@@ -333,7 +333,7 @@ def read_shifted_lanczos(a: Operator, vector: Array, shifts, methods, index):
     image = ask(apply(a, value)) + shifts[index] * value
     acceptable = (
         checks.column_norm(b - image)
-        <= tolerance(method, value.dtype) * checks.column_norm(b) + method.atol
+        <= iteration_tolerance(method, value.dtype) * checks.column_norm(b) + method.atol
     )
     measure("iterations", steps[index])
     return guard(

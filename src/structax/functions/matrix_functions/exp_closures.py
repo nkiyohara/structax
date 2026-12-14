@@ -7,7 +7,7 @@ import numpy as np
 
 from ... import kernels
 from ...calculus import derivatives, protocols, tangents
-from ...checks import tolerance
+from ...checks import structure_tolerance
 from ...ir import ask, guard, require, verify_promise
 from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
 from ...operators import (
@@ -129,7 +129,7 @@ def _form(a, sign, *, differentiate=False):
             scale = kernels.max(kernels.abs(entries))
             matches = (
                 kernels.abs(entries - entries.conj().T)
-                <= tolerance(a.shape[0], entries.dtype) * scale
+                <= structure_tolerance(a.shape[0], entries.dtype) * scale
             )
             entries = guard(entries, verify_promise(hermitian, a, kernels.all(matches)))
         value = _dense_exponential(sign * entries)

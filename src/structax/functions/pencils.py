@@ -45,19 +45,23 @@ def metric_eigenpairs(a: _Pencil, forms, k, which):
     v = ask(solve(root.H, kernels.astype(w, dtype=dtype)))
     v = v * _phase(v)
     av, mv = (ask(apply(x, v)) for x in (a.a, a.b))
-    tol = checks.tolerance(a.shape[0], dtype, c=64)
+    tol = checks.relation_tolerance(a.shape[0], dtype, c=64)
     norms = kernels.sum(v.conj() * mv, axis=0)
     error = checks.backward_error(av, v, mv * values, a.a.norm_bound())
     valid = (
         _finite(values, v, mv)
-        & kernels.all(kernels.abs(norms - 1) <= tol)
+        & kernels.all(
+            kernels.abs(norms - 1) <= checks.orthogonality_tolerance(a.shape[0], dtype, c=64)
+        )
         & kernels.all(error <= tol)
     )
     statuses = [require(valid)]
     if isinstance(a.b, Dense):
         entries = a.b.matrix
         symmetric = kernels.all(
-            kernels.abs(entries - entries.conj().T) <= tol * kernels.max(kernels.abs(entries))
+            kernels.abs(entries - entries.conj().T)
+            <= checks.structure_tolerance(a.shape[0], dtype, c=64)
+            * kernels.max(kernels.abs(entries))
         )
         statuses.append(
             verify_promise(hermitian, a.b, kernels.where(_finite(entries), symmetric, True))
@@ -175,10 +179,13 @@ def dense_qz(a: _Pencil, forms):
     s, t, q, z, status = qz(*(matrix_array(x, dtype) for x in forms))
     valid = _finite(s, t, q, z)
     if int(a.shape[0]):
-        tol = checks.tolerance(a.shape[0], dtype, c=64)
+        tol = checks.relation_tolerance(a.shape[0], dtype, c=64)
         eye = kernels.eye(n=a.shape[0], dtype=dtype)
         for base in (q, z):
-            valid = valid & kernels.all(kernels.abs(base.conj().T @ base - eye) <= tol)
+            valid = valid & kernels.all(
+                kernels.abs(base.conj().T @ base - eye)
+                <= checks.orthogonality_tolerance(a.shape[0], dtype, c=64)
+            )
         for op, core in ((a.a, s), (a.b, t)):
             az = ask(apply(op, z))
             scale = kernels.max(kernels.abs(az))
@@ -219,13 +226,14 @@ def homogeneous_eigenpairs(a: _Pencil):
         # Separate binary scales for A, B, alpha and beta. Compare both
         # products in common units without forming either potentially huge product.
         av, bv = (ask(apply(x, v)) for x in (a.a, a.b))
-        tol = checks.tolerance(a.shape[0], v.dtype, c=64)
+        tol = checks.relation_tolerance(a.shape[0], v.dtype, c=64)
         size_s, size_t = (kernels.max(kernels.component_abs(core)) for core in (s, t))
         # An unresolved common zero in the Schur diagonals makes the spectrum
         # ambiguous, even if roundoff moves (0, 0) to two tiny nonzero numbers.
-        small_s = kernels.component_abs(kernels.diagonal(s)) <= tol * size_s
+        floor = checks.pivot_tolerance(a.shape[0], v.dtype, c=64)
+        small_s = kernels.component_abs(kernels.diagonal(s)) <= floor * size_s
         resolvable = kernels.where(
-            small_s, kernels.component_abs(kernels.diagonal(t)) > tol * size_t, True
+            small_s, kernels.component_abs(kernels.diagonal(t)) > floor * size_t, True
         )
         valid = valid & kernels.all(resolvable)
         ea, eb = kernels.frexp(size_s)[1], kernels.frexp(size_t)[1]
@@ -249,7 +257,10 @@ def homogeneous_eigenpairs(a: _Pencil):
             kernels.ne(kernels.maximum(kernels.abs(alpha), kernels.abs(beta)), 0)
         )
         valid = valid & kernels.all(checks.column_norm(lhs - rhs) <= tol)
-        valid = valid & kernels.all(kernels.abs(checks.column_norm(v) - 1) <= tol)
+        valid = valid & kernels.all(
+            kernels.abs(checks.column_norm(v) - 1)
+            <= checks.orthogonality_tolerance(a.shape[0], v.dtype, c=64)
+        )
     return guard(pairs, status, require(valid)), v
 
 

@@ -17,7 +17,14 @@ Array = Any
 
 
 _accuracy = Accuracy(k, canonical_dtype, lambda: canonical_dtype(k.constant(value=0, dtype="real")))
-tolerance = _accuracy.tolerance
+tolerance = _accuracy.tolerance  # Compatibility for raw roundoff estimates.
+pivot_tolerance = _accuracy.pivot_tolerance
+gap_tolerance = _accuracy.gap_tolerance
+midpoint_tolerance = _accuracy.midpoint_tolerance
+structure_tolerance = _accuracy.structure_tolerance
+orthogonality_tolerance = _accuracy.orthogonality_tolerance
+relation_tolerance = _accuracy.relation_tolerance
+cancellation_tolerance = _accuracy.cancellation_tolerance
 solve_tolerance = _accuracy.solve_tolerance
 backward_error = _accuracy.backward_error
 backward_error_metrics = _accuracy.backward_error_metrics
@@ -34,7 +41,7 @@ def hermitian(a: Array) -> Array:
     _, exponent = k.frexp(largest)
     scaled = k.ldexp(a, -exponent)
     error = k.component_abs(scaled - k.conj(scaled).T)
-    return k.all(error <= tolerance(a.shape[0], a.dtype) * k.max(k.component_abs(scaled)))
+    return k.all(error <= structure_tolerance(a.shape[0], a.dtype) * k.max(k.component_abs(scaled)))
 
 
 class SolveErrorBounds(NamedTuple):
@@ -109,10 +116,10 @@ def column_norm(x):
 
 
 def resolved(pivots: Array, scale: Array) -> Array:
-    """Whether every pivot is finite and larger than `tolerance · scale`."""
+    """Whether every pivot is finite and larger than `pivot_tolerance · |scale|`."""
     n = max(pivots.shape, default=1)
     magnitude = k.abs(pivots)
-    threshold = k.mul(tolerance(n, magnitude.dtype), k.abs(scale))
+    threshold = k.mul(pivot_tolerance(n, magnitude.dtype), k.abs(scale))
     return k.all(k.logical_and(k.isfinite(pivots), k.gt(magnitude, threshold)))
 
 

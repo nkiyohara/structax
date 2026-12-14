@@ -81,7 +81,7 @@ def _frame_matrix(frame):
 def _frame_check(frame, entries):
     gram = entries.conj().T @ entries
     eye = kernels.eye(n=gram.shape[0], dtype=gram.dtype)
-    tolerance = min(0.25, checks.tolerance(entries.shape[0], entries.dtype))
+    tolerance = min(0.25, checks.orthogonality_tolerance(entries.shape[0], entries.dtype))
     finite = kernels.all(kernels.isfinite(entries))
     valid = kernels.all(kernels.isfinite(gram)) & kernels.all(
         kernels.abs(gram - eye) <= tolerance * kernels.maximum(1, kernels.abs(gram))
@@ -207,8 +207,9 @@ def _angle_variation(value, held, varied):
     small = held["small"]
     # Mask the unused branch before taking a square root.
     argument = kernels.where(small, held["sine"], held["cosine"])
-    rounding = checks.tolerance(max(u.shape, key=int), value.dtype)
-    interior = (held["sine"] > rounding) & (held["cosine"] > rounding)
+    rounding = checks.gap_tolerance(max(u.shape, key=int), value.dtype)
+    floor = checks.pivot_tolerance(max(u.shape, key=int), value.dtype)
+    interior = (held["sine"] > floor) & (held["cosine"] > floor)
     separated = kernels.all(value[1:] - value[:-1] > rounding)
     valid = require(kernels.all(interior) & separated)
     slopes = kernels.where(small, ds, -dc) / kernels.sqrt((1 - argument) * (1 + argument))

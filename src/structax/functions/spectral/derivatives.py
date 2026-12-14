@@ -23,7 +23,7 @@ def _off_diagonal_gap(values, size):
     gap = normalized[None, :] - normalized[:, None]
     index = kernels.arange(values, n=values.shape[0])
     diagonal = kernels.eq(index[:, None], index)
-    rounding = checks.tolerance(size, values.dtype)
+    rounding = checks.gap_tolerance(size, values.dtype)
     separated = kernels.all(kernels.where(diagonal, True, kernels.abs(gap) > rounding))
     divisor = kernels.where(diagonal, 1, kernels.where(kernels.abs(gap) > rounding, gap, 1))
     return normalized, divisor, diagonal, scale, separated
@@ -35,7 +35,7 @@ def _phase_variation(vectors, change):
     at_pivot = _at_pivot(vectors, pivot).real
     rows = kernels.arange(vectors, n=vectors.shape[0])[:, None]
     index = kernels.sum(kernels.where(pivot, rows, 0), axis=0)
-    rounding = checks.tolerance(vectors.shape[0], vectors.dtype)
+    rounding = checks.structure_tolerance(vectors.shape[0], vectors.dtype)
     boundary = kernels.abs(magnitude - threshold) <= rounding * threshold
     fixed = kernels.all(kernels.where(rows <= index, kernels.eq(boundary, False), True))
     phase = 0
@@ -61,7 +61,7 @@ def _eigenpair_change(projected, values, vectors):
 def _svd_rotations(projected, values, size):
     """Skew basis velocities for a positive, separated diagonal singular core."""
     normalized, gaps, diagonal, scale, separated = _off_diagonal_gap(values, size)
-    positive = normalized > checks.tolerance(size, values.dtype)
+    positive = normalized > checks.pivot_tolerance(size, values.dtype)
     sigma = kernels.where(positive, normalized, 1)
     p = projected / scale
     ph = _adjoint(p)

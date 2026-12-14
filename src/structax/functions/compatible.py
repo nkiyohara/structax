@@ -8,7 +8,7 @@ from ..backends import register_kinds, working_dtype
 from ..calculus.derivatives import operator_variation
 from ..ir import ask, guard, require
 from ..ir.trace import current
-from ..methods import CG, GMRES, MINRES, Method, tolerance
+from ..methods import CG, GMRES, MINRES, Method, iteration_tolerance
 from ..operators import Array, Dense, Diagonal, Operator
 from ..properties import Property, hermitian, positive_definite, positive_semidefinite
 from ..queries import (
@@ -148,7 +148,7 @@ def diagonal_kernel_solve(a: _KernelShift, vector):
     dimension = kernels.sum(kernels.astype(nonzero, dtype="index"))
     complete = kernels.eq(dimension, int(a.shape[0]) - int(a.kernel.shape[1]))
     magnitude = kernels.abs(values)
-    cutoff = checks.tolerance(a.shape[0], values.dtype) * kernels.max(magnitude)
+    cutoff = checks.pivot_tolerance(a.shape[0], values.dtype) * kernels.max(magnitude)
     resolved = kernels.all(kernels.where(nonzero, magnitude > cutoff, True))
     divisors = kernels.where(nonzero, values, 1)
     if vector.ndim == 2:
@@ -205,7 +205,7 @@ def _verify_solution(a, vector, x, method):
     n = basis.in_orientation(basis.matrix) if isinstance(basis, Dense) else ask(apply(basis, eye))
     gram = ask(apply(basis.H, n))
     an = ask(apply(a.coefficient, n))
-    rounding = checks.tolerance(a.shape[0], x.dtype)
+    rounding = checks.orthogonality_tolerance(a.shape[0], x.dtype)
     bound = a.coefficient.norm_bound()
     # Without a norm bound, a measured action supplies a conservative scale.
     scale = bound
@@ -213,7 +213,8 @@ def _verify_solution(a, vector, x, method):
         probe = kernels.astype(kernels.arange(n=a.shape[0]) + 1, dtype=x.dtype)
         scale = checks.column_norm(ask(apply(a.coefficient, probe))) / checks.column_norm(probe)
     basis_ok = kernels.all(kernels.abs(gram - eye) <= rounding)
-    kernel_ok = kernels.all(checks.column_norm(an) <= rounding * scale * checks.column_norm(n))
+    defect = checks.relation_tolerance(a.shape[0], x.dtype)
+    kernel_ok = kernels.all(checks.column_norm(an) <= defect * scale * checks.column_norm(n))
     finite = kernels.all(kernels.isfinite(gram)) & kernels.all(kernels.isfinite(an))
     statuses = [
         require(finite),
@@ -225,7 +226,10 @@ def _verify_solution(a, vector, x, method):
             require(
                 kernels.where(
                     kernels.all(kernels.isfinite(entries)),
-                    kernels.all(kernels.abs(entries - entries.conj().T) <= rounding * scale),
+                    kernels.all(
+                        kernels.abs(entries - entries.conj().T)
+                        <= checks.structure_tolerance(a.shape[0], x.dtype) * scale
+                    ),
                     True,
                 ),
                 Status.VIOLATED,
@@ -251,8 +255,11 @@ def _verify_solution(a, vector, x, method):
             residual_limit = checks.solve_tolerance(a.shape[0], x.dtype)
             statuses.append(require(error <= residual_limit, failure, per_column=True))
     else:
-        cutoff, failure = max(rounding, tolerance(method, x.dtype)), Status.NOT_CONVERGED
-        accurate = checks.within_tolerance(_act(a.coefficient, x), vector, cutoff, method.atol)
+        rtol = iteration_tolerance(method, x.dtype)
+        cutoff, failure = max(rounding, rtol), Status.NOT_CONVERGED
+        accurate = checks.within_tolerance(
+            _act(a.coefficient, x), vector, max(defect, rtol), method.atol
+        )
         statuses.append(require(accurate, failure, per_column=True))
     gauged = checks.column_norm(_act(basis.H, x)) <= cutoff * checks.column_norm(x)
     return guard(x, *statuses, require(gauged, failure, per_column=True))

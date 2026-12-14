@@ -26,7 +26,7 @@ from ..generic.schur import schur_axes
 from ..ir import ask, guard, measure, require
 from ..ir.trace import current
 from ..kernels.library import Kernels
-from ..methods import ADI, Nystrom, PivotedCholesky, shift_sequence_length, tolerance
+from ..methods import ADI, Nystrom, PivotedCholesky, iteration_tolerance, shift_sequence_length
 from ..operators import (
     Array,
     Banded,
@@ -478,7 +478,7 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
         raise Unsupported("ADI needs w1 (A ⊗ I) + w2 (I ⊗ B)")
     (left, right), (left_weight, right_weight) = axes
     dtype = current().descriptions(apply(a, vector))[0][1]
-    rtol = tolerance(method, dtype)
+    rtol = iteration_tolerance(method, dtype)
     shifts = _shift_vectors(method, rtol)
     length = next((n for v in shifts if (n := shift_sequence_length(v)) is not None), None)
     count = min(length, method.max_iterations or length) if length else method.max_iterations or 1

@@ -33,7 +33,7 @@ from .. import kernels
 from ..algebra import TensorNetwork
 from ..algebra.autodiff import insert_direction, network_slots, slot_storage
 from ..backends import canonical_dtype
-from ..checks import tolerance
+from ..checks import structure_tolerance
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
@@ -265,7 +265,7 @@ def _normal_chain(form, functions, *, original=None):
         finite = kernels.isfinite(entries)
         scale = kernels.max(kernels.where(finite, kernels.abs(entries), 0))
         error = kernels.abs(entries - entries.conj().T)
-        matches = error <= tolerance(original.shape[0], entries.dtype) * scale
+        matches = error <= structure_tolerance(original.shape[0], entries.dtype) * scale
         status = verify_promise(
             hermitian, original, kernels.all(kernels.where(finite & finite.T, matches, True))
         )

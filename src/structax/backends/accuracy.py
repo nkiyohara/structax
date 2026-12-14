@@ -1,7 +1,7 @@
 """The same scaled residual arithmetic for traced rules and native solves."""
 
 from math import sqrt
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -57,12 +57,96 @@ class Accuracy:
                 dtype = self.default_dtype()
         return np.finfo(dtype)
 
-    def tolerance(self, n: int, dtype: Any, c: float = 8.0) -> float:
+    def _roundoff(self, n: int, dtype: Any, c: float = 8.0) -> float:
         """`c · n · ε` for the working precision of `dtype`."""
         return float(c * int(n) * self._precision(dtype).eps)
 
+    # Compatibility for callers measuring raw roundoff. Decisions below
+    # share only the arithmetic, so changing one policy cannot retune another.
+    tolerance = _roundoff
+
+    def pivot_tolerance(self, n: int, dtype: Any, *, c: float = 8.0) -> float:
+        """Relative numerical-zero floor for pivots, divisors and rank.
+
+        Require magnitude strictly above c n ε times the local entry or
+        singular-value scale. This first-order allowance for elimination
+        roundoff is uncapped. At c n ε ≥ 1 even the largest entry may fail.
+        """
+        return self._roundoff(n, dtype, c)
+
+    def gap_tolerance(self, n: int, dtype: Any) -> float:
+        """Relative separation floor for spectral nodes and selection cuts.
+
+        Compare distances strictly against 8 n ε times the spectral scale
+        (one for normalized data). Below this first-order perturbation scale
+        individual directions may be ambiguous. This is no conditioning
+        guarantee for nonnormal spectra.
+        """
+        return self._roundoff(n, dtype)
+
+    def midpoint_tolerance(
+        self,
+        dtype: Any,
+        *,
+        rule: Literal["balanced", "frechet", "singular"] = "balanced",
+        n: int = 1,
+    ) -> float:
+        """Relative spacing for switching a smooth divided difference to its midpoint slope.
+
+        The balanced cutoff ε^(1/3) trades quadratic slope error against
+        ε / spacing from subtraction. Fréchet actions use √(8 ε) so the
+        omitted quadratic term stays at roundoff on the local node scale.
+        Singular maps only merge numerical splits of repeated nodes, within
+        8 n ε of the larger singular value for ambient dimension n.
+        """
+        if rule == "singular":
+            return self._roundoff(n, dtype)
+        if rule == "frechet":
+            return self._roundoff(1, dtype) ** 0.5
+        if rule == "balanced":
+            return self._roundoff(1, dtype, 1.0) ** (1 / 3)
+        raise ValueError(f"Unknown midpoint rule {rule!r}")
+
+    def structure_tolerance(self, n: int, dtype: Any, *, c: float = 8.0) -> float:
+        """Allow defects ≤ c n ε times the scale of a structural identity.
+
+        This covers accumulated rounding in symmetry, phase and other
+        promises, with unit scale for normalized quantities. Like any
+        linear roundoff estimate it is informative only for c n ε ≪ 1.
+        """
+        return self._roundoff(n, dtype, c)
+
+    def orthogonality_tolerance(self, n: int, dtype: Any, *, c: float = 8.0) -> float:
+        """Allow c n ε for n-term inner products of normalized vectors.
+
+        Use unit scale against identity, or multiply by the operand scale
+        for projections. The first-order model assumes c n ε ≪ 1.
+        """
+        return self._roundoff(n, dtype, c)
+
+    def relation_tolerance(self, n: int, dtype: Any, *, c: float = 8.0) -> float:
+        """Relative defect budget for auxiliary equations and reconstructions.
+
+        Allow ≤ c n ε times the reference action or data scale for n-term
+        accumulation, with larger factors for multistage decompositions.
+        This uncapped estimate assumes c n ε ≪ 1. Direct solves and least
+        squares use the bounded solve_tolerance instead.
+        """
+        return self._roundoff(n, dtype, c)
+
+    def cancellation_tolerance(self, n: int, dtype: Any) -> float:
+        """Resolve a sum above 8 n ε times the sum of absolute terms.
+
+        This first-order accumulation estimate screens cancellation when
+        8 n ε is small. At or above one it can reject even like-signed sums.
+        """
+        return self._roundoff(n, dtype)
+
     def solve_tolerance(self, n: int, dtype: Any) -> float:
-        """Smooth relative residual budget for the returned precision.
+        """Direct backward error or least-squares stationarity, per column.
+
+        Accept normalized error ≤ 8 n ε / (1 + 8 n √ε) in the returned
+        precision for n ≥ 0, including zero budget for an empty system.
 
         Require η/(8 n ε) + η/√ε ≤ 1. The first term budgets accumulated
         roundoff. The second reserves half the significand for accuracy in

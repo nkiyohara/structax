@@ -6,7 +6,7 @@ from operator import add
 
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
-from ...checks import resolved, tolerance
+from ...checks import resolved, structure_tolerance
 from ...families.banded import Banded, banded
 from ...families.dense import Dense
 from ...fields import array_leaves
@@ -87,7 +87,9 @@ def _adjoints_agree(blocks, opposite):
     if blocks.shape[0] == 0 or blocks.shape[-1] == 0:
         return k.all(k.isfinite(magnitude))
     scale = k.reshape(k.max(magnitude, axis=(-2, -1)), shape=(blocks.shape[0], 1, 1))
-    close = k.abs(blocks - adjoint) <= tolerance(blocks.shape[-1], magnitude.dtype) * scale
+    close = (
+        k.abs(blocks - adjoint) <= structure_tolerance(blocks.shape[-1], magnitude.dtype) * scale
+    )
     return k.all(k.isfinite(magnitude) & close)
 
 

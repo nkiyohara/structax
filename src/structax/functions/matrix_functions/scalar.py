@@ -7,7 +7,7 @@ from math import log as scalar_log
 from types import MappingProxyType
 
 from ... import kernels
-from ...checks import tolerance as roundoff
+from ...checks import pivot_tolerance, structure_tolerance
 from ...operators import Dense, MatrixFunction, Operator
 from ...properties import require_operator
 
@@ -174,7 +174,7 @@ tanhm = matrix_function(
     _tanh,
     derivative=lambda x: 1 - _tanh(x) * _tanh(x),
     taylor=_tanh_coefficient,
-    domain=lambda x: kernels.abs(_cosh(x)) > roundoff(1, x.dtype),
+    domain=lambda x: kernels.abs(_cosh(x)) > pivot_tolerance(1, x.dtype),
 )
 """The hyperbolic matrix tangent of a square operator. Every eigenvalue must keep
 cosh away from zero."""
@@ -218,7 +218,7 @@ def _domain(function):
 
 def psd_eigenvalue_floor(nodes):
     """Lower bound for a numerical zero from a Hermitian eigendecomposition."""
-    return -roundoff(nodes.shape[0], nodes.dtype) * kernels.max(kernels.abs(nodes), axis=0)
+    return -pivot_tolerance(nodes.shape[0], nodes.dtype) * kernels.max(kernels.abs(nodes), axis=0)
 
 
 def _map_nodes(a, nodes, *, schur=False):
@@ -228,7 +228,9 @@ def _map_nodes(a, nodes, *, schur=False):
     if domain in ("positive", "nonnegative"):
         imaginary = kernels.abs(kernels.imag(nodes))
         # A complex Schur factor may round a real root off the real axis.
-        threshold = roundoff(a.shape[0], nodes.dtype) * kernels.abs(nodes) if schur else 0
+        threshold = (
+            structure_tolerance(a.shape[0], nodes.dtype) * kernels.abs(nodes) if schur else 0
+        )
         if (
             domain == "nonnegative"
             and a.function.name in ("sqrtm", "fractional_matrix_power")

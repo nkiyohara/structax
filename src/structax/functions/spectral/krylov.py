@@ -10,7 +10,15 @@ from ...properties import hermitian
 from ...queries import working_precision
 from ...result import Status
 from ...rules.core import reduction
-from ._common import _KRYLOV_SCHUR, _action, _adjoint, _finite, _rounding
+from ._common import (
+    _KRYLOV_SCHUR,
+    _action,
+    _adjoint,
+    _finite,
+    _orthogonality_tolerance,
+    _relation_tolerance,
+    _structure_tolerance,
+)
 from .queries import KrylovProjection
 
 
@@ -69,25 +77,27 @@ def _project(a, vector, steps, *, lanczos):
     h = kernels.where(upper, raw, 0)
     residual = images - q @ h
     tail = kernels.sum(kernels.where(last, residual, 0), axis=1)
-    tolerance = _rounding(a, q.dtype)
+    gram_tol = _orthogonality_tolerance(a, q.dtype)
+    defect = _relation_tolerance(a, q.dtype)
     gram = _adjoint(q) @ q
     identity = kernels.eye(n=steps, dtype=q.dtype) * active
     valid = (
         (count > 0)
         & _finite(q, h, residual)
-        & kernels.all(kernels.abs(gram - identity) <= tolerance)
+        & kernels.all(kernels.abs(gram - identity) <= gram_tol)
         & kernels.all(
             checks.column_norm(residual - tail[:, None] * last)
-            <= tolerance * checks.column_norm(images)
+            <= defect * checks.column_norm(images)
         )
         & kernels.all(
-            kernels.abs(_adjoint(q) @ tail) <= tolerance * kernels.max(checks.column_norm(images))
+            kernels.abs(_adjoint(q) @ tail) <= gram_tol * kernels.max(checks.column_norm(images))
         )
     )
     statuses = (require(valid, Status.NOT_CONVERGED),)
     if lanczos:
         symmetric = kernels.all(
-            kernels.abs(raw - _adjoint(raw)) <= tolerance * kernels.max(kernels.abs(raw))
+            kernels.abs(raw - _adjoint(raw))
+            <= _structure_tolerance(a, q.dtype) * kernels.max(kernels.abs(raw))
         )
         statuses += (require(symmetric, Status.VIOLATED),)
     measure("iterations", count)

@@ -2,7 +2,7 @@
 
 from ... import kernels as k
 from ...backends import array_dtype, canonical_dtype, working_dtype
-from ...checks import resolved, tolerance
+from ...checks import resolved, structure_tolerance
 from ...errors import Unsupported
 from ...ir import guard, require, verify_promise
 from ...kernels.declare import composite_kernel, inexact
@@ -82,7 +82,7 @@ def _hermitian_siblings(upper, lower):
     bottom_h = k.matmul(rl[:, ru:], _adjoint(rr[:, ru:]))
     scale = k.maximum(k.max(k.abs(top)), k.max(k.abs(bottom_h)))
     gap = k.max(k.abs(top - bottom_h))
-    return finite & (gap <= tolerance(max(ul.shape[0], ur.shape[0]), gap.dtype) * scale)
+    return finite & (gap <= structure_tolerance(max(ul.shape[0], ur.shape[0]), gap.dtype) * scale)
 
 
 def _hodlr_root(a, blocks, levels):
@@ -557,7 +557,9 @@ def hss_cholesky(a):
                 )
                 scale = k.maximum(_matrix_scale(dl), _matrix_scale(dr))
                 status = verify_promise(
-                    hermitian, a, gap <= tolerance(dl.shape[0] + dr.shape[0], gap.dtype) * scale
+                    hermitian,
+                    a,
+                    gap <= structure_tolerance(dl.shape[0] + dr.shape[0], gap.dtype) * scale,
                 )
                 matrix = guard(
                     _join((_join((dl, upper), axis=1), _join((lower, dr), axis=1))), status

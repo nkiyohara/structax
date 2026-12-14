@@ -12,7 +12,13 @@ import numpy as np
 from ... import kernels as k
 from ...backends import array_dtype, canonical_dtype, register_kinds, working_dtype
 from ...calculus import update_parts as updates
-from ...checks import backward_error, solve_tolerance, tolerance
+from ...checks import (
+    backward_error,
+    gap_tolerance,
+    pivot_tolerance,
+    relation_tolerance,
+    solve_tolerance,
+)
 from ...errors import Unsupported
 from ...families.toeplitz import Toeplitz
 from ...fields import literal_one, static
@@ -398,7 +404,7 @@ def _cauchy(zeta, lam, weights):
         root = k.gather(zeta, i)
         gap = k.abs(root - lam)
         scale = k.maximum(1, k.abs(lam))
-        return k.all(k.isfinite(gap) & (gap > tolerance(1, lam.dtype) * scale))
+        return k.all(k.isfinite(gap) & (gap > gap_tolerance(1, lam.dtype) * scale))
 
     valid = k.all(k.map(separated, k.arange(zeta, n=zeta.shape[0]), count=zeta.shape[0]))
     safe = k.where(valid, lam, 0)
@@ -431,7 +437,7 @@ def _dplr_inverse_parts(denominator, u, w, scale):
     coordinates = k.arange(denominator, n=n)
     finite = k.isfinite(denominator)
     gap = k.where(finite, k.abs(denominator) / scale, float("inf"))
-    threshold = tolerance(1, denominator.dtype)
+    threshold = pivot_tolerance(1, denominator.dtype)
 
     def select(gaps, _):
         smallest = -k.max(-gaps)
@@ -541,7 +547,9 @@ def _spectral_column(a, action):
         fallback = _impulse(a, b, c, d, action)
     error = k.max(k.abs(column - fallback))
     scale = k.max(k.abs(fallback))
-    return k.where(valid & (error <= tolerance(a.length, column.dtype) * scale), column, fallback)
+    return k.where(
+        valid & (error <= relation_tolerance(a.length, column.dtype) * scale), column, fallback
+    )
 
 
 def _as_toeplitz(column):

@@ -17,7 +17,7 @@ from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
 from ..backends import canonical_dtype, register_kinds
-from ..checks import tolerance
+from ..checks import relation_tolerance
 from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
@@ -618,7 +618,7 @@ class Gaussian(PyTreeNode):
             reference,
             None,
             observed_bound,
-            tolerance(max(1, *image.value.shape), canonical_dtype(image.value)),
+            relation_tolerance(max(1, *image.value.shape), canonical_dtype(image.value)),
             origin="zero-rank image",
             outside=Status.VIOLATED,
             whole=True,

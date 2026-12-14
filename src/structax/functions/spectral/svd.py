@@ -20,11 +20,13 @@ from ._common import (
     _columns,
     _finite,
     _nonzero,
+    _orthogonality_tolerance,
     _orthonormal,
     _phase,
     _positive_metric,
     _real_fourier_columns,
-    _rounding,
+    _relation_tolerance,
+    _structure_tolerance,
     matrix_array,
 )
 from .queries import SingularTriplets, _MetricMap, singular_triplets
@@ -53,10 +55,11 @@ def _metric_result(a, left, values, right, k, *, approximate=False):
     phase = _phase(right)
     left, right = left * phase, right * phase
     mu, nv = _action(a.left, left), _action(a.right, right)
-    tol = _rounding(a, left.dtype)
+    tol = _relation_tolerance(a, left.dtype)
     eye = kernels.eye(n=values.shape[0], dtype=left.dtype)
-    orthogonal = kernels.all(kernels.abs(_adjoint(left) @ mu - eye) <= tol) & kernels.all(
-        kernels.abs(_adjoint(right) @ nv - eye) <= tol
+    gram_tol = _orthogonality_tolerance(a, left.dtype)
+    orthogonal = kernels.all(kernels.abs(_adjoint(left) @ mu - eye) <= gram_tol) & kernels.all(
+        kernels.abs(_adjoint(right) @ nv - eye) <= gram_tol
     )
     valid = require(_finite(left, values, right) & orthogonal)
     op = a.coefficient
@@ -78,7 +81,11 @@ def _metric_result(a, left, values, right, k, *, approximate=False):
                     metric,
                     kernels.where(
                         _finite(stored),
-                        kernels.all(error <= tol * kernels.max(kernels.abs(stored))),
+                        kernels.all(
+                            error
+                            <= _structure_tolerance(a, left.dtype)
+                            * kernels.max(kernels.abs(stored))
+                        ),
                         True,
                     ),
                 )
@@ -208,7 +215,7 @@ def exact_singular_triplets(a: Operator, forms, k: int | None, *, requests):
 
     phase = _phase(right)
     left, right = left * phase, right * phase
-    rounding = _rounding(a, values.dtype)
+    rounding = _relation_tolerance(a, values.dtype)
     valid = require(
         _finite(left, values, right)
         & _orthonormal(left)
@@ -254,7 +261,9 @@ def randomized_singular_triplets(a: Operator, k: int, method: RandomizedSVD, key
         _finite(left, all_values, right)
         & _orthonormal(left)
         & _orthonormal(right)
-        & _accurate(a.H, projected @ coordinates, left, right * values, _rounding(a, values.dtype))
+        & _accurate(
+            a.H, projected @ coordinates, left, right * values, _relation_tolerance(a, values.dtype)
+        )
     )
     if wide:
         left, right = right, left

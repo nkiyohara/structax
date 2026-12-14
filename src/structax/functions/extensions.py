@@ -12,12 +12,11 @@ import numpy as np
 
 from .. import kernels as k
 from ..backends import register_kinds
-from ..checks import tolerance, within_tolerance
+from ..checks import pivot_tolerance, relation_tolerance, within_tolerance
 from ..errors import Unsupported
 from ..fields import static
 from ..ir import ask, guard, hold, require
-from ..methods import Lanczos, Method
-from ..methods import tolerance as method_tolerance
+from ..methods import Lanczos, Method, iteration_tolerance
 from ..operators import Dense, Diagonal, Operator, Orthonormal
 from ..properties import hermitian, implied, positive_definite
 from ..queries import Apply, Query, real_dtype, working_precision
@@ -56,7 +55,7 @@ def log_pdet_svd(a: Dense, forms, rank):
     """Compute twice the sum of log active singular values from the shared thin SVD."""
     left, core, right = isometry_parts(forms[0])
     sigma = core.values
-    keep = sigma > k.max(sigma) * tolerance(max(a.shape), sigma.dtype)
+    keep = sigma > k.max(sigma) * pivot_tolerance(max(a.shape), sigma.dtype)
     count = k.sum(k.astype(keep, dtype="index"))
     valid = require(k.eq(count, rank))
     safe = k.where(keep, sigma, 1)
@@ -168,7 +167,7 @@ def refine(a: Dense, vector, method: IterativeRefinement):
     ax = k.astype(matrix, dtype=x.dtype) @ x
     valid = require(
         within_tolerance(
-            ax, k.astype(vector, dtype=x.dtype), method_tolerance(method, x.dtype), method.atol
+            ax, k.astype(vector, dtype=x.dtype), iteration_tolerance(method, x.dtype), method.atol
         ),
         Status.NOT_CONVERGED,
         per_column=True,
@@ -220,7 +219,7 @@ def projected_exponential(a: Operator, vector, steps, time):
     coeffs = vectors.conj().T @ coords
     scaled = k.exp(nodes * time) * coeffs
     result = basis @ (vectors @ scaled)
-    invariant = k.max(k.abs(tail)) <= tolerance(int(a.shape[0]), h.dtype) * k.maximum(
+    invariant = k.max(k.abs(tail)) <= relation_tolerance(int(a.shape[0]), h.dtype) * k.maximum(
         1, k.max(k.abs(h))
     )
     return guard(result, require(invariant), require(k.all(k.isfinite(result))))

@@ -344,7 +344,9 @@ def logdet_checked_kron(a: Kronecker, forms: Any) -> Array:
         phase = phase * unit
         definite = definite & valid & (scale > 0)
         finite = finite & resolved
-    definite = definite & (kernels.abs(phase - 1) <= checks.tolerance(len(a.factors), phase.dtype))
+    definite = definite & (
+        kernels.abs(phase - 1) <= checks.structure_tolerance(len(a.factors), phase.dtype)
+    )
     return _checked_logdet_result(a, magnitude, definite, finite)
 
 

@@ -2,11 +2,11 @@
 
 from ... import kernels
 from ...calculus.named import sign_probes
-from ...checks import tolerance as roundoff
+from ...checks import pivot_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, measure, require
 from ...ir.statistics import sample_mean
-from ...methods import SLQ, LanczosFunction, tolerance
+from ...methods import SLQ, LanczosFunction, iteration_tolerance
 from ...operators import AppliedFunction
 from ...properties import Property, hermitian, invertible, positive_definite, positive_semidefinite
 from ...queries import Apply, Trace, apply, working_precision
@@ -118,7 +118,7 @@ def _lanczos_column(a, vector, steps, rtol):
     magnitude = _length(vector)
     active = magnitude > 0
     direction = vector / kernels.where(active, magnitude, 1)
-    scale = roundoff(n, vector.dtype)
+    scale = pivot_tolerance(n, vector.dtype)
     basis, alpha, beta = [], [], []
     iterations = kernels.constant(value=0, dtype="index")
     for _ in range(steps):
@@ -180,7 +180,7 @@ def apply_function_lanczos(a: AppliedFunction, vector: Array, method: LanczosFun
     if not n or not count:
         return kernels.zeros(vector.shape, dtype=dtype, like=vector)
     steps = min(n, method.num_steps)
-    rtol = tolerance(method, columns.dtype)
+    rtol = iteration_tolerance(method, columns.dtype)
     values, iterations, passed, valid, error, basis, nodes, mapped = kernels.map(
         lambda b: _lanczos_column(a, b, steps, rtol), columns.T, count=count
     )

@@ -5,7 +5,7 @@ from typing import Any
 from ... import kernels
 from ...calculus.factorizations import separate_with_identity
 from ...calculus.structured import identity_family, in_shared_basis, shared_basis_forms
-from ...checks import tolerance
+from ...checks import structure_tolerance
 from ...ir import guard, verify_promise
 from ...operators import (
     Circulant,
@@ -38,7 +38,7 @@ def _circulant_values(a):
     values = a.spectrum()
     if hermitian in properties_of(a):
         column = a.column
-        threshold = tolerance(a.shape[0], column.dtype) * kernels.max(kernels.abs(column))
+        threshold = structure_tolerance(a.shape[0], column.dtype) * kernels.max(kernels.abs(column))
         holds = (kernels.abs(kernels.imag(column[0])) <= threshold) & kernels.all(
             kernels.abs(column[1:] - kernels.conj(kernels.flip(column[1:]))) <= threshold
         )

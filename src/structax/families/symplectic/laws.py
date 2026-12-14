@@ -142,7 +142,7 @@ def _verify_dense(a):
     j = kernels.where(
         kernels.eq(column - row, m), 1, kernels.where(kernels.eq(row - column, m), -1, 0)
     )
-    tolerance = checks.tolerance(2 * m, entries.dtype)
+    tolerance = checks.structure_tolerance(2 * m, entries.dtype)
     valid = kernels.all(kernels.isfinite(entries)) & kernels.all(kernels.abs(gram - j) <= tolerance)
     return verify_promise(symplectic, a, valid)
 
@@ -157,7 +157,7 @@ def _certificates(a):
             and hermitian in properties_of(h)
         ):
             entries = h.in_orientation(h.matrix)
-            tolerance = checks.tolerance(h.shape[0], entries.dtype)
+            tolerance = checks.structure_tolerance(h.shape[0], entries.dtype)
             yield verify_promise(
                 hermitian,
                 h,

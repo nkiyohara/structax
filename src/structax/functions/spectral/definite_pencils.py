@@ -5,7 +5,7 @@ from ...calculus.named import apply_preconditioner, ritz_count, start_vector
 from ...ir import ask, guard, measure, require, verify_promise
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
-from ...methods import LOBPCG, tolerance
+from ...methods import LOBPCG, iteration_tolerance
 from ...operators import Array, Dense
 from ...properties import hermitian, positive_definite
 from ...queries import diagonal, real_dtype, solve, working_precision
@@ -21,9 +21,11 @@ from ._common import (
     _algebraic_order,
     _columns,
     _finite,
+    _orthogonality_tolerance,
     _phase,
     _positive_metric,
-    _rounding,
+    _relation_tolerance,
+    _structure_tolerance,
 )
 from .queries import Eigenpairs, End, _Pencil
 
@@ -60,7 +62,7 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
     target = mx * values
     gram = _adjoint(vectors) @ mx
     projected = _adjoint(vectors) @ kx
-    rounding = _rounding(a, vectors.dtype)
+    rounding = _structure_tolerance(a, vectors.dtype)
     identity = kernels.eye(n=vectors.shape[1], dtype=vectors.dtype)
     if full:
         scale = kernels.maximum(1, _projection_scale(a.b, vectors, mx))
@@ -71,7 +73,9 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
             checks.column_norm(kx - target)
             <= rtol * (checks.column_norm(kx) + checks.column_norm(target))
         )
-    gram_error = kernels.all(kernels.abs(gram - identity) <= rounding * scale)
+    gram_error = kernels.all(
+        kernels.abs(gram - identity) <= _orthogonality_tolerance(a, vectors.dtype) * scale
+    )
     statuses = [
         require(
             _finite(values, vectors, kx, mx) & gram_error & accurate,
@@ -118,7 +122,7 @@ def generalized_eigenpairs(a: _Pencil, forms, k: int | None, which: End):
     rescale = _phase(vectors) / kernels.sqrt(kernels.where(norms > 0, norms, 1))
     vectors = vectors * rescale
     statuses = _verify_pencil(
-        a, values, vectors, _rounding(a, vectors.dtype), full=True, mx=mx * rescale
+        a, values, vectors, _relation_tolerance(a, vectors.dtype), full=True, mx=mx * rescale
     )
     statuses.append(require(normalizable))
     order = _algebraic_order(values, k, which)
@@ -171,7 +175,7 @@ def generalized_lobpcg_eigenpairs(a: _Pencil, k: int, which: End, method: LOBPCG
     """Find the extreme generalized Ritz pairs using actions of both pencil members."""
     n = int(a.shape[0])
     start = start_vector(a, key, (a.shape[0], ritz_count(k, n)))
-    rtol = tolerance(method, start.dtype)
+    rtol = iteration_tolerance(method, start.dtype)
     precondition = apply_preconditioner(method)
     values, vectors, steps = generalized_lobpcg(
         lambda x: _action(a.a, x),
