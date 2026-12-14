@@ -183,6 +183,8 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
         return rhs, np.zeros(rhs.shape[2:], dtype=np.int32)
     values = rhs.reshape(m, n, -1)
     solution = np.zeros_like(values)
+    left = np.triu(left, 0 if left_triangular else -1)
+    right = np.triu(right, -1)
     scale = np.max(np.abs(left))
     relative = 8 * max(m, n) * max(np.finfo(rhs.dtype).eps, factor_roundoff)
 
