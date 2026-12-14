@@ -21,14 +21,13 @@ from jax.custom_batching import custom_vmap
 from jax.experimental import io_callback
 
 from ..errors import Unsupported
+from . import jax_registration
 from .array_api import ArrayAPIBackend
 from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
 from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
 from .krylov import Krylov
-from .pytree import Literal as _Literal
-from .pytree import Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
@@ -449,7 +448,8 @@ class _TangentTree:
         )
 
 
-_registered: set[type] = set()
+_Literal = jax_registration.Literal
+_registered = jax_registration.registered
 _bands = Recurrences(jnp, jax.lax.scan, asarray=jnp.asarray)
 _krylov = Krylov(
     jnp,
@@ -459,9 +459,6 @@ _krylov = Krylov(
     jax.lax.cond,
     asarray=jnp.asarray,
 )
-
-
-jax.tree_util.register_static(_Literal)
 
 
 class JAX(Backend):
@@ -847,17 +844,4 @@ class JAX(Backend):
         jax.debug.callback(verify, status)
 
     def register(self, kind, data, static):
-        if kind in _registered:
-            return
-        registration = Registration(kind, data, static, jax.tree.flatten, jax.tree_util.PyTreeDef)
-
-        def flatten(node):
-            children, context = registration.flatten(node)
-            if registration.shared:
-                keys = map(jax.tree_util.FlattenedIndexKey, range(len(children)))
-            else:
-                keys = map(jax.tree_util.GetAttrKey, data)
-            return tuple(zip(keys, children, strict=True)), context
-
-        jax.tree_util.register_pytree_with_keys(kind, flatten, registration.unflatten)
-        _registered.add(kind)
+        jax_registration.register(kind, data, static)

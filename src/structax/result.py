@@ -513,6 +513,8 @@ def validate_nan_outputs(tree):
 
 
 def _map_results(tree, errors):
+    if _runtime.tree is None and _prepare is not None:
+        _prepare()
     memo = {}
 
     def visit(node, masks=(), path="output"):

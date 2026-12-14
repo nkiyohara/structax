@@ -229,3 +229,116 @@ assert GMRES().describe() == "GMRES()"
         ],
         check=True,
     )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        """
+method = stx.CG()
+answer = stx.Result(np.ones(2), stx.Status.OK, stx.Diagnostics())
+assert "jax" not in sys.modules
+import jax
+
+value, status = jax.tree.leaves(answer)
+assert value is answer.value and status is answer.status
+assert jax.tree.leaves(method) == []
+assert jax.jit(lambda m, x: x)(method, 1.0) == 1.0
+np.testing.assert_array_equal(jax.jit(lambda r: r.value)(answer), value)
+""",
+        """
+answer = stx.Result(np.ones(2), stx.Status.VIOLATED, stx.Diagnostics())
+assert "jax" not in sys.modules
+import jax
+
+@jax.tree_util.register_pytree_node_class
+class Box:
+    def __init__(self, value):
+        self.value = value
+
+    def tree_flatten(self):
+        return (self.value,), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        return cls(*children)
+
+try:
+    stx.values(Box(answer), errors="raise")
+except stx.NumericalError as exc:
+    assert exc.status is stx.Status.VIOLATED
+else:
+    raise AssertionError("A failed result escaped through a custom PyTree")
+""",
+        """
+with stx.use_backend("numpy"):
+    op = stx.diag(np.ones(2))
+assert "jax" not in sys.modules
+import jax
+
+assert jax.tree.leaves(op)[0] is op.values
+np.testing.assert_array_equal(jax.jit(lambda a: a.values)(op), op.values)
+""",
+    ],
+    ids=["method-and-result", "failure-in-custom-tree", "numpy-operator"],
+)
+def test_objects_built_before_jax_import_are_pytrees(case):
+    source = """
+import sys
+import numpy as np
+import structax as stx
+"""
+    subprocess.run([sys.executable, "-c", source + case], check=True, timeout=120)
+
+
+def test_late_jax_import_retries_and_finishes_once_under_concurrent_access():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import sys
+
+class Unavailable:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "jax":
+            raise ModuleNotFoundError(name=fullname)
+
+blocker = Unavailable()
+sys.meta_path.insert(0, blocker)
+import structax as stx
+method = stx.CG()
+from structax.backends import by_name, register_kinds
+
+try:
+    import jax
+except ModuleNotFoundError as exc:
+    assert exc.name == "jax"
+else:
+    raise AssertionError("The existing finder was bypassed")
+sys.meta_path.remove(blocker)
+
+start = Barrier(4)
+def use_jax(i):
+    start.wait()
+    if i % 2:
+        by_name("jax")
+    import jax
+    assert jax.tree.leaves(method) == []
+    register_kinds(stx.Method)
+    return by_name("jax")
+
+with ThreadPoolExecutor(4) as pool:
+    backends = list(pool.map(use_jax, range(4)))
+assert all(backend is backends[0] for backend in backends)
+assert not any(type(f).__module__.startswith("structax.") for f in sys.meta_path)
+import jax
+assert jax.__spec__.loader is jax.__loader__
+assert not type(jax.__loader__).__module__.startswith("structax.")
+""",
+        ],
+        check=True,
+        timeout=120,
+    )

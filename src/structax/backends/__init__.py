@@ -17,6 +17,7 @@ from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
+from . import jax_registration
 from .base import Backend, array_namespace, is_torch_array, working_dtype
 
 _backends: dict[str, Backend] = {}
@@ -42,43 +43,53 @@ def _register(backend):
         backend.register(kind, tuple(data), tuple(static))
 
 
+def _install_jax_trees() -> None:
+    """Publish the tree registry and result policy without importing any JAX kernels."""
+    global prng_key
+    # Wait for an in-flight import before taking the registry lock. The importing
+    # thread itself may need that lock to finish installing the PyTrees.
+    from jax import dtypes, tree_util
+
+    with _registration:
+        if prng_key is not None:
+            return
+        tree_util.register_static(jax_registration.Literal)
+        _register(jax_registration)
+        install_result_runtime(
+            ResultRuntime(
+                native_backend_of,
+                array_namespace,
+                canonical_dtype,
+                status_reference,
+                tree_util,
+                _checkify,
+            )
+        )
+        prng_key = dtypes.prng_key
+
+
 def _ensure_jax() -> None:
-    """Install the default backend and any PyTrees declared before its first use."""
-    global _jax_ready, prng_key
+    """Initialize the numerical backend only when selected or needed for dtype policy."""
+    global _jax_ready
     if _jax_ready:
         return
-    with _registration:
-        if _jax_ready:
-            return
-        try:
-            from .jax import JAX
-        except ModuleNotFoundError as exc:
-            if exc.name not in ("jax", "jaxlib"):
-                raise
-        else:
-            from jax import dtypes, tree_util
-
-            backend = JAX()
-            _register(backend)
-            install_result_runtime(
-                ResultRuntime(
-                    native_backend_of,
-                    array_namespace,
-                    canonical_dtype,
-                    status_reference,
-                    tree_util,
-                    _checkify,
-                )
-            )
-            prng_key = dtypes.prng_key
-            _backends["jax"] = backend
-        _jax_ready = True
+    try:
+        from .jax import JAX
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("jax", "jaxlib"):
+            raise
+    else:
+        prepare_results()
+        with _registration:
+            if "jax" not in _backends:
+                _backends["jax"] = JAX()
+    _jax_ready = True
 
 
 def prepare_results() -> None:
-    """Register PyTrees if JAX was imported after the result types."""
-    if "jax" in modules:
-        _ensure_jax()
+    """Ensure the tree policy is installed before traversing user-defined containers."""
+    if prng_key is None and modules.get("jax") is not None:
+        _install_jax_trees()
 
 
 def register_kinds(*roots: type) -> None:
@@ -87,6 +98,8 @@ def register_kinds(*roots: type) -> None:
     first created."""
     with _registration:
         _roots.update(roots)
+        if prng_key is not None and "jax" not in _backends:
+            _register(jax_registration)
         for backend in _backends.values():
             _register(backend)
 
@@ -433,5 +446,4 @@ install_result_runtime(
     ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
 )
 register_kinds(Result, Diagnostics)
-# A caller that already imported JAX may immediately flatten a newly constructed node.
-prepare_results()
+jax_registration.when_imported(_install_jax_trees)
