@@ -1576,10 +1576,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#error-bars-that-know-where-the-data-are" class="md-nav__link">
+  <a href="#error-bars-inside-and-outside-the-data" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Error bars that know where the data are
+        Error bars inside and outside the data
       </span>
     </span>
   </a>
@@ -2936,10 +2936,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#error-bars-that-know-where-the-data-are" class="md-nav__link">
+  <a href="#error-bars-inside-and-outside-the-data" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Error bars that know where the data are
+        Error bars inside and outside the data
       </span>
     </span>
   </a>
@@ -3112,8 +3112,8 @@
 <a class="md-button notebook-download" download="laplace_uncertainty.ipynb" href="https://raw.githubusercontent.com/nkiyohara/structax/main/notebooks/laplace_uncertainty.ipynb">Download .ipynb</a></p>
 </div>
 <p>A trained network gives one answer at every input, with no sign of how much to trust
-it. Away from its training data it extrapolates just as confidently as it
-interpolates. The <strong>Laplace approximation</strong> fixes that after training, without
+it. Away from its training data it extrapolates as confidently as it
+interpolates. The <em>Laplace approximation</em> addresses this after training, without
 changing the weights: it replaces the single trained weight vector <span class="arithmatex">\(\theta^*\)</span> by a
 Gaussian centred there, whose precision is the curvature of the training loss.
 Directions in weight space that the data pin down get a small variance; directions
@@ -3127,25 +3127,25 @@ G = \tfrac{1}{\sigma} \big[\, \nabla_\theta f(x_1; \theta^*) \;\cdots\;
 \]</div>
 <p>one column of <span class="arithmatex">\(G\)</span> per training point. Three things come from it:</p>
 <ul>
-<li><strong>The prior precision.</strong> The Laplace evidence is, up to a constant,
+<li>The prior precision <span class="arithmatex">\(\lambda\)</span>. The Laplace evidence is, up to a constant,
   $-L(\theta^<em>) - \tfrac{\lambda}{2}\lVert\theta^</em>\rVert^2 + \tfrac{p}{2}\log\lambda</li>
 <li>\tfrac12 \log\det H$. It is stationary where
   <span class="arithmatex">\(p/\lambda = \lVert\theta^*\rVert^2 + \operatorname{tr}(H^{-1})\)</span>, and MacKay's update
   <span class="arithmatex">\(\lambda \leftarrow (p - \lambda \operatorname{tr}(H^{-1})) / \lVert\theta^*\rVert^2\)</span>
   finds that point in a few steps, with <span class="arithmatex">\(\theta^*\)</span> and <span class="arithmatex">\(G\)</span> held fixed. Since
-  <span class="arithmatex">\(\operatorname{tr}(H^{-1}) = \partial_\lambda \log\det H\)</span>, the trace is simply
+  <span class="arithmatex">\(\operatorname{tr}(H^{-1}) = \partial_\lambda \log\det H\)</span>, the trace is
   <code>jax.grad</code> or <code>torch.autograd</code> of <code>stx.logdet</code>.</li>
-<li><strong>The variance of each weight</strong>, the diagonal of <span class="arithmatex">\(H^{-1}\)</span>.</li>
-<li><strong>The predictive spread</strong> at a new input <span class="arithmatex">\(x\)</span>: <span class="arithmatex">\(g(x)^{\mathsf T} H^{-1} g(x) + \sigma^2\)</span>,
+<li>The variance of each weight, the diagonal of <span class="arithmatex">\(H^{-1}\)</span>.</li>
+<li>The predictive variance at a new input <span class="arithmatex">\(x\)</span>: <span class="arithmatex">\(g(x)^{\mathsf T} H^{-1} g(x) + \sigma^2\)</span>,
   with <span class="arithmatex">\(g(x) = \nabla_\theta f(x; \theta^*)\)</span>.</li>
 </ul>
-<p><strong>Why structure matters.</strong> <span class="arithmatex">\(H\)</span> is <span class="arithmatex">\(p \times p\)</span> for <span class="arithmatex">\(p\)</span> weights: <span class="arithmatex">\(10^{12}\)</span> entries
+<p><span class="arithmatex">\(H\)</span> is <span class="arithmatex">\(p \times p\)</span> for <span class="arithmatex">\(p\)</span> weights: <span class="arithmatex">\(10^{12}\)</span> entries
 for a network with a million. But it is a diagonal plus a rank-<span class="arithmatex">\(m\)</span> term, with <span class="arithmatex">\(m\)</span>
-the number of training points. Structax answers every query through the
+the number of training points. Structax answers each query through the
 <span class="arithmatex">\(m \times m\)</span> core <span class="arithmatex">\(I + G^{\mathsf T} (\lambda I)^{-1} G\)</span>, with the Woodbury identity
 and the matrix determinant lemma, and never forms <span class="arithmatex">\(H\)</span>.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger networks or datasets.</p>
-<p><strong>You will use:</strong> <a href="../../reference/operators/"><code>stx.diag</code> and <code>stx.low_rank</code></a> with
+<p>The notebook runs on a CPU. A GPU is optional, for larger networks or datasets.</p>
+<p>It uses <a href="../../reference/operators/"><code>stx.diag</code> and <code>stx.low_rank</code></a> with
 the <a href="../../reference/properties/"><code>stx.positive_definite</code></a> promise, the derivative
 of <a href="../../reference/queries/"><code>stx.logdet</code></a>, and <code>stx.diagonal(H_inv)</code> with
 <code>H_inv @ g</code> for <code>H_inv = stx.inv(H)</code> in one <code>stx.compute</code>.</p>
@@ -3202,7 +3202,7 @@ training:</p>
 <a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>            solve_triangular  (intermediate of H)
 <a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>        apply_leaf  (H.terms[1].factors[0])
 </code></pre></div>
-<p>Both queries go through <code>woodbury</code>, with <strong>one</strong> Cholesky factorization of the
+<p>Both queries go through <code>woodbury</code>, with one Cholesky factorization of the
 <span class="arithmatex">\(64 \times 64\)</span> core, <code>[shared by diagonal(inv(H)), solve(H, y)]</code>, and diagonal
 solves (<code>solve_diagonal</code>) with <span class="arithmatex">\(\lambda I\)</span>. <code>diagonal_thin_product</code> reads the
 diagonal of <span class="arithmatex">\(H^{-1}\)</span> from thin factors, never from <span class="arithmatex">\(H^{-1}\)</span> itself. Nothing in the
@@ -3307,10 +3307,10 @@ of the output per input, and <code>coords.ravel</code> flattens each into a colu
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">p</span> <span class="o">/</span> <span class="n">lam</span><span class="p">,</span> <span class="n">stationary</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">)</span>
 </code></pre></div>
 </details>
-<p><strong>For the figures.</strong> On the grid we need only the scalar variance at each
-point. If the gradient <span class="arithmatex">\(g\)</span> is nearly in the span of <span class="arithmatex">\(G\)</span>, the Woodbury solve
-subtracts two nearly equal vectors. We can evaluate the same quadratic form
-as a sum of squares:</p>
+<p>The figures need only the scalar variance at each grid point. If the gradient
+<span class="arithmatex">\(g\)</span> is nearly in the span of <span class="arithmatex">\(G\)</span>, the Woodbury solve subtracts two nearly equal
+vectors. The same quadratic form can be evaluated as a sum of squares, which avoids
+that cancellation:</p>
 <div class="arithmatex">\[
 g^\mathsf{T} H^{-1} g = \|c\|^2 + \|g-Gc\|^2 / \lambda,\qquad
 (G^\mathsf{T}G+\lambda I)c=G^\mathsf{T}g.
@@ -3739,12 +3739,12 @@ MacKay trace comes from <code>torch.autograd.grad</code> of the Structax log det
 the data, is close to the noise level <span class="arithmatex">\(\sigma = 0.1\)</span>: the data pin the function
 down there, and what is left is measurement noise. At <span class="arithmatex">\(x = 6\)</span>, three units beyond the
 last training point, it is more than ten times larger.</p>
-<h2 id="error-bars-that-know-where-the-data-are">Error bars that know where the data are<a class="headerlink" href="#error-bars-that-know-where-the-data-are" title="Permanent link">&para;</a></h2>
+<h2 id="error-bars-inside-and-outside-the-data">Error bars inside and outside the data<a class="headerlink" href="#error-bars-inside-and-outside-the-data" title="Permanent link">&para;</a></h2>
 <p>From the JAX tab, on a grid from <span class="arithmatex">\(-6\)</span> to <span class="arithmatex">\(6\)</span>. The band is the network's prediction
 <span class="arithmatex">\(\pm 2\)</span> predictive standard deviations. Between the dashed lines, where the training
 data lie, it hugs <span class="arithmatex">\(\sin x\)</span> at a width set by the noise. Outside, the network still
-returns confident-looking numbers, but the Laplace band opens up and says how little
-they mean.</p>
+returns confident-looking numbers, but the Laplace band widens to show how
+uncertain they are.</p>
 <p><img alt="Laplace predictive uncertainty of a trained tanh network" src="../../figures/examples/laplace-predictive-light.svg#only-light" />
 <img alt="Laplace predictive uncertainty of a trained tanh network" src="../../figures/examples/laplace-predictive-dark.svg#only-dark" /></p>
 <p>How the prior precision was chosen. The left panel is the log evidence as a function
@@ -3777,7 +3777,7 @@ through the nonlinear network instead tends to give far too wide predictions
   via local linearization</em>, AISTATS (2021).
   <a href="https://arxiv.org/abs/2008.08400">arXiv:2008.08400</a></li>
 <li>E. Daxberger, A. Kristiadi, A. Immer, R. Eschenhagen, M. Bauer and P. Hennig,
-  <em>Laplace Redux: effortless Bayesian deep learning</em>, NeurIPS (2021).
+  <em>Laplace Redux</em>, NeurIPS (2021).
   <a href="https://arxiv.org/abs/2106.14806">arXiv:2106.14806</a></li>
 <li>W. W. Hager, <em>Updating the inverse of a matrix</em>, SIAM Review 31 (1989).
   <a href="https://doi.org/10.1137/1031049">doi:10.1137/1031049</a></li>

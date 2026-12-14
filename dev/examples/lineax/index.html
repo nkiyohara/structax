@@ -3093,7 +3093,7 @@
 JAX: you give it an operator and a right-hand side, choose a solver such as conjugate
 gradients, and it returns the solution, differentiable with <code>jax.grad</code>. Structax
 describes the <em>structure</em> of an operator, a Kronecker product, a band, a low-rank
-update, and plans every query from it. The two meet in two adapters:</p>
+update, and plans each query from it. The two meet in two adapters:</p>
 <ul>
 <li><code>to_lineax(A)</code> turns a Structax operator into a Lineax one. Every product a Lineax
   solver asks for runs through Structax's structured plan for <code>A @ x</code>, and the
@@ -3109,8 +3109,8 @@ K = K_s \otimes K_t + \sigma^2 I .
 \]</div>
 <p><span class="arithmatex">\(K\)</span> has 2,000 rows, but each factor has only 40 or 50, and neither Structax nor
 Lineax ever forms the <span class="arithmatex">\(2000 \times 2000\)</span> matrix.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for longer sequences or larger meshes.</p>
-<p><strong>You will use:</strong> <code>stx.kron</code>,
+<p>The notebook runs on a CPU. A GPU is optional, for larger grids.</p>
+<p>It uses <code>stx.kron</code>,
 <a href="../../reference/interop/#structax.interop.lineax.to_lineax"><code>to_lineax</code></a> and
 <a href="../../reference/interop/#structax.interop.lineax.from_lineax"><code>from_lineax</code></a>,
 <code>lx.linear_solve</code> with <code>lx.CG</code>, and <code>jax.grad</code> through either solve.</p>
@@ -3294,9 +3294,9 @@ budget runs out.</p>
 number of about 5,000, and needs well over a hundred products to agree with the
 direct solve to ten digits. Each of those products is cheap because Structax applies
 <span class="arithmatex">\(K\)</span> through its factors. When the structure gives an exact factorization, as a
-Kronecker product does, the Structax solve is both faster and exact; Lineax's
-iterative solvers remain the right tool for operators whose only cheap operation is
-the product, and <code>to_lineax</code> makes every Structax operator one of them.</p>
+Kronecker product does, the direct solve needs no iterations and is exact up to
+rounding. Lineax's iterative solvers suit operators whose only cheap operation is the
+product, and <code>to_lineax</code> passes a Structax operator to them.</p>
 <h2 id="structure-from-a-lineax-operator">Structure from a Lineax operator<a class="headerlink" href="#structure-from-a-lineax-operator" title="Permanent link">&para;</a></h2>
 <p>Lineax solves, but it has no log determinant or diagonal of an inverse. <code>from_lineax</code>
 keeps the tridiagonal structure of a Lineax operator, and Structax answers both from

@@ -3069,11 +3069,11 @@ An orthogonalized step replaces a gradient <span class="arithmatex">\(G = U \Sig
 Kronecker products. And a recurrent model is trained on sequences too long to hold at
 once, so its state is carried from one chunk to the next. Each is a structured
 operator, and each is checked here against a dense computation.</p>
-<p><strong>You'll use:</strong> <code>stx.polar</code> and <code>stx.singular_value_function</code>
+<p>The notebook uses <code>stx.polar</code> and <code>stx.singular_value_function</code>
 (<a href="../../reference/functions/">Matrix functions</a>), <code>stx.rowwise_kron</code> and <code>stx.kron</code>
 (<a href="../../reference/operators/">Operators</a>), and <code>causal_state_space</code> with
 <code>state_response</code> from <a href="../../reference/state_space/"><code>stx.state_space</code></a>.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional: the sizes are kept small so that the notebook
+<p>It runs on a CPU. A GPU is optional: the sizes are kept small so that the notebook
 runs quickly on a CPU, and in Colab a GPU runtime runs the same cells unchanged with
 larger matrices and longer sequences.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3325,7 +3325,7 @@ back through every boundary.</p>
 </code></pre></div>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
-<li>N. J. Higham, <em>Computing the polar decomposition—with applications</em>, SIAM J. Sci.
+<li>N. J. Higham, <em>Computing the polar decomposition, with applications</em>, SIAM J. Sci.
   Stat. Comput. 7 (1986).</li>
 <li>Å. Björck and C. Bowie, <em>An iterative algorithm for computing the best estimate of
   an orthogonal matrix</em>, SIAM J. Numer. Anal. 8 (1971).</li>

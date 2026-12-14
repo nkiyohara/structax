@@ -3111,8 +3111,8 @@
 </div>
 <p>A function of <span class="arithmatex">\(d\)</span> variables sampled on a grid with <span class="arithmatex">\(n\)</span> points per axis has <span class="arithmatex">\(n^d\)</span>
 values. For <span class="arithmatex">\(n = 4\)</span> and <span class="arithmatex">\(d = 10\)</span> that is a million; for <span class="arithmatex">\(d = 50\)</span> it is <span class="arithmatex">\(10^{30}\)</span>,
-more numbers than any computer will ever store. Quantum many-body states,
-high-dimensional Fokker–Planck equations and parametric PDEs all meet this wall.</p>
+far more numbers than any computer can store. Quantum many-body states,
+high-dimensional Fokker–Planck equations and parametric PDEs all face this growth.</p>
 <p>Many of the operators that act on such functions are nevertheless simple. The
 discrete Laplacian is the Kronecker sum of the one-dimensional second difference <span class="arithmatex">\(T\)</span>
 over the <span class="arithmatex">\(d\)</span> axes,</p>
@@ -3121,7 +3121,7 @@ L = \sum_{k=1}^{d} I \otimes \cdots \otimes \underbrace{T}_{k\text{-th}}
 \otimes \cdots \otimes I ,
 \]</div>
 <p>a sum of <span class="arithmatex">\(d\)</span> terms, each of which differentiates along one axis and leaves the
-others alone. Each term is a <strong>tensor train</strong> (a matrix product operator) of bond
+others alone. Each term is a <em>tensor train</em> (a matrix product operator) of bond
 rank 1: a chain of <span class="arithmatex">\(d\)</span> small cores, one per axis. Their sum is again a train, and
 it compresses to bond rank 2. Read the compressed chain from left to right as a
 two-state machine: state 1 means "the <span class="arithmatex">\(T\)</span> has not been placed yet", state 2 means
@@ -3142,8 +3142,8 @@ are ordinary expressions; the planner contracts them core by core when that is
 cheaper, and <code>tensor_train_round</code> turns an expression of trains back into one
 compressed train. This notebook applies and inverts the train on a million grid
 points, then evaluates and differentiates a quadratic form on <span class="arithmatex">\(10^{30}\)</span>.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger grids or higher dimensions.</p>
-<p><strong>You'll use:</strong> <code>tensor_train</code> and <code>tensor_train_round</code> from <code>stx.structures</code>
+<p>The notebook runs on a CPU. A GPU is optional, for larger grids or higher dimensions.</p>
+<p>It uses <code>tensor_train</code> and <code>tensor_train_round</code> from <code>stx.structures</code>
 (<a href="../../reference/structures/">Structures</a>), <code>stx.CG</code>
 (<a href="../../reference/methods/">Methods</a>), <code>stx.solve</code> and <code>stx.trace</code>
 (<a href="../../reference/queries/">Queries</a>), and the <code>@stx.compute</code> decorator with its
@@ -3246,7 +3246,7 @@ cost before anything runs.</p>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>apply(K, x) | 150994944 |       19922945 |    10
 <a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>checks      |   3145734 |        2097161 |     9
 </code></pre></div>
-<p><strong>What Structax did.</strong> The contraction takes about <span class="arithmatex">\(1.5 \times 10^8\)</span> flops and the
+<p>The contraction takes about <span class="arithmatex">\(1.5 \times 10^8\)</span> flops and the
 plan stores no matrix: <code>Limits(max_dense_entries=0)</code> would have refused one. Stored
 densely, <span class="arithmatex">\(L\)</span> would have <span class="arithmatex">\(10^{12}\)</span> entries; its train has 576.</p>
 <details class="success">
@@ -3265,7 +3265,8 @@ densely, <span class="arithmatex">\(L\)</span> would have <span class="arithmate
 <span class="arithmatex">\(\kappa = \mu_{\max}/\mu_{\min} \approx 9.5\)</span> does not depend on <span class="arithmatex">\(d\)</span>. Conjugate
 gradients therefore needs a number of iterations that stops growing with <span class="arithmatex">\(d\)</span>, each
 one a product with the train. The promise <code>stx.positive_definite</code> lets the plan use
-CG, which never starts by itself: the method is named in the query. The solver
+CG. The planner does not choose an iteration by itself, so the method is named in the
+query. The solver
 reports its iteration count, so these cells call <code>.results</code>, which returns the
 checked answer with its status and diagnostics instead of the bare array.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">cg_solver</span><span class="p">(</span><span class="n">d</span><span class="p">):</span>
@@ -3295,7 +3296,7 @@ checked answer with its status and diagnostics instead of the bare array.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>‖L u − b‖ ≤ 1e-9 ‖b‖: True
 </code></pre></div>
 </details>
-<p><strong>What Structax did.</strong> Each CG iteration is one product with the train, so the
+<p>Each CG iteration is one product with the train, so the
 solve, a few dozen iterations, costs a few billion flops in all, with the train's
 576 numbers and a handful of vectors in memory. A dense Cholesky factor of <span class="arithmatex">\(L\)</span> would
 need <span class="arithmatex">\(10^{12}\)</span> entries.</p>
@@ -3383,7 +3384,7 @@ product of <span class="arithmatex">\(d\)</span> small matrices. Here <span clas
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>matches to 1e-12: True
 </code></pre></div>
 </details>
-<p><strong>What Structax did.</strong> <code>multiply_tensor_train_terms</code> multiplied the three trains
+<p><code>multiply_tensor_train_terms</code> multiplied the three trains
 core by core, and the trace became a product of 50 <span class="arithmatex">\(2 \times 2\)</span> matrices. Stored
 densely, <span class="arithmatex">\(x\)</span> would have <span class="arithmatex">\(10^{30}\)</span> entries; its train has 200. The plan reads the
 diagonal of the product one column at a time, and its warning about a column loop is
@@ -3423,11 +3424,10 @@ much as the value. The closed form for a rank-one <span class="arithmatex">\(x\)
 <a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>reverse derivative (estimate) | 12360 |           2175 |   311
 <a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a>checks                        |     9 |             11 |     9
 </code></pre></div>
-<p>By the plan's own estimate the reverse stage costs about twelve thousand flops, a
-small multiple of the primal, and no array in it is longer than a core. The storage
-gap is the
-whole point of the format: a dense <span class="arithmatex">\(L\)</span> grows like <span class="arithmatex">\(n^{2d}\)</span>, a dense vector like
-<span class="arithmatex">\(n^d\)</span>, and the trains of both grow linearly in <span class="arithmatex">\(d\)</span>.</p>
+<p>By the plan's own estimate the reverse stage costs about twelve thousand flops, a small
+multiple of the primal, and no array in it is longer than a core. This storage
+difference is the reason for the format: a dense <span class="arithmatex">\(L\)</span> grows like <span class="arithmatex">\(n^{2d}\)</span>, a dense vector
+like <span class="arithmatex">\(n^d\)</span>, and the trains of both grow linearly in <span class="arithmatex">\(d\)</span>.</p>
 <p><img alt="Numbers stored for the Laplacian and a vector on an nᵈ grid" src="../../figures/examples/tensor-trains-storage-light.svg#only-light" />
 <img alt="Numbers stored for the Laplacian and a vector on an nᵈ grid" src="../../figures/examples/tensor-trains-storage-dark.svg#only-dark" /></p>
 <p>The dashed lines mark <span class="arithmatex">\(d = 10\)</span>, where the dense vector still fits in memory and

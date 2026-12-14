@@ -3151,13 +3151,13 @@ factors it or takes its determinant without forming the dense matrix.</p>
 whose probabilities are ratios of determinants; structured linear layers; the log
 determinants of normalizing flows; and the Gram matrix of a Khatri–Rao product. Each
 result is checked against a dense computation.</p>
-<p><strong>You'll use:</strong> <code>stx.low_rank</code>, <code>stx.kron</code>, <code>stx.mapped_direct_sum</code>,
+<p>The notebook uses <code>stx.low_rank</code>, <code>stx.kron</code>, <code>stx.mapped_direct_sum</code>,
 <code>stx.permutation</code>, <code>stx.selection</code> and the entrywise product <code>stx.multiply</code>
 (<a href="../../reference/operators/">Operators</a>);
 <code>stx.logdet</code>, <code>stx.logabsdet</code> and <code>stx.diagonal</code> (<a href="../../reference/queries/">Queries</a>);
 <code>stx.cost</code>, <code>stx.explain</code> and <code>stx.Limits</code>
 (<a href="../../reference/planning/">Planning and execution</a>).</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger dimensions.</p>
+<p>It runs on a CPU. A GPU is optional, for larger dimensions.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3217,7 +3217,7 @@ similar features, so the DPP spreads its points out. The feature matrix is
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>log Pr(S) for the five items: -109.42
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>expected subset size, the sum of Pr(i ∈ S): 29.88
 </code></pre></div>
-<p><strong>What Structax did.</strong> In the cost table, <code>K[0]</code> is <span class="arithmatex">\(I + L\)</span> and <code>K[1]</code> is <span class="arithmatex">\(L_S\)</span>. By the
+<p>In the cost table, <code>K[0]</code> is <span class="arithmatex">\(I + L\)</span> and <code>K[1]</code> is <span class="arithmatex">\(L_S\)</span>. By the
 matrix determinant lemma, <span class="arithmatex">\(\det(I_n + UU^\top) = \det(I_{48} + U^\top U)\)</span>, and
 <span class="arithmatex">\(U^\top U\)</span> is itself a Kronecker product of two small Gram matrices. One <span class="arithmatex">\(48 \times 48\)</span>
 Cholesky factor serves the normalizer and, through Woodbury, the inverse diagonal, which
@@ -3292,17 +3292,17 @@ grid, where points fall independently of one another and often land side by side
 <p>Four layers of width <span class="arithmatex">\(d = 1024\)</span>, applied to a batch of 64 inputs. Each replaces a dense
 weight by a product of cheap factors:</p>
 <ul>
-<li><strong>LoRA</strong> fine-tunes a large frozen weight <span class="arithmatex">\(W_0\)</span> by training only a rank-8 update:
+<li>LoRA fine-tunes a large frozen weight <span class="arithmatex">\(W_0\)</span> by training only a rank-8 update:
   <span class="arithmatex">\(W_0 + BA\)</span>, with <span class="arithmatex">\(2 \times 1024 \times 8\)</span> trainable entries instead of <span class="arithmatex">\(1024^2\)</span>.</li>
-<li><strong>Monarch</strong> is <span class="arithmatex">\(P^\top L P R\)</span>, with <span class="arithmatex">\(L\)</span> and <span class="arithmatex">\(R\)</span> block diagonal with 32 blocks of
+<li>Monarch is <span class="arithmatex">\(P^\top L P R\)</span>, with <span class="arithmatex">\(L\)</span> and <span class="arithmatex">\(R\)</span> block diagonal with 32 blocks of
   <span class="arithmatex">\(32 \times 32\)</span>, and <span class="arithmatex">\(P\)</span> the permutation that transposes a <span class="arithmatex">\(32 \times 32\)</span> grid. <span class="arithmatex">\(R\)</span>
   mixes coordinates within groups of 32, <span class="arithmatex">\(P\)</span> deals them out so that each group of the
   next stage holds one coordinate from every group, and <span class="arithmatex">\(L\)</span> mixes again: after two
   stages, every output depends on every input, as in a fast Fourier transform.</li>
-<li><strong>Walsh–Hadamard</strong> is the Kronecker product of ten normalized <span class="arithmatex">\(2 \times 2\)</span> Hadamard
+<li>Walsh–Hadamard is the Kronecker product of ten normalized <span class="arithmatex">\(2 \times 2\)</span> Hadamard
   matrices: an orthogonal transform that spreads every input over all outputs with
   signs <span class="arithmatex">\(\pm 1\)</span>, in <span class="arithmatex">\(\log_2 d\)</span> stages of sums and differences.</li>
-<li><strong>RoPE</strong> (rotary position embedding) rotates each pair of coordinates by its own
+<li>RoPE (rotary position embedding) rotates each pair of coordinates by its own
   angle, 512 blocks of <span class="arithmatex">\(2 \times 2\)</span>. With the angles proportional to a token's
   position, the dot product of two rotated vectors depends only on their relative
   position.</li>
@@ -3358,13 +3358,13 @@ weight by a product of cheap factors:</p>
 <a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>RoPE: 1.32e+05 flops
 <a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>dense: 6.71e+07 flops
 </code></pre></div>
-<p><strong>What Structax did.</strong> Each layer is applied factor by factor: LoRA as <span class="arithmatex">\(W_0X + B(AX)\)</span>,
-Monarch as two batched block products and two index shuffles, Walsh–Hadamard as one
-<span class="arithmatex">\(2 \times 2\)</span> factor per axis of a <span class="arithmatex">\(2^{10}\)</span> tensor, and RoPE as 512 independent rotations.
-<code>Limits(max_dense_entries=0)</code> guarantees that no layer was formed as a <span class="arithmatex">\(1024 \times 1024\)</span> matrix.
-LoRA costs about as much as its frozen dense weight; its saving is in the <span class="arithmatex">\(2dr\)</span> trainable
-entries, and it never adds <span class="arithmatex">\(BA\)</span> into <span class="arithmatex">\(W_0\)</span>. The other three use about 16 to 510 times
-fewer flops than a dense layer of the same width.</p>
+<p>Each layer is applied factor by factor: LoRA as <span class="arithmatex">\(W_0X + B(AX)\)</span>, Monarch as two batched
+block products and two index shuffles, Walsh–Hadamard as one <span class="arithmatex">\(2 \times 2\)</span> factor per
+axis of a <span class="arithmatex">\(2^{10}\)</span> tensor, and RoPE as 512 independent rotations.
+<code>Limits(max_dense_entries=0)</code> ensures that no layer was formed as a <span class="arithmatex">\(1024 \times 1024\)</span>
+matrix. LoRA costs about as much as its frozen dense weight; its saving is in the <span class="arithmatex">\(2dr\)</span>
+trainable entries, and it never adds <span class="arithmatex">\(BA\)</span> into <span class="arithmatex">\(W_0\)</span>. The other three use about 16 to
+510 times fewer flops than a dense layer of the same width.</p>
 <details class="success">
 <summary>Checked against dense matrices</summary>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.linalg</span><span class="w"> </span><span class="kn">import</span> <span class="n">block_diag</span><span class="p">,</span> <span class="n">hadamard</span>  <span class="c1"># noqa: E402</span>
@@ -3392,11 +3392,11 @@ variables,</p>
 training step. A dense determinant costs <span class="arithmatex">\(O(d^3)\)</span>, so flow layers are designed so
 that their Jacobians have structure.</p>
 <ul>
-<li>A <strong>planar</strong> flow <span class="arithmatex">\(f(x) = x + u \tanh(w^\top x + b)\)</span> has Jacobian
+<li>A <em>planar</em> flow <span class="arithmatex">\(f(x) = x + u \tanh(w^\top x + b)\)</span> has Jacobian
   <span class="arithmatex">\(I + h' u w^\top\)</span>, a rank-one update of the identity.</li>
-<li>A <strong>Sylvester</strong> flow <span class="arithmatex">\(f(x) = x + Q_1 R_1 \tanh(R_2 Q_1^\top x + c)\)</span> has Jacobian
+<li>A <em>Sylvester</em> flow <span class="arithmatex">\(f(x) = x + Q_1 R_1 \tanh(R_2 Q_1^\top x + c)\)</span> has Jacobian
   <span class="arithmatex">\(I + Q_1 R_1 \operatorname{diag}(h') R_2 Q_1^\top\)</span>, a rank-<span class="arithmatex">\(M\)</span> update.</li>
-<li>An invertible <strong><span class="arithmatex">\(1 \times 1\)</span> convolution</strong> applies the same channel-mixing matrix <span class="arithmatex">\(W\)</span>
+<li>An invertible <em><span class="arithmatex">\(1 \times 1\)</span> convolution</em> applies the same channel-mixing matrix <span class="arithmatex">\(W\)</span>
   at every pixel: its Jacobian is <span class="arithmatex">\(I_p \otimes W\)</span> in pixel-major order.</li>
 </ul>
 <p>Here <span class="arithmatex">\(x\)</span> has <span class="arithmatex">\(d = 4096\)</span> coordinates, the Sylvester rank is <span class="arithmatex">\(M = 16\)</span>, and the convolution
@@ -3476,7 +3476,7 @@ runs over a <span class="arithmatex">\(64 \times 64\)</span> image with 3 channe
 <a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>          slogdet_leaf  (intermediate of K)
 <a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>          slogdet_leaf  (intermediate of K)
 </code></pre></div>
-<p><strong>What Structax did.</strong> The matrix determinant lemma,
+<p>The matrix determinant lemma,
 <span class="arithmatex">\(\det(I_d + PQ^\top) = \det(I_M + Q^\top P)\)</span>, reduced the planar Jacobian to a
 scalar and the Sylvester Jacobian to an <span class="arithmatex">\(M \times M\)</span> determinant;
 <code>Limits(max_dense_entries=M * M)</code> allowed nothing larger to be formed. The convolution's
@@ -3574,7 +3574,7 @@ gives <span class="arithmatex">\(Z\)</span>.</p>
 <a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>apply(K, y) |   4112 |            288 |     3
 <a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>checks      |    848 |            610 |     8
 </code></pre></div>
-<p><strong>What Structax did.</strong> Both forms give the same <span class="arithmatex">\(16 \times 16\)</span> Gram matrix without
+<p>Both forms give the same <span class="arithmatex">\(16 \times 16\)</span> Gram matrix without
 forming the <span class="arithmatex">\(60{,}000 \times 16\)</span> matrix <span class="arithmatex">\(Z\)</span>. Written as <span class="arithmatex">\(Z^\mathsf{H} Z\)</span>, it is applied
 through the selected columns of <span class="arithmatex">\(A \otimes B\)</span>; written as the entrywise product, the
 plan forms the two small Gram matrices and multiplies them entry by entry. For least

@@ -3060,11 +3060,11 @@ gives</p>
 <code>structax.implicit.minimize</code> finds <span class="arithmatex">\(w^*\)</span> with Newton steps and supplies this derivative
 to <code>jax.grad</code> or <code>torch.autograd</code>. Write the Hessian as a structured operator, and both
 the Newton steps and the derivative use its structure.</p>
-<p><strong>You'll use:</strong> <code>implicit.minimize</code> and <code>implicit.find_root</code>
+<p>The notebook uses <code>implicit.minimize</code> and <code>implicit.find_root</code>
 (<a href="../../reference/implicit/">Implicit functions</a>) with a <code>hessian</code> or <code>jacobian</code> built
 from <code>stx.diag</code>, <code>stx.low_rank</code> and <code>stx.block</code> (<a href="../../reference/operators/">Operators</a>),
 and <code>jax.grad</code>, <code>jax.jvp</code> or <code>torch.autograd</code> through the solution.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger dimensions.</p>
+<p>It runs on a CPU. A GPU is optional, for larger dimensions.</p>
 <h2 id="a-regularizer-for-logistic-regression">A regularizer for logistic regression<a class="headerlink" href="#a-regularizer-for-logistic-regression" title="Permanent link">&para;</a></h2>
 <p>L2-regularized logistic regression with <span class="arithmatex">\(p = 200\)</span> features and only <span class="arithmatex">\(n = 40\)</span> training
 points minimizes</p>
@@ -3182,7 +3182,7 @@ size <span class="arithmatex">\(n \times n\)</span> appears.</p>
 a gradient norm of <span class="arithmatex">\(10^{-10}\)</span> and returns the outer loss; twelve steps of gradient
 descent on <span class="arithmatex">\(\log \lambda\)</span> then tune the regularizer. The objective is strictly convex
 for <span class="arithmatex">\(\lambda &gt; 0\)</span>, so a stationary point is the minimum, and <code>verify_minimum=False</code>
-skips the inertia certificate that <code>minimize</code> otherwise computes to prove it.</p>
+skips the inertia certificate that <code>minimize</code> otherwise computes to confirm it.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">JAX</label><label for="__tabbed_1_2">PyTorch</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
@@ -3252,7 +3252,7 @@ skips the inertia certificate that <code>minimize</code> otherwise computes to p
 <a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">gradient</span><span class="p">,</span> <span class="n">by_differences</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">)</span>
 </code></pre></div>
 </details>
-<p>To see the whole outer problem, evaluate the validation loss and its implicit
+<p>To see the shape of the outer problem, evaluate the validation loss and its implicit
 derivative over a grid of <span class="arithmatex">\(\lambda\)</span>, and compare the derivative with central
 differences of the loss. <code>jax.vmap</code> runs the 41 inner solves as one batch.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">plot_log_lams</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mf">0.1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mf">1e4</span><span class="p">),</span> <span class="mi">41</span><span class="p">)</span>
@@ -3351,7 +3351,7 @@ differences of the loss. <code>jax.vmap</code> runs the 41 inner solves as one b
 <p>Both frameworks take the same twelve steps: the validation loss falls as <span class="arithmatex">\(\lambda\)</span>
 moves from 1 to about 32. Each evaluation runs Newton to a gradient norm of
 <span class="arithmatex">\(10^{-10}\)</span>; <code>minimize</code> returns <code>NOT_CONVERGED</code> and a NaN value if it does not get
-there, so a failed inner solve can never pass for an optimum.</p>
+there, so a failed inner solve cannot be mistaken for an optimum.</p>
 <p><img alt="Tuning λ through the optimum of a logistic regression" src="../../figures/examples/implicit-diff-regularizer-light.svg#only-light" />
 <img alt="Tuning λ through the optimum of a logistic regression" src="../../figures/examples/implicit-diff-regularizer-dark.svg#only-dark" /></p>
 <p>On the left, the loss falls steeply from <span class="arithmatex">\(\lambda = 1\)</span>, where the fit overfits, to a
@@ -3360,7 +3360,7 @@ a classifier that predicts nothing, as the regularizer shrinks every weight to z
 steps take long strides while the slope is steep and slow down as it flattens. On
 the right, the implicit derivative agrees with central differences of the loss at
 every <span class="arithmatex">\(\lambda\)</span>, and crosses zero at the minimum.</p>
-<p><strong>What Structax did.</strong> The derivative of the validation loss <span class="arithmatex">\(V\)</span> needs one more solve
+<p>The derivative of the validation loss <span class="arithmatex">\(V\)</span> needs one more solve
 at the optimum: <span class="arithmatex">\(dV/d\lambda = -\nabla V(w^*)^{\mathsf T} H^{-1} w^*\)</span>, because
 <span class="arithmatex">\(\partial \nabla L / \partial \lambda = w^*\)</span>. Like each Newton step, that solve goes
 through Woodbury on the <span class="arithmatex">\(40 \times 40\)</span> core. Newton's iterations are never

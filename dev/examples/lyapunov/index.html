@@ -1038,6 +1038,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2969,6 +2980,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#next" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Next
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3122,9 +3144,9 @@ on one Schur form of <span class="arithmatex">\(A\)</span> when <span class="ari
 (ADI) iteration with banded solves when <span class="arithmatex">\(A\)</span> is banded. Over a finite horizon the
 Gramian is an integral of matrix exponentials, which Van Loan's block construction
 turns into a single exponential.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger problem sizes: JAX runs the
+<p>The notebook runs on a CPU. A GPU is optional, for larger problem sizes: JAX runs the
 Bartels–Stewart Schur step on the CPU, while ADI's banded solves run on the GPU.</p>
-<p><strong>You will use:</strong> <code>stx.kron_sum</code>, <code>stx.dense</code>, <code>stx.banded</code>, <code>stx.block</code>,
+<p>It uses <code>stx.kron_sum</code>, <code>stx.dense</code>, <code>stx.banded</code>, <code>stx.block</code>,
 <code>stx.selection</code>, <code>stx.expm</code>, <code>stx.ADI</code>, <code>stx.state_space.van_loan_step</code>,
 <code>stx.explain</code>, <code>stx.cost</code> and <code>stx.results</code> (<a href="../../reference/operators/">Operators</a>,
 <a href="../../reference/structures/">Structures</a>, <a href="../../reference/methods/">Methods</a>,
@@ -3181,7 +3203,7 @@ entries.</p>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>solve(K, y) |  56604001 |         681603 |    11
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>checks      |  16760034 |         560050 |    55
 </code></pre></div>
-<p><strong>What Structax did.</strong> It recognized the Kronecker sum as a Sylvester operator,
+<p>The planner recognized the Kronecker sum as a Sylvester operator,
 computed one real Schur form <span class="arithmatex">\(A = UTU^\top\)</span> (shared by both terms), and solved the
 triangular Sylvester equation in the Schur basis: <span class="arithmatex">\(O(n^3)\)</span>, about
 <span class="arithmatex">\(1.8 \times 10^8\)</span> flops in all. A dense solve with <span class="arithmatex">\(A \oplus A\)</span> would take <span class="arithmatex">\(O(n^6)\)</span>,
@@ -3245,10 +3267,10 @@ have <span class="arithmatex">\(10^{12}\)</span>.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>OK 8
 </code></pre></div>
-<p><strong>What Structax did.</strong> Eight ADI steps, each a pair of shifted tridiagonal solves
-along the rows and columns of <span class="arithmatex">\(X\)</span>, <span class="arithmatex">\(O(n^2)\)</span> work per step. The shifts came from the
-spectral bounds, and the iteration stopped once the residual met <code>rtol</code>. The whole
-solve compiles under <code>jax.jit</code>.</p>
+<p>The solve took eight ADI steps, each a pair of shifted tridiagonal solves along the rows
+and columns of <span class="arithmatex">\(X\)</span>, with <span class="arithmatex">\(O(n^2)\)</span> work per step. The shifts came from the spectral
+bounds, and the iteration stopped once the residual met <code>rtol</code>. The whole solve compiles
+under <code>jax.jit</code>.</p>
 <details class="success">
 <summary>Checked by the residual of the Lyapunov equation</summary>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">lyapunov_residual</span><span class="p">(</span><span class="n">X</span><span class="p">):</span>
@@ -3356,7 +3378,7 @@ spring, pushed by a force, over <span class="arithmatex">\(t = 2\)</span>.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>[[0.144902 0.0253  ]
 <a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a> [0.0253   0.671983]]
 </code></pre></div>
-<p><strong>What Structax did.</strong> <code>Limits(max_dense_entries=16)</code> allowed the <span class="arithmatex">\(4 \times 4\)</span> block
+<p><code>Limits(max_dense_entries=16)</code> allowed the <span class="arithmatex">\(4 \times 4\)</span> block
 matrix <span class="arithmatex">\(M\)</span> to be formed; the plan took its Schur form, evaluated the exponential
 there, and applied the selections and the second exponential as products. No
 quadrature is involved. Pushing the velocity directly makes the velocity variance
@@ -3419,11 +3441,15 @@ solves the Lyapunov equation of the first section.</p>
 <li>V. Simoncini, <em>Computational methods for linear matrix equations</em>, SIAM Rev. 58
   (2016). <a href="https://doi.org/10.1137/130912839">doi:10.1137/130912839</a></li>
 </ul>
-<p><strong>Next:</strong> <a href="../kalman-smoothing/">Kalman smoothing</a> for linear-Gaussian state-space
-models as one block-tridiagonal precision,
-<a href="../dynamical-systems-lqr/">Generalized pencils and differentiable LQR</a> for Gramian
-factors and Hankel singular values, and <a href="../poisson/">Poisson's equation</a> for another
-Kronecker sum, solved with fast transforms.</p>
+<h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../kalman-smoothing/">Kalman smoothing</a>: linear-Gaussian state-space models as one
+  block-tridiagonal precision.</li>
+<li><a href="../dynamical-systems-lqr/">Generalized pencils and differentiable LQR</a>: Gramian
+  factors and Hankel singular values.</li>
+<li><a href="../poisson/">Poisson's equation</a>: another Kronecker sum, solved with fast
+  transforms.</li>
+</ul>
 
 
 

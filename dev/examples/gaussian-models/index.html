@@ -3057,15 +3057,15 @@ that enters the evidence. Every one of them comes from the same Cholesky factor 
 <span class="arithmatex">\(P\)</span>, which is as sparse as <span class="arithmatex">\(P\)</span> itself. Ask for them in one call and Structax factors
 <span class="arithmatex">\(P\)</span> once, reads the variances off the factor by selected inversion, and never forms
 <span class="arithmatex">\(P^{-1}\)</span>. This notebook does that for a smoothing spline and for a Laplace
-approximation to a model of binary data, plots the posteriors, and checks every
-number against SciPy or a dense computation.</p>
+approximation to a model of binary data, plots the posteriors, and checks the
+results against SciPy or a dense computation.</p>
 <p>The spline below is a function decorated with <code>@stx.compute</code>, written as the
 mathematics reads: <span class="arithmatex">\(P^{-1} b\)</span>, <span class="arithmatex">\(\operatorname{diag}(P^{-1})\)</span>, draws from
 <span class="arithmatex">\(\mathcal{N}(0, P^{-1})\)</span> and <span class="arithmatex">\(\log\det P\)</span>. It returns plain arrays. Wrapped in
 <code>jax.jit</code>, its plan is chosen and compiled once, and later calls with new data reuse
 the compiled program.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for larger problem sizes.</p>
-<p><strong>You'll use:</strong> <code>stx.banded</code> (<a href="../../reference/operators/">Operators</a>); <code>stx.inv</code>,
+<p>The notebook runs on a CPU. A GPU is optional, for larger problem sizes.</p>
+<p>It uses <code>stx.banded</code> (<a href="../../reference/operators/">Operators</a>); <code>stx.inv</code>,
 <code>stx.diagonal</code>, <code>stx.sample</code> and <code>stx.logdet</code> (<a href="../../reference/queries/">Queries</a>);
 <code>@stx.compute</code> and the shared factors its plan explains
 (<a href="../../guide/planning-and-limits/">Planning and limits</a>); and
@@ -3146,7 +3146,7 @@ entries.</p>
 <a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>        logabsdet_leaf  (intermediate of the square-root factor of K)
 <a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>shapes: (10000,) (10000,) (10000, 3)
 </code></pre></div>
-<p><strong>What Structax did.</strong> One banded Cholesky factor <span class="arithmatex">\(P = LL^\top\)</span> serves all four
+<p>One banded Cholesky factor <span class="arithmatex">\(P = LL^\top\)</span> serves all four
 queries; the tree marks it <code>[shared by …]</code> once and <code>[shared]</code> after. (The explanation
 calls the queried operator <span class="arithmatex">\(K\)</span> and the right-hand side <span class="arithmatex">\(y\)</span>.) The mean is two banded
 triangular solves. The variances come from selected inversion, which computes only the
@@ -3263,7 +3263,7 @@ plan then returns the marginal variances, posterior draws and both log determina
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>log evidence ≈ -1214.18
 </code></pre></div>
-<p><strong>What Structax did.</strong> Each Newton step of <code>minimize</code> solved with the tridiagonal
+<p>Each Newton step of <code>minimize</code> solved with the tridiagonal
 Hessian by a banded Cholesky factor. After the mode, the variances, the draws and
 <span class="arithmatex">\(\log\det P\)</span> shared one factor of <span class="arithmatex">\(P\)</span>; <span class="arithmatex">\(\log\det Q\)</span> took its own. A draw
 <span class="arithmatex">\(z^\star + L^{-\top}\xi\)</span> is also the perturb-and-MAP sample: the maximizer of the log

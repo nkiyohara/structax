@@ -3114,12 +3114,12 @@ alternating normalizations. For Gaussian marginals and quadratic cost the answer
 in closed form: the Bures–Wasserstein distance between covariances. Both reduce to
 structured linear algebra, and each result below is checked against a dense
 computation.</p>
-<p><strong>You'll use:</strong> <code>stx.scaling.matrix_scaling</code> (<a href="../../reference/scaling/">Matrix scaling</a>),
-<code>stx.kron</code> and <code>stx.Limits</code> (<a href="../../reference/operators/">Operators</a>), and
-<code>Gaussian.wasserstein2_squared</code> with <code>Gaussian.condition</code>
-(<a href="../../reference/distributions/">Distributions</a>).</p>
-<p><strong>Hardware:</strong> GPU optional, recommended for larger scales. Every cell runs on a CPU
-at the sizes used here. For a finer transport grid, choose a GPU in Colab under
+<p>The notebook uses <code>stx.scaling.matrix_scaling</code>
+(<a href="../../reference/scaling/">Matrix scaling</a>), <code>stx.kron</code> and <code>stx.Limits</code>
+(<a href="../../reference/operators/">Operators</a>), and <code>Gaussian.wasserstein2_squared</code> with
+<code>Gaussian.condition</code> (<a href="../../reference/distributions/">Distributions</a>).</p>
+<p>It runs on a CPU at the sizes used here. A GPU is optional and helps only at larger
+sizes. For a finer transport grid, choose a GPU in Colab under
 <em>Runtime → Change runtime type</em> and raise <code>s</code> in the first section; the other cells
 run unchanged.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -3383,8 +3383,8 @@ Bures term factors,
 = \bigl(U_1^{1/2}U_2U_1^{1/2}\bigr)^{1/2} \otimes \bigl(V_1^{1/2}V_2V_1^{1/2}\bigr)^{1/2}\)</span>,
 and Structax finds that factorization itself. With <span class="arithmatex">\(p = 32\)</span> and <span class="arithmatex">\(q = 48\)</span> the
 covariance has <span class="arithmatex">\(1536^2\)</span> entries, and <code>stx.Limits(max_dense_entries=0)</code> confirms that
-none is formed. The status is the point of this check, so the distance is asked for
-with <code>.results</code>.</p>
+none is formed. This check reads the status, so the distance is requested with
+<code>.results</code>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="n">p</span><span class="p">,</span> <span class="n">q</span> <span class="o">=</span> <span class="mi">32</span><span class="p">,</span> <span class="mi">48</span>
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
 <a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>

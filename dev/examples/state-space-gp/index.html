@@ -3120,12 +3120,12 @@ dx = \underbrace{\begin{bmatrix} 0 &amp; 1 \\ -\lambda^2 &amp; -2\lambda \end{bm
 Between two observation times the state moves by a Gaussian step, so regression on
 <span class="arithmatex">\(T\)</span> points becomes a Kalman filter and smoother: <span class="arithmatex">\(O(T)\)</span> work instead of the <span class="arithmatex">\(O(T^3)\)</span>
 of a dense kernel matrix, for any spacing of the times. This notebook builds that
-model, checks every answer against the dense Gaussian process, and differentiates
+model, checks the results against the dense Gaussian process, and differentiates
 through it.</p>
 <p>Each call below is wrapped in <code>jax.jit</code>, so that it compiles once into one program;
 without it the same code runs eagerly, one operation at a time.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for longer series.</p>
-<p><strong>You'll use:</strong> <code>van_loan_step</code> and <code>LinearGaussianStateSpace</code> from
+<p>The notebook runs on a CPU. A GPU is optional, for longer series.</p>
+<p>It uses <code>van_loan_step</code> and <code>LinearGaussianStateSpace</code> from
 <code>stx.state_space</code>, with its <code>filter</code>, <code>smooth</code>, <code>log_likelihood</code>, <code>sample</code> and
 <code>bridge</code> (<a href="../../reference/state_space/">State-space models</a>). Each returns plain
 arrays; its <code>.results</code> returns them with a status, for the one cell below that

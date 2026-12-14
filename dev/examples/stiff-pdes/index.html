@@ -3122,8 +3122,8 @@ matrix exponential and the related functions</p>
 <p>and is free to choose its step for accuracy alone. None of these matrices is ever
 formed: each step needs only their action on a few vectors. This notebook builds the
 operator of an advection–diffusion–reaction problem on the unit square, evaluates
-those actions, and checks every step against dense SciPy.</p>
-<p><strong>You will use:</strong> <code>stx.tridiagonal_toeplitz</code>, <code>stx.banded</code>, <code>stx.kron_sum</code>,
+those actions, and checks the results against dense SciPy computations.</p>
+<p>The notebook uses <code>stx.tridiagonal_toeplitz</code>, <code>stx.banded</code>, <code>stx.kron_sum</code>,
 <code>stx.expm</code>, <code>stx.inv</code>, <code>stx.phi_action</code> with <code>stx.TaylorExp</code>, and
 <code>stx.LanczosFunction</code> and <code>stx.ArnoldiFunction</code>.</p>
 <p>The problem sizes are chosen to run in seconds on a CPU. A GPU is optional: on a

@@ -3258,13 +3258,13 @@ through which tensor decompositions are fitted and analysed. When the operator o
 the tensor is stored in factored form, both can be carried out on the factors. This
 notebook checks each result against a dense <code>einsum</code> on a small instance, and then
 repeats it at sizes where the dense object could not be stored.</p>
-<p><strong>You will use:</strong> <code>stx.einsum</code>, <code>stx.partial_trace</code>, <code>stx.kron</code>, <code>stx.cp_unfold</code>,
+<p>The notebook uses <code>stx.einsum</code>, <code>stx.partial_trace</code>, <code>stx.kron</code>, <code>stx.cp_unfold</code>,
 <code>stx.tucker_unfold</code>, <code>stx.axis_permutation</code>, <code>stx.batch</code>, <code>stx.Limits</code> and the
 <code>@stx.compute</code> decorator with its <code>plan</code>, <code>cost</code> and <code>diagram</code> (see the
 <a href="../../reference/operators/">operator</a>, <a href="../../reference/structures/">structure</a>,
 <a href="../../reference/queries/">query</a> and <a href="../../reference/planning/">planning</a>
 references).</p>
-<p><strong>Hardware: GPU optional.</strong> Every cell runs on a CPU in well under a minute. A GPU
+<p>Every cell runs on a CPU in well under a minute, and a GPU is optional. A GPU
 (in Colab, Runtime → Change runtime type) helps only if you raise the mode sizes in
 the cell <em>A CP unfolding with 3.6 × 10¹⁰ entries</em>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">reduce</span>

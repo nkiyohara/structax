@@ -3214,8 +3214,8 @@ one operator and never forms its <span class="arithmatex">\(L^2\)</span> entries
 the bilinear transform, to reproduce a fixed filter on four sequences of 4,096 steps.
 The same layer is written as a module of each framework, trained by that framework's
 optimizer, then checked step by step against the recurrence in NumPy.</p>
-<p><strong>Hardware:</strong> CPU. A GPU is optional, for longer sequences or larger meshes.</p>
-<p><strong>You will use:</strong> <code>lti_state_space</code>, <code>bilinear_step</code>, <code>state_response</code> and
+<p>The notebook runs on a CPU. A GPU is optional, for longer sequences.</p>
+<p>It uses <code>lti_state_space</code>, <code>bilinear_step</code>, <code>state_response</code> and
 <code>causal_state_space</code> from <a href="../../reference/state_space/"><code>stx.state_space</code></a>, an
 operator applied to a matrix of sequences, <code>stx.inv</code> for the inverse layer, and the
 <code>@stx.compute</code> decorator on a module's forward method.</p>
