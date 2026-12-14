@@ -10,8 +10,10 @@ _source_tokens = re.compile(r'/-|--[^\n]*|"(?:\\[\s\S]|[^"\\])*"|@\[')
 _attribute_tokens = re.compile(_source_tokens.pattern + r"|\[|\]")
 _comment_tokens = re.compile(r"/-|-/")
 _headers = re.compile(
-    r"^[ \t]*(?:(namespace|end)[ \t]+|"
-    r"((?:(?:private|protected|noncomputable)\s+)*)theorem\s+)([\w'.]+)",
+    r"^[ \t]*(?:namespace\s+([\w'.]+)"
+    # Look ahead for an optional end name without consuming the next command.
+    r"|end(?=\s+([\w'.]+))"
+    r"|((?:(?:private|protected|noncomputable)\s+)*)theorem\s+([\w'.]+))",
     re.MULTILINE,
 )
 
@@ -47,11 +49,11 @@ def _header_source(source: str) -> str:
 
 def _declared(source):
     namespaces: list[str] = []
-    for keyword, modifiers, name in _headers.findall(_header_source(source)):
-        if keyword == "namespace":
-            namespaces.append(name)
-        elif keyword == "end":
-            if namespaces and namespaces[-1] == name:
+    for opened, closed, modifiers, name in _headers.findall(_header_source(source)):
+        if opened:
+            namespaces.append(opened)
+        elif closed:
+            if namespaces and namespaces[-1] == closed:
                 namespaces.pop()
         elif "private" not in modifiers.split():
             full = name if name.startswith("Structax.") else ".".join((*namespaces, name))

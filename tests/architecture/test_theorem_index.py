@@ -22,6 +22,49 @@ def test_packaged_inventory_matches_sources_and_revision():
     assert {**document, **script["provenance"](ROOT / "lean")} == document
 
 
+def test_source_index_reads_namespace_name_on_the_next_line(tmp_path):
+    (tmp_path / "Structax.lean").write_text(
+        "namespace\n  Structax\ntheorem visible : True := trivial\nend Structax\n",
+        encoding="utf-8",
+    )
+    assert lean.theorems(tmp_path) == {"Structax.visible"}
+
+
+def test_source_index_reads_end_name_on_the_next_line(tmp_path):
+    (tmp_path / "Structax.lean").write_text(
+        """namespace Structax
+namespace Inner
+theorem inside : True := trivial
+end
+  Inner
+theorem afterInner : True := trivial
+end Structax
+""",
+        encoding="utf-8",
+    )
+    assert lean.theorems(tmp_path) == {"Structax.Inner.inside", "Structax.afterInner"}
+
+
+def test_source_index_preserves_declarations_after_anonymous_end(tmp_path):
+    (tmp_path / "Structax.lean").write_text(
+        """namespace Structax
+section
+end
+theorem visible : True := trivial
+section
+end
+private
+theorem hidden : True := trivial
+section
+end
+@[simp] theorem attributed : True := trivial
+end Structax
+""",
+        encoding="utf-8",
+    )
+    assert lean.theorems(tmp_path) == {"Structax.visible", "Structax.attributed"}
+
+
 def test_source_index_recognizes_only_public_theorems_with_attributes(tmp_path):
     (tmp_path / "Structax.lean").write_text(
         """namespace Structax
