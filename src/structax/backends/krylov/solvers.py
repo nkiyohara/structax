@@ -1303,12 +1303,15 @@ class Solvers(Recurrence):
                 directions = xp.where(reset, 0, directions)
                 images = xp.where(reset, 0, images)
                 used = xp.where(reset, zero, used)
-                frontier = xp.where(reset, r, frontier)
-            seeds = frontier if solver == "block_gmres" else r
+                # Start each cycle from the residual. Store frontier vectors as rows
+                # so set_at preserves the loop state strides during graph capture.
+                seeds = xp.where(used == zero, r.T, frontier)
+            else:
+                seeds = r.T
 
             def extend(inner):
                 j, x, r, directions, images, used, status, next_frontier = inner
-                seed = self.row(seeds.T, j)
+                seed = self.row(seeds, j)
                 z, ms = precondition(seed) if precondition else (seed, zero)
                 az, ast = action(z)
                 p, ap = z, az
@@ -1317,7 +1320,7 @@ class Solvers(Recurrence):
                         coefficients = xp.conj(directions) @ ap
                         p, ap = p - coefficients @ directions, ap - coefficients @ images
                     curvature = xp.real(xp.sum(xp.conj(p) * ap))
-                    length = xp.sqrt(xp.maximum(curvature, 0))
+                    length = xp.sqrt(xp.maximum(curvature, xp.zeros_like(curvature)))
                     resolved = (length > n * eps * self.norm(z)) & (curvature > 0)
                     overlaps = xp.conj(p) @ r
                 else:
@@ -1346,14 +1349,14 @@ class Solvers(Recurrence):
                     resolved, store, lambda: (directions, images, used)
                 )
                 status = xp.maximum(status, xp.maximum(ms, ast))
-                next_frontier = self.set_at(next_frontier.T, j, ap).T
+                next_frontier = self.set_at(next_frontier, j, ap)
                 return j + 1, x, r, directions, images, used, status, next_frontier
 
             before = used
             _, x, r, directions, images, used, status, next_frontier = self.while_loop(
                 lambda s: s[0] < count,
                 extend,
-                (zero, x, r, directions, images, used, status, xp.zeros_like(r)),
+                (zero, x, r, directions, images, used, status, self.zeros((count, n), r)),
             )
             ax, ast = self.block_action(action, x)
             r = b - ax
@@ -1374,7 +1377,7 @@ class Solvers(Recurrence):
             done,
             steps,
             status,
-            residual,
+            self.zeros((count, n), residual),
         )
         s = self.while_loop(
             lambda s: (s[0] < max_iterations) & ~xp.all(s[6]) & (s[8] == 0), outer, initial
@@ -1384,7 +1387,8 @@ class Solvers(Recurrence):
         final_images, final_status = mapper(action, s[1].T, count=count)
         error = self.lengths(original_b - final_images.T)
         done = (error <= threshold) & xp.isfinite(error) & (final_status == 0)
-        statuses = xp.maximum(final_status, xp.where(done, 0, xp.maximum(s[8], 1)))
+        failure = xp.maximum(s[8], xp.ones_like(s[8]))
+        statuses = xp.maximum(final_status, xp.where(done, 0, failure))
         statuses = xp.maximum(statuses, self.code(valid_columns, 0, 2))
         return xp.where(done[None, :], s[1], float("nan")), done, s[7], statuses
 
