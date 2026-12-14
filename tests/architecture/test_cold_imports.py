@@ -342,3 +342,123 @@ assert not type(jax.__loader__).__module__.startswith("structax.")
         check=True,
         timeout=120,
     )
+
+
+@pytest.mark.parametrize("phase", ["create_module", "exec_module"])
+def test_first_method_during_jax_import_is_registered_after_execution(phase):
+    source = """
+import sys
+from importlib.machinery import PathFinder
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+import structax as stx
+
+started, resume = Event(), Event()
+
+class PausedImport:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "jax":
+            spec = PathFinder.find_spec(fullname, path)
+            self.spec_type = type(spec)
+            self.loader, spec.loader = spec.loader, self
+            return spec
+
+    def pause(self, stage):
+        if phase == stage:
+            started.set()
+            assert resume.wait(30)
+
+    def create_module(self, spec):
+        self.pause("create_module")
+        return self.loader.create_module(spec)
+
+    def exec_module(self, module):
+        self.pause("exec_module")
+        self.loader.exec_module(module)
+        from structax import backends
+        assert backends.prng_key is None
+
+paused = PausedImport()
+sys.meta_path.insert(0, paused)
+with ThreadPoolExecutor(1) as pool:
+    future = pool.submit(__import__, "jax")
+    assert started.wait(30)
+    try:
+        method = stx.CG()
+    finally:
+        resume.set()
+    jax = future.result()
+
+assert type(jax.__spec__) is paused.spec_type
+assert jax.tree.leaves(method) == []
+assert jax.jit(lambda m, x: x)(method, 1.) == 1.
+assert not any(type(f).__module__.startswith("structax.") for f in sys.meta_path)
+"""
+    subprocess.run([sys.executable, "-c", f"phase = {phase!r}\n" + source], check=True, timeout=90)
+
+
+def test_backend_lookup_recovers_from_missing_jax():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from structax.backends import Unsupported, by_name
+
+class Unavailable:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "jax":
+            raise ModuleNotFoundError(name=fullname)
+
+blocker = Unavailable()
+sys.meta_path.insert(0, blocker)
+try:
+    by_name("jax")
+except Unsupported:
+    pass
+else:
+    raise AssertionError("JAX was available despite the blocker")
+sys.meta_path.remove(blocker)
+
+import jax
+from structax.backends.jax import JAX
+assert isinstance(by_name("jax"), JAX)
+""",
+        ],
+        check=True,
+        timeout=90,
+    )
+
+
+def test_registration_failure_warns_without_breaking_jax_import():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+import warnings
+import structax as stx
+method = stx.CG()
+from structax import backends
+
+register = backends._register
+def fail_once(backend):
+    backends._register = register
+    raise RuntimeError("injected PyTree failure")
+
+backends._register = fail_once
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    import jax
+assert sys.modules["jax"] is jax
+assert any("injected PyTree failure" in str(w.message) for w in caught)
+assert not any(type(f).__module__.startswith("structax.") for f in sys.meta_path)
+backends.by_name("jax")
+assert jax.tree.leaves(method) == []
+""",
+        ],
+        check=True,
+        timeout=90,
+    )

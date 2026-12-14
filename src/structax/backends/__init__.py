@@ -53,7 +53,7 @@ def _install_jax_trees() -> None:
     with _registration:
         if prng_key is not None:
             return
-        tree_util.register_static(jax_registration.Literal)
+        jax_registration.register_literal(tree_util)
         _register(jax_registration)
         install_result_runtime(
             ResultRuntime(
@@ -78,17 +78,17 @@ def _ensure_jax() -> None:
     except ModuleNotFoundError as exc:
         if exc.name not in ("jax", "jaxlib"):
             raise
-    else:
-        prepare_results()
-        with _registration:
-            if "jax" not in _backends:
-                _backends["jax"] = JAX()
+        return
+    prepare_results()
+    with _registration:
+        if "jax" not in _backends:
+            _backends["jax"] = JAX()
     _jax_ready = True
 
 
 def prepare_results() -> None:
     """Ensure the tree policy is installed before traversing user-defined containers."""
-    if prng_key is None and modules.get("jax") is not None:
+    if prng_key is None and jax_registration.imported():
         _install_jax_trees()
 
 
@@ -153,7 +153,7 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
         dtype = getattr(dtype, "dtype", dtype)
     if isinstance(dtype, str) and dtype == "key":
         return "key"
-    if not _jax_ready and "jax" in modules:
+    if not _jax_ready and jax_registration.imported():
         _ensure_jax()
     if prng_key is not None and getattr(dtype, "type", None) is prng_key:
         if key and getattr(value, "shape", ()) != ():
