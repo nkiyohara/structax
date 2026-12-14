@@ -1,6 +1,5 @@
 """Explaining why there is no plan."""
 
-import re
 from collections import deque
 from dataclasses import dataclass, fields, replace
 from inspect import signature
@@ -168,9 +167,9 @@ def _at_paths(missing, paths, graph):
     return tuple((path, tuple(props)) for path, props in declarations.items())
 
 
-def _describe(declarations):
+def _describe(declarations, display):
     return " and ".join(
-        f"stx.assume({path}, {', '.join('stx.' + p.name for p in props)})"
+        f"stx.assume({display[path]}, {', '.join('stx.' + p.name for p in props)})"
         for path, props in declarations
     )
 
@@ -188,12 +187,15 @@ def _valid_declarations(declarations, operators):
     return True
 
 
-def _matrix_operands(operators):
+def _matrix_operands(operators, display=None):
     """Expose the matrix interpretation of a raw rank-two einsum operand to remedy trials."""
     locations = dict(operators)
     for path, node in operators.items():
         if isinstance(node, TensorNode) and isinstance(node.value, Value) and node.value.ndim == 2:
-            locations[f"stx.dense({path}.value)"] = matrix_view(node.value)
+            key = f"stx.dense({path}.value)"
+            locations[key] = matrix_view(node.value)
+            if display is not None:
+                display[key] = f"stx.dense({display[path]}.value)"
     return locations
 
 
@@ -312,14 +314,14 @@ def _key_option(graph, query, failures):
     return None
 
 
-def _auto_option(graph, query, label):
+def _auto_option(graph, query, call):
     if (
         query.method is None
         and isinstance(query, Apply)
         and report.solve_source(graph, query) is not None
         and _trial_query(graph, query, method=Auto())
     ):
-        return f"stx.{label.rpartition(')')[0]}, method=stx.Auto())"
+        return call.remedy("stx.Auto()")
     return None
 
 
@@ -335,8 +337,8 @@ def _query_options(node, method):
     return options
 
 
-def _remedies(graph, index, paths, operators, questions):
-    query, _, _, label = questions[index]
+def _remedies(graph, index, paths, operators, questions, display):
+    query, _, _, call = questions[index]
     backend = graph.structure.backend
     original = operand(query, backend)
     source_queries = {operand(q, backend): (root, path) for q, root, path, _ in questions}
@@ -348,7 +350,6 @@ def _remedies(graph, index, paths, operators, questions):
         for i, method in enumerate(methods)
     }
     unchanged = object()
-    prefix = label.rpartition(")")[0].split(", method=")[0]
 
     def unknown_real_weight(weight):
         return (
@@ -409,7 +410,7 @@ def _remedies(graph, index, paths, operators, questions):
                 yield text, tuple(r for r in formations if r.entries <= entries)
 
     failures = tuple(_failures(graph))
-    if option := _auto_option(graph, query, label):
+    if option := _auto_option(graph, query, call):
         yield option, ()
     if option := _key_option(graph, query, failures):
         yield option, ()
@@ -426,10 +427,10 @@ def _remedies(graph, index, paths, operators, questions):
             continue
         trial = try_plan(graph.limits, group)
         if trial is None:
-            yield _describe(group), repaired
+            yield _describe(group, display), repaired
             continue
         for text, formations in dense_remedies(trial, group, below=independent_limit):
-            yield f"{_describe(group)} and {text}", (*repaired, *formations)
+            yield f"{_describe(group, display)} and {text}", (*repaired, *formations)
     if any(
         getattr(a, "weighted_terms", None) is not None and any(map(unknown_real_weight, a.weights))
         for a in operators.values()
@@ -490,13 +491,13 @@ def _remedies(graph, index, paths, operators, questions):
         suffix = f", {arguments}" if arguments else ""
         failed = try_plan(graph.limits, method=method)
         if failed is None:
-            yield f"stx.{prefix}, method={name}{suffix})", ()
+            yield call.remedy(name, suffix), ()
             if type(method) is CG:
                 for path, operator in operators.items():
                     if isinstance(
                         operator, Operator
                     ) and properties.positive_definite in properties.implied(operator.properties):
-                        if hint := operator.preconditioner_hint(path):
+                        if hint := operator.preconditioner_hint(display[path]):
                             yield hint, ()
             continue
         nested = _nested_solve(
@@ -522,13 +523,13 @@ def _remedies(graph, index, paths, operators, questions):
             if _valid_declarations(group, operators):
                 trial = try_plan(graph.limits, group, method)
                 if trial is None:
-                    yield f"{_describe(group)} with method={name}{suffix}", ()
+                    yield f"{_describe(group, display)} with method={name}{suffix}", ()
                 else:
                     for text, formations in dense_remedies(
                         trial, group, method, below=independent_limit
                     ):
                         yield (
-                            f"{_describe(group)} with method={name}{suffix} and {text}",
+                            f"{_describe(group, display)} with method={name}{suffix} and {text}",
                             formations,
                         )
 
@@ -550,18 +551,30 @@ def trial_program(graph, compile_program):
     return works
 
 
-def planning_error(graph, *, work=None):
+def _symbols(poly):
+    for powers, _ in poly.terms:
+        for atom, _ in powers:
+            if isinstance(atom, str):
+                yield atom
+            else:
+                yield from _symbols(atom.size)
+
+
+def planning_error(graph, *, work=None, names=None, context=None):
     """Describe the failed goal or the exceeded cost, with remedies that actually fit."""
-    questions = tuple(report.questions(graph))
+    questions = tuple(report.question_calls(graph, names))
     outputs = report.output_keys(graph.structure.tree)
-    operators = _matrix_operands(report.locations(graph, original_questions=questions))
+    places = report.locations(graph, original_questions=questions)
+    display = {path: report.display_path(path, names) for path in places}
+    operators = _matrix_operands(places, display)
     backend = graph.structure.backend
     paths = {operand(a, backend): path for path, a in reversed(operators.items())}
     if work is not None:
         exceeded = {}
+        reasons = []
         changes = {}
         equal_axes = []
-        for query, op, _, label in questions:
+        for query, op, _, _ in questions:
             if isinstance(query, LogDet) or report.solve_source(graph, query) is not None:
                 equal_axes.append(op.shape)
             if isinstance(query, Apply) and isinstance(query.vector, Value):
@@ -574,38 +587,33 @@ def planning_error(graph, *, work=None):
                 amount = int(cost.value) if int(cost.value) == cost.value else float(cost.value)
                 exceeded[name] = dict(formula=formula, value=amount, limit=limit)
                 changes[field] = ceil(cost.value)
+                total = f"{round(amount):,}"
+                if formula != str(amount):
+                    total = f"{formula} = {total}"
+                symbols = set(_symbols(cost.substitute(printer.dims)))
+                sizes = ", ".join(f"{k} = {n}" for k, n in printer.sizes.items() if k in symbols)
+                bindings = f" ({sizes})" if sizes else ""
+                reasons.append(
+                    f"the plan needs {total} {name.replace('_', ' ')}{bindings}; "
+                    f"Limits.max_{name} is {limit:,}"
+                )
         option, _ = _settings(graph.limits, **changes)
         options = {}
-        for (query, _, _, label), (goal, _) in zip(questions, graph.roots, strict=True):
-            if remedy := _auto_option(graph, query, label) or _key_option(
+        for (query, _, _, call), (goal, _) in zip(questions, graph.roots, strict=True):
+            if remedy := _auto_option(graph, query, call) or _key_option(
                 graph, query, graph.refusals.get(goal, ())
             ):
                 options[remedy] = None
         options[option] = None
         options = list(options)
-        labels = [q[3] for q in questions]
-        locations = list(dict.fromkeys(q[2] for q in questions))
-        reasons = []
-        for name, details in exceeded.items():
-            formula, value, limit = details["formula"], details["value"], details["limit"]
-            total = f"{round(value):,}"
-            if formula != str(value):
-                total = f"{formula} = {total}"
-            sizes = ", ".join(
-                f"{k} = {n}"
-                for k, n in printer.sizes.items()
-                if re.search(rf"(?<![a-zA-Z0-9_]){re.escape(k)}(?![a-zA-Z0-9_])", formula)
-            )
-            bindings = f" ({sizes})" if sizes else ""
-            reasons.append(
-                f"the plan needs {total} {name.replace('_', ' ')}{bindings}; "
-                f"Limits.max_{name} is {limit:,}"
-            )
+        labels = [call.label() for *_, call in questions]
+        locations = [display[path] for path in dict.fromkeys(q[2] for q in questions)]
         return PlanningError(
             ", ".join(labels),
             ", ".join(locations),
             reasons,
             options,
+            context=context,
             details=dict(
                 backend=backend,
                 query=", ".join(labels),
@@ -620,7 +628,7 @@ def planning_error(graph, *, work=None):
     index = next((i for i, (g, _) in enumerate(graph.roots) if not graph.candidates.get(g)), 0)
     root, _ = graph.roots[index]
     goal, parents = _causes(graph, root)
-    remedies = list(_remedies(graph, index, paths, operators, questions))
+    remedies = list(_remedies(graph, index, paths, operators, questions, display))
     options = list(dict.fromkeys(text for text, _ in remedies))
     refusals = graph.refusals.get(goal, ())
     if not options:
@@ -629,7 +637,8 @@ def planning_error(graph, *, work=None):
                 declarations = _at_paths(refusal.missing, paths, graph)
                 if _valid_declarations(declarations, operators):
                     options.append(
-                        f"if these properties hold, use {_describe(declarations)} and replan"
+                        f"if these properties hold, use {_describe(declarations, display)} "
+                        "and replan"
                     )
                     break
             if options:
@@ -640,29 +649,35 @@ def planning_error(graph, *, work=None):
             chosen = next((r for r in reachable if r.goal == goal), reachable[0])
             goal, refusals = chosen.goal, (chosen,)
             break
-    _, _, where, label = questions[index]
+    _, _, root_path, call = questions[index]
+    label = call.label()
+    where = display[root_path]
+    shown_paths = {subject: display[path] for subject, path in paths.items()}
     for cause in _ancestors(goal, parents):
-        path = report.path_of(_subject(cause), paths)
+        path = report.path_of(_subject(cause), shown_paths)
         if path is not None:
             where = path
             break
-    originals = report.choice_paths(graph, operators)
+    originals = {
+        subject: tuple(display[path] for path in locations)
+        for subject, locations in report.choice_paths(graph, operators).items()
+    }
 
     def label_of(refusal):
-        at = report.path_of(_subject(refusal.goal), paths) or where
-        return report.choice_text(refusal.choice_label, originals, paths, at)
+        at = report.path_of(_subject(refusal.goal), shown_paths) or where
+        return report.choice_text(refusal.choice_label, originals, shown_paths, at)
 
     def need_reason(refusal):
         reason = refusal.reason
         if refusal.need is not None:
-            path = report.path_of(_subject(refusal.need), paths)
+            path = report.path_of(_subject(refusal.need), shown_paths)
             if path:
                 return f"{reason} of {path}"
         return reason
 
     attempts = [
         dict(
-            at=report.path_of(_subject(g), paths) or where,
+            at=report.path_of(_subject(g), shown_paths) or where,
             rule=r.rule.name if r.rule else None,
             reason=need_reason(r),
             **({"choice": label_of(r)} if r.choice_label is not None else {}),
@@ -678,9 +693,9 @@ def planning_error(graph, *, work=None):
     for refusal in (*refusals, *alternatives):
         reason = need_reason(refusal)
         declarations = _at_paths(refusal.missing, paths, graph)
-        if declarations and any(p != where for p, _ in declarations):
+        if declarations and any(display[p] != where for p, _ in declarations):
             reason = "requires " + " and ".join(
-                f"{', '.join(prop.name for prop in props)} on {path}"
+                f"{', '.join(prop.name for prop in props)} on {display[path]}"
                 for path, props in declarations
             )
         if refusal.rule:
@@ -702,7 +717,7 @@ def planning_error(graph, *, work=None):
         query=label,
         where=where,
         backend=backend,
-        operators=[_describe_location(path, part) for path, part in operators.items()],
+        operators=[_describe_location(display[path], part) for path, part in operators.items()],
         attempts=attempts,
         options=options,
     )
@@ -727,6 +742,7 @@ def planning_error(graph, *, work=None):
         where,
         reasons,
         options,
+        context=context,
         details=task,
     )
 

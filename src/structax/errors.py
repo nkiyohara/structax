@@ -47,6 +47,10 @@ _KRYLOV_OPTION = re.compile(
 )
 
 
+class PlanningContext:
+    """Internal evidence for diagnosis, kept separate from the public task data."""
+
+
 class PlanningError(StructaxError):
     """No plan answers the queries under the given rules, limits and promises.
 
@@ -67,7 +71,9 @@ class PlanningError(StructaxError):
         options: Sequence[str],
         *,
         details: Mapping[str, Any] | None = None,
+        context: PlanningContext | None = None,
     ) -> None:
+        self.context = context
         self.query = query
         self.where = where
         self.missing = tuple(missing)

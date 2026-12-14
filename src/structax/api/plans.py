@@ -15,18 +15,18 @@ from ..algebra.canonical import canonicalize
 from ..backends import by_name
 from ..backends.base import Backend
 from ..backends.batching import batch_implicit
-from ..errors import PlanningError, SearchBudgetExceeded
+from ..errors import PlanningContext, PlanningError, SearchBudgetExceeded
 from ..fields import map_container
 from ..ir import Diagram, Program, Value, run
 from ..ir.layout import input_slots
 from ..ir.runtime import run_batch, validate_execution
-from ..kernels.cost import Cost, JointCost
+from ..kernels.cost import Cost, JointCost, Work
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Operator
 from ..operators.expressions import is_real
 from ..planner import report
-from ..planner.assemble import Assembled
+from ..planner.assemble import Assembled, ResourceLimit
 from ..planner.autotune import (
     StageTelemetry,
     TuningResult,
@@ -100,6 +100,29 @@ def _requested_plan(plan, objective):
     return replace(plan, objective=objective)
 
 
+@dataclass(frozen=True)
+class _PlanFailure(PlanningContext):
+    graph: GoalGraph
+    work: Work | None
+
+
+@contextmanager
+def _diagnose_plan(resolve_names):
+    """Resolve caller-specific names only on failure, outside the static plan cache."""
+    try:
+        yield
+    except PlanningError as error:
+        context = error.context
+        if not isinstance(context, _PlanFailure):
+            raise
+        graph = context.graph
+        with graph.rules.bind(by_name(graph.structure.backend)).use():
+            names = resolve_names(graph) if resolve_names else None
+            if error.details().get("no_policy") or context.work is not None:
+                error = planning_error(graph, work=context.work, names=names, context=context)
+            raise report.with_key_options(graph, error) from None
+
+
 def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
     graph = search(
         structure, rules, limits, verify_residuals=verify_residuals, default_dtype=default_dtype
@@ -109,13 +132,15 @@ def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
     except SearchBudgetExceeded:
         raise
     except PlanningError as error:
-        if error.details().get("no_policy"):
-            error = planning_error(graph)
-        elif getattr(error, "_work", None) is not None:
-            error = planning_error(graph, work=error._work)
-        explained = report.with_key_options(graph, error)
-        explained._graph = graph
-        raise explained from None
+        work = error.context.work if isinstance(error.context, ResourceLimit) else None
+        raise PlanningError(
+            error.query,
+            error.where,
+            error.missing,
+            error.options,
+            details=error.details(),
+            context=_PlanFailure(graph, work),
+        ) from None
     return Plan(structure, assembled, rules, limits)
 
 
@@ -125,8 +150,8 @@ def _diagnose_limits(graph):
     try:
         yield
     except PlanningError as error:
-        if getattr(error, "_work", None) is not None:
-            raise planning_error(graph, work=error._work) from None
+        if isinstance(error.context, ResourceLimit) and error.context.work is not None:
+            raise planning_error(graph, work=error.context.work) from None
         raise
 
 
@@ -275,7 +300,7 @@ class Plan:
             tuple(empty(r.value) for r in self._program.results[count:]),
         )
 
-    def _check_batch_work(self, count, work=None):
+    def _check_batch_work(self, count, work=None, *, resolve_names=None):
         if self.limits.max_flops is None and self.limits.max_stored_entries is None:
             return
         if work is None:
@@ -285,9 +310,8 @@ class Plan:
             measured = count * getattr(work, name)
             if limit is not None and measured > limit:
                 graph = self._assembled.graph
-                error = planning_error(graph, work=_batch_work(work, count))
-                error._graph = graph
-                raise error
+                names = resolve_names(graph) if resolve_names else None
+                raise planning_error(graph, work=_batch_work(work, count), names=names)
 
     def _batch_records(self, queries, arrays, *, flat_call=None):
         count = prod(queries.shape)
