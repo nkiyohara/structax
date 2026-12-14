@@ -1,17 +1,18 @@
 # Frameworks and backends
 
-Structax runs on JAX, PyTorch, and NumPy. The arrays you pass choose the backend: the
+Structax runs on JAX, PyTorch and NumPy. The input arrays select the backend: the
 same operators, queries and rules plan and run on JAX arrays, PyTorch tensors and NumPy
-arrays. The adapters in `structax.interop` connect it to the libraries around them:
-they turn model parameters into flat coordinates, wrap linear layers as operators, and
-convert sparse matrices and Lineax operators. Core Structax never imports an adapter,
-and each one needs only its own library.
+arrays. The adapters in `structax.interop` convert model parameters to flat
+coordinates, wrap linear layers as operators, and convert sparse matrices and Lineax
+operators. Core Structax does not import an adapter, and each adapter depends only on
+its own library.
 
-## Compiling a function that computes
+## Compiled functions
 
 `@stx.compute` turns a function that returns queries into one that returns their
-values. It stacks under each framework's compiler: Structax plans while the compiler
-traces, and the compiled program contains only the array operations of the plan.
+values. It can be placed under each framework's compiler: Structax plans while the
+compiler traces, and the compiled program contains only the array operations of the
+plan.
 
 === "JAX"
 
@@ -242,9 +243,9 @@ $F(x,\theta)=0$ uses the same idea with $F_x$ as the coefficient and
 $-F_\theta\,d\theta$ as the right-hand side. These rules differentiate the
 equations. They require a valid solution and do not retain an iteration tape.
 
-## Adapters at a glance
+## Adapter overview
 
-| Framework | Use | What it gives you | Install |
+| Framework | Entry points | Provides | Install |
 |---|---|---|---|
 | JAX PyTrees, Flax Linen | `interop.jax.pytree_coordinates(tree)`, `interop.jax.linear(fn, x)` | Flat coordinates for any PyTree of parameters (Linen's `variables["params"]` included), Jacobians and Hessians as operators, linear maps with exact adjoints | `structax` |
 | Flax NNX | `interop.flax.module_coordinates(model)`, `interop.flax.linear(module, x)` | The same for an `nnx.Module`, with `state(vector)` for `nnx.update` | `structax[flax]` |
@@ -260,13 +261,12 @@ The [interop reference](../reference/interop.md) lists every function. The
 ## Devices
 
 A plan runs on the device that holds its arrays. CI tests the JAX, PyTorch and NumPy
-backends on CPU. CUDA GPUs have been verified for JAX and PyTorch across float32, float64, complex64 and
-complex128: direct solves and log determinants, CG, MINRES and GMRES, the XTrace, XDiag
+backends on CPU. JAX and PyTorch have been tested on CUDA GPUs in float32, float64,
+complex64 and complex128 for direct solves and log determinants, CG, MINRES and GMRES, the XTrace, XDiag
 and SLQ estimators, sparse, batched, semiseparable and structured block-bidiagonal
-operators, implicit roots, sampling, and derivatives. The exception is JAX's `schur` and
-`hessenberg`, which have no CUDA implementation upstream, so on a JAX GPU, functions of
-non-Hermitian matrices and Bartels–Stewart Sylvester and Lyapunov solves do not run.
-TPUs are untested.
+operators, implicit roots, sampling and derivatives. JAX has no CUDA implementation
+of `schur` and `hessenberg`, so functions of non-Hermitian matrices and Bartels–Stewart
+Sylvester and Lyapunov solves do not run on a JAX GPU. TPUs are untested.
 
 To keep part of a program on the CPU, for example a function of a non-Hermitian matrix
 on a JAX GPU, create its arrays and run it under `jax.default_device`. A factorization
@@ -294,21 +294,14 @@ True True
 
 Move a result to another device with `jax.device_put`.
 
-## Backend rules
+## Backend selection
 
-- **The arrays choose the backend.** JAX arrays plan and run with JAX, PyTorch tensors
-  with PyTorch. A NumPy array is taken as a JAX input, except inside
-  `stx.use_backend("numpy")`.
-- **One backend per plan.** An expression that mixes arrays of two backends is
-  refused with "Cannot mix array backends".
-- **Precision is yours.** JAX computes in float32 unless you enable
-  `jax_enable_x64`; the examples that need double precision enable it. On NVIDIA Ampere and newer GPUs, JAX also
-  defaults `float32` and `complex64` matrix products to TF32; set
-  `jax_default_matmul_precision` to `"highest"` when you want full single-precision
-  accuracy in matmul-based plans.
-- **Derivatives follow the backend.** JAX transformations (`jit`, `vmap`, `grad`, `jvp`)
-  and `torch.autograd` receive the same derivative rules (see
-  [Derivatives](derivatives.md)). NumPy has no derivatives.
+| Aspect | Behavior |
+|---|---|
+| Selection | JAX arrays plan and run with JAX, PyTorch tensors with PyTorch. A NumPy array is treated as a JAX input, except inside `stx.use_backend("numpy")`. |
+| Mixed inputs | An expression that mixes arrays of two backends is refused with "Cannot mix array backends". |
+| Precision | JAX computes in float32 unless `jax_enable_x64` is enabled; the examples that need double precision enable it. On NVIDIA Ampere and newer GPUs, JAX also defaults `float32` and `complex64` matrix products to TF32. Set `jax_default_matmul_precision` to `"highest"` for full single-precision accuracy in plans based on matrix products. |
+| Derivatives | JAX transformations (`jit`, `vmap`, `grad`, `jvp`) and `torch.autograd` receive the same derivative rules; see [Derivatives](derivatives.md). NumPy plans have no derivatives. |
 
 ### NumPy
 
@@ -526,9 +519,9 @@ print(J.shape, bool(loss(model, X, y) < before))
     np.testing.assert_allclose(step, np.linalg.solve(dense_H, g), rtol=1e-6, atol=1e-9)
     ```
 
-The parameters are float64 because CG is held to its tolerance: with float32 parameters
-a tight `rtol` cannot be met: the status says `NOT_CONVERGED`, and `errors="raise"`
-raises. `interop.flax.linear`
+The parameters are float64 because CG is held to its tolerance. With float32
+parameters a tight `rtol` cannot be met, the status is `NOT_CONVERGED`, and
+`errors="raise"` raises. `interop.flax.linear`
 wraps a linear NNX module, such as an `nnx.Conv` or an `nnx.Linear` with
 `use_bias=False`, as an operator.
 
@@ -634,7 +627,7 @@ wraps 2D COO, CSR and CSC tensors and keeps their device, dtype and gradients; p
 `structax.interop.lineax.from_lineax` keeps the structure of Lineax matrices,
 diagonals, tridiagonals and their sums, products and scalings, and turns the symmetric
 and positive semidefinite tags into promises. `to_lineax` goes the other way: a Lineax
-solver applies the Structax plan for `K @ x`, never forms `K` beyond `limits`, and
+solver applies the Structax plan for `K @ x`, does not form `K` beyond `limits`, and
 works under `jax.grad`. The result carries tags from the promises on `K`.
 
 ```python
@@ -673,21 +666,20 @@ solves the same system with both libraries.
 
 ## GPU execution
 
-Structax compiles plans to standard JAX and PyTorch array primitives, so the same code
-runs on CPU or GPU without changes once a CUDA-enabled JAX or PyTorch build is installed
-(for JAX, `pip install "jax[cuda12]" structax`; Structax depends only on `jax` and leaves
-an existing GPU/TPU installation untouched).
+Plans compile to standard JAX and PyTorch array primitives, so the same code runs on
+CPU or GPU once a CUDA-enabled JAX or PyTorch build is installed (for JAX,
+`pip install "jax[cuda12]" structax`). Structax depends only on `jax` and does not
+replace an existing GPU or TPU installation.
 
-Two structural advantages become especially pronounced on GPU:
+Two properties of structured plans matter most on a GPU. Device memory limits the
+size of a dense matrix: a float64 matrix of order $n \approx 75{,}000$ fills 48 GB.
+With `Limits(max_dense_entries=0)` or a small cap, the plan does not form the full
+matrix. Associative prefix scans, such as
+`LinearGaussianStateSpace.filter(y, parallel=True)`, reduce the sequential depth from
+$O(T)$ to $O(\log T)$.
 
-- **VRAM bounds.** Dense float64 matrices exhaust 48 GB VRAM around $n \approx 75{,}000$.
-  With `Limits(max_dense_entries=0)` (or a small cap), Structax never forms the ambient matrix.
-- **Parallel scans.** Associative prefix scans such as
-  `LinearGaussianStateSpace.filter(y, parallel=True)` reduce depth from $O(T)$ to $O(\log T)$
-  and saturate GPU cores.
-
-Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (median of
-15 calls, with backward-error checks included):
+The following timings were measured on one NVIDIA RTX 6000 Ada (48 GB) in float64
+after JIT compilation, as the median of 15 calls including the backward-error checks.
 
 | Problem | Size | Structax | Baseline on GPU |
 |---|---|---|---|
@@ -698,14 +690,25 @@ Measured on one NVIDIA RTX 6000 Ada (48 GB) in float64 after JIT compilation (me
 | 2D 5-point Laplacian solve (`Limits(max_dense_entries=0)`) | $n = 1{,}000{,}000$ ($1000^2$) | 3.5 ms (exact DST) | 141 ms (matrix-free CG) |
 | `LinearGaussianStateSpace.filter` ($d = 4$, `parallel=True`) | $T = 32{,}768$ | 9.0 ms | 3,891 ms (sequential scan, 430×) |
 
-**Current JAX CUDA caveat:** JAX does not yet ship CUDA lowerings for `schur` or
-`hessenberg`. Non-Hermitian matrix functions (Schur–Parlett), Bartels–Stewart Sylvester
-and Lyapunov solves, and generalized Schur pencils therefore run on CPU under JAX; all
-Cholesky, Hermitian eigensolvers, Krylov iterations, sketches, transforms, sparse
-factorizations, parallel scans, sampling and derivatives run natively on GPU.
+JAX does not provide CUDA lowerings for `schur` or `hessenberg`. Under JAX,
+non-Hermitian matrix functions (Schur–Parlett), Bartels–Stewart Sylvester and Lyapunov
+solves and generalized Schur pencils therefore do not run on a GPU; place them on the
+CPU as described in [devices](#devices). Cholesky
+factorizations, Hermitian eigensolvers, Krylov iterations, sketches, transforms,
+sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 
 ## Lean
 
-`structax.interop.lean.prove(plan)` assembles a Lean 4 certificate for a plan,
-with the theorems of its rules and the premises it rests on.
-[Lean proofs](../concepts/lean-proofs.md) shows how to check one.
+`structax.interop.lean` relates plans to Lean 4 theorems. It needs no extra package,
+and ordinary planning and execution do not use it. It provides three kinds of
+evidence, described in [verification paths](../concepts/lean-proofs.md#verification-paths).
+
+| Evidence | Entry points | Status in v0.4.0 |
+|---|---|---|
+| Offline audit of a plan's proof obligations | `lean.prove(plan)` | Exports Lean source; compiling it checks the certificates |
+| Exact agreement of a frozen program with its query | `CheckedActions`, `CheckedWoodburySolve`, `CheckedWoodburyPair` | Experimental; NumPy dense actions and real Woodbury solves |
+| Conditional error bounds evaluated at run time | `CheckedDiagonalSolve`, `CheckedPlan`, `lean.plan` | Experimental; real NumPy diagonal solves and diagonal products |
+
+The checkers run Lean when they are constructed and require a built Lean project.
+Their results rest on the trust assumptions listed in
+[Lean proofs](../concepts/lean-proofs.md#trust-assumptions).

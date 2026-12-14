@@ -1,11 +1,11 @@
 # Derivatives
 
 The derivative of a query is the derivative of the quantity it names, written as
-further queries on the same operator. Structax never differentiates through a
+further queries on the same operator. Structax does not differentiate through a
 factorization or an iteration, except the chosen root of a sample: the derivative of a
 solve is an adjoint solve with the factors the plan already holds. Directions that break a promised property are outside
 the mathematical derivative contract, though forward and reverse mode remain transposes
-on every direction and derivative rules never apply an operand's promise to its
+on every direction and derivative rules do not apply an operand's promise to its
 variation.
 
 The default [planning objective](planning-and-limits.md#choosing-the-optimization-objective)
@@ -273,7 +273,7 @@ the directions outside the subspace are projected out; at early breakdown, and f
 zero right-hand side, whose held subspace is empty, that loss can be large. Primal
 convergence alone does not certify that the derivative has converged: when you need
 derivatives in more directions, take more steps. The small projection may be formed
-under `Limits(max_dense_entries=0)`; $A$ never is.
+under `Limits(max_dense_entries=0)`; $A$ is not formed.
 
 `stx.phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))` differentiates through the
 block Fréchet identity

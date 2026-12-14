@@ -1,11 +1,15 @@
 # Results and failures
 
-Every answer is checked. A failure never returns a plausible wrong number: by default
-its value is NaN, and [`stx.results`](../reference/planning.md) tells you why, with a
-status and diagnostics such as the backward error of a solve or the iteration count of
-a named method.
+Every answer carries a status. With the default `verify_residuals=True`, a direct
+solve is accepted only when its backward-error estimate is at most the tolerance
+$\tau(n, \mathrm{dtype})$ defined [below](#what-a-solve-checks), and a named iteration
+only when it meets its own stopping tolerance. By default a failed floating-point or
+complex answer is returned as NaN. [`stx.results`](../reference/planning.md) returns
+the status and diagnostics, such as the backward error of a solve or the iteration
+count of a named method. An accepted solve has a small backward error. Its forward
+error can still be large when the matrix is ill conditioned.
 
-## Two ways to read an answer
+## Values and results
 
 `stx.compute` returns the arrays, shaped like the queries you passed: a tuple for a
 tuple, a dict for a dict. `stx.results` takes the same queries and returns a
@@ -77,23 +81,23 @@ $\|Ax\|_2$ in place of $M\|x\|_2$. These implications assume exact arithmetic
 and the stated structural promises. A loose upper bound cannot justify acceptance.
 A zero numerator and denominator give zero.
 
-The default direct check measures the **returned** solution in working
+The default direct check measures the returned solution in working
 precision. Let $n$ be the larger matrix dimension and $\epsilon$ the machine
 epsilon of the returned dtype. For $n>0$ the acceptance policy is
 
 $$
 \frac{\eta}{8n\epsilon}+\frac{\eta}{\sqrt{\epsilon}}\leq 1
 \quad\Longleftrightarrow\quad
-\eta \leq \tau(n) = \frac{8n\epsilon}{1+8n\sqrt{\epsilon}}.
+\eta \leq \tau(n, \mathrm{dtype}) = \frac{8n\epsilon}{1+8n\sqrt{\epsilon}}.
 $$
 
 The first term allows for roundoff accumulating with dimension. The
 second asks for about half the significand bits of relative accuracy in
 the measured residual. At this scale $\eta^2\leq\epsilon$. Adding the two
 fractions enforces both requirements and avoids switching policies at
-a particular dimension. The cutoff is close to $8n\epsilon$ when
-$8n\sqrt{\epsilon}\ll1$ and increases smoothly toward $\sqrt{\epsilon}$.
-At $n=0$ it is zero.
+a particular dimension. The cutoff increases monotonically with $n$. It is
+close to $8n\epsilon$ when $8n\sqrt{\epsilon}\ll1$ and increases smoothly toward
+$\sqrt{\epsilon}$. At $n=0$ it is zero.
 
 Execution and the program check use the same cutoff rounded to the real
 component dtype. Adjacent dimensions can share a cutoff. The limit stays
@@ -102,7 +106,7 @@ with $\eta=1$. This is an acceptance policy. It neither bounds the
 roundoff of every solver nor predicts the forward error. A loose lower
 norm estimate or cancellation may still leave a column unresolved.
 
-Direct least squares uses the same dimensionless cutoff for **stationarity**.
+Direct least squares uses the same dimensionless cutoff for stationarity.
 It compares $\|B r\|_2/(M\|x\|_2+\|b\|_2)$ to the cutoff. Ordinarily
 $B=A^\mathsf{H}/M$ with $M$ the operator norm estimate. With a singular
 value cutoff, $B=U_\mathrm{kept}^\mathsf{H}$ and $M=\sigma_\mathrm{max}$.
@@ -142,7 +146,7 @@ answer built from several parts takes the worst status of its parts.
 | `UNRESOLVED` | Not confirmable in this precision: near-singular, cancelled or non-finite | More precision, or reformulate |
 | `VIOLATED` | A promise, or a requirement of the query, is false for these values | Fix the model or the promise |
 
-## Failing loudly or quietly
+## Masking and raising
 
 `errors=` chooses what `stx.compute` does with a failed answer.
 
@@ -220,7 +224,7 @@ UNRESOLVED True
 `mode="assert"` uses PyTorch assertions or a JAX debug callback. PyTorch's eager
 `torch.func.grad` and `torch.func.jvp` also check the status.
 
-## Each failure in one example
+## Examples of each failure status
 
 ### VIOLATED
 
@@ -287,12 +291,12 @@ print(x.status_name, int(x.diagnostics.iterations))
 NOT_CONVERGED 1
 ```
 
-In a training loop, this is the difference between a step that is skipped and weights
-that silently fill with NaN or with a half-converged update.
+In a training loop, the status lets the caller skip a step instead of applying NaN
+or a partially converged update to the weights.
 
 ## Promises
 
-A property such as `stx.positive_definite` is a promise about values the planner never
+A property such as `stx.positive_definite` is a promise about values the planner does not
 reads. Pass it when you build a leaf, as in `stx.dense(M, stx.positive_definite)`, or
 add it to any expression with `stx.assume(K, ...)`. A plan reports which promises it
 checks and which it uses unchecked: `plan.verified` and `plan.relied_on` are tuples of
@@ -343,13 +347,13 @@ as in `s * stx.identity(n)` inside `jax.grad`, carries no sign, so the sum it si
 is not known to be positive definite. Write such a term as
 `stx.positive_scalar(s) * stx.identity(n)`, or as
 `stx.diag(jnp.full(n, s), stx.positive_definite)`, to promise it.
-[Damping you differentiate](curvature.md#damping-you-differentiate) shows the refusal
+[Differentiable damping](curvature.md#differentiable-damping) shows the refusal
 this avoids.
 
-If you start from a concrete dense array and want to know which structure and promises
-fit it, `stx.suggest_structure(array)` inspects its entries and suggests builders for
-you to check; see [starting from an array](planning-and-limits.md#starting-from-an-array).
-The planner itself never inspects entries.
+To find which structure and promises fit an existing dense array,
+`stx.suggest_structure(array)` inspects its entries and suggests builders to check;
+see [starting from an array](planning-and-limits.md#starting-from-an-array).
+The planner itself does not inspect entries.
 
 ## Types
 

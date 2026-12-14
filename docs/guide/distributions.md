@@ -3,8 +3,8 @@
 `structax.distributions` gives multivariate Gaussian and Student-t distributions whose
 covariance, precision or scale is any Structax operator. Densities, means, variances,
 draws and conditioning become queries on that operator, so they get the plan its
-structure allows: a diagonal plus low-rank covariance is never formed, and a Kronecker
-precision is factored one factor at a time. Core Structax never imports this module.
+structure allows: a diagonal plus low-rank covariance is not formed, and a Kronecker
+precision is factored one factor at a time. Core Structax does not import this module.
 
 ## Gaussian densities
 
@@ -12,7 +12,7 @@ precision is factored one factor at a time. Core Structax never imports this mod
 the covariance and defaults to zero mean. `log_prob` asks for $(x - \mu)^\mathsf{T} K^{-1} (x - \mu)$ and $\log\det K$ in one
 plan, so both read the same factorization. Here the covariance is a diagonal plus a
 rank-5 term, and the plan uses the Woodbury identity and the matrix determinant lemma
-with a 5 × 5 Cholesky factor; the 200 × 200 matrix is never formed.
+with a 5 × 5 Cholesky factor; the 200 × 200 matrix is not formed.
 
 ```python
 import jax
@@ -62,10 +62,10 @@ $(\ldots, n)$, on the constructor or on `log_prob`, `whiten` and `unwhiten`. The
 `log_prob` asks, so `stx.plan(model.log_prob_terms(x)).explain()` shows the plan before
 it runs.
 
-`from_covariance` and `from_precision` promise the operator positive definite unless
-the rules already infer it. The promise is the user's (see
-[contracts](../concepts/contracts.md)): a covariance that is not positive
-definite gives `VIOLATED` and NaN where a Cholesky factorization confirms it.
+`from_covariance` and `from_precision` promise that the operator is positive definite
+unless the rules already infer it. The caller is responsible for this promise (see
+[contracts](../concepts/contracts.md)): a covariance that is not positive definite
+gives `VIOLATED` and NaN where a Cholesky factorization checks it.
 
 ## Precision form and factor reuse
 
