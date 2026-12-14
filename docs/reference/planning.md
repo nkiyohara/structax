@@ -166,9 +166,8 @@ hold it. Every inexact answer marked `OK` is finite.
 the queries that share it; every rule name is a row of
 [Rules and theorems](../concepts/rules-and-theorems.md). `stx.cost` prices the same plan
 per stage, and `Plan.diagram()` or `ComputeFunction.diagram(...)` draws its kernels.
-`Plan.program()` or `ComputeFunction.program(...)` prints the same program as SSA text.
-The text is experimental and for display only. It has no parser, and a hash of it is
-not a verification fingerprint.
+`Plan.program()` or `ComputeFunction.program(...)` prints the same program as
+experimental, display-only SSA text; `ProgramText` below states what it promises.
 
 ::: structax.explain
     options:

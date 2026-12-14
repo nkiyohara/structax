@@ -203,8 +203,8 @@ class _ComputePolicy(Generic[_P]):
 
         All arguments go to the builder, and the inputs are labelled with the names of
         its parameters. For the ``checks``, ``derivative`` and label options, call
-        `program` on the plan, ``self.plan(...).program(...)``. The text has no parser
-        or round trip, and a hash of it is not a verification fingerprint.
+        `Plan.program` on the plan, ``self.plan(...).program(...)``, which also states
+        what the text does and does not promise.
 
         Examples:
             >>> @stx.compute

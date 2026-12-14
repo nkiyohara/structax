@@ -181,14 +181,12 @@ def orthonormal(matrix: Array) -> Operator:
             when the operator is built.
 
     Examples:
-        A solve with a square orthonormal matrix is an application of its adjoint:
+        A solve with a square orthonormal matrix is the application of its adjoint:
 
         >>> Q = stx.orthonormal(np.array([[0.0, -1.0], [1.0, 0.0]]))
-        >>> print(stx.compute(stx.solve(Q, np.array([1.0, 2.0]))))
-        [ 2. -1.]
-        >>> print(stx.explain(stx.solve(Q, np.array([1.0, 2.0])), brief=True))
-        apply(K, y)
-          apply_leaf  (K)
+        >>> b = np.array([1.0, 2.0])
+        >>> print(stx.compute(stx.solve(Q, b)), stx.compute(Q.H @ b))
+        [ 2. -1.] [ 2. -1.]
     """
     matrix = array_input(matrix, 2)
     if int(matrix.shape[0]) < int(matrix.shape[1]):
@@ -726,9 +724,11 @@ def banded(bands: Sequence[Array], offsets: Sequence[int], *properties: Property
         *properties: Promises about the matrix.
 
     Examples:
+        The symmetric tridiagonal matrix tridiag(−1, 2, −1):
+
         >>> bands = (2 * np.ones(4), -np.ones(3), -np.ones(3))
-        >>> L = stx.banded(bands, (0, -1, 1), stx.positive_definite)
-        >>> print(np.round(stx.compute(stx.solve(L, np.array([1.0, 0.0, 0.0, 1.0]))), 4))
+        >>> T = stx.banded(bands, (0, -1, 1), stx.positive_definite)
+        >>> print(np.round(stx.compute(stx.solve(T, np.array([1.0, 0.0, 0.0, 1.0]))), 4))
         [1. 1. 1. 1.]
     """
     bands = tuple(array_input(band, 1) for band in bands)

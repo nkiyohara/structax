@@ -292,12 +292,11 @@ $n^3 / 3 \approx 2.7 \times 10^9$ flops. Most of the `checks` stage is the resid
 of the solve, which the default `verify_residuals=True` enables and
 [results and failures](guide/results-and-failures.md#what-a-solve-checks) defines.
 `.diagram(...)` draws the program as a graph of kernels, and `.program(...)` prints it
-as SSA text, one kernel instruction per line. The text omits the check instructions;
-`gaussian_terms.plan(K, y).program(checks="full")` includes them, and `.save(path)`
-writes the text to a file. The SSA text is an experimental display: it has no parser,
-and a hash of it is not a verification fingerprint.
+as SSA text, one kernel instruction per line, with the check instructions omitted;
+`gaussian_terms.plan(K, y).program(checks="full")` includes them.
 [Planning and limits](guide/planning-and-limits.md#the-program-as-text) shows an
-example, and [how it works](concepts/how-it-works.md) explains how the plan is chosen.
+example and states the scope of this experimental display, and
+[how it works](concepts/how-it-works.md) explains how the plan is chosen.
 
 ## When there is no cheap plan
 

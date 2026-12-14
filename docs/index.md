@@ -88,10 +88,9 @@ describes. The same decorators work under `torch.compile` for PyTorch tensors, a
 
 A plan can be inspected before it runs. `plan.explain()` prints the rule chosen for
 each query, `plan.cost()` the work of each stage, `plan.diagram()` draws the program as
-a graph of kernels, and `plan.program()` prints it as SSA text. The SSA text omits the
-check instructions unless `checks="full"` is given, and `.save(path)` writes it to a
-file. It is an experimental display: it has no parser, and a hash of it is not a
-verification fingerprint.
+a graph of kernels, and `plan.program()` prints it as experimental, display-only SSA
+text, as described in
+[planning and limits](guide/planning-and-limits.md#the-program-as-text).
 
 ## Performance
 

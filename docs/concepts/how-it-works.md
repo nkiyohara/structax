@@ -544,8 +544,8 @@ program(d: f64[n], U: f64[n, m], y: f64[n]) {  # n=200, m=5
 Register `%14` is the product that forms the core, `%16` its Cholesky factorization,
 and `%23` and `%34` the two outputs. The first line records that the check
 instructions are omitted, as they are by default; `plan.program(checks="full")`
-includes them. The text is an experimental display with no parser, and a hash of it
-is not a verification fingerprint.
+includes them. [Planning and limits](../guide/planning-and-limits.md#the-program-as-text)
+describes the options and the scope of this experimental display.
 
 ## 5. Execution and checks
 

@@ -5,9 +5,10 @@ The API reference renders the Google-style `Examples:` section of a docstring un
 holding `np` for NumPy and `stx` for Structax, as the reference assumes. JAX runs in
 its default 32-bit mode, as in a new session, and the working directory is an empty
 temporary directory. What an example prints must match the lines that follow each `>>>`
-statement, with `...` matching any text and runs of whitespace compared as one space.
-A docstring has `>>>` lines only in its `Examples:` section, that section comes last,
-and it holds at least one statement.
+statement, with `...` matching any text and runs of whitespace compared as one space;
+`True` does not match an expected `1`. An example skipped by a `# doctest: +SKIP`
+directive counts as a failure. A docstring has `>>>` lines only in its `Examples:`
+section, that section comes last, and it holds at least one statement.
 """
 
 import ast
@@ -28,7 +29,7 @@ SOURCE = ROOT / "src" / "structax"
 HEADER = re.compile(r"^Examples:[ \t]*$", re.M)
 SECTION = re.compile(r"^[A-Z][A-Za-z ]*:[ \t]*$", re.M)
 PROMPT = re.compile(r"^[ \t]*>>>", re.M)
-FLAGS = doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE
+FLAGS = doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE | doctest.DONT_ACCEPT_TRUE_FOR_1
 
 # The public names whose reference entries carry an example. Removing one is a
 # documentation change that this set makes explicit.
@@ -142,10 +143,18 @@ def examples(doc: Docstring) -> str:
 
 
 def run(doc: Docstring) -> tuple[doctest.TestResults, str]:
-    """Run the examples of `doc` and return the doctest counts and report."""
+    """Run the examples of `doc` and return the doctest counts and report.
+
+    A skipped example is counted as attempted and failed, so a section whose examples
+    are all skipped does not pass.
+    """
     test = doctest.DocTestParser().get_doctest(
         examples(doc), {"np": np, "stx": stx, "__name__": "__main__"}, doc.name, str(doc.path), 0
     )
+    skipped = [e for e in test.examples if e.options.get(doctest.SKIP)]
+    if skipped:
+        lines = ", ".join(str(e.lineno + 1) for e in skipped)
+        return doctest.TestResults(len(skipped), len(test.examples)), f"skipped example: {lines}"
     report = io.StringIO()
     x64 = jax.config.jax_enable_x64
     jax.config.update("jax_enable_x64", False)
@@ -217,6 +226,35 @@ def unprinted():
     """
 
 
+def skipped():
+    """Skip the only example.
+
+    Examples:
+        >>> print(1 + 1)  # doctest: +SKIP
+        3
+    """
+
+
+def partly_skipped():
+    """Skip one example of two.
+
+    Examples:
+        >>> print(2)
+        2
+        >>> print(1 + 1)  # doctest: +SKIP
+        3
+    """
+
+
+def boolean():
+    """Expect 1 where the value is True.
+
+    Examples:
+        >>> 1 == 1
+        1
+    """
+
+
 def misplaced():
     """Show a prompt in prose.
 
@@ -262,6 +300,9 @@ def test_nested_docstrings_are_found(sample):
         "sample.broken",
         "sample.raises",
         "sample.unprinted",
+        "sample.skipped",
+        "sample.partly_skipped",
+        "sample.boolean",
         "sample.misplaced",
         "sample.trailing",
         "sample.empty",
@@ -273,11 +314,20 @@ def test_a_correct_example_passes(sample):
     assert counts == (0, 1) and report == ""
 
 
-@pytest.mark.parametrize("name", ["sample.broken", "sample.raises", "sample.unprinted"])
+@pytest.mark.parametrize(
+    "name", ["sample.broken", "sample.raises", "sample.unprinted", "sample.boolean"]
+)
 def test_a_broken_example_fails(sample, name):
     counts, report = run(sample[name])
     assert counts.failed == 1
     assert "Failed example" in report
+
+
+@pytest.mark.parametrize("name,attempted", [("sample.skipped", 1), ("sample.partly_skipped", 2)])
+def test_a_skipped_example_fails(sample, name, attempted):
+    counts, report = run(sample[name])
+    assert counts == (1, attempted)
+    assert report.startswith("skipped example: ")
 
 
 @pytest.mark.parametrize(
