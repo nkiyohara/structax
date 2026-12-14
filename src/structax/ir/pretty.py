@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Sequence
-from itertools import count
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from functools import cached_property
+from html import escape
+from itertools import chain, count
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -251,11 +256,40 @@ def _dimension_groups(body, equal_axes=()):
     return {name: root(name) for name in parent}
 
 
+def _numbered_names(prefix, reserved, start=0):
+    for i in count(start):
+        name = f"{prefix}{i}"
+        if name not in reserved:
+            yield name
+
+
+def unique_input_names(names, *, arguments=None):
+    """Prefer direct builder arguments and keep suffixes clear of later labels."""
+    arguments = arguments or {}
+    result = list(names)
+    for i, name in arguments.items():
+        result[i] = name
+    reserved = set(result)
+    used = {"_"}  # A discarded instruction result.
+    suffixes = {}
+    remaining = (i for i in range(len(result)) if i not in arguments)
+    for i in chain(arguments, remaining):
+        name = result[i]
+        if name in used:
+            if name not in suffixes:
+                suffixes[name] = _numbered_names(f"{name}_", reserved, start=2)
+            result[i] = next(suffixes[name])
+        used.add(result[i])
+    return result
+
+
 class ProgramPrinter:
-    def __init__(self, inputs, names=None, body=(), *, equal_axes=()):
-        self.variables = {v: f"x{i}" for i, v in enumerate(inputs)}
-        self.ids = count()
-        self.params = count()
+    def __init__(self, inputs, names=None, body=(), *, equal_axes=(), input_names=None):
+        labels = value_labels(input_names, len(inputs), "input")
+        self.variables = dict(zip(inputs, unique_input_names(labels), strict=True))
+        reserved = set(self.variables.values())
+        self.ids = _numbered_names("%", reserved)
+        self.params = _numbered_names("p", reserved)
         self.dims = {}
         self.sizes = {}
         for name in names or ():
@@ -338,7 +372,7 @@ class ProgramPrinter:
                 continue
             for v in ins.outputs:
                 if v in view.visible:
-                    self.variables[v] = f"%{next(self.ids)}"
+                    self.variables[v] = next(self.ids)
             lhs = ", ".join(self.variables.get(v, "_") for v in ins.outputs)
             args = []
             for v in ins.inputs:
@@ -363,7 +397,7 @@ class ProgramPrinter:
 
     def region(self, region, view, indent=""):
         for v in region.params:
-            self.variables[v] = f"p{next(self.params)}"
+            self.variables[v] = next(self.params)
         params = ", ".join(self.typed(v, view) for v in region.params)
         lines = [f"region({params}) {{", *self.body(view, indent + "  ")]
         values = self.value(region.results)
@@ -389,6 +423,45 @@ def program_view(program, show_checks):
     return _View(program.body, results, diagnostics, show_checks)
 
 
+@dataclass(frozen=True, repr=False)
+class ProgramText:
+    """Experimental, display-only SSA from `Plan.program()` or `ComputeFunction.program(...)`.
+
+    The text has no stable syntax, parser or round-trip guarantee. Never use a hash
+    of the displayed SSA as a verification fingerprint. The saved header identifies
+    the original plan for reference only.
+    """
+
+    source: str
+    _reference: Callable[[], tuple[str, str]] = field(compare=False)
+
+    @cached_property
+    def _header(self) -> str:
+        version, fingerprint = self._reference()
+        return f"// structax {version}\n// plan fingerprint: {fingerprint}\n"
+
+    def __str__(self) -> str:
+        return self.source
+
+    def __repr__(self) -> str:
+        return f"ProgramText(lines={len(self.source.splitlines())})"
+
+    def _repr_html_(self) -> str:
+        return f"<pre>{escape(self.source)}</pre>"
+
+    def _repr_markdown_(self) -> str:
+        fence = "```"
+        while fence in self.source:
+            fence += "`"
+        return f"{fence}text\n{self.source}\n{fence}"
+
+    def save(self, path: str | os.PathLike[str]) -> Path:
+        """Write UTF-8 text with a reference header to any path and return it."""
+        dest = Path(path)
+        dest.write_text(self._header + self.source + "\n", encoding="utf-8")
+        return dest
+
+
 def format_program(
     program: Program,
     *,
@@ -401,15 +474,11 @@ def format_program(
 
     Optional names label symbolic input dimensions in order of first appearance.
     Axes tied by a contraction or a non-broadcast elementwise operation share a name.
+    Repeated input labels receive numeric suffixes. Registers and region parameters
+    skip names already used by inputs.
     """
-    printer = ProgramPrinter(program.inputs, names, program.body)
+    printer = ProgramPrinter(program.inputs, names, program.body, input_names=input_names)
     view = program_view(program, show_checks)
-    if input_names is not None:
-        printer.variables.update(
-            zip(
-                program.inputs, value_labels(input_names, len(program.inputs), "input"), strict=True
-            )
-        )
     labels = value_labels(output_names, len(program.results), "output")
     params = ", ".join(printer.typed(v, view) for v in program.inputs)
     header = f"program({params}) {{"
