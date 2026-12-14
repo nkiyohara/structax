@@ -25,7 +25,7 @@ from ..calculus.residual import original_action
 from ..egraph.operator_egraph import OperatorEGraph
 from ..errors import MissingQueryKey, PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
-from ..ir import Builder, Output, Region, Value, ask, guard
+from ..ir import Builder, Instruction, Output, Region, Value, ask, guard
 from ..ir.program import deepest_repeats, instructions
 from ..ir.trace import current, estimated_seconds, fragment, live, operand_bytes, variation
 from ..kernels import Poly, Work
@@ -44,6 +44,7 @@ from ..queries import (
     LeastSquares,
     Norm,
     QuadraticForm,
+    Query,
     TensorEntries,
     action_shape,
     action_signature,
@@ -63,6 +64,7 @@ from .goals import (
     CandidateCost,
     Form,
     GoalGraph,
+    Operand,
     Refusal,
     RewriteStep,
     answer_call,
@@ -321,6 +323,21 @@ class _FormationBudget:
 
     def allowing(self, entries: int):
         return self if entries <= self.dense_entry_limit else _FormationBudget(entries)
+
+
+@dataclass(frozen=True, slots=True)
+class _AnswerRoute:
+    """Inputs and instructions needed to answer one representation of a goal."""
+
+    goal: Answer
+    params: tuple[Value, ...]
+    query: Query
+    statuses: tuple[Value, ...]
+    settings: Operand | None
+    prefix: tuple[Instruction, ...] = ()
+    holes: tuple = ()
+    flat_shape: tuple | None = None
+    factory: PreconditionerChoice | None = None
 
 
 class _Search:
@@ -1198,8 +1215,46 @@ class _Search:
             yield from answers(replace(query, method=method))
 
     def _answer_with_method(self, goal, params, query, *, original=False):
-        query, statuses = split_guards(query)
-        structured_query = query
+        structured_query, statuses = split_guards(query)
+        route = self._answer_layout(goal, params, structured_query, statuses)
+        query = route.query
+        if isinstance(query, ResidualAction):
+            yield from self._answer_trials(route, original_action)
+            for rule in self.rules.reductions_for(ResidualAction):
+                if ResidualAction in rule.query_types:
+                    yield from self._answer_trials(route, rule)
+            return
+
+        # Try structured RHS and method-independent rules in registration
+        # order before expanding the matrix reductions together.
+        method_kind = type(query.method) if query.method is not None else None
+        reductions = []
+        for rule in self.rules.reductions_for(type(query)):
+            if rule.structured_rhs:
+                if (
+                    isinstance(structured_query, (Apply, QuadraticForm))
+                    and isinstance(structured_query.vector, Operator)
+                    and rule.method in (Method, method_kind)
+                ):
+                    structured = replace(
+                        route, query=structured_query, prefix=(), holes=(), flat_shape=None
+                    )
+                    yield from self._answer_trials(structured, rule, structured_rhs=True)
+            elif rule.method is Method and query.method is not None:
+                for op, path in self._equivalents(query.operator):
+                    current = route
+                    if op is not query.operator:
+                        rewritten, codes = split_guards(replace(query, operator=op))
+                        current = replace(
+                            route, query=rewritten, statuses=(*route.statuses, *codes)
+                        )
+                    yield from self._answer_trials(current, rule, path)
+            elif rule.method in (Method, method_kind):
+                reductions.append(rule)
+        if reductions:
+            yield from self._matrix_answers(route, reductions, original=original)
+
+    def _answer_layout(self, goal, params, query, statuses):
         # Rules and equivalent matrix operators consume flat matrix coordinates.
         # Keep the tensor layout at the public boundary of this goal.
         layout, layout_holes = (), ()
@@ -1243,105 +1298,79 @@ class _Search:
             if query.method is not None and uses_auto_method(goal)
             else None
         )
+        return _AnswerRoute(
+            goal, params, query, statuses, settings, layout, layout_holes, flat_shape
+        )
 
-        def trials(
-            rule,
-            current,
-            rewrites=(),
-            prefix=(),
-            holes=(),
-            factory=None,
-            *,
-            budget=self.budget,
-            from_saved_form=False,
-            rewrite_statuses=(),
-            structured_rhs=False,
+    def _align_column(self, route: _AnswerRoute):
+        """Disambiguate a flat RHS column from an (n, 1) tensor domain after rewriting."""
+        query = route.query
+        if not isinstance(query, (Apply, QuadraticForm)):
+            return route
+        sig = action_signature(query.operator)
+        rhs = query.vector
+        if (
+            sig is not None
+            and len(sig.inputs) > 1
+            and rhs.shape == sig.inputs.shape
+            and rhs.shape == (query.operator.shape[1], 1)
         ):
-            scoped = self._with_budget(budget)
-            result_shape = None if structured_rhs else flat_shape
-            if not structured_rhs and isinstance(current, (Apply, QuadraticForm)):
-                # A matrix rewrite can expose a tensor cut whose (n, 1)
-                # domain coincides with a single flat RHS column. Trace the
-                # column as a vector and restore the caller's axes at the goal.
-                sig = action_signature(current.operator)
-                rhs = current.vector
-                if (
-                    sig is not None
-                    and len(sig.inputs) > 1
-                    and rhs.shape == sig.inputs.shape
-                    and rhs.shape == (current.operator.shape[1], 1)
-                ):
-                    with scoped.builder(params) as align:
-                        current = replace(current, vector=rhs.reshape((rhs.shape[0],)))
-                    prefix = (*prefix, *align.body)
-                    result_shape = (
-                        (current.operator.shape[0],) if isinstance(current, Apply) else ()
-                    )
-            _, domain = rule_signature(rule)
-            subject = current if isinstance(current, domain) else current.operator
-            if rule.shares and not self.shared.values:
-                return
-            if not self._matches(rule, subject):
-                return
-            match = RuleMatch(
-                goal,
-                rule,
-                subject,
-                rewrites,
-                params,
-                prefix if structured_rhs else (*layout, *prefix),
-                tuple(holes) if structured_rhs else (*layout_holes, *holes),
-                boundary=AnswerBoundary(
-                    current, (*statuses, *rewrite_statuses), result_shape, from_saved_form
-                ),
-                factory=factory,
-                settings=settings,
+            with self.builder(route.params) as align:
+                query = replace(query, vector=rhs.reshape((rhs.shape[0],)))
+            return replace(
+                route,
+                query=query,
+                prefix=(*route.prefix, *align.body),
+                flat_shape=(query.operator.shape[0],) if isinstance(query, Apply) else (),
             )
-            if rule.choices is None:
-                if self._promises(goal, rule, current.operator):
-                    yield from scoped._trials(match)
-                return
-            refusals = self.state.active[goal]
-            for index, (label, value) in enumerate(
-                scoped._choices(rule, current.operator, query=current)
-            ):
-                start = len(refusals)
-                if self._promises(goal, rule, current.operator):
-                    yield from scoped._trials(
-                        match, choice_label=label, choice_index=index, choice=value
-                    )
-                refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
+        return route
 
-        if isinstance(query, ResidualAction):
-            yield from trials(original_action, query)
-            for rule in self.rules.reductions_for(ResidualAction):
-                if ResidualAction in rule.query_types:
-                    yield from trials(rule, query)
+    def _answer_trials(
+        self, route: _AnswerRoute, rule, rewrites=(), *, from_saved_form=False, structured_rhs=False
+    ):
+        if not structured_rhs:
+            route = self._align_column(route)
+        query = route.query
+        _, domain = rule_signature(rule)
+        subject = query if isinstance(query, domain) else query.operator
+        if rule.shares and not self.shared.values:
             return
+        if not self._matches(rule, subject):
+            return
+        match = RuleMatch(
+            route.goal,
+            rule,
+            subject,
+            rewrites,
+            route.params,
+            route.prefix,
+            route.holes,
+            boundary=AnswerBoundary(query, route.statuses, route.flat_shape, from_saved_form),
+            factory=route.factory,
+            settings=route.settings,
+        )
+        yield from self._answer_choices(match)
 
-        method_kind = type(query.method) if query.method is not None else None
-        reductions = []
-        for rule in self.rules.reductions_for(type(query)):
-            if rule.structured_rhs:
-                if (
-                    isinstance(structured_query, (Apply, QuadraticForm))
-                    and isinstance(structured_query.vector, Operator)
-                    and rule.method in (Method, method_kind)
-                ):
-                    yield from trials(rule, structured_query, structured_rhs=True)
-            elif rule.method is Method and query.method is not None:
-                for op, path in self._equivalents(query.operator):
-                    current, codes = (
-                        split_guards(replace(query, operator=op))
-                        if op is not query.operator
-                        else (query, ())
-                    )
-                    yield from trials(rule, current, path, rewrite_statuses=codes)
-            elif rule.method in (Method, method_kind):
-                reductions.append(rule)
-        if not reductions:
+    def _answer_choices(self, match: RuleMatch):
+        """Check promises per choice and label only that choice's refusals."""
+        goal, rule, operator = match.goal, match.rule, match.operator
+        if rule.choices is None:
+            if self._promises(goal, rule, operator):
+                yield from self._trials(match)
             return
-        prefix_builder = self.builder(params)
+        refusals = self.state.active[goal]
+        for index, (label, value) in enumerate(
+            self._choices(rule, operator, query=match.boundary.query)
+        ):
+            start = len(refusals)
+            if self._promises(goal, rule, operator):
+                yield from self._trials(match, choice_label=label, choice_index=index, choice=value)
+            refusals[start:] = [replace(r, choice_label=label) for r in refusals[start:]]
+
+    def _prepare_method(self, route: _AnswerRoute):
+        """Resolve the coefficient and any preconditioner once before rewriting."""
+        goal, query = route.goal, route.query
+        prefix_builder = self.builder(route.params)
         factory_choice = None
         matrix = query.operator
         system = (
@@ -1362,7 +1391,7 @@ class _Search:
                         else "the method requires a solve"
                     )
                     self.state.active[goal].append(Refusal(goal, None, reason))
-                    return
+                    return None
         setting = getattr(query.method, "preconditioner", None)
         if setting is not None and not isinstance(setting, Operator):
             try:
@@ -1373,7 +1402,21 @@ class _Search:
                 query = replace(query, method=replace(query.method, preconditioner=prepared))
             except Unsupported as exc:
                 self.state.active[goal].append(Refusal(goal, None, str(exc)))
-                return
+                return None
+        return matrix, replace(
+            route,
+            query=query,
+            prefix=(*route.prefix, *prefix_builder.body),
+            holes=(*route.holes, *prefix_builder.holes),
+            factory=factory_choice,
+        )
+
+    def _matrix_answers(self, route: _AnswerRoute, reductions, *, original):
+        prepared = self._prepare_method(route)
+        if prepared is None:
+            return
+        matrix, route = prepared
+        goal, query = route.goal, route.query
         expressions = (
             self._expressions(goal, matrix, original=original)
             if query.method is None
@@ -1385,34 +1428,33 @@ class _Search:
             # A reduction may take either the operator or the whole query.
             matching = frozenset(self.rules.reductions_for(type(query), type(operator)))
             matching |= frozenset(self.rules.reductions_for(type(query), type(query)))
-            # A delegated readout can return to an explicitly requested
-            # operand through a rewrite. Grant its allowance only while
-            # matching this operand, never to unrelated subgoals.
-            budget = self.budget
-            if (
-                rewrites
-                and self.state.readout_limits
-                and isinstance(query, (DenseEntries, TensorEntries))
-            ):
-                allowance = self.state.readout_limits.get(operand(operator, self.backend), 0)
-                budget = budget.allowing(allowance)
+            current = replace(
+                route,
+                query=rewritten,
+                statuses=(*route.statuses, *codes),
+                prefix=(*route.prefix, *prefix),
+            )
+            scoped = self._with_budget(self._readout_budget(rewritten, rewrites))
             routes = (
                 candidate
                 for rule in reductions
                 if rule in matching
-                for candidate in trials(
-                    rule,
-                    rewritten,
-                    rewrites,
-                    (*prefix_builder.body, *prefix),
-                    prefix_builder.holes,
-                    factory_choice,
-                    budget=budget,
-                    from_saved_form=from_saved_form,
-                    rewrite_statuses=codes,
+                for candidate in scoped._answer_trials(
+                    current, rule, rewrites, from_saved_form=from_saved_form
                 )
             )
             yield from self._after_rewrites(goal, rewrites, routes)
+
+    def _readout_budget(self, query, rewrites) -> _FormationBudget:
+        """Only the rewritten operand may recover its requested readout allowance."""
+        if (
+            rewrites
+            and self.state.readout_limits
+            and isinstance(query, (DenseEntries, TensorEntries))
+        ):
+            allowance = self.state.readout_limits.get(operand(query.operator, self.backend), 0)
+            return self.budget.allowing(allowance)
+        return self.budget
 
     def _preconditioner(self, a, method, builder):
         setting = method.preconditioner
