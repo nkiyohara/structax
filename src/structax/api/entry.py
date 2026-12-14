@@ -15,6 +15,7 @@ from ..backends import by_name, capturing_graph, run_captured, storage_backend
 from ..backends.capture import ComputeBoundary
 from ..errors import PlanningError
 from ..ir import Diagram, ProgramText
+from ..ir.pretty import unique_input_names
 from ..kernels.cost import Cost
 from ..limits import Limits
 from ..operators import Dense, Operator
@@ -192,7 +193,8 @@ class _ComputePolicy(Generic[_P]):
         _, planned, paths, slots, arguments = self._inspect(args, kwargs)
         labels = {id(value): name for value, name in arguments}
         defaults = report.input_labels(planned._assembled.graph, paths)
-        return planned, [labels.get(id(v), name) for v, name in zip(slots, defaults, strict=True)]
+        direct = {i: labels[id(v)] for i, v in enumerate(slots) if id(v) in labels}
+        return planned, unique_input_names(defaults, arguments=direct)
 
 
 def _restore(function, options):

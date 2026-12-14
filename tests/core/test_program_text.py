@@ -161,3 +161,64 @@ def test_compute_program_forwards_builder_keywords_and_names_slots(monkeypatch):
         text = solve.program(d, checks=b)
         assert text == plan.program(input_names=["diagonal", "checks"])
         assert "diagonal: f64[n], checks: f64[n]" in text.source
+
+
+def test_compute_distinguishes_derived_slot_from_argument():
+    @stx.compute
+    def product(K):
+        return stx.apply(stx.diag(2 * K), K)
+
+    with stx.use_backend("numpy"):
+        text = product.program(np.ones(3))
+    assert "program(K_2: f64[n], K: f64[n])" in text.source
+    assert "%0 = mul(K_2, K)" in text.source
+
+
+@pytest.mark.parametrize("checks", ["summary", "full"])
+def test_input_names_reserve_registers(checks):
+    with stx.use_backend("numpy"):
+        plan = stx.plan(stx.apply(stx.diag(np.ones(3)), np.arange(3.0)))
+        source = plan.program(input_names=["%0", "%1"], checks=checks).source
+    assert "program(%0: f64[n], %1: f64[n])" in source
+    assert "%2 = mul(%0, %1)" in source
+    assert " %0 =" not in source and " %1 =" not in source
+
+
+def test_duplicate_names_preserve_existing_suffixes(plan):
+    text = plan.program(derivative="forward", input_names=["a", "a", "a_2", "a"])
+    assert "program(a: f64[n], a_3: f64[n], a_2: f64[n], a_4: f64[n])" in text.source
+    assert "primal(a, a_3," in text.source
+
+
+def test_program_only_computes_reference_on_first_save(plan, monkeypatch, tmp_path):
+    from structax.serialization import summary
+
+    calls = []
+
+    def record(view):
+        calls.append(view)
+        return plan_summary(view)
+
+    monkeypatch.setattr(summary, "plan_summary", record)
+    text = plan.program()
+    assert str(text) and text._repr_html_() and text._repr_markdown_()
+    assert not calls
+    first = text.save(tmp_path / "one")
+    second = text.save(tmp_path / "two")
+    assert len(calls) == 1
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_region_parameters_skip_input_names():
+    from structax import kernels
+
+    x = ir.Value((2, 3), np.dtype("float64"))
+    with ir.Builder((x,)) as builder:
+        program = builder.finish(kernels.map(lambda row: -row, x, count=2))
+    source = ir.format_program(program, input_names=["p0"])
+    assert "region(p1:" in source and "neg(p1)" in source
+
+
+def test_input_names_skip_discard_placeholder(plan):
+    source = plan.program(input_names=["_", "__2"]).source
+    assert "program(__3: f64[n], __2: f64[n])" in source

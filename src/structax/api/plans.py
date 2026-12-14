@@ -420,18 +420,17 @@ class Plan:
                 diagnostics and statuses.
             derivative: ``"reverse"`` or ``"forward"`` to show the derivative program.
             input_names: Labels for the inputs, including derivative seeds, in order.
+                Repeated labels receive numeric suffixes. Internal registers skip input names.
             output_names: Labels for the outputs, in order.
 
         Returns:
             A `ProgramText` for notebooks or text files. No parser or round trip is
             promised. Never use a hash of the SSA text as a verification fingerprint.
         """
-        from ..serialization.summary import plan_reference
-
         if checks not in ("summary", "full"):
             raise ValueError('checks must be "summary" or "full"')
-        # Keep lazy summary and derivative caches off the shared plan.
-        view = copy(self)
+        # Only the requested derivative engine needs a private compilation cache.
+        view = self if derivative is None else copy(self)
         if derivative == "reverse":
             object.__setattr__(view, "_reverse", Reverse(self._assembled, self.backend))
         elif derivative == "forward":
@@ -447,7 +446,14 @@ class Plan:
         )
         if checks == "summary":
             source = '// checks omitted: use checks="full"\n' + source
-        return ProgramText(source, *plan_reference(view))
+
+        def reference():
+            from ..serialization.summary import plan_reference
+
+            # Saving may cache explanation metadata. Keep it on a shallow copy.
+            return plan_reference(copy(self))
+
+        return ProgramText(source, reference)
 
     def _display_program(self, derivative, input_names, output_names):
         tree = self._layout.tree
