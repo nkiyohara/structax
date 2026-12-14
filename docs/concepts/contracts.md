@@ -1,132 +1,140 @@
 # Contracts
 
-Structax keeps seven promises to you, across planning, running and differentiation.
-Each is one line here. Open **Details** for the precise statement, and follow the link
-for examples.
+This page states the guarantees Structax makes about planning, execution and
+differentiation, and the conditions under which each holds. The guides referenced
+in each section give examples.
 
-1. **It solves the problem you wrote.** No jitter, truncation, symmetrization or silent
-   switch to an approximation.
+## 1. The problem as written
 
-    ??? info "Details"
+Structax does not change the mathematical problem unless the change is part of the
+expression or of a named method. It adds no jitter, truncation or symmetrization.
+Iterative and randomized methods (`CG`, `MINRES`, `GMRES`, `Lanczos`, `Hutchinson`,
+`HutchPP`, `XTrace`, `XDiag`, `SLQ`) run only when a query names one or permits one
+with an explicit `stx.Auto()`. Damping in `structax.curvature` is added only when
+`damping` is passed.
 
-        Structax never changes the mathematical problem unless you wrote the change into
-        the expression or named the method. Iterative and randomized methods (`CG`,
-        `MINRES`, `GMRES`, `Lanczos`, `Hutchinson`, `HutchPP`, `XTrace`, `XDiag`, `SLQ`)
-        run only when you select them or allow them with an explicit `stx.Auto()`. Damping in
-        `structax.curvature` is added only when you pass `damping`.
+## 2. Properties as promises
 
-2. **Properties are your promises.** Plans depend on structure and promises, never on the
-   numbers in your arrays.
+A property such as `stx.positive_definite` is a promise that the planner accepts
+without reading the arrays. Plans depend on structure and promises, not on array
+values. A plan checks a promise when its own work makes the check free, as a Cholesky
+factorization does for definiteness, and reports a false promise as `VIOLATED`.
+`plan.relied_on` lists the promises used without a check. See
+[promises](../guide/results-and-failures.md#promises).
 
-    ??? info "Details"
+## 3. Status of each answer
 
-        A property such as `stx.positive_definite` is a promise the planner takes on
-        trust. A plan checks a promise when its own work makes that free (a Cholesky
-        factorization confirms definiteness), reports a false one as `VIOLATED`, and
-        lists the promises it relied on unchecked in `plan.relied_on`. See
-        [promises](../guide/results-and-failures.md#promises).
+Every answer carries a status. `OK` means that the answer passed the checks of its
+plan and is finite. `stx.compute` masks a failed floating-point or complex answer
+with NaN. A failed integer or boolean answer raises `NumericalError`, since it
+cannot hold NaN, and an explicit `errors="nan"` on such an output is refused at
+planning time. `stx.results` returns each value with its status and diagnostics,
+and `errors="raise"` raises `NumericalError` on the first failure.
 
-3. **Every answer has a status.** `OK` means the answer passed its checks and is
-   finite. A value that is not `OK` is NaN, zero for an integer, or false for a boolean,
-   or it raises with `errors="raise"`.
+A direct solve with `verify_residuals=True`, the default, applies the operator
+$K$ as written to the returned $x$, independently of the factors the plan used, and
+computes for each right-hand-side column
 
-    ??? info "Details"
+$$
+\eta = \frac{\lVert b - Kx \rVert_2}{M \lVert x \rVert_2 + \lVert b \rVert_2},
+\qquad 0 \leq M \leq \lVert K \rVert_2 .
+$$
 
-        `stx.compute` returns values with failures masked; `stx.results` returns each
-        value with its status and diagnostics. `errors="raise"` raises
-        `NumericalError` on the first failure instead; an explicit `errors="nan"` is
-        refused at planning time for integer and boolean outputs, which cannot hold NaN.
+$M$ is a rigorous lower bound on the spectral norm derived from the structure and
+stored entries of $K$, for example the larger of the largest stored entry and
+$\lVert A \rVert_F / \sqrt{\min(m, n)}$ for a stored matrix. Since $M$ does not exceed
+$\lVert K \rVert_2$, $\eta$ is an upper bound on the normwise joint backward error.
+When no lower bound is known, $\lVert Kx \rVert_2$ replaces $M \lVert x \rVert_2$.
+The column is `OK` only when
 
-        A checked direct solve (`verify_residuals=True`, the default) is `OK` only when its
-        normwise backward error
-        $\lVert b - Kx \rVert / (\lVert K \rVert \lVert x \rVert + \lVert b \rVert)$ is at
-        the level of rounding, with $K$ applied as you wrote it and $\lVert K \rVert$
-        bounded from its structure. If the planner cannot check the residual against the
-        original operator, it refuses the checked solve. With `verify_residuals=False`, `OK` reports
-        the retained kernel checks and does not certify the backward error. A named
-        iteration is held to its own stopping tolerance on the same operator. Probe
-        estimators report sampling diagnostics such as `standard_error`, and the error of
-        SLQ also includes finite quadrature error. See
-        [results and failures](../guide/results-and-failures.md).
+$$
+\eta \leq \tau(n, \mathrm{dtype}) = \frac{8 n \epsilon}{1 + 8 n \sqrt{\epsilon}},
+$$
 
-4. **Memory is bounded, and cost is known first.** No matrix is formed beyond your
-   limits, and a plan over a limit is refused before it runs.
+where $n$ is the larger matrix dimension and $\epsilon$ the machine epsilon of the
+returned dtype. The tolerance increases monotonically with $n$, is close to
+$8 n \epsilon$ for small $n$ and stays below $\sqrt{\epsilon}$. If the planner cannot
+check the residual against the original operator, it refuses the checked solve.
 
-    ??? info "Details"
+This is a backward-error test. For an ill-conditioned $K$ the forward error
+$\lVert x - K^{-1} b \rVert$ can be larger by up to a factor of the condition number,
+and `OK` does not bound it. With `verify_residuals=False`, `OK` reports the retained
+kernel checks and does not certify the backward error. A named iteration is held to
+its own stopping tolerance on the same operator. Probe estimators report sampling
+diagnostics such as `standard_error`, and the error of SLQ also includes the error of
+finite quadrature. See [results and failures](../guide/results-and-failures.md#what-a-solve-checks).
 
-        By default a plan may form no matrix with more entries than the largest input
-        array, and forms one through its shorter side. This limit does not bound every
-        output or workspace array; `Limits.max_stored_entries` caps the plan's stored
-        entries. `stx.cost` gives the cost of a plan before anything runs, and a plan over
-        `stx.Limits(max_dense_entries=..., max_stored_entries=..., max_flops=...)` is
-        refused, never replaced; the error
-        lists options that would work. Explicit `stx.to_dense(a)` allows up to 1,000,000
-        formed entries by default (8 MB in float64), and an explicit `limits` is honored
-        unchanged. See [planning and limits](../guide/planning-and-limits.md).
+## 4. Memory and cost limits
 
-5. **Derivatives are derivatives of the mathematics.** No factorization and no iteration
-   is differentiated, except the chosen square-root factor of a sample.
+By default a plan forms no matrix with more entries than the largest input array, and
+forms one through its shorter side. This limit does not bound every output or
+workspace array; `Limits.max_stored_entries` caps the stored entries of the plan.
+`stx.cost` reports the cost of a plan before it runs. A plan over
+`stx.Limits(max_dense_entries=..., max_stored_entries=..., max_flops=...)` is refused,
+not replaced, and the error lists options that would fit. An explicit
+`stx.to_dense(a)` allows up to 1,000,000 formed entries by default (8 MB in float64),
+and an explicit `limits` is used unchanged. See
+[planning and limits](../guide/planning-and-limits.md).
 
-    ??? info "Details"
+## 5. Derivatives
 
-        The derivative of a query is the derivative of the quantity it names, stated as
-        further queries: the derivative of a solve is another solve with the same
-        factors. The one exception is `sample`, whose value is defined by the square root
-        the plan chose, so its derivative differentiates that factorization. Linear
-        estimators such as `Hutchinson` differentiate their own draw from the same key.
-        `HutchPP`, `XTrace` and `XDiag` hold their random orthonormal sketch bases fixed,
-        never differentiating QR; their derivatives are unbiased estimates of the
-        mathematical derivative on the same key and basis. An `SLQ` log determinant
-        differentiates the finite Gauss quadrature for its probes; with
-        `derivative="logdet"`, `inner_method=None` uses Jacobi's formula exactly and
-        `inner_method=method` estimates it on the same probes. A direction that breaks a promise
-        is outside the contract, but forward and reverse mode remain transposes on every
-        direction. See [derivatives](../guide/derivatives.md).
+The derivative of a query is the derivative of the quantity it names, stated as
+further queries: the derivative of a solve is another solve with the same factors. No
+factorization or iteration is differentiated, with one exception. The value of
+`sample` is defined by the square root the plan chose, so its derivative
+differentiates that factorization.
 
-6. **It explains itself.** A plan names its rules and their sources, and a failure to plan
-   says what is missing and what would work.
+Linear estimators such as `Hutchinson` differentiate their own draw from the same key.
+`HutchPP`, `XTrace` and `XDiag` hold their random orthonormal sketch bases fixed and do
+not differentiate QR; their derivatives are unbiased estimates of the mathematical
+derivative on the same key and basis. An `SLQ` log determinant differentiates the
+finite Gauss quadrature for its probes; with `derivative="logdet"`,
+`inner_method=None` uses Jacobi's formula exactly and `inner_method=method` estimates
+it on the same probes. A direction that breaks a promise is outside the contract, but
+forward and reverse mode remain transposes on every direction. See
+[derivatives](../guide/derivatives.md).
 
-    ??? info "Details"
+## 6. Explanations and planning errors
 
-        `stx.explain` prints the rule tree, each rule's statement, its published source
-        and its Lean theorem, and the promises verified and relied on. `Plan.diagram()`
-        draws the program with each instruction's cost and checks. A
-        `PlanningError` lists the missing pieces and options that the planner has tried.
-        See [how it works](how-it-works.md).
+`stx.explain` prints the rule tree, the statement of each rule, its published source
+and its Lean theorem, and the promises verified and relied on. `Plan.diagram()` draws
+the program with the cost and checks of each instruction. A `PlanningError` states
+where planning stopped, what was missing and the options the planner tried. See
+[how it works](how-it-works.md).
 
-7. **It is deterministic.** The same structure, rules and limits give the same plan, and
-   randomness comes only from keys you pass.
+## 7. Determinism
 
-    ??? info "Details"
+The same structure, rules and limits give the same plan, and randomness comes only
+from keys passed by the caller. Plans are cached by structure, so a plan is built once
+and reused for new values, under `jax.jit` and in loops. Every randomized method and
+`sample` takes an explicit key, and the same key gives the same draws. This is the
+default `tune=False` contract. An explicit `stx.plan(..., tune=True)` benchmarks
+concrete inputs and records its measurements; it does not change static planning or
+its cache. Tune outside compiled or differentiated functions.
 
-        Plans are cached by structure, so a plan is built once and reused for new values,
-        under `jax.jit` and in loops. Every randomized method and `sample` takes an
-        explicit key, and the same key gives the same draws. This is the default
-        `tune=False` contract. Explicit `stx.plan(..., tune=True)` benchmarks concrete
-        inputs and records its measurements; it does not change static planning or
-        its cache. Tune outside compiled or differentiated functions.
+## Proof references and verification
 
-The [rule inventory](rules-and-theorems.md) distinguishes theorem references
-from numerical proposals. [Verification paths](lean-proofs.md#verification-paths)
-explain which outputs can be checked against their executed programs and
-which assumptions remain.
+The [rule inventory](rules-and-theorems.md) distinguishes theorem references from
+numerical proposals. [Lean proofs](lean-proofs.md#verification-paths) describes which
+outputs can be checked against their executed programs and which assumptions remain.
 
 ## Consequences in the API
 
-- **Estimates are named.** `stx.cond(A)` is the exact 2-norm condition number, from
-  singular values;
-  `cond(A, method=stx.HagerHigham())` asks for a deterministic 1-norm estimate, named in
-  the plan. Exact 1-norm condition numbers exist for supported structures, and other
-  structures are refused with the estimator among the options.
-- **Errors have one root.** `stx.values(results, errors="raise")` checks every nested
-  `Result` of a tree and returns the values; `Result.unwrap()` checks only that result.
-  A failure raises `NumericalError` with its `status` and `diagnostics`, and every
-  planning and numerical error derives from `StructaxError`.
-- **Callbacks see shapes only.** `stx.mapped_direct_sum(fn, *arrays)` builds one operator from
-  blocks along a leading axis, and `stx.batch(fn, *arrays, ndims=1)` builds independent
-  batches of queries. Both callbacks receive shape-only slices and must arrange them
-  without reading or computing their values.
-- **Persistence is uniform.** `stx.serialization.save_operator` and
-  `stx.serialization.save_plan` take `(object, path)`, and
-  a loaded plan is never searched again. See the
-  [planning reference](../reference/planning.md#persistence).
+`stx.cond(A)` is the exact 2-norm condition number, computed from singular values.
+`cond(A, method=stx.HagerHigham())` requests a deterministic 1-norm estimate, which the
+plan names. Exact 1-norm condition numbers exist for supported structures; other
+structures are refused with the estimator among the options.
+
+`stx.values(results, errors="raise")` checks every nested `Result` of a tree and
+returns the values; `Result.unwrap()` checks only that result. A failure raises
+`NumericalError` with its `status` and `diagnostics`, and every planning and numerical
+error derives from `StructaxError`.
+
+`stx.mapped_direct_sum(fn, *arrays)` builds one operator from blocks along a leading
+axis, and `stx.batch(fn, *arrays, ndims=1)` builds independent batches of queries. Both
+callbacks receive shape-only slices and must arrange them without reading or computing
+their values.
+
+`stx.serialization.save_operator` and `stx.serialization.save_plan` take
+`(object, path)`, and a loaded plan is not searched again. See the
+[planning reference](../reference/planning.md#persistence).
