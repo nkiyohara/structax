@@ -188,9 +188,11 @@ def host_array(value):
 
 def status_reference(codes):
     """Choose the device on which to aggregate concrete and traced statuses."""
-    return next(
-        (c for c in codes if is_torch_array(c)), next((c for c in codes if is_jax_array(c)), None)
-    )
+    # Avoid tracing array-api-compat's cached JAX predicates inside Dynamo.
+    for code in codes:
+        if is_torch_array(code):
+            return code
+    return next((c for c in codes if is_jax_array(c)), None)
 
 
 def run_domain(function, args, kwargs):

@@ -583,6 +583,10 @@ class _ScalarOperations(torch.overrides.TorchFunctionMode):
     """Distinguish unsupported tensor operations from errors in the region itself."""
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
+        # array-api-compat uses conj_physical, which has no vmap rule. Materialize
+        # the lazy conjugate with a batched clone to retain independent storage.
+        if func is torch.conj_physical and len(args) == 1 and not kwargs and args[0].is_complex():
+            return args[0].conj().clone()
         # Reading the imaginary component of a conjugate view can request an
         # unbatchable negative view in the native finite check.
         if func is torch.isfinite and args and args[0].is_complex():
