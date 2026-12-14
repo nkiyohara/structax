@@ -37,7 +37,7 @@ from . import torch_lapack
 from .array_api import ArrayAPIBackend
 from .base import Backend, array_namespace, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
-from .lapack import shifted_solve
+from .lapack import sylvester_triangular
 from .pytree import Literal, Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
@@ -332,58 +332,18 @@ def _similarity(a, *, schur):
 
 def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_roundoff=0.0):
     linalg = _scipy_linalg(left, right, rhs)
-    left, right, values = (x.numpy(force=True) for x in (left, right, rhs))
-    m, n = values.shape[:2]
-    if not values.size:
-        return rhs, rhs.new_zeros(values.shape[2:], dtype=torch.int32)
-    solution = np.zeros((m, n, values.size // (m * n)), dtype=values.dtype)
-    values = values.reshape(solution.shape)
-    left = np.triu(left, 0 if left_triangular else -1)
-    right = np.triu(right, -1)
-    scale = np.max(np.abs(left))
-    relative = 8 * max(m, n) * max(np.finfo(values.dtype).eps, factor_roundoff)
-
-    def solve(shift, columns):
-        return shifted_solve(
-            linalg, left, shift, columns, relative * max(scale, abs(shift)), left_triangular
-        )
-
-    def substitute():
-        j = 0
-        while j < n:
-            if j + 1 < n and right[j + 1, j] != 0:
-                block = slice(j, j + 2)
-                upper, basis = linalg.schur(right[block, block], output="complex")
-                residual = values[:, block] - np.einsum(
-                    "ink,nj->ijk", solution[:, :j], right[:j, block]
-                )
-                rotated = np.einsum("imk,mn->ink", residual, basis)
-                first = solve(upper[0, 0], rotated[:, 0])
-                if first is None:
-                    return False
-                second = solve(upper[1, 1], rotated[:, 1] - upper[0, 1] * first)
-                if second is None:
-                    return False
-                pair = np.einsum("imk,mn->ink", np.stack((first, second), axis=1), basis.conj().T)
-                solution[:, block] = pair if np.iscomplexobj(solution) else pair.real
-                j += 2
-            else:
-                residual = values[:, j] - np.einsum("ink,n->ik", solution[:, :j], right[:j, j])
-                column = solve(right[j, j], residual)
-                if column is None:
-                    return False
-                solution[:, j] = column
-                j += 1
-        return True
-
-    try:
-        separated = np.isfinite(left).all() and np.isfinite(right).all() and substitute()
-    except np.linalg.LinAlgError:
-        separated = False
-    ok = separated & np.isfinite(solution).all(axis=(0, 1))
-    solution[:, :, ~ok] = np.nan
-    status = np.where(ok, 0, 2).astype(np.int32).reshape(rhs.shape[2:])
-    return torch.from_numpy(solution.reshape(rhs.shape)), torch.from_numpy(status)
+    if not rhs.numel():
+        return rhs, rhs.new_zeros(rhs.shape[2:], dtype=torch.int32)
+    solution, status = sylvester_triangular(
+        linalg,
+        left.numpy(force=True),
+        right.numpy(force=True),
+        rhs.numpy(force=True),
+        left_triangular=left_triangular,
+        factor_roundoff=factor_roundoff,
+        order="C",
+    )
+    return torch.from_numpy(solution), torch.from_numpy(status)
 
 
 def _lu(a):
