@@ -338,8 +338,10 @@ The checkers in this section run Lean when they are constructed. Lean checks tha
 selected final program, frozen as SSA, computes the requested outputs of the original
 query in exact arithmetic, including the guard, status and failure mask of each
 output. Later calls run the same frozen program on new arrays of the same layout.
+The following four sections describe these checkers and the persistence of their
+evidence.
 
-### Dense actions
+## Checking dense actions before execution
 
 `lean.CheckedActions` checks a NumPy plan against the original query using
 the [typed SSA semantics](https://github.com/nkiyohara/structax/blob/47b1191/lean/Structax/IR.lean).
@@ -395,7 +397,7 @@ exact arithmetic. The separate diagonal contracts below can provide such
 bounds after checking the returned values. The generic `lean.prove` exporter
 keeps its own coverage accounting.
 
-### Woodbury solve
+## Checking a Woodbury solve
 
 Use `lean.CheckedWoodburySolve` to check a selected NumPy solve with coefficient
 $D + U W$, where $D$ is diagonal. The following rank-two example has a zero
@@ -456,7 +458,7 @@ diagnostics. It does not establish the exact premises, uniqueness or a
 floating-point error bound. This path checks an already selected plan and
 does not change `lean.prove` coverage or candidate selection.
 
-### Woodbury solve and log determinant
+## Checking a Woodbury solve and logdet together
 
 Use `lean.CheckedWoodburyPair` on the tuple in either order. Both queries
 must have the same coefficient, including its array identities and promises.
@@ -517,7 +519,7 @@ original operands. It uses the same `checks.backward_error_metrics` and
 A mistake in a shared helper could affect both paths. The numerical
 definitions and their floating-point evaluation remain trusted.
 
-### Rechecking a saved plan
+## Rechecking a saved plan
 
 Save the ordinary plan and its verification record separately. For example,
 given a NumPy diagonal solve plan and a trusted, built Lean project, use
@@ -557,9 +559,10 @@ Each call checks the new values and preserves independent column failures.
 For diagonal solves and diagonals of diagonal products, Lean also proves an
 implication from numerical tests to an error bound. Each call evaluates the tests in
 exact rational arithmetic on the actual inputs and returned values, and reports the
-resulting bound with the result.
+resulting bound with the result. The following sections describe the diagonal solve
+and product checkers and selection under a proof requirement.
 
-### Diagonal solves
+## Checking a solve before execution
 
 `lean.CheckedDiagonalSolve(plan, lean_root="lean")` runs Lean during construction.
 It accepts one NumPy solve whose coefficient is a diagonal or a product
@@ -724,7 +727,7 @@ NumPy kernels and rational checks are trusted. General matrix products,
 arbitrary compressed systems and stochastic confidence statements remain
 outside this contract.
 
-### Selecting a plan with a proof requirement
+## Selecting a plan with a proof requirement
 
 Use [`lean.plan`](../reference/interop.md#structax.interop.lean.plan) to
 consider other implementations when a cheaper one fails verification.
