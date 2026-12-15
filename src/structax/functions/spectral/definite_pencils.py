@@ -91,7 +91,11 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
             symmetric = kernels.all(
                 kernels.abs(entries - entries.conj()) <= rounding * kernels.abs(entries)
             )
-            statuses.append(verify_promise(hermitian, operand, _finite(entries) & symmetric))
+            finite = _finite(entries)
+            statuses.append(require(finite))
+            statuses.append(
+                verify_promise(hermitian, operand, kernels.where(finite, symmetric, True))
+            )
             continue
         if isinstance(operand, Dense):
             local = operand.matrix

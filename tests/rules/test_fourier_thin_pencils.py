@@ -110,3 +110,62 @@ def test_partial_pencil_checks_structured_unselected_block():
     b = stx.dense(np.eye(3), stx.positive_definite)
     query = stx.eigenpairs(a, metric=b, k=1, which="largest")
     assert stx.results(query).status == stx.Status.VIOLATED
+
+
+def _unit_shifted(u):
+    basis = stx.orthonormal(u)
+    weights = stx.diag(np.ones(u.shape[1], np.float32), stx.positive_definite)
+    return 2.0**-26 * stx.identity(u.shape[0], dtype=u.dtype) + basis @ weights @ basis.H
+
+
+def test_near_span_rounded_product(jax_x64_disabled):
+    u = np.array([61, 19, 3, 2, 1, 0, 0, 0], np.float32) / 64
+    b = np.float32(0.7) * u
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u[:, None]), b))
+    exact = np.linalg.solve(np.eye(8) * 2.0**-26 + np.outer(u.astype(float), u), b)
+    if result.status == stx.Status.OK:
+        np.testing.assert_allclose(result.value, exact, rtol=1e-6, atol=1e-6)
+    else:
+        assert result.status == stx.Status.UNRESOLVED
+        assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("offset", [-1, 1])
+def test_householder_inverse_offset(jax_x64_disabled, offset):
+    v = np.array([201, 130, 89, 17, 5], np.float32) / 256
+    u = np.pad(np.eye(5, dtype=np.float32) - 2 * np.outer(v, v), ((0, 6), (0, 0)))
+    with stx.use_backend("jax"):
+        result = stx.results(stx.diagonal(stx.inv(_unit_shifted(u)), offset))
+    if result.status == stx.Status.OK:
+        np.testing.assert_allclose(result.value, 0, atol=1e-6)
+    else:
+        assert result.status == stx.Status.UNRESOLVED
+        assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_nonfinite_partial_pencil_is_unresolved(bad):
+    a = stx.diag(np.array([bad, 2, 3, 4], complex), stx.hermitian)
+    b = stx.dense(np.eye(4), stx.positive_definite)
+    for k in (None, 1):
+        query = stx.eigenpairs(a, metric=b, k=k, which="largest")
+        assert stx.results(query).status == stx.Status.UNRESOLVED
+
+
+def test_projection_failure_is_per_column(jax_x64_disabled):
+    u = np.array([61, 19, 3, 2, 1, 0, 0, 0], np.float32) / 64
+    rhs = np.column_stack((u, np.float32(0.7) * u))
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u[:, None]), rhs))
+    np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED])
+    np.testing.assert_array_equal(result.value[:, 0], u)
+    assert np.isnan(result.value[:, 1]).all()
+
+
+def test_resolved_inverse_offset(jax_x64_disabled):
+    u = np.array([[0.6], [0.8], [0], [0]], dtype=np.float32)
+    with stx.use_backend("jax"):
+        result = stx.results(stx.diagonal(stx.inv(_unit_shifted(u)), 1))
+    assert result.status == stx.Status.OK
+    np.testing.assert_allclose(result.value, [0.48 * (1 - 2**26), 0, 0], rtol=1e-6)
