@@ -295,3 +295,54 @@ def test_stacked_ridge_derivatives(backend):
     np.testing.assert_allclose(
         jax.jvp(fit, args, directions), jax.jvp(reference, args, directions), rtol=1e-10, atol=1e-11
     )
+
+
+@pytest.mark.parametrize(
+    "dtype,swamped,resolved",
+    [(np.float32, 1e-20, 1e-5), (np.float64, 1e-40, 1e-12)],
+)
+def test_stacked_qr_penalty_resolution(backend, dtype, swamped, resolved):
+    x = np.random.default_rng(0).normal(size=(10, 2)).astype(dtype)
+    x[:, 1] = x[:, 0]
+    design = stx.dense(backend.array(x))
+
+    def query(penalty):
+        d = stx.diag(backend.array(np.full(2, penalty, dtype=dtype)), stx.positive_definite)
+        return stx.logdet(design.H @ design + d)
+
+    tiny = query(swamped)
+    plan = stx.plan(tiny, limits=stx.Limits(stability="unsquared", max_dense_entries=4))
+    assert "qr_lowrank_sqrt_factor" in plan.explain()
+    assert plan.results(tiny).status == stx.Status.UNRESOLVED
+    result = plan.results(query(resolved))
+    assert result.ok
+    expected = np.log(resolved) + np.log(2 * np.sum(x[:, 0].astype(float) ** 2) + resolved)
+    np.testing.assert_allclose(to_host_array(result.value), expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(
+    "limits", [stx.Limits(max_dense_entries=0), stx.Limits()], ids=["zero", "default"]
+)
+def test_whitening_rotated_null(backend, dtype, limits):
+    rng = np.random.default_rng(7)
+    z = rng.normal(size=(4, 4))
+    k = z @ z.T + 4 * np.eye(4)
+    q, _ = np.linalg.qr(rng.normal(size=(4, 4)))
+    m = q @ np.diag([0.0, 1, 2, 3]) @ q.T
+    m = (m + m.T) / 2
+    g = m - np.diag(1 / np.diag(k))
+    g = (g + g.T) / 2
+    prior = stx.diag(backend.array(np.diag(k).astype(dtype)), stx.positive_definite)
+
+    def query(update):
+        a = stx.inv(prior) + stx.dense(backend.array(update.astype(dtype)))
+        return stx.logdet(stx.assume(a, stx.positive_definite))
+
+    singular = query(g)
+    plan = stx.plan(singular, limits=limits)
+    assert "whiten_precision" in plan.explain()
+    assert plan.results(singular).status != stx.Status.OK
+    result = plan.results(query(g + np.eye(4)))
+    assert result.ok
+    np.testing.assert_allclose(to_host_array(result.value), np.log(24), rtol=1e-6)

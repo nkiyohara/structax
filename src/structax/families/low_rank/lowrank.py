@@ -314,11 +314,11 @@ def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
     magnitude = k.abs(pivots)
     resolved = magnitude > 0
     if int(r.shape[0]):
-        # A nonzero diagonal penalty supplies an independent row. Where it
-        # vanishes, resolve the pivot against its own column before division.
+        # Even a positive penalty can be lost in the QR roundoff of a
+        # dependent column. Resolve every pivot against its own column.
         scale = k.max(k.abs(r), axis=0)
         tolerance = pivot_tolerance(upper.shape[0] + upper.shape[1], magnitude.dtype)
-        resolved = resolved & ((k.abs(diagonal_root) > 0) | (magnitude > tolerance * scale))
+        resolved = magnitude > tolerance * scale
     valid = require(k.all(k.isfinite(r)) & k.all(resolved))
     phase = pivots / k.where(magnitude > 0, magnitude, 1)
     r = guard(k.conj(phase)[:, None] * r, valid)

@@ -296,7 +296,7 @@ def _whiten(a, forms):
     reduced = _sandwich(lower.H, entries)
     shifted = reduced + kernels.eye(n=a.shape[0], dtype=reduced.dtype)
     statuses = [_check_hermitian(entries), *_prior_checks(prior, lower)]
-    return inv(lower.H), shifted, statuses
+    return inv(lower.H), reduced, shifted, statuses
 
 
 @factorization(
@@ -309,7 +309,7 @@ def _whiten(a, forms):
 )
 def whiten_hermitian(a: Sum, forms: Any) -> Operator:
     """Diagonalize I + Lᴴ G L to retain the inertia of K⁻¹ + G."""
-    transform, shifted, statuses = _whiten(a, forms)
+    transform, _, shifted, statuses = _whiten(a, forms)
     values, vectors = kernels.eigh(shifted)
     statuses.append(
         require(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
@@ -327,14 +327,15 @@ def whiten_hermitian(a: Sum, forms: Any) -> Operator:
 )
 def whiten_precision(a: Sum, forms: Any) -> Operator:
     """For K = L Lᴴ, K⁻¹ + G = L⁻ᴴ (I + Lᴴ G L) L⁻¹."""
-    transform, shifted, statuses = _whiten(a, forms)
+    transform, reduced, shifted, statuses = _whiten(a, forms)
     inner = kernels.cholesky(shifted)
     valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(inner)))
-    # Cancellation against I or a previous elimination step can leave a
-    # positive roundoff pivot even for an exactly singular coefficient.
+    # Budget roundoff for both sides of the congruence and the Cholesky
+    # elimination. Use each row before cancellation with I or earlier rows.
     pivots = kernels.real(kernels.diagonal(inner))
-    scale = kernels.maximum(kernels.abs(kernels.diagonal(shifted)), 1)
-    statuses.append(require(checks.resolved(pivots * pivots, scale)))
+    scale = 1 + kernels.sum(kernels.abs(reduced), axis=1)
+    tolerance = checks.pivot_tolerance(3 * a.shape[0], pivots.dtype)
+    statuses.append(require(kernels.all(pivots * pivots > tolerance * scale)))
     factor = transform @ triangular(guard(inner, valid, *statuses))
     return factor @ factor.H
 
