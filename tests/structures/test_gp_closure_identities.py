@@ -251,6 +251,48 @@ def test_reverse_woodbury_checks_the_factors(which, defect):
     assert np.isnan(answer.value)
 
 
+def skew_kronecker_conditioning(which):
+    """K − K Xᴴ (X K Xᴴ + R)⁻¹ X K with K = F ⊗ I₂ and R = I₄, or K = I₈ and R = G ⊗ I₂.
+    Every stored factor is promised positive definite, and F = I₄ and G = I₂ differ from
+    their adjoints in entry (0, 1), which Cholesky never reads."""
+
+    def stored(matrix):
+        return stx.dense(jnp.asarray(matrix), stx.positive_definite)
+
+    def skew(n):
+        matrix = np.eye(n)
+        matrix[0, 1] = 0.1
+        return matrix
+
+    if which == "prior":
+        prior, noise = stx.kron(stored(skew(4)), stored(np.eye(2))), stored(np.eye(4))
+    else:
+        prior, noise = stored(np.eye(8)), stx.kron(stored(skew(2)), stored(np.eye(2)))
+    x = 0.5 * np.eye(4, 8)
+    x[0, 2] = 0.5
+    basis = stx.dense(jnp.asarray(x))
+    return prior - prior @ basis.H @ stx.inv(basis @ prior @ basis.H + noise) @ basis @ prior
+
+
+@pytest.mark.parametrize("which", ["prior", "noise"])
+def test_pathwise_sample_checks_the_kronecker_factors(which):
+    query = stx.sample(skew_kronecker_conditioning(which), jax.random.key(0), num_samples=2)
+    plan = stx.plan(query)
+    assert "sample_pathwise_conditioning" in plan.explain()
+    answer = plan.results(query)
+    assert answer.status == stx.Status.VIOLATED
+    assert np.isnan(answer.value).all()
+
+
+def test_reverse_woodbury_checks_the_kronecker_factors():
+    query = stx.logdet(stx.assume(skew_kronecker_conditioning("prior"), stx.positive_definite))
+    plan = stx.plan(query)
+    assert "reverse_woodbury" in plan.explain()
+    answer = plan.results(query)
+    assert answer.status == stx.Status.VIOLATED
+    assert np.isnan(answer.value)
+
+
 # G12: α I + β K W with W = S Sᴴ
 
 
@@ -601,6 +643,8 @@ def test_cholesky_gram_trace(complex_values):
     baseline = stx.plan(query, rules=stx.default_rules.without("trace_cholesky_gram"))
     assert factorizations(plan) == ["cholesky"]
     assert "lu" in factorizations(baseline)
+    # One Cholesky factor in place of the factor, a triangular solve and an LU.
+    assert int(plan.cost().factor.flops) < int(baseline.cost().factor.flops)
 
 
 def test_cholesky_gram_trace_refutes_an_indefinite_matrix():

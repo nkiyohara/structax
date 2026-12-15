@@ -340,20 +340,34 @@ def _stored_hermitian(a: Operator, entries: Array) -> Array:
     return verify_promise(hermitian, a, hermitian_pairs(entries) | ~finite)
 
 
+def _hermitian_leaves(a: Operator) -> tuple[Dense, ...]:
+    """The stored matrices in A that are promised Hermitian themselves, each once. The
+    promise of a leaf is its own, so it is checked wherever the leaf occurs."""
+    if isinstance(a, Dense):
+        return (a,) if hermitian in core.properties_of(a) else ()
+    leaves: list[Dense] = []
+    for part in a.operands():
+        for leaf in _hermitian_leaves(part):
+            if not any(same(leaf, other) for other in leaves):
+                leaves.append(leaf)
+    return tuple(leaves)
+
+
 def cholesky_checks(a: Operator, root: Operator) -> tuple[Any, ...]:
     """Statuses for a rule that consumes A = L Lᴴ in place of a promised positive
     definite A. Every pivot of a triangular L must exceed the rounding error of the
     largest, or the answer is `UNRESOLVED`: a singular A leaves a pivot of the size of
-    √ε that a Cholesky factorization accepts. A stored A must be Hermitian, or the
-    answer is `VIOLATED`."""
+    √ε that a Cholesky factorization accepts. Every stored matrix promised Hermitian,
+    A itself or one inside it such as a Kronecker factor, must be, or the answer is
+    `VIOLATED`: Cholesky reads one triangle of each."""
     statuses = []
     n = int(root.shape[0])
     if n and _triangular(root):
         pivots = kernels.abs(ask(diagonal(root)))
         floor = sqrt(pivot_tolerance(n, pivots.dtype)) * kernels.max(pivots)
         statuses.append(require(kernels.all(kernels.isfinite(pivots) & (pivots > floor))))
-    if n and isinstance(a, Dense):
-        statuses.append(_stored_hermitian(a, ask(dense_entries(a))))
+    for leaf in _hermitian_leaves(a):
+        statuses.append(_stored_hermitian(leaf, ask(dense_entries(leaf))))
     return tuple(statuses)
 
 
