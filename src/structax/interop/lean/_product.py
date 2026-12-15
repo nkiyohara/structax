@@ -223,5 +223,9 @@ theorem checked : Implements query program status := by
     grind
 
 theorem bounded : Bounds query program status := bounds_of_product checked
+
+theorem tight :
+    Structax.TightDiagonalBounds.ProductBounds query program.read program.budget status :=
+  Structax.TightDiagonalBounds.of_product checked
 """
 )
