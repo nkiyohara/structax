@@ -146,7 +146,7 @@ def _entry(program, record):
         elif ins.op == "getitem":
             (source,) = args
             _require(
-                dict(ins.static)["index"] == (("slice", None, None, None), None)
+                _static(ins, {"index": (("slice", None, None, None), None)})
                 and _shape(source) == _shape(d)
                 and _shape(out) == (*_shape(d), 1),
                 "the diagonal row index to be preserved",
@@ -155,7 +155,8 @@ def _entry(program, record):
         elif ins.op in ("add", "sub", "mul", "div"):
             left, right = args
             _require(
-                np.broadcast_shapes(_shape(left), _shape(right)) == _shape(out)
+                _static(ins, {})
+                and np.broadcast_shapes(_shape(left), _shape(right)) == _shape(out)
                 and all(not x.shape or len(x.shape) == len(out.shape) for x in args),
                 "pointwise row and column alignment",
             )
@@ -263,7 +264,8 @@ def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None)
     for ins in program.body:
         if ins.op == "guard":
             _require(
-                set(ins.inputs[1:]) <= checks
+                _static(ins, {})
+                and set(ins.inputs[1:]) <= checks
                 and ins.outputs[0].guards == ins.inputs[1:]
                 and ins.outputs[0].shape == ins.inputs[0].shape
                 and ins.outputs[0].dtype == ins.inputs[0].dtype,

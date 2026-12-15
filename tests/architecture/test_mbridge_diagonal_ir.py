@@ -267,13 +267,18 @@ def _loosen(program, kind):
             lambda ins: _static(ins, value=False),
         ),
         "where_axis": (mask, lambda ins: replace(ins, static=(*ins.static, ("axis", False)))),
+        # NumPy would read where=False as an output mask and leave the result uninitialized.
+        "div_static": (
+            next(ins for ins in program.body if ins.op == "div"),
+            lambda ins: replace(ins, static=(("where", False),)),
+        ),
     }[kind]
     body = tuple(change(ins) if ins is target else ins for ins in program.body)
     return replace(program, body=body)
 
 
 @pytest.mark.parametrize("path", ["solve", "product"])
-@pytest.mark.parametrize("kind", ["sentinel_dtype", "divisor_zero", "where_axis"])
+@pytest.mark.parametrize("kind", ["sentinel_dtype", "divisor_zero", "where_axis", "div_static"])
 def test_loose_static_arguments_cannot_reach_lean(path, kind, monkeypatch):
     plan = _solve_plan() if path == "solve" else _product_plan()
     # Positive control: the unaltered program lowers. NumPy treats the loose
@@ -281,6 +286,25 @@ def test_loose_static_arguments_cannot_reach_lean(path, kind, monkeypatch):
     assert "theorem checked" in _source(plan)
     altered = _alter(plan, _loosen(plan._program, kind))
     assert _differs(altered._program, plan._program)
+    monkeypatch.setattr(
+        _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
+    )
+    with pytest.raises(Unsupported):
+        lean.CheckedPlan(altered, lean_root=LEAN)
+
+
+@pytest.mark.parametrize("stop", [2.5, 2.0, True], ids=["fraction", "float", "bool"])
+def test_product_identity_slice_needs_exact_bounds(stop, monkeypatch):
+    plan = _product_plan()
+    program = plan._program
+    getitem = next(ins for ins in program.body if ins.op == "getitem")
+    ((kind, start, bound, stride),) = dict(getitem.static)["index"]
+    # Positive control: the recorded bound is a size polynomial of the exact length.
+    assert int(bound) == 2 and "theorem checked" in _source(plan)
+    sliced = _static(getitem, index=((kind, start, stop, stride),))
+    body = tuple(sliced if ins is getitem else ins for ins in program.body)
+    altered = _alter(plan, replace(program, body=body))
+    assert _differs(altered._program, program)
     monkeypatch.setattr(
         _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
     )

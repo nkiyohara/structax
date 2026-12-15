@@ -138,6 +138,8 @@ def _ssa_reader(body, bindings, lower, fallback=None):
                 source = ins.inputs[0]
                 if source.dtype != value.dtype or _shape(source) != _shape(value):
                     raise Unsupported("a guard cannot change the value type")
+                if not _static(ins, {}):
+                    raise Unsupported("a value guard has no static arguments")
                 return resolve(source)
             return lower(ins, value, resolve, instructions)
         if value.source is not None:
@@ -353,6 +355,7 @@ def _successful_value(record, instructions):
             and any(v is record.status for v in condition.inputs)
             and good_value is not None
             and good_value.op == "guard"
+            and _static(good_value, {})
             and _nan(sentinel, value.dtype)
         ):
             other = next((v for v in condition.inputs if v is not record.status), None)

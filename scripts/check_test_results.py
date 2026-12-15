@@ -278,8 +278,12 @@ REQUIRED = {
         (MBRIDGE, "test_bridges_route_through_shared_execution"),
         *(
             (MBRIDGE, f"test_loose_static_arguments_cannot_reach_lean[{kind}-{path}]")
-            for kind in ("sentinel_dtype", "divisor_zero", "where_axis")
+            for kind in ("sentinel_dtype", "divisor_zero", "where_axis", "div_static")
             for path in ("solve", "product")
+        ),
+        *(
+            (MBRIDGE, f"test_product_identity_slice_needs_exact_bounds[{stop}]")
+            for stop in ("fraction", "float", "bool")
         ),
         (TYPED_IR, "test_dense_action_example"),
         (TYPED_IR, "test_reloaded_shared_program_preserves_column_failures"),

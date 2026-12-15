@@ -8,10 +8,11 @@ import numpy as np
 from ...errors import Unsupported
 from ...ir import Program, Value
 from ...ir.layout import InputLayout, InputSlot
+from ...kernels.cost import Poly
 from ...operators import Diagonal, Inverse, Product
 from ...queries import DiagonalEntries
 from ._diagonal import IMPORTS, _definition, _fin, _require, _status, _unmask
-from ._kernel import _static
+from ._kernel import _exact, _static
 from ._ssa import _finite_nonzero, _ssa_reader
 from ._templates import let_body
 from ._tensor import _shape
@@ -94,14 +95,22 @@ class Step:
 
 
 def _full_slice(index, length: int) -> bool:
-    if len(index) != 1 or not isinstance(index[0], tuple) or len(index[0]) != 4:
+    """One identity slice. Bounds are exact integers or a size polynomial of that value."""
+    if type(index) is not tuple or len(index) != 1:
         return False
-    kind, start, stop, stride = index[0]
+    (item,) = index
+    if type(item) is not tuple or len(item) != 4:
+        return False
+    kind, start, stop, stride = item
     return (
-        kind == "slice"
-        and start in (None, 0)
-        and stride in (None, 1)
-        and (stop is None or int(stop) == length)
+        _exact(kind, "slice")
+        and (start is None or _exact(start, 0))
+        and (stride is None or _exact(stride, 1))
+        and (
+            stop is None
+            or _exact(stop, length)
+            or (type(stop) is Poly and _exact(stop.value, length))
+        )
     )
 
 
@@ -142,15 +151,17 @@ def product_source(
         index = ids[out]
         if ins.op == "getitem":
             (source,) = ins.inputs
+            selection = dict(ins.static).get("index")
             _require(
-                _full_slice(dict(ins.static)["index"], shape[0]),
+                _static(ins, {"index": selection}) and _full_slice(selection, shape[0]),
                 "an identity slice of the diagonal",
             )
             return read(source)
         if ins.op == "div":
             unit, divisor = ins.inputs
             _require(
-                divisor in inputs
+                _static(ins, {})
+                and divisor in inputs
                 and unit.dtype == d.dtype
                 and _static(_definition(defs, unit, "constant"), {"dtype": d.dtype, "value": 1}),
                 "a reciprocal of the original input",
@@ -159,6 +170,7 @@ def product_source(
             step = Step(index, "reciprocal", (inputs[divisor],))
             expr = f".reciprocal {_fin(index)} {_fin(slots[divisor])}"
         elif ins.op == "mul":
+            _require(_static(ins, {}), "a multiplication without static arguments")
             left, right = map(read, ins.inputs)
             step = Step(index, "mul", (left, right))
             expr = f".mul {_fin(index)} {name(left)} {name(right)}"
