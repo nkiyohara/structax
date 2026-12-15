@@ -33,7 +33,7 @@ from structax.generic.closure_updates import logdet_factored_update
 from structax.generic.identities import woodbury
 from structax.interop import lean
 from structax.interop.lean import _checked, _kernel, _planning, _woodbury
-from structax.ir import guard, require
+from structax.ir import Value, guard, require
 from structax.kernels import CORE
 from structax.kernels.library import KernelRef
 from structax.operators import Inverse, Sum, identity, inv
@@ -347,6 +347,45 @@ def _work_behind(program, answer):
             used[id(ins)] = ins.work.flops.value
             stack.extend(ins.inputs)
     return sum(used.values())
+
+
+def _remapped(program, **changes):
+    """A copy whose first guard output alone has other metadata."""
+    program = copy.deepcopy(program)
+    guarded = next(ins.outputs[0] for ins in program.body if ins.op == "guard")
+    for name, value in changes.items():
+        assert getattr(guarded, name) != value
+        object.__setattr__(guarded, name, value)
+    return program
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"source": None},
+        {"repeats": (2,)},
+        {"source": Value((), np.dtype("float64"))},
+    ],
+    ids=["source", "repeats", "foreign-source"],
+)
+def test_altered_metadata_cannot_hide_the_valid_program(changes, monkeypatch, accepted):
+    """The fingerprint omits this metadata, and the translation reads it."""
+    queries = _pair()
+    generate = verification.feasible_candidates
+
+    def candidates(graph, **options):
+        for assembled in generate(graph, **options):
+            yield replace(assembled, program=_remapped(assembled.program, **changes))
+            # An unaltered copy repeats the attempt of the original.
+            yield replace(assembled, program=copy.deepcopy(assembled.program))
+            yield assembled
+
+    monkeypatch.setattr(verification, "feasible_candidates", candidates)
+    selected = _select(queries, outputs=[0])
+    report = selected.report
+    assert (report.priced, report.programs) == (3, 2) and len(accepted) == 1
+    assert [a.outcome for a in report.attempts] == ["unsupported", "accepted"]
+    _agree(queries, selected.results(queries))
 
 
 def test_costs_are_reported_apart(accepted):

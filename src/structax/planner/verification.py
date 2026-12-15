@@ -10,14 +10,16 @@ from typing import Any, Literal, TypeVar
 
 from ..backends import by_name
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
+from ..ir import Program, Region, Value
 from ..ir.layout import InputLayout
+from ..ir.program import instructions
 from ..ir.trace import project
 from ..kernels.cost import JointCost
 from ..limits import Limits
 from ..rules import Rules
 from .assemble import Assembled
 from .differentiate import Objective, joint_cost, joint_score
-from .extract import DAGScore, _number, dag_score, feasible_candidates
+from .extract import DAGScore, dag_score, exact_number, feasible_candidates
 from .goals import GoalGraph
 from .report import rules_used
 from .search import search
@@ -174,7 +176,7 @@ class _Policy:
             outcome,
             reason,
             elapsed,
-            _number(sum(ins.work.flops for ins in self.assembled.checks)),
+            exact_number(sum(ins.work.flops for ins in self.assembled.checks)),
             self._reused(),
         )
 
@@ -183,7 +185,29 @@ class _Policy:
         program = self.assembled.program
         answers = program.results[: len(self.assembled.graph.roots)]
         together = project(program, answers).work.flops
-        return _number(sum((project(program, [r]).work.flops for r in answers), -together))
+        return exact_number(sum((project(program, [r]).work.flops for r in answers), -together))
+
+
+def _annotations(program: Program) -> Hashable:
+    """What a checker can read from an assembled program and a fingerprint leaves out.
+
+    A fingerprint numbers the values and describes each one. It omits the operand that a
+    guard remaps, the repetition of a value and the mark of a safety mask. It also cannot
+    tell one value from outside the program from another, or see which values an outlined
+    body connects. Such values and bodies stay in the key as themselves.
+    """
+    body = tuple(instructions(program.body))
+    declared = list(program.inputs)
+    for ins in body:
+        declared.extend(v for x in ins.inputs if isinstance(x, Region) for v in x.params)
+        declared.extend(ins.outputs)
+    places = {v: i for i, v in enumerate(dict.fromkeys(declared))}
+
+    def place(value: Value | None) -> Hashable:
+        return None if value is None else places.get(value, value)
+
+    values = tuple((place(v.source), v.repeats, tuple(map(place, v.guards))) for v in places)
+    return values, tuple((ins.safety_mask, ins.outlined) for ins in body)
 
 
 class _Selection:
@@ -234,7 +258,10 @@ class _Selection:
         """
         kept: dict[Hashable, tuple[Any, int, _Policy]] = {}
         for order, policy in enumerate(self.policies(graph)):
-            key = order if identify is None else identify(policy.assembled)
+            key: Hashable = order
+            if identify is not None:
+                assembled = policy.assembled
+                key = identify(assembled), _annotations(assembled.program)
             self.programs.add(key)
             ranked = policy.rank, order, policy
             if key not in kept or policy.rank < kept[key][0]:
@@ -298,8 +325,9 @@ def select_verified(
 
     The checker sees the same immutable assembly that was priced. Evidence belongs to
     that specific assembly, so no proof results are reused across calls or programs.
-    `identify` returns what the evidence binds. Policies that agree on it would repeat
-    one check, so they share an attempt. Without it every policy has its own attempt.
+    `identify` returns what the evidence binds. Policies share an attempt if they agree
+    on it and on the value metadata that a checker can read, since they would repeat one
+    check. Without `identify` every policy has its own attempt.
     """
     if isinstance(max_attempts, bool) or not isinstance(max_attempts, Integral) or max_attempts < 1:
         raise ValueError("max_attempts must be a positive integer")
