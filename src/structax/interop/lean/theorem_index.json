@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "a33d08c88d1054a83830c6e028a3211939d6cff5d6849b5b8fb02ced339d4268",
+  "source_sha256": "49eef03660d34a69be98097fa6549922827de2f18cdd82cd48f8883bd6ec72ea",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -660,7 +660,12 @@
     "Structax.Updates.sample_whitened_inverse",
     "Structax.Updates.woodbury",
     "Structax.WaveletSketch.sparse_sketch_adjoint",
-    "Structax.WaveletSketch.wavelet_unitary"
+    "Structax.WaveletSketch.wavelet_unitary",
+    "Structax.WhiteningQR.gram_svd",
+    "Structax.WhiteningQR.pencil_from_root",
+    "Structax.WhiteningQR.ridge_svd",
+    "Structax.WhiteningQR.stacked_qr",
+    "Structax.WhiteningQR.whiten"
   ],
   "toolchain": "leanprover/lean4:v4.36.0",
   "version": 1

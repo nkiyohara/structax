@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 930 default rules. The 6 automatic
+Structax has 937 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 916 cite one of the
-658 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 923 cite one of the
+663 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -16,7 +16,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 113 | Computes an equal operator of a named form |
+| `factorization` | 120 | Computes an equal operator of a named form |
 | `reduction` | 439 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
@@ -91,6 +91,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Tiled` | 5 |
 | `Structax.Updates` | 8 |
 | `Structax.WaveletSketch` | 2 |
+| `Structax.WhiteningQR` | 5 |
 
 ## `structax.calculus.derivatives`
 
@@ -522,7 +523,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `qr_sqrt_factor_pullback` | derivative | Differentiate S Sᴴ = A in its triangular gauge, using the original covariance. | `Structax.SelectionLowRank.root_differential` |
 | `sqrt_factor_pullback` | derivative | Differentiate the explicitly chosen covariance factor, keeping its gauge. | `Structax.SelectionLowRank.root_differential` |
 | `contract_psd_diagonal` | factorization | B diag(w) Bᴴ = (B diag(√w)) (B diag(√w))ᴴ for w ≥ 0, including zeros. | `Structax.SelectionLowRank.psd_diagonal` |
-| `qr_lowrank_sqrt_factor` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
+| `qr_lowrank_sqrt_factor` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.WhiteningQR.stacked_qr` |
+| `stacked_qr_ridge` | factorization | Thin QR of [X; P] followed by the SVD of R supports deficient designs and cutoffs. | `Structax.WhiteningQR.ridge_svd` |
 | `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
 | `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
 | `diagonal_shifted_thin_inverse` | reduction | Use `Structax.PushThrough.shifted_inverse_entry_split` for arbitrary offsets. | `Structax.PushThrough.shifted_inverse_diagonal_split` |
@@ -1289,16 +1291,22 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `eigen_stored_gram` | factorization | For X = U Σ Vᴴ, Xᴴ X = V Σ² Vᴴ without assembling a normal matrix. | `Structax.WhiteningQR.gram_svd` |
 | `materialize_dense` | factorization | Any operator with an action equals the stored matrix of that action. | `Structax.Dense.form` |
 | `materialize_working_dense` | factorization | Form the matrix of the operator acting on vectors in its working precision. | `Structax.Dense.form` |
 | `merge_diagonals` | factorization | Sums, products and Kronecker products of diagonal matrices are diagonal. | `Structax.Closure.diagonal_algebra` |
 | `multiply_entrywise` | factorization | The entrywise product of two stored matrices is the stored matrix of their entrywise products. | `Structax.Dense.hadamard` |
-| `pencil` | factorization | A = X Xᴴ and B = X Λ Xᴴ with one invertible X and Λ real. | `Structax.Dense.pencil` |
+| `normal_equations` | factorization | Read the assembled normal matrix for a dense factorization. | `Structax.Closure.matrix_from_dense` |
+| `pencil` | factorization | For A = S Sᴴ and S⁻¹ B S⁻ᴴ = Q Λ Qᴴ, X = S Q gives A = X Xᴴ and B = X Λ Xᴴ. | `Structax.WhiteningQR.pencil_from_root` |
+| `precision_entries` | factorization | Apply the guarded congruence to basis columns when precision entries are required. | `Structax.Dense.form` |
+| `qr_stored_gram` | factorization | The triangular factor of a tall design gives Xᴴ X = Rᴴ R. | `Structax.SelectionLowRank.qr_root` |
 | `separate_axes` | factorization | Σₜ wₜ ⊗ₐ Mₜₐ = (⊗ₐ Xₐ) (Σₜ wₜ ⊗ₐ Dₜₐ) (⊗ₐ Xₐ)ᴴ when the factors on each axis reduce jointly, Mₜₐ = Xₐ Dₜₐ Xₐᴴ. | `Structax.Separable.separate_axes` |
 | `separate_eigen_axes` | factorization | Joint unitary bases give the eigenvalues of a sum of Kronecker products. | `Structax.Separable.separate_axes` |
 | `separate_one_axis` | factorization | Σₜ wₜ Mₜ ⊗ Nₜ = (X ⊗ I) (⊕ᵢ Σₜ wₜ dₜᵢ Nₜ) (X ⊗ I)ᴴ when the factors on one axis reduce jointly, Mₜ = X Dₜ Xᴴ with Dₜ = diag(dₜ). | `Structax.Separable.separate_one_axis` |
 | `separate_repeated` | factorization | Repeating members of a jointly diagonalized family keeps the same common basis. | `Structax.Separable.separate_repeated` |
 | `sqrt_factor_inverse` | factorization | A⁻¹ = S⁻ᴴ S⁻¹ when A = S Sᴴ with S square and invertible, so S⁻ᴴ is a root of A⁻¹: the root of A serves its inverse, with no factorization of A⁻¹. | `Structax.Closure.root_inverse` |
+| `whiten_hermitian` | factorization | Diagonalize I + Lᴴ G L to retain the inertia of K⁻¹ + G. | `Structax.WhiteningQR.whiten` |
+| `whiten_precision` | factorization | For K = L Lᴴ, K⁻¹ + G = L⁻ᴴ (I + Lᴴ G L) L⁻¹. | `Structax.WhiteningQR.whiten` |
 | `sqrt_factor_stored_gram` | reduction | Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint. | `Structax.SelectionLowRank.stored_gram_root` |
 
 ## `structax.generic.identities`
