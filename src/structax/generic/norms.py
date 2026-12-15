@@ -1,6 +1,6 @@
 """Scaled Frobenius and spectral norms and their differentials."""
 
-from math import prod
+from math import prod, sqrt
 from typing import Any
 
 from .. import checks
@@ -38,17 +38,20 @@ from ..operators import (
 )
 from ..operators.capabilities import stored_frobenius_parts, supports
 from ..operators.helpers import weight_value
+from ..planner.internal_queries import ResidualAction
+from ..properties import unitary
 from ..queries import (
     Norm,
     apply,
     dense_entries,
+    diagonal,
     norm,
     real_dtype,
     working_precision,
 )
 from ..result import Status
 from ..rules import forms as factored_forms
-from ..rules.core import reduction
+from ..rules.core import properties_of, reduction
 
 MATRIX_COMPUTATIONS = (
     "Golub & Van Loan, Matrix Computations, 4th ed., Johns Hopkins University Press 2013, "
@@ -199,6 +202,132 @@ def _needs_frobenius_fallback(a):
 
 @reduction(
     Norm,
+    forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
+    where=_needs_frobenius_fallback,
+    proof="Structax.StructuredNorms.norm_unitary_eigen",
+)
+def norm_unitary_eigen(a: Operator, forms: Any, ord: str | int) -> Any:
+    """A unitary eigenbasis preserves the scaled Euclidean length of the spectrum."""
+    parts = factored_forms.eigen.parts(forms[0])
+    if parts is None:
+        raise Unsupported("missing eigenbasis")
+    basis, middle = parts
+    if ord != "fro" or unitary not in properties_of(basis):
+        raise Unsupported("Frobenius reduction requires a unitary eigenbasis")
+    return _length(ask(diagonal(middle)))
+
+
+def _compact_update(a):
+    # Reserve the looser one-column certificate for updates whose two thin
+    # factors actually save storage. Near full rank, keep the full norm.
+    parts = thin_parts(a)
+    return parts is not None and sum(prod(p.shape) for p in parts) < prod(a.shape)
+
+
+@reduction(
+    Norm,
+    where=lambda a: any(_compact_update(t) for t in a.terms),
+    proof="Structax.StructuredNorms.norm_sum_column_lower",
+)
+def norm_sum_column_lower(a: Sum, ord: str | int) -> Any:
+    """One column of the original sum lower-bounds its Frobenius norm, even under cancellation."""
+    if ord != "fro_lower" or 0 in a.shape:
+        raise Unsupported("a column bound serves only residual verification")
+    first = k.one_hot(k.constant(value=0, dtype="index"), n=a.shape[1], dtype=working_precision(a))
+    return _length(ask(ResidualAction(operator=a, vector=first)))
+
+
+def _aligned_products(a):
+    if len(a.terms) < 2 or not all(isinstance(t, Kronecker) for t in a.terms):
+        return False
+    axes = tuple(f.shape for f in a.terms[0].factors)
+    return all(tuple(f.shape for f in t.factors) == axes for t in a.terms[1:])
+
+
+def _scaled_term(weight, matrices, dtype):
+    # Split each factor before multiplying. Even the physical norm of one
+    # factor may be unrepresentable when the product has a moderate scale.
+    w = weight_value(weight, dtype)
+    peak = k.component_abs(w)
+    _, power = k.frexp(peak)
+    active = k.ne(peak, 0)
+    units = []
+    w = k.ldexp(w, -power)
+    for matrix in matrices:
+        entries = matrix.in_orientation(matrix.matrix)
+        if entries.dtype != dtype:
+            entries = k.astype(entries, dtype=dtype)
+        peak = k.max(k.component_abs(entries))
+        _, shift = k.frexp(peak)
+        units.append(k.ldexp(entries, -shift))
+        power = power + shift
+        active = active & k.ne(peak, 0)
+    return w, power, active, units
+
+
+@reduction(
+    Norm,
+    where=_aligned_products,
+    forms=lambda a: tuple(
+        factored_forms.FormRequest(f, factored_forms.dense) for t in a.terms for f in t.factors
+    ),
+    proof="Structax.StructuredNorms.norm_kron_sum_gram",
+)
+def norm_kron_sum_gram(a: Sum, forms: Any, ord: str | int) -> Any:
+    """Contract pairwise Frobenius products on each axis of a Kronecker sum."""
+    if ord not in ("fro", "fro_lower") or 0 in a.shape:
+        raise Unsupported("the Gram reduction needs nonempty Frobenius factors")
+    dtype = working_precision(a)
+    axes = len(forms) // len(a.terms)
+    terms = [
+        _scaled_term(w, forms[i * axes : (i + 1) * axes], dtype) for i, w in enumerate(a.weights)
+    ]
+    powers = k.concatenate(tuple(p[None] for _, p, _, _ in terms))
+    active = k.concatenate(tuple(use[None] for _, _, use, _ in terms))
+    exponent = k.max(k.where(active, powers, -k.max(-powers)))
+    weights = [k.ldexp(k.where(use, w, 0), k.where(use, p - exponent, 0)) for w, p, use, _ in terms]
+    contributions = []
+    lengths = []
+    for i, (_, _, _, left) in enumerate(terms):
+        for j in range(i + 1):
+            entry = weights[i] * k.conj(weights[j])
+            for x, y in zip(left, terms[j][3], strict=True):
+                entry = entry * k.sum(x * k.conj(y))
+            if i == j:
+                lengths.append(k.sqrt(k.maximum(k.real(entry), 0)))
+            contributions.append((1 if i == j else 2) * k.real(entry))
+    gram = k.concatenate(tuple(c[None] for c in contributions))
+    squared = k.sum(gram)
+    # Triangle and reverse triangle bound the scaled norm. The square
+    # of the upper bound covers cancellation inside each axis dot too.
+    sizes = k.concatenate(tuple(length[None] for length in lengths))
+    upper = k.sum(sizes)
+    count = len(terms) ** 2 + sum(prod(m.shape) for m in forms[:axes])
+    roundoff = checks.cancellation_tolerance(count, dtype)
+    uncertainty = roundoff * upper * upper
+    # Resolving just the sign can still inflate a residual denominator.
+    # Retain at least half the significant digits of the accumulation.
+    resolved = (squared > 0) & (uncertainty <= sqrt(roundoff) * squared)
+    if ord == "fro_lower":
+        # Solves can use the lower end of the error interval directly.
+        squared = squared - uncertainty
+        resolved = resolved & (squared <= upper * upper)
+    else:
+        lower = k.maximum(2 * k.max(sizes) - upper, 0)
+        resolved = resolved & (squared + uncertainty >= lower * lower)
+        resolved = resolved & (squared <= upper * upper + uncertainty)
+    value = k.ldexp(k.sqrt(k.maximum(squared, 0)), exponent)
+    # Clamping only protects sqrt. A cancelled difference, including zero,
+    # is not evidence of a zero norm unless all summands vanished separately.
+    valid = k.all(~active) | (resolved & (value > 0))
+    valid = valid & k.isfinite(upper) & k.isfinite(value)
+    # Optional norm consumers read just the value. An unresolved magnitude
+    # must also fail their numerical check, even without the public status.
+    return guard(k.where(valid, value, float("nan")), require(valid))
+
+
+@reduction(
+    Norm,
     forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
     where=_needs_frobenius_fallback,
     proof=PROOF + "frobenius_entries",
@@ -262,6 +391,9 @@ rules = (
     norm_blocks,
     norm_scaled,
     norm_singular,
+    norm_unitary_eigen,
+    norm_kron_sum_gram,
+    norm_sum_column_lower,
     norm_fallback,
     norm_by_actions,
     norm_kronecker,

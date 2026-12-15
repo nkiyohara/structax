@@ -65,6 +65,7 @@ public import Structax.Spectral
 public import Structax.SpectralDeriv
 public import Structax.SpectralExtra
 public import Structax.Structured
+public import Structax.StructuredNorms
 public import Structax.TensorCut
 public import Structax.TensorOps
 public import Structax.TensorTrain
