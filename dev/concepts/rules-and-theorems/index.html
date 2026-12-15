@@ -5026,10 +5026,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 930 default rules. The 6 automatic
+<p>Structax has 937 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 916 cite one of the
-658 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 923 cite one of the
+663 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5061,7 +5061,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>factorization</code></td>
-<td>113</td>
+<td>120</td>
 <td>Computes an equal operator of a named form</td>
 </tr>
 <tr>
@@ -5354,6 +5354,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.WaveletSketch</code></td>
 <td>2</td>
+</tr>
+<tr>
+<td><code>Structax.WhiteningQR</code></td>
+<td>5</td>
 </tr>
 </tbody>
 </table>
@@ -7486,7 +7490,13 @@ no new axioms. See
 <td><code>qr_lowrank_sqrt_factor</code></td>
 <td>factorization</td>
 <td>QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix.</td>
-<td><code>Structax.SelectionLowRank.qr_root</code></td>
+<td><code>Structax.WhiteningQR.stacked_qr</code></td>
+</tr>
+<tr>
+<td><code>stacked_qr_ridge</code></td>
+<td>factorization</td>
+<td>Thin QR of [X; P] followed by the SVD of R supports deficient designs and cutoffs.</td>
+<td><code>Structax.WhiteningQR.ridge_svd</code></td>
 </tr>
 <tr>
 <td><code>svd_concatenated_lowrank</code></td>
@@ -11167,6 +11177,12 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>eigen_stored_gram</code></td>
+<td>factorization</td>
+<td>For X = U Σ Vᴴ, Xᴴ X = V Σ² Vᴴ without assembling a normal matrix.</td>
+<td><code>Structax.WhiteningQR.gram_svd</code></td>
+</tr>
+<tr>
 <td><code>materialize_dense</code></td>
 <td>factorization</td>
 <td>Any operator with an action equals the stored matrix of that action.</td>
@@ -11191,10 +11207,28 @@ no new axioms. See
 <td><code>Structax.Dense.hadamard</code></td>
 </tr>
 <tr>
+<td><code>normal_equations</code></td>
+<td>factorization</td>
+<td>Read the assembled normal matrix for a dense factorization.</td>
+<td><code>Structax.Closure.matrix_from_dense</code></td>
+</tr>
+<tr>
 <td><code>pencil</code></td>
 <td>factorization</td>
-<td>A = X Xᴴ and B = X Λ Xᴴ with one invertible X and Λ real.</td>
-<td><code>Structax.Dense.pencil</code></td>
+<td>For A = S Sᴴ and S⁻¹ B S⁻ᴴ = Q Λ Qᴴ, X = S Q gives A = X Xᴴ and B = X Λ Xᴴ.</td>
+<td><code>Structax.WhiteningQR.pencil_from_root</code></td>
+</tr>
+<tr>
+<td><code>precision_entries</code></td>
+<td>factorization</td>
+<td>Apply the guarded congruence to basis columns when precision entries are required.</td>
+<td><code>Structax.Dense.form</code></td>
+</tr>
+<tr>
+<td><code>qr_stored_gram</code></td>
+<td>factorization</td>
+<td>The triangular factor of a tall design gives Xᴴ X = Rᴴ R.</td>
+<td><code>Structax.SelectionLowRank.qr_root</code></td>
 </tr>
 <tr>
 <td><code>separate_axes</code></td>
@@ -11225,6 +11259,18 @@ no new axioms. See
 <td>factorization</td>
 <td>A⁻¹ = S⁻ᴴ S⁻¹ when A = S Sᴴ with S square and invertible, so S⁻ᴴ is a root of A⁻¹: the root of A serves its inverse, with no factorization of A⁻¹.</td>
 <td><code>Structax.Closure.root_inverse</code></td>
+</tr>
+<tr>
+<td><code>whiten_hermitian</code></td>
+<td>factorization</td>
+<td>Diagonalize I + Lᴴ G L to retain the inertia of K⁻¹ + G.</td>
+<td><code>Structax.WhiteningQR.whiten</code></td>
+</tr>
+<tr>
+<td><code>whiten_precision</code></td>
+<td>factorization</td>
+<td>For K = L Lᴴ, K⁻¹ + G = L⁻ᴴ (I + Lᴴ G L) L⁻¹.</td>
+<td><code>Structax.WhiteningQR.whiten</code></td>
 </tr>
 <tr>
 <td><code>sqrt_factor_stored_gram</code></td>
