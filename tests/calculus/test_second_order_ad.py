@@ -473,3 +473,38 @@ def test_shared_gram_high_leverage(rank):
             rtol=1e-12,
             atol=1e-13,
         )
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("pivot", [2.0**-54, 1e-200])
+def test_shared_gram_two_small_pivots(pivot, compiled):
+    with stx.use_backend("jax"):
+        u = jnp.array([[1.0, 1.0], [1.0, -1.0], [0.0, 0.0], [0.0, 0.0]])
+        d = jnp.array([pivot, pivot, 1.0, 1.0])
+        v = jnp.eye(4)[0]
+
+        def f(x):
+            return stx.compute(stx.logdet(stx.diag(x, PD) + stx.low_rank(u)))
+
+        def loss(x):
+            return 0.5 * f(x) ** 2
+
+        def run(x, direction):
+            return (
+                jax.grad(f)(x),
+                jax.jvp(f, (x,), (direction,))[1],
+                _hvp(loss, x, direction),
+                jax.hessian(loss)(x),
+                jax.jacrev(jax.grad(loss))(x),
+            )
+
+        grad, tangent, hvp, forward, reverse = (jax.jit(run) if compiled else run)(d, v)
+        # U Uᵀ = diag(2,2,0,0). For L = f²/2, H(L) = ggᵀ + f H(f).
+        entries = d + jnp.array([2.0, 2.0, 0.0, 0.0])
+        g = 1 / entries
+        h = jnp.outer(g, g) - jnp.log(entries).sum() * jnp.diag(g**2)
+        np.testing.assert_allclose(grad, g, rtol=1e-12)
+        np.testing.assert_allclose(tangent, g[0], rtol=1e-12)
+        np.testing.assert_allclose(hvp, h @ v, rtol=1e-12, atol=1e-13)
+        np.testing.assert_allclose(forward, h, rtol=1e-12, atol=1e-13)
+        np.testing.assert_allclose(reverse, h, rtol=1e-12, atol=1e-13)

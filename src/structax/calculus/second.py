@@ -104,12 +104,47 @@ def _excluded_rows(leverage, rank):
         remaining = remaining & ~selected
 
 
+def _abs2(x):
+    return k.real(k.conj(x) * x)
+
+
+def _deleted_action(d, u, high):
+    """Return u Cᵢ⁻¹ and its row quadratic forms, excluding row i from C.
+
+    Orthogonalize the columns of [I; D⁻¹ᐟ² U] with row i omitted. The
+    second squared norm is a sum of squares, even when the Gram determinant
+    would subtract two nearly equal or overflowing products.
+    """
+    weights = k.where(high, 0, 1 / k.real(d))
+    x = u[:, 0]
+    mass = _abs2(x) * weights
+    a = 1 + k.sum(mass)
+    if int(u.shape[1]) == 1:
+        return u / a, _abs2(x) / a
+
+    # Center the projection at the largest entry of the first column
+    # (including its identity row). Set its residual to zero exactly:
+    # even a rounding error there could be amplified by another tiny d.
+    y = u[:, 1]
+    indices = k.arange(d, n=d.shape[0])
+    pivot = k.max(k.where(k.eq(mass, k.max(mass)) & (mass > 1), indices, -1))
+    chosen = k.eq(indices, pivot)
+    origin = k.sum(k.where(chosen, y, 0)) / k.where(pivot >= 0, k.sum(k.where(chosen, x, 0)), 1)
+    residual = k.where(chosen, 0, y - x * origin)
+    correction = (k.sum(k.conj(x) * residual * weights) - origin) / a
+    projection = origin + correction
+    residual = residual - x * correction
+    norm = 1 + _abs2(projection) + k.sum(_abs2(residual) * weights)
+    second = residual / norm
+    first = x / a - k.conj(projection) * second
+    return _horizontal(first[:, None], second[:, None]), _abs2(x) / a + _abs2(residual) / norm
+
+
 def _gram_trace(source, d, u, e, f, g):
     """Share the positive capacitance factor for rank-one and rank-two Grams.
 
     For a row of high leverage compute the diagonal and thin action from
-    the row-deleted capacitance Cᵢ. Only orders one and two need no further
-    factorization for adj(Cᵢ). Higher orders use the bordered solve.
+    the row-deleted capacitance Cᵢ. Higher orders use the bordered solve.
     """
     index = 0 if isinstance(source.terms[0], Diagonal) else 1
     base = source.terms[index]
@@ -121,27 +156,13 @@ def _gram_trace(source, d, u, e, f, g):
     inverse = ask(solve(core, k.eye(n=rank, dtype=source.dtype)))
     w = (u @ inverse) / d[:, None]
     leverage = k.real(k.sum(w * k.conj(u), axis=1))
-    # Cᵢ = I + Σⱼ≠ᵢ uⱼᴴuⱼ / dⱼ. Divide adjugate products by
-    # dᵢ det(Cᵢ) + uᵢ adj(Cᵢ) uᵢᴴ instead of subtracting from one.
+    # At high leverage use the Schur complement dᵢ + uᵢ Cᵢ⁻¹ uᵢᴴ.
     diagonal = (1 - leverage) / d
     for high in _excluded_rows(leverage, int(rank)):
-
-        def exclude(values, high=high):
-            return k.sum(k.where(high, 0, values))
-
-        a = 1 + exclude(k.real(k.conj(u[:, 0]) * u[:, 0]) / d)
-        if int(rank) == 1:
-            det, scaled = a, u
-        else:
-            b = exclude(k.conj(u[:, 0]) * u[:, 1] / d)
-            c = 1 + exclude(k.real(k.conj(u[:, 1]) * u[:, 1]) / d)
-            det = a * c - k.real(b * k.conj(b))
-            scaled = _horizontal(
-                (u[:, 0] * c - u[:, 1] * k.conj(b))[:, None], (u[:, 1] * a - u[:, 0] * b)[:, None]
-            )
-        denominator = k.where(high, d * det + k.real(k.sum(scaled * k.conj(u), axis=1)), 1)
-        diagonal = k.where(high, det / denominator, diagonal)
-        w = k.where(high[:, None], scaled / denominator[:, None], w)
+        action, quadratic = _deleted_action(d, u, high)
+        denominator = k.where(high, d + quadratic, 1)
+        diagonal = k.where(high, 1 / denominator, diagonal)
+        w = k.where(high[:, None], action / denominator[:, None], w)
     return k.sum(diagonal * e) + k.sum(k.conj(w) * f) + k.sum(w * g.T)
 
 
