@@ -4,6 +4,8 @@ from collections.abc import Callable
 
 from ...ir import Value
 
+AUDIT_IMPORTS = "import Structax\n"
+
 
 def checked_imports(*modules: str) -> str:
     imports = "".join(f"import Structax.{module}\n" for module in modules)

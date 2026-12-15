@@ -42,6 +42,9 @@ jobs:
           uv run --locked python -I scripts/comparator/check.py
           python3 scripts/check_architecture.py
           uv run --locked pytest -q -m "" --junitxml="$RUNNER_TEMP/lean.xml" \
+            tests/architecture/test_lean_boundaries.py \
+            tests/architecture/test_public_api.py::test_lean_interop_declares_all \
+            tests/architecture/test_public_api.py::test_reject_unreviewed_lean_checker \
             tests/architecture/test_lean.py \
             tests/architecture/test_error_bounds.py tests/architecture/test_product_bounds.py \
             tests/architecture/test_checked_solve.py tests/architecture/test_verified_planning.py \

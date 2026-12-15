@@ -9,6 +9,7 @@ SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
 LEAN = "tests.architecture.test_lean"
+BOUNDARIES = "tests.architecture.test_lean_boundaries"
 EVIDENCE = "tests.architecture.test_verification_evidence"
 VERIFIED = "tests.architecture.test_verified_planning"
 CHECKED = "tests.architecture.test_checked_solve"
@@ -120,6 +121,16 @@ REQUIRED = {
         ),
     },
     "lean": {
+        (PUBLIC, "test_lean_interop_declares_all"),
+        (PUBLIC, "test_reject_unreviewed_lean_checker"),
+        (BOUNDARIES, "test_execution_semantics"),
+        (BOUNDARIES, "test_frozen_diff_rejects_one_line"),
+        (BOUNDARIES, "test_shared_lowering"),
+        (BOUNDARIES, "test_reviewed_emission_paths"),
+        (BOUNDARIES, "test_certificate_separation"),
+        (WOODBURY, "test_exchanged_failure_codes"),
+        (EVIDENCE, "test_guarantee_axes"),
+        (EVIDENCE, "test_guarantee_reporting"),
         (EVIDENCE, "test_per_output_evidence"),
         (EVIDENCE, "test_export_requires_one_declaration_per_root"),
         (EVIDENCE, "test_export_requires_theorem"),
@@ -213,6 +224,7 @@ REQUIRED = {
             for product in ("matmul", "kronecker")
         ),
         (SSA, "test_compiled_renderings_agree_with_the_index_equation"),
+        (SSA, "test_renderers_use_shared_decoder"),
         (SSA, "test_symbolic_ignored_axes_after_a_multiaxis_reduction"),
         (SSA, "test_literal_uses_recorded_float32_bits_and_no_entries_of_like"),
         (SSA, "test_finite_literal_that_overflows_its_storage_is_rejected"),

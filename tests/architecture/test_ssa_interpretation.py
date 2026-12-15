@@ -195,3 +195,21 @@ def check_lean(file, source):
         text=True,
         timeout=120,
     )
+
+
+def test_renderers_use_shared_decoder(monkeypatch):
+    from structax.interop.lean import _operations, _ssa
+
+    assert _ssa.interpret is _operations.interpret
+    x = value((2, 2))
+    ir = program((x,), [("matmul", (x, x), {}, value((2, 2)))])
+    for render in (expanded, symbolic):
+        render(ir)
+
+    def refuse(terms, instruction, *args):
+        raise Unsupported(f"shared decoder refused {instruction.op}")
+
+    monkeypatch.setattr(_ssa, "interpret", refuse)
+    for render in (expanded, symbolic):
+        with pytest.raises(Unsupported, match="shared decoder refused matmul"):
+            render(ir)

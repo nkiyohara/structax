@@ -30,8 +30,11 @@ the residual and status checks that `Result.status` reports.
 signatures and formats may change.
 """
 
+import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 
 from ...api import Plan
@@ -43,8 +46,9 @@ from ...rules import Rule
 from ._actions import CheckedActions
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
 from ._certificates import emit_certificates
-from ._checked import CheckedDiagonalSolve, CheckedPlan
+from ._checked import CheckedDiagonalSolve, CheckedPlan, _audit
 from ._checked import bound_obligations as _bound_obligations
+from ._guarantees import Guarantee
 from ._index import theorems
 from ._manifest import (
     BoundObligation,
@@ -60,6 +64,7 @@ from ._manifest import (
 from ._planning import VerifiedPlan, plan
 from ._provenance import _NUMERICAL_RULES, _numerical
 from ._rewrites import _rewrite_validations
+from ._templates import AUDIT_IMPORTS
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 
@@ -203,6 +208,43 @@ class Proof:
     bounds: tuple[BoundObligation | ProductObligation, ...] = ()
     bound_gaps: tuple[CertificateGap, ...] = ()
 
+    def check(self, lean_root: str | Path) -> dict[int, str]:
+        """Compile trusted source and audit complete root theorems in a built project.
+
+        Return the accepted declarations by root. Gaps remain gaps even if Lean
+        accepts the file. This offline audit never binds or runs a program.
+        """
+        # Reject repeats before indexing by root. Each export has its own Lean file.
+        if re.search(r"\bset_option\s+(?:linter\.|warningAsError\b)", self.source):
+            raise ValueError("Generated proofs must preserve the checker warning policy")
+        seen = set()
+        coverage = self.coverage
+        for cert in self.certificates:
+            if (
+                type(cert.root) is not int
+                or not 0 <= cert.root < coverage.roots
+                or cert.root in seen
+                or cert.declaration != f"plan_certificate_{cert.root}"
+            ):
+                raise ValueError(f"Invalid root declaration {cert.root}: {cert.declaration}")
+            seen.add(cert.root)
+        declarations = {c.root: c.declaration for c in coverage.end_to_end}
+        audit = _audit(*declarations.values()) if declarations else ""
+        audit += '\nrun_cmd IO.println "export checked"\n'
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "Export.lean"
+            path.write_text(self.source + audit, encoding="utf8")
+            result = subprocess.run(
+                ["lake", "env", "lean", "-DwarningAsError=true", str(path)],
+                cwd=lean_root,
+                stdout=subprocess.PIPE,
+                text=True,
+                timeout=120,
+            )
+            if result.returncode or not result.stdout.rstrip().endswith("export checked"):
+                raise ValueError(f"Lean export failed: {result.stdout}")
+        return declarations
+
     @property
     def referenced_theorems(self) -> tuple[str, ...]:
         """Resolved exact rule references emitted as Lean `#check` declarations."""
@@ -320,7 +362,7 @@ def prove(
         if o.theorem is not None:
             uses.setdefault(o.theorem, []).append(" ".join(o.rule.name.splitlines()))
     missing = tuple(o.rule.name for o in obligations if o.theorem is None)
-    source = "import Structax\n" + "".join(
+    source = AUDIT_IMPORTS + "".join(
         f"-- Algebraic obligation for {', '.join(names)}\n#check @{theorem}\n"
         for theorem, names in uses.items()
     )
@@ -391,6 +433,7 @@ __all__ = [
     "ProductObligation",
     "Composition",
     "Coverage",
+    "Guarantee",
     "NumericalSpec",
     "Obligation",
     "Premise",

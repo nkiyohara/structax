@@ -206,6 +206,10 @@ def test_lean_decides_false_on_modified_final_programs(lean_library, tmp_path):
         _checked._bindings(candidate, lean.CheckedActions._primitives)
         source = _actions._source(plan._layout, candidate)
         definitions = source.split("open Structax.IR\n", 1)[1].split("theorem checked", 1)[0]
+        query = definitions.partition("def scope")[0]
+        if name == "original":
+            specification = query
+        assert "def query" in query and query == specification
         chunks.append(f"namespace Case_{name}\n{definitions}")
         answer = str(expected).lower()
         chunks.append(f"example : check program query outputs = {answer} := by decide +kernel\n")

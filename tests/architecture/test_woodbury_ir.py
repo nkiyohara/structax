@@ -190,6 +190,10 @@ def test_lean_refuses_well_typed_woodbury_mutations(lean_library):
         _checked._bindings(program, lean.CheckedWoodburySolve._primitives)
         source = _woodbury._source(plan._layout, program)
         body = source.split("open Structax.IR\n", 1)[1].split("theorem checked", 1)[0]
+        query = body.partition("def start")[0]
+        if name == "baseline":
+            specification = query
+        assert "def query" in query and query == specification
         decision = str(name == "baseline").lower()
         bodies.append(f"""
 namespace Case_{name}
@@ -524,6 +528,10 @@ def test_lean_rejects_joint_arithmetic_and_status_mutations(lean_library):
             _checked._bindings(p, lean.CheckedWoodburyPair._primitives)
             source = _woodbury._source(plan._layout, p, joint=True)
             body = source.split("open Structax.IR\n", 1)[1].split("theorem checked", 1)[0]
+            query = body.partition("def start")[0]
+            if name == "baseline":
+                specification = query
+            assert "def query" in query and query == specification
             decision = str(name == "baseline").lower()
             cases.append(f"""
 namespace Case_{chol}_{name}
@@ -663,3 +671,19 @@ def test_malformed_pair_cannot_reach_checker(fault, monkeypatch):
             bad = _edit(p, adjoint, static=lower.static)
     with pytest.raises(Unsupported):
         lean.CheckedWoodburyPair(_alter(plan, bad), lean_root=ROOT)
+
+
+def test_exchanged_failure_codes():
+    plan = _pair_plan(False)
+    program = plan._program
+    _woodbury._source(plan._layout, program, joint=True)
+    codes = set()
+    for ins in program.body:
+        attrs = dict(ins.static)
+        if attrs.get("otherwise") in (2, 3):
+            codes.add(attrs["otherwise"])
+            attrs["otherwise"] = 5 - attrs["otherwise"]
+            program = _edit(program, ins, static=tuple(attrs.items()))
+    assert codes == {2, 3}
+    with pytest.raises(Unsupported):
+        _woodbury._source(plan._layout, program, joint=True)
