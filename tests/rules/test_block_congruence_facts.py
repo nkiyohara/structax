@@ -215,6 +215,24 @@ def test_nonhermitian_schur_product():
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_congruence_off_diagonal_cancellation(backend, dtype):
+    a = np.array([[1, 1, 0], [1, -2, 0]], dtype=dtype)
+    h = np.array([[2.1, 0.1, 0], [0.1, 1, 0], [0, 0, 1]], dtype=dtype)
+    basis = stx.dense(backend.array(a), stx.full_row_rank)
+    matrix = basis @ stx.dense(backend.array(h), PD) @ basis.T
+    expected = a @ h @ a.T
+    rhs = np.array([1, -2], dtype=dtype)
+    for query, reference in (
+        (stx.logdet(matrix), np.linalg.slogdet(expected)[1]),
+        (stx.solve(matrix, backend.array(rhs)), np.linalg.solve(expected, rhs)),
+        (stx.inertia(matrix), [2, 0, 0]),
+    ):
+        value, _ = _run(query)
+        np.testing.assert_allclose(value, reference, rtol=16 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
 def test_rectangular_congruence_symmetry(backend):
     a = stx.dense(backend.array(np.eye(2, 3)), stx.full_row_rank)
     h = stx.dense(backend.array([[3.0, 1j, 0.0], [1j, 2.0, 0.0], [0.0, 0.0, 1.0]]), PD)

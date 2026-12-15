@@ -26,6 +26,10 @@ def _hermitian_pairs(entries):
     """Compare adjoint entries on their own scale so large diagonals cannot mask skew."""
     magnitude = kernels.component_abs(entries)
     scale = kernels.maximum(magnitude, magnitude.T)
+    # Cancellation can leave a tiny residual on just one side. Take roots
+    # before multiplying so the diagonal product need not be representable.
+    roots = kernels.sqrt(kernels.abs(kernels.diagonal(entries)))
+    scale = kernels.maximum(scale, roots[:, None] * roots[None, :])
     error = kernels.component_abs(entries - kernels.conj(entries).T)
     return kernels.all(error <= checks.structure_tolerance(entries.shape[0], entries.dtype) * scale)
 

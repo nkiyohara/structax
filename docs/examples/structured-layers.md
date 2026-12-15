@@ -90,7 +90,7 @@ print(f"expected subset size, the sum of Pr(i ∈ S): {inclusion.sum():.2f}")
 
 ```text
 stage               |    flops | stored entries | depth
-factor              |    92240 |          16843 |    65
+factor              |    92295 |          16898 |    68
 logdet(K[0])        |      257 |            215 |    23
 logdet(K[1])        |       33 |             30 |    14
 diagonal(inv(K[0])) | 77871492 |          23979 |    34
