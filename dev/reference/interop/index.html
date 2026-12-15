@@ -3872,6 +3872,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.interop.lean.ColumnBounds.forward_squared_exact" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;forward_squared_exact
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.interop.lean.ColumnBounds.enclosures" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5396,6 +5407,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;forward_squared
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.ColumnBounds.forward_squared_exact" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;forward_squared_exact
       </span>
     </span>
   </a>
@@ -9303,7 +9325,8 @@ distinct arithmetic witnesses in execution order in the shared program.</p>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">norm_upper</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">local_error</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">error</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">direct_error</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -9316,6 +9339,10 @@ the instruction in the final shared program. <code>norm_upper</code> bounds the
 mathematical target. <code>local_error</code> measures only this operation against
 its observed operands. <code>error</code> includes all propagated errors. Repeated
 operands share the same immutable evidence object.</p>
+<p><code>error</code> multiplies norms that different rows may attain. <code>direct_error</code> is the
+largest |yᵢ - ∏ⱼ dⱼᵢ| over the rows of the returned vector, with the reciprocal
+of each inverted factor. It is exact and never exceeds <code>error</code>. Only an output
+of the query has one. An operand has None.</p>
 
 
 
@@ -9457,7 +9484,9 @@ emitting the obligation establishes neither condition.</p>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">joint_backward</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">residual_squared</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">inverse_norm</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">componentwise_backward</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">row_errors</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -9469,6 +9498,12 @@ emitting the obligation establishes neither condition.</p>
 exact fractions of the binary input and output values. The joint bound
 limits both relative perturbations in the induced 2-norm. Each column
 may require a different, unstructured matrix perturbation.</p>
+<p><code>componentwise_backward</code> is the largest |dᵢ yᵢ - bᵢ| / (|dᵢ| |yᵢ| + |bᵢ|), where d
+is the product of all factors and 0 / 0 counts as 0. It is the smallest relative
+change of the entries dᵢ and bᵢ that gives a diagonal system solved by this
+column. This perturbs the composed diagonal. It does not bound the perturbation
+of a factor that is used twice or shared between columns.</p>
+<p><code>row_errors</code> holds the exact signed error yᵢ - xᵢ = (dᵢ yᵢ - bᵢ) / dᵢ of each row.</p>
 
 
 
@@ -9516,6 +9551,33 @@ may require a different, unstructured matrix perturbation.</p>
 
 
 
+<h4 id="structax.interop.lean.ColumnBounds.forward_squared_exact" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">forward_squared_exact</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#structax.interop.lean.ColumnBounds.forward_squared_exact" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">forward_squared_exact</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The squared 2-norm of the absolute solution error itself.</p>
+<p><code>forward_squared</code> can exceed it by the squared condition number of the
+coefficient. The fraction has a common denominator of all rows, so its size
+grows with their number. It is computed on each access.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
 <h4 id="structax.interop.lean.ColumnBounds.enclosures" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">enclosures</span>
 
@@ -9535,7 +9597,7 @@ may require a different, unstructured matrix perturbation.</p>
 
     <div class="doc doc-contents ">
 
-        <p>The same evidence by quantity. Only the backward error was compared to a threshold.</p>
+        <p>The same evidence by quantity. Only the joint error was compared to a threshold.</p>
 
     </div>
 
