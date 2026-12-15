@@ -416,6 +416,13 @@ def logdet_block_diagonal(a: BlockDiagonal) -> Array:
 
 @reduction(
     LogDet,
+    # Direct sums must delegate to the guarded block before factoring it.
+    where=lambda a: (
+        not (
+            isinstance(a, BlockDiagonal)
+            and any(isinstance(p, Block) and positive_definite in p.promises for p in a.blocks)
+        )
+    ),
     forms=lambda a: (
         (factored_forms.FormRequest(a, factored_forms.congruence),),
         (factored_forms.FormRequest(a, factored_forms.blockwise),),
