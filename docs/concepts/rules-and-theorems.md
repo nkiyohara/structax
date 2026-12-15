@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 948 default rules. The 6 automatic
+Structax has 962 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 934 cite one of the
-683 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 947 cite one of the
+691 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -14,13 +14,13 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Kind | Rules | Meaning |
 |---|---|---|
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
-| `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
+| `preconditioner` | 7 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 121 | Computes an equal operator of a named form |
-| `reduction` | 447 | Answers a query from smaller queries |
+| `reduction` | 450 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 95 | Gives the cotangent of a query |
-| `tangent` | 92 | Gives the tangent of a query |
+| `derivative` | 100 | Gives the cotangent of a query |
+| `tangent` | 97 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -62,6 +62,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Krylov` | 6 |
 | `Structax.KrylovSolvers` | 8 |
 | `Structax.LTI` | 6 |
+| `Structax.MatFuncKron` | 8 |
 | `Structax.MatrixScaling` | 3 |
 | `Structax.OneSidedSchur` | 2 |
 | `Structax.PhiDeriv` | 4 |
@@ -502,7 +503,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `kron_diagonal_to_mapped_direct_sum` | factorization | A diagonal Kronecker axis gives one block per coordinate on that axis. | `Structax.KronBlock.diagonal_kron_blockwise` |
+| `kron_diagonal_to_mapped_direct_sum` | factorization | Diagonal Kronecker axes give one block per coordinate on those axes. | `Structax.KronBlock.diagonal_kron_blockwise` |
 | `diagonal_inverse_kron_multi` | reduction | Extract inverse entries one column at a time with linear workspace. | `Structax.KronMulti.inverse_diagonal` |
 | `diagonal_inverse_kron_sum` | reduction | Mix shifted inverse diagonals by squared unitary eigenvector magnitudes. | `Structax.KronMulti.unitary_block_diagonal` |
 | `eigvals_kron_multi` | reduction | The outer sum or product of the scalar Schur diagonals is the spectrum. | `Structax.KronMulti.spectrum` |
@@ -510,6 +511,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `query_kron_blocks` | reduction | A permutation preserves determinants and moves the samples and diagonal entries of the direct sum back to the original order. | `Structax.KronBlock.permute_kron_diagonal_blockwise` |
 | `slogdet_kron_multi` | reduction | Multiply phases and add log magnitudes of the tensor Schur pivots. | `Structax.KronMulti.spectrum` |
 | `solve_kron_multi` | reduction | Schur reduction and tensor back substitution for shifted sums and products. | `Structax.KronMulti.solve` |
+| `trace_inverse_kron_multi` | reduction | Sum the reciprocals of the tensor Schur pivots of a nonnormal Kronecker sum. | `Structax.MatFuncKron.inverse_kronecker_sum_trace` |
 | `trace_inverse_kron_sum` | reduction | Unitary similarity preserves the sum of the shifted block inverse traces. | `Structax.KronMulti.unitary_block_trace` |
 | `distribute_kron_lowrank_over_diagonal` | rewrite | Distribute one axis into a diagonal Kronecker term and explicit low-rank products. | `Structax.KronBlock.split_axis_lowrank` |
 
@@ -1034,6 +1036,21 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `apply_function_lanczos` | reduction | Use a Lanczos projection of f(A) with an indicator from successive projections. | `Structax.Functions.lanczos_action` |
 | `trace_function_slq` | reduction | Estimate tr f(A) by Gauss quadrature of independent sign probes. | `Structax.Functions.slq_trace` |
 
+## `structax.functions.matrix_functions.log_closures`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `log_kronecker_apply_pullback` | derivative | Differentiate each logarithm on its own axis and transpose their Kronecker sum. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_diagonal_pullback` | derivative | Differentiate each logarithm on its own axis and transpose their Kronecker sum. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_quadratic_form_pullback` | derivative | Differentiate each logarithm on its own axis and transpose their Kronecker sum. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `trace_log_pullback` | derivative | Pair tr(A⁻¹ dA) with the real part of the cotangent. | `Structax.MatFuncKron.trace_log_differential` |
+| `log_kronecker` | reduction | The logarithm of a product of positive definite tensor factors is the Kronecker sum of their logarithms. | `Structax.MatFuncKron.log_kronecker` |
+| `trace_log` | reduction | The trace of the logarithm of a positive definite matrix is its log determinant. | `Structax.MatFuncKron.trace_log` |
+| `log_kronecker_apply_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_diagonal_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_quadratic_form_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `trace_log_tangent` | tangent | Differentiate log det A with the factors kept by the determinant. | `Structax.MatFuncKron.trace_log_differential` |
+
 ## `structax.functions.matrix_functions.taylor`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -1116,9 +1133,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `eigenpairs_pullback` | derivative | Transpose the Hermitian eigenpair variation in the real inner product. | `Structax.Derivatives.eigenpairs` |
+| `metric_eigenpairs_pullback` | derivative | Transpose the variation of the pencil in the real inner product. | `Structax.MatFuncKron.metric_eigenpairs` |
 | `metric_triplets_pullback` | derivative | Pair all three cotangents with the two-sided metric variation. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_pullback` | derivative | Transpose the thin SVD variation in the real inner product. | `Structax.Derivatives.singular_triplets` |
 | `eigenpairs_tangent` | tangent | Differentiate the Hermitian eigenpair equations with the eigenbasis held fixed. | `Structax.Derivatives.eigenpairs` |
+| `metric_eigenpairs_tangent` | tangent | Differentiate a Hermitian-definite pencil in both members, with the basis held fixed. | `Structax.MatFuncKron.metric_eigenpairs` |
 | `metric_triplets_tangent` | tangent | Differentiate the paired singular equations and metric normalizations together. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_tangent` | tangent | Differentiate the two singular-vector equations with both bases held fixed. | `Structax.Derivatives.singular_triplets` |
 
@@ -1520,6 +1539,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `averaged_diagonal` | preconditioner | Kronecker and Toeplitz terms with the mean of a varying diagonal in place of it. |  |
 | `block_jacobi` | preconditioner | Stored diagonal blocks, with inherited positive-definite promises. |  |
 | `chan` | preconditioner | For a Toeplitz matrix, the circulant nearest in the Frobenius norm (T. |  |
 | `incomplete_cholesky` | preconditioner | Zero-fill factorization on a declared positive-definite sparse pattern. |  |

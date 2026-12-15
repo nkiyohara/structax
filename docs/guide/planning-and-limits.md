@@ -658,7 +658,9 @@ whose setup and application fit the structure, promises and limits. Jacobi
 uses a structured diagonal query, which can be cheap for `diag + low_rank`,
 a stored $J^\mathsf{T}J+\lambda I$, banded matrices and block diagonals.
 A matrix-free Jacobian may lack an affordable diagonal. Other candidates include
-block Jacobi and Chan's circulant approximation for Toeplitz matrices.
+block Jacobi and Chan's circulant approximation for Toeplitz matrices. For a
+Kronecker or Toeplitz matrix plus a varying diagonal, one candidate replaces the
+diagonal by its mean, which keeps the structure and gives a cheap exact inverse.
 For each feasible inverse, the planner prices preparation once and variable
 work per iteration with the selected cost model. All candidates use the same
 iteration budget. A cheaper step can still take more iterations to converge.

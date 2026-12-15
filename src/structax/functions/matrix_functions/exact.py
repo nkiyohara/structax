@@ -4,11 +4,26 @@ from typing import Any
 
 from ... import kernels
 from ...backends import working_dtype
-from ...checks import structure_tolerance
+from ...calculus.closure_parts import hermitian_leaves
+from ...checks import pivot_tolerance, structure_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
-from ...operators import AppliedFunction, Dense, Operator, Triangular, diag, orthonormal
-from ...properties import hermitian, normal, unitary
+from ...operators import (
+    AppliedFunction,
+    BlockDiagonal,
+    Dense,
+    Diagonal,
+    Factored,
+    Identity,
+    Inverse,
+    Kronecker,
+    Operator,
+    Sum,
+    Triangular,
+    diag,
+    orthonormal,
+)
+from ...properties import hermitian, normal, positive_definite, unitary
 from ...queries import Apply, DiagonalEntries, QuadraticForm, Query, Trace, diagonal
 from ...rules import forms as factored_forms
 from ...rules.core import factorization, properties_of, reduction
@@ -29,23 +44,76 @@ def _eigen_request(a):
     return (factored_forms.FormRequest(a.operand, factored_forms.eigen),)
 
 
+def stored_sum(a):
+    """Whether A is a stored matrix, or a sum that is factorized as one."""
+    if isinstance(a, Dense):
+        return True
+    return (
+        isinstance(a, Sum)
+        and all(isinstance(term, (Dense, Diagonal, Identity)) for term in a.terms)
+        and any(isinstance(term, Dense) for term in a.terms)
+    )
+
+
+def _resolved_spectra(a, values):
+    """Whether the eigenvalues of each factorized part of a positive definite A exceed the
+    rounding error of its factorization, one status for each.
+
+    That error is relative to the largest eigenvalue of one part. The spectrum of a product
+    or direct sum is therefore read along each axis or block, since it can be spread further
+    than that of any part. The entries of a diagonal and the values of another function are
+    known to their own relative accuracy. Each column of `values` holds eigenvalues of A."""
+    n = int(a.shape[0])
+    if not n or isinstance(a, AppliedFunction) or factored_forms.diagonal_expression(a):
+        return []
+    if isinstance(a, Factored):
+        return _resolved_spectra(a.operator, values)
+    if isinstance(a, Inverse):
+        return _resolved_spectra(a.operand, values)
+    if isinstance(a, Sum) and len(a.terms) == 1:
+        return _resolved_spectra(a.terms[0], values)
+    found = []
+    if isinstance(a, Kronecker):
+        sizes = tuple(int(part.shape[0]) for part in a.factors)
+        grid = kernels.reshape(values, shape=(*sizes, -1))
+        for axis, (part, size) in enumerate(zip(a.factors, sizes, strict=True)):
+            front = kernels.moveaxis(grid, source=axis, destination=0)
+            found += _resolved_spectra(part, kernels.reshape(front, shape=(size, -1)))
+    elif isinstance(a, BlockDiagonal):
+        start = 0
+        for part in a.blocks:
+            stop = start + int(part.shape[0])
+            found += _resolved_spectra(part, values[start:stop])
+            start = stop
+    else:
+        floor = pivot_tolerance(n, values.dtype) * kernels.max(values, axis=0)
+        found.append(kernels.all(values > floor))
+    return found
+
+
 def _spectral_parts(a, form):
     basis, middle = factored_forms.eigen.parts(form)
     if unitary not in properties_of(basis):
         raise Unsupported("a matrix function needs a unitary eigenbasis")
     values = ask(diagonal(middle))
     values, mapped = spectrum(a, values)
-    operand = a.operand
-    if hermitian in properties_of(operand) and isinstance(operand, Dense) and int(operand.shape[0]):
-        stored = operand.matrix
+    # The eigensolver reads one triangle of each stored matrix, also inside a product.
+    for leaf in hermitian_leaves(a.operand):
+        if not int(leaf.shape[0]):
+            continue
+        stored = leaf.matrix
         finite = kernels.isfinite(stored)
         scale = kernels.max(kernels.where(finite, kernels.abs(stored), 0))
         error = kernels.abs(stored - kernels.conj(stored).T)
-        matches = error <= structure_tolerance(operand.shape[0], stored.dtype) * scale
+        matches = error <= structure_tolerance(leaf.shape[0], stored.dtype) * scale
         status = verify_promise(
-            hermitian, operand, kernels.all(kernels.where(finite & finite.T, matches, True))
+            hermitian, leaf, kernels.all(kernels.where(finite & finite.T, matches, True))
         )
         mapped = guard(mapped, status, require(kernels.all(finite)))
+    if a.function.name == "logm" and positive_definite in properties_of(a.operand):
+        # Rounding can leave a zero eigenvalue positive, with a finite logarithm.
+        resolved = _resolved_spectra(a.operand, values[:, None])
+        mapped = guard(mapped, *map(require, resolved))
     return basis, values, mapped
 
 

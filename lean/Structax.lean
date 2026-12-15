@@ -45,6 +45,7 @@ public import Structax.KronMulti
 public import Structax.Krylov
 public import Structax.KrylovSolvers
 public import Structax.LTI
+public import Structax.MatFuncKron
 public import Structax.MatrixScaling
 public import Structax.OneSidedSchur
 public import Structax.PolarWY
@@ -121,6 +122,7 @@ The modules group theorems by subject.
 * `Structax.TensorTrain`  mode and bond contractions
 * `Structax.Semiseparable` generator and triangular sweeps
 * `Structax.LTI`          causal LTI state-space recurrences, DFT and DPLR resolvents
+* `Structax.MatFuncKron`  logarithms, definite pencils and inverse traces through tensor factors
 * `Structax.BlockBanded`  block elimination and rotations
 * `Structax.Sparse`       sparse elimination and selected inversion
 * `Structax.Tiled`        kernel entries and Fourier selections

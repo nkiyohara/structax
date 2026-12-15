@@ -5,6 +5,7 @@ from itertools import groupby
 
 import numpy as np
 
+from .. import kernels
 from ..fields import literal_one
 from ..ir import ask
 from ..ir.layout import separate_storage
@@ -23,7 +24,7 @@ from ..preconditioning import (
 )
 from ..properties import Property, assume, positive_definite
 from ..queries import diagonal
-from ..rules.core import preconditioner
+from ..rules.core import preconditioner, properties_of
 
 
 def strang(a: Operator) -> Operator | None:
@@ -153,11 +154,49 @@ def incomplete_cholesky(a, *, source_properties=frozenset()):
     return incomplete_cholesky_preconditioner(a)
 
 
+def averaged_diagonal(a, *, source_properties=frozenset()):
+    """Kronecker and Toeplitz terms with the mean of a varying diagonal in place of it.
+
+    A varying diagonal leaves neither the eigenbasis of a Kronecker product nor a Toeplitz
+    matrix. Its mean times the identity leaves both, and each Toeplitz term becomes its
+    Chan circulant. Averaging the cyclic conjugates of a Toeplitz plus a diagonal matrix
+    gives this sum, so it is positive definite when the input is
+    (`Structax.MatFuncKron.cyclic_average`). Beside a Kronecker term the average is not
+    cyclic, and definiteness follows from the definite terms alone."""
+    from ..operators import Diagonal, Identity, Kronecker, identity, positive_scalar
+
+    if (
+        not isinstance(a, Sum)
+        or not int(a.shape[0])
+        or not any(isinstance(term, Diagonal) for term in a.terms)
+        or not any(isinstance(term, (Kronecker, Toeplitz)) for term in a.terms)
+        or not all(isinstance(t, (Diagonal, Identity, Kronecker, Toeplitz)) for t in a.terms)
+    ):
+        return None
+    terms, weights = [], []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        definite = positive_definite in properties_of(term)
+        if isinstance(term, Toeplitz):
+            term = chan(term, source_properties=frozenset((positive_definite,) if definite else ()))
+        elif isinstance(term, Diagonal):
+            n = term.shape[0]
+            mean = kernels.sum(ask(diagonal(term))) / int(n)
+            # A typed weight keeps the sum definite beside a semidefinite product.
+            weight = weight * (positive_scalar(kernels.real(mean)) if definite else mean)
+            term = identity(n, dtype=term.dtype)
+        terms.append(term)
+        weights.append(weight)
+    cyclic = not any(isinstance(term, Kronecker) for term in terms)
+    guarantees = source_properties.intersection((positive_definite,)) if cyclic else ()
+    return Sum(tuple(weights), tuple(terms), properties=frozenset(guarantees))
+
+
 AUTOMATIC = (
     preconditioner(Toeplitz)(chan),
     preconditioner(Sum, choices=_prefix_choices)(leading_terms),
     preconditioner(Operator)(jacobi),
     preconditioner(Operator)(block_jacobi),
     preconditioner(Sum)(nearest_kronecker),
+    preconditioner(Sum)(averaged_diagonal),
     preconditioner(Operator, inherits=(positive_definite,))(incomplete_cholesky),
 )

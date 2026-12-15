@@ -6,7 +6,13 @@ from operator import matmul
 from typing import Any
 
 from .. import kernels
-from ..calculus.closure_parts import Array, determinant_of_part, weighted_dense_parts
+from ..calculus.closure_parts import (
+    Array,
+    determinant_of_part,
+    hermitian_leaves,
+    stored_hermitian,
+    weighted_dense_parts,
+)
 from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..calculus.factorizations import diagonal_values as _diagonal_values
 from ..calculus.second import bordered_core
@@ -21,7 +27,7 @@ from ..calculus.update_parts import (
     positive_capacitance,
     weighted_lowrank_parts,
 )
-from ..checks import hermitian_pairs, pivot_tolerance, structure_tolerance
+from ..checks import pivot_tolerance, structure_tolerance
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask, guard, require, verify_promise
@@ -172,7 +178,7 @@ def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
         phase, magnitude = _factored_update_determinant(a, base, left, middle, right, weight)
     valid = kernels.abs(phase - 1) <= structure_tolerance(a.shape[0], magnitude.dtype)
     # A positive phase does not show that a stored factor promised Hermitian is.
-    leaves = (_stored_hermitian(leaf, ask(dense_entries(leaf))) for leaf in _hermitian_leaves(a))
+    leaves = (stored_hermitian(leaf, ask(dense_entries(leaf))) for leaf in hermitian_leaves(a))
     return guard(magnitude, require(valid, Status.VIOLATED), *leaves)
 
 
@@ -362,25 +368,6 @@ def _triangular(root: Operator) -> bool:
     return isinstance(root, Kronecker) and all(map(_triangular, root.factors))
 
 
-def _stored_hermitian(a: Operator, entries: Array) -> Array:
-    """`VIOLATED` where a stored A is not Hermitian. Cholesky reads one triangle."""
-    finite = kernels.all(kernels.isfinite(entries))
-    return verify_promise(hermitian, a, hermitian_pairs(entries) | ~finite)
-
-
-def _hermitian_leaves(a: Operator) -> tuple[Dense, ...]:
-    """The stored matrices in A that are promised Hermitian themselves, each once. The
-    promise of a leaf is its own, so it is checked wherever the leaf occurs."""
-    if isinstance(a, Dense):
-        return (a,) if hermitian in core.properties_of(a) else ()
-    leaves: list[Dense] = []
-    for part in a.operands():
-        for leaf in _hermitian_leaves(part):
-            if not any(same(leaf, other) for other in leaves):
-                leaves.append(leaf)
-    return tuple(leaves)
-
-
 def cholesky_checks(a: Operator, root: Operator) -> tuple[Any, ...]:
     """Statuses for a rule that consumes A = L Lᴴ in place of a promised positive
     definite A. Every pivot of a triangular L must exceed the rounding error of the
@@ -394,8 +381,8 @@ def cholesky_checks(a: Operator, root: Operator) -> tuple[Any, ...]:
         pivots = kernels.abs(ask(diagonal(root)))
         floor = sqrt(pivot_tolerance(n, pivots.dtype)) * kernels.max(pivots)
         statuses.append(require(kernels.all(kernels.isfinite(pivots) & (pivots > floor))))
-    for leaf in _hermitian_leaves(a):
-        statuses.append(_stored_hermitian(leaf, ask(dense_entries(leaf))))
+    for leaf in hermitian_leaves(a):
+        statuses.append(stored_hermitian(leaf, ask(dense_entries(leaf))))
     return tuple(statuses)
 
 
@@ -476,7 +463,7 @@ def _laplace_core(a: Operator, forms: Any):
     if scale != 1:
         root = scale * root
     small = identity(root.shape[1], dtype=a.dtype) + root.H @ kernel @ root
-    status = _stored_hermitian(kernel, ask(dense_entries(small)))
+    status = stored_hermitian(kernel, ask(dense_entries(small)))
     return alpha, kernel, root, small, left, status
 
 
