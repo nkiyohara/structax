@@ -75,6 +75,30 @@ def test_relative_dynamic_edge_and_parent_initializer():
     assert not inspect_source("import torch", "structax.backends.torch")
 
 
+@pytest.mark.parametrize(
+    ("call", "target"),
+    [
+        ("load('.lean', package='structax.interop')", "structax.interop.lean"),
+        ("load(package='structax.interop', name='.lean')", "structax.interop.lean"),
+        ("load('.rules', package=__package__)", "structax.planner.rules"),
+        ("load('.rules', package=__name__)", "structax.planner.search.rules"),
+        ("__import__('interop.lean', globals(), None, (), 2)", "structax.interop.lean"),
+        ("__import__('rules', level=1)", "structax.planner.rules"),
+        ("__import__('structax.rules', globals())", "structax.rules"),
+        ("load('.lean', package=chosen)", "<computed>"),
+        ("load('.lean', package=None)", "<computed>"),
+        ("load('.lean', **options)", "<computed>"),
+        ("load('.lean', *options)", "<computed>"),
+        ("load(name=chosen)", "<computed>"),
+        ("__import__('rules', level=chosen)", "<computed>"),
+    ],
+)
+def test_dynamic_edges_resolve_every_argument_form(call, target):
+    node = ast.parse(call).body[0].value
+    bindings = {"load": "importlib.import_module"}
+    assert dynamic_import(node, bindings, "structax.planner", "structax.planner.search") == target
+
+
 def test_family_manifest_needs_complete_acyclic_direct_edges():
     observed = {"a": {"b"}, "b": set()}
     assert family_order({"a": ["b"], "b": []}, observed) == ("b", "a")

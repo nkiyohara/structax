@@ -1,6 +1,7 @@
 """Reject upward imports, runtime cycles and cross-package private imports."""
 
 import ast
+import re
 from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -8,7 +9,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
-from support.architecture import DOMAINS, dynamic_import, family_order, qualified, violations
+from support.architecture import DOMAINS, dynamic_import, family_order, violations
 
 LAYERS = (
     (("fields", "errors", "limits"), ()),
@@ -37,6 +38,7 @@ LAYERS = (
     (("structax",), ("structures", "facade", *DOMAINS)),
 )
 LEAN = "structax.interop.lean"
+_LEAN_PATH = re.compile(r"\.*((structax\.)?interop\.)?lean(\.\w+)*")
 
 
 def _is_type_checking_guard(node: ast.AST) -> bool:
@@ -45,15 +47,17 @@ def _is_type_checking_guard(node: ast.AST) -> bool:
     )
 
 
-def _iter_runtime_import_nodes(tree: ast.AST, package="", module=""):
-    """Yield Import/ImportFrom nodes executed at runtime (excluding `if TYPE_CHECKING:`)."""
+def _import_nodes(tree: ast.AST, package="", module=""):
+    """Yield every Import/ImportFrom node, and whether it can execute at runtime."""
 
     bindings = {}
 
-    def walk(node: ast.AST):
+    def walk(node: ast.AST, runtime: bool):
         if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
+            for child in node.body:
+                yield from walk(child, False)
             for child in node.orelse:
-                yield from walk(child)
+                yield from walk(child, runtime)
             return
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
@@ -62,15 +66,16 @@ def _iter_runtime_import_nodes(tree: ast.AST, package="", module=""):
                 else:
                     source = f"{node.module}.{alias.name}"
                 bindings[alias.asname or alias.name] = source
-            yield node
+            yield node, runtime
         elif (target := dynamic_import(node, bindings, package, module)) and target.startswith(
             "structax."
         ):
-            yield ast.copy_location(ast.Import(names=[ast.alias(name=target)]), node)
+            found = ast.Import(names=[ast.alias(name=target)])
+            yield ast.copy_location(found, node), runtime
         for child in ast.iter_child_nodes(node):
-            yield from walk(child)
+            yield from walk(child, runtime)
 
-    yield from walk(tree)
+    yield from walk(tree, True)
 
 
 @lru_cache(maxsize=1)
@@ -147,7 +152,23 @@ def _parse_imports(modules):
     for module, (path, package) in modules.items():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         bindings = {}
-        for node in _iter_runtime_import_nodes(tree, package, module):
+        for node, runtime in _import_nodes(tree, package, module):
+            if not runtime:
+                # Type-only dependencies still obey layers, but never create runtime cycles.
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                else:
+                    source = resolve_name("." * node.level + (node.module or ""), package)
+                    names = [
+                        f"{source}.{alias.name}" if f"{source}.{alias.name}" in modules else source
+                        for alias in node.names
+                    ]
+                imports[module].extend(
+                    (node.lineno, name)
+                    for name in names
+                    if name == "structax" or name.startswith("structax.")
+                )
+                continue
             if isinstance(node, ast.Import):
                 targets = [(alias.name, None) for alias in node.names]
                 for alias in node.names:
@@ -184,26 +205,6 @@ def _parse_imports(modules):
                     ):
                         private.add((module, target, symbol or "<module>"))
         private.update(_qualified_private_accesses(tree, module, bindings, modules))
-        # Type-only dependencies still obey layers, but never create runtime cycles.
-        runtime = {id(node) for node in _iter_runtime_import_nodes(tree, package, module)}
-        for node in ast.walk(tree):
-            if id(node) in runtime:
-                continue
-            if isinstance(node, ast.Import):
-                targets = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                source = resolve_name("." * node.level + (node.module or ""), package)
-                targets = [
-                    f"{source}.{alias.name}" if f"{source}.{alias.name}" in modules else source
-                    for alias in node.names
-                ]
-            else:
-                continue
-            imports[module].extend(
-                (node.lineno, target)
-                for target in targets
-                if target == "structax" or target.startswith("structax.")
-            )
     return modules, edges, private, imports
 
 
@@ -282,20 +283,23 @@ def _within_lean(name):
     return name == LEAN or name.startswith(LEAN + ".")
 
 
-def _lean_attributes(path, package):
-    """Find attribute chains that reach Lean through the lazy loader."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    bindings = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                root = alias.name.split(".")[0]
-                bindings[alias.asname or root] = alias.name if alias.asname else root
-        elif isinstance(node, ast.ImportFrom):
+def _lean_names(path, package):
+    """Find the name itself, however the object that carries it was obtained.
+
+    The lazy loader turns an attribute, a string or a star import into an import,
+    so resolving import statements alone is not enough.
+    """
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+        if isinstance(node, ast.Attribute):
+            found = node.attr == "lean"
+        elif isinstance(node, ast.Constant):
+            found = isinstance(node.value, str) and _LEAN_PATH.fullmatch(node.value)
+        elif isinstance(node, ast.ImportFrom) and node.names[0].name == "*":
             source = resolve_name("." * node.level + (node.module or ""), package)
-            bindings.update({a.asname or a.name: f"{source}.{a.name}" for a in node.names})
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and qualified(node, bindings) == LEAN:
+            found = source == "structax.interop"
+        else:
+            found = False
+        if found:
             yield node.lineno, LEAN
 
 
@@ -306,7 +310,7 @@ def test_only_the_lazy_loader_references_lean():
         f"{module}:{line} references {target}"
         for module, (path, package) in modules.items()
         if module != "structax.interop" and not _within_lean(module)
-        for line, target in (*imports[module], *_lean_attributes(path, package))
+        for line, target in (*imports[module], *_lean_names(path, package))
         if _within_lean(target)
     ]
     assert not violations, "\n" + "\n".join(violations)
@@ -333,6 +337,20 @@ def test_lazy_loader_is_the_visible_lean_reference():
             "structax.generic.closure",
             "import structax.rules",
             "from structax.generic import closure",
+        ),
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.planner.search",
+            "structax.generic.closure",
+            "import importlib; importlib.import_module('.rules', package='structax')",
+            "import importlib; importlib.import_module('.generic.closure', package='structax')",
+        ),
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.planner.search",
+            "structax.generic.closure",
+            "import importlib\nif TYPE_CHECKING: importlib.import_module('structax.rules')",
+            "import importlib\nif TYPE_CHECKING: importlib.import_module('structax.generic')",
         ),
         (
             test_no_runtime_import_cycles,
@@ -394,6 +412,41 @@ def test_lazy_loader_is_the_visible_lean_reference():
                     "from structax import interop; interop.lean.check",
                 ),
             )
+        ),
+        (
+            test_only_the_lazy_loader_references_lean,
+            "structax.planner.search",
+            LEAN,
+            "import importlib as lib; lib.import_module('.jax', package='structax.interop')",
+            "import importlib as lib; lib.import_module('.lean', package='structax.interop')",
+        ),
+        (
+            test_only_the_lazy_loader_references_lean,
+            "structax.planner.search",
+            LEAN,
+            "import importlib\nif TYPE_CHECKING: importlib.import_module('structax.rules')",
+            "import importlib\nif TYPE_CHECKING: importlib.import_module('structax.interop.lean')",
+        ),
+        (
+            test_only_the_lazy_loader_references_lean,
+            "structax.interop.scipy",
+            LEAN,
+            "from structax import interop; getattr(interop, 'jax')",
+            "from structax import interop; getattr(interop, 'lean')",
+        ),
+        (
+            test_only_the_lazy_loader_references_lean,
+            "structax.interop.equinox",
+            LEAN,
+            "load = __import__('importlib').import_module; load('.jax', __package__)",
+            "load = __import__('importlib').import_module; load('.lean', __package__)",
+        ),
+        (
+            test_only_the_lazy_loader_references_lean,
+            "structax.interop.jax",
+            LEAN,
+            "from ..rules import *",
+            "from . import *",
         ),
     ],
 )

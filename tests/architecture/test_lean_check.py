@@ -10,6 +10,7 @@ import warnings
 from dataclasses import fields, replace
 from fractions import Fraction
 from pathlib import Path
+from unittest.mock import ANY
 
 import numpy as np
 import pytest
@@ -165,6 +166,29 @@ def test_bound_is_the_default_of_both_entry_points(unreachable):
         ):
             with pytest.raises(ValueError, match='require must be "bound" or "exact"'):
                 refused(require)
+
+
+@pytest.mark.parametrize(
+    "require",
+    [np.array(["exact"]), np.array("exact"), ANY, None, 0, 1, ["exact"], ("exact",), b"exact"],
+    ids=repr,
+)
+def test_request_is_read_by_type(require, unreachable):
+    # Each of these could otherwise be taken for the weaker contract.
+    (_, actions, _, _), (solve, diagonal, _, _) = _planned("actions"), _planned("diagonal")
+    for refused in (
+        lambda: lean.check(actions, lean_root=LEAN, require=require),
+        lambda: lean.check(diagonal, lean_root=LEAN, require=require),
+        lambda: lean.plan(solve, lean_root=LEAN, require=require),
+    ):
+        with pytest.raises(ValueError, match='require must be "bound" or "exact"'):
+            refused()
+
+
+def test_request_accepts_either_spelling(accepted):
+    _, plan, _, _ = _planned("actions")
+    for require in ("exact", lean.Guarantee.EXACT):
+        assert lean.check(plan, lean_root=LEAN, require=require).guarantees[0] == "exact"
 
 
 def test_one_output_without_a_bound_refuses_the_whole_request(accepted):
@@ -344,6 +368,53 @@ def test_selected_outputs_are_part_of_the_binding(accepted):
             lean.check(plan, lean_root=LEAN, require="exact", outputs=outputs)
 
 
+def _mixed():
+    """A dense action, which has no bound, followed by a diagonal solve, which has one."""
+    solve = _diagonal_solve()
+    return stx.apply(solve.operator.operand, np.ones((2, 3))), solve
+
+
+@pytest.mark.parametrize("change", ["outputs", "targets", "actions"])
+def test_claims_cannot_move_to_another_output(change, accepted, tmp_path):
+    if change == "actions":
+        queries, plan, _, _ = _planned("actions")
+    else:
+        queries = _mixed()
+        plan = stx.plan(queries)
+    checked = lean.check(
+        plan, lean_root=LEAN, outputs=[1], require="exact" if change == "actions" else "bound"
+    )
+    execution = checked._execution
+    statements = (
+        lambda: checked.outputs,
+        lambda: checked.guarantees,
+        lambda: checked.bound_available,
+        checked.explain,
+        lambda: repr(checked),
+        checked.program,
+        lambda: checked.run(queries),
+        lambda: checked.save_evidence(tmp_path / "evidence.json"),
+    )
+    # Positive control: every statement names the one selected output.
+    assert checked.outputs == (1,) and len(checked.guarantees) == 1
+    assert "\n1 | " in checked.explain() and "\n0 | " not in checked.explain()
+    run = checked.run(queries)
+    assert run.bounds[0] is None and (run.bounds[1] is None) == (change == "actions")
+
+    # `outputs` is derived, so it cannot be assigned apart from the binding.
+    with pytest.raises(AttributeError):
+        object.__setattr__(execution, "outputs", (0,))
+    if change == "targets":
+        moved = tuple(replace(target, output=0) for target in execution.targets)
+        object.__setattr__(execution, "targets", moved)
+        object.__setattr__(execution, "_outputs", (0,))
+    else:
+        object.__setattr__(execution, "_outputs", (0,))
+    for statement in statements:
+        with pytest.raises(ValueError, match="differ from the proved targets|changed"):
+            statement()
+
+
 def test_enclosure_keeps_values_apart_from_the_threshold():
     tier = lean.TcbTier.INDEPENDENTLY_CHECKED
     half, one, two = Fraction(1, 2), Fraction(1), Fraction(2)
@@ -364,6 +435,9 @@ def test_enclosure_keeps_values_apart_from_the_threshold():
             lean.Enclosure(quantity="x", tcb_tier=tier, **values)
     with pytest.raises(TypeError):
         lean.Enclosure(quantity="x", exact=one)
+    for unread in ("IndependentlyChecked", None, lean.Guarantee.BOUND):
+        with pytest.raises(TypeError, match="tcb_tier must be a TcbTier"):
+            lean.Enclosure(quantity="x", exact=one, tcb_tier=unread)
 
 
 def test_bounds_state_each_quantity_once(accepted):

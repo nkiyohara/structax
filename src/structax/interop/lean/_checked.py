@@ -433,7 +433,7 @@ class _CheckedExecution:
     source: str = field(repr=False)
     _environment: _Environment
     fingerprint: str
-    outputs: tuple[int, ...]
+    _outputs: tuple[int, ...] = field(repr=False)
     _layout: InputLayout = field(repr=False)
     _program: Program = field(repr=False)
     _kernels: tuple[tuple[str, Callable], ...] = field(repr=False)
@@ -457,6 +457,16 @@ class _CheckedExecution:
 
     def run(self, query: Any, /) -> VerifiedRun:
         raise NotImplementedError
+
+    @property
+    def outputs(self) -> tuple[int, ...]:
+        """The zero-based query indices that were checked, in query order.
+
+        Every statement about an output starts here, so none can outlive a change
+        to the binding that Lean accepted.
+        """
+        self._validate_binding()
+        return self._outputs
 
     @property
     def guarantees(self) -> tuple[Guarantee, ...]:
@@ -501,7 +511,7 @@ class _CheckedExecution:
         frozen = replace(deepcopy(program))
         object.__setattr__(self, "_layout", deepcopy(layout))
         object.__setattr__(self, "_program", frozen)
-        object.__setattr__(self, "outputs", outputs)
+        object.__setattr__(self, "_outputs", outputs)
         object.__setattr__(self, "_kernels", _bindings(frozen, self._primitives))
         return deadline
 
@@ -540,8 +550,8 @@ class _CheckedExecution:
 
     def _witnesses(self) -> tuple[str, ...]:
         """A request for every output keeps the binding of a checker without `outputs`."""
-        every = len(self.outputs) == len(_queries(self._layout))
-        return () if every else (repr(self.outputs),)
+        every = len(self._outputs) == len(_queries(self._layout))
+        return () if every else (repr(self._outputs),)
 
     def _evidence(self) -> bytes:
         """Canonical static binding. Never deserialize proof text or runtime observations."""
@@ -624,6 +634,9 @@ class _CheckedProgram(_CheckedExecution):
         self._certify(proof.source, lean_root, deadline, evidence)
 
     def _witnesses(self) -> tuple[str, ...]:
+        # The targets name the proved outputs, so they identify both in the binding.
+        if self._outputs != tuple(target.output for target in self.targets):
+            raise ValueError("The checked outputs differ from the proved targets")
         return repr(self.targets), repr(self._products)
 
     @property

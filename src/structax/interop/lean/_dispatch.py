@@ -138,11 +138,11 @@ class Issued(Checked):
         return f"Checked\n{self.explain()}"
 
 
-def requirement(require: str) -> Guarantee:
-    try:
+def requirement(require: object) -> Guarantee:
+    """Read the request by type first. Enum lookup alone also accepts any equal object."""
+    if isinstance(require, str) and require in tuple(Guarantee):
         return Guarantee(require)
-    except ValueError as error:
-        raise ValueError(f'require must be "bound" or "exact", not {require!r}') from error
+    raise ValueError(f'require must be "bound" or "exact", not {require!r}')
 
 
 def admit(checker: type[_CheckedExecution], outputs: tuple[int, ...], required: Guarantee) -> None:

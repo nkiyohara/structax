@@ -31,6 +31,8 @@ class Enclosure:
     threshold: Fraction | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.tcb_tier, TcbTier):
+            raise TypeError(f"tcb_tier must be a TcbTier, not {type(self.tcb_tier).__name__}")
         for name in ("exact", "lower", "upper", "threshold"):
             value = getattr(self, name)
             if value is not None and not isinstance(value, Fraction):
