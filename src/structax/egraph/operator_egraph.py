@@ -144,7 +144,8 @@ class OperatorEGraph:
         self._memo: dict = {}
         self._rewrites: Rules | None = None
         self._limits: Limits | None = None
-        # Callers' operators and every union, to rebuild without refused rules.
+        # Callers' operators and unions. Rebuilding under narrower limits keeps
+        # only these and lets saturation rederive every rule's equality.
         self._seeds: dict[Operator, None] = {}
         self._unions: list[tuple[Operator, Operator, RewriteStep | None]] = []
         self._pending: OrderedDict[int, None] = OrderedDict()
@@ -625,6 +626,11 @@ class OperatorEGraph:
                 self._analyze(i)
 
     def union(self, a: int, b: int, step: RewriteStep | None = None) -> int:
+        """Equate two classes on the caller's authority, kept across a rebuild."""
+        self._unions.append((self._terms[a].operator, self._terms[b].operator, step))
+        return self._union(a, b, step)
+
+    def _union(self, a: int, b: int, step: RewriteStep | None = None) -> int:
         if self._terms[a].operator.shape != self._terms[b].operator.shape:
             raise ValueError("cannot equate operators with different matrix shapes")
         if step is not None and step.rule.kind == "equivalence":
@@ -635,7 +641,6 @@ class OperatorEGraph:
             if self.find(source) != self.find(a) or self.find(result) != self.find(b):
                 raise ValueError("rewrite endpoints must belong to the supplied classes")
             a, b = source, result
-        self._unions.append((self._terms[a].operator, self._terms[b].operator, step))
         self._join(a, b, (step,) if step else ())
         self.rebuild()
         return self.find(a)
@@ -1045,7 +1050,7 @@ class OperatorEGraph:
                     other = self._added(result.result)
                     if rule.kind == "rewrite":
                         self._directed.add((i, rule))
-                    self.union(i, other, result)
+                    self._union(i, other, result)
                 while self._remaining == 0:
                     yield
                 result = next(results, end)
@@ -1078,7 +1083,12 @@ class OperatorEGraph:
         Limits that refuse a rule behind an existing union rebuild the graph from
         the callers' operators first. Class ids from before a rebuild are stale.
         """
-        if any(step is not None and not limits.admits(step.rule) for *_, step in self._unions):
+        if any(
+            not limits.admits(step.rule)
+            for edges in self._edges
+            for _, path in edges
+            for step in path
+        ):
             self._rebuild(limits)
         if self._rewrites != rules or (
             self._limits is not None and self._limits.stability != limits.stability
@@ -1119,10 +1129,12 @@ class OperatorEGraph:
         self._drain()
 
     def _rebuild(self, limits: Limits) -> None:
-        """Forget every equality, replaying only the seeds and admitted unions.
+        """Forget every equality, keeping only the callers' operators and unions.
 
         A union-find cannot split a class, so a refused rule's union would keep
-        shadowing permitted proof paths. Saturation then starts over.
+        shadowing permitted proof paths, and the properties it carried would
+        satisfy later premises. Saturation rederives every rule's equality,
+        rechecking each premise under the new limits.
         """
         if self._running is not None:
             raise RuntimeError("Cannot change the stability tier of a suspended saturation")

@@ -350,9 +350,27 @@ class Plan:
                 names = resolve_names(graph) if resolve_names else None
                 raise planning_error(graph, work=_batch_work(work, count), names=names)
 
+    def _validate_batched_target(self):
+        """A plan searched for a mode tuple with "batched" keeps that target when mapped.
+
+        Other plans map through the backend's own transforms, as before. Success is
+        remembered per plan. A refusal repeats on every batched call. Never replans.
+        """
+        if vars(self).get("_batched_target_valid"):
+            return
+        modes = self.rules.mode if isinstance(self.rules.mode, tuple) else (self.rules.mode,)
+        if "batched" in modes:
+            validate_target(
+                self._program,
+                self.rules.bind(self.backend),
+                mode=requested_mode(self.rules.mode, "batched"),
+            )
+        vars(self)["_batched_target_valid"] = True
+
     def _batch_records(self, queries, arrays):
         # Batch layout belongs to this binding, not the cached scalar plan or
         # checkpoint. Compiled and eager callers both enter here.
+        self._validate_batched_target()
         count = prod(queries.shape)
         self._check_batch_work(count)
         width = min(count, getattr(queries, "chunk_size", count))

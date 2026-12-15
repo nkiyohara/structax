@@ -547,3 +547,56 @@ def test_narrower_tier_rebuilds_a_reused_egraph(reuse):
         assert _proof_to_block(graph, root) == fresh
         if reuse != "saturate":
             assert _proof_to_block(permissive, root) == {("marked_unwrap",)}
+
+
+@pytest.mark.parametrize("reuse", ["saturate", "fork", "lookup_index"])
+def test_narrower_tier_rechecks_premises_of_rebuilt_equalities(reuse):
+    def proofs(graph, root):
+        return {tuple(step.rule.name for step in path) for _, path in graph.equivalents(root)}
+
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.array([[2.0]]), stx.positive_definite)
+        root = Product((BlockDiagonal((a,)),))
+        conditional = replace(single_factor, when=stx.positive_definite)
+        rules = stx.Rules((marked_unwrap, conditional))
+        unsquared = stx.Limits(stability="unsquared")
+        permissive = saturate_operators(root, rules, stx.Limits())
+        # Allowed: the marked union proves the premise of the conditional rewrite.
+        assert any("single_factor" in path for path in proofs(permissive, root))
+        fresh = proofs(saturate_operators(root, rules, unsquared), root)
+        assert fresh == {()}
+        graph = {
+            "saturate": lambda: permissive,
+            "fork": permissive.fork,
+            "lookup_index": permissive.lookup_index,
+        }[reuse]()
+        # Control: the premise is rechecked, so neither equality survives narrowing.
+        graph.saturate(rules, unsquared)
+        assert proofs(graph, root) == fresh
+
+
+def test_batched_queries_keep_the_planned_batched_target():
+    _jax()
+    import jax.numpy as jnp
+
+    def scale(d, x):
+        return stx.diag(d) @ x
+
+    with stx.use_backend("jax"):
+        query = _diagonal_query(jnp)
+        d = jnp.asarray([[2.0, 4.0], [1.0, 3.0]])
+        x = jnp.asarray([[1.0, 2.0], [3.0, 4.0]])
+        batch = stx.batch(scale, d, x, ndims=(1, 1))
+        expected = np.asarray(d * x)
+        # Allowed: a plan searched for the combination maps its certified choices.
+        combined = stx.plan(query, rules=ROUTES.with_kernels(LIBRARY, mode=COMBINED))
+        assert dear_certified in combined.rules_used
+        np.testing.assert_array_equal(combined.results(batch).unwrap(), expected)
+        np.testing.assert_array_equal(combined.compile().results(batch).unwrap(), expected)
+        # An eager plan maps through the backend, as before.
+        eager = stx.plan(query, rules=ROUTES.with_kernels(LIBRARY))
+        np.testing.assert_array_equal(eager.results(batch).unwrap(), expected)
+        # Control: the same frozen choices under the combined target are refused.
+        frozen = replace(eager, rules=ROUTES.with_kernels(LIBRARY, mode=COMBINED))
+        with pytest.raises(Unsupported, match=r"nested_outer is unverified.*ordered combination"):
+            frozen.results(batch)
