@@ -287,3 +287,37 @@ def test_nonfinite_substitution_invalidates_entire_lane():
     torch.testing.assert_close(unused[0], p[0])
     assert bar[1].isnan().all() and unused[1].isnan().all()
     torch.testing.assert_close(change, bar, equal_nan=True)
+
+
+@pytest.mark.parametrize("fullgraph", [False, True])
+def test_root_compilation_mode_controls_implicit_capture(fullgraph):
+    graphs = []
+
+    def capture(graph, inputs):
+        graphs.append(graph)
+        return graph.forward
+
+    def solve(p, flag):
+        def residual(x, a):
+            if flag:
+                for _ in range(2):
+                    x = x * 2
+            return x - a
+
+        result = find_root.results(residual, torch.zeros_like(p), p + 1)
+        return result.value + 1
+
+    run = torch.compile(solve, fullgraph=fullgraph, backend=capture, isolate_recompiles=True)
+    p = torch.tensor([3.0, 7.0], dtype=torch.float64, requires_grad=True)
+    value = run(p, True)
+    torch.testing.assert_close(value, (p + 1) / 4 + 1)
+    (gradient,) = torch.autograd.grad(value.sum(), p)
+    torch.testing.assert_close(gradient, torch.full_like(p, 0.25))
+    assert graphs
+    loops = [
+        node
+        for graph in graphs
+        for node in graph.graph.nodes
+        if node.target is torch.ops.higher_order.while_loop
+    ]
+    assert len(loops) == int(fullgraph)

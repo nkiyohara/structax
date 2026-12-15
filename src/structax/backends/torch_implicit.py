@@ -4,7 +4,6 @@ Explicit leading axes become a single lane axis outside the higher-order
 loop. Only the callback and its differential see individual states.
 """
 
-import dis
 from math import isfinite, prod
 from operator import index
 
@@ -205,13 +204,17 @@ def _fixed(evaluate, state, active, history, damping, ridge):
 
 
 @torch.compiler.assume_constant_result
-def _branches(code):
-    # Inspect code only. A tensor-dependent Python branch cannot be evaluated
-    # by the lane map or captured inside a higher-order loop body.
-    return any("JUMP" in op.opname for op in dis.get_instructions(code))
+def _fullgraph():
+    # Only the root translator knows the caller's fullgraph policy. Inlined
+    # frames can forbid graph breaks even when the outer call permits them.
+    from torch._dynamo.symbolic_convert import InstructionTranslator
+
+    return InstructionTranslator.current_tx().output.root_tx.one_graph
 
 
-def eligible(callback, initial, options):
+def eligible(initial, options):
+    if not _fullgraph():
+        return False
     if torch._C._are_functorch_transforms_active():
         torch._dynamo.graph_break("Use ndims and in_axes for compiled implicit batches")
         return False
@@ -233,9 +236,7 @@ def eligible(callback, initial, options):
     ) or options.get("derivative_method") not in (None, "direct"):
         return False
     ndims = options.get("ndims", 0)
-    if not initial.numel() or prod(initial.shape[ndims:]) > 256:
-        return False
-    return hasattr(callback, "__code__") and not _branches(callback.__code__)
+    return initial.numel() > 0 and prod(initial.shape[ndims:]) <= 256
 
 
 @torch._dynamo.error_on_graph_break(True)

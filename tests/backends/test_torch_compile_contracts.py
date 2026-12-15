@@ -415,6 +415,19 @@ def test_inductor_compiles_one_krylov_plan_after_another():
 def _domain_case(name):
     eye = torch.eye(2, dtype=torch.float64)
     match name:
+        case "nested compute" | "nested root" | "helper branch":
+
+            def target(a):
+                if name == "nested compute":
+                    return stx.compute(stx.solve(stx.dense(2 * eye), a))
+                if name == "nested root":
+                    return stx.implicit.find_root(lambda y, b: y * y - b, torch.ones_like(a), a)
+                return a * 2 if a.sum() > 0 else -a
+
+            def solve(p):
+                return stx.implicit.find_root(lambda x, a: x - target(a), torch.zeros_like(p), p)
+
+            return solve, (tensor([4.0, 9.0], requires_grad=True),)
         case "custom jacobian":
             return (
                 lambda x: stx.implicit.find_root(
@@ -515,6 +528,9 @@ def _domain_case(name):
 
 
 _DOMAIN_CASES = [
+    "nested compute",
+    "nested root",
+    "helper branch",
     "custom jacobian",
     "iterative root",
     "limits",
@@ -545,6 +561,10 @@ def _assert_plain_compile_matches_eager(name):
         actual = torch.compile(function, backend="aot_eager")(*args)
     for value, reference in zip(_tensors(actual), _tensors(expected), strict=True):
         assert torch.equal(value, reference)
+        if any(x.requires_grad for x in args):
+            torch.testing.assert_close(
+                torch.autograd.grad(value.sum(), args), torch.autograd.grad(reference.sum(), args)
+            )
     messages = [str(warning.message) for warning in caught]
     assert not [m for m in messages if "structax" in m or "lru_cache" in m]
 
@@ -957,5 +977,10 @@ def test_argnums_excludes_the_bound_receiver_in_eager_and_compiled_calls():
 @pytest.mark.parametrize("name", ["tensor branch", "custom jacobian", "pytree"])
 def test_fullgraph_rejects_eager_implicit_options(name):
     function, args = _domain_case(name)
-    with pytest.raises(torch._dynamo.exc.Unsupported, match="outside_compiler"):
-        torch.compile(function, backend="eager", fullgraph=True)(*args)
+    run = torch.compile(function, backend="eager", fullgraph=True)
+    if name == "tensor branch":
+        with pytest.raises(torch._dynamo.exc.Unsupported, match="Data-dependent branching"):
+            run(*args)
+    else:
+        with pytest.raises(torch._dynamo.exc.Unsupported, match="outside_compiler"):
+            run(*args)

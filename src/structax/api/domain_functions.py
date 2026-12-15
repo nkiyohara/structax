@@ -117,14 +117,11 @@ class _ImplicitFunction(DomainFunction):
 
 
 def implicit_function(function):
-    callback_name = next(iter(signature(function).parameters))
-
     @wraps(function)
     def checked(*args, **kwargs):
         if capturing_graph():
-            callback = args[0] if args else kwargs[callback_name]
             initial = args[1] if len(args) > 1 else kwargs["x0"]
-            if not can_capture_implicit(callback, initial, kwargs):
+            if not can_capture_implicit(initial, kwargs):
                 return run_domain(function, args, kwargs)
         return function(*args, **kwargs)
 

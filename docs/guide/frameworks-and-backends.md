@@ -230,26 +230,30 @@ arguments. Its own defaults and closure still have their usual Python lifetime.
 |---|---|---|
 | JAX under `jit` | Native `lax.while_loop` for data-dependent stopping, with scans for fixed sweeps | Native loops for convergence and line search |
 | PyTorch eager | Python loop over tensor state | Python loop over tensor state |
-| PyTorch compiled | `torch.while_loop` for captured data-dependent loops | Masked `torch.while_loop` for dense Newton, line search and fixed-point iteration, including Anderson acceleration |
+| PyTorch compiled | `torch.while_loop` for captured data-dependent loops | Plain `torch.compile` runs the solver eagerly. `fullgraph=True` captures masked `torch.while_loop` iterations. |
 
 For `implicit.find_root`, `implicit.minimize` and `implicit.fixed_point`, use
-`torch.compile(..., fullgraph=True)` to require capture. Pass a float32 or
+`torch.compile(..., fullgraph=True)` to capture Newton steps, line search or
+fixed-point iteration with optional Anderson acceleration. Pass a float32 or
 float64 tensor state with 1–256 coordinates per solve, a pure tensor callback
 and the default direct linear solver. Use `ndims` and `in_axes` for compiled
 batches and `torch.autograd.grad` for reverse mode. Each lane keeps its own
 stopping time and status. A failed lane returns NaNs in its value and first
-derivatives. An unresolved final Jacobian invalidates the derivatives even
-when the primal converged.
+derivatives. Vectorized and full-graph solves use a conservative pivot check
+that can reject a nearly singular final Jacobian. In that case derivatives
+are NaN even when the primal converged.
 
 For native `torch.func.vmap`, apply the transform to the eager solver. It
 supports `grad`, `vjp` and `jvp` on the same dense problems. Only first
 derivatives are supported. Pass differentiable parameters explicitly.
 
-Plain `torch.compile` permits a graph break at the domain boundary. PyTree or
-complex states, custom Jacobians or Hessians, explicit limits, iterative
-linear methods, quasi-Newton methods, constraints and callbacks with Python
-branches use this eager path. It also supports wrapping the solve in
-`torch.func.jvp` or `torch.func.vjp`. Full-graph capture rejects these calls.
+Plain `torch.compile` always takes a graph break at the implicit solver
+boundary. The eager path supports nested solves, helper functions with
+tensor-dependent Python branches, PyTree or complex states, custom Jacobians
+or Hessians, explicit limits, iterative linear methods, quasi-Newton methods,
+constraints and wrapping the solve in `torch.func.jvp` or `torch.func.vjp`.
+Full-graph capture rejects unsupported calls. Callbacks may use static Python
+branches and fixed-length loops that Dynamo can trace.
 
 Full-graph tests with `aot_eager` cover CG, FlexibleCG, MINRES, BiCGSTAB, GMRES
 and LSMR on small dense inputs. Inductor tests compile CG, BiCGSTAB and GMRES
