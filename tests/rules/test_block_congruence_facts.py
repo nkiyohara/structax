@@ -267,6 +267,19 @@ def test_nonhermitian_schur_inertia(backend, cross, cap):
     assert plan.results(query).status == stx.Status.VIOLATED, plan.explain()
 
 
+@pytest.mark.parametrize("backend", ["numpy", "jax", "torch"], indirect=True)
+def test_shifted_sparse_laplacian_inertia(backend):
+    edges = np.diff(np.eye(6), axis=0)
+    shifted = edges.T @ edges - 0.125 * np.eye(6)
+    row, col = np.nonzero(shifted)
+    matrix = stx.sparsity.static_sparse(
+        backend.array(shifted[row, col]), row, col, shifted.shape, stx.hermitian
+    )
+    counts, rules = _run(stx.inertia(matrix), stx.Limits(max_dense_entries=0))
+    assert "sparse_ldlt" in rules and "sparse_ldlt_sqrt_factor" not in rules
+    np.testing.assert_array_equal(counts, [5, 1, 0])
+
+
 def test_roundoff_pivot_in_singular_gram():
     x = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]]), stx.full_column_rank)
     query = stx.solve(x.T @ x, np.ones(2))

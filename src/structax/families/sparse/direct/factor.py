@@ -644,6 +644,14 @@ def inertia_from_congruence(a: Operator, forms: Any, atol: float) -> Array:
     if atol > 0:
         raise Unsupported("congruence preserves exact signs, not nonzero eigenvalue cutoffs")
     basis, middle = factored_forms.congruence.parts(forms[0])
+    if (
+        isinstance(middle, Identity)
+        and _can_assemble(a)
+        and positive_definite not in properties_of(a)
+    ):
+        # Taking square roots of LDLᴴ pivots would require positivity and
+        # discard the very signs this query asks for. Use the signed D.
+        raise Unsupported("sparse inertia needs the signed LDLᴴ pivots")
     # A directly provided congruence can have a singular basis. Asking for its
     # log-magnitude checks invertibility without forming the matrix.
     valid_basis = k.isfinite(ask(logabsdet(basis)))
