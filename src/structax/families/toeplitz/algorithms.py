@@ -101,6 +101,7 @@ def toeplitz_grid_slogdet(h, *, grid, orientation, backend):
 
 
 @composite_kernel(
+    version=2,
     result=lambda h, *, grid, singular, hermitian, **_: (
         (
             (prod(grid) * min(h.shape[-2:], key=int) if singular else prod(grid) * h.shape[-1],),
@@ -111,7 +112,7 @@ def toeplitz_grid_slogdet(h, *, grid, orientation, backend):
     flops=_block_work,
     memory=lambda h, **_: 8 * prod(h.shape),
 )
-def toeplitz_grid_values(h, *, grid, orientation, singular, hermitian, backend):
+def toeplitz_grid_values(h, *, grid, orientation, singular, hermitian, which=None, backend):
     """Sorted eigenvalues or singular values of independent DFT blocks."""
     k = Operations(backend.kernels)
     values = _spectrum(k, h, tuple(map(int, grid)), orientation)
@@ -123,11 +124,13 @@ def toeplitz_grid_values(h, *, grid, orientation, singular, hermitian, backend):
     elif hermitian:
         valid = valid & _hermitian_blocks(k, values, k.dtype_of(h.dtype))
         result = k.sort(xp.linalg.eigvalsh(values).reshape((-1,)))
+        if which == "largest":
+            result = k.flip(result)
     else:
         result = xp.linalg.eigvals(values).reshape((-1,))
-        # Query order is descending magnitude, then descending real and imaginary parts.
-        for key in (k.imag, k.real, k.abs):
-            result = k.gather(result, xp.argsort(key(result), descending=True, stable=True))
+        # Only the primary magnitude key changes direction for the low end.
+        for key, descending in ((k.imag, True), (k.real, True), (k.abs, which != "smallest")):
+            result = k.gather(result, xp.argsort(key(result), descending=descending, stable=True))
     return result, valid
 
 

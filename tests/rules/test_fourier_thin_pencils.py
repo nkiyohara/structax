@@ -1,0 +1,112 @@
+"""Fourier ordering, high-contrast thin inverses and partial definite pencils."""
+
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.structures import block_circulant
+
+
+def test_fourier_smallest_preserves_descending_ties():
+    h = np.array([np.diag([3.0, 8.0]), np.diag([1.0, 0.0]), np.zeros((2, 2)), np.zeros((2, 2))])
+    a = block_circulant(h)
+    full = [8, 8, 8, 8, 4, 3 + 1j, 3 - 1j, 2]
+    np.testing.assert_allclose(stx.compute(stx.eigvals(a)), full)
+    for count in (1, 3):
+        query = stx.eigvals(a, k=count, which="smallest")
+        np.testing.assert_allclose(stx.compute(query), [2, 3 + 1j, 3 - 1j][:count])
+
+
+def test_fourier_hermitian_largest_descends():
+    a = block_circulant(np.array([np.diag([3.0, 8.0]), np.diag([1.0, 2.0])]), stx.hermitian)
+    np.testing.assert_allclose(stx.compute(stx.eigvals(a)), [2, 4, 6, 10])
+    np.testing.assert_allclose(stx.compute(stx.eigvals(a, k=2, which="largest")), [10, 6])
+
+
+@pytest.mark.parametrize("diagonal", [False, True])
+@pytest.mark.parametrize("case", ["coordinate", "rotated", "near_unit", "mixed"])
+def test_thin_float32_contrast(case, diagonal):
+    _check_thin(case, diagonal)
+
+
+def _check_thin(case, diagonal):
+    sigma = 2.0**-26
+    u = np.eye(5, 2, dtype=np.float32)
+    if case == "rotated":
+        u[:2] = [[0.6, -0.8], [0.8, 0.6]]
+    if case == "mixed":
+        u = np.linalg.qr(np.random.default_rng(23).normal(size=u.shape))[0].astype(u.dtype)
+    if case == "near_unit":
+        u[2, 0] = 2.0**-13
+    d = np.array([1, 2], dtype=np.float32)
+    basis = stx.orthonormal(u)
+    a = (
+        sigma * stx.identity(5, dtype=u.dtype)
+        + basis @ stx.diag(d, stx.positive_definite) @ basis.H
+    )
+    rhs = u.copy()
+    rhs[3, 1] += sigma
+    query = stx.diagonal(stx.inv(a)) if diagonal else stx.solve(a, rhs)
+    actual = stx.compute(query, errors="raise")
+    matrix = sigma * np.eye(5) + (u.astype(float) * d) @ u.T
+    expected = np.diag(np.linalg.inv(matrix)) if diagonal else np.linalg.solve(matrix, rhs)
+    assert actual.dtype == u.dtype
+    np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("which", ["largest", "smallest"])
+def test_partial_pencil_back_transform_width(which):
+    rng = np.random.default_rng(141)
+    root = rng.normal(size=(5, 5)) + 1j * rng.normal(size=(5, 5))
+    metric = root @ root.conj().T
+    a = (root * np.arange(1.0, 6.0)) @ root.conj().T
+    query = stx.eigenpairs(
+        stx.dense(a, stx.hermitian),
+        metric=stx.dense(metric, stx.positive_definite),
+        k=2,
+        which=which,
+    )
+    plan = stx.plan(query)
+    values, vectors = plan(query, errors="raise")
+    np.testing.assert_allclose(values, [5, 4] if which == "largest" else [1, 2])
+    np.testing.assert_allclose(a @ vectors, (metric @ vectors) * values, atol=1e-11)
+    np.testing.assert_allclose(vectors.conj().T @ metric @ vectors, np.eye(2), atol=1e-11)
+    solves = [i for i in plan._program.body if i.op == "solve_triangular"]
+    assert solves[-1].inputs[1].shape == (5, 2)
+
+
+@pytest.mark.parametrize("bad_metric", [False, True])
+def test_partial_pencil_checks_unselected_block(bad_metric):
+    a, b = np.diag([1.0, 2.0, 3.0, 4.0]), np.eye(4)
+    (b if bad_metric else a)[0, 1] = 0.25
+    query = stx.eigenpairs(
+        stx.dense(a, stx.hermitian),
+        metric=stx.dense(b, stx.positive_definite),
+        k=1,
+        which="largest",
+    )
+    assert stx.results(query).status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("case", ["rotated", "near_unit", "mixed"])
+def test_thin_without_wide_accumulation(jax_x64_disabled, case):
+    with stx.use_backend("jax"):
+        for diagonal in (False, True):
+            _check_thin(case, diagonal)
+
+
+def test_default_rank_one_inverse():
+    u = np.eye(4, 1, dtype=np.float32)
+    basis = stx.orthonormal(u)
+    weight = stx.diag(np.ones(1, np.float32), stx.positive_definite)
+    a = 2.0**-26 * stx.identity(4, dtype=u.dtype) + basis @ weight @ basis.H
+    solve, diagonal = stx.compute((stx.solve(a, u[:, 0]), stx.diagonal(stx.inv(a))), errors="raise")
+    np.testing.assert_array_equal(solve, u[:, 0])
+    np.testing.assert_array_equal(diagonal, [1, 2**26, 2**26, 2**26])
+
+
+def test_partial_pencil_checks_structured_unselected_block():
+    a = stx.diag(np.array([1.0 + 1j, 2.0, 3.0]), stx.hermitian)
+    b = stx.dense(np.eye(3), stx.positive_definite)
+    query = stx.eigenpairs(a, metric=b, k=1, which="largest")
+    assert stx.results(query).status == stx.Status.VIOLATED

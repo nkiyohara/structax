@@ -313,10 +313,15 @@ def eigvals_bccb(a: BCCB, k: int | None, which: str) -> Array:
     if a.shape[0] != a.shape[1]:
         raise Unsupported("eigenvalues need square blocks")
     values, valid = toeplitz_grid_values(
-        a.coordinates(), grid=a.grid, orientation=a.orientation, singular=False, hermitian=herm
+        a.coordinates(),
+        grid=a.grid,
+        orientation=a.orientation,
+        singular=False,
+        hermitian=herm,
+        which=None if k is None else which,
     )
     values = guard(values, require(valid))
-    return values if k is None else values[-k:] if herm and which == "largest" else values[:k]
+    return values if k is None else values[:k]
 
 
 @reduction(

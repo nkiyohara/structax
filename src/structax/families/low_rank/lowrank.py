@@ -440,6 +440,68 @@ def _spectral_action(basis, baseline, correction, vector):
     return baseline * vector + ask(apply(basis, scaled), per_column=True)
 
 
+def _projection_precision(x):
+    """Accumulate before dividing the small complement by the shift."""
+    from ...backends import backend_of
+
+    dtype = "complex128" if x.dtype.kind == "c" else "float64"
+    return x if backend_of().precision_requirement((dtype,)) else as_original(x, dtype)
+
+
+def _split_inverse_action(basis, sigma, shifted, vector):
+    u = None
+    if isinstance(basis, (Dense, Orthonormal)):
+        u = _projection_precision(basis.in_orientation(basis.matrix))
+        vector = _projection_precision(vector)
+
+    def project(x) -> Any:
+        return u.conj().T @ x if u is not None else ask(apply(basis.H, x), per_column=True)
+
+    def lift(x):
+        return u @ x if u is not None else ask(apply(basis, x), per_column=True)
+
+    coordinates = project(vector)
+    scaled = coordinates / (shifted if vector.ndim == 1 else shifted[:, None])
+    wide = vector.real.dtype.itemsize >= 8
+    if wide and u is not None and vector.ndim == 2 and int(vector.shape[1]) >= int(u.shape[1]):
+        # Share the second projection across a block of RHS columns:
+        # (I - UUᴴ)²b = b - U(2I - UᴴU)c.
+        corrected = 2 * coordinates - (u.conj().T @ u) @ coordinates
+        return lift(scaled) + (vector - lift(corrected)) / sigma
+
+    leading = coordinates
+    if not wide and int(basis.shape[1]):
+        # Split off the leading bits on a common grid per RHS. In particular
+        # a rounded projection of a basis column can have spurious O(eps)
+        # coordinates. Multiplying those back into U before subtracting
+        # would leave O(eps) noise outside the span.
+        largest = k.max(k.component_abs(coordinates), axis=0)
+        _, exponent = k.frexp(largest)
+        scale = k.ldexp(k.ones(largest.shape, dtype=largest.dtype), exponent + 3)
+        scale = k.where(k.isfinite(scale), scale, 0)
+        if coordinates.dtype.kind == "c":
+            scale = scale + 1j * scale
+        leading = (coordinates + scale) - scale
+    # (I - UUᴴ)(b - U leading) = (I - UUᴴ)b. Reprojection suppresses
+    # the first-order error from the rounded isometry.
+    residual = vector - lift(leading)
+    complement = residual - lift(project(residual))
+    return lift(scaled) + complement / sigma
+
+
+def _complement_diagonal(u):
+    # The leverage scores sum to r. Recompute the r largest as
+    # ‖(I - UUᴴ)eᵢ‖², avoiding subtraction near one without forming I.
+    n, rank = u.shape
+    leverage = k.sum_squares(u.T)
+    order = k.argsort(-leverage)
+    high = order[:rank]
+    columns = k.one_hot(high, n=n, dtype=u.dtype).T
+    residual = columns - u @ k.gather(u, high).conj().T
+    low = 1 - k.gather(leverage, order[rank:])
+    return k.scatter_add(k.concatenate((k.sum_squares(residual), low)), order, n=n)
+
+
 @reduction(
     Apply,
     batchable=True,
@@ -450,7 +512,7 @@ def solve_shifted_thin(a: Inverse, vector):
     """Invert the shifted eigenvalues and the scalar orthogonal complement."""
     basis, sigma, shifted = _shifted_thin_data(a.operand)
     return as_original(
-        _spectral_action(basis, 1 / sigma, 1 / shifted - 1 / sigma, vector),
+        _split_inverse_action(basis, sigma, shifted, vector),
         apply(a, vector).output_spec(frozenset())[1],
     )
 
@@ -474,19 +536,20 @@ def logdet_shifted_thin(a: Sum):
 def diagonal_shifted_thin_inverse(a: Inverse, offset: int):
     """Contract the squared thin eigenvectors; preserve offset diagonal semantics."""
     basis, sigma, shifted = _shifted_thin_data(a.operand)
-    correction = 1 / shifted - 1 / sigma
     if isinstance(basis, (Dense, Orthonormal)):
-        entries = basis.in_orientation(basis.matrix)
+        u = _projection_precision(basis.in_orientation(basis.matrix))
         row, col, count = diagonal(a, offset).span()
-        values = k.sum(
-            entries[row : row + count] * k.conj(entries[col : col + count]) * correction[None, :],
-            axis=1,
-        )
+        left, right = u[row : row + count], u[col : col + count].conj()
+        values = k.sum(left * right / shifted[None, :], axis=1)
+        if offset:
+            complement = -k.sum(left * right, axis=1)
+        else:
+            complement = _complement_diagonal(u)
     else:
-        values = ask(diagonal(basis @ diag(correction) @ basis.H, offset))
-    return as_original(
-        values if offset else 1 / sigma + values, diagonal(a, offset).output_spec(frozenset())[1]
-    )
+        values = ask(diagonal(basis @ diag(1 / shifted) @ basis.H, offset))
+        projected: Any = ask(diagonal(basis @ basis.H, offset))
+        complement = -projected if offset else 1 - projected
+    return as_original(values + complement / sigma, diagonal(a, offset).output_spec(frozenset())[1])
 
 
 @reduction(
