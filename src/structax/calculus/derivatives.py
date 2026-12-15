@@ -435,9 +435,13 @@ def diagonal_variation(query, varied):
     )
 
 
-def jacobi_variation(query, varied):
+def jacobi_variation(query, varied, original=None):
     """TensorEntries K₀⁻¹ dK, composing inner inverse variations with their held forms."""
     fixed = query.operator
+    if query.method is None and isinstance(varied, Sum):
+        trace = second.woodbury_trace(original.operator if original is not None else fixed, varied)
+        if trace is not None:
+            return trace
     while isinstance(fixed, Factored):
         fixed = fixed.operator
     if (
@@ -938,7 +942,7 @@ def logdet_pullback(
     at the current values, its factors held fixed."""
     if direction is not None:
         return second.determinant(query, original, direction, cotangent)
-    return _magnitude_pullback(query, cotangent)
+    return _magnitude_pullback(query, cotangent, original)
 
 
 @derivative(
@@ -950,12 +954,12 @@ def logabsdet_pullback(
     """d log |det K| = Re tr(K⁻¹ dK) for nonsingular real or complex K."""
     if direction is not None:
         return second.determinant(query, original, direction, cotangent)
-    return _magnitude_pullback(query, cotangent)
+    return _magnitude_pullback(query, cotangent, original)
 
 
-def _magnitude_pullback(query, cotangent):
+def _magnitude_pullback(query, cotangent, original):
     def scalar(operator):
-        return cotangent * kernels.real(jacobi_variation(query, operator))
+        return cotangent * kernels.real(jacobi_variation(query, operator, original))
 
     return Pullback({}, scalar)
 

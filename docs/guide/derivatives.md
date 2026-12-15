@@ -89,14 +89,15 @@ quadratic_form(inv(K), y)
   quadratic_form_pullback  (K)
 logdet(K)
   logdet_pullback  (K)
-Reused from the forward plan: Cholesky factor
 Reused tensor contractions: product
 ```
 
-Each query has one pullback rule, and the reverse pass runs on the Cholesky factor of
-the $5 \times 5$ core that the primal already computed. A weight written as a Python
-number, as in `2.0 * A`, is part of the structure; pass a weight you differentiate
-with respect to as an array.
+The quadratic form pullback reuses the saved product $K^{-1}y$. The log determinant
+pullback solves a separate $10 \times 10$ bordered system to avoid cancellation at
+small diagonal entries. Both pullbacks take linear work at fixed rank.
+
+A weight written as a Python number, as in `2.0 * A`, is part of the structure.
+Pass a weight you differentiate with respect to as an array.
 
 A failed answer stays failed under differentiation. When a result is not `OK`, its
 value is NaN, and so are its tangent and its cotangent.
@@ -144,7 +145,11 @@ gives a Hessian of shape `(3, 4, 3, 4)` with 144 entries.
 Costs exclude transformations in the caller outside the query.
 
 For vector outputs such as solves, use forward over reverse in JAX.
-Reverse over reverse raises `stx.Unsupported` for these outputs.
+Reverse over reverse raises `stx.Unsupported` for these outputs and for
+variations whose status depends on the direction, including the selected
+inverse sweep for a banded log determinant. Use `jax.hessian` for those
+Hessians. On supported scalar queries, a failed active primal gives NaNs
+under reverse over reverse as well.
 Scalar diagonal log determinants also support `jax.jacrev(jax.grad(f))`.
 
 | Interface | Second-order protocol |

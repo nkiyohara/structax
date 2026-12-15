@@ -78,6 +78,9 @@ class Reverse:
         self.saved = Held(assembled)
         # Keep the bounded caches per plan without retaining their owner.
         self._partition = lru_cache(maxsize=16)(partial(type(self)._split_fixed, proxy(self)))
+        self._directional_status = lru_cache(maxsize=16)(
+            partial(type(self)._status_dependencies, proxy(self))
+        )
         self._project = lru_cache(maxsize=16)(partial(type(self)._build_contributions, proxy(self)))
 
     def _checked(self, program, varied, permissions, rewrite):
@@ -297,6 +300,13 @@ class Reverse:
     def _contributions(self):
         return self._project((True,) * self.count)
 
+    def _status_dependencies(self, seeded):
+        """Check whether transposing a mixed map would require a tangent as a predicate."""
+        prefix, program, start = self._partition(seeded)
+        directions = program.inputs[start - len(self.floating) : start]
+        moving, _ = variation((*prefix.body, *program.body), directions)
+        return tuple(result.status in moving for result in program.results)
+
     def _split_fixed(self, seeded):
         """Execute fixed contractions once, shared by every root's pullback."""
         program = self.scalar_program if all(seeded) else self._program_for(seeded)
@@ -428,6 +438,7 @@ class Reverse:
         shared = tuple(r.value for r in run(prelude, fixed, self.backend))
         points = tuple(arrays[i] for i in self.floating)
         groups = self._project(seeded)
+        directional_status = self._directional_status(seeded) if directions else ()
         for i, (program, positions, depends, rhs) in enumerate(groups):
             if active[i] is None:
                 continue
@@ -441,13 +452,22 @@ class Reverse:
             gradients, status = self.backend.vjp(scalar, points, one, has_aux=True)
             valid = (status == 0) & (records[i][1] == 0)
             failed = active[i] & ~valid
-            for j, g in zip(self.floating, gradients, strict=True):
+            for slot, (j, g) in enumerate(zip(self.floating, gradients, strict=True)):
                 if j not in depends or g is None:
                     if totals[j] is None:
                         totals[j] = g
                     continue
                 seeded = active[i] if j == rhs else ~table["all"](~active[i])
                 invalid = failed if j == rhs else ~table["all"](~failed)
-                contribution = where(invalid, float("nan"), where(seeded, g, 0))
+                value = where(seeded, g, 0)
+                if directions and getattr(records[i][0], "ndim", None) == 0:
+                    contribution = self.backend.mixed_guard(
+                        value,
+                        directions[slot],
+                        invalid,
+                        directional_status=directional_status[i],
+                    )
+                else:
+                    contribution = where(invalid, float("nan"), value)
                 totals[j] = contribution if totals[j] is None else totals[j] + contribution
         return tuple(totals)

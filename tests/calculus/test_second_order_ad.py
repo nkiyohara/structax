@@ -343,3 +343,56 @@ def test_batch_hessian():
         cost = stx.cost(query, derivative="hessian")
         assert int(cost.queries["Hessian output"].stored_entries) == h.size
         assert "Hessian output" in stx.explain(query, derivative="hessian")
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_woodbury_small_pivot_changing_seed(compiled):
+    with stx.use_backend("jax"):
+        u = jnp.eye(4, 1)
+        d = jnp.array([2.0**-54, 1.0, 1.0, 1.0])
+        v = u[:, 0]
+
+        def f(x):
+            return stx.compute(stx.logdet(stx.assume(stx.diag(x) + stx.low_rank(u), PD)))
+
+        def run(x, direction):
+            return (
+                jax.grad(f)(x),
+                jax.jvp(f, (x,), (direction,))[1],
+                _hvp(lambda y: 0.5 * f(y) ** 2, x, direction),
+            )
+
+        grad, tangent, hvp = (jax.jit(run) if compiled else run)(d, v)
+        np.testing.assert_allclose(grad, jnp.ones_like(d), rtol=1e-12)
+        np.testing.assert_allclose(tangent, 1.0, rtol=1e-12)
+        np.testing.assert_allclose(hvp, jnp.ones_like(d), rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind, pivot", [("diagonal", -1.0), ("diagonal", 0.0), ("woodbury", 0.0)])
+def test_reverse_hessian_failure(kind, pivot):
+    with stx.use_backend("jax"):
+        u = jnp.eye(4, 1)
+        d = jnp.array([pivot, 1.0, 1.0, 1.0])
+
+        def f(x):
+            if kind == "woodbury":
+                q = stx.logabsdet(stx.diag(x) + stx.dense(u) @ stx.dense(u.T))
+            else:
+                q = _log(x)
+            return stx.compute(q, errors="nan")
+
+        assert jnp.isnan(f(d))
+        assert jnp.isnan(jax.jacrev(jax.grad(f))(d)).all()
+
+
+def test_banded_reverse_hessian_refusal():
+    with stx.use_backend("jax"):
+        d = jnp.arange(2.0, 7.0)
+
+        def f(e):
+            return stx.compute(stx.logdet(stx.banded((d, e, e), (0, -1, 1), PD)))
+
+        e = jnp.full(4, 0.1)
+        with pytest.raises(stx.Unsupported, match="reverse-over-reverse"):
+            jax.jacrev(jax.grad(f))(e)
+        assert jnp.isfinite(jax.hessian(f)(e)).all()

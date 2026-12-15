@@ -330,6 +330,12 @@ class Backend(Protocol):
         """
         return value(*inputs)
 
+    def mixed_guard(self, value, direction, invalid, *, directional_status):
+        """Mask a scalar query's mixed gradient, retaining its source direction
+        for backends that also transpose the mixed map.
+        """
+        return self.kernels["where"](invalid, float("nan"), value)
+
     def implicit(
         self,
         value: Callable,

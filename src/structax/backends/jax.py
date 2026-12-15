@@ -753,6 +753,41 @@ class JAX(Backend):
 
         return wrapped(*inputs)
 
+    def mixed_guard(self, value, direction, invalid, *, directional_status):
+        # A plain where(invalid, NaN, value) transposes to a zero cotangent
+        # on failure. Keep the direct dependency on the source direction so
+        # even structurally zero entries of a failed Hessian stay invalid.
+        aval = ShapedArray(value.shape, value.dtype)
+        if directional_status:
+            # A predicate computed from the direction is not a residual of
+            # the linear map (for example, a selected-inverse scan check).
+            def refuse(*args):
+                raise Unsupported("reverse-over-reverse with a directional status. Use jax.hessian")
+
+            return linear(
+                (),
+                (jnp.where(invalid, jnp.nan, value),),
+                tangent=lambda _, xs: xs,
+                transpose=refuse,
+                results=(aval,),
+            )[0]
+
+        def mask(residuals, xs):
+            return (jnp.where(residuals[0], jnp.nan, xs[0]),)
+
+        def transpose(residuals, seeds):
+            if seeds[0] is None:
+                return None, None
+            (failed,) = residuals
+            return (
+                jnp.where(failed, 0, seeds[0]),
+                jnp.full(aval.shape, jnp.where(failed, jnp.nan, 0), dtype=aval.dtype),
+            )
+
+        return linear(
+            (invalid,), (value, direction), tangent=mask, transpose=transpose, results=(aval,)
+        )[0]
+
     def implicit(self, value, *, vjp, jvp=None, second=None, linearize_pullback=False):
         wrapped = jax.custom_jvp(value)
 

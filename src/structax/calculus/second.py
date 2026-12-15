@@ -24,7 +24,7 @@ def _matrix(a):
 
 
 def _update(a):
-    if len(a.terms) == 2 and all(map(literal_one, a.weights)):
+    if isinstance(a, Sum) and len(a.terms) == 2 and all(map(literal_one, a.weights)):
         for i, base in enumerate(a.terms):
             update = a.terms[1 - i]
             if (
@@ -37,7 +37,7 @@ def _update(a):
                 if base.orientation in ("adjoint", "conjugate"):
                     return k.conj(base.values), _matrix(left), _matrix(right)
                 return base.values, _matrix(left), _matrix(right)
-    raise Unsupported("second derivatives require a diagonal plus a thin two-factor update")
+    return None
 
 
 def _border(d, rank):
@@ -56,33 +56,74 @@ def _border(d, rank):
     return k.concatenate(tuple(columns), axis=1), k.where(available, 1 / safe, 0)
 
 
-def _woodbury(source, direction, varied):
-    """Differentiate a bordered solve without subtracting nearly equal inverses.
+def _horizontal(a, b):
+    return k.concatenate((a, b), axis=1)
 
-    For E selecting the smallest pivots and H the reciprocal on the rest,
-    x = H b + E y - H U z, y = Eᵀ x, z = V x. Solve for (y,z) in a
-    system of order at most 2r. The inverse is H + L R with thin L,R.
+
+def _bordered_inverse(d, u, v):
+    """Isolate small pivots in a system of order at most 2r.
+
+    For E selecting those pivots and H the reciprocal on the rest,
+    x = H b + E y - H U z, y = Eᵀ x, z = V x. Thus the inverse is
+    H + [E, -HU] B⁻¹ [Eᵀ; VH] for the bordered system B below.
     """
-    d, u, v = _update(source)
-    dd, du, dv = _update(direction)
-    e, f, g = _update(varied)
     rank = u.shape[1]
-    if not int(rank) or not int(d.shape[0]):
-        return -k.sum((dd / d) * (e / d))
     select, h = _border(d, rank)
-    dh = -(dd * h) * h
     hu = h[:, None] * u
-    dhu = dh[:, None] * u + h[:, None] * du
-
-    def horizontal(a, b):
-        return k.concatenate((a, b), axis=1)
-
-    top = horizontal(select.T @ (d[:, None] * select), select.T @ u)
-    bottom = horizontal(-(v @ select), k.eye(n=rank, dtype=u.dtype) + v @ hu)
+    # Each selector column is one-hot. Only the diagonal survives Eᵀ D E.
+    pivots = k.sum(d[:, None] * select, axis=0)
+    top = _horizontal(
+        k.eye(n=select.shape[1], dtype=d.dtype) * pivots,
+        k.einsum(select, u, subscripts="np,nr->pr"),
+    )
+    bottom = _horizontal(
+        -k.einsum(v, select, subscripts="rn,np->rp"),
+        k.eye(n=rank, dtype=u.dtype) + k.einsum(v, hu, subscripts="rn,ns->rs"),
+    )
     core = dense(k.concatenate((top, bottom)))
     inverse = ask(solve(core, k.eye(n=core.shape[0], dtype=core.dtype)))
-    dtop = horizontal(select.T @ (dd[:, None] * select), select.T @ du)
-    dbottom = horizontal(-(dv @ select), dv @ hu + v @ dhu)
+    return select, h, hu, inverse
+
+
+def woodbury_trace(source, varied):
+    """Contract the fixed inverse with the varied diagonal and thin product."""
+    fixed = _update(source)
+    moving = _update(varied)
+    if fixed is None or moving is None:
+        return None
+    d, u, v = fixed
+    e, f, g = moving
+    if not int(u.shape[1]) or not int(d.shape[0]):
+        return k.sum(e / d)
+    select, h, hu, inverse = _bordered_inverse(d, u, v)
+    cut = select.shape[1]
+    # Write B⁻¹ in blocks P,Q,R,S. Since H E = 0, the only diagonal
+    # contributions are H, E P Eᵀ and -H U S V H. The thin actions are
+    # A⁻¹ U = H U S - E Q and V A⁻¹ = R Eᵀ + S V H.
+    p, q = inverse[:cut, :cut], inverse[:cut, cut:]
+    r, s = inverse[cut:, :cut], inverse[cut:, cut:]
+    hus = hu @ s
+    diagonal = h + k.sum(select * k.diagonal(p), axis=1) - k.sum(hus * (v * h).T, axis=1)
+    w = hus - k.einsum(select, q, subscripts="np,pr->nr")
+    z = k.einsum(r, select, subscripts="rp,np->nr") + k.einsum(s, v * h, subscripts="rs,sn->nr")
+    return k.sum(diagonal * e) + k.sum(z * f) + k.sum(w * g.T)
+
+
+def _woodbury(source, direction, varied):
+    """Differentiate the bordered solve at fixed pivot indices."""
+    fixed = _update(source)
+    if fixed is None:
+        raise Unsupported("second derivatives require a diagonal plus a thin two-factor update")
+    d, u, v = fixed
+    dd, du, dv = _update(direction)
+    e, f, g = _update(varied)
+    if not int(u.shape[1]) or not int(d.shape[0]):
+        return -k.sum((dd / d) * (e / d))
+    select, h, hu, inverse = _bordered_inverse(d, u, v)
+    dh = -(dd * h) * h
+    dhu = dh[:, None] * u + h[:, None] * du
+    dtop = _horizontal(select.T @ (dd[:, None] * select), select.T @ du)
+    dbottom = _horizontal(-(dv @ select), dv @ hu + v @ dhu)
     dinverse = -inverse @ k.concatenate((dtop, dbottom)) @ inverse
     # Keep the two row blocks separate. No n by 2r temporary is needed.
     cut = select.shape[1]
