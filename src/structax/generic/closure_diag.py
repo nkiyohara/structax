@@ -735,9 +735,25 @@ def _inverse_form(shape):
     return requests
 
 
+def _diagonal_parts(a: Operator) -> bool:
+    """Whether A is built from diagonal operators only, including a network of them."""
+    if isinstance(a, TensorNetwork):
+        parts = a.operands()
+        return bool(parts) and all(map(_diagonal_parts, parts))
+    return factored_forms.diagonal_expression(a)
+
+
+def _needs_eigenbasis(a: Operator) -> bool:
+    """Whether A⁻¹ M has an A whose eigenbasis is not already at hand. For a diagonal A it
+    is the identity, so the rule would repeat the sum over the diagonal of A⁻¹ M, once
+    for each eigen form of A."""
+    parts = _inverse_and_rest(a)
+    return parts is not None and not _diagonal_parts(parts[0])
+
+
 @reduction(
     Trace,
-    where=lambda a: _inverse_and_rest(a) is not None,
+    where=_needs_eigenbasis,
     forms=_inverse_form(factored_forms.eigen),
     proof="Structax.ClosureIdentities.trace_in_eigenbasis",
 )

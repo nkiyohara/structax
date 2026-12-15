@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.planner import differential
+from structax.queries import Trace
 
 jax.config.update("jax_enable_x64", True)
 
@@ -651,6 +653,36 @@ def test_eigenbasis_trace_reports_a_rounded_zero_eigenvalue():
     answer = plan.results(query)
     assert answer.status == stx.Status.UNRESOLVED
     assert np.isnan(answer.value)
+
+
+def test_eigenbasis_trace_leaves_a_network_of_diagonals_alone(monkeypatch):
+    # The derivative of log det(diag(x) ⊗ D) is a trace whose inverse is already diagonal.
+    # Derivative programs are cached by shape, so no other test plans this one.
+    fixed = stx.diag(jnp.asarray([2.0, 3.0, 4.0, 5.0, 6.0]), stx.positive_definite)
+    select = differential.select
+    sizes = []
+
+    class Expanded(Exception):
+        pass
+
+    def stop(graph):
+        if not any(getattr(goal, "query", None) is Trace for goal in graph.candidates):
+            return select(graph)
+        sizes.append(len(graph.candidates))
+        raise Expanded
+
+    def logdet(x):
+        varying = stx.diag(x, stx.positive_definite)
+        query = stx.logdet(stx.einsum("ij,kl->ik|jl", varying, fixed))
+        limits = stx.Limits(max_dense_entries=0)
+        return stx.compute(query, limits=limits, verify_residuals=False)
+
+    monkeypatch.setattr(differential, "select", stop)
+    with pytest.raises(Expanded):
+        jax.grad(logdet)(jnp.asarray([2.0, 5.0, 7.0]))
+    # 246 goals, and 3672 when the rule also reads the trace in the identity eigenbasis.
+    assert len(sizes) == 1
+    assert sizes[0] < 500
 
 
 @pytest.mark.parametrize("complex_values", [False, True])
