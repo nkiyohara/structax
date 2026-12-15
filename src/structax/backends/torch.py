@@ -155,6 +155,17 @@ def _floating(function, *, positions=None):
     return run
 
 
+def _reads_parts(function):
+    """Resolve a lazy conjugate first. Its imaginary part is a negative view, which
+    `torch.func.vmap` cannot batch."""
+
+    def run(x, *args):
+        lazy = isinstance(x, torch.Tensor) and x.is_complex()
+        return function(x.resolve_conj() if lazy else x, *args)
+
+    return run
+
+
 @torch.compiler.assume_constant_result
 def _common_dtype(a, b):
     types = numpy_dtype(a), numpy_dtype(b)
@@ -1258,11 +1269,11 @@ class Torch(Backend):
         "neg": torch.neg,
         "conj": torch.conj,
         "frexp": _floating(torch.frexp),
-        "ldexp": _binary(_floating(_ldexp, positions=(0,))),
-        "component_abs": _floating(partial(component_abs, xp)),
-        "sum_squares": _floating(partial(sum_squares, xp)),
+        "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
+        "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
+        "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),
-        "imag": lambda x: x.imag if x.is_complex() else torch.zeros_like(x),
+        "imag": _reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
         "cos": _floating(torch.cos),

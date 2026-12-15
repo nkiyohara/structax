@@ -177,13 +177,16 @@ def inverse_transform_variation(query, operator):
         return None
     basis = _shared_transform(query.operator.operand, operator.operand)
     if basis is None:
-        if (
-            isinstance(operator.operand, Toeplitz)
-            and _hermitian_toeplitz_form(query.operator.operand)
-            and (isinstance(query, Trace) or query.offset == 0)
+        if isinstance(operator.operand, Toeplitz) and _hermitian_toeplitz_form(
+            query.operator.operand
         ):
-            values = inverse_diagonal_variation(query.operator.operand, operator.operand)
-            return kernels.sum(values) if isinstance(query, Trace) else values
+            if isinstance(query, Trace):
+                return kernels.sum(
+                    inverse_diagonal_variation(query.operator.operand, operator.operand)
+                )
+            return inverse_diagonal_variation(
+                query.operator.operand, operator.operand, query.offset
+            )
         return None
     values = transform_diagonal(query.operator.operand)
     change = -transform_diagonal(operator.operand) / (values * values)
@@ -414,18 +417,30 @@ def inverse_lag_sums(a):
     return (correlation(first) - correlation(shifted)) / first[0]
 
 
-def inverse_diagonal_variation(fixed, varied):
-    """Differentiate the Gohberg–Semencul diagonal through two endpoint solves."""
+def generator_products(k, first, last, offset):
+    """Steps of x₀ T⁻¹ along one diagonal, from the first and last columns x, y of T⁻¹.
+
+    Gohberg–Semencul gives x₀ (T⁻¹)ᵢⱼ = Σₗ xₗ₊ₐ yₙ₋₁₋ᵦ₋ₗ − yₗ₊ₐ₋₁ xₙ₋ᵦ₋ₗ over
+    0 ≤ l ≤ min(i, j), with a = max(i − j, 0), b = max(j − i, 0) and no second product
+    at l = 0. Each entry adds one step to the entry before it on the diagonal. The first row
+    of T⁻¹ is y reversed, by `Structax.ToeplitzSelection.inverse_persymmetric`.
+    """
+    below, above = max(-offset, 0), max(offset, 0)
+    length = int(first.shape[0]) - below - above
+    products = first[below : below + length] * k.flip(last)[above : above + length]
+    shifted = last[below : below + length - 1] * k.flip(first)[above : above + length - 1]
+    return products - k.concatenate((first[:1] * 0, shifted))
+
+
+def inverse_diagonal_variation(fixed, varied, offset=0):
+    """Differentiate a Gohberg–Semencul diagonal through two endpoint solves."""
     first, last = inverse_endpoints(fixed)
     dx = -ask(solve(fixed, ask(apply(varied, first))))
     dy = -ask(solve(fixed, ask(apply(varied, last))))
-    products = first * kernels.flip(last)
-    shifted = kernels.pad(last[:-1] * kernels.flip(first[1:]), before=1)
-    changes = dx * kernels.flip(last) + first * kernels.flip(dy)
-    changes -= kernels.pad(
-        dy[:-1] * kernels.flip(first[1:]) + last[:-1] * kernels.flip(dx[1:]), before=1
-    )
-    terms = (changes - (products - shifted) * dx[0] / first[0]) / first[0]
+    steps = generator_products(kernels, first, last, offset)
+    changes = generator_products(kernels, dx, last, offset)
+    changes += generator_products(kernels, first, dy, offset)
+    terms = (changes - steps * dx[0] / first[0]) / first[0]
     return kernels.prefix_sum(terms)
 
 

@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 948 default rules. The 6 automatic
+Structax has 963 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 934 cite one of the
-683 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 949 cite one of the
+693 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -16,11 +16,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 121 | Computes an equal operator of a named form |
-| `reduction` | 447 | Answers a query from smaller queries |
+| `factorization` | 125 | Computes an equal operator of a named form |
+| `reduction` | 454 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 95 | Gives the cotangent of a query |
-| `tangent` | 92 | Gives the tangent of a query |
+| `derivative` | 97 | Gives the cotangent of a query |
+| `tangent` | 94 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -90,6 +90,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.TensorOps` | 12 |
 | `Structax.TensorTrain` | 5 |
 | `Structax.Tiled` | 5 |
+| `Structax.ToeplitzSelection` | 10 |
 | `Structax.Updates` | 8 |
 | `Structax.WaveletSketch` | 2 |
 | `Structax.WhiteningQR` | 5 |
@@ -588,14 +589,17 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `combine_selected_leaves` | factorization | Selected submatrices, leaves of their kind and identity shifts add to one leaf. | `Structax.Structured.combine_terms` |
 | `select_contiguous` | factorization | A contiguous principal submatrix retains its bands or displacement generators. | `Structax.SelectionLowRank.slice_entries` |
 | `select_diagonal` | factorization | Distinct principal selection of a diagonal is the selected diagonal. | `Structax.SelectionLowRank.select_diagonal` |
 | `select_lowrank` | factorization | R U C Vᴴ Sᴴ = (R U) C (S V)ᴴ; only thin selected factors are stored. | `Structax.SelectionLowRank.select_lowrank` |
+| `select_strided` | factorization | Every s-th row and column of a Toeplitz matrix form the Toeplitz matrix of every s-th lag. | `Structax.ToeplitzSelection.strided_toeplitz` |
 | `selected_dense_form` | factorization | Store only selected rows/columns; a Kronecker slice reads factor entries. | `Structax.AxisPerm.select_dense` |
+| `through_selected_leaf` | factorization | A selected principal submatrix, also in a sum, has every form its leaf has. | `Structax.Structured.through_combined_leaf` |
 | `apply_sliced_kronecker` | reduction | Contract only selected Kronecker entries, with one row of workspace. | `Structax.AxisPerm.select_kronecker` |
 | `entries_selected` | reduction | Map requested entries through checked selections before reading the source. | `Structax.AxisPerm.select_entries` |
 | `query_selected_dense` | reduction | Use a selected dense form without applying the unsliced source. | `Structax.AxisPerm.select_dense` |
-| `query_selected_leaf` | reduction | Queries on a contiguous submatrix use the extracted structured leaf. | `Structax.SelectionLowRank.slice_entries` |
+| `query_selected_leaf` | reduction | Queries on an evenly spaced principal submatrix use its structured leaf. | `Structax.SelectionLowRank.slice_entries` |
 | `query_selected_stored` | reduction | Gather stored rows and columns before applying dense or thin low-rank factors. | `Structax.AxisPerm.select_dense` |
 | `select_distributes` | rewrite | Selection distributes over weighted sums on either side. | `Structax.SelectionLowRank.select_distributes` |
 
@@ -875,14 +879,19 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `diagonal_inverse_block_pullback` | derivative | d A⁻¹ = −A⁻¹ dA A⁻¹ stays block circulant, so its lags hold d diag(A⁻¹). | `Structax.ToeplitzSelection.inverse_variation` |
+| `trace_inverse_block_pullback` | derivative | d tr A⁻¹ = −tr(A⁻¹ dA A⁻¹) sums the zero lag of a block circulant matrix. | `Structax.ToeplitzSelection.inverse_variation` |
 | `hermitian_hadamard_toeplitz` | fact | Entrywise products of Hermitian lag matrices remain Hermitian. | `Matrix.IsHermitian.hadamard` |
 | `positive_hadamard_toeplitz` | fact | The Schur product of two positive definite matrices is positive definite. | `Structax.BlockToeplitz.hadamard_posDef` |
 | `semidefinite_hadamard_toeplitz` | fact | The Schur product of two positive semidefinite matrices is positive semidefinite. | `Structax.BlockToeplitz.hadamard_posSemidef` |
 | `symmetric_hadamard_toeplitz` | fact | Entrywise products of symmetric lag matrices remain symmetric. | `Structax.BlockToeplitz.hadamard_symmetric` |
+| `block_circulant_root` | factorization | A = R Rᴴ with R block circulant and lower triangular at each frequency. | `Structax.BlockToeplitz.fourier_covariance` |
 | `diagonal_grid` | reduction | The diagonal reads the corresponding signed or periodic lag entries. | `Structax.BlockToeplitz.lag_diagonal` |
 | `diagonal_inverse_bccb` | reduction | Each inverse diagonal block is the average of the inverse DFT blocks. | `Structax.BlockToeplitz.fourier_inverse_diagonal` |
-| `diagonal_inverse_toeplitz` | reduction | Two endpoint solves and linear prefix sums give the main inverse diagonal. | `Structax.BlockToeplitz.inverse_diagonal` |
+| `diagonal_inverse_block_circulant` | reduction | A⁻¹ is block circulant with frequency blocks Lₖ⁻ᴴ Lₖ⁻¹, so its lags hold each diagonal. | `Structax.ToeplitzSelection.frequency_solve` |
+| `diagonal_inverse_toeplitz` | reduction | Two endpoint solves and linear prefix sums give any diagonal of the inverse. | `Structax.ToeplitzSelection.inverse_entry` |
 | `eigvals_bccb` | reduction | The multiset of eigenvalues is the union of the DFT block spectra. | `Structax.BlockToeplitz.fourier_eigenvalues` |
+| `entries_inverse_toeplitz` | reduction | Each entry of the inverse is a sum of at most 2n products of its end columns. | `Structax.ToeplitzSelection.inverse_entry` |
 | `logdet_bccb` | reduction | Positive DFT blocks give log determinant as a sum of log eigenvalues. | `Structax.BlockToeplitz.fourier_det` |
 | `norm_grid` | reduction | The Frobenius norm counts the multiplicity of every lag. | `Structax.BlockToeplitz.lag_frobenius` |
 | `sample_bccb` | reduction | Apply Hermitian positive DFT block square roots to isotropic noise. | `Structax.BlockToeplitz.fourier_covariance` |
@@ -890,15 +899,22 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `sample_inverse_embedding` | reduction | A checked solve maps a covariance sample to an inverse-covariance sample. | `Structax.BlockToeplitz.precision_covariance` |
 | `sample_toeplitz` | reduction | Apply the exact innovations root or adjoint whitening root, without a dense factor. | `Structax.BlockToeplitz.innovations_covariance` |
 | `slogdet_bccb` | reduction | The determinant is the product of the DFT block determinants. | `Structax.BlockToeplitz.fourier_det` |
+| `slogdet_block_circulant_root` | reduction | Triangular blocks with positive diagonals give log det R as a sum of logs. | `Structax.ToeplitzSelection.frequency_logdet` |
 | `solve_bccb` | reduction | Solve independent DFT blocks and transform back to grid coordinates. | `Structax.BlockToeplitz.fourier_solve` |
+| `solve_block_circulant_gram` | reduction | Both triangular sweeps of A⁻¹ = R⁻ᴴ R⁻¹ share one FFT pair. | `Structax.ToeplitzSelection.frequency_solve` |
+| `solve_block_circulant_root` | reduction | Substitute through the triangular block of every frequency. | `Structax.BlockToeplitz.fourier_solve` |
 | `svdvals_bccb` | reduction | The singular values are the sorted union of the DFT block singular values. | `Structax.BlockToeplitz.fourier_singular_values` |
 | `trace_grid` | reduction | The trace sums the zero-lag block diagonal once per grid point. | `Structax.BlockToeplitz.lag_trace` |
 | `trace_inverse_bccb` | reduction | Sum the repeated inverse diagonal blocks. | `Structax.BlockToeplitz.inverse_trace` |
+| `trace_inverse_block_circulant` | reduction | Sum the repeated diagonal of the zero lag of A⁻¹. | `Structax.BlockToeplitz.inverse_trace` |
+| `trace_inverse_block_product` | reduction | tr(A⁻¹ B) = N Σ ⟨Vₕ, Bₕ⟩ over the lag blocks V of the Hermitian A⁻¹. | `Structax.ToeplitzSelection.inverse_lag_trace` |
 | `trace_inverse_toeplitz` | reduction | Sum the linear-time Gohberg–Semencul diagonal. | `Structax.BlockToeplitz.inverse_trace` |
 | `add_bccb` | rewrite | Sums of matching periodic grids and scalar identities preserve DFT blocks. | `Structax.BlockToeplitz.fourier_add` |
 | `hadamard_grid` | rewrite | Matching signed or periodic lag grids close under entrywise products. | `Structax.BlockToeplitz.hadamard_lags` |
 | `hadamard_toeplitz` | rewrite | Multiply the oriented first columns and rows without forming either matrix. | `Structax.BlockToeplitz.hadamard_toeplitz` |
 | `multiply_bccb` | rewrite | Matching periodic grids multiply their DFT blocks in order. | `Structax.BlockToeplitz.fourier_product` |
+| `diagonal_inverse_block_tangent` | tangent | Read the diagonal of −A⁻¹ dA A⁻¹ from its lag blocks. | `Structax.ToeplitzSelection.inverse_variation` |
+| `trace_inverse_block_tangent` | tangent | Sum the zero lag of −A⁻¹ dA A⁻¹ over the grid. | `Structax.ToeplitzSelection.inverse_variation` |
 
 ## `structax.families.triangular.algebra`
 

@@ -15,6 +15,7 @@ from ...families.fourier import dft
 from ...fields import static
 from ...operators import Array, Leaf, kron
 from ...operators.helpers import array_input
+from ...operators.traversal import NormBounds
 from ...properties import Property, assume, hermitian, symmetric
 from .convolution import toeplitz_grid_apply, toeplitz_grid_frobenius, toeplitz_grid_spectrum
 
@@ -55,6 +56,11 @@ class BCCB(Leaf):
 
     def norm_bound(self):
         return toeplitz_grid_frobenius(self.coordinates(), grid=self.grid, periodic=True)
+
+    def norm_bounds(self):
+        """Each lag entry is an entry of A, hence at most ‖A‖₂. Without this lower bound
+        an accurate solve with an ill-conditioned matrix could not be recognized."""
+        return NormBounds(lower=k.max(k.abs(self.kernel)), upper=self.norm_bound())
 
     def unitary_basis(self):
         """Scalar periodic grids share a tensor product of DFT bases."""

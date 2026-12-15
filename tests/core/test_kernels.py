@@ -424,6 +424,7 @@ def test_kernel_kinds_identify_factorizations_and_iterations():
         "gauss_quadrature": "factorization",
         "banded_cholesky": "factorization",
         "banded_lu": "factorization",
+        "block_circulant_cholesky": "factorization",
         "block_cyclic_solve": "factorization",
         "block_cyclic_slogdet": "factorization",
         "block_cyclic_selected": "factorization",

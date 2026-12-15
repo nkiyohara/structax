@@ -10,6 +10,8 @@ from ...rules.codecs import Codecs
 from . import algebra, direct, rules
 from .algorithms import KERNELS as algorithms_kernels
 from .convolution import KERNELS as convolution_kernels
+from .frequency import KERNELS as frequency_kernels
+from .frequency import BlockCirculantRoot as BlockCirculantRoot
 from .operators import BCCB as BCCB
 from .operators import BTTB as BTTB
 from .operators import BlockCirculant as BlockCirculant
@@ -20,12 +22,13 @@ from .operators import block_toeplitz as block_toeplitz
 from .operators import bttb as bttb
 
 RULES = algebra.RULES + direct.RULES + rules.rules
-KERNELS = Kernels.compose(convolution_kernels, algorithms_kernels)
+KERNELS = Kernels.compose(convolution_kernels, algorithms_kernels, frequency_kernels)
 CODECS = Codecs(
     builtin=(
         BCCB,
         BTTB,
         BlockCirculant,
+        BlockCirculantRoot,
         BlockToeplitz,
         Toeplitz,
         ToeplitzLevinson,

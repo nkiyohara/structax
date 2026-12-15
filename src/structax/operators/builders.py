@@ -220,19 +220,26 @@ def selection(
     dimensions that require 64-bit indexing.
 
     Args:
-        indices: A one-dimensional integer array, or a static ``slice(start, stop)``
-            or ``range(start, stop)`` with step 1. A slice or range records
-            contiguity, so a principal submatrix of a structured operator can keep
-            its structure, without inspecting array values; it also implies
-            `distinct`.
+        indices: A one-dimensional integer array, or a static ``slice`` or ``range``
+            with a positive step. A slice or range records the spacing, so a
+            principal submatrix of a structured operator can keep its structure,
+            without inspecting array values; it also implies `distinct`. Every
+            second row and column of a Toeplitz matrix is again Toeplitz.
         n: The static length of the input vector.
         distinct: Promise pairwise distinct indices. Duplicates report `VIOLATED`.
         like: Optional reference array for index placement. Host coordinates retain
             their original bounds when an execution backend uses narrower indices.
 
     Raises:
-        ValueError: If a slice or range has a step other than 1, or a range leaves
+        ValueError: If a slice or range has a step below 1, or a range leaves
             [0, n].
+
+    Examples:
+        >>> T = stx.toeplitz(np.array([2.0, 1.0, 0.5, 0.25]))
+        >>> R = stx.selection(slice(None, None, 2), 4)
+        >>> print(stx.compute(stx.dense_entries(R @ T @ R.H)))
+        [[2.  0.5]
+         [0.5 2. ]]
     """
     n = static_size(n, "selection size n")
     interval = None
@@ -241,15 +248,17 @@ def selection(
             start, stop, step = indices.indices(n)
         else:
             start, stop, step = indices.start, indices.stop, indices.step
-        if step != 1:
-            raise ValueError("static selection requires a contiguous slice or range with step 1")
+        if step < 1:
+            raise ValueError("static selection requires a slice or range with a positive step")
         stop = max(start, stop)
         if not 0 <= start <= stop <= n:
             raise ValueError("static selection interval must lie in [0, n]")
-        interval = start, stop
-        length = stop - start
+        length = len(range(start, stop, step))
+        # One spelling per index set, so equal selections share a plan.
+        stop = start + step * (length - 1) + 1 if length else start
+        interval = (start, stop) if step == 1 or length < 2 else (start, stop, step)
         offsets = kernels.arange(n=length) if like is None else kernels.arange(like, n=length)
-        indices = offsets + start
+        indices = (offsets if step == 1 else offsets * step) + start
         distinct = True
     else:
         indices = _index_array(indices, "selection indices")
