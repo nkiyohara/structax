@@ -3996,12 +3996,12 @@ evidence, described in <a href="../../concepts/lean-proofs/#verification-paths">
 </tr>
 <tr>
 <td>Exact agreement of a frozen program with its query</td>
-<td><code>CheckedActions</code>, <code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code>, <code>CheckedBlockSolve</code></td>
+<td><code>lean.check(plan, require="exact")</code></td>
 <td>Experimental; NumPy dense actions, real Woodbury solves and 2 × 2 block solves</td>
 </tr>
 <tr>
 <td>Conditional error bounds evaluated at run time</td>
-<td><code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code>, <code>lean.plan</code></td>
+<td><code>lean.check(plan)</code>, <code>lean.plan(query)</code></td>
 <td>Experimental; real NumPy diagonal solves and diagonal products</td>
 </tr>
 </tbody>
