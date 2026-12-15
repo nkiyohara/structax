@@ -231,6 +231,7 @@ def observations(result, bounds):
             record = asdict(bound) if bound is not None else None
             if isinstance(bound, lean.ColumnBounds):
                 record["forward_squared"] = bound.forward_squared
+                record["forward_squared_exact"] = bound.forward_squared_exact
             runtime["bounds"].append(record)
     return runtime
 
@@ -519,23 +520,43 @@ def validate_fields(row):
         raise ValueError(f"Unexpected or missing evidence fields: {sorted(expected ^ row.keys())}")
 
 
-def validate_bound(record, kind):
+def validate_bound(record, kind, *, output=True):
     expected = {f.name for f in fields(kind)}
     if kind is lean.ColumnBounds:
-        expected.add("forward_squared")
+        expected |= {"forward_squared", "forward_squared_exact"}
     if not isinstance(record, dict) or set(record) != expected:
         raise ValueError(f"Wrong fields for {kind.__name__}")
     magnitudes = (
-        ("joint_backward", "residual_squared", "inverse_norm", "forward_squared")
+        (
+            "joint_backward",
+            "residual_squared",
+            "inverse_norm",
+            "forward_squared",
+            "forward_squared_exact",
+            "componentwise_backward",
+        )
         if kind is lean.ColumnBounds
-        else ("norm_upper", "local_error", "error")
+        else ("norm_upper", "local_error", "error", *(("direct_error",) if output else ()))
     )
     for name in magnitudes:
         value = record[name]
         if not isinstance(value, (Fraction, str, int)) or Fraction(value) < 0:
             raise ValueError(f"Expected an exact nonnegative magnitude for {name}")
+    if kind is lean.ColumnBounds:
+        squares = sum(Fraction(e) ** 2 for e in record["row_errors"])
+        if (
+            not squares
+            == Fraction(record["forward_squared_exact"])
+            <= Fraction(record["forward_squared"])
+        ):
+            raise ValueError("The exact forward error contradicts its rows or its bound")
+    elif not output:
+        if record["direct_error"] is not None:
+            raise ValueError("Only an output is compared with the query")
+    elif Fraction(record["direct_error"]) > Fraction(record["error"]):
+        raise ValueError("The direct error exceeds its propagated bound")
     for operand in record.get("operands", ()):
-        validate_bound(operand, lean.ProductBound)
+        validate_bound(operand, lean.ProductBound, output=False)
 
 
 def validate(rows):
@@ -666,9 +687,9 @@ def markdown(rows):
             detail += (
                 " ("
                 + ", ".join(
-                    f"forward² ≤ {b['forward_squared']}"
+                    f"forward² = {b['forward_squared_exact']} ≤ {b['forward_squared']}"
                     if "forward_squared" in b
-                    else f"error ≤ {b['error']}"
+                    else f"error = {b['direct_error']} ≤ {b['error']}"
                     for b in run["bounds"]
                     if b is not None
                 )

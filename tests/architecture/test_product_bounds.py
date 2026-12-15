@@ -313,3 +313,118 @@ def test_surrogate_residual_cannot_certify_the_original_solve(lean_library, monk
         assert good.forward_squared == 0 and bad is None
         np.testing.assert_array_equal(result.results[0].status, [0, 2])
         np.testing.assert_array_equal(result.results[0].value, [[0.25, np.nan], [0, np.nan]])
+
+
+@pytest.fixture
+def accepting(monkeypatch):
+    """Stand in for Lean. The slow cases run the real checker."""
+    monkeypatch.setattr(_checked, "_check", lambda *args: None)
+
+
+def _direct(vectors, inverse, returned):
+    """The largest row error of the query, with no intermediate rounding."""
+    errors = []
+    for i, y in enumerate(_exact(returned)):
+        value = Fraction(1)
+        for vector, inverted in zip(vectors, inverse, strict=True):
+            entry = Fraction(float(vector[i]))
+            value = value / entry if inverted else value * entry
+        errors.append(abs(y - value))
+    return max(errors)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_direct_error_removes_the_cross_row_blowup(dtype, accepting):
+    with stx.use_backend("numpy"):
+        # Each reciprocal is large in a different row. Every product is moderate.
+        d, e = np.array([3e-6, 7e6], dtype), np.array([7e6, 3e-6], dtype)
+        query = _inverse_product(d, e)
+        run = lean.check(stx.plan(query), lean_root=ROOT).run(query)
+        ((bound,),) = run.bounds
+        (result,) = run.results
+        assert result.ok
+        assert bound.direct_error == _direct((d, e), (True, True), result.value) > 0
+        assert bound.direct_error < Fraction(float(np.finfo(dtype).eps))
+        # The propagated bound multiplies the two norms and says nothing useful here.
+        assert bound.error > 10**10 * bound.direct_error
+        # It still attributes the error to each instruction, and only to those.
+        assert [o.local_error > 0 for o in bound.operands] == [True, True]
+        assert [o.direct_error for o in bound.operands] == [None, None]
+        total = bound.enclosures[2]
+        assert (total.exact, total.upper) == (bound.direct_error, bound.error)
+
+
+def test_direct_error_reads_multiplicity_and_inverse_flags_from_the_query(accepting):
+    rng = np.random.default_rng(3)
+    with stx.use_backend("numpy"):
+        d, e = rng.uniform(1, 9, size=(2, 5)) * rng.choice([-1, 1], size=(2, 5))
+        a, c = stx.diag(d), stx.diag(e)
+        queries = (
+            stx.diagonal(a @ c),
+            stx.diagonal(stx.inv(a @ c @ a)),
+            stx.diagonal(a @ stx.inv(c)),
+            _inverse_product(d, d),
+        )
+        vectors = ((d, e), (d, e, d), (d, e), (d, d))
+        inverse = ((False, False), (True, True, True), (False, True), (True, True))
+        checked = lean.check(stx.plan(queries), lean_root=ROOT)
+        run = checked.run(queries)
+        for values, flags, result, (bound,) in zip(
+            vectors, inverse, run.results, run.bounds, strict=True
+        ):
+            assert bound.direct_error == _direct(values, flags, result.value)
+            assert 0 < bound.direct_error <= bound.error
+        # A finite underflow is an error of the output, and both values say so.
+        d[0] = e[0] = 2.0**1000
+        with np.errstate(over="ignore", under="ignore"):
+            tiny = checked.run(queries).bounds[3][0]
+        assert tiny.direct_error >= Fraction(1, 2**2000)
+        # A zero divisor fails every output that inverts it, and no other.
+        e[0] = 0
+        with np.errstate(divide="ignore", invalid="ignore", under="ignore"):
+            failed = checked.run(queries)
+        assert [entry is None for (entry,) in failed.bounds] == [False, True, True, False]
+        assert failed.bounds[0][0].direct_error == _direct(
+            (d, e), (False, False), failed.results[0].value
+        )
+
+
+def test_direct_error_is_withheld_from_a_changed_output(accepting, monkeypatch):
+    with stx.use_backend("numpy"):
+        query = _inverse_product(np.array([3.0]), np.array([5.0]))
+        checked = lean.check(stx.plan(query), lean_root=ROOT)
+        assert checked.run(query).bounds[0][0].direct_error > 0
+
+        def nudged(program, arrays, backend, *, observe):
+            (record,) = run(program, arrays, backend, observe=observe)
+            return (replace(record, value=np.nextafter(record.value, 1)),)
+
+        monkeypatch.setattr(_checked, "run", nudged)
+        assert checked.run(query).bounds == ((None,),)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("original", "replacement", "failure"),
+    [
+        ("theorem tight :", "theorem tight (h : False) :", "False → "),
+        ("TightDiagonalBounds.of_product checked", "TightDiagonalBounds.of_product", "Implements"),
+        ("program.read program.budget status :=", "0 program.budget status :=", "mismatch|failed"),
+    ],
+    ids=["premise", "implication", "output"],
+)
+def test_lean_rejects_a_broken_direct_comparison(
+    lean_library, monkeypatch, original, replacement, failure
+):
+    emit = _checked.product_source
+
+    def broken(*args):
+        source, step = emit(*args)
+        assert source.count(original) == 1
+        return source.replace(original, replacement), step
+
+    with stx.use_backend("numpy"):
+        plan = stx.plan(_inverse_product(np.array([3.0]), np.array([5.0])))
+        monkeypatch.setattr(_checked, "product_source", broken)
+        with pytest.raises(_checked.ProofRejected, match=f"(?i){failure}"):
+            lean.check(plan, lean_root=ROOT)
