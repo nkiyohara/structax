@@ -12,6 +12,7 @@ DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
 BLOCK = "tests.architecture.test_block_factorization_ir"
 MBRIDGE = "tests.architecture.test_mbridge_diagonal_ir"
 LEAN = "tests.architecture.test_lean"
+UNIFIED = "tests.architecture.test_lean_check"
 BOUNDARIES = "tests.architecture.test_lean_boundaries"
 EVIDENCE = "tests.architecture.test_verification_evidence"
 VERIFIED = "tests.architecture.test_verified_planning"
@@ -288,6 +289,38 @@ REQUIRED = {
         *(
             (MBRIDGE, f"test_product_identity_slice_needs_exact_bounds[{stop}]")
             for stop in ("fraction", "float", "bool")
+        ),
+        (UNIFIED, "test_bound_is_the_default_of_both_entry_points"),
+        (UNIFIED, "test_one_output_without_a_bound_refuses_the_whole_request"),
+        (UNIFIED, "test_failed_column_gets_no_bound"),
+        (UNIFIED, "test_unmet_promise_is_reported_where_it_is_used"),
+        (UNIFIED, "test_earlier_entry_points_never_switch_to_another_checker"),
+        (UNIFIED, "test_program_is_a_copy_of_the_bound_one"),
+        (UNIFIED, "test_selected_outputs_are_part_of_the_binding"),
+        (UNIFIED, "test_enclosure_keeps_values_apart_from_the_threshold"),
+        (UNIFIED, "test_bounds_state_each_quantity_once"),
+        (UNIFIED, "test_lean_rejects_a_wrong_program_in_the_unified_check"),
+        (UNIFIED, "test_unified_check_example"),
+        *(
+            (UNIFIED, f"test_diagnostic_evidence_satisfies_no_requirement[{require}]")
+            for require in ("bound", "exact")
+        ),
+        *(
+            (UNIFIED, f"test_default_request_never_settles_for_exact_agreement[{kind}]")
+            for kind in ("actions", "update", "update pair", "block")
+        ),
+        *(
+            (UNIFIED, f"{name}[{kind}]")
+            for name in (
+                "test_one_call_covers_every_kind_of_query",
+                "test_scope_is_always_displayed",
+                "test_earlier_entry_points_delegate_with_their_guarantees",
+            )
+            for kind in ("diagonal", "diagonal pair", "actions", "update", "update pair", "block")
+        ),
+        *(
+            (UNIFIED, f"test_lean_accepts_the_unified_check[{kind}]")
+            for kind in ("diagonal pair", "actions")
         ),
         (TYPED_IR, "test_dense_action_example"),
         (TYPED_IR, "test_reloaded_shared_program_preserves_column_failures"),

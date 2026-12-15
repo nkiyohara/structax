@@ -13,7 +13,7 @@ from numbers import Integral
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -34,7 +34,7 @@ from ...result import Diagnostics, Result
 from ...serialization.plans import program_fingerprint
 from ._bounds import Diagonal, VerifiedRun, validate
 from ._diagonal import IMPORTS, SolveInputs, solve_slots, solve_source
-from ._guarantees import Guarantee, describe
+from ._guarantees import Claim, Guarantee, TcbTier, describe
 from ._manifest import BoundObligation, CertificateGap, ProductObligation
 from ._observations import Observations, steps
 from ._product import ProductInputs, Step, product_slots, product_source
@@ -278,9 +278,13 @@ def _groups(program: Program, targets: tuple[Target, ...]) -> tuple[tuple[Target
     return tuple(tuple(group) for group in groups.values())
 
 
-def checked_targets(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[Target, ...]:
-    """Keep global input identities even when an earlier output used the RHS first."""
-    roots = layout.tree if isinstance(layout.tree, tuple) else (layout.tree,)
+def _queries(layout: InputLayout) -> tuple[Any, ...]:
+    return layout.tree if isinstance(layout.tree, tuple) else (layout.tree,)
+
+
+def selected_outputs(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[int, ...]:
+    """The requested output indices in query order. None requests all of them."""
+    roots = _queries(layout)
     if not all(isinstance(root, Query) for root in roots):
         raise Unsupported("Expected a query or a flat tuple of queries")
     try:
@@ -296,8 +300,15 @@ def checked_targets(layout: InputLayout, outputs: Iterable[int] | None) -> tuple
         or len(set(requested)) != len(requested)
     ):
         raise ValueError("outputs must contain distinct, in-range query indices")
+    return tuple(sorted(map(int, requested)))
+
+
+def checked_targets(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[Target, ...]:
+    """Keep global input identities even when an earlier output used the RHS first."""
+    indices = selected_outputs(layout, outputs)
+    roots = _queries(layout)
     targets = []
-    for index in sorted(map(int, requested)):
+    for index in indices:
         positions: dict[int, int] = {}
 
         def local(_, value):
@@ -409,47 +420,101 @@ def bound_obligations(
 
 @dataclass(frozen=True, slots=True, init=False, repr=False)
 class _CheckedExecution:
-    """Freeze once before lowering. Recheck the same binding before each execution."""
+    """Freeze once before lowering. Recheck the same binding before each execution.
+
+    Each checker states the strongest contract it can prove and the tier of that
+    evidence before it lowers anything. `lean.check` compares both with the request.
+    """
 
     _primitives: ClassVar[frozenset[str]]
+    _subject: ClassVar[str]
+    _guarantee: ClassVar[Guarantee] = Guarantee.EXACT
+    _tier: ClassVar[TcbTier] = TcbTier.INDEPENDENTLY_CHECKED
     source: str = field(repr=False)
     _environment: _Environment
     fingerprint: str
+    outputs: tuple[int, ...]
     _layout: InputLayout = field(repr=False)
     _program: Program = field(repr=False)
     _kernels: tuple[tuple[str, Callable], ...] = field(repr=False)
 
-    @property
-    def _roots(self) -> tuple[int, ...]:
-        tree = self._layout.tree
-        return tuple(range(len(tree))) if isinstance(tree, tuple) else (0,)
+    def __init__(
+        self,
+        layout: InputLayout,
+        program: Program,
+        outputs: tuple[int, ...],
+        *,
+        lean_root: str | Path,
+        timeout: float,
+        evidence: str | Path | None = None,
+    ):
+        raise NotImplementedError
+
+    @classmethod
+    def _admits(cls, layout: InputLayout, outputs: tuple[int, ...]) -> None:
+        """Raise `Unsupported` unless this checker covers the query. The program is not read."""
+        raise NotImplementedError
+
+    def run(self, query: Any, /) -> VerifiedRun:
+        raise NotImplementedError
 
     @property
     def guarantees(self) -> tuple[Guarantee, ...]:
         """Strongest checked contract for each selected output in query order."""
-        return (Guarantee.EXACT,) * len(self._roots)
+        return (self._guarantee,) * len(self.outputs)
 
-    def _scope(self, root: int) -> tuple[str, str]:
-        return "exact arithmetic", "NumPy kernels and finite column tests"
+    @property
+    def bound_available(self) -> tuple[bool, ...]:
+        """Whether a call can establish a bound for each selected output.
+
+        `VerifiedRun.bound_established` says which columns of one call did.
+        """
+        return tuple(g is Guarantee.BOUND for g in self.guarantees)
+
+    def program(self) -> Program:
+        """A copy of the frozen program that Lean checked and `run` executes."""
+        self._validate_binding()
+        return deepcopy(self._program)
+
+    def _scope(self, root: int) -> tuple[str, str, tuple[str, ...]]:
+        """The assumptions, the trusted parts and the premises that nothing discharges."""
+        return "exact arithmetic", "NumPy kernels and finite column tests", ()
+
+    def _claim(self, root: int, guarantee: Guarantee) -> Claim:
+        (value, *_) = self._program.results[root].leaves()
+        profile = f"NumPy {np.dtype(value.dtype)}"
+        return Claim(root, guarantee, self._tier, profile, *self._scope(root))
 
     def explain(self) -> str:
-        return describe(
-            (root, guarantee, *self._scope(root))
-            for root, guarantee in zip(self._roots, self.guarantees, strict=True)
-        )
+        """Show the guarantee, trust and unmet premises of each output, and what is not covered."""
+        return describe(map(self._claim, self.outputs, self.guarantees))
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}\n{self.explain()}"
 
-    def _freeze(self, layout: InputLayout, program: Program, timeout: float) -> float:
+    def _freeze(
+        self, layout: InputLayout, program: Program, outputs: tuple[int, ...], timeout: float
+    ) -> float:
         if not isfinite(timeout) or timeout <= 0:
             raise ValueError("Lean timeout must be finite and positive")
         deadline = monotonic() + timeout
         frozen = replace(deepcopy(program))
         object.__setattr__(self, "_layout", deepcopy(layout))
         object.__setattr__(self, "_program", frozen)
+        object.__setattr__(self, "outputs", outputs)
         object.__setattr__(self, "_kernels", _bindings(frozen, self._primitives))
         return deadline
+
+    def _unbounded(self, records: tuple[Any, ...]) -> VerifiedRun:
+        """Keep statuses and diagnostics. Exact agreement alone never supplies a bound."""
+        if len(records) != len(self._program.results):
+            raise ValueError("The checked program did not return every output")
+        # Records past the queries hold shared factors.
+        answers = tuple(
+            _result(record.value, record.status, Diagnostics(**dict(record.diagnostics)))
+            for record in records[: len(_queries(self._layout))]
+        )
+        return VerifiedRun(answers, (None,) * len(answers), self.fingerprint)
 
     @property
     def lean_version(self) -> str:
@@ -474,7 +539,9 @@ class _CheckedExecution:
         object.__setattr__(self, "fingerprint", sha256(binding).hexdigest())
 
     def _witnesses(self) -> tuple[str, ...]:
-        return ()
+        """A request for every output keeps the binding of a checker without `outputs`."""
+        every = len(self.outputs) == len(_queries(self._layout))
+        return () if every else (repr(self.outputs),)
 
     def _evidence(self) -> bytes:
         """Canonical static binding. Never deserialize proof text or runtime observations."""
@@ -519,23 +586,22 @@ class _CheckedExecution:
 class _CheckedProgram(_CheckedExecution):
     """One frozen execution with a conditional bound for each selected output."""
 
-    @property
-    def _roots(self) -> tuple[int, ...]:
-        return tuple(t.output for t in self.targets)
+    @classmethod
+    def _admits(cls, layout: InputLayout, outputs: tuple[int, ...]) -> None:
+        checked_targets(layout, outputs)
 
-    @property
-    def guarantees(self) -> tuple[Guarantee, ...]:
-        return (Guarantee.BOUND,) * len(self.targets)
-
-    def _scope(self, root: int) -> tuple[str, str]:
+    def _scope(self, root: int) -> tuple[str, str, tuple[str, ...]]:
         target = next(t for t in self.targets if t.output == root)
         condition = (
             "nonzero diagonal and passing column checks"
             if isinstance(target.spec, SolveInputs)
             else "valid reciprocals and observed product witnesses"
         )
-        return condition, "NumPy observations and exact rational checks"
+        # Each call evaluates these premises. A failing column gets no bound.
+        return condition, "NumPy observations and exact rational checks", ()
 
+    _subject = "diagonal solves and products"
+    _guarantee = Guarantee.BOUND
     _primitives = _PRIMITIVES
     targets: tuple[Target, ...]
     _products: tuple[tuple[int, Step], ...] = field(repr=False)
@@ -550,7 +616,7 @@ class _CheckedProgram(_CheckedExecution):
         timeout: float,
         evidence: str | Path | None = None,
     ):
-        deadline = self._freeze(layout, program, timeout)
+        deadline = self._freeze(layout, program, outputs, timeout)
         targets = checked_targets(self._layout, outputs)
         proof = _proof(self._layout, self._program, targets)
         object.__setattr__(self, "targets", targets)
@@ -618,86 +684,3 @@ class _CheckedProgram(_CheckedExecution):
             answers.append(answer)
             evidence.append(bounds)
         return VerifiedRun(tuple(answers), tuple(evidence), self.fingerprint)
-
-
-class CheckedPlan(_CheckedProgram):
-    """Verify an existing NumPy plan, including after deserialization.
-
-    Supply a trusted, built Lean project at `lean_root`. Verification must
-    finish within `timeout` seconds. Every output requires a conditional
-    guarantee unless `outputs` selects a nonempty subset of a flat tuple.
-    Admitted operations are real diagonal solves with matrix RHS and main
-    diagonals of products of real diagonals and their inverses. The entire
-    program must use supported core kernels and retain its runtime checks.
-    No alternative plan is considered. Use `run(query)` to recheck the values
-    and retrieve a `VerifiedRun` on every execution.
-
-    Experimental in v0.4.0: the scope, signature and evidence format may change.
-    Construction proves exact agreement of the frozen program with the query. `run`
-    adds conditional runtime error bounds for that call. The forward result alone is
-    checked.
-    """
-
-    __slots__ = ()
-
-    def __init__(
-        self,
-        plan: Plan,
-        *,
-        lean_root: str | Path,
-        outputs: Iterable[int] | None = None,
-        timeout: float = 120,
-        evidence: str | Path | None = None,
-    ):
-        if not plan._assembled.graph.verify_residuals:
-            raise Unsupported("Checked execution requires runtime checks")
-        indices = tuple(t.output for t in checked_targets(plan._layout, outputs))
-        super().__init__(
-            plan._layout,
-            plan._program,
-            indices,
-            lean_root=lean_root,
-            timeout=timeout,
-            evidence=evidence,
-        )
-
-
-class CheckedDiagonalSolve(CheckedPlan):
-    """Check and bind a NumPy diagonal solve with a matrix of right-hand sides.
-
-    Pass a forward plan for a plain real diagonal or a product of such
-    diagonals and a matching float32 or float64 RHS matrix. Set `lean_root`
-    to a trusted Structax Lean project after `lake build`.
-    Construction runs Lean with a timeout in seconds. A missing checker or
-    unsupported program raises `Unsupported`, a rejected proof raises `ValueError`,
-    and a timeout raises `TimeoutError`. No unchecked plan is returned.
-
-    `source` contains the exact equation and conditional error theorem.
-    `fingerprint` binds
-    it to the program, core kernels and toolchain. Use `results(query)` to run
-    new values of the same layout. This path checks each successful column again
-    using exact rationals on the returned bits. Use `run(query)` to retain the
-    resulting error bounds. It does not certify floating-point
-    kernels, diagnostic estimates or derivatives. After loading a saved plan,
-    construct a new checked solve.
-
-    Experimental in v0.4.0: the scope, signature and evidence format may change.
-    """
-
-    __slots__ = ()
-
-    def __init__(
-        self,
-        plan: Plan,
-        *,
-        lean_root: str | Path,
-        timeout: float = 120,
-        evidence: str | Path | None = None,
-    ):
-        solve_slots(plan._layout)
-        super().__init__(plan, lean_root=lean_root, timeout=timeout, evidence=evidence)
-
-    def results(self, query: Query, /) -> Result[np.ndarray]:
-        """Run the checked SSA. Invalid columns return UNRESOLVED and NaN."""
-        (answer,) = self.run(query).results
-        return answer

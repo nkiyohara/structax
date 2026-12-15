@@ -9,7 +9,6 @@ import numpy as np
 
 from ... import checks
 from ... import kernels as k
-from ...api import Plan
 from ...backends import by_name
 from ...errors import Unsupported
 from ...ir import Builder, Instruction, Output, Program, Value, run
@@ -17,8 +16,8 @@ from ...ir.layout import InputLayout, InputSlot, input_slots
 from ...kernels import Poly
 from ...operators import Block, Dense, Inverse
 from ...queries import Apply
-from ...result import Diagnostics, Result
-from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, _result
+from ._bounds import VerifiedRun
+from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract
 from ._kernel import Graph, _static, require
 from ._registers import Registers, ir_header, real_weight, shape_type, unchanged_inputs
 from ._solve_gates import _metrics, result_gates
@@ -570,39 +569,42 @@ theorem checked {{K : Type}} [RCLike K] (σ : Env (Val K) start) (f : Witness {r
 
 
 class CheckedBlockSolve(_CheckedExecution):
-    """Check a NumPy solve with a 2 × 2 block coefficient eliminated through a Schur complement.
+    """Prove a 2 × 2 block solve that reads two LU factorizations in five substitutions.
 
-    The plan factors one diagonal block P and the Schur complement S of the
-    other. Five substitutions read these two factorizations. Lean checks the
-    frozen arithmetic against the original block equation for each returned
-    column with `Structax.IR.Block.Lower.sound` or `Structax.IR.Block.Upper.sound`.
-    Exact LU factorizations of P and S, a regular factor of P and the triangular
-    equations of every substitution on a passing column are premises. The row
-    blocks, zero padding and identity enter as start slots. No floating-point
-    accuracy bound is inferred.
-
-    Experimental: the scope, signature and evidence format may change.
-    The check is exact agreement of the frozen forward program with the query.
+    `Structax.IR.Block.Lower.sound` or `Structax.IR.Block.Upper.sound` relates
+    the frozen arithmetic to the original block equation for each returned column.
     """
 
     __slots__ = ()
     _primitives = _ALLOWED
+    _subject = "a 2 × 2 block solve"
 
-    def _scope(self, root: int) -> tuple[str, str]:
+    @classmethod
+    def _admits(cls, layout: InputLayout, outputs: tuple[int, ...]) -> None:
+        _system(layout)
+
+    def _scope(self, root: int) -> tuple[str, str, tuple[str, ...]]:
         return (
             "exact LU of the pivot block and Schur complement, exact triangular solves on success",
             "NumPy kernels, row blocks of the RHS, residual and status checks",
+            (
+                "exact LU of the pivot block and Schur complement",
+                "a regular pivot block",
+                "exact triangular solves",
+            ),
         )
 
     def __init__(
         self,
-        plan: Plan,
+        layout: InputLayout,
+        program: Program,
+        outputs: tuple[int, ...],
         *,
         lean_root: str | Path,
-        timeout: float = 120,
+        timeout: float,
         evidence: str | Path | None = None,
     ):
-        deadline = self._freeze(plan._layout, plan._program, timeout)
+        deadline = self._freeze(layout, program, outputs, timeout)
         source = _source(self._layout, self._program)
         orientation = "Lower" if "Lower.sound" in source else "Upper"
         # State the block equation on the returned registers without the generated names.
@@ -617,7 +619,6 @@ example {{K : Type}} [RCLike K] (σ : Env (Val K) (plan.extra ++ inputs)) (f : W
 """
         self._certify(_ir_contract(source, required), lean_root, deadline, evidence)
 
-    def results(self, query: Apply, /) -> Result[np.ndarray]:
-        """Execute the frozen program once and retain its per-column diagnostics."""
-        record = run(self._program, self._inputs(query), by_name("numpy"))[0]
-        return _result(record.value, record.status, Diagnostics(**dict(record.diagnostics)))
+    def run(self, query: Apply, /) -> VerifiedRun:
+        """Run the frozen program once. No output of this checker has a bound."""
+        return self._unbounded(run(self._program, self._inputs(query), by_name("numpy")))

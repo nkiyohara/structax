@@ -706,8 +706,8 @@ evidence, described in [verification paths](../concepts/lean-proofs.md#verificat
 | Evidence | Entry points | Status in v0.4.0 |
 |---|---|---|
 | Offline audit of a plan's proof obligations | `lean.prove(plan)` | Exports Lean source; compiling it checks the certificates |
-| Exact agreement of a frozen program with its query | `CheckedActions`, `CheckedWoodburySolve`, `CheckedWoodburyPair`, `CheckedBlockSolve` | Experimental; NumPy dense actions, real Woodbury solves and 2 × 2 block solves |
-| Conditional error bounds evaluated at run time | `CheckedDiagonalSolve`, `CheckedPlan`, `lean.plan` | Experimental; real NumPy diagonal solves and diagonal products |
+| Exact agreement of a frozen program with its query | `lean.check(plan, require="exact")` | Experimental; NumPy dense actions, real Woodbury solves and 2 × 2 block solves |
+| Conditional error bounds evaluated at run time | `lean.check(plan)`, `lean.plan(query)` | Experimental; real NumPy diagonal solves and diagonal products |
 
 The checkers run Lean when they are constructed and require a built Lean project.
 Their results rest on the trust assumptions listed in

@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 
-from ...api import Plan
 from ...backends import by_name
 from ...errors import Unsupported
 from ...ir import Program, Value, run
@@ -13,8 +12,8 @@ from ...ir.layout import InputLayout, InputSlot, input_slots, layout_key
 from ...operators import Dense, Diagonal, Inverse, Operator, Product, Sum
 from ...properties import positive_definite
 from ...queries import Apply, LogDet
-from ...result import Diagnostics, Result
-from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, _result
+from ._bounds import VerifiedRun
+from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract
 from ._kernel import Graph, cholesky_solve, pivoted_solve, require
 from ._logdet import outputs
 from ._registers import Registers, dense_expression, ir_header, real_weight, unchanged_inputs
@@ -297,36 +296,38 @@ theorem checked {{K : Type}} [RCLike K] (ρ : Env (Val K) inputs)
 
 
 class CheckedWoodburySolve(_CheckedExecution):
-    """Check the two SSA regions around a pivoted low-rank solve before execution.
+    """Prove the two SSA regions around one pivoted low-rank solve.
 
-    Accept one NumPy solve of (diag(d) + U W) X = B with a matrix RHS and
-    real float32 or float64 storage. `Structax.IR.Woodbury.sound` composes
-    `Structax.IR.PivotedSolve.solve` with the actual base solves, correction
-    and residual action. Exact LU and triangular equations on a passing
-    column are premises. No floating-point accuracy bound is inferred.
-
-    Experimental in v0.4.0: the scope, signature and evidence format may change.
-    The check is exact agreement of the frozen forward program with the query.
+    `Structax.IR.Woodbury.sound` composes `Structax.IR.PivotedSolve.solve` with
+    the actual base solves, correction and residual action.
     """
 
     __slots__ = ()
     _primitives = _ALLOWED
+    _subject = "a low-rank update solve"
 
-    def _scope(self, root: int) -> tuple[str, str]:
+    @classmethod
+    def _admits(cls, layout: InputLayout, outputs: tuple[int, ...]) -> None:
+        _system(layout, joint=False)
+
+    def _scope(self, root: int) -> tuple[str, str, tuple[str, ...]]:
         return (
             "nonzero diagonal, exact LU and triangular solves on success",
             "NumPy kernels, residual and status checks",
+            ("exact LU of the small system", "exact triangular solves"),
         )
 
     def __init__(
         self,
-        plan: Plan,
+        layout: InputLayout,
+        program: Program,
+        outputs: tuple[int, ...],
         *,
         lean_root: str | Path,
-        timeout: float = 120,
+        timeout: float,
         evidence: str | Path | None = None,
     ):
-        deadline = self._freeze(plan._layout, plan._program, timeout)
+        deadline = self._freeze(layout, program, outputs, timeout)
         source = _source(self._layout, self._program)
         required = """
 example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (w : PivotedSolve _ _ K)
@@ -335,24 +336,13 @@ example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (w : PivotedSolve _ _ K)
 """
         self._certify(_ir_contract(source, required), lean_root, deadline, evidence)
 
-    def results(self, query: Apply, /) -> Result[np.ndarray]:
-        """Execute the frozen program once and retain its per-column diagnostics."""
-        record = run(self._program, self._inputs(query), by_name("numpy"))[0]
-        return _result(record.value, record.status, Diagnostics(**dict(record.diagnostics)))
+    def run(self, query: Apply, /) -> VerifiedRun:
+        """Run the frozen program once. No output of this checker has a bound."""
+        return self._unbounded(run(self._program, self._inputs(query), by_name("numpy")))
 
 
 class CheckedWoodburyPair(_CheckedExecution):
-    """Check a NumPy solve and logdet of the same real low-rank update together.
-
-    The tuple may use either order. A positive diagonal base plus U Uᵀ uses
-    Cholesky. A positive-definite promise on the whole sum uses pivoted LU.
-    The checked scalar and matrix expressions share one factorization.
-    The claims concern exact arithmetic under local kernel equations, with
-    no rounding bound or certification of a caller's positivity promise.
-
-    Experimental in v0.4.0: the scope, signature and evidence format may change.
-    The check is exact agreement of the frozen forward program with the query.
-    """
+    """Prove a solve and logdet that read one factorization with `Woodbury.Joint.sound`."""
 
     __slots__ = ()
     _primitives = _ALLOWED | {
@@ -370,25 +360,38 @@ class CheckedWoodburyPair(_CheckedExecution):
         "verify",
     }
 
-    def _scope(self, root: int) -> tuple[str, str]:
+    _subject = "a low-rank solve and logdet pair"
+
+    @classmethod
+    def _admits(cls, layout: InputLayout, outputs: tuple[int, ...]) -> None:
+        _system(layout, joint=True)
+
+    def _scope(self, root: int) -> tuple[str, str, tuple[str, ...]]:
         system = _system(self._layout, joint=True)
         promise = (
             "positive definite base" if system.method == "chol" else "positive definite full matrix"
         )
         assumptions = f"{promise}, nonzero diagonal and exact factorization on success"
+        unmet = ["exact factorization of the small system"]
         if root == system.solve:
             assumptions += ", exact triangular solves"
-        return assumptions, "NumPy kernels, residual and status checks"
+            unmet.append("exact triangular solves")
+        elif system.method == "lu":
+            # The runtime sign test can refute this promise. It cannot establish it.
+            unmet.append(promise)
+        return assumptions, "NumPy kernels, residual and status checks", tuple(unmet)
 
     def __init__(
         self,
-        plan: Plan,
+        layout: InputLayout,
+        program: Program,
+        outputs: tuple[int, ...],
         *,
         lean_root: str | Path,
-        timeout: float = 120,
+        timeout: float,
         evidence: str | Path | None = None,
     ):
-        deadline = self._freeze(plan._layout, plan._program, timeout)
+        deadline = self._freeze(layout, program, outputs, timeout)
         source = _source(self._layout, self._program, joint=True)
         required = """
 example (ρ : Env (Val ℝ) inputs) (w : PivotedSolve _ _ ℝ) (t : Observations _)
@@ -399,13 +402,6 @@ example (ρ : Env (Val ℝ) inputs) (w : PivotedSolve _ _ ℝ) (t : Observations
 """
         self._certify(_ir_contract(source, required), lean_root, deadline, evidence)
 
-    def results(
-        self, queries: tuple[Apply, LogDet] | tuple[LogDet, Apply], /
-    ) -> tuple[Result, Result]:
-        """Run the checked SSA once. Return results and diagnostics in query order."""
-        records = run(self._program, self._inputs(queries), by_name("numpy"))
-        a, b = records[:2]
-        return (
-            _result(a.value, a.status, Diagnostics(**dict(a.diagnostics))),
-            _result(b.value, b.status, Diagnostics(**dict(b.diagnostics))),
-        )
+    def run(self, query: tuple[Apply, LogDet] | tuple[LogDet, Apply], /) -> VerifiedRun:
+        """Run the frozen program once. No output of this checker has a bound."""
+        return self._unbounded(run(self._program, self._inputs(query), by_name("numpy")))

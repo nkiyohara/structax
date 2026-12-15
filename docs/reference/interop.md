@@ -212,9 +212,18 @@ The offline audit exports Lean source for a plan without executing it.
 | [`BoundObligation`](#structax.interop.lean.BoundObligation), [`ProductObligation`](#structax.interop.lean.ProductObligation) | The exported conditional bound theorem for a solve or a diagonal product |
 | [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
 
-The following experimental checkers establish exact agreement of a frozen program.
-Lean checks the selected program against the query before execution, and each call
-runs that program.
+One experimental function checks an existing plan. Lean checks the selected program
+against the query before execution, and each call runs that program. The request fails
+unless every requested output meets the requested guarantee.
+
+| Symbol | Role |
+|---|---|
+| [`check`](#structax.interop.lean.check)`(plan, *, lean_root, outputs=None, require="bound", ...)` | Check the program of a plan for any supported query |
+| [`Checked`](#structax.interop.lean.Checked) | The interface of a checked program: its guarantees, its frozen program and its calls |
+| [`Guarantee`](#structax.interop.lean.Guarantee), [`TcbTier`](#structax.interop.lean.TcbTier) | The requested and proved contract, and what must be trusted to accept its evidence |
+
+The following entry points call `check` for one kind of query each. These have exact
+agreement only.
 
 | Symbol | Role |
 |---|---|
@@ -223,7 +232,7 @@ runs that program.
 | [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | A solve and logdet that share one small LU or Cholesky factorization |
 | [`CheckedBlockSolve`](#structax.interop.lean.CheckedBlockSolve) | A NumPy 2 × 2 block solve through the LU factors of one block and its Schur complement |
 
-The following experimental interfaces add conditional runtime error bounds. Lean
+The following have conditional runtime error bounds as well. Lean
 proves an implication before execution, and each call evaluates its premises in exact
 rational arithmetic.
 
@@ -233,21 +242,19 @@ rational arithmetic.
 | [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | An existing program for one query or a flat tuple of supported solves and products |
 | [`VerifiedRun`](#structax.interop.lean.VerifiedRun) | The results and bounds of one call, for each output and column |
 | [`ColumnBounds`](#structax.interop.lean.ColumnBounds), [`ProductBound`](#structax.interop.lean.ProductBound) | The exact bounds for one solve column or one diagonal product |
+| [`Enclosure`](#structax.interop.lean.Enclosure) | One quantity of a bound: its exact value, lower bound and upper bound, apart from the threshold of a test |
 
 Experimental selection under a proof requirement searches for the cheapest program
 whose selected outputs meet the contracts above.
 
 | Symbol | Role |
 |---|---|
-| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, ...)` | Select a program under a forward proof requirement |
+| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement |
 | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
 | [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
 | [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |
 
-Use [`CheckedPlan`](#structax.interop.lean.CheckedPlan),
-[`CheckedDiagonalSolve.run`](#structax.interop.lean.CheckedDiagonalSolve.run)
-or [`VerifiedPlan.run`](#structax.interop.lean.VerifiedPlan.run) to retrieve
-the results and error bounds from the same call. In `run.bounds[i][j]`,
+Use [`Checked.run`](#structax.interop.lean.Checked.run) to retrieve the results and error bounds from the same call. In `run.bounds[i][j]`,
 `i` is the output index and `j` is the right-hand side column. A product
 has one bound at `run.bounds[i][0]` for its whole diagonal. Check
 `run.bounds[i]` first if some outputs were excluded from verification.
@@ -266,6 +273,31 @@ for the exact inequalities.
       heading_level: 3
       show_root_full_path: false
 
+::: structax.interop.lean.check
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.Checked
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.Guarantee
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.TcbTier
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.Enclosure
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
 ::: structax.interop.lean.plan
     options:
       heading_level: 3
@@ -275,7 +307,7 @@ for the exact inequalities.
     options:
       heading_level: 3
       show_root_full_path: false
-      members: [outputs, source, fingerprint, rational_entries, run, results, explain]
+      members: [rational_entries, explain]
 
 ::: structax.interop.lean.VerifiedRun
     options:
@@ -332,7 +364,7 @@ for the exact inequalities.
     options:
       heading_level: 3
       show_root_full_path: false
-      members: [forward_squared]
+      members: [forward_squared, enclosures]
 
 ::: structax.interop.lean.VerificationReport
     options:

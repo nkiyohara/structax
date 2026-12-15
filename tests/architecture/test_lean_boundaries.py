@@ -595,8 +595,14 @@ def test_reviewed_emission_paths():
         ("_woodbury", "CheckedWoodburyPair"),
         ("_block", "CheckedBlockSolve"),
         ("_checked", "_CheckedProgram"),
-        ("_checked", "CheckedPlan"),
-        ("_checked", "CheckedDiagonalSolve"),
+        # Each entry point for one kind of query delegates to lean.check. It
+        # issues nothing itself, so it adds no call below.
+        ("_compat", "CheckedPlan"),
+        ("_compat", "CheckedDiagonalSolve"),
+        ("_compat", "CheckedActions"),
+        ("_compat", "CheckedWoodburySolve"),
+        ("_compat", "CheckedWoodburyPair"),
+        ("_compat", "CheckedBlockSolve"),
         ("_checked", "_CheckedExecution._certify", "_check"),
         ("_checked", "_CheckedProgram.__init__", "_certify"),
         ("_ssa", "_term_reader", "_ssa_reader"),
@@ -709,7 +715,7 @@ def certificate_violations(source):
     thresholds = {"solve_tolerance", "eps", "epsilon", "ε"}
     deterministic = {"SolveCertificate", "VerifiedRun", "ColumnBounds", "ProductBound"}
     claims = {"certified_bound", "error_bound", "certified_error", "guaranteed_error"}
-    if not any(name in source for name in deterministic | claims):
+    if not any(name in source for name in {"Enclosure"} | deterministic | claims):
         return
     tree = ast.parse(source)
     for node in ast.walk(tree):
@@ -770,6 +776,12 @@ def certificate_violations(source):
                         edges[callee, param].update((scope, n) for n in references(arg))
             if name in deterministic:
                 sinks.append((node.lineno, {(scope, n) for n in references(node)}, True))
+            if name == "Enclosure" and isinstance(node, ast.Call):
+                # The threshold field is the one place where a tolerance belongs.
+                values = [k.value for k in node.keywords if k.arg != "threshold"]
+                sinks.append(
+                    (node.lineno, {(scope, n) for v in values for n in references(v)}, True)
+                )
 
     for lineno, pending, certificate in sinks:
         seen = set()
@@ -804,6 +816,12 @@ sample = ProbabilisticCertificate(probability=0.9)
     for expr in ("solve_tolerance(n, dtype)", "c * n * np.finfo(dtype).eps"):
         assert list(certificate_violations(f"x = {expr}\nSolveCertificate(bound=x)"))
         assert list(certificate_violations(f"certified_bound = {expr}"))
+    assert not list(certificate_violations("Enclosure(upper=r, threshold=solve_tolerance(n, t))"))
+    for field in ("exact", "lower", "upper"):
+        enclosed = f"Enclosure({field}=solve_tolerance(n, t), threshold=r)"
+        assert list(certificate_violations(enclosed)) == [(1, "heuristic bound")]
+    sampled = "def f(p: ProbabilisticCertificate):\n    return Enclosure(upper=p.value)"
+    assert list(certificate_violations(sampled)) == [(2, "probabilistic evidence")]
     for source in (
         'class VerifiedRun:\n    bounds: tuple["ProbabilisticCertificate", ...]',
         "class SolveCertificate(ProbabilisticCertificate): pass",

@@ -16,10 +16,10 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.
 
 !!! warning "Experimental interfaces"
 
-    `lean.plan`, `VerifiedPlan`, `CheckedPlan`, `CheckedDiagonalSolve`,
-    `CheckedActions`, `CheckedWoodburySolve`, `CheckedWoodburyPair` and
-    `CheckedBlockSolve`, the typed SSA representation they check and the `structax.lean.evidence` record format are
-    experimental in v0.4.0. Their scope, signatures and formats may change in later
+    `lean.check`, `lean.plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `CheckedPlan`,
+    `CheckedDiagonalSolve`, `CheckedActions`, `CheckedWoodburySolve`,
+    `CheckedWoodburyPair` and `CheckedBlockSolve`, the typed SSA representation they
+    check and the `structax.lean.evidence` record format are experimental. Their scope, signatures and formats may change in later
     releases.
 
 - Leonardo de Moura and Sebastian Ullrich, *The Lean 4 Theorem Prover and Programming
@@ -35,10 +35,11 @@ the caller.
 | Guarantee | Entry points | Established | Not established |
 |---|---|---|---|
 | Offline audit | `lean.prove(plan)` | Lean source for the supported exact steps of a plan: an end-to-end certificate for each supported query, its premises and the remaining gaps. A certificate is a proof once Lean compiles the source. | No program is executed or bound to an execution. Iterative, randomized and floating-point methods are listed as numerical specifications. |
-| Exact agreement of a frozen SSA program | `CheckedActions`, `CheckedWoodburySolve`, `CheckedWoodburyPair`, `CheckedBlockSolve`, and the exact part of `CheckedDiagonalSolve`, `CheckedPlan` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury and block checkers assume exact kernel equations for the factorizations and substitutions on successful columns. |
-| Conditional runtime error bounds | `CheckedDiagonalSolve.run`, `CheckedPlan.run`, `VerifiedPlan.run` | Lean proves an implication from numerical tests to an error bound before execution. Each call evaluates the tests in exact rational arithmetic on the actual inputs and outputs, and returns a bound for each successful column or product. | Bounds for other operations. A bound applies only to the call that produced it. |
+| Exact agreement of a frozen SSA program | `lean.check(plan, require="exact")`, and the exact part of `lean.check(plan)` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury and block checkers assume exact kernel equations for the factorizations and substitutions on successful columns. |
+| Conditional runtime error bounds | `Checked.run`, after `lean.check(plan)` or `lean.plan(query)` | Lean proves an implication from numerical tests to an error bound before execution. Each call evaluates the tests in exact rational arithmetic on the actual inputs and outputs, and returns a bound for each successful column or product. | Bounds for other operations. A bound applies only to the call that produced it. |
 
-The supported programs in v0.4.0 are narrow.
+The supported programs are narrow. [`lean.check`](#checking-an-existing-plan) covers
+every row that names a checker.
 
 | Entry point | Supported programs |
 |---|---|
@@ -359,14 +360,78 @@ The checkers in this section run Lean when they are constructed. Lean checks tha
 selected final program, frozen as SSA, computes the requested outputs of the original
 query in exact arithmetic, including the guard, status and failure mask of each
 output. Later calls run the same frozen program on new arrays of the same layout.
-The following four sections describe these checkers and the persistence of their
-evidence.
+The following sections describe the common entry point, the programs it covers and the
+persistence of the evidence.
+
+## Checking an existing plan
+
+`lean.check(plan, lean_root="lean")` reads the query, chooses the checker that covers
+it and returns a [`Checked`](../reference/interop.md#structax.interop.lean.Checked)
+program. It accepts every query described in the following sections.
+Build the trusted Lean project with `cd lean && lake --wfail build` first.
+
+```py
+import numpy as np
+import structax as stx
+from structax.errors import Unsupported
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    b = np.array([[6.0, 2.0], [4.0, 8.0]])
+    solve = stx.solve(stx.diag(np.array([2.0, -4.0])), b)
+    checked = lean.check(stx.plan(solve), lean_root="lean")
+    assert checked.guarantees == (lean.Guarantee.BOUND,)
+
+    b[0, 1] = np.nan
+    run = checked.run(solve)
+    np.testing.assert_array_equal(run.results[0].status, [0, 2])
+    assert run.bound_established == ((True, False),)
+    assert run.bounds[0][1] is None
+
+    action = stx.apply(stx.dense(np.eye(2)), np.ones(2))
+    try:
+        lean.check(stx.plan(action), lean_root="lean")
+    except Unsupported:
+        pass
+    agreed = lean.check(stx.plan(action), lean_root="lean", require="exact")
+    assert agreed.guarantees == (lean.Guarantee.EXACT,)
+```
+
+By default `lean.check` and `lean.plan` use `require="bound"`. Every requested output
+then needs a conditional error bound, and the request raises `Unsupported` before Lean
+runs if any output has none. Only an explicit `require="exact"` accepts exact agreement
+alone. Diagonal solves and products have a bound. Dense actions, Woodbury solves and
+pairs, and block solves have exact agreement.
+
+Two questions stay separate. `checked.guarantees` and `checked.bound_available` say what
+the frozen program can establish on any call. `run.bounds` and `run.bound_established`
+say what one call did establish, for each output and column. Each call computes its
+bounds again, and a failed column has none. A `Result` carries no mark of either.
+
+`checked.explain()` lists each output with its guarantee, assumptions and trust, the
+storage type of the computation, and the premises that neither Lean nor a runtime test
+discharges, such as the exact triangular equations of a Woodbury solve. It also names
+the trust tier of the evidence.
+
+| Tier | Evidence | Satisfies a request |
+|---|---|---|
+| `Diagnostic` | Unverified, such as a residual compared to a tolerance | Never |
+| `IndependentlyChecked` | Obligations checked apart from the computation. The runtime checker is trusted. Every current checker has this tier. | Yes |
+| `KernelReplayed` | An individual instance replayed in the Lean kernel. No current checker issues it. | Yes |
+
+Each bound also lists its content as [`Enclosure`](../reference/interop.md#structax.interop.lean.Enclosure)
+records, one per quantity. An enclosure keeps an exact value, a lower bound and an upper
+bound apart from the threshold of the test that was passed. A threshold alone is not an
+enclosure.
+
+The classes named in the following sections predate `lean.check`. Each accepts one kind
+of query, calls `lean.check` with the guarantee of that kind and keeps its own result
+shape. They remain available.
 
 ## Checking dense actions before execution
 
 `lean.CheckedActions` checks a NumPy plan against the original query using
 the [typed SSA semantics](https://github.com/nkiyohara/structax/blob/47b1191/lean/Structax/IR.lean).
-Build the trusted Lean project with `cd lean && lake --wfail build` first.
 Run the following example from the repository root. The second output
 reuses the intermediate `B x` of the first.
 
@@ -580,9 +645,9 @@ fresh = lean.CheckedDiagonalSolve(restored, lean_root="lean", evidence="evidence
 answer = fresh.results(query)
 ```
 
-The same `save_evidence` and `evidence=` interface applies to `CheckedPlan`,
-`CheckedActions`, `CheckedWoodburySolve` and `CheckedWoodburyPair`. Supply the
-same selected `outputs` to `CheckedPlan` on both calls. The experimental
+The same `save_evidence` and `evidence=` interface applies to `lean.check` and to every
+other checker. A record saved by one matches the other for the same plan. Supply the
+same selected `outputs` on both calls. The experimental
 `structax.lean.evidence` version 1 record binds the frozen SSA and input layout,
 kernel contracts, proof source and witnesses to the full Lean toolchain,
 Lean version, Mathlib revision and permitted axioms (`propext`,
@@ -808,7 +873,8 @@ outside this contract.
 Use [`lean.plan`](../reference/interop.md#structax.interop.lean.plan) to
 consider other implementations when a cheaper one fails verification.
 Supply a trusted built Lean project as above. The default requires a proof for
-every output. A nonempty `outputs` tuple selects zero-based positions in a
+every output, with an error bound as in [`lean.check`](#checking-an-existing-plan).
+A nonempty `outputs` tuple selects zero-based positions in a
 flat tuple of queries. In this example only the second output needs a proof.
 
 ```py
@@ -867,7 +933,7 @@ the verifier, including unsupported translations. `timeout` (120 seconds)
 bounds search and checking together. Expansion and assembly check the deadline
 between stages and candidates. A large tuple can exhaust the deadline while
 ranking alternatives, before Lean starts. If a suitable program already
-exists, `lean.CheckedPlan` verifies it without enumerating alternatives.
+exists, `lean.check` verifies it without enumerating alternatives.
 Each Lean process receives the remaining time,
 also capped by `attempt_timeout` when supplied. These budgets are independent
 of the planner's resource and exploration limits.

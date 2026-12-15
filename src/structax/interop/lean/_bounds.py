@@ -9,6 +9,11 @@ import numpy as np
 
 from ...checks import solve_tolerance
 from ...result import Diagnostics, Result, Status
+from ._enclosures import Enclosure
+from ._guarantees import TcbTier
+
+# Python evaluates the premises on the returned bits. Lean proved the implication.
+_TIER = TcbTier.INDEPENDENTLY_CHECKED
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +38,31 @@ class ColumnBounds:
         """Upper bound on the squared 2-norm of the absolute solution error."""
         return self.inverse_norm**2 * self.residual_squared
 
+    @property
+    def enclosures(self) -> tuple[Enclosure, ...]:
+        """The same evidence by quantity. Only the backward error was compared to a threshold."""
+        return (
+            Enclosure(
+                quantity="joint relative backward error",
+                upper=self.joint_backward,
+                threshold=self.joint_backward,
+                tcb_tier=_TIER,
+            ),
+            Enclosure(
+                quantity="squared residual 2-norm", exact=self.residual_squared, tcb_tier=_TIER
+            ),
+            Enclosure(
+                quantity="inverse 2-norm of the coefficient",
+                exact=self.inverse_norm,
+                tcb_tier=_TIER,
+            ),
+            Enclosure(
+                quantity="squared 2-norm of the absolute solution error",
+                upper=self.forward_squared,
+                tcb_tier=_TIER,
+            ),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ProductBound:
@@ -52,6 +82,17 @@ class ProductBound:
     local_error: Fraction
     error: Fraction
 
+    @property
+    def enclosures(self) -> tuple[Enclosure, ...]:
+        """The same evidence by quantity. No threshold applies to a product."""
+        return (
+            Enclosure(quantity="2-norm of the target", upper=self.norm_upper, tcb_tier=_TIER),
+            Enclosure(
+                quantity="2-norm error of this operation", exact=self.local_error, tcb_tier=_TIER
+            ),
+            Enclosure(quantity="2-norm of the absolute error", upper=self.error, tcb_tier=_TIER),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class VerifiedRun:
@@ -62,11 +103,24 @@ class VerifiedRun:
     A diagonal product has one entry for its entire vector. A failed status
     always has None in the corresponding entry. The fingerprint identifies the checked
     program. The evidence describes the returned arrays before user mutation.
+    An output checked only for exact agreement has no bounds either.
     """
 
     results: tuple[Result, ...]
     bounds: tuple[tuple[ColumnBounds | ProductBound | None, ...] | None, ...]
     fingerprint: str
+
+    @property
+    def bound_established(self) -> tuple[tuple[bool, ...] | None, ...]:
+        """Where this call discharged the premises of a bound, in the shape of `bounds`.
+
+        The checked object's `bound_available` only says that a bound can be
+        established. A failed column is False here whatever it says.
+        """
+        return tuple(
+            None if entries is None else tuple(b is not None for b in entries)
+            for entries in self.bounds
+        )
 
 
 def _fractions(values: np.ndarray) -> tuple[Fraction, ...]:

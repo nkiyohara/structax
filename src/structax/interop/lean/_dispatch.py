@@ -1,0 +1,228 @@
+"""One entry point that checks an existing plan, whichever checker covers its query."""
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Protocol, overload, runtime_checkable
+
+from ...api import Plan
+from ...errors import Unsupported
+from ...ir import Program
+from ...ir.layout import InputLayout
+from ...queries import Query
+from ...result import Result
+from ._actions import CheckedActions
+from ._block import CheckedBlockSolve
+from ._bounds import VerifiedRun
+from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
+from ._guarantees import Guarantee, TcbTier
+from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
+
+# The queries these checkers admit are disjoint, so the order affects only messages.
+_CHECKERS: tuple[type[_CheckedExecution], ...] = (
+    _CheckedProgram,
+    CheckedActions,
+    CheckedWoodburySolve,
+    CheckedWoodburyPair,
+    CheckedBlockSolve,
+)
+
+
+@runtime_checkable
+class Checked(Protocol):
+    """A frozen program that Lean accepted, and what each call on it can establish.
+
+    `check` and `plan` return this interface. `guarantees` and `bound_available`
+    describe every call in advance, one entry per index in `outputs`. They say
+    nothing about a particular call. `run(query).bounds` holds what one call
+    established and is computed again each time. A failed column has no bound, and a
+    `Result` never records that a program was checked.
+
+    Experimental: the members may change.
+    """
+
+    __slots__ = ()
+
+    @property
+    def outputs(self) -> tuple[int, ...]:
+        """The zero-based query indices that were checked, in query order."""
+        ...
+
+    @property
+    def guarantees(self) -> tuple[Guarantee, ...]:
+        """The strongest checked contract for each index in `outputs`."""
+        ...
+
+    @property
+    def bound_available(self) -> tuple[bool, ...]:
+        """Whether a call can establish a bound for each index in `outputs`."""
+        ...
+
+    @property
+    def source(self) -> str:
+        """The Lean file that was accepted."""
+        ...
+
+    @property
+    def fingerprint(self) -> str:
+        """The digest that binds the program, kernels, proof and Lean environment."""
+        ...
+
+    def program(self) -> Program:
+        """A copy of the frozen program that Lean checked and `run` executes."""
+        ...
+
+    def run(self, query: Query | tuple[Query, ...], /) -> VerifiedRun:
+        """Execute once. Return the results of every query and the bounds of this call."""
+        ...
+
+    @overload
+    def results(self, query: Query, /) -> Result: ...
+
+    @overload
+    def results(self, query: tuple[Query, ...], /) -> tuple[Result, ...]: ...
+
+    def results(self, query: Query | tuple[Query, ...], /) -> Result | tuple[Result, ...]:
+        """Execute once. Return one result for a query and a tuple for a tuple."""
+        answers = self.run(query).results
+        return answers if isinstance(query, tuple) else answers[0]
+
+    def explain(self) -> str:
+        """The guarantee, trust and unmet premises of each output, and what is not covered."""
+        ...
+
+    def save_evidence(self, path: str | Path) -> None:
+        """Save the static binding, for comparison through `evidence=` on a fresh check."""
+        ...
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Issued(Checked):
+    """Present any accepted execution through the common interface."""
+
+    _execution: _CheckedExecution = field(repr=False)
+
+    @property
+    def outputs(self) -> tuple[int, ...]:
+        return self._execution.outputs
+
+    @property
+    def guarantees(self) -> tuple[Guarantee, ...]:
+        return self._execution.guarantees
+
+    @property
+    def bound_available(self) -> tuple[bool, ...]:
+        return self._execution.bound_available
+
+    @property
+    def source(self) -> str:
+        return self._execution.source
+
+    @property
+    def fingerprint(self) -> str:
+        return self._execution.fingerprint
+
+    def program(self) -> Program:
+        return self._execution.program()
+
+    def run(self, query: Query | tuple[Query, ...], /) -> VerifiedRun:
+        return self._execution.run(query)
+
+    def explain(self) -> str:
+        return self._execution.explain()
+
+    def save_evidence(self, path: str | Path) -> None:
+        self._execution.save_evidence(path)
+
+    def __repr__(self) -> str:
+        return f"Checked\n{self.explain()}"
+
+
+def requirement(require: str) -> Guarantee:
+    try:
+        return Guarantee(require)
+    except ValueError as error:
+        raise ValueError(f'require must be "bound" or "exact", not {require!r}') from error
+
+
+def admit(checker: type[_CheckedExecution], outputs: tuple[int, ...], required: Guarantee) -> None:
+    """Refuse a weaker or unverified contract before any program is lowered or proved."""
+    where = f"Outputs {list(outputs)}"
+    if not checker._tier.verified:
+        raise Unsupported(
+            f"{where} have only {checker._tier} evidence. require={required.value!r} needs "
+            f"{TcbTier.INDEPENDENTLY_CHECKED} or {TcbTier.KERNEL_REPLAYED}"
+        )
+    if required is Guarantee.BOUND and checker._guarantee is not Guarantee.BOUND:
+        raise Unsupported(
+            f"{where} form {checker._subject}, which has a proof of exact agreement and no "
+            'error bound. Pass require="exact" to accept the weaker guarantee'
+        )
+
+
+def _select(layout: InputLayout, outputs: tuple[int, ...]) -> type[_CheckedExecution]:
+    """Choose by the query alone. A program that the checker cannot lower is refused later."""
+    reasons = []
+    for checker in _CHECKERS:
+        try:
+            checker._admits(layout, outputs)
+        except Unsupported as error:
+            reasons.append(f"As {checker._subject}: {error}")
+        else:
+            return checker
+    raise Unsupported("\n".join((f"No checker covers outputs {list(outputs)}.", *reasons)))
+
+
+def check(
+    plan: Plan,
+    *,
+    lean_root: str | Path,
+    outputs: Iterable[int] | None = None,
+    require: Guarantee | Literal["bound", "exact"] = "bound",
+    evidence: str | Path | None = None,
+    timeout: float = 120,
+) -> Checked:
+    """Have Lean check the program of an existing NumPy plan, then run only that program.
+
+    The checker is chosen from the query. Real diagonal solves and products have
+    exact agreement and a conditional error bound. Dense actions, a low-rank
+    update solve, that solve with its logdet, and a 2 × 2 block solve have exact
+    agreement only.
+
+    `require="bound"` needs a bound for every requested output and raises
+    `Unsupported` before running Lean if any has none. Pass `require="exact"` to
+    accept exact agreement instead. Neither accepts unverified evidence. The
+    result's `guarantees` always report the strongest contract that was proved.
+
+    `outputs` selects the zero-based query indices that must be covered, all by
+    default. The checkers without a bound always cover the whole tuple, so each of
+    its queries must be supported. `lean_root` is a trusted, built Structax Lean
+    project and `timeout` is in seconds. `evidence` is a file from `save_evidence`
+    that must match the new check.
+
+    A missing checker raises `Unsupported`, a rejected proof `ValueError` and an
+    expired deadline `TimeoutError`. No unchecked plan is returned. Every call
+    executes the frozen program once. Floating-point rounding inside the
+    computation and derivatives are not covered.
+
+    Experimental: the scope, signature and evidence format may change.
+    """
+    required = requirement(require)
+    layout = plan._layout
+    selected = selected_outputs(layout, outputs)
+    checker = _select(layout, selected)
+    admit(checker, selected, required)
+    # A bound is published only where the execution's own checks passed. The other
+    # checkers match each of those checks while lowering.
+    if checker._guarantee is Guarantee.BOUND and not plan._assembled.graph.verify_residuals:
+        raise Unsupported("Checked execution requires runtime checks")
+    return Issued(
+        checker(
+            layout,
+            plan._program,
+            selected,
+            lean_root=lean_root,
+            timeout=timeout,
+            evidence=evidence,
+        )
+    )

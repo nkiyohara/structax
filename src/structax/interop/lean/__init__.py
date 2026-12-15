@@ -10,24 +10,29 @@ evidence, each with its own scope.
    proof once Lean compiles the source. No program is executed or bound to an
    execution. `Proof.coverage` says which roots are certified and which steps rest on
    a rule's theorem alone.
-2. Exact agreement of a frozen SSA program. `CheckedActions`, `CheckedWoodburySolve`,
-   `CheckedWoodburyPair`, `CheckedBlockSolve`, `CheckedDiagonalSolve`, `CheckedPlan` and
-   `plan` have Lean prove, before execution, that the selected final program computes
-   each requested output of the query in exact arithmetic. Later calls run that frozen program.
-3. Conditional runtime error bounds. `CheckedDiagonalSolve.run`, `CheckedPlan.run`
-   and `VerifiedPlan.run` evaluate, in exact rational arithmetic on the inputs and
-   outputs of one call, the premises of an implication that Lean proved before
-   execution, and return a bound for each successful column or product of that call.
+2. Exact agreement of a frozen SSA program. `check` takes an existing plan and `plan`
+   selects one. Both have Lean prove, before execution, that the final program computes
+   each requested output of the query in exact arithmetic. Later calls run that frozen
+   program.
+3. Conditional runtime error bounds. For diagonal solves and products, `Checked.run`
+   evaluates, in exact rational arithmetic on the inputs and outputs of one call, the
+   premises of an implication that Lean proved before execution. It returns a bound for
+   each successful column or product of that call.
+
+`check` and `plan` require the third kind unless the caller passes `require="exact"`.
+`Checked.guarantees` says what a checked program can establish, and `VerifiedRun.bounds`
+what one call did. `CheckedPlan`, `CheckedDiagonalSolve`, `CheckedActions`,
+`CheckedWoodburySolve`, `CheckedWoodburyPair` and `CheckedBlockSolve` are entry points
+to `check` for one kind of query each, with the guarantee of that kind.
 
 The second and third kinds cover the forward result only. Numerical algorithms are
 not proved correct in floating point. Each one is listed in `Proof.numerical_specs`
 with its statement and literature reference, and its answer is guarded at run time by
 the residual and status checks that `Result.status` reports.
 
-`plan`, `VerifiedPlan`, `CheckedPlan`, `CheckedDiagonalSolve`, `CheckedActions`,
-`CheckedWoodburySolve`, `CheckedWoodburyPair` and `CheckedBlockSolve`, the typed SSA
-they check and the `structax.lean.evidence` record format are experimental in v0.4.0. Their scope,
-signatures and formats may change.
+`check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, the entry points for one kind of
+query, the typed SSA they check and the `structax.lean.evidence` record format are
+experimental. Their scope, signatures and formats may change.
 """
 
 import re
@@ -48,13 +53,21 @@ from ...planner.report import selected_steps
 from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
 from ...queries import Apply
 from ...rules import Rule
-from ._actions import CheckedActions
-from ._block import CheckedBlockSolve
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
 from ._certificates import emit_certificates
-from ._checked import CheckedDiagonalSolve, CheckedPlan, _audit
+from ._checked import _audit
 from ._checked import bound_obligations as _bound_obligations
-from ._guarantees import Guarantee
+from ._compat import (
+    CheckedActions,
+    CheckedBlockSolve,
+    CheckedDiagonalSolve,
+    CheckedPlan,
+    CheckedWoodburyPair,
+    CheckedWoodburySolve,
+)
+from ._dispatch import Checked, check
+from ._enclosures import Enclosure
+from ._guarantees import Guarantee, TcbTier
 from ._index import theorems
 from ._manifest import (
     BoundObligation,
@@ -71,7 +84,6 @@ from ._planning import VerifiedPlan, plan
 from ._provenance import _NUMERICAL_RULES, _numerical
 from ._rewrites import _rewrite_validations
 from ._templates import AUDIT_IMPORTS
-from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 
 @dataclass(frozen=True)
@@ -518,6 +530,7 @@ __all__ = [
     "Certificate",
     "CertificateGap",
     "CertificateStep",
+    "Checked",
     "CheckedActions",
     "CheckedBlockSolve",
     "CheckedDiagonalSolve",
@@ -529,11 +542,13 @@ __all__ = [
     "ProductObligation",
     "Composition",
     "Coverage",
+    "Enclosure",
     "Guarantee",
     "NumericalSpec",
     "Obligation",
     "Premise",
     "Proof",
+    "TcbTier",
     "UnvalidatedStep",
     "Validation",
     "VerificationAttempt",
@@ -541,6 +556,7 @@ __all__ = [
     "VerificationReport",
     "VerifiedPlan",
     "VerifiedRun",
+    "check",
     "plan",
     "prove",
     "theorems",
