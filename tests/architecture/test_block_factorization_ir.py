@@ -339,11 +339,30 @@ def _slice_float(p):
     return _edit(p, rows, static=_static(rows, index=((kind, 0.5, stop, step),)))
 
 
+def _concat_axis(axis):
+    """Concatenate the answer blocks along a non-integer axis equal to 0.
+
+    `_edit` cannot express this: 0.0 == 0 and False == 0, so the edited call
+    compares equal to the original. Replace the static pair directly.
+    """
+
+    def mutate(p):
+        ins = next(i for i in p.body if i.op == "concatenate")
+        static = tuple((k, axis if k == "axis" else v) for k, v in ins.static)
+        new = replace(ins, static=static)
+        assert new == ins and any(type(v) is type(axis) for _, v in new.static)
+        return replace(p, body=tuple(new if i is ins else i for i in p.body))
+
+    return mutate
+
+
 # Static arguments decide what the kernels execute. Declared shapes alone cannot.
 STATIC_MUTATIONS = {
     "eye_size": _eye_size,
     "zeros_shape": _zeros_shape,
     "slice_float": _slice_float,
+    "axis_float": _concat_axis(0.0),
+    "axis_bool": _concat_axis(False),
 }
 
 
@@ -363,6 +382,8 @@ def test_malformed_block_solve_cannot_reach_checker(fault, monkeypatch):
         "eye_size": "integer static size|identity of the remaining block",
         "zeros_shape": "conforming zero blocks",
         "slice_float": "integer static size",
+        "axis_float": "concatenate",
+        "axis_bool": "concatenate",
     }.get(fault)
     with pytest.raises((Unsupported, ValueError), match=match):
         lean.CheckedBlockSolve(_alter(plan, bad), lean_root=ROOT)

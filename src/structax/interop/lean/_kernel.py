@@ -16,6 +16,25 @@ def require(condition, reason: str) -> None:
         raise Unsupported(f"Expected {reason} in the checked solve")
 
 
+def _exact(x: object, y: object) -> bool:
+    """Equal values of the same types, so 0.0 or False never stands for the integer 0."""
+    if type(x) is not type(y):
+        return False
+    if type(x) in (tuple, list):
+        assert isinstance(x, (tuple, list)) and isinstance(y, (tuple, list))
+        return len(x) == len(y) and all(map(_exact, x, y))
+    if type(x) is dict:
+        assert isinstance(x, dict) and isinstance(y, dict)
+        return x.keys() == y.keys() and all(_exact(x[k], y[k]) for k in x)
+    # Identity first, as dict equality does, so a shared NaN constant still matches itself.
+    return x is y or bool(x == y)
+
+
+def _static(ins: Instruction, attrs: dict) -> bool:
+    """The instruction carries exactly these static arguments, compared by type and value."""
+    return len(ins.static) == len(attrs) and _exact(dict(ins.static), attrs)
+
+
 def _same_call(a: Instruction, b: Instruction) -> bool:
     if a.op != b.op or len(a.inputs) != len(b.inputs) or len(a.outputs) != len(b.outputs):
         return False
@@ -37,7 +56,7 @@ class Graph:
         self.body = program.body
 
     def one(self, op: str, **attrs) -> Instruction:
-        candidates = [ins for ins in self.body if ins.op == op and dict(ins.static) == attrs]
+        candidates = [ins for ins in self.body if ins.op == op and _static(ins, attrs)]
         require(len(candidates) == 1, f"one {op} with attributes {attrs}")
         (ins,) = candidates
         self.used.update(ins.outputs)
@@ -50,8 +69,7 @@ class Graph:
             or ins.op != op
             or len(ins.inputs) != arity
             or ins.outputs != (v,)
-            or dict(ins.static) != attrs
-            or len(ins.static) != len(attrs)
+            or not _static(ins, attrs)
         ):
             raise Unsupported(f"Expected {op} with {arity} operands in the checked solve")
         self.used.add(v)

@@ -19,7 +19,7 @@ from ...operators import Block, Dense, Inverse
 from ...queries import Apply
 from ...result import Diagnostics, Result
 from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, _result
-from ._kernel import Graph, require
+from ._kernel import Graph, _static, require
 from ._registers import Registers, ir_header, real_weight, shape_type, unchanged_inputs
 from ._solve_gates import _metrics, result_gates
 from ._tensor import _shape
@@ -155,7 +155,7 @@ class _Lowering:
         self.registers: Registers | None = None
 
     def only(self, op: str, **attrs) -> list[Instruction]:
-        return [i for i in self.graph.body if i.op == op and dict(i.static) == attrs]
+        return [i for i in self.graph.body if i.op == op and _static(i, attrs)]
 
     def factor(self, lu: Instruction) -> _Factor:
         """Each LU has one row map and one guarded copy, read by nothing else."""
@@ -481,7 +481,7 @@ def _source(layout: InputLayout, program: Program) -> str:
     require(len(eyes) == 1, "one identity of the remaining block")
     (eye,) = eyes[0].outputs
     size = dict(eyes[0].static).get("n")
-    graph.read(eye, "eye", 0, dtype=None, n=size)
+    graph.read(eye, "eye", 0, dtype=dtype, n=size)
     # The executed size, not only the declared register type, must match Lean's identity.
     require(
         _size(size) == rest and _shape(eye) == (rest, rest) and eye.dtype == dtype,
@@ -491,12 +491,13 @@ def _source(layout: InputLayout, program: Program) -> str:
     for ins in graph.body:
         if ins.op == "zeros":
             (z,) = ins.outputs
-            shape = dict(ins.static).get("shape")
-            graph.read(z, "zeros", 0, dtype=None, shape=shape)
+            executed = dict(ins.static).get("shape")
+            graph.read(z, "zeros", 0, dtype=dtype, shape=executed)
+            declared = _shape(z)
             require(
-                type(shape) is tuple
-                and tuple(map(_size, shape)) == _shape(z)
-                and _shape(z) in ((n, m), (rest, m))
+                type(executed) is tuple
+                and tuple(map(_size, executed)) == declared
+                and declared in ((n, m), (rest, m))
                 and z.dtype == dtype,
                 "conforming zero blocks",
             )
