@@ -559,6 +559,11 @@ main fields are:
 | `max_flops` | The plan's flop count, evaluated at the input sizes |
 | `max_stored_entries` | The plan's stored entries, evaluated at the input sizes |
 
+On PyTorch, `max_stored_entries` also counts the level schedule of a sparse direct plan:
+its packed index tables and the dense fronts in use at one time. The tables take about
+three integers per factor entry. A plan over the limit is refused before they are
+allocated.
+
 A plan over a limit is refused before it runs. It is not replaced by a cheaper
 approximation; the error states the limit that was exceeded and the limit that would
 admit the plan.

@@ -13,7 +13,7 @@ import numpy as np
 from ..backends import backend_of, canonical_dtype, working_dtype
 from ..errors import Unsupported
 from .cost import Poly, Work
-from .library import KernelRef, KernelSpec, routine
+from .library import KernelRef, KernelSpec, current_binding, routine
 
 
 class ProgramBuilder(Protocol):
@@ -27,6 +27,15 @@ class ProgramBuilder(Protocol):
 
 
 active_builder: ContextVar[ProgramBuilder] = ContextVar("structax_builder")
+
+
+def target_backend(*operands):
+    """The backend that will run an instruction on these operands.
+
+    Symbolic operands carry no storage, so the binding of the active trace decides.
+    """
+    binding = getattr(active_builder.get(None), "binding", None) or current_binding()
+    return backend_of(*operands) if binding is None else binding.backend
 
 
 class SymbolicValue:

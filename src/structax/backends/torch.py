@@ -996,6 +996,23 @@ def _unsigned_divide(x, divisor, xp):
     return quotient + xp.astype((remainder < 0) | (remainder >= divisor), x.dtype)
 
 
+# Sparse programs of these kernels are compared with eager execution after
+# compilation. Static schedules fix their loops and indices.
+_COMPILED_SPARSE = frozenset(
+    {
+        "arange",
+        "inverse_permutation",
+        "scatter_add",
+        "_sparse_indices",
+        "_sparse_eliminate",
+        "_sparse_substitute",
+        "_sparse_selected",
+        "_sparse_selected_tangent",
+        "_sparse_selected_adjoint",
+    }
+)
+
+
 class Torch(Backend):
     """`Backend` on `torch` and `torch.linalg`, with SciPy Schur kernels on eager CPU."""
 
@@ -1038,6 +1055,8 @@ class Torch(Backend):
             return Capability("primitive", True, False, False, False, frozenset({"cpu"}), False)
         if name == "_semiseparable_associative_scan":
             return Capability("primitive", True, True, None, None)
+        if name in _COMPILED_SPARSE:
+            return Capability("primitive", True, True, None, None)
         return array_capability(name)
 
     @staticmethod
@@ -1077,6 +1096,7 @@ class Torch(Backend):
             torch.cuda.synchronize(value.device)
 
     supports_implicit_ad = True
+    batches_elimination_levels = True
     no_grad = staticmethod(torch.no_grad)
     stop_gradient = staticmethod(torch.Tensor.detach)
     is_compiling = staticmethod(torch.compiler.is_compiling)

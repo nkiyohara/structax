@@ -206,6 +206,13 @@ different builders can exhaust the same limit and a full-graph call can fail.
 `plan.compile()` supplies that option by default. The limit still applies to
 changes in shape and configuration within a single compilation.
 
+A `static_sparse` pattern is part of the structure. On PyTorch its Cholesky, LDL and
+LU factorizations, triangular solves and selected inversion run one level of the
+elimination tree at a time, and they compile with `fullgraph=True`. Each pattern gets
+its own graph, even when two patterns have the same tensor shapes, and later calls with
+the same pattern reuse it. The graph grows with the number of levels, so prefer eager
+execution for a large pattern with a deep tree.
+
 A decorated method on a module defined at module scope follows the parameters of
 its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and reload.
 This holds before and after its first call. Standard Python serialization rules
