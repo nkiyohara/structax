@@ -12,6 +12,7 @@ public import Structax.Boundary
 public import Structax.CheckedProduct
 public import Structax.CheckedSolve
 public import Structax.Closure
+public import Structax.ClosureIdentities
 public import Structax.CompatibleQZ
 public import Structax.ConditionNumber
 public import Structax.ControlGramians

@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "d53e49413e19a6fc07fef3b52ee500a8ea0ca7f941a2fe682e58d883ee60a0e4",
+  "source_sha256": "31bd602edc5f8e44cb07c5aa1a9e80741bf9d53cc61b25feb74e9e9abdba330c",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -187,6 +187,13 @@
     "Structax.Closure.trace_mul",
     "Structax.Closure.trace_mul_add",
     "Structax.Closure.trace_mul_comm",
+    "Structax.ClosureIdentities.matheron_covariance",
+    "Structax.ClosureIdentities.reverse_woodbury",
+    "Structax.ClosureIdentities.sylvester_det",
+    "Structax.ClosureIdentities.sylvester_inverse",
+    "Structax.ClosureIdentities.trace_cholesky_gram",
+    "Structax.ClosureIdentities.trace_in_eigenbasis",
+    "Structax.ClosureIdentities.trace_in_unitary_eigenbasis",
     "Structax.CompatibleQZ.compatible",
     "Structax.CompatibleQZ.definite_shift",
     "Structax.CompatibleQZ.diagonal_eigenpairs",

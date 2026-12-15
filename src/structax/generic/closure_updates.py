@@ -1,10 +1,15 @@
 """Solves, determinants and samples through low-rank updates."""
 
+from collections.abc import Iterator
+from functools import reduce
+from math import log
+from operator import matmul
 from typing import Any
 
 from .. import kernels
 from ..calculus.closure_parts import Array, determinant_of_part, weighted_dense_parts
 from ..calculus.closure_parts import selected_principal as _selected_principal
+from ..calculus.factorizations import diagonal_values as _diagonal_values
 from ..calculus.update_parts import (
     LowRankChoice,
     adjoint_update_bases,
@@ -21,29 +26,37 @@ from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask, guard, require, verify_promise
 from ..operators import (
+    Diagonal,
+    Identity,
     Inverse,
+    Operator,
     Product,
     Selection,
     Sum,
     diag,
+    identity,
     inv,
+    same,
 )
-from ..properties import hermitian, positive_definite
+from ..properties import assume, hermitian, positive_definite, positive_semidefinite
 from ..queries import (
     Apply,
+    LogAbsDet,
     LogDet,
     Sample,
     SLogDet,
     apply,
     diagonal,
+    logabsdet,
     logdet,
+    slogdet,
     solve,
     working_precision,
 )
 from ..result import Status
 from ..rules import core
 from ..rules import forms as factored_forms
-from ..rules.core import reduction
+from ..rules.core import factorization, reduction, rewrite
 from ..rules.forwarding import as_original
 
 
@@ -294,6 +307,210 @@ def sample_inverse_whitened_update(
     return _sample_selection_update(a.operand, forms, key, num_samples, choice, inverse=True)
 
 
+_RASMUSSEN = (
+    "C. E. Rasmussen and C. K. I. Williams, Gaussian Processes for Machine Learning, 2006, "
+    "Algorithms 3.1 and 3.2"
+)
+
+
+def _literal(weight, value) -> bool:
+    return type(weight) in (int, float) and weight == value
+
+
+def _semidefinite(a: Operator) -> bool:
+    return positive_semidefinite in core.properties_of(a)
+
+
+def _stored_diagonal(a: Operator) -> bool:
+    return isinstance(a, (Diagonal, Identity))
+
+
+def laplace_parts(a: Operator) -> tuple[Any, Any, Operator, Operator, bool] | None:
+    """(α, β, K, W, left) when `a` is α I + β K W, or α I + β W K with `left`, for positive
+    literal weights and positive semidefinite K and W. When both factors are
+    semidefinite either can play W. A stored diagonal is preferred, since its square
+    root is free."""
+    if not isinstance(a, Sum) or len(a.terms) != 2:
+        return None
+    readings = []
+    for i in (0, 1):
+        scale, term = a.terms[i], a.terms[1 - i]
+        alpha, beta = a.weights[i], a.weights[1 - i]
+        if not isinstance(scale, Identity) or not isinstance(term, Product):
+            continue
+        if not (factored_forms.positive_literal(alpha) and factored_forms.positive_literal(beta)):
+            continue
+        for left in (False, True):
+            weight = term.factors[0] if left else term.factors[-1]
+            kernel = reduce(matmul, term.factors[1:] if left else term.factors[:-1])
+            if _semidefinite(weight) and _semidefinite(kernel):
+                readings.append((alpha.real, beta.real, kernel, weight, left))
+    return min(readings, key=lambda r: not _stored_diagonal(r[3]), default=None)
+
+
+def _laplace_forms(a: Operator) -> tuple[factored_forms.FormRequest, ...]:
+    parts = laplace_parts(a)
+    return (
+        () if parts is None else (factored_forms.FormRequest(parts[3], factored_forms.sqrt_factor),)
+    )
+
+
+@factorization(
+    factored_forms.sqrt_factor,
+    when=positive_semidefinite,
+    where=lambda a: positive_definite not in core.properties_of(a),
+    proof="Structax.Diagonal.root",
+)
+def sqrt_factor_semidefinite_diagonal(a: Diagonal) -> Operator:
+    """diag(d) = S Sᴴ with S = diag(√d), for finite d ≥ 0. A zero entry keeps a zero
+    column, and a negative or nonfinite entry is reported as `VIOLATED`."""
+    values = _diagonal_values(a)
+    entries = kernels.real(values)
+    valid = kernels.isfinite(entries) & (entries >= 0) & kernels.eq(kernels.imag(values), 0)
+    status = verify_promise(positive_semidefinite, a, kernels.all(valid))
+    factor = diag(guard(kernels.sqrt(kernels.where(valid, entries, 0)), status))
+    return factor @ factor.H
+
+
+def _laplace_core(a: Operator, forms: Any):
+    """α, c = β/α, K, S, the positive definite core T = I + c Sᴴ K S of α I + β K S Sᴴ,
+    and whether W multiplies from the left."""
+    parts = laplace_parts(a)
+    assert parts is not None
+    alpha, beta, kernel, _, left = parts
+    weight_root = factored_forms.sqrt_factor.parts(forms[0])
+    assert weight_root is not None
+    (root,) = weight_root
+    ratio = beta / alpha
+    scaled = root.H @ kernel @ root
+    small = identity(root.shape[1], dtype=a.dtype) + (scaled if ratio == 1 else ratio * scaled)
+    return alpha, ratio, kernel, root, assume(small, positive_definite), left
+
+
+def _laplace_magnitude(a: Operator, forms: Any, dtype) -> Array:
+    alpha, _, _, _, small, _ = _laplace_core(a, forms)
+    value = as_original(ask(logdet(small)), dtype)
+    return value + int(a.shape[0]) * log(alpha) if alpha != 1 else value
+
+
+@reduction(
+    LogAbsDet,
+    where=lambda a: laplace_parts(a) is not None,
+    forms=_laplace_forms,
+    proof="Structax.ClosureIdentities.sylvester_det",
+    reference=_RASMUSSEN,
+)
+def logabsdet_laplace(a: Sum, forms: Any) -> Array:
+    """log |det(α I + β K W)| = n log α + log det(I + (β/α) Sᴴ K S) for W = S Sᴴ, and the
+    same for α I + β W K. The core is Hermitian positive definite for positive
+    semidefinite K, so a Cholesky factor replaces the LU of the nonsymmetric matrix. A
+    diagonal W = diag(w) has S = diag(√w), and a negative weight is reported as
+    `VIOLATED`. The matrix itself is not Hermitian, so `logdet` still refuses it."""
+    return _laplace_magnitude(a, forms, logabsdet(a).output_spec(frozenset())[1])
+
+
+@reduction(
+    SLogDet,
+    where=lambda a: laplace_parts(a) is not None,
+    forms=_laplace_forms,
+    proof="Structax.ClosureIdentities.sylvester_det",
+    reference=_RASMUSSEN,
+)
+def slogdet_laplace(a: Sum, forms: Any) -> tuple[Array, Array]:
+    """det(α I + β K W) is positive, so its phase is one and its magnitude is the log
+    determinant of the same Hermitian core."""
+    (_, phase_type), (_, real_type) = slogdet(a).output_spec(frozenset())
+    magnitude = _laplace_magnitude(a, forms, real_type)
+    return guard(kernels.ones((), dtype=phase_type), *magnitude.guards), magnitude
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: laplace_parts(a.operand) is not None,
+    forms=lambda a: _laplace_forms(a.operand),
+    proof="Structax.ClosureIdentities.sylvester_inverse",
+    reference=_RASMUSSEN,
+)
+def solve_laplace(a: Inverse, forms: Any, vector: Array) -> Array:
+    """(α I + β K S Sᴴ)⁻¹ y = (y − c K S T⁻¹ Sᴴ y) / α with c = β/α and the Hermitian core
+    T = I + c Sᴴ K S. For α I + β S Sᴴ K the correction is c S T⁻¹ Sᴴ K y."""
+    alpha, ratio, kernel, root, small, left = _laplace_core(a.operand, forms)
+    coordinates = ask(apply(root.H @ kernel if left else root.H, vector), per_column=True)
+    solved = ask(solve(small, coordinates), per_column=True)
+    correction = ask(apply(root if left else kernel @ root, solved), per_column=True)
+    value = vector - (correction if ratio == 1 else ratio * correction)
+    return value if alpha == 1 else value / alpha
+
+
+def covariance_downdate(a: Operator) -> tuple[Operator, Operator, Operator, Inverse] | None:
+    """(K, X, R, (X K Xᴴ + R)⁻¹) when `a` is K − K Xᴴ (X K Xᴴ + R)⁻¹ X K. R collects the
+    other terms of the inverted sum, with their weights."""
+    if not isinstance(a, Sum) or len(a.terms) != 2:
+        return None
+    for i in (0, 1):
+        prior, update = a.terms[i], a.terms[1 - i]
+        if not (_literal(a.weights[i], 1) and _literal(a.weights[1 - i], -1)):
+            continue
+        if not isinstance(update, Product) or len(update.factors) != 5:
+            continue
+        first, left, inverse, basis, last = update.factors
+        if not (
+            isinstance(inverse, Inverse)
+            and same(first, prior)
+            and same(last, prior)
+            and factored_forms.adjoint_pair(basis, left)
+        ):
+            continue
+        noise = _observation_noise(inverse.operand, basis, prior, left)
+        if noise is not None:
+            return prior, basis, noise, inverse
+    return None
+
+
+def _observation_noise(gram, basis, prior, adjoint):
+    if not isinstance(gram, Sum) or len(gram.terms) < 2:
+        return None
+    for j, term in enumerate(gram.terms):
+        if (
+            _literal(gram.weights[j], 1)
+            and isinstance(term, Product)
+            and len(term.factors) == 3
+            and all(map(same, term.factors, (basis, prior, adjoint)))
+        ):
+            weights = gram.weights[:j] + gram.weights[j + 1 :]
+            terms = gram.terms[:j] + gram.terms[j + 1 :]
+            if len(terms) == 1 and _literal(weights[0], 1):
+                return terms[0]
+            return Sum(weights, terms)
+    return None
+
+
+def _precision_update(a: Operator) -> bool:
+    parts = covariance_downdate(a)
+    return parts is not None and all(
+        positive_definite in core.properties_of(part) for part in (parts[0], parts[2])
+    )
+
+
+@rewrite(
+    where=_precision_update,
+    proof="Structax.ClosureIdentities.reverse_woodbury",
+    reference=(
+        "C. E. Rasmussen and C. K. I. Williams, Gaussian Processes for Machine Learning, 2006, "
+        "eq. (A.9)"
+    ),
+)
+def reverse_woodbury(a: Sum) -> Iterator[Operator]:
+    """K − K Xᴴ (X K Xᴴ + R)⁻¹ X K = (K⁻¹ + Xᴴ R⁻¹ X)⁻¹ for positive definite K and R.
+    The precision update is positive definite, so a Cholesky factor of it answers a log
+    determinant or a sample without forming the difference."""
+    parts = covariance_downdate(a)
+    assert parts is not None
+    prior, basis, noise, _ = parts
+    yield inv(assume(inv(prior) + basis.H @ inv(noise) @ basis, positive_definite))
+
+
 rules = (
     sample_whitened_update,
     sample_inverse_whitened_update,
@@ -301,4 +518,9 @@ rules = (
     logdet_factored_update,
     solve_whitened_update,
     determinant_lemma,
+    sqrt_factor_semidefinite_diagonal,
+    logabsdet_laplace,
+    slogdet_laplace,
+    solve_laplace,
+    reverse_woodbury,
 )

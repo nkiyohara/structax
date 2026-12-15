@@ -45,6 +45,7 @@ from ..queries import (
     Query,
     Trace,
     apply,
+    dense_entries,
     diagonal,
     trace,
     working_precision,
@@ -709,6 +710,70 @@ def trace_at_narrowest(a: Product) -> Array:
     return ask(trace(reduce(matmul, a.factors[cut:] + a.factors[:cut])))
 
 
+def _inverse_and_rest(a: Operator) -> tuple[Operator, Operator] | None:
+    """(A, M) when the product rotates to A⁻¹ M, starting at its first inverse factor."""
+    if not isinstance(a, Product):
+        return None
+    for i, part in enumerate(a.factors):
+        if isinstance(part, Inverse):
+            return part.operand, reduce(matmul, a.factors[i + 1 :] + a.factors[:i])
+    return None
+
+
+def _inverse_form(shape):
+    def requests(a):
+        parts = _inverse_and_rest(a)
+        return () if parts is None else (factored_forms.FormRequest(parts[0], shape),)
+
+    return requests
+
+
+@reduction(
+    Trace,
+    where=lambda a: _inverse_and_rest(a) is not None,
+    forms=_inverse_form(factored_forms.eigen),
+    proof="Structax.ClosureIdentities.trace_in_eigenbasis",
+)
+def trace_in_eigenbasis(a: Product, forms: Any) -> Array:
+    """tr(A⁻¹ M) = Σᵢ dᵢ⁻¹ (X⁻¹ M X)ᵢᵢ for A = X D X⁻¹. A unitary eigenbasis reads
+    Σᵢ dᵢ⁻¹ (Qᴴ M Q)ᵢᵢ (Structax.ClosureIdentities.trace_in_unitary_eigenbasis). Only the
+    diagonal of the rotated M is formed, never A⁻¹ or a column of it, so a Kronecker
+    eigenbasis and a Kronecker M give one small product per axis."""
+    parts = _inverse_and_rest(a)
+    assert parts is not None
+    operand, rest = parts
+    eigen = factored_forms.eigen.parts(forms[0])
+    assert eigen is not None
+    basis, middle = eigen
+    reciprocal = checked_reciprocal(operand, ask(diagonal(middle)))
+    entries = ask(diagonal(inv(basis) @ rest @ basis))
+    return as_original(kernels.sum(reciprocal * entries), trace(a).output_spec(frozenset())[1])
+
+
+def _cholesky_gram(a: Operator) -> Operator | None:
+    parts = _inverse_and_rest(a)
+    return None if parts is None else factored_forms.gram_factor(parts[1])
+
+
+@reduction(
+    Trace,
+    where=lambda a: _cholesky_gram(a) is not None,
+    forms=_inverse_form(factored_forms.sqrt_factor),
+    proof="Structax.ClosureIdentities.trace_cholesky_gram",
+)
+def trace_cholesky_gram(a: Product, forms: Any) -> Array:
+    """tr(A⁻¹ R Rᴴ) = ‖L⁻¹ R‖²_F for A = L Lᴴ: one triangular solve per column of R,
+    without A⁻¹ or a product of side n × n."""
+    cholesky = factored_forms.sqrt_factor.parts(forms[0])
+    assert cholesky is not None
+    (root,) = cholesky
+    factor = _cholesky_gram(a)
+    assert factor is not None
+    whitened = ask(apply(inv(root), ask(dense_entries(factor))))
+    total = kernels.sum(kernels.real(kernels.conj(whitened) * whitened))
+    return as_original(total, trace(a).output_spec(frozenset())[1])
+
+
 @reduction(DiagonalEntries, proof="Structax.Closure.sparse_entry")
 def diagonal_sparse(a: Sparse, offset: int) -> Array:
     """Sum the stored entries whose column minus row equals the offset."""
@@ -789,5 +854,7 @@ rules = (
     trace_distribute,
     trace_with_diagonal,
     trace_at_narrowest,
+    trace_in_eigenbasis,
+    trace_cholesky_gram,
     diagonal_by_columns,
 )
