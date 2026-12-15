@@ -201,6 +201,12 @@ be inferred. Keep arrays out of layout metadata.
 
 ### Lean verification boundaries
 
+* **One-way dependency.** No module outside `interop.lean` may import it or
+  reach it through an attribute. This includes the other interop adapters,
+  imports inside functions, type-only imports and literal dynamic imports. The
+  only reference is the lazy entry in `interop/__init__.py`.
+  `test_layers.py` and an import-linter contract both enforce the rule, so the
+  package can move to its own distribution without changes to core modules.
 * **Structax.IR** is the sole shared execution-verification core. Put new
   execution syntax and interpreters in `lean/Structax/IR.lean` or
   `lean/Structax/IR/`. Connect them to the shared program semantics in a

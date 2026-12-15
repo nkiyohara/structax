@@ -156,3 +156,11 @@ name = "Preconditioning only composes generic and family providers"
 type = "forbidden"
 source_modules = ["structax.preconditioning"]
 forbidden_modules = ["structax.functions", "structax.structures"]
+
+# The loader in structax.interop resolves the name on first access, so the static
+# graph has no edge to permit. Naming that package here would also admit its siblings.
+[[tool.importlinter.contracts]]
+name = "Nothing imports Lean verification statically"
+type = "protected"
+protected_modules = ["structax.interop.lean"]
+allowed_importers = []

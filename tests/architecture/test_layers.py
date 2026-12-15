@@ -8,7 +8,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
-from support.architecture import DOMAINS, dynamic_import, family_order, violations
+from support.architecture import DOMAINS, dynamic_import, family_order, qualified, violations
 
 LAYERS = (
     (("fields", "errors", "limits"), ()),
@@ -36,6 +36,7 @@ LAYERS = (
     (("structures", "facade"), ("api",)),
     (("structax",), ("structures", "facade", *DOMAINS)),
 )
+LEAN = "structax.interop.lean"
 
 
 def _is_type_checking_guard(node: ast.AST) -> bool:
@@ -277,6 +278,45 @@ def test_no_cross_package_private_imports():
     assert not imports, "\n".join(f"{mod} imports {src}.{sym}" for mod, src, sym in sorted(imports))
 
 
+def _within_lean(name):
+    return name == LEAN or name.startswith(LEAN + ".")
+
+
+def _lean_attributes(path, package):
+    """Find attribute chains that reach Lean through the lazy loader."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    bindings = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                bindings[alias.asname or root] = alias.name if alias.asname else root
+        elif isinstance(node, ast.ImportFrom):
+            source = resolve_name("." * node.level + (node.module or ""), package)
+            bindings.update({a.asname or a.name: f"{source}.{a.name}" for a in node.names})
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and qualified(node, bindings) == LEAN:
+            yield node.lineno, LEAN
+
+
+def test_only_the_lazy_loader_references_lean():
+    """Keep Lean verification removable: no other module may depend on it."""
+    modules, _, _, imports = _import_model()
+    violations = [
+        f"{module}:{line} references {target}"
+        for module, (path, package) in modules.items()
+        if module != "structax.interop" and not _within_lean(module)
+        for line, target in (*imports[module], *_lean_attributes(path, package))
+        if _within_lean(target)
+    ]
+    assert not violations, "\n" + "\n".join(violations)
+
+
+def test_lazy_loader_is_the_visible_lean_reference():
+    _, _, _, imports = _import_model()
+    assert [target for _, target in imports["structax.interop"] if _within_lean(target)] == [LEAN]
+
+
 @pytest.mark.parametrize(
     "check,source,target,allowed,forbidden",
     [
@@ -307,6 +347,53 @@ def test_no_cross_package_private_imports():
             "structax.operators.leaf",
             "from structax.operators.leaf import public",
             "from structax.operators.leaf import _internal",
+        ),
+        *(
+            (test_only_the_lazy_loader_references_lean, source, target, allowed, forbidden)
+            for source, target, allowed, forbidden in (
+                (
+                    "structax.planner.search",
+                    LEAN,
+                    "import structax.rules",
+                    "import structax.interop.lean",
+                ),
+                (
+                    "structax.generic.closure",
+                    LEAN + "._ir",
+                    "from ..calculus import soundness",
+                    "def load(): from ..interop.lean._ir import Program",
+                ),
+                (
+                    "structax.api.entry",
+                    LEAN,
+                    "import importlib; importlib.import_module('structax.interop.scipy')",
+                    "import importlib; importlib.import_module('structax.interop.lean._ir')",
+                ),
+                (
+                    "structax.interop.scipy",
+                    LEAN,
+                    "from . import jax",
+                    "from . import lean",
+                ),
+                (
+                    "structax.interop.torch",
+                    LEAN,
+                    "if TYPE_CHECKING: from .jax import Flat",
+                    "if TYPE_CHECKING: from .lean import Checked",
+                ),
+                (
+                    "structax.interop.lineax",
+                    LEAN,
+                    "from importlib import import_module as load; load('.jax', __package__)",
+                    "import importlib as lib; lib.import_module('.lean', 'structax.interop')",
+                ),
+                (
+                    "structax.interop.flax",
+                    LEAN,
+                    "from structax import interop; interop.jax.flatten",
+                    "from structax import interop; interop.lean.check",
+                ),
+            )
         ),
     ],
 )

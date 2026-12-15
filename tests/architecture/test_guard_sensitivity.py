@@ -14,6 +14,7 @@ def test_disabling_import_checks_breaks_their_controls(tmp_path):
         "test_structax_imports_follow_the_layers",
         "test_no_runtime_import_cycles",
         "test_no_cross_package_private_imports",
+        "test_only_the_lazy_loader_references_lean",
     }
     tree = ast.parse(source.read_text())
     for node in tree.body:

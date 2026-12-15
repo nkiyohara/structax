@@ -124,6 +124,20 @@ def test_family_manifest_needs_complete_acyclic_direct_edges():
             "from .. import functions",
             "structax.functions",
         ),
+        (
+            "planner/search",
+            "from .. import kernels",
+            "from ..interop.lean import _ir",
+            "structax.interop.lean",
+        ),
+        ("interop/scipy", "from .. import backends", "from . import lean", "structax.interop.lean"),
+        (
+            "interop/__init__",
+            "from importlib import import_module\n"
+            "def __getattr__(name): return import_module('.lean', __name__)",
+            "from . import lean",
+            "structax.interop.lean",
+        ),
     ],
 )
 def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
@@ -154,6 +168,8 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
         "integrations/__init__",
         "preconditioning/__init__",
         "interop/__init__",
+        "interop/lean/__init__",
+        "interop/lean/_ir",
         "api/__init__",
         "api/defaults",
     ):
@@ -177,7 +193,8 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
         )
         assert process.returncode == expected, process.stdout + process.stderr
         if expected:
-            assert "structax." + module.replace("/", ".") in process.stdout
+            name = module.removesuffix("/__init__").replace("/", ".")
+            assert "structax." + name in process.stdout
             assert target in process.stdout
 
 
