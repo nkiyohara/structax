@@ -118,6 +118,7 @@ if TYPE_CHECKING:
         HagerHigham,
         Hutchinson,
         HutchPP,
+        IterativeRefinement,
         Lanczos,
         LanczosFunction,
         Method,
@@ -288,7 +289,8 @@ _EXPORTS = {
         (
             lambda: _import_module(".methods", __name__),
             "Method Auto CG MINRES GMRES BiCGSTAB LSMR Chebyshev FlexibleCG FlexibleGMRES "
-            "BlockCG BlockGMRES ADI CirculantEmbedding QRCholesky Lanczos LOBPCG Arnoldi "
+            "BlockCG BlockGMRES ADI CirculantEmbedding QRCholesky IterativeRefinement "
+            "Lanczos LOBPCG Arnoldi "
             "RandomizedSVD LanczosFunction ArnoldiFunction TaylorExp Hutchinson HutchPP XTrace "
             "XDiag SLQ HagerHigham",
         ),
@@ -482,7 +484,7 @@ __all__ = [
     "phi_action",
     "chebyshev_action",
     "chebyshev_actions",
-    # 6. Methods (28)
+    # 6. Methods (29)
     "Method",
     "Auto",
     "CG",
@@ -498,6 +500,7 @@ __all__ = [
     "ADI",
     "CirculantEmbedding",
     "QRCholesky",
+    "IterativeRefinement",
     "Lanczos",
     "LOBPCG",
     "Arnoldi",

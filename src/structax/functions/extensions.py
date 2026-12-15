@@ -6,21 +6,17 @@ expand the default mathematical library.
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import ClassVar
-
-import numpy as np
 
 from .. import kernels as k
 from ..backends import register_kinds
-from ..checks import pivot_tolerance, relation_tolerance, within_tolerance
+from ..checks import pivot_tolerance, relation_tolerance
 from ..errors import Unsupported
 from ..fields import static
 from ..ir import ask, guard, hold, require
-from ..methods import Lanczos, Method, iteration_tolerance
+from ..methods import Lanczos
 from ..operators import Dense, Diagonal, Operator, Orthonormal
-from ..properties import hermitian, implied, positive_definite
-from ..queries import Apply, Query, real_dtype, working_precision
-from ..result import Status
+from ..properties import hermitian, implied
+from ..queries import Query, real_dtype, working_precision
 from ..rules import forms
 from ..rules.codecs import Codecs
 from ..rules.core import reduction, variation
@@ -108,82 +104,6 @@ def spectral_projector(operator, *, interval):
     return matrix_function("interval_indicator", IntervalIndicator(float(lo), float(hi)))(operator)
 
 
-@dataclass(frozen=True, kw_only=True)
-class IterativeRefinement(Method):
-    """Real SPD refinement using one low-precision Cholesky factor."""
-
-    _solves_system: ClassVar[bool] = True
-    factor_dtype: str = static(default="float32")
-    residual_dtype: str = static(default="float64")
-    corrections: int = static(default=2)
-    rtol: float | None = static(default=None)
-    atol: float = static(default=0.0)
-
-    @property
-    def required_dtypes(self):
-        return self.factor_dtype, self.residual_dtype
-
-    def __post_init__(self):
-        self._count("corrections")
-        self._real("atol")
-        if self.rtol is not None:
-            self._real("rtol")
-        for key in ("factor_dtype", "residual_dtype"):
-            dtype = np.dtype(getattr(self, key))
-            if dtype.name not in ("float32", "float64"):
-                raise ValueError("Refinement requires float32 or float64")
-            object.__setattr__(self, key, dtype.name)
-        if np.dtype(self.factor_dtype).itemsize > np.dtype(self.residual_dtype).itemsize:
-            raise ValueError("Residual precision cannot be narrower than factor precision")
-
-
-def _correct(lower, a, b, method):
-    dtype = np.result_type(a.dtype, b.dtype, method.residual_dtype)
-    matrix = k.astype(a, dtype=dtype)
-    rhs = k.astype(b, dtype=dtype)
-
-    def solve(x):
-        y = k.solve_triangular(lower, k.astype(x, dtype=lower.dtype), lower=True)
-        return k.astype(
-            k.solve_triangular(lower, y, lower=True, orientation="adjoint"), dtype=dtype
-        )
-
-    result = solve(rhs)
-    for _ in range(method.corrections):
-        result = result + solve(rhs - matrix @ result)
-    return result
-
-
-@reduction(Apply, method=IterativeRefinement, when=positive_definite, batchable=True)
-def refine(a: Dense, vector, method: IterativeRefinement):
-    """Use widened residuals and one retained Cholesky factor for every correction."""
-    if a.dtype.kind != "f" or vector.dtype.kind != "f":
-        raise Unsupported("Refinement requires real floating point data")
-    matrix = a.in_orientation(a.matrix)
-    lower = k.cholesky(k.astype(matrix, dtype=method.factor_dtype))
-    lower = guard(lower, require(k.all(k.isfinite(lower))))
-    hold("lower", lower)
-    x = _correct(lower, matrix, vector, method)
-    ax = k.astype(matrix, dtype=x.dtype) @ x
-    valid = require(
-        within_tolerance(
-            ax, k.astype(vector, dtype=x.dtype), iteration_tolerance(method, x.dtype), method.atol
-        ),
-        Status.NOT_CONVERGED,
-        per_column=True,
-    )
-    return guard(k.astype(x, dtype=working_precision(a, vector)), valid)
-
-
-@variation(Apply, producers=(refine,))
-def refinement_change(query, value, delta, *, held):
-    """Differentiate the solved equation, using the retained approximate inverse."""
-    a = query.operator.operand
-    da = delta.operator.operand
-    rhs = delta.vector - da.in_orientation(da.matrix) @ value
-    return _correct(held["lower"], a.in_orientation(a.matrix), rhs, query.method)
-
-
 @dataclass(frozen=True, repr=False, kw_only=True)
 class ExpAction(Query):
     """Unweighted exp(t A) b at a single static time."""
@@ -225,13 +145,13 @@ def projected_exponential(a: Operator, vector, steps, time):
     return guard(result, require(invariant), require(k.all(k.isfinite(result))))
 
 
-register_kinds(LogPDet, ExpAction, IterativeRefinement)
+register_kinds(LogPDet, ExpAction)
 PROVIDER = Provider(
     "examples.extensions",
-    1,
-    (log_pdet_svd, covariance_change, refine, refinement_change, projected_exponential),
+    2,
+    (log_pdet_svd, covariance_change, projected_exponential),
     codecs=Codecs(
-        plan_types=(LogPDet, ExpAction, IterativeRefinement, IntervalIndicator, SCALAR_DESCRIPTOR)
+        plan_types=(LogPDet, ExpAction, IntervalIndicator, SCALAR_DESCRIPTOR)
     ),
     requires=(("structax.functions", 1), ("families.dense", 1)),
 )

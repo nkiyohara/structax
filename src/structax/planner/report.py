@@ -13,6 +13,7 @@ from ..errors import PlanningError, Unsupported
 from ..fields import map_leaves
 from ..ir import Builder, Value
 from ..ir.pretty import cost_symbol_bounds, validate_axis_name
+from ..ir.retained import inverse_positions
 from ..ir.trace import project
 from ..kernels import Cost, Poly, Work, declaration
 from ..methods import Method
@@ -24,7 +25,7 @@ from ..operators import (
     inverse_operand,
 )
 from ..properties import Property, implied
-from ..queries import Apply, LeastSquares, query_name
+from ..queries import Apply, LeastSquares, promoted_working_dtype, query_name
 from ..rules import infer
 from .assemble import Assembled, components
 from .goals import (
@@ -596,8 +597,14 @@ def derivative_tree(assembled, program, rules_used, names):
         for group in assembled.held
         for _, indices in group.values()
         for name, i in indices.items()
-        if program.inputs[offset + i] in used
+        if program.inputs[offset + i] in used and i not in inverse_positions(group)
     }
+    if any(
+        program.inputs[offset + i] in used
+        for group in assembled.held
+        for i in inverse_positions(group)
+    ):
+        factors.add("retained approximate inverse")
     if factors:
         lines.append("Reused from the forward plan: " + ", ".join(sorted(factors)))
     if contractions:
@@ -981,7 +988,8 @@ def cost(
         labels = {path: name for path, name in (names or {}).items() if path in rhs}
     program = assembled.program
     sizes.update(cost_symbol_bounds(program.body))
-    factor_results, intermediates = set(), {}
+    factor_results = {i for group in assembled.held for i in inverse_positions(group)}
+    intermediates = {}
     arguments = {
         values[slot.index]
         for goal, values in graph.roots
@@ -1036,3 +1044,66 @@ def cost(
         else:
             quantities[label] = amount.substitute(axes)
     return Cost(work(factor), quantities, work(checks), sizes)
+
+
+@dataclass(frozen=True)
+class Precision:
+    """Resolved arithmetic for one root. Multi-result queries retain component order."""
+
+    factor_dtypes: tuple[str, ...]
+    working_dtype: str | tuple[str, ...]
+    residual_dtype: str | None
+    output_dtype: str | tuple[str, ...]
+    original_operator_checked: bool
+    assumptions: tuple[str, ...]
+
+    @property
+    def factor_dtype(self) -> str | None:
+        """The common factor dtype, if one exists."""
+        return self.factor_dtypes[0] if len(self.factor_dtypes) == 1 else None
+
+
+def precision(assembled: Assembled) -> tuple[Precision, ...]:
+    """Inspect the frozen program, including casts and retained solve operands."""
+    working = assembled.working or assembled
+    program = working.program
+
+    def dtypes(value):
+        names = tuple(str(v.dtype) for v in components(value))
+        return names[0] if len(names) == 1 else names
+
+    inventory = []
+    for i, (goal, args) in enumerate(working.graph.roots):
+        result = program.results[i]
+        query = make_query(goal, args)
+        positions = inverse_positions(working.held[i])
+        approximate = bool(positions)
+        for form in _reachable(working.choice, goal):
+            if form in working.requested_forms:
+                positions.update(working.forms[form][1])
+        factors = {
+            str(v.dtype)
+            for j in positions
+            for v in components(program.results[j].value)
+            if getattr(v.dtype, "kind", None) in ("f", "c")
+        }
+        checked = any(name == "backward_error" for name, _ in result.diagnostics)
+        residual = None
+        assumptions = []
+        if checked or approximate:
+            floor = getattr(query.method, "residual_dtype", None)
+            residual = str(promoted_working_dtype(components(result.value)[0].dtype, floor))
+            assumptions.append("A residual test alone gives no forward error bound.")
+        if approximate:
+            assumptions.append("A low-precision factor alone gives no bound on the answer.")
+        inventory.append(
+            Precision(
+                tuple(sorted(factors)),
+                dtypes(result.value),
+                residual,
+                dtypes(assembled.program.results[i].value),
+                checked,
+                tuple(assumptions),
+            )
+        )
+    return tuple(inventory)

@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 937 default rules. The 6 automatic
+Structax has 939 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 923 cite one of the
+Lean 4 theorems. Of these, 925 cite one of the
 676 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -17,10 +17,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 120 | Computes an equal operator of a named form |
-| `reduction` | 439 | Answers a query from smaller queries |
+| `reduction` | 440 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
 | `tangent` | 91 | Gives the tangent of a query |
+| `variation` | 1 | Gives a linear variation and its transpose |
 
 ## Lean modules
 
@@ -419,6 +420,13 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `apply_shared_contraction` | reduction | Contract the two common matrix generators before the varying vector. | `Structax.Hypergraph.monoidal_interchange` |
 | `apply_shared_product` | reduction | Apply the retained matrix to each RHS with its own status. | `Structax.Closure.mul_mulVec` |
 | `stacked_product` | reduction | Apply the factors to a block of columns and project each independent result. | `Structax.Krylov.shared_action` |
+
+## `structax.families.dense.refinement`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `refine` | reduction | Use widened residuals and one retained Cholesky factor for every correction. | `Structax.KrylovSolvers.chebyshev_residual_identity` |
+| `refinement_change` | variation | Solve A dx = db - dA x without differentiating rounding or Cholesky. | `Structax.Derivatives.apply_variation` |
 
 ## `structax.families.dense.updates`
 

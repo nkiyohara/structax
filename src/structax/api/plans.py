@@ -382,7 +382,7 @@ class Plan:
         fixed = ()
         if count and prefix.results:
             inputs = tuple(
-                backend.stop_gradient(a.reshape(a.shape[n:]))
+                a.reshape(a.shape[n:])
                 for a, n, keep in zip(arrays, queries.ndims, shared, strict=True)
                 if keep
             )
@@ -390,11 +390,7 @@ class Plan:
             def prepare(*args):
                 return run(prefix, args, backend)[0].value
 
-            fixed = backend.implicit(
-                prepare,
-                vjp=lambda args, *_: (None,) * len(args),
-                jvp=lambda args, directions, result: (None,) * len(result),
-            )(*inputs)
+            fixed = backend.cache_factors(prepare, *inputs).restore()
 
         call = self._mapped_call(lanes, count) if backend.supports_implicit_ad else None
 
@@ -931,6 +927,11 @@ class Plan:
         """The promises the plan uses without verifying them, as `(path, property)`
         pairs such as `("K.terms[0].factors[1]", positive_definite)`."""
         return (*report.promises(self._assembled)[1], *(pair for pair, _ in self._cancellations))
+
+    @cached_property
+    def precision(self) -> tuple[report.Precision, ...]:
+        """Arithmetic and residual evidence per query, in public output order."""
+        return report.precision(self._assembled)
 
     @property
     def exact(self) -> bool:

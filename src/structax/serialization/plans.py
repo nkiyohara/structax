@@ -373,7 +373,9 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
     `save_plan` shows a round trip.
     """
     from ..api.plans import Plan
+    from ..errors import Unsupported
     from ..ir import Program
+    from ..ir.runtime import validate_target
     from ..planner.assemble import Assembled, check_limits
     from ..planner.structure import InputLayout
 
@@ -413,6 +415,12 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
             raise ValueError("Inconsistent plan structure/backend")
         if limits != assembled.graph.limits:
             raise ValueError("Inconsistent plan limits")
+        try:
+            validate_target(
+                assembled.program, rules.bind(by_name(structure.backend)), mode=rules.mode
+            )
+        except Unsupported as error:
+            raise ValueError(f"Incompatible plan target: {error}") from error
         check_limits(assembled.graph, assembled.program)
         target = restore_selection(structure, assembled, payload["objective"], price, tuning)
         return Plan(structure, assembled, rules, limits, tuning, target, price)

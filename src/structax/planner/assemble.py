@@ -8,6 +8,7 @@ from ..backends.table import CapabilityRefusal
 from ..calculus import update_parts as updates
 from ..calculus.spectral import kept_singular_values, singular_parts
 from ..errors import PlanningContext, PlanningError, Unsupported
+from ..fields import map_leaves
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution
@@ -573,6 +574,17 @@ class Fragments:
             # presented in the tensor domain of a matrix cut.
             b = b.reshape((a.shape[0], *columns))
             solution = solution.reshape((a.shape[1], *columns))
+        # A method may require wider residual arithmetic for this solve alone.
+        # This must check the rounded public answer against the original inputs.
+        floor = getattr(query.method, "residual_dtype", None)
+        if floor is not None:
+            dtype = promoted_working_dtype(solution.dtype, floor)
+            solution = kernels.astype(solution, dtype=dtype)
+            b = kernels.astype(b, dtype=dtype)
+            a = map_leaves(
+                a,
+                lambda _, v: kernels.astype(v, dtype=dtype) if v.dtype.kind in "fc" else v,
+            )
         ax = action(a, solution)
         if least_squares and query.rtol is not None:
             form = Form(operand(a, self.graph.structure.backend), forms.isometric)

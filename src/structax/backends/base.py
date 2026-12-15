@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
+from dataclasses import dataclass
 from sys import modules
 from typing import Any, Protocol
 
@@ -9,6 +10,7 @@ import numpy as np
 from array_api_compat import array_namespace as compat_namespace
 
 from ..errors import Unsupported
+from ..fields import PyTreeNode, static
 from .array_api import component_abs as component_abs
 from .array_api import inexact_routine as inexact_routine
 from .array_api import sum_squares as sum_squares
@@ -31,6 +33,38 @@ def array_namespace(*arrays):
 
         return xp
     return compat_namespace(*arrays)
+
+
+@dataclass(frozen=True)
+class CachedFactors(PyTreeNode):
+    """Opaque per-call state for implicit rules. Keep aliases across transforms.
+
+    A solver can save a native tree with `capture` and recover it with
+    `restore`. A flat SSA boundary already has unique, ordered registers.
+    Only arrays are dynamic. No plan, callback or array goes into metadata.
+    """
+
+    arrays: tuple[Array, ...]
+    structure: Any = static(default=None)
+    indices: tuple[int, ...] = static(default=())
+
+    @classmethod
+    def capture(cls, backend, tree):
+        leaves, structure = backend.tree_flatten(tree)
+        positions = {}
+        unique = []
+        indices = []
+        for leaf in leaves:
+            if id(leaf) not in positions:
+                positions[id(leaf)] = len(unique)
+                unique.append(leaf)
+            indices.append(positions[id(leaf)])
+        return cls(tuple(unique), structure, tuple(indices))
+
+    def restore(self):
+        if self.structure is None:
+            return self.arrays
+        return self.structure.unflatten([self.arrays[i] for i in self.indices])
 
 
 class Backend(Protocol):
@@ -335,6 +369,20 @@ class Backend(Protocol):
         for backends that also transpose the mixed map.
         """
         return self.kernels["where"](invalid, float("nan"), value)
+
+    def cache_factors(self, prepare: Callable, *arrays: Array) -> CachedFactors:
+        """Hoist a flat array-producing routine outside equation-based AD.
+
+        Neither tangents nor cotangents flow through this cache. Consumers
+        supply the dependence on the original operands in their implicit rule.
+        No factor or status is shared between calls.
+        """
+        fixed = self.implicit(
+            prepare,
+            vjp=lambda args, *_: (None,) * len(args),
+            jvp=lambda args, directions, result: (None,) * len(result),
+        )(*(self.stop_gradient(a) for a in arrays))
+        return CachedFactors(tuple(fixed))
 
     def implicit(
         self,
