@@ -2557,6 +2557,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#structax.IterativeRefinement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;IterativeRefinement
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.CG" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3588,6 +3599,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#structax.IterativeRefinement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;IterativeRefinement
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.CG" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4309,6 +4331,11 @@ written, or its status is <code>NOT_CONVERGED</code>.</p>
 <td>QR of stacked square-root factors</td>
 </tr>
 <tr>
+<td><a href="#structax.IterativeRefinement"><code>IterativeRefinement</code></a></td>
+<td><code>solve</code>, real dense positive definite</td>
+<td>Cholesky with residual corrections</td>
+</tr>
+<tr>
 <td><a href="#structax.CG"><code>CG</code></a></td>
 <td><code>solve</code>, positive definite</td>
 <td>Conjugate gradients</td>
@@ -4703,6 +4730,76 @@ the same probes, using this policy for the solves.</p>
 
 </div><h2 id="linear-solvers">Linear solvers<a class="headerlink" href="#linear-solvers" title="Permanent link">&para;</a></h2>
 
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="structax.IterativeRefinement" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>            <span class="doc doc-object-name doc-class-name">IterativeRefinement</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
+  </span>
+
+<a href="#structax.IterativeRefinement" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">IterativeRefinement</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">factor_dtype</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"float32"</span><span class="p">),</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">residual_dtype</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"float64"</span><span class="p">),</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">corrections</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">2</span><span class="p">),</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span><span class="p">),</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mf">0.0</span><span class="p">),</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="./#structax.Method">Method</a></code></p>
+
+
+
+        <p>Refine a real dense positive-definite solve with one retained Cholesky factor.</p>
+<p>The factor and its substitutions use exactly <code>factor_dtype</code>. Corrections
+and residual checks use the widest of <code>residual_dtype</code>, the input precision
+and <code>Limits.working_dtype</code>. Neither setting changes the public solve dtype.
+Each RHS must converge independently. A low-precision factor alone gives
+no error bound. Both requested dtypes must be float32 or float64.</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
 
 <div class="doc doc-object doc-class">
 

@@ -2342,6 +2342,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfamiliesdenserefinement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.families.dense.refinement</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfamiliesdenseupdates" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4074,6 +4085,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfamiliesdenserefinement" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.families.dense.refinement</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfamiliesdenseupdates" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5026,9 +5048,9 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 937 default rules. The 6 automatic
+<p>Structax has 940 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 923 cite one of the
+Lean 4 theorems. Of these, 926 cite one of the
 676 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
@@ -5066,7 +5088,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>439</td>
+<td>440</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5076,12 +5098,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>94</td>
+<td>95</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>91</td>
+<td>92</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -7031,6 +7053,37 @@ no new axioms. See
 <td>reduction</td>
 <td>Apply the factors to a block of columns and project each independent result.</td>
 <td><code>Structax.Krylov.shared_action</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="structaxfamiliesdenserefinement"><code>structax.families.dense.refinement</code><a class="headerlink" href="#structaxfamiliesdenserefinement" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>refinement_pullback</code></td>
+<td>derivative</td>
+<td>Solve the adjoint equation and check convergence for each cotangent column.</td>
+<td><code>Structax.Derivatives.apply_pullback</code></td>
+</tr>
+<tr>
+<td><code>refine</code></td>
+<td>reduction</td>
+<td>Use widened residuals and one retained Cholesky factor for every correction.</td>
+<td><code>Structax.KrylovSolvers.chebyshev_residual_identity</code></td>
+</tr>
+<tr>
+<td><code>refinement_change</code></td>
+<td>tangent</td>
+<td>Solve A dx = db - dA x without differentiating rounding or Cholesky.</td>
+<td><code>Structax.Derivatives.apply_variation</code></td>
 </tr>
 </tbody>
 </table>
