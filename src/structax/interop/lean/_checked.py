@@ -34,6 +34,7 @@ from ...result import Diagnostics, Result
 from ...serialization.plans import program_fingerprint
 from ._bounds import Diagonal, VerifiedRun, validate
 from ._diagonal import IMPORTS, SolveInputs, solve_slots, solve_source
+from ._guarantees import Guarantee, describe
 from ._manifest import BoundObligation, CertificateGap, ProductObligation
 from ._observations import Observations, steps
 from ._product import ProductInputs, Step, product_slots, product_source
@@ -64,6 +65,8 @@ def _audit(*declarations: str) -> str:
 open Lean
 run_cmd do
   for decl in #[{names}] do
+    unless (← getEnv).find? decl matches some (.thmInfo _) do
+      throwError "expected theorem {{decl}}"
     for ax in ← collectAxioms decl do
       unless #[{axioms}].contains ax do
         throwError "unexpected dependency {{ax}}"
@@ -389,7 +392,7 @@ def bound_obligations(
     return tuple(obligations), tuple(gaps)
 
 
-@dataclass(frozen=True, slots=True, init=False)
+@dataclass(frozen=True, slots=True, init=False, repr=False)
 class _CheckedExecution:
     """Freeze once before lowering. Recheck the same binding before each execution."""
 
@@ -400,6 +403,28 @@ class _CheckedExecution:
     _layout: InputLayout = field(repr=False)
     _program: Program = field(repr=False)
     _kernels: tuple[tuple[str, Callable], ...] = field(repr=False)
+
+    @property
+    def _roots(self) -> tuple[int, ...]:
+        tree = self._layout.tree
+        return tuple(range(len(tree))) if isinstance(tree, tuple) else (0,)
+
+    @property
+    def guarantees(self) -> tuple[Guarantee, ...]:
+        """Strongest checked contract for each selected output in query order."""
+        return (Guarantee.EXACT,) * len(self._roots)
+
+    def _scope(self, root: int) -> tuple[str, str]:
+        return "exact arithmetic", "NumPy kernels and finite column tests"
+
+    def explain(self) -> str:
+        return describe(
+            (root, guarantee, *self._scope(root))
+            for root, guarantee in zip(self._roots, self.guarantees, strict=True)
+        )
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}\n{self.explain()}"
 
     def _freeze(self, layout: InputLayout, program: Program, timeout: float) -> float:
         if not isfinite(timeout) or timeout <= 0:
@@ -475,9 +500,26 @@ class _CheckedExecution:
         raise TypeError("Save the original plan and check it again after loading")
 
 
-@dataclass(frozen=True, slots=True, init=False)
+@dataclass(frozen=True, slots=True, init=False, repr=False)
 class _CheckedProgram(_CheckedExecution):
     """One frozen execution with a conditional bound for each selected output."""
+
+    @property
+    def _roots(self) -> tuple[int, ...]:
+        return tuple(t.output for t in self.targets)
+
+    @property
+    def guarantees(self) -> tuple[Guarantee, ...]:
+        return (Guarantee.BOUND,) * len(self.targets)
+
+    def _scope(self, root: int) -> tuple[str, str]:
+        target = next(t for t in self.targets if t.output == root)
+        condition = (
+            "nonzero diagonal and passing column checks"
+            if isinstance(target.spec, SolveInputs)
+            else "valid reciprocals and observed product witnesses"
+        )
+        return condition, "NumPy observations and exact rational checks"
 
     _primitives = _PRIMITIVES
     targets: tuple[Target, ...]

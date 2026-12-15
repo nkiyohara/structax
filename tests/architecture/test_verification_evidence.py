@@ -232,3 +232,85 @@ def test_diagonal_evidence_is_scoped_to_its_root(lean_library, monkeypatch):
         monkeypatch.setattr(lean.VerifiedPlan, "run", lambda self, query: wrong)
         with pytest.raises(ValueError, match="Wrong bound type"):
             list(script["execute"](selected, case))
+
+
+@pytest.mark.slow
+def test_guarantee_axes(rows):
+    offline = row(rows, "diagonal", 0, "lean.prove")
+    assert offline["exact_accepted"] and offline["bound_available"]
+    assert not offline["execution_bound"] and not offline["bound_established"]
+    assert offline["requested_guarantee"] is None
+    for route in ("checked", "lean.plan"):
+        solve = row(rows, "diagonal", 0, route)
+        assert solve["requested_guarantee"] == "bound"
+        assert solve["bound_established"] and solve["execution_bound"]
+        assert solve["tcb_tier"] == "IndependentlyChecked"
+        assert solve["bound_direction"] == "upper"
+    swapped = deepcopy(rows)
+    row(swapped, "diagonal", 0, "checked")["runtime"]["bounds"].reverse()
+    with pytest.raises(ValueError, match="Wrong bound column"):
+        script["validate"](swapped)
+    for heuristic in ("solve_tolerance(n, dtype)", "c * n * eps"):
+        changed = deepcopy(rows)
+        bound = row(changed, "diagonal", 0, "checked")["runtime"]["bounds"][0]
+        bound["forward_squared"] = heuristic
+        with pytest.raises(ValueError, match="Fraction"):
+            script["validate"](changed)
+    action = row(rows, "actions", 0, "checked")
+    assert action["requested_guarantee"] == "exact"
+    assert action["exact_accepted"] and not action["bound_available"]
+    for field, value in {
+        "requested_guarantee": "exact",
+        "bound_established": False,
+        "bound_available": False,
+        "execution_bound": False,
+        "exact_accepted": False,
+        "assumptions": ["unchecked"],
+        "tcb_tier": "KernelReplayed",
+        "fp_profile": "IEEE proof",
+        "bound_direction": "lower",
+        "exactness": "solve_tolerance",
+        "probability": 0.99,
+    }.items():
+        changed = deepcopy(rows)
+        row(changed, "diagonal", 0, "checked")[field] = value
+        with pytest.raises(ValueError, match=field):
+            script["validate"](changed)
+
+
+def test_guarantee_reporting(monkeypatch):
+    from structax.interop.lean import _checked
+
+    # Exercise all renderers without compiling the benchmark a second time.
+    monkeypatch.setattr(_checked, "_check", lambda *args: None)
+    with stx.use_backend("numpy"):
+        diagonal, actions, update, pair, *_ = script["cases"]()
+        plan = stx.plan(diagonal.query)
+        selected = lean.plan(diagonal.query, outputs=[1], lean_root=script["LEAN"])
+        single = lean.CheckedDiagonalSolve(stx.plan(diagonal.query[0]), lean_root=script["LEAN"])
+        checked = lean.CheckedPlan(plan, lean_root=script["LEAN"])
+        for obj, roots, guarantee in [
+            (selected, [1], lean.Guarantee.BOUND),
+            (single, [0], lean.Guarantee.BOUND),
+            (checked, [0, 1], lean.Guarantee.BOUND),
+            *(
+                (
+                    c.checker(stx.plan(c.query, limits=c.limits), lean_root=script["LEAN"]),
+                    list(range(len(c.outputs))),
+                    lean.Guarantee.EXACT,
+                )
+                for c in (actions, update, pair)
+            ),
+        ]:
+            assert obj.guarantees == (guarantee,) * len(roots)
+            for report in (repr(obj), obj.explain()):
+                assert "Output | Guarantee | Assumptions | Trust" in report
+                for root in roots:
+                    assert f"{root} | {guarantee} | " in report
+                disclaimer = (
+                    "Not covered: floating-point rounding inside the computation; derivatives"
+                )
+                assert disclaimer in report
+        monkeypatch.setattr(lean.CheckedPlan, "guarantees", (lean.Guarantee.EXACT,) * 2)
+        with pytest.raises(ValueError, match="Guarantee mismatch"):
+            list(script["execute"](checked, diagonal))

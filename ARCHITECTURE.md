@@ -177,6 +177,50 @@ be inferred. Keep arrays out of layout metadata.
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
 
+### Lean verification boundaries
+
+* **Structax.IR** is the sole shared execution-verification core. Put new
+  execution syntax and interpreters in `lean/Structax/IR.lean` or
+  `lean/Structax/IR/`. Connect them to the shared program semantics in a
+  soundness statement. Derive query specifications from the original layout
+  independently of the SSA. Use the shared operation decoder, register
+  emitter and status templates. Review changes to internal checker entry
+  points and to `structax.interop.lean.__all__` with the code owner.
+* **CheckedSolve.lean and CheckedProduct.lean** are frozen diagonal
+  specifications. The gate follows imports from the Comparator challenge
+  at the pinned revision, using Lean's header parser on that revision.
+  Every reachable Structax file must pass `git diff --exit-code` against
+  that pin. Only this immutable closure can supply existing specifications
+  outside the core. The gate enumerates elaborated declarations, checks
+  evaluator types and follows statement dependencies through definitions.
+  There is no exception ledger. The diagonal and Woodbury status
+  lowerings remain separate until migration.
+* **`lean.prove(plan)`** generates source for offline audit and reports
+  gaps by root. `Proof.check(lean_root)` compiles trusted source and returns
+  accepted theorem names by root. A successful audit neither binds an
+  executable nor establishes a numerical bound.
+* **ErrorBounds** proves implications under explicit numerical assumptions.
+  Check the premises again for each call and column. A threshold such as
+  `solve_tolerance` or a multiple of dimension times machine epsilon can
+  guide acceptance. Reporting a bound requires a separate proof and
+  observations of the returned bits. Keep probabilistic evidence outside
+  deterministic certificates and runs.
+
+Each checked object's `guarantees` tuple follows its selected roots in query
+order. `Guarantee.EXACT` covers forward algebra and status wiring under the
+stated assumptions. `Guarantee.BOUND` adds a conditional bound for successful
+results. A bound request cannot silently accept exact agreement alone.
+`explain()` and `repr` show the assumptions and trust per output. Floating-point
+rounding inside the computation and derivatives remain outside these contracts.
+
+Report the request, exact acceptance, SSA binding, availability of a bound
+obligation and establishment on the observed call separately. Record the
+floating-point profile, bound direction, exactness, probability, assumptions
+and trust. Use `Diagnostic` for unverified evidence, `IndependentlyChecked` for
+independently checked obligations with explicit trust in the runtime checker,
+and reserve `KernelReplayed` for replay of an individual instance in the Lean
+kernel. The current per-call rational checks run in Python.
+
 ### Verification requirements for v0.4.0
 
 Use the [ca243bb workloads](https://github.com/nkiyohara/structax/tree/ca243bb/tests/architecture)

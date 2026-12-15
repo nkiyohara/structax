@@ -144,6 +144,12 @@ def test_rules_and_signatures_have_readable_repr():
         assert params["rules"].default is params["library"].default is None
 
 
+def test_reject_unreviewed_lean_checker(monkeypatch):
+    monkeypatch.setattr(lean, "__all__", [*lean.__all__, "CheckedBlockSolve"])
+    with pytest.raises(AssertionError):
+        test_each_public_namespace_lists_exactly_its_curated_names("interop.lean")
+
+
 def test_lean_interop_declares_all():
     assert set(lean.__all__) == {
         "BoundObligation",
@@ -160,6 +166,7 @@ def test_lean_interop_declares_all():
         "ProductObligation",
         "Composition",
         "Coverage",
+        "Guarantee",
         "NumericalSpec",
         "Obligation",
         "Premise",
@@ -752,6 +759,7 @@ CURATED = {
         "ProductObligation",
         "Composition",
         "Coverage",
+        "Guarantee",
         "NumericalSpec",
         "Obligation",
         "Premise",

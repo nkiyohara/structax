@@ -312,6 +312,12 @@ class CheckedWoodburySolve(_CheckedExecution):
     __slots__ = ()
     _primitives = _ALLOWED
 
+    def _scope(self, root: int) -> tuple[str, str]:
+        return (
+            "nonzero diagonal, exact LU and triangular solves on success",
+            "NumPy kernels, residual and status checks",
+        )
+
     def __init__(
         self,
         plan: Plan,
@@ -363,6 +369,16 @@ class CheckedWoodburyPair(_CheckedExecution):
         "tril",
         "verify",
     }
+
+    def _scope(self, root: int) -> tuple[str, str]:
+        system = _system(self._layout, joint=True)
+        promise = (
+            "positive definite base" if system.method == "chol" else "positive definite full matrix"
+        )
+        assumptions = f"{promise}, nonzero diagonal and exact factorization on success"
+        if root == system.solve:
+            assumptions += ", exact triangular solves"
+        return assumptions, "NumPy kernels, residual and status checks"
 
     def __init__(
         self,

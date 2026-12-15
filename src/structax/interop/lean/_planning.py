@@ -20,9 +20,10 @@ from ...rules import Rules
 from ...rules.library import select
 from ._bounds import VerifiedRun
 from ._checked import CheckerProtocolError, _CheckedProgram, checked_targets
+from ._guarantees import Guarantee
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class VerifiedPlan:
     """A checked executable and the observations that determined its selection.
 
@@ -68,12 +69,22 @@ class VerifiedPlan:
         answers = self.run(query).results
         return answers if isinstance(query, tuple) else answers[0]
 
+    @property
+    def guarantees(self) -> tuple[Guarantee, ...]:
+        return self._execution.guarantees
+
+    def __repr__(self) -> str:
+        return f"VerifiedPlan\n{self.explain()}"
+
     def explain(self) -> str:
         """Show the scope, costs, rejections and conditional optimality claim."""
         return (
             f"Checked forward diagonal outputs {list(self.outputs)}\n"
             "Exact rational checks of solution columns and product witnesses "
-            f"on up to {self.rational_entries} entries per call\n" + self.report.explain()
+            f"on up to {self.rational_entries} entries per call\n"
+            + self.report.explain()
+            + "\n"
+            + self._execution.explain()
         )
 
 

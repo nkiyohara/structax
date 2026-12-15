@@ -2,11 +2,10 @@
 
 import argparse
 import json
-import subprocess
 from dataclasses import asdict, dataclass, fields
+from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -224,14 +223,21 @@ def execute(checked, case):
         results = result if isinstance(result, tuple) else (result,)
         bounds = [None] * len(results)
     trust = ["Python translation, SSA binding, NumPy kernels, status and mask observations"]
+    if isinstance(checked, (lean.VerifiedPlan, lean.CheckedPlan)):
+        trust.append("Python extraction of returned bits and Fraction arithmetic")
     if isinstance(checked, (lean.CheckedWoodburySolve, lean.CheckedWoodburyPair)):
         trust.append("Residual metrics and tolerance share the execution implementation")
     if isinstance(checked, lean.CheckedWoodburyPair):
         method = ".lu" if case.name.endswith("LU") else ".chol"
         if f"def method : Method := {method}" not in checked.source:
             raise ValueError("Wrong shared factorization")
-    for i, (result, bound) in enumerate(zip(results, bounds, strict=True)):
+    for i, (result, bound, guarantee) in enumerate(
+        zip(results, bounds, checked.guarantees, strict=True)
+    ):
         output = outputs[i]
+        expected = lean.Guarantee.BOUND if bound is not None else lean.Guarantee.EXACT
+        if guarantee is not expected:
+            raise ValueError(f"Guarantee mismatch for {output}")
         premises = []
         source = checked.source
         if bound is not None:
@@ -296,45 +302,7 @@ def selection(case):
 
 def compile_export(proof):
     """Check complete declarations only. Compiling a symbolic gap cannot certify it."""
-    # Reject repeats before indexing by root. Each export has its own Lean file.
-    seen = set()
-    coverage = proof.coverage
-    for cert in proof.certificates:
-        if (
-            type(cert.root) is not int
-            or not 0 <= cert.root < coverage.roots
-            or cert.root in seen
-            or cert.declaration != f"plan_certificate_{cert.root}"
-        ):
-            raise ValueError(f"Invalid root declaration {cert.root}: {cert.declaration}")
-        seen.add(cert.root)
-    declarations = {c.root: c.declaration for c in coverage.end_to_end}
-    if not declarations:
-        return {}
-    audit = """
-open Lean
-run_cmd do
-  for decl in #[DECLS] do
-    unless (← getEnv).find? decl matches some (.thmInfo _) do
-      throwError "expected theorem {decl}"
-    for ax in ← collectAxioms decl do
-      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
-        throwError "unexpected dependency {ax}"
-  IO.println "export checked"
-""".replace("DECLS", ", ".join("``" + d for d in declarations.values()))
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "Export.lean"
-        path.write_text(proof.source + audit, encoding="utf8")
-        result = subprocess.run(
-            ["lake", "env", "lean", "-DwarningAsError=true", str(path)],
-            cwd=LEAN,
-            stdout=subprocess.PIPE,
-            text=True,
-            timeout=120,
-        )
-        if result.returncode or not result.stdout.rstrip().endswith("export checked"):
-            raise ValueError(f"Lean export failed: {result.stdout}")
-    return declarations
+    return proof.check(LEAN)
 
 
 def export(plan, count):
@@ -368,6 +336,46 @@ def export(plan, count):
         )
 
 
+def axes(case, route, record):
+    """The benchmark fixes the request before checking, independently of acceptance."""
+    requested = None
+    if route != "lean.prove":
+        needs_bound = route == "lean.plan" or case == "diagonal"
+        requested = lean.Guarantee.BOUND if needs_bound else lean.Guarantee.EXACT
+    runtime = record["runtime"]
+    bound = bool(runtime and runtime.get("bounds"))
+    return dict(
+        requested_guarantee=requested,
+        exact_accepted=record["accepted"],
+        execution_bound=bool(record["executed_binding"]),
+        bound_available=bound or bool(record.get("bound_export")),
+        bound_established=bound and all(b is not None for b in runtime["bounds"]),
+        assumptions=[*record["caller_assumptions"], *record["premises"]],
+        tcb_tier="IndependentlyChecked" if record["accepted"] else "Diagnostic",
+        fp_profile=f"NumPy {runtime['dtype']}" if runtime else None,
+        bound_direction="upper" if bound else None,
+        exactness="rational on returned bits"
+        if bound
+        else ("exact algebra" if record["accepted"] else None),
+        probability=None,
+    )
+
+
+AXES = (
+    "requested_guarantee",
+    "exact_accepted",
+    "execution_bound",
+    "bound_available",
+    "bound_established",
+    "assumptions",
+    "tcb_tier",
+    "fp_profile",
+    "bound_direction",
+    "exactness",
+    "probability",
+)
+
+
 def measure():
     rows = []
     with stx.use_backend("numpy"):
@@ -382,6 +390,7 @@ def measure():
             }
             for route, evidence in routes.items():
                 for i, (output, record) in enumerate(zip(outputs, evidence, strict=True)):
+                    record["caller_assumptions"] = case.assumptions
                     rows.append(
                         dict(
                             case=case.name,
@@ -393,7 +402,7 @@ def measure():
                             route=route,
                             objective="joint" if route == "lean.plan" else "forward",
                             derivative_scope="forward only, no reverse proof",
-                            caller_assumptions=case.assumptions,
+                            **axes(case.name, route, record),
                             **record,
                         )
                     )
@@ -402,6 +411,7 @@ def measure():
 
 
 ROW_FIELDS = {
+    *AXES,
     "case",
     "inputs",
     "max_dense_entries",
@@ -450,6 +460,15 @@ def validate_bound(record, kind):
         expected.add("forward_squared")
     if not isinstance(record, dict) or set(record) != expected:
         raise ValueError(f"Wrong fields for {kind.__name__}")
+    magnitudes = (
+        ("joint_backward", "residual_squared", "inverse_norm", "forward_squared")
+        if kind is lean.ColumnBounds
+        else ("norm_upper", "local_error", "error")
+    )
+    for name in magnitudes:
+        value = record[name]
+        if not isinstance(value, (Fraction, str, int)) or Fraction(value) < 0:
+            raise ValueError(f"Expected an exact nonnegative magnitude for {name}")
     for operand in record.get("operands", ()):
         validate_bound(operand, lean.ProductBound)
 
@@ -516,8 +535,12 @@ def validate(rows):
                 citation, kind, _ = DIAGONAL_EVIDENCE[row["output"]]
                 if row["citation"] != [citation]:
                     raise ValueError(f"Wrong citation {key}")
-                for bound in runtime["bounds"]:
+                for j, bound in enumerate(runtime["bounds"]):
                     validate_bound(bound, kind)
+                    if kind is lean.ColumnBounds and bound["column"] != j:
+                        raise ValueError(f"Wrong bound column {key}")
+                if len(runtime["bounds"]) != np.size(runtime["status"]):
+                    raise ValueError(f"Wrong column count {key}")
             if case == "pivoted":
                 np.testing.assert_array_equal(runtime["status"], [0, 2, 0])
             elif case == "update":
@@ -533,6 +556,13 @@ def validate(rows):
                 allowed.add("bounds")
             if set(runtime) != allowed:
                 raise ValueError(f"Unexpected or missing runtime fields {key}")
+        for field, value in axes(case, route, row).items():
+            if row[field] != value or (isinstance(value, bool) and row[field] is not value):
+                raise ValueError(f"Inconsistent {field} for {key}")
+        if accepted and not row["trust"]:
+            raise ValueError(f"Missing trust for {key}")
+        if executed and row["requested_guarantee"] == "bound" and not row["bound_established"]:
+            raise ValueError(f"Unfulfilled bound request for {key}")
     if expected:
         raise ValueError(f"Missing rows {sorted(expected)}")
 
@@ -546,11 +576,13 @@ def markdown(rows):
         "",
         "Generated and accepted refer to complete proofs. Binding identifies the frozen "
         "execution in JSON. Status 0 means OK and 2 means unresolved. An em dash means "
-        "no execution. A proof may cover the response to a failed column.",
+        "no applicable observation. A proof may cover the response to a failed column. "
+        "An offline bound obligation is available for audit only. Established means "
+        "the runtime checker confirmed every column in this sample.",
         "",
         "Case | Root | Output | Route | Checker | Generated | Accepted | Bound SSA | "
-        "Status | Error evidence or gap",
-        "---|---|---|---|---|---|---|---|---|---",
+        "Status | Error evidence or gap | " + " | ".join((*AXES, "trust")),
+        "|".join(["---"] * (11 + len(AXES))),
     ]
     for row in rows:
         run = row["runtime"]
@@ -580,6 +612,7 @@ def markdown(rows):
             bool(row["executed_binding"]),
             run["status"] if run else "—",
             detail,
+            *(row[key] if row[key] is not None else "—" for key in (*AXES, "trust")),
         ]
         lines.append(" | ".join(str(x).replace("|", r"\|").replace("\n", " ") for x in cells))
     lines.extend(
