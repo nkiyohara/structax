@@ -11,9 +11,9 @@ evidence, each with its own scope.
    execution. `Proof.coverage` says which roots are certified and which steps rest on
    a rule's theorem alone.
 2. Exact agreement of a frozen SSA program. `CheckedActions`, `CheckedWoodburySolve`,
-   `CheckedWoodburyPair`, `CheckedDiagonalSolve`, `CheckedPlan` and `plan` have Lean
-   prove, before execution, that the selected final program computes each requested
-   output of the query in exact arithmetic. Later calls run that frozen program.
+   `CheckedWoodburyPair`, `CheckedBlockSolve`, `CheckedDiagonalSolve`, `CheckedPlan` and
+   `plan` have Lean prove, before execution, that the selected final program computes
+   each requested output of the query in exact arithmetic. Later calls run that frozen program.
 3. Conditional runtime error bounds. `CheckedDiagonalSolve.run`, `CheckedPlan.run`
    and `VerifiedPlan.run` evaluate, in exact rational arithmetic on the inputs and
    outputs of one call, the premises of an implication that Lean proved before
@@ -25,8 +25,8 @@ with its statement and literature reference, and its answer is guarded at run ti
 the residual and status checks that `Result.status` reports.
 
 `plan`, `VerifiedPlan`, `CheckedPlan`, `CheckedDiagonalSolve`, `CheckedActions`,
-`CheckedWoodburySolve` and `CheckedWoodburyPair`, the typed SSA they check and the
-`structax.lean.evidence` record format are experimental in v0.4.0. Their scope,
+`CheckedWoodburySolve`, `CheckedWoodburyPair` and `CheckedBlockSolve`, the typed SSA
+they check and the `structax.lean.evidence` record format are experimental in v0.4.0. Their scope,
 signatures and formats may change.
 """
 
@@ -44,6 +44,7 @@ from ...planner.report import selected_steps
 from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
 from ...rules import Rule
 from ._actions import CheckedActions
+from ._block import CheckedBlockSolve
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
 from ._certificates import emit_certificates
 from ._checked import CheckedDiagonalSolve, CheckedPlan, _audit
@@ -424,6 +425,7 @@ __all__ = [
     "CertificateGap",
     "CertificateStep",
     "CheckedActions",
+    "CheckedBlockSolve",
     "CheckedDiagonalSolve",
     "CheckedPlan",
     "CheckedWoodburyPair",

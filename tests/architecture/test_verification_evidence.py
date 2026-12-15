@@ -40,7 +40,18 @@ def test_per_output_evidence(rows, tmp_path):
     script["validate"](rows)
     write(tmp_path, rows)
     script["check"](tmp_path, rows)
-    assert len(rows) == 42
+    assert len(rows) == 45
+    block = row(rows, "block", 0, "checked")
+    assert block["checker"] == "CheckedBlockSolve" and block["accepted"]
+    assert block["runtime"]["status"] == [0, 0, 0]
+    assert block["citation"] == ["Structax.IR.Block.Lower.sound"]
+    assert block["certificate"]["factorizations"] == 2
+    assert block["certificate"]["substitutions"] == 5
+    assert block["gaps"]["numerical_witnesses"] == block["premises"]
+    assert any("lowering" in item for item in block["gaps"]["trusted_lowering"])
+    for route in ("lean.plan", "lean.prove"):
+        other = row(rows, "block", 0, route)
+        assert other["accepted"] or other["gaps"]["open"]
     for case in ("LU", "Cholesky", "Comparator LU", "Comparator Cholesky"):
         solve, logdet = (row(rows, case, i, "checked") for i in range(2))
         assert solve["executed_binding"] == logdet["executed_binding"]
@@ -134,6 +145,12 @@ def test_require_measured_baseline(rows):
     refuse("Cholesky", 0, "checked", "Unexpected runtime failure", runtime={"status": [0, 2, 0]})
     refuse("update", 0, "checked", "Unexpected standalone", runtime={"status": [0, 3, 0]})
     refuse("actions", 0, "lean.prove", "Wrong execution route", executed_binding="copied")
+    block = row(rows, "block", 0, "checked")
+    hidden = dict(block["gaps"], numerical_witnesses=[])
+    refuse("block", 0, "checked", "Inconsistent gaps", gaps=hidden)
+    shared = deepcopy(block["certificate"])
+    shared["substitutions"] = 10
+    refuse("block", 0, "checked", "share two factorizations", certificate=shared)
     # A timeout or checker error must never be counted as unsupported.
     changed = deepcopy(rows)
     row(changed, "LU", 1, "lean.plan").update(

@@ -172,6 +172,20 @@ be inferred. Keep arrays out of layout metadata.
   positive-definite promise explicit on the LU route, since determinant
   sign alone cannot prove it. Comparator pins both joint queries and the
   conditional scope of their premises.
+* `Structax.IR.Factor` separates a factorization witness, the row map and
+  two triangular factors, from each substitution that reads it. The frozen
+  `PivotedSolve` splits definitionally into one of each, so the Woodbury
+  solve and both pairs consume the shared contract unchanged.
+* `CheckedBlockSolve` lowers a 2 × 2 block solve into one frozen program over
+  a start scope. The scope holds the five substitution results, the RHS row
+  blocks, zero padding and the identity. Bind each substitution to the guarded
+  copy and row map of its own LU, recover concatenated blocks only through
+  exact slices, and require residual terms to read slices of the returned
+  register. `Structax.IR.Block` keeps the Schur complement and elimination
+  identities with the plan. It checks both orientations against the original
+  block equation and checks that each use reads the checks of its factors.
+  A regular pivot factor is a premise. The Schur factor is only used for its
+  substitution.
 * Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
@@ -233,7 +247,7 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 | Path | Required evidence |
 |---|---|
 | Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. |
-| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve and both shared solve/logdet pairs. Bind the exact final program, including status, guard and mask for each output. |
+| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs and a 2 × 2 block solve through two shared factorizations. Bind the exact final program, including status, guard and mask for each output. |
 | Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
 
 Record one entry per requested public output and verification path. Keep

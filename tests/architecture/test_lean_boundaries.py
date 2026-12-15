@@ -593,6 +593,7 @@ def test_reviewed_emission_paths():
         ("_actions", "CheckedActions"),
         ("_woodbury", "CheckedWoodburySolve"),
         ("_woodbury", "CheckedWoodburyPair"),
+        ("_block", "CheckedBlockSolve"),
         ("_checked", "_CheckedProgram"),
         ("_checked", "CheckedPlan"),
         ("_checked", "CheckedDiagonalSolve"),
@@ -609,16 +610,18 @@ def test_reviewed_emission_paths():
         ("_product", "product_source", "_ssa_reader"),
         ("_actions", "_Lowering.__init__", "arithmetic"),
         ("_woodbury", "_Arithmetic.read", "arithmetic"),
+        ("_block", "_Lowering.read", "arithmetic"),
         *(
             (m, f"{checker}.__init__", call)
             for m, checker in (
                 ("_actions", "CheckedActions"),
                 ("_woodbury", "CheckedWoodburySolve"),
                 ("_woodbury", "CheckedWoodburyPair"),
+                ("_block", "CheckedBlockSolve"),
             )
             for call in ("_certify", "_ir_contract")
         ),
-        *((m, "_source", "checked") for m in ("_actions", "_woodbury")),
+        *((m, "_source", "checked") for m in ("_actions", "_woodbury", "_block")),
     }
     sources = {
         str(p.relative_to(PACKAGE).with_suffix("")): p.read_text() for p in PACKAGE.rglob("*.py")

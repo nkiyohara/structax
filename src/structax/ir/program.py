@@ -228,6 +228,9 @@ class Program:
     the scoped arithmetic instructions and the three output edges (guard,
     status, mask) to the original query at every column. The translation into
     that fragment and the numerical finiteness observations remain external.
+    A 2 × 2 block solve reads one factorization of a diagonal block and one of
+    its Schur complement in five substitutions. `Structax.IR.Block.Lower.sound`
+    and `Structax.IR.Block.Upper.sound` relate them to the original block system.
     """
 
     inputs: tuple[Value, ...]

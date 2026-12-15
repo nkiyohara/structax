@@ -145,7 +145,7 @@ def test_rules_and_signatures_have_readable_repr():
 
 
 def test_reject_unreviewed_lean_checker(monkeypatch):
-    monkeypatch.setattr(lean, "__all__", [*lean.__all__, "CheckedBlockSolve"])
+    monkeypatch.setattr(lean, "__all__", [*lean.__all__, "CheckedSchurSolve"])
     with pytest.raises(AssertionError):
         test_each_public_namespace_lists_exactly_its_curated_names("interop.lean")
 
@@ -157,6 +157,7 @@ def test_lean_interop_declares_all():
         "CertificateGap",
         "CertificateStep",
         "CheckedActions",
+        "CheckedBlockSolve",
         "CheckedDiagonalSolve",
         "CheckedPlan",
         "CheckedWoodburyPair",
@@ -750,6 +751,7 @@ CURATED = {
         "CertificateGap",
         "CertificateStep",
         "CheckedActions",
+        "CheckedBlockSolve",
         "CheckedDiagonalSolve",
         "CheckedPlan",
         "CheckedWoodburyPair",
