@@ -10,7 +10,6 @@ from ...errors import Unsupported
 from ...families.banded.direct import banded_lu
 from ...fields import array_leaves
 from ...ir import ask, guard, require
-from ...kernels.scans import semiseparable_scan
 from ...methods import CyclicReduction
 from ...operators import (
     Array,
@@ -72,6 +71,7 @@ from .algorithms import (
     _pack_expression,
     _packed_layout,
     _selected_diagonal,
+    _tridiagonal,
 )
 from .operators import BandedQ, BlockBanded, BlockBidiagonal, InverseBlocks, _cast
 
@@ -402,6 +402,13 @@ def selected_inverse_block_cyclic(query: DiagonalEntries | Entries) -> Array:
     )
 
 
+def _bidiagonal_root(form):
+    """The array root of A = L Lᴴ when L is block bidiagonal, else None."""
+    parts = factored_forms.sqrt_factor.parts(form)
+    root = parts[0] if parts is not None else None
+    return root if isinstance(root, BlockBidiagonal) and not root.structured else None
+
+
 @reduction(
     InverseBlocks,
     when=positive_definite,
@@ -415,29 +422,12 @@ def inverse_blocks_from_sqrt_factor(a: BlockBanded, forms: Any, offset: int):
 
     Each backward update preserves PSD by `Structax.ControlGramians.propagate_posSemidef`.
     """
-    (root,) = factored_forms.sqrt_factor.parts(forms[0])
-    if not isinstance(root, BlockBidiagonal) or root.structured or abs(offset) > 1:
+    root = _bidiagonal_root(forms[0])
+    if root is None or abs(offset) > 1:
         raise Unsupported("selected covariance recurrence requires a bidiagonal array root")
-    pivots, below = root.diagonal, root.off_diagonal
-    width = pivots.shape[-1]
-    unit = k.eye(n=width, dtype=pivots.dtype)
-
-    def step(next_cov, pivot, off):
-        inverse = k.solve_triangular(pivot, unit, lower=True)
-        gain = -k.conj(k.transpose(k.matmul(off, inverse)))
-        cross = k.matmul(gain, next_cov)
-        covariance = k.matmul(k.conj(k.transpose(inverse)), inverse) + k.matmul(
-            cross, k.conj(k.transpose(gain))
-        )
-        return covariance, covariance, cross
-
-    zero = k.zeros((width, width), dtype=pivots.dtype, like=pivots)
-    _, covariance, cross = semiseparable_scan(
-        step, zero, k.flip(pivots), k.flip(k.pad(below, after=1))
-    )
+    covariance, upper = algorithms.selected_covariances(root.diagonal, root.off_diagonal)
     if offset == 0:
-        return k.flip(covariance)
-    upper = k.flip(cross)[:-1]
+        return covariance
     return upper if offset == 1 else k.conj(k.moveaxis(upper, source=-1, destination=-2))
 
 
@@ -509,6 +499,30 @@ def selected_inverse_entries(a: Product) -> Array:
     return guard(k.concatenate(tuple(row[None] for row in rows)), valid, right.index_status())
 
 
+def _bidiagonal_scan_parts(query, original):
+    """Root, covariance and dtype for the linear-time differential, or None.
+
+    The derivative sees A through its held form. A block bidiagonal root L with
+    A = L Lᴴ supplies every Schur complement, so the selected covariance recurrence
+    can be linearized directly instead of solving with whole unit block columns.
+    """
+    root = _bidiagonal_root(query.operator)
+    source = original.operator
+    if root is None or abs(query.offset) > 1 or not _is_tridiagonal(source):
+        return None
+    covariance, _ = algorithms.selected_covariances(root.diagonal, root.off_diagonal)
+    return root, covariance, working_precision(source)
+
+
+def _stacked_tridiagonal(operator, dtype):
+    return k.concatenate(_tridiagonal(operator, dtype))
+
+
+def _offset_index(offset):
+    """Position of an offset in the (diagonal, upper, lower) blocks of the scans."""
+    return (0, 1, -1).index(offset)
+
+
 def _inverse_block_columns(query, original):
     a = query.operator
     source = original.operator
@@ -522,7 +536,19 @@ def _inverse_block_columns(query, original):
 
 @tangent(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
 def inverse_blocks_tangent(query, value, d, *, original):
-    """Differentiate A X = E on each requested block column."""
+    """Differentiate the selected blocks of A⁻¹ along dA.
+
+    With a block bidiagonal root this linearizes the Schur and covariance scans in
+    O(T b³). Other factors differentiate A X = E on each requested block column.
+    """
+    parts = _bidiagonal_scan_parts(query, original)
+    if parts is not None:
+        root, covariance, dtype = parts
+        direction = d(lambda q: _stacked_tridiagonal(q.operator, dtype))
+        blocks = algorithms.selected_covariance_tangent(
+            root.diagonal, root.off_diagonal, covariance, direction
+        )
+        return blocks[_offset_index(query.offset)]
     width = int(original.operator.bands[0].shape[1])
     blocks = []
     for start, columns in _inverse_block_columns(query, original):
@@ -534,7 +560,30 @@ def inverse_blocks_tangent(query, value, d, *, original):
 
 @derivative(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
 def inverse_blocks_pullback(query, value, cotangent, *, original):
-    """Transpose the selected inverse equation using adjoint block solves."""
+    """Transpose the selected inverse variation.
+
+    With a block bidiagonal root the transposed scans give the block cotangent of the
+    tridiagonal band in O(T b³). Other factors use adjoint block column solves.
+    """
+    parts = _bidiagonal_scan_parts(query, original)
+    if parts is not None:
+        root, covariance, dtype = parts
+        count, width = int(covariance.shape[0]), int(covariance.shape[-1])
+        seeds = [
+            k.zeros((n, width, width), dtype=dtype, like=covariance)
+            for n in (count, count - 1, count - 1)
+        ]
+        seeds[_offset_index(query.offset)] = k.astype(cotangent, dtype=dtype)
+        weights = k.concatenate(
+            algorithms.selected_covariance_adjoint(
+                root.diagonal, root.off_diagonal, covariance, tuple(seeds)
+            )
+        )
+
+        def pairing(operator):
+            return k.real(k.sum(k.conj(weights) * _stacked_tridiagonal(operator, dtype)))
+
+        return Pullback({}, pairing)
     width = int(original.operator.bands[0].shape[1])
     fixed = []
     for t, (start, columns) in enumerate(_inverse_block_columns(query, original)):

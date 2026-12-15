@@ -62,6 +62,41 @@ def _sparse_selected(lower, upper, rows, ptr, *, kind, unit, work, depth):
     """Compute inverse entries on the filled factor pattern in reverse order."""
 
 
+def _selected_variation_result(lower, upper, inverse, below, above, rows, ptr, **_):
+    return (below.shape, below.dtype), (above.shape, above.dtype)
+
+
+def _selected_variation_work(lower, upper, inverse, below, above, rows, ptr, *, work, depth, **_):
+    # Both sweeps visit every pair of later neighbors once, as elimination does.
+    return (40 + 8 * depth) * work + 16 * lower.shape[0]
+
+
+def _selected_variation_memory(lower, upper, inverse, below, above, rows, ptr, **_):
+    return 4 * below.shape[0]
+
+
+@k.kernel(
+    result=_selected_variation_result,
+    flops=_selected_variation_work,
+    memory=_selected_variation_memory,
+)
+def _sparse_selected_tangent(
+    lower, upper, inverse, below, above, rows, ptr, *, kind, unit, work, depth
+):
+    """Linearize Hermitian elimination and selected inversion on the filled pattern."""
+
+
+@k.kernel(
+    result=_selected_variation_result,
+    flops=_selected_variation_work,
+    memory=_selected_variation_memory,
+)
+def _sparse_selected_adjoint(
+    lower, upper, inverse, below, above, rows, ptr, *, kind, unit, work, depth
+):
+    """Transpose the linearized elimination and selected inversion on the filled pattern."""
+
+
 @k.kernel(
     result=lambda values, w, alpha, rows, ptr, touched, **_: (
         (values.shape, values.dtype),
@@ -115,6 +150,8 @@ KERNELS = Kernels(
     _sparse_eliminate,
     _sparse_substitute,
     _sparse_selected,
+    _sparse_selected_tangent,
+    _sparse_selected_adjoint,
     _sparse_update,
     _sparse_qr_factor,
     _sparse_qr_apply,
