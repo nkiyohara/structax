@@ -233,6 +233,11 @@ class Limits:
                 raise ValueError(f"Limits.{name} must be a nonnegative integer")
             object.__setattr__(self, name, int(value))
 
+    def admits(self, rule) -> bool:
+        """Whether the stability tier admits this rule. Saturation and search both
+        ask before applying it, so a refused rule never shadows a permitted path."""
+        return self.stability != "unsquared" or not getattr(rule, "squares_condition", False)
+
     def dense_entry_limit(self, inputs, *, dimension=0) -> int:
         """The most entries a formed matrix may have: `max_dense_entries` when it is set, otherwise
         the largest input array or queried vector dimension."""

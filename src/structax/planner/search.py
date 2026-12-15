@@ -311,7 +311,7 @@ _STABILITY_OPTION = "limits=stx.Limits(stability='any') admits κ² routes"
 
 def _stability_refusal(rule, limits):
     """Exclude a route whose error grows with κ² when the request forbids it."""
-    if rule is not None and rule.squares_condition and limits.stability == "unsquared":
+    if rule is not None and not limits.admits(rule):
         return (
             f"{rule.name} squares the condition number (κ²), which "
             "Limits(stability='unsquared') excludes"

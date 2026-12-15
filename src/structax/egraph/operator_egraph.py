@@ -143,6 +143,7 @@ class OperatorEGraph:
         self._lift_edges: list[list[tuple[int, tuple[RewriteStep, ...]]]] = []
         self._memo: dict = {}
         self._rewrites: Rules | None = None
+        self._limits: Limits | None = None
         self._pending: OrderedDict[int, None] = OrderedDict()
         self._tried: set[tuple[int, Rule]] = set()
         self._structural: set[tuple[int, Rule]] = set()
@@ -195,6 +196,7 @@ class OperatorEGraph:
         other = self.lookup_index()
         other.complete = self.complete
         other._rewrites = self._rewrites
+        other._limits = self._limits
         other._pending = self._pending.copy()
         other._tried = self._tried.copy()
         other._structural = self._structural.copy()
@@ -1009,6 +1011,9 @@ class OperatorEGraph:
         op = self._terms[i].operator
         inputs = None
         for rule in self._rewrites.saturation_rules_for(type(op)):
+            if self._limits is not None and not self._limits.admits(rule):
+                # Never union through a refused rule: it would hide permitted paths.
+                continue
             needed = (rule.when,) if isinstance(rule.when, Property) else rule.when
             if (i, rule) in self._tried or not all(
                 prop in self._evidence[self.find(i)] for prop in needed
@@ -1059,7 +1064,9 @@ class OperatorEGraph:
 
     def saturate(self, rules: Rules, limits: Limits) -> None:
         """Start or continue saturation, sharing the budget with subsequent lookups."""
-        if self._rewrites != rules:
+        if self._rewrites != rules or (
+            self._limits is not None and self._limits.stability != limits.stability
+        ):
             self._running = None
             self._tried.clear()
             self._structural.clear()
@@ -1069,6 +1076,7 @@ class OperatorEGraph:
             self._incidence = Meter(limits.search_budget)
             self._budget = limits.search_budget
             self._rewrites = rules
+            self._limits = limits
             self._lift_exhausted = False
         elif self._budget != limits.search_budget:
             if limits.search_budget > self._budget:

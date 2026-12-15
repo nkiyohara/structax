@@ -17,9 +17,9 @@ from structax.errors import RuleDefinitionError, Unsupported
 from structax.generic import closure
 from structax.ir.runtime import requested_mode, validate_target
 from structax.limits import STABILITY_TIERS
-from structax.operators import Dense, Diagonal
+from structax.operators import BlockDiagonal, Dense, Diagonal
 from structax.operators.expressions import Product
-from structax.queries import Apply
+from structax.queries import Apply, Trace
 from structax.rules import reduction, rewrite
 
 ALL = ("eager", "compiled", "batched", "differentiated")
@@ -465,3 +465,51 @@ def test_unsquared_tier_refuses_kappa_squared_rewrites():
         stable = stx.plan(query, rules=rules, limits=stx.Limits(stability="unsquared"))
         assert marked not in stable.rules_used
         np.testing.assert_allclose(stable(query), np.log(2.0 * 3 * 4 * 5 * 1 * 2))
+
+
+@rewrite(squares_condition=True)
+def marked_unwrap(a: Product):
+    if len(a.factors) == 1 and isinstance(a.factors[0], BlockDiagonal):
+        if len(a.factors[0].blocks) == 1:
+            yield a.factors[0].blocks[0]
+
+
+@rewrite()
+def single_factor(a: Product):
+    if len(a.factors) == 1:
+        yield a.factors[0]
+
+
+@rewrite()
+def single_block(a: BlockDiagonal):
+    if len(a.blocks) == 1:
+        yield a.blocks[0]
+
+
+@reduction(Trace, where=lambda a: all(isinstance(b, Dense) for b in a.blocks))
+def scalar_blocks(a: BlockDiagonal):
+    return sum(b.matrix[0, 0] for b in a.blocks)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        (single_factor, single_block),
+        (marked_unwrap, single_factor, single_block),
+        (single_factor, single_block, marked_unwrap),
+    ],
+    ids=["unmarked", "marked-first", "marked-last"],
+)
+def test_refused_rewrite_never_shadows_a_permitted_path(order):
+    with stx.use_backend("numpy"):
+        a, b = (stx.dense(np.array([[v]])) for v in (2.0, 3.0))
+        query = stx.trace(BlockDiagonal((Product((BlockDiagonal((a,)),)), b)))
+        rules = stx.Rules((*order, scalar_blocks))
+        unsquared = stx.Limits(stability="unsquared")
+        # Saturation skips the marked rule in every registration order.
+        plan = stx.plan(query, rules=rules, limits=unsquared)
+        assert plan(query) == 5
+        assert marked_unwrap not in plan.rules_used
+        assert all(step.rule is not marked_unwrap for step in plan.rewrite_steps)
+        # Allowed: the default tier may still use it.
+        assert stx.plan(query, rules=rules)(query) == 5
