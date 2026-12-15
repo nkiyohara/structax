@@ -11,7 +11,8 @@ from ...errors import Unsupported
 from ...ir import Builder, Output, Program, Value
 from ...ir.layout import InputLayout, bind_inputs
 from ._kernel import Factors, Graph, require
-from ._templates import let_body, status_reader
+from ._status import Site, status_lowering
+from ._templates import let_body
 from ._tensor import _shape
 
 
@@ -142,28 +143,15 @@ def _signals(graph: Graph, sites: dict[str, Value], output: ResultGates) -> str:
     guarded, reported, mask = output.guarded, output.reported, output.mask
     columns = _shape(guarded)[1:]
 
+    def site(v: Value) -> Site | None:
+        name = codes.get(v)
+        if name is None:
+            return None
+        flag = "t." + {"finiteSolve": "finite", "upper": "pivots"}.get(name, name)
+        return Site(flag, output.prior if name == "finiteSolve" else None)
+
     lines: list[str] = []
-
-    def lower(v: Value) -> str:
-        require(
-            _shape(v) in ((), columns)
-            and v.per_column == bool(v.shape)
-            and v.dtype == np.dtype("int32"),
-            "a scalar or column status",
-        )
-        if v not in codes:
-            lhs, rhs = graph.read(v, "maximum", 2)
-            require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
-            term = f"max {status(lhs)} {status(rhs)}"
-        else:
-            name = codes[v]
-            flag = "t." + {"finiteSolve": "finite", "upper": "pivots"}.get(name, name)
-            if name == "finiteSolve":
-                flag = f"(if {status(output.prior)} = 0 then {flag} else true)"
-            term = f"if {flag} then 0 else 2"
-        return term
-
-    status = status_reader(lines, lower)
+    status = status_lowering(graph, columns, site, lines)
     require(_shape(mask) == _shape(reported) == columns, "column status and mask")
     guard = status(guarded.guards[0])
     for code in guarded.guards[1:]:

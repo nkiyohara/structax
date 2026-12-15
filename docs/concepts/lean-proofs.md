@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 931 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 923 cite one of the 664 theorems in the Structax library under `lean/`, and
+Of these, 923 cite one of the 676 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -290,7 +290,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-664
+676
 ```
 
 ### Theorems cited by a plan
@@ -704,6 +704,29 @@ to the norm inequality above, including when both sides vanish.
   $\|y-x\|_2^2$ by $\|D^{-1}\|_2^2\|r\|_2^2$. Squared values avoid rounding
   a square root. Converting these fractions to floats can lose this property.
 
+`Structax.IR.MBridge.solve_bounds` derives the same frozen statement from a
+separate query boundary. `compose` joins two independent facts on one
+column. Exact agreement on success relates the coefficient and the RHS of the
+original inputs to the exact entries of the returned register. The rational
+test on the returned bits supplies the rest. Neither fact implies the other.
+`accepted_alone` shows that the test without agreement cannot bound the
+distance to an exact value. Every checked solve and product proves its frozen
+bound both directly and through the bridge, so both paths share one
+independent specification. `Structax.IR.MBridge.Solve` instantiates the
+boundary with a program in `Structax.IR`. The reciprocal kernel in
+`Structax.IR.DiagonalKernel` is bound ahead of the inputs, and its exact
+equation is a premise only when the divisor check passes. The guarded kernel
+discharges that premise itself. `guarantees_of_check` therefore needs only the
+decided program check, the status and the rational test.
+
+The bridge runs at every size through one plan of `Structax.IR`: the kernel
+register times the RHS, accepted by `Structax.IR.sound`. It takes only the
+status half of the frozen contract (`Solve.Accepts.of_solves`) and the
+emitted `kernel` theorem. That theorem says that the executed value is the
+reciprocal of the coefficient times the RHS on rows that pass the divisor
+test. The solving equation itself comes from `Program.run`, `IR.Agrees` and
+the kernel contract.
+
 The general real and complex perturbation theorems also cover RHS-only
 and matrix-only changes. A relative RHS tolerance of $1/8$ can require
 a relative matrix change of $1/7$ for $A=b=1$ and $y=7/8$.
@@ -764,6 +787,14 @@ $$
 $$
 
 A shared square uses the same observation twice in this formula.
+`Structax.IR.MBridge.product_bounds` derives the frozen product statement
+through `compose_product`. The observed transfer holds for any status, and
+`transfer_alone` shows that it says nothing about the query value without
+exact agreement on success. That agreement comes from the term lowered into
+`Structax.IR`, with one multiplication per product node. The diagonal and
+reciprocal kernel registers of each slot are its inputs. `Structax.IR.sound`
+accepts the lowered term against the factor list of the query. The bridge
+does not use `CheckedProduct.Term.exact_eq_target`.
 The execution checks the returned vector against the observed root.
 Missing or nonfinite evidence invalidates every dependent result. An upper
 bound may be large even when the status is `OK`. The product contract sets

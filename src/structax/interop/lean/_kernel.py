@@ -35,6 +35,14 @@ def _static(ins: Instruction, attrs: dict[str, object]) -> bool:
     return len(ins.static) == len(attrs) and _exact(dict(ins.static), attrs)
 
 
+def _nan(ins: Instruction | None, dtype: object) -> bool:
+    """A NaN literal of exactly this dtype, with no other static arguments."""
+    if ins is None or ins.op != "constant":
+        return False
+    value = dict(ins.static).get("value")
+    return type(value) is float and isnan(value) and _static(ins, {"dtype": dtype, "value": value})
+
+
 def _same_call(a: Instruction, b: Instruction) -> bool:
     if a.op != b.op or len(a.inputs) != len(b.inputs) or len(a.outputs) != len(b.outputs):
         return False
