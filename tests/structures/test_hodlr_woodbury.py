@@ -212,6 +212,118 @@ def test_deep_singular_core_is_refused():
         rejected(a)
 
 
+STRICT = stx.Limits(max_dense_entries=0)
+
+
+def refused_without_residuals(a):
+    rejected(a, limits=STRICT)
+    n = a.shape[0]
+    with np.errstate(all="ignore"):
+        for query in (
+            stx.solve(a, np.stack((np.ones(n), np.zeros(n)), axis=1)),
+            stx.solve(a.H, np.ones(n)),
+            stx.slogdet(a),
+            stx.logabsdet(a),
+        ):
+            result = stx.results(query, limits=STRICT, verify_residuals=False)
+            assert np.all(result.status == stx.Status.UNRESOLVED), (query, result)
+            value = result.value if isinstance(result.value, tuple) else (result.value,)
+            assert all(np.all(np.isnan(v)) for v in value), query
+
+
+def agrees(a, dense):
+    n = len(dense)
+    for verify in (True, False):
+        for query, reference in (
+            (stx.solve(a, np.arange(1.0, n + 1)), np.linalg.solve(dense, np.arange(1.0, n + 1))),
+            (stx.slogdet(a), np.linalg.slogdet(dense)),
+            (stx.logabsdet(a), np.linalg.slogdet(dense)[1]),
+        ):
+            result = stx.results(query, limits=STRICT, verify_residuals=verify)
+            assert result.ok, (query, result)
+            np.testing.assert_allclose(result.value, reference, rtol=1e-8)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_dependent_rows_of_unequal_scale_in_a_leaf(first):
+    # Row one is exactly 49 times row three, but elimination rounds 1/49.
+    leaf = np.array([[49.0, 49.0, 0.0], [0.0, 1e-7, 1.0], [1.0, 1.0, 0.0]])
+    zero = np.zeros((3, 1))
+    with stx.use_backend("numpy"):
+        for shift in (0.0, 1.0):
+            block = leaf.copy()
+            block[2, 1] += shift
+            d, e = (block, np.eye(3)) if first else (np.eye(3), block)
+            a, dense = coupled(d, e, zero, zero, zero, zero)
+            agrees(a, dense) if shift else refused_without_residuals(a)
+
+
+def cancelling_core(size, middle):
+    """A sibling pair over identity leaves whose core has determinant 1 − `middle`."""
+    e = np.array([[1.0], [0.0], [0.0]])
+    v = np.array([[size], [middle], [-size]])
+    return coupled(np.eye(3), np.eye(3), np.ones((3, 1)), e, e, v)
+
+
+def test_core_lost_to_cancellation_is_refused_by_every_consumer():
+    with stx.use_backend("numpy"):
+        refused_without_residuals(cancelling_core(2.0**54, 1.0)[0])
+        agrees(*cancelling_core(2.0**10, 3.0))
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_core_lost_to_cancellation_below_the_root(depth):
+    with stx.use_backend("numpy"):
+        for size, middle in ((2.0**54, 1.0), (2.0**10, 3.0)):
+            part, dense = cancelling_core(size, middle)
+            blocks, levels = list(part.diagonal_blocks), [list(part.off_diagonal[0])]
+            for _ in range(depth):
+                count = len(blocks)
+                blocks = [np.eye(3)] * count + blocks
+                # Regular siblings come first, so the failing pair is the last child.
+                flat = [np.zeros((3 * 2**i, 1)) for i in range(len(levels))]
+                levels = [[((z, z), (z, z))] * len(x) + x for x, z in zip(levels, flat)]
+                wide = np.zeros((3 * count, 1))
+                levels.append([((wide, wide), (wide, wide))])
+                eye = np.eye(len(dense))
+                empty = np.zeros_like(dense)
+                dense = np.block([[eye, empty], [empty, dense]])
+            a = hodlr(tuple(blocks), tuple(map(tuple, levels)))
+            if middle == 1.0:
+                refused_without_residuals(a)
+            else:
+                agrees(a, dense)
+
+
+@pytest.mark.parametrize("complex_values", [False, True])
+def test_exactly_singular_integer_trees_are_never_accepted(complex_values):
+    # The null vector is an integer vector of the whole matrix, so the failure can appear
+    # in the sibling core while both leaves are regular.
+    rng = np.random.default_rng(31)
+
+    def draw(shape):
+        x = rng.integers(-5, 6, size=shape).astype(float)
+        return x + 1j * rng.integers(-5, 6, size=shape) if complex_values else x
+
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        for _ in range(25):
+            e, u, p, q = draw((3, 3)), draw((3, 1)), draw((3, 1)), draw((3, 1))
+            x, y = draw((3,)), draw((3,))
+            x[0] = 1.0
+            v = draw((3, 1))
+            # Choose the first columns of both leaves so that M [x; y] = 0 exactly.
+            d = draw((3, 3))
+            d[:, 0] = -(d[:, 1:] @ x[1:] + u[:, 0] * np.vdot(v, y))
+            y[0] = 1.0
+            d[:, 0] = -(d[:, 1:] @ x[1:] + u[:, 0] * np.vdot(v, y))
+            e[:, 0] = -(e[:, 1:] @ y[1:] + p[:, 0] * np.vdot(q, x))
+            a, dense = coupled(d, e, u, v, p, q)
+            assert not np.any(dense @ np.concatenate((x, y)))
+            for query in (stx.solve(a, np.ones(6)), stx.slogdet(a)):
+                result = stx.results(query, limits=STRICT, verify_residuals=False)
+                assert result.status == stx.Status.UNRESOLVED, (dense, result)
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex128])
 def test_ill_conditioned_leaf_has_no_false_success(dtype):
     """Sweep a leaf towards singularity inside a well conditioned matrix."""

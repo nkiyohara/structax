@@ -232,6 +232,126 @@ def test_one_factorization_per_constraint_is_shared():
         assert all(result.ok for result in plan.results(query))
 
 
+def constraint_queries(op, rhs):
+    inverse = stx.inv(op)
+    return (
+        stx.solve(op, rhs),
+        stx.solve(op.H, rhs),
+        stx.slogdet(op),
+        stx.logabsdet(op),
+        stx.diagonal(inverse),
+        stx.trace(inverse),
+        stx.apply(inverse, np.eye(len(rhs))),
+    )
+
+
+def hidden_null_vector(shift=0.0):
+    """A matrix with an exact null vector that has zero inner product with the starting
+    vectors of a 1-norm condition estimate, while elimination leaves nonzero pivots."""
+    v = np.array([0.0, 1.0, 1.0, -1.0, -1.0])
+    b = 11 * (np.eye(5) - np.outer(v, v) / 4)
+    b[0, 0] = 1 / 8
+    assert not np.any(b @ v)
+    return b + shift * np.eye(5), v
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("leading", [True, False])
+@pytest.mark.parametrize("which", ["b", "c"])
+@pytest.mark.parametrize("zero", [False, True])
+@pytest.mark.parametrize("phase", [1.0, 1j])
+def test_hidden_null_vector_is_refused(verify, leading, which, zero, phase):
+    b, v = hidden_null_vector()
+    c = np.eye(5)
+    if which == "c":
+        b, c = c, b
+    a = None if zero else np.diag([1.0, 0, 0, 0, 0])
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        op = system(a, c * phase, b * phase, leading=leading)
+        for query in constraint_queries(op, np.concatenate((v, v))):
+            result = stx.results(
+                query, limits=stx.Limits(max_dense_entries=25), verify_residuals=verify
+            )
+            assert np.all(result.status == stx.Status.UNRESOLVED), (query, result)
+            value = result.value if isinstance(result.value, tuple) else (result.value,)
+            assert all(np.all(np.isnan(x)) for x in value), query
+
+
+@pytest.mark.parametrize("leading", [True, False])
+@pytest.mark.parametrize("swapped", [False, True])
+def test_shifted_null_vector_is_solved(leading, swapped):
+    b, v = hidden_null_vector(1.0)
+    c = np.eye(5)
+    if swapped:
+        b, c = c, b
+    a = np.diag([1.0, 0, 0, 0, 0])
+    full, rhs = assemble(a, c, b, leading=leading), np.concatenate((v, v))
+    inverse = np.linalg.inv(full)
+    expected = (
+        inverse @ rhs,
+        inverse.T @ rhs,
+        np.linalg.slogdet(full),
+        np.linalg.slogdet(full)[1],
+        np.diagonal(inverse),
+        np.trace(inverse),
+        inverse,
+    )
+    with stx.use_backend("numpy"):
+        op = system(a, c, b, leading=leading)
+        for query, reference in zip(constraint_queries(op, rhs), expected, strict=True):
+            value, plan = answer(query, stx.Limits(max_dense_entries=25))
+            assert plan.relied_on == ()
+            np.testing.assert_allclose(value, reference, atol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex128])
+def test_exactly_singular_integer_constraints_are_never_accepted(dtype):
+    # Small integers make the dependence exact, while elimination rounds its pivots.
+    rng = np.random.default_rng(29)
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        for trial in range(25):
+            b = rng.integers(-9, 10, size=(5, 5)).astype(dtype)
+            if np.dtype(dtype).kind == "c":
+                b += 1j * rng.integers(-9, 10, size=(5, 5))
+            b[:, 4] = b[:, :4] @ rng.integers(-3, 4, size=4)
+            b[:, 1] *= 2.0 ** rng.integers(-20, 21)
+            b[2] *= 2.0 ** rng.integers(-20, 21)
+            op = system(None, np.eye(5, dtype=dtype), b, leading=bool(trial % 2))
+            for query in (stx.solve(op, np.ones(10, dtype)), stx.slogdet(op)):
+                result = stx.results(
+                    query, limits=stx.Limits(max_dense_entries=25), verify_residuals=False
+                )
+                assert result.status == stx.Status.UNRESOLVED, (trial, b)
+
+
+def test_structured_constraints_are_certified_from_their_factors():
+    # No constraint of order 16 is formed. Its inverse would hold 256 entries.
+    small = np.array([[2.0, 1.0], [0.0, 3.0]])
+    regular = stx.kron(stx.dense(np.eye(4) + 0.1), stx.diag(np.arange(1.0, 5.0)))
+    limits = stx.Limits(max_dense_entries=64, max_column_loops=0)
+    rhs = np.ones(32)
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        for last, ok in ((small, True), (np.ones((2, 2)), False)):
+            blocks_ = stx.block_diag(*(stx.dense(small) for _ in range(7)), stx.dense(last))
+            op = stx.block([[None, regular], [blocks_, None]])
+            for query in (stx.solve(op, rhs), stx.slogdet(op)):
+                result = stx.results(query, limits=limits)
+                assert bool(result.ok) is ok, result
+
+
+def test_a_constraint_too_large_to_certify_is_not_planned():
+    with stx.use_backend("numpy"):
+        lower = stx.diag(np.arange(1.0, 17.0)) + stx.low_rank(np.ones((16, 1)))
+        op = stx.block([[None, stx.identity(16)], [lower, None]])
+        query = stx.solve(op, np.ones(32))
+        with pytest.raises(stx.PlanningError):
+            stx.plan(query, limits=stx.Limits(max_dense_entries=64, max_column_loops=0))
+        value, plan = answer(query, stx.Limits(max_dense_entries=256, max_column_loops=0))
+        assert RULES & names(plan)
+        full = np.diag(np.arange(1.0, 17.0)) + 1
+        np.testing.assert_allclose(value[:16], np.linalg.solve(full, np.ones(16)), atol=1e-12)
+
+
 def test_the_route_wins_over_a_whole_factorization():
     # A limit that admits the whole matrix also admits dense LU, which is cheaper only
     # for very small blocks.

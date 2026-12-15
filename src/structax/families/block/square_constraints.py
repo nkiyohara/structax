@@ -1,6 +1,6 @@
 """Saddle-point matrices [[A, C], [B, 0]] eliminated through square constraint blocks.
 
-Every rule here refuses a constraint that is singular to working precision. A promised
+Every rule here certifies that both constraints are invertible. A promised
 positive definite A can instead select its Schur complement, and a formation limit that
 admits the whole matrix can select dense LU. Those routes keep their own checks, and
 dense LU accepts any answer with a small backward error."""
@@ -9,19 +9,33 @@ from typing import Any, cast
 
 from ... import kernels
 from ...calculus.blocks import diagonal_block_parts
-from ...checks import pivot_tolerance
+from ...calculus.regularity import certified_regular
+from ...errors import Unsupported
 from ...ir import ask, guard, require
-from ...methods import HagerHigham
-from ...operators import Block, Inverse, Operator, Zero, inv
+from ...ir.trace import current
+from ...operators import (
+    Block,
+    BlockDiagonal,
+    Dense,
+    Diagonal,
+    Inverse,
+    Kronecker,
+    Operator,
+    Zero,
+    inv,
+)
+from ...operators.capabilities import is_scalar_triangular
 from ...queries import (
     Apply,
     DiagonalEntries,
     Query,
     SLogDet,
     apply,
-    rcond,
+    dense_entries,
+    diagonal,
     slogdet,
     solve,
+    working_precision,
 )
 from ...rules.core import reduction
 from ...rules.forwarding import as_original
@@ -47,12 +61,29 @@ def _parts(a: Operator) -> tuple[Operator, Operator, Operator, bool] | None:
     return (upper, lower, last, False) if isinstance(first, Zero) else None
 
 
-def _regular(part: Operator) -> Array:
-    """`OK` while the reciprocal 1-norm condition number of a constraint stays above
-    rounding level. A backward-stable solve cannot see this loss. The estimate reuses
-    the factors of `part`. It can only overestimate the reciprocal, up to rounding."""
-    estimate = cast(Array, ask(rcond(part, ord=1, method=HagerHigham())))
-    return require(estimate > pivot_tolerance(int(part.shape[0]), estimate.dtype))
+def _regular(part: Operator) -> tuple[Array, ...]:
+    """Statuses that are `OK` only for an invertible constraint.
+
+    Stored triangular entries decide it exactly, and direct sums and Kronecker products
+    reduce to their factors. Any other constraint needs its inverse, which reuses the
+    factors of `part`, to certify it. A condition estimate can miss a singular matrix, so
+    a constraint that is too large to form is not eliminated here."""
+    if part.intrinsic_unitary:
+        return ()
+    if isinstance(part, BlockDiagonal | Kronecker):
+        pieces = part.blocks if isinstance(part, BlockDiagonal) else part.factors
+        if all(p.shape[0] == p.shape[1] for p in pieces):
+            return tuple(status for p in pieces for status in _regular(p))
+    if isinstance(part, Diagonal) or is_scalar_triangular(part):
+        entries = cast(Array, ask(diagonal(part)))
+        return (require(kernels.all(kernels.isfinite(entries) & (kernels.abs(entries) > 0))),)
+    n, limit = int(part.shape[0]), current().dense_entry_limit
+    if not isinstance(part, Dense) and limit is not None and n * n > limit:
+        raise Unsupported("certifying a square constraint block needs its dense entries")
+    dtype = working_precision(part)
+    inverse = ask(solve(part, kernels.eye(n=n, dtype=dtype)))
+    matrix = kernels.astype(cast(Array, ask(dense_entries(part))), dtype=dtype)
+    return (require(certified_regular(matrix, inverse)),)
 
 
 @reduction(
@@ -85,7 +116,7 @@ def solve_square_constraints(a: Inverse, vector: Array) -> Array:
         tail, head = substitute(upper, lower, top, bottom)
     _, dtype = apply(a, vector).output_spec(frozenset())
     result = kernels.concatenate((as_original(head, dtype), as_original(tail, dtype)))
-    return guard(result, _regular(upper), _regular(lower))
+    return guard(result, *_regular(upper), *_regular(lower))
 
 
 @reduction(
@@ -107,7 +138,7 @@ def slogdet_square_constraints(a: Block) -> tuple[Array, Array]:
     if int(upper.shape[0]) * int(lower.shape[0]) % 2:
         phase = -phase
     (_, sign), (_, log) = slogdet(a).output_spec(frozenset())
-    statuses = _regular(upper), _regular(lower)
+    statuses = *_regular(upper), *_regular(lower)
     return (
         guard(as_original(phase, sign), *statuses),
         guard(as_original(magnitude + other, log), *statuses),
@@ -135,7 +166,7 @@ def diagonal_inverse_square_constraints(query: DiagonalEntries) -> Array:
         else:
             blocks.insert(0, (0, 0, -(top @ other @ bottom)))
     # A diagonal can miss the inverse of either constraint, even for a zero answer.
-    return guard(diagonal_block_parts(query, blocks), _regular(upper), _regular(lower))
+    return guard(diagonal_block_parts(query, blocks), *_regular(upper), *_regular(lower))
 
 
 RULES = (
