@@ -172,6 +172,9 @@ class Rule:
     `fallback_for` names a factorization this one only stands in for: it is not tried
     where that rule, in the same rules and limits, can give its form, unless a flop or
     memory limit is set, when both are tried and the limit decides.
+    `squares_condition` marks a route whose forward error grows with κ² of the operand
+    it reduces, such as normal equations or a Cholesky factor of AᴴA. The default
+    planner still ranks it by cost. `Limits(stability="unsquared")` refuses it.
     """
 
     kind: RuleKind
@@ -205,6 +208,7 @@ class Rule:
 
     gauge: str | None = None
     guarantee: str = "exact"
+    squares_condition: bool = False
     pattern: Any = None
     shares: bool = False
     matrix_cut: bool = False
@@ -224,6 +228,8 @@ class Rule:
     def __post_init__(self):
         if type(self.differentiates_forms) is not bool:
             raise RuleDefinitionError("differentiates_forms must be a boolean")
+        if type(self.squares_condition) is not bool:
+            raise RuleDefinitionError("squares_condition must be a boolean")
         if (
             isinstance(self.pattern, Pattern)
             and self.where is not None
@@ -346,6 +352,7 @@ def rewrite(
     equivalent_when: Callable[..., bool] | None = None,
     proof: str | None = None,
     reference: str | None = None,
+    squares_condition: bool = False,
 ) -> Callable[[Callable], Rule]:
     """Other expressions for the same map.
 
@@ -355,7 +362,8 @@ def rewrite(
     smaller matrix to factor. With `choices`, the body runs once per structural choice,
     as for a reduction. `equivalent_when` supplies additional premises for
     recording a bidirectional equality. A directed application may check its
-    pivots numerically when those premises are unknown.
+    pivots numerically when those premises are unknown. Declare
+    `squares_condition=True` for an expression whose use squares κ, as `Rule` describes.
     """
     return _declare(
         "rewrite",
@@ -366,6 +374,7 @@ def rewrite(
         equivalent_when=equivalent_when,
         proof=theorem or proof,
         reference=reference,
+        squares_condition=squares_condition,
     )
 
 
@@ -413,6 +422,7 @@ def factorization(
     shares=False,
     proof: str | None = None,
     reference: str | None = None,
+    squares_condition: bool = False,
 ) -> Callable[[Callable], Rule]:
     """An operator equal to the given one, of the form `gives`, built from its values.
 
@@ -434,6 +444,8 @@ def factorization(
     applies. Repeated inputs inside the operator still need a local check.
 
     A call to `verify_promise` in the body records its actual runtime evidence.
+    Declare `squares_condition=True` when the factor's accuracy depends on κ²,
+    as `Rule` describes.
     """
     return _declare(
         "factorization",
@@ -449,6 +461,7 @@ def factorization(
         shares=shares,
         proof=theorem or proof,
         reference=reference,
+        squares_condition=squares_condition,
     )
 
 
@@ -470,6 +483,7 @@ def reduction(
     offer: Callable[[Query], Method | Query | None] | None = None,
     proof: str | None = None,
     reference: str | None = None,
+    squares_condition: bool = False,
 ) -> Callable[[Callable], Rule]:
     """The answer to a `query` on an operator, from smaller queries.
 
@@ -498,6 +512,8 @@ def reduction(
     `linearize(varied, fixed)` supplies a common first-order expression for this
     operator type when nested inside a differentiated query. Its bases must
     depend only on the fixed inputs. The root uses its own derivative rules.
+    Declare `squares_condition=True` for a route whose error grows with κ², as `Rule`
+    describes.
     """
     return _declare(
         "reduction",
@@ -517,6 +533,7 @@ def reduction(
         shares=shares,
         pattern=subject,
         reference=reference,
+        squares_condition=squares_condition,
     )
 
 
@@ -528,6 +545,7 @@ def fusion(
     proof=None,
     theorem=None,
     reference=None,
+    squares_condition: bool = False,
 ):
     """Answer several queries with one computation.
 
@@ -543,7 +561,7 @@ def fusion(
     that answer. A recurrence may accept the keyword `precondition`.
     `precondition(method)` supplies the resolved preconditioner. Each query keeps
     its own status and derivative. Overlapping groups compete with independent
-    reductions in the same plan.
+    reductions in the same plan. `squares_condition` is as for `reduction`.
     """
     return _declare(
         "reduction",
@@ -553,6 +571,7 @@ def fusion(
         when=when,
         proof=theorem or proof,
         reference=reference,
+        squares_condition=squares_condition,
     )
 
 

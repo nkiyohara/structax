@@ -20,7 +20,7 @@ from ..fields import map_container
 from ..ir import Diagram, Output, Program, ProgramText, Value, format_program, run
 from ..ir.layout import input_slots
 from ..ir.program import dependencies, live
-from ..ir.runtime import run_batch, validate_execution
+from ..ir.runtime import requested_mode, run_batch, validate_target
 from ..kernels.cost import Cost, JointCost, Work
 from ..limits import Limits
 from ..methods import Method
@@ -292,14 +292,21 @@ class Plan:
 
         Keywords go to `jax.jit` or `torch.compile`. NumPy has no compiler; its
         compiled plan runs this plan, behind the same interface. On compiler
-        backends the selected instructions must support compilation. An
-        unsupported choice raises Unsupported before tracing. To search for
-        alternatives, plan with rules.with_kernels(rules.kernels, mode="compiled").
+        backends the existing choices must support the requested target: compiled
+        execution, or the plan's ordered mode combination that includes it, on its
+        device and TF32 setting, at the precision the backend provides now. An
+        unsupported choice raises Unsupported before tracing and names the
+        instruction. Compilation never searches again: to search for alternatives,
+        plan with rules.with_kernels(rules.kernels, mode="compiled").
         """
         compile_call = self.backend.compiler
         if compile_call is None:
             return CompiledPlan(self, self._call, self._batch_records)
-        validate_execution(self._program, self.rules.bind(self.backend), mode="compiled")
+        validate_target(
+            self._program,
+            self.rules.bind(self.backend),
+            mode=requested_mode(self.rules.mode, "compiled"),
+        )
         return CompiledPlan(
             self,
             compile_call(self._call, **kwargs),
@@ -343,9 +350,25 @@ class Plan:
                 names = resolve_names(graph) if resolve_names else None
                 raise planning_error(graph, work=_batch_work(work, count), names=names)
 
+    def _validate_batched_target(self):
+        """A plan searched for a mode tuple with "batched" keeps that target when mapped.
+
+        Other plans map through the backend's own transforms, as before. Check on
+        every batched call: available precision, such as JAX x64, can change between
+        calls. Never replans.
+        """
+        modes = self.rules.mode if isinstance(self.rules.mode, tuple) else (self.rules.mode,)
+        if "batched" in modes:
+            validate_target(
+                self._program,
+                self.rules.bind(self.backend),
+                mode=requested_mode(self.rules.mode, "batched"),
+            )
+
     def _batch_records(self, queries, arrays):
         # Batch layout belongs to this binding, not the cached scalar plan or
         # checkpoint. Compiled and eager callers both enter here.
+        self._validate_batched_target()
         count = prod(queries.shape)
         self._check_batch_work(count)
         width = min(count, getattr(queries, "chunk_size", count))

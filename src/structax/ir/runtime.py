@@ -6,15 +6,20 @@ from typing import Any
 import numpy as np
 
 from ..backends import Backend, snapshot
+from ..backends.table import describe_target
 from ..errors import Unsupported
 from ..kernels.declare import routine
-from .program import Instruction, Output, Program, Region
+from .program import Instruction, Output, Program, Region, Value, instructions
 
 Array = Any
 
 
 def validate_execution(program: Program, binding, *, mode: str | tuple[str, ...], symbolic=False):
-    """Check the frozen instruction DAG, including regions and outlined calls."""
+    """Check the frozen instruction DAG, including regions and outlined calls.
+
+    Every instruction must support the whole target: the ordered modes and the
+    binding's device and TF32 request, through each kernel dependency.
+    """
     binding.check_current()
     seen = set()
 
@@ -31,14 +36,66 @@ def validate_execution(program: Program, binding, *, mode: str | tuple[str, ...]
             if symbolic and getattr(ins.op, "deferred", False):
                 continue
             if support is not True:
-                reason = "unsupported" if support is False else "unverified"
+                reason = binding.table.refusal(
+                    ins.op, mode=mode, device=binding.device, dtypes=dtypes, tf32=binding.tf32
+                )
                 raise Unsupported(
-                    f"{' -> '.join(here)} is {reason} for {mode} execution. "
-                    f"To select an alternative, replan with "
-                    f"rules.with_kernels(rules.kernels, mode={mode!r})"
+                    f"{' -> '.join(here)} is {'unsupported' if support is False else 'unverified'}"
+                    f" for {describe_target(mode, binding.device, binding.tf32)}: {reason}. "
+                    f"To select an alternative, replan with {replan_hint(mode, binding)}"
                 )
 
     visit(program, ())
+
+
+def requested_mode(planned: str | tuple[str, ...], transform: str) -> str | tuple[str, ...]:
+    """The modes a frozen plan must support when Structax applies `transform` to it.
+
+    A plan searched for an ordered combination that includes the transform keeps that
+    whole request. Otherwise the transform is checked on its own. Structax cannot
+    observe external transforms: declare them in the mode tuple before planning.
+    """
+    modes = planned if isinstance(planned, tuple) else (planned,)
+    return planned if transform in modes and len(modes) > 1 else transform
+
+
+def validate_target(program: Program, binding, *, mode: str | tuple[str, ...]):
+    """Validate the existing choices of a frozen program for a target. Never replan.
+
+    Checks every instruction as `validate_execution` does, then the precision the
+    backend can provide now for the program's floating dtypes. A backend that would
+    silently narrow them, such as JAX without x64, refuses before any tracing.
+    """
+    validate_execution(program, binding, mode=mode)
+    dtypes = {
+        np.dtype(v.dtype)
+        for ins in instructions(program.body)
+        for v in (*ins.inputs, *ins.outputs)
+        if isinstance(v, Value) and getattr(v.dtype, "kind", None) in ("f", "c")
+    }
+    dtypes |= {
+        np.dtype(v.dtype) for v in program.inputs if getattr(v.dtype, "kind", None) in ("f", "c")
+    }
+    refusal = binding.backend.precision_requirement(tuple(sorted(dtypes, key=str)))
+    if refusal:
+        reason, remedy = refusal
+        names = ", ".join(sorted(d.name for d in dtypes))
+        raise Unsupported(
+            f"The plan's {names} arithmetic is unavailable for "
+            f"{describe_target(mode, binding.device, binding.tf32)}: {reason}. "
+            f"To run its existing choices, {remedy}. Otherwise replan for a precision "
+            f"the target provides"
+        )
+
+
+def replan_hint(mode, binding) -> str:
+    """The `with_kernels` call that searches for alternatives on the same target."""
+    options = [f"mode={mode!r}"]
+    if binding.device is not None:
+        options.append(f"device={binding.device!r}")
+    if binding.tf32:
+        options.append("tf32=True")
+    return f"rules.with_kernels(rules.kernels, {', '.join(options)})"
 
 
 def run_batch(program: Program, arrays: tuple[Array, ...], backend: Backend, *, count: int):

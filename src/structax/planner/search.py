@@ -20,6 +20,7 @@ from typing import Literal, get_args, get_origin
 from .. import kernels, operators
 from ..algebra import TensorNetwork
 from ..backends import by_name
+from ..backends.table import CapabilityRefusal, describe_target
 from ..calculus.preconditioners import nystrom, pivoted_cholesky
 from ..calculus.residual import original_action
 from ..egraph.operator_egraph import OperatorEGraph
@@ -279,17 +280,42 @@ def _numeric_holes(body, values, holes):
 
 
 def _kernel_requirement(body, binding):
+    """Refuse a candidate whose instructions the requested target cannot execute.
+
+    The whole request propagates through kernel dependencies: an ordered mode
+    combination, the device, TF32 and the operand dtypes. Unverified is refused.
+    """
     backend = binding.backend
     for instruction in instructions(body):
-        reason = backend.kernel_requirement(
-            instruction.op, tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
-        )
+        dtypes = tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
+        reason = backend.kernel_requirement(instruction.op, dtypes)
         if reason:
             return reason
         if binding.mode != "eager" or binding.device is not None or binding.tf32:
-            dtypes = tuple(v.dtype for v in instruction.inputs if isinstance(v, Value))
-            if binding.supports(instruction.op, dtypes=dtypes) is not True:
-                return f"{instruction.op} is unavailable for {binding.mode}"
+            support = binding.supports(instruction.op, dtypes=dtypes)
+            if support is not True:
+                why = binding.table.refusal(
+                    instruction.op,
+                    mode=binding.mode,
+                    device=binding.device,
+                    dtypes=dtypes,
+                    tf32=binding.tf32,
+                )
+                target = describe_target(binding.mode, binding.device, binding.tf32)
+                return str(CapabilityRefusal(instruction.op, support, target, why))
+    return None
+
+
+_STABILITY_OPTION = "limits=stx.Limits(stability='any') admits κ² routes"
+
+
+def _stability_refusal(rule, limits):
+    """Exclude a route whose error grows with κ² when the request forbids it."""
+    if rule is not None and not limits.admits(rule):
+        return (
+            f"{rule.name} squares the condition number (κ²), which "
+            "Limits(stability='unsquared') excludes"
+        )
     return None
 
 
@@ -431,7 +457,7 @@ class _Search:
     def _fusion_trial(self, calls, rule, shared, *, requirements=()):
         # Configuration and input slots are shared. Only an accepted expansion
         # can publish new classes, refusals or budget charges.
-        if not self.state.egraph.complete:
+        if not self.state.egraph.complete or _stability_refusal(rule, self.limits):
             return None
         trial = self._branch()
         try:
@@ -657,7 +683,11 @@ class _Search:
                     tuple(step for _, path in parts for step in path),
                 )
         else:
-            yield from self.state.egraph.equivalents(operator, defer_rewrites=self.defer_rewrites)
+            for other, path in self.state.egraph.equivalents(
+                operator, defer_rewrites=self.defer_rewrites
+            ):
+                if not any(_stability_refusal(step.rule, self.limits) for step in path):
+                    yield other, path
 
     def _expressions(self, goal, operator, *, original=False):
         with self.builder() as initial:
@@ -702,6 +732,11 @@ class _Search:
                         continue
                     if not self._matches(rule, subject) or not self._promises(goal, rule, subject):
                         continue
+                    if reason := _stability_refusal(rule, self.limits):
+                        self.state.active[goal].append(
+                            Refusal(goal, rule, reason, option=_STABILITY_OPTION)
+                        )
+                        continue
                     self._charge_rewrite(rule)
                     for index, (label, value) in enumerate(self._choices(rule, subject)):
                         args = {"choice": value} if label is not None else {}
@@ -725,7 +760,8 @@ class _Search:
                                     )
                                     enqueue(rewritten, (*rewrites, step), body, from_saved_form)
                             except Unsupported as exc:
-                                if label is None:
+                                # A kernel the target refuses rejects only this rewrite.
+                                if label is None and not isinstance(exc, CapabilityRefusal):
                                     raise
                                 self.state.active[goal].append(
                                     Refusal(goal, rule, str(exc), choice_label=label)
@@ -925,6 +961,9 @@ class _Search:
                     self.default_dtype,
                     self.limits.cost_model,
                 )
+                if reason := _kernel_requirement(body, self.binding):
+                    self.state.active[goal].append(Refusal(goal, None, reason, option=reason))
+                    continue
                 verified = self._verified(rewrites, (), body)
                 yield Candidate(
                     goal,
@@ -1073,8 +1112,15 @@ class _Search:
                 coefficient = query.operator
             else:
                 coefficient = operators.coefficient(query.operator)
-            if coefficient is None or coefficient.norm_bound() is not None:
+            if coefficient is None:
                 continue
+            try:
+                if coefficient.norm_bound() is not None:
+                    continue
+            except CapabilityRefusal:
+                # The target cannot execute the static bound. The helper below
+                # competes under the same capability filter, and assembly uses it.
+                pass
             goal, _ = answer_call(Norm(operator=coefficient), self.backend)
             # None designates the norm shared by the forward and adjoint checks.
             branch = self._branch()
@@ -1584,6 +1630,9 @@ class _Search:
 
     def _trials(self, match: RuleMatch, *, choice_label=None, choice_index=0, choice=None):
         goal, rule, operator = match.goal, match.rule, match.operator
+        if reason := _stability_refusal(rule, self.limits):
+            self.state.active[goal].append(Refusal(goal, rule, reason, option=_STABILITY_OPTION))
+            return
         factory, prefix, rewrites = match.factory, match.prefix, match.rewrites
         source = None
         for requests, chains in self._producers(goal, rule, operator):

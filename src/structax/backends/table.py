@@ -4,7 +4,29 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from ..errors import Unsupported
+
 EXECUTION_MODES = ("eager", "compiled", "batched", "differentiated")
+
+
+class CapabilityRefusal(Unsupported):
+    """A kernel the requested target refuses or has not verified.
+
+    Search rejects the candidate that needs it and keeps looking. `reason` gives
+    the dependency path and the refused mode, combination, device, dtype or TF32.
+    """
+
+    def __init__(self, kernel, support, target, reason):
+        self.kernel, self.support, self.target, self.reason = kernel, support, target, reason
+        state = "unsupported" if support is False else "unverified"
+        super().__init__(f"{kernel} is {state} for {target}: {reason}")
+
+
+def describe_target(mode, device=None, tf32=False) -> str:
+    """A target in words, as refusals report it."""
+    modes = " then ".join(mode) if isinstance(mode, tuple) else mode
+    where = f" on device {device!r}" if device is not None else ""
+    return f"{modes} execution{where}{' with TF32' if tf32 else ''}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,55 +161,72 @@ class KernelTable(Mapping):
 
     def supports(self, name, *, mode="eager", device=None, dtypes=(), tf32=False):
         """Return False for known refusals and None for unverified combinations."""
+        return self._answer(name, mode, device, tuple(dtypes), tf32)[0]
+
+    def refusal(self, name, *, mode="eager", device=None, dtypes=(), tf32=False):
+        """Why `supports` is not True: the dependency path and the refused or unverified
+        mode, combination, device, dtype or TF32 request. None when it is supported."""
+        support, why = self._answer(name, mode, device, tuple(dtypes), tf32)
+        return None if support is True else why
+
+    def _answer(self, name, mode, device, dtypes, tf32):
         if isinstance(mode, tuple):
             requested = mode
             if len(requested) != len(set(requested)):
                 raise ValueError("Duplicate execution mode")
-            answers = [
-                self.supports(name, mode=m, device=device, dtypes=dtypes, tf32=tf32)
-                for m in requested
-            ]
-            if False in answers:
-                return False
+            answers = [self._answer(name, m, device, dtypes, tf32) for m in requested]
+            refused = next((a for a in answers if a[0] is False), None)
+            if refused is not None:
+                return refused
             if len(requested) == 1:
                 return answers[0]
             if not requested:
                 raise ValueError("Expected at least one execution mode")
-            certified = self.capabilities[name].combinations
-            if None in answers or requested not in certified:
-                return None
-            children = [
-                self.supports(n, mode=requested, device=device, dtypes=dtypes, tf32=tf32)
-                for n in self._requires.get(name, ())
-            ]
-            return False if False in children else None if None in children else True
+            unverified = next((a for a in answers if a[0] is None), None)
+            if unverified is not None:
+                return unverified
+            if requested not in self.capabilities[name].combinations:
+                return None, (
+                    f"{name} supports each of {', '.join(requested)} but does not "
+                    f"certify their ordered combination {requested}"
+                )
+            return self._dependencies(name, requested, device, dtypes, tf32, True, None)
         if mode not in EXECUTION_MODES:
             raise ValueError(f"Unknown execution mode {mode!r}")
         capability = self.capabilities.get(name)
-        if capability is None or getattr(capability, mode) is False:
-            return False
-        if dtypes and self._check_dtypes(name, dtypes) is not None:
-            return False
+        if capability is None:
+            return False, f"{name} is not in this kernel table"
+        if getattr(capability, mode) is False:
+            return False, f"{name} does not support {mode} execution"
+        if dtypes and (reason := self._check_dtypes(name, dtypes)) is not None:
+            return False, f"{name} refuses {_dtype_names(dtypes)}: {reason}"
         if (
             device is not None
             and capability.devices is not None
             and device not in capability.devices
         ):
-            return False
-        if tf32 and (device not in (None, "cuda", "gpu") or capability.tf32 is False):
-            return False
+            return False, f"{name} does not run on device {device!r}"
+        if tf32 and device not in (None, "cuda", "gpu"):
+            return False, f"TF32 is unavailable on device {device!r}"
+        if tf32 and capability.tf32 is False:
+            return False, f"{name} refuses TF32 arithmetic"
         support = getattr(capability, mode)
-        if (tf32 and capability.tf32 is None) or (
-            device not in (None, "cpu") and capability.devices is None
-        ):
-            support = None
+        why = None if support else f"{name} has no verified {mode} support"
+        if tf32 and capability.tf32 is None:
+            support, why = None, why or f"{name} has no verified TF32 support"
+        if device not in (None, "cpu") and capability.devices is None:
+            support, why = None, why or f"{name} has no verified support on device {device!r}"
+        return self._dependencies(name, mode, device, dtypes, tf32, support, why)
+
+    def _dependencies(self, name, mode, device, dtypes, tf32, support, why):
+        """Propagate the same request to every direct dependency."""
         for required in self._requires.get(name, ()):
-            child = self.supports(required, mode=mode, device=device, dtypes=dtypes, tf32=tf32)
+            child, reason = self._answer(required, mode, device, dtypes, tf32)
             if child is False:
-                return False
-            if child is None:
-                support = None
-        return support
+                return False, f"{name} -> {reason}"
+            if child is None and support is not None:
+                support, why = None, f"{name} -> {reason}"
+        return support, why
 
     def __getitem__(self, name):
         return self._routines[name]
@@ -197,3 +236,7 @@ class KernelTable(Mapping):
 
     def __len__(self):
         return len(self._routines)
+
+
+def _dtype_names(dtypes):
+    return ", ".join(str(getattr(d, "name", d)) for d in dtypes)
