@@ -6,6 +6,7 @@ public import Structax.AxisPerm
 public import Structax.BandedSpectral
 public import Structax.BlockBanded
 public import Structax.BlockBandedDeriv
+public import Structax.BlockCongruence
 public import Structax.BlockToeplitz
 public import Structax.Boundary
 public import Structax.CheckedProduct

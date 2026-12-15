@@ -7,6 +7,7 @@ from ..operators import (
     DFT,
     DST,
     AppliedFunction,
+    Block,
     BlockDiagonal,
     Circulant,
     Diagonal,
@@ -21,6 +22,7 @@ from ..operators import (
     Product,
     Sum,
     Toeplitz,
+    Zero,
 )
 from ..operators.expressions import is_real
 from ..properties import (
@@ -41,7 +43,7 @@ from ..properties import (
 )
 from ..rules.core import Rule, Rules, fact
 from ..rules.core import infer as infer
-from ..rules.forms import congruent_product, gram_factor
+from ..rules.forms import adjoint_pair, congruent_product, gram_factor
 
 
 @fact(positive_definite, unitary, proof="Structax.Algebra.identity_properties")
@@ -95,6 +97,73 @@ def invertible_product(a: Product) -> tuple[Operator, ...]:
 def gram_is_positive_semidefinite(a: Product) -> tuple[Operator, ...]:
     """X Xᴴ is positive semidefinite."""
     return ()
+
+
+@fact(
+    positive_definite,
+    when=full_row_rank,
+    where=lambda a: gram_factor(a) is not None,
+    proof="Structax.BlockCongruence.full_rank_gram",
+)
+def full_rank_gram(a: Product) -> tuple[Operator, ...]:
+    """X Xᴴ is positive definite for full row rank X, equivalently Xᴴ has full column rank."""
+    factor = gram_factor(a)
+    assert factor is not None
+    return (factor,)
+
+
+@fact(
+    positive_definite,
+    when=positive_definite,
+    where=lambda a: congruent_product(a) is not None and gram_factor(a) is None,
+    proof="Structax.BlockCongruence.full_rank",
+)
+def full_rank_congruence(a: Product) -> tuple[Operator, ...]:
+    """X D Xᴴ is positive definite if D and X Xᴴ are positive definite."""
+    parts = congruent_product(a)
+    assert parts is not None
+    basis, middle = parts
+    # Keep the rank premise in the proof tree without forming the Gram matrix.
+    return middle, Product((basis, basis.H))
+
+
+@fact(
+    positive_definite,
+    when=positive_definite,
+    where=lambda a: bool(a._entrywise_operands),
+    proof="Structax.BlockCongruence.schur_product",
+)
+def positive_hadamard(a: TensorNetwork) -> tuple[Operator, ...]:
+    """The entrywise product of positive definite matrices is positive definite."""
+    return a._entrywise_operands
+
+
+def _adjoint_blocks(a: Block) -> bool:
+    if len(a.rows) != len(a.rows[0]):
+        return False
+    for i, row in enumerate(a.rows):
+        diagonal = row[i]
+        if diagonal is None or diagonal.shape[0] != diagonal.shape[1]:
+            return False
+        for j in range(i):
+            lower, upper = row[j], a.rows[j][i]
+            if isinstance(lower, Zero) and isinstance(upper, Zero):
+                continue
+            if not adjoint_pair(upper, lower):
+                return False
+    return True
+
+
+@fact(
+    hermitian,
+    when=hermitian,
+    where=_adjoint_blocks,
+    proof="Structax.BlockCongruence.hermitian_blocks",
+)
+def hermitian_blocks(a: Block) -> tuple[Operator, ...]:
+    """Hermitian diagonal blocks and adjoint off-diagonal pairs give a Hermitian matrix."""
+    diagonal = (row[i] for i, row in enumerate(a.rows))
+    return tuple(part for part in diagonal if part is not None and not isinstance(part, Zero))
 
 
 @fact(
@@ -608,6 +677,10 @@ rules = (
     unitary_product,
     invertible_product,
     gram_is_positive_semidefinite,
+    full_rank_gram,
+    full_rank_congruence,
+    positive_hadamard,
+    hermitian_blocks,
     positive_semidefinite_congruence,
     hermitian_congruence,
     positive_semidefinite_sum,
