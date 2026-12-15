@@ -294,9 +294,9 @@ def _whiten(a, forms):
     matrix = forms[1]
     entries = kernels.astype(matrix.in_orientation(matrix.matrix), dtype=working_precision(a))
     reduced = _sandwich(lower.H, entries)
-    shifted = reduced + kernels.eye(n=a.shape[0], dtype=reduced.dtype)
+    unit = kernels.eye(n=a.shape[0], dtype=reduced.dtype)
     statuses = [_check_hermitian(entries), *_prior_checks(prior, lower)]
-    return inv(lower.H), reduced, shifted, statuses
+    return inv(lower.H), reduced, unit, statuses
 
 
 @factorization(
@@ -309,8 +309,8 @@ def _whiten(a, forms):
 )
 def whiten_hermitian(a: Sum, forms: Any) -> Operator:
     """Diagonalize I + Lᴴ G L to retain the inertia of K⁻¹ + G."""
-    transform, _, shifted, statuses = _whiten(a, forms)
-    values, vectors = kernels.eigh(shifted)
+    transform, reduced, unit, statuses = _whiten(a, forms)
+    values, vectors = kernels.eigh(reduced + unit)
     statuses.append(
         require(kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(vectors)))
     )
@@ -327,19 +327,26 @@ def whiten_hermitian(a: Sum, forms: Any) -> Operator:
 )
 def whiten_precision(a: Sum, forms: Any) -> Operator:
     """For K = L Lᴴ, K⁻¹ + G = L⁻ᴴ (I + Lᴴ G L) L⁻¹."""
-    transform, reduced, shifted, statuses = _whiten(a, forms)
-    inner = kernels.cholesky(shifted)
+    transform, reduced, unit, statuses = _whiten(a, forms)
+    inner = kernels.cholesky(reduced + unit)
     valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(inner)))
-    # Budget roundoff for both sides of the congruence and the Cholesky
-    # elimination. Use each row before cancellation with I or earlier rows.
-    pivots = kernels.real(kernels.diagonal(inner))
-    scale = 1 + kernels.sum(kernels.abs(reduced), axis=1)
-    # A perturbation of Schur pivot j reaches row i multiplied by
-    # |L_ij / L_jj|². The unit diagonal retains row i's own scale.
-    multipliers = kernels.abs(inner) / kernels.where(pivots > 0, pivots, 1)[None, :]
-    scale = kernels.matmul(multipliers * multipliers, scale)
-    tolerance = checks.pivot_tolerance(3 * a.shape[0], pivots.dtype)
-    statuses.append(require(kernels.all(pivots * pivots > tolerance * scale)))
+    if int(a.shape[0]):
+        # Compute s_i² = 1 + Σ_j |reduced_ij| before cancellation with I.
+        # Split the square root so even a row sum beyond dtype range is safe.
+        magnitude = kernels.abs(reduced)
+        peak = kernels.maximum(kernels.max(magnitude, axis=1), 1)
+        mass = 1 / peak + kernels.sum(magnitude / peak[:, None], axis=1)
+        s = kernels.sqrt(peak) * kernels.sqrt(mass)
+        # W = L⁻¹ diag(s) carries roundoff through every elimination step.
+        # Solve (diag(1/s) L) W = I to reuse the shift's identity.
+        w = kernels.solve_triangular(inner / s[:, None], unit, lower=True)
+        # Require tol ‖W[i, :]‖² < 1. A single scaled entry ≥ 1 already
+        # fails, so saturate there before squaring to prevent overflow.
+        tolerance = checks.pivot_tolerance(3 * a.shape[0], s.dtype)
+        scaled = kernels.abs(w) * tolerance**0.5
+        bounded = kernels.where(scaled < 1, scaled, 1)
+        resolved = kernels.all(kernels.sum_squares(bounded.T) < 1)
+        statuses.append(require(kernels.all(kernels.isfinite(w)) & resolved))
     factor = transform @ triangular(guard(inner, valid, *statuses))
     return factor @ factor.H
 

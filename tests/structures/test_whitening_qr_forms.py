@@ -375,3 +375,55 @@ def test_whitening_amplified_pivot(backend, dtype, small, limits):
         np.testing.assert_allclose(
             to_host_array(result.value), expected, rtol=1e-5 if dtype == np.float32 else 1e-9
         )
+
+
+@pytest.mark.parametrize("dtype,small", [(np.float32, 1e-3), (np.float64, 1e-6)])
+@pytest.mark.parametrize(
+    "limits", [stx.Limits(max_dense_entries=0), stx.Limits()], ids=["zero", "default"]
+)
+@pytest.mark.parametrize("steps", [2, 3])
+def test_whitening_pivot_chain(backend, dtype, small, limits, steps):
+    t = 1 / 32
+    n = steps + 2
+    diagonal = [2, 2 + t * t] + [2] * (steps - 1) + [1]
+    off = np.diag([2, t] + [1] * (steps - 1), 1)
+    m = (np.diag(diagonal) + off + off.T).astype(dtype)
+    null = [1, -1] + [(-1) ** j * t for j in range(steps)]
+    np.testing.assert_array_equal(m @ null, np.zeros(n))
+    prior = stx.diag(backend.array(np.ones(n, dtype=dtype)), stx.positive_definite)
+    eye = np.eye(n, dtype=dtype)
+
+    def query(matrix):
+        a = stx.inv(prior) + stx.dense(backend.array(matrix - eye))
+        return stx.logdet(stx.assume(a, stx.positive_definite))
+
+    singular = query(m)
+    plan = stx.plan(singular, limits=limits)
+    assert "whiten_precision" in plan.explain()
+    assert plan.results(singular).status != stx.Status.OK
+    for shift in (1.0, small):
+        shifted = m + shift * eye
+        result = plan.results(query(shifted))
+        assert result.ok
+        expected = np.linalg.slogdet(shifted.astype(np.float64))[1]
+        np.testing.assert_allclose(
+            to_host_array(result.value), expected, rtol=1e-5 if dtype == np.float32 else 1e-9
+        )
+
+
+@pytest.mark.parametrize("dtype,large", [(np.float32, 1e15), (np.float64, 1e100)])
+@pytest.mark.parametrize(
+    "limits", [stx.Limits(max_dense_entries=0), stx.Limits()], ids=["zero", "default"]
+)
+def test_whitening_extreme_scales(backend, dtype, large, limits):
+    d = np.array([large, 1 / large, large, 1 / large], dtype=dtype)
+    g = np.array([1 / large, large, large, 1 / large], dtype=dtype)
+    prior = stx.diag(backend.array(d), stx.positive_definite)
+    update = stx.dense(backend.array(np.diag(g)), stx.positive_definite)
+    query = stx.logdet(stx.inv(prior) + update)
+    plan = stx.plan(query, limits=limits)
+    assert "whiten_precision" in plan.explain()
+    result = plan.results(query)
+    assert result.ok
+    expected = np.log(1 / d.astype(float) + g).sum()
+    np.testing.assert_allclose(to_host_array(result.value), expected, rtol=1e-6)
