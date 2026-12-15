@@ -31,6 +31,7 @@ from ..operators import (
     Sum,
     Triangular,
     block,
+    dense,
     diag,
     inv,
 )
@@ -472,6 +473,21 @@ def logdet_congruent_product(a: Product) -> Array:
     return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
 
 
+def _shift_diagonal_block(part, floor):
+    if part is None or part.shape[0] != part.shape[1]:
+        raise Unsupported("the determinant probe needs square diagonal blocks")
+    shift = floor * kernels.abs(ask(diagonal(part)))
+    # Underflow must not turn the probe into a no-op on any coordinate.
+    shift = guard(shift, require(kernels.all((shift > 0) & kernels.isfinite(shift))))
+    if isinstance(part, Dense):
+        # Update stored entries directly, even when the formation limit
+        # excludes materializing a sum of this size.
+        entries = part.in_orientation(part.matrix)
+        indices = kernels.arange(entries, n=part.shape[0])
+        return dense(entries + kernels.where(kernels.eq(indices[:, None], indices), shift, 0))
+    return part + diag(shift)
+
+
 @reduction(
     LogDet,
     when=positive_definite,
@@ -487,37 +503,19 @@ def logdet_from_slogdet(a: Block) -> Array:
     phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
     tolerance = checks.structure_tolerance(a.shape[0], phase.dtype)
     valid = require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED)
-    if len(a.rows) == len(a.rows[0]) == 2:
-        pivot, corner = a.rows[0][0], a.rows[1][1]
-        if pivot is None or corner is None:
-            raise Unsupported("a positive block matrix needs both diagonal blocks")
-        upper, lower = a.rows[0][1], a.rows[1][0]
-        if int(pivot.shape[0]) < int(corner.shape[0]):
-            pivot, corner = corner, pivot
-            upper, lower = lower, upper
-        floor = checks.cancellation_tolerance(a.shape[0], phase.dtype)
-        if corner.shape == (1, 1):
-            # A cancelled scalar Schur complement S can round to a positive
-            # number. Compare |S| / |corner| in log space using the shared
-            # pivot determinant, without forming S or exponentiating det(a).
-            _, pivot_log = determinant_of_part(pivot, a)
-            scale = kernels.abs(ask(trace(corner)))
-            relative = magnitude - pivot_log - kernels.log(scale)
-            resolved = kernels.isfinite(relative) & (relative > log(floor))
-        elif corner.shape[0] == corner.shape[1]:
-            # Probe S with a roundoff-sized diagonal shift E in each
-            # coordinate's own units. For PD S the determinant ratio is
-            # ∏(1 + λᵢ(S⁻¹/² E S⁻¹/²)). A single unresolved direction
-            # doubles it, even if all other directions are well scaled.
-            shift = diag(floor * kernels.abs(ask(diagonal(corner))))
-            probe = block(((pivot, upper), (lower, corner + shift)))
-            _, shifted = determinant_of_part(probe, a)
-            change = kernels.abs(shifted - magnitude)
-            resolved = change < log(2)
-        else:
-            return guard(magnitude, valid)
-        return guard(magnitude, valid, require(resolved))
-    return guard(magnitude, valid)
+    if len(a.rows) < 2 or any(len(row) != len(a.rows) for row in a.rows):
+        raise Unsupported("the determinant probe needs a square block grid")
+    # For PD A, det(A + E) / det(A) = ∏(1 + λᵢ(A⁻¹/² E A⁻¹/²)).
+    # A single unresolved direction doubles the ratio. Shift every principal
+    # block in its own coordinate scales, independently of elimination order.
+    floor = checks.cancellation_tolerance(a.shape[0], phase.dtype)
+    rows = [list(row) for row in a.rows]
+    for i, row in enumerate(rows):
+        row[i] = _shift_diagonal_block(row[i], floor)
+    probe_phase, shifted = determinant_of_part(block(rows), a)
+    change = kernels.abs(shifted - magnitude)
+    resolved = (kernels.abs(probe_phase - 1) <= tolerance) & (change < log(2))
+    return guard(magnitude, valid, require(resolved))
 
 
 @reduction(SLogDet, when=positive_definite, proof="Structax.Closure.slogdet_of_posdef")
