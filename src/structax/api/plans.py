@@ -749,6 +749,7 @@ class Plan:
             primal,
             self._backward,
             self._tangent,
+            self._mixed,
             input_count=len(self._program.inputs),
             validate=validate,
             empty=self._empty_batch,
@@ -880,6 +881,7 @@ class Plan:
         *,
         paths: Mapping[str, str] | None = None,
         labels: Mapping[str, str] | None = None,
+        batch=None,
         derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
     ) -> Cost:
         """The cost as a formula in the input sizes. `paths` gives a letter to the size
@@ -896,7 +898,14 @@ class Plan:
         stages = {}
         if derivative in ("hvp", "hessian"):
             n = sum(prod(self._program.inputs[i].shape) for i in self._second.floating)
-            count = n if derivative == "hessian" else 1
+            # Each full Hessian sweep maps over all lanes. Count independent
+            # coordinates before broadcast, including cross-lane output zeros.
+            size = (
+                n
+                if batch is None
+                else sum(prod(batch.arrays[i].shape) for i in self._second.floating)
+            )
+            count = size if derivative == "hessian" else 1
             # One scalar cotangent contraction. Budget for a varying seed,
             # including the first pullback of its tangent, even at a zero seed.
             stages["gradient (estimate)"] = self._reverse.work
@@ -905,7 +914,7 @@ class Plan:
                 count * sweep.flops, count * sweep.stored_entries, sweep.depth
             )
             if derivative == "hessian":
-                stages["Hessian output"] = Work(stored_entries=n * n)
+                stages["Hessian output"] = Work(stored_entries=size * size)
         cost = report.cost(
             self._assembled,
             paths,

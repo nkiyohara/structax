@@ -118,7 +118,10 @@ on the required support. No derivative of a pivot decision is needed.
 Supported real examples include diagonal and dense solves, positive diagonal
 and dense log determinants (including repeated positive eigenvalues),
 Kronecker products of such factors, and a diagonal plus a thin update
-$UV^T$. Fixed-rank Woodbury contractions use thin solves and row sums.
+$UV^T$. For a rank-$r$ update, the Woodbury variation keeps the $r$
+smallest diagonal magnitudes in a bordered system of order at most $2r$.
+This avoids cancellation from dividing by those pivots and takes linear
+work and storage at fixed rank.
 Kronecker log determinants sum the individual factor variations with their
 multiplicities. Positive scalar bands in plain orientation and positive block
 tridiagonals use saved Cholesky roots. Static sparse determinants require
@@ -134,7 +137,15 @@ query slots. The estimate includes a gradient, a tangent, a mixed pullback,
 a pullback of the seed change and their accumulation. Backend fusion and
 zero seeds can reduce this work. For $p$ stored input coordinates,
 `derivative="hessian"` charges $p$ batched sweeps and a separate $p^2$
-output. Costs exclude transformations in the caller outside the query.
+output. For `stx.batch`, $p$ counts the original coordinates before
+broadcasting. The full output includes cross-lane blocks, even when zero.
+For example, summing three independent length-four diagonal log determinants
+gives a Hessian of shape `(3, 4, 3, 4)` with 144 entries.
+Costs exclude transformations in the caller outside the query.
+
+For vector outputs such as solves, use forward over reverse in JAX.
+Reverse over reverse raises `stx.Unsupported` for these outputs.
+Scalar diagonal log determinants also support `jax.jacrev(jax.grad(f))`.
 
 | Interface | Second-order protocol |
 |---|---|

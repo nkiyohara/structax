@@ -258,3 +258,88 @@ def test_structured_hvp_storage(kind):
             assert max(np.prod(out.aval.shape) for eq in graph.eqns for out in eq.outvars) <= 2 * n
             flops.append(jax.jit(run).lower(x, x).cost_analysis()["flops"])
         assert 6 < flops[1] / flops[0] < 10
+
+
+@pytest.mark.parametrize("kind", ["logdet", "logabsdet"])
+@pytest.mark.parametrize("small", [2.0**-30, 2.0**-54, 1e-6, 1e-8, 1e-12, 1e-200])
+def test_woodbury_small_pivot(kind, small):
+    with stx.use_backend("jax"):
+        if small in (2.0**-30, 2.0**-54):
+            d = jnp.array([small, 1.0, 1.0, 1.0])
+            u = jnp.eye(4, 1)
+            v = u[:, 0]
+        else:
+            d = jnp.array([small, 2.0, 3.0, 4.0])
+            u = jnp.array([[1.0], [0.5], [-0.3], [0.8]])
+            v = jnp.ones_like(d)
+
+        def f(x):
+            if kind == "logdet":
+                q = stx.logdet(stx.assume(stx.diag(x) + stx.low_rank(u), PD))
+            else:
+                q = stx.logabsdet(stx.diag(x) + stx.dense(u) @ stx.dense(u.T))
+            return stx.compute(q, limits=stx.Limits(max_dense_entries=16))
+
+        def reference(x):
+            return jnp.linalg.slogdet(jnp.diag(x) + u @ u.T)[1]
+
+        np.testing.assert_allclose(_hvp(f, d, v), _hvp(reference, d, v), rtol=1e-12, atol=1e-14)
+
+
+def test_banded_hvp_linear_work():
+    def run(d, v):
+        e = jnp.full(d.size - 1, 0.1)
+
+        def f(x):
+            return stx.compute(stx.logdet(stx.banded((x, e, e), (0, -1, 1), PD)))
+
+        return _hvp(f, d, v)
+
+    with stx.use_backend("jax"):
+        flops = []
+        pads = []
+        for n in (16, 128):
+            d = jnp.arange(2.0, n + 2)
+            args = (d, jnp.cos(d))
+            flops.append(jax.jit(run).lower(*args).cost_analysis()["flops"])
+            graph = jax.make_jaxpr(run)(*args).jaxpr
+            pads.append(
+                sum(
+                    np.prod(out.aval.shape)
+                    for eq in graph.eqns
+                    if eq.primitive.name == "pad"
+                    for out in eq.outvars
+                )
+            )
+        assert 5 < flops[1] / flops[0] < 10
+        assert pads[1] <= 10 * pads[0]
+
+
+def test_reverse_over_reverse_boundary():
+    def loss(x):
+        y = stx.compute(stx.solve(stx.dense(jnp.diag(x)), jnp.ones_like(x)))
+        return (y**2).sum()
+
+    with stx.use_backend("jax"):
+        d = jnp.arange(2.0, 6.0)
+        with pytest.raises(stx.Unsupported, match="reverse-over-reverse"):
+            jax.jacrev(jax.grad(loss))(d)
+        np.testing.assert_allclose(jax.hessian(loss)(d), jnp.diag(6 / d**4), rtol=1e-12)
+        h = jax.jacrev(jax.grad(lambda x: stx.compute(_log(x))))(d)
+        np.testing.assert_allclose(h, jnp.diag(-1 / d**2), rtol=1e-12)
+
+
+def test_batch_hessian():
+    def loss(x):
+        return stx.compute(stx.batch(_log, x)).sum()
+
+    with stx.use_backend("jax"):
+        d = jnp.arange(2.0, 14.0).reshape(3, 4)
+        v = jnp.cos(d)
+        np.testing.assert_allclose(_hvp(loss, d, v), -v / d**2, rtol=1e-12)
+        h = jax.hessian(loss)(d)
+        np.testing.assert_allclose(h.reshape(12, 12), jnp.diag(-1 / d.ravel() ** 2), rtol=1e-12)
+        query = stx.batch(_log, d)
+        cost = stx.cost(query, derivative="hessian")
+        assert int(cost.queries["Hessian output"].stored_entries) == h.size
+        assert "Hessian output" in stx.explain(query, derivative="hessian")

@@ -4,7 +4,17 @@ from .. import kernels as k
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask
-from ..operators import Banded, Dense, Diagonal, Inverse, Kronecker, Product, Sum, inverse_operand
+from ..operators import (
+    Banded,
+    Dense,
+    Diagonal,
+    Inverse,
+    Kronecker,
+    Product,
+    Sum,
+    dense,
+    inverse_operand,
+)
 from ..queries import apply, solve
 from ..rules.core import Pullback
 
@@ -30,18 +40,69 @@ def _update(a):
     raise Unsupported("second derivatives require a diagonal plus a thin two-factor update")
 
 
-def _woodbury(fixed, source, direction, varied):
-    # W=A⁻¹U and Z=A⁻ᵀVᵀ suffice for both thin gradients and diag(A⁻¹).
+def _border(d, rank):
+    """Keep up to rank small pivots out of the diagonal inverse."""
+    indices = k.arange(d, n=d.shape[0])
+    available = k.isfinite(d)
+    magnitude = k.abs(d)
+    columns = []
+    for _ in range(min(int(rank), int(d.shape[0]))):
+        smallest = -k.max(k.where(available, -magnitude, -k.max(magnitude)))
+        pivot = k.max(k.where(available & k.eq(magnitude, smallest), indices, -1))
+        selected = k.eq(indices, pivot)
+        available = available & ~selected
+        columns.append(k.astype(selected, dtype=d.dtype)[:, None])
+    safe = k.where(available, d, 1)
+    return k.concatenate(tuple(columns), axis=1), k.where(available, 1 / safe, 0)
+
+
+def _woodbury(source, direction, varied):
+    """Differentiate a bordered solve without subtracting nearly equal inverses.
+
+    For E selecting the smallest pivots and H the reciprocal on the rest,
+    x = H b + E y - H U z, y = Eᵀ x, z = V x. Solve for (y,z) in a
+    system of order at most 2r. The inverse is H + L R with thin L,R.
+    """
     d, u, v = _update(source)
     dd, du, dv = _update(direction)
     e, f, g = _update(varied)
-    w = ask(solve(fixed, u))
-    z = ask(solve(fixed.T, v.T))
-    dw = ask(solve(fixed, du - dd[:, None] * w - du @ (v @ w) - u @ (dv @ w)))
-    dz = ask(solve(fixed.T, dv.T - dd[:, None] * z - dv.T @ (u.T @ z) - v.T @ (du.T @ z)))
-    diagonal = (1 - k.sum(w * v.T, axis=1)) / d
-    change = -(dd * diagonal + k.sum(dw * v.T + w * dv.T, axis=1)) / d
-    return k.sum(change * e) + k.sum(dz * f) + k.sum(dw * g.T)
+    rank = u.shape[1]
+    if not int(rank) or not int(d.shape[0]):
+        return -k.sum((dd / d) * (e / d))
+    select, h = _border(d, rank)
+    dh = -(dd * h) * h
+    hu = h[:, None] * u
+    dhu = dh[:, None] * u + h[:, None] * du
+
+    def horizontal(a, b):
+        return k.concatenate((a, b), axis=1)
+
+    top = horizontal(select.T @ (d[:, None] * select), select.T @ u)
+    bottom = horizontal(-(v @ select), k.eye(n=rank, dtype=u.dtype) + v @ hu)
+    core = dense(k.concatenate((top, bottom)))
+    inverse = ask(solve(core, k.eye(n=core.shape[0], dtype=core.dtype)))
+    dtop = horizontal(select.T @ (dd[:, None] * select), select.T @ du)
+    dbottom = horizontal(-(dv @ select), dv @ hu + v @ dhu)
+    dinverse = -inverse @ k.concatenate((dtop, dbottom)) @ inverse
+    # Keep the two row blocks separate. No n by 2r temporary is needed.
+    cut = select.shape[1]
+    vh = v * h
+    dvh = dv * h + v * dh
+    change = dh
+    dw = dhu
+    dz = dvh
+    for left, dleft, rows in (
+        (select, select * 0, slice(None, cut)),
+        (-hu, -dhu, slice(cut, None)),
+    ):
+        right = inverse[rows, :cut] @ select.T + inverse[rows, cut:] @ vh
+        dright = (
+            dinverse[rows, :cut] @ select.T + dinverse[rows, cut:] @ vh + inverse[rows, cut:] @ dvh
+        )
+        change = change + k.sum(dleft * right.T + left * dright.T, axis=1)
+        dw = dw + dleft @ (right @ u) + left @ (dright @ u + right @ du)
+        dz = dz + (dv @ left + v @ dleft) @ right + (v @ left) @ dright
+    return k.sum(change * e) + k.sum(dz.T * f) + k.sum(dw * g.T)
 
 
 def _jacobi(fixed, source, direction, varied):
@@ -59,7 +120,7 @@ def _jacobi(fixed, source, direction, varied):
             )
         )
     if isinstance(source, Sum):
-        return _woodbury(fixed, source, direction, varied)
+        return _woodbury(source, direction, varied)
     raise Unsupported("second derivatives of a plan require a structured Jacobi variation")
 
 

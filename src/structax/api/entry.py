@@ -998,7 +998,7 @@ def explain(
         if not brief:
             text += "\n" + str(
                 _batch_cost(
-                    planned._cost(paths=paths, derivative=derivative),
+                    planned._cost(paths=paths, derivative=derivative, batch=queries),
                     queries.shape,
                     queries.layout.backend,
                 )
@@ -1076,7 +1076,9 @@ def cost(
         if names
         else None
     )
-    result = planned._cost(paths=paths, derivative=derivative)
+    result = planned._cost(
+        paths=paths, derivative=derivative, batch=queries if isinstance(queries, Batch) else None
+    )
     return (
         _batch_cost(result, queries.shape, queries.layout.backend)
         if isinstance(queries, Batch)

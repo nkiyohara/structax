@@ -51,6 +51,12 @@ def test_diagonal_derivative_rejects_wrong_tangent():
             assert lean.prove(good, derivative=mode).check_derivative(ROOT).mode == mode
         assert lean.prove(bad).check(ROOT) == {0: "plan_certificate_0"}
         wrong = lean.prove(bad, derivative="forward")
+        exported = lean.prove(good, derivative="forward")
+        with pytest.raises(ValueError, match="exported program"):
+            replace(exported, derivative=wrong.derivative).check_derivative(ROOT)
+        graft = replace(exported.derivative, agreement=())
+        with pytest.raises(ValueError, match="program agreement"):
+            replace(lean.prove(good), derivative=graft).check_derivative(ROOT)
         assert wrong.derivative.agreement == ("plan_certificate_0_forward",)
         with pytest.raises(ValueError, match="unsolved goals"):
             wrong.check_derivative(ROOT)

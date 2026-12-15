@@ -792,9 +792,23 @@ class JAX(Backend):
                 curvature = curvature_at(residuals, changes, seeds)
                 # The incoming cotangent can itself vary, even at a zero seed.
                 propagated = transpose(residuals, dseeds)
-                return transpose(*primals), tuple(
-                    a + b for a, b in zip(curvature, propagated, strict=True)
-                )
+                values = tuple(a + b for a, b in zip(curvature, propagated, strict=True))
+                if any(seed is not None and seed.ndim for seed in seeds):
+                    # The status masks of a vector pullback cannot themselves
+                    # be transposed. Keep forward batching for jax.hessian.
+                    def refuse(*args):
+                        raise Unsupported(
+                            "Unsupported reverse-over-reverse for vector queries. Use jax.hessian"
+                        )
+
+                    values = linear(
+                        (),
+                        values,
+                        tangent=lambda _, active: active,
+                        transpose=refuse,
+                        results=tuple(a for a in domain.avals if a.dtype != jax.dtypes.float0),
+                    )
+                return transpose(*primals), values
 
             tangent.mixed = curvature_at if second is not None else None
             transpose.linearize_pullback = mixed if second is not None else linearize_pullback

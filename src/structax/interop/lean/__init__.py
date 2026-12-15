@@ -32,7 +32,7 @@ signatures and formats may change.
 
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -262,11 +262,23 @@ class Proof:
     bound_gaps: tuple[CertificateGap, ...] = ()
     derivative: DerivativeAudit | None = None
 
+    # Retain the immutable export pair across dataclasses.replace. Declaration
+    # names alone are identical for different programs with the same roots.
+    _export: tuple[str, DerivativeAudit] | None = field(default=None, repr=False)
+
     def check_derivative(self, lean_root: str | Path) -> DerivativeAudit:
         """Require both program agreement and a real differentiability theorem."""
         audit = self.derivative
         if audit is None or not self.full_plan or audit.differentiability is None:
             raise Unsupported("no differentiability proof for the requested program")
+        expected = tuple(c.declaration + "_" + audit.mode for c in self.certificates)
+        if (
+            not audit.program
+            or not expected
+            or audit.agreement != expected
+            or tuple(c.derivative_declaration for c in self.certificates) != expected
+        ):
+            raise ValueError("Missing derivative program agreement")
         self.check(lean_root)
         return audit
 
@@ -293,6 +305,8 @@ class Proof:
         declarations = {c.root: c.declaration for c in coverage.end_to_end}
         names = list(declarations.values())
         if self.derivative is not None:
+            if self._export != (self.source, self.derivative):
+                raise ValueError("Derivative audit differs from the exported program")
             names.extend(self.derivative.agreement)
             if self.derivative.differentiability:
                 names.append(self.derivative.differentiability)
@@ -495,6 +509,7 @@ example (d b : ℝ) :
         bounds=bounds,
         bound_gaps=bound_gaps,
         derivative=audit,
+        _export=(source, audit) if audit is not None else None,
     )
 
 

@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
+DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
 BLOCK = "tests.architecture.test_block_factorization_ir"
 LEAN = "tests.architecture.test_lean"
 BOUNDARIES = "tests.architecture.test_lean_boundaries"
@@ -122,6 +123,9 @@ REQUIRED = {
         ),
     },
     "lean": {
+        (DIAGONAL_DERIVATIVE, "test_audit_records_actual_inputs[forward]"),
+        (DIAGONAL_DERIVATIVE, "test_audit_records_actual_inputs[reverse]"),
+        (DIAGONAL_DERIVATIVE, "test_diagonal_derivative_rejects_wrong_tangent"),
         (PUBLIC, "test_lean_interop_declares_all"),
         (PUBLIC, "test_reject_unreviewed_lean_checker"),
         (BOUNDARIES, "test_execution_semantics"),
