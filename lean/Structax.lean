@@ -74,6 +74,7 @@ public import Structax.StructuredNorms
 public import Structax.TensorCut
 public import Structax.TensorOps
 public import Structax.TensorTrain
+public import Structax.TightDiagonalBounds
 public import Structax.Tiled
 public import Structax.Toeplitz
 public import Structax.Normalization
@@ -105,6 +106,7 @@ The modules group theorems by subject.
 * `Structax.IR.Block`    2 × 2 block elimination through two shared factorizations
 * `Structax.IR.DiagonalKernel` diagonal division as a premise-bearing reciprocal kernel
 * `Structax.IR.MBridge`  exact agreement composed with checks on the returned bits
+* `Structax.TightDiagonalBounds` row-wise errors of diagonal solves and products
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
 * `Structax.Spectral`     eigendecompositions and isometric forms

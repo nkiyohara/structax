@@ -2,8 +2,9 @@
 
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
+from math import prod
 
 import numpy as np
 
@@ -65,6 +66,7 @@ class Observations:
 
     def __init__(self, program: Program, inputs: tuple[np.ndarray, ...], roots: tuple[Step, ...]):
         schedule = steps(roots)
+        self._inputs = inputs
         self._remaining = Counter(child for s in schedule for child in s.operands)
         self._remaining.update(roots)
         self._samples: dict[Step, _Sample | None] = {}
@@ -96,8 +98,25 @@ class Observations:
         ):
             self._samples[step] = _measure(step, value, tuple(operands))
 
-    def validate(self, step: Step, record):
-        """The returned vector must equal the measured root before publishing its bound."""
+    def _direct_error(
+        self, factors: tuple[tuple[int, bool], ...], returned: tuple[Fraction, ...]
+    ) -> Fraction:
+        """Compare each row with the query. No intermediate result or norm enters."""
+        slots = {slot: _fractions(self._inputs[slot]) for slot, _ in factors}
+        columns = [
+            tuple(1 / x for x in slots[slot]) if inverse else slots[slot]
+            for slot, inverse in factors
+        ]
+        return max(
+            abs(y - prod(row, start=Fraction(1)))
+            for y, row in zip(returned, zip(*columns, strict=True), strict=True)
+        )
+
+    def validate(self, step: Step, record, factors: tuple[tuple[int, bool], ...]):
+        """The returned vector must equal the measured root before publishing its bound.
+
+        `factors` lists the input slots and inverse flags of the query in order.
+        """
         sample = self._samples.get(step)
         value = record.value.copy()
         status = np.array(record.status, copy=True)
@@ -116,7 +135,9 @@ class Observations:
                 and np.isfinite(value).all()
                 and _fractions(value) == sample.entries
             ):
-                bound = sample.bound
+                # An accepted root has finite inputs and nonzero reciprocals.
+                direct = self._direct_error(factors, sample.entries)
+                bound = replace(sample.bound, direct_error=direct)
             else:
                 status[...] = Status.UNRESOLVED
         if bound is None:
