@@ -1,7 +1,7 @@
 """Determinants and log magnitudes through products, sums and congruences."""
 
 from functools import reduce
-from math import log, log1p, prod
+from math import log, prod
 from operator import add, mul
 from typing import Any, cast
 
@@ -509,19 +509,27 @@ def logdet_from_slogdet(a: Block) -> Array:
     # representable even when 1/n is below the working precision.
     n = int(a.shape[0])
     cap = max(1 / max(1, n), checks.cancellation_tolerance(1, phase.dtype))
-    floor = min(checks.cancellation_tolerance(n, phase.dtype), cap)
-    rows = [list(row) for row in a.rows]
-    for i, row in enumerate(rows):
-        row[i] = _shift_diagonal_block(row[i], floor)
-    probe_phase, shifted = determinant_of_part(block(rows), a)
-    # After scaling A to unit diagonal, its eigenvalues have mean one.
-    # Each contributes f(x) = log(1 + floor/x) to the change. Remove the
-    # identity baseline and retain a margin for one cancelled direction.
-    # If x ≤ floor, f(x) ≥ log 2 and the tangent at 1 bounds the remaining
-    # terms below by (n-1) f(1) - floor/(1+floor) ≥ (n-2) f(1).
-    baseline = log1p(floor)
-    excess = kernels.abs(shifted - magnitude - n * baseline)
-    resolved = (kernels.abs(probe_phase - 1) <= tolerance) & (excess < log(2) - 2 * baseline)
+    step = min(checks.cancellation_tolerance(n, phase.dtype), cap)
+
+    def probe(amount):
+        rows = [list(row) for row in a.rows]
+        for i, row in enumerate(rows):
+            row[i] = _shift_diagonal_block(row[i], amount)
+        sign, value = determinant_of_part(block(rows), a)
+        return guard(value, require(kernels.abs(sign - 1) <= tolerance))
+
+    # For the unit-diagonal scaling of A, each eigenvalue λ contributes
+    # log((1 + t/λ)² / (1 + 2t/λ)) to the concavity defect. The linear
+    # term cancels even for strongly coupled blocks, while λ ≪ t dominates.
+    shifted = probe(step)
+    first = shifted - magnitude
+    second = probe(2 * step) - shifted
+    defect = first - second
+    # The increments must be nonnegative and decreasing up to roundoff
+    # in the three log magnitudes. Keep the upper cutoff independent of n.
+    slack = tolerance + checks.cancellation_tolerance(4, phase.dtype) * kernels.abs(magnitude)
+    monotone = (first >= -slack) & (second >= -slack)
+    resolved = monotone & (defect >= -slack) & (defect < log(2))
     return guard(magnitude, valid, require(resolved))
 
 

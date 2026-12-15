@@ -93,3 +93,26 @@ def test_balanced_large_blocks(backend):
         query = stx.logdet(stx.assume(op, pd))
         result = stx.results(query, limits=stx.Limits(max_dense_entries=4))
         np.testing.assert_allclose(result.unwrap(), n * np.log(15 / 16), rtol=2e-6)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("coupling", [0.75, 0.9, 1.0])
+def test_balanced_strong_coupling(backend, dtype, coupling):
+    xp = jnp if backend == "jax" else np
+    pd = stx.positive_definite
+    with jax.enable_x64(dtype == np.float64), stx.use_backend(backend):
+        n = 1024
+        a, middle, c = (stx.diag(xp.ones(n, dtype=dtype), pd) for _ in range(3))
+        b = stx.diag(xp.full(n, coupling, dtype=dtype))
+        op = stx.block([[a, None, b], [None, middle, None], [b.H, None, c]])
+        query = stx.logdet(stx.assume(op, pd))
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=4))
+        if coupling == 1:
+            assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+            assert np.isnan(result.value)
+        else:
+            # Reordering gives n independent copies of this coupled pair and a unit.
+            pair = np.array([[1, coupling], [coupling, 1]], dtype=dtype)
+            expected = n * np.linalg.slogdet(pair)[1]
+            np.testing.assert_allclose(result.unwrap(), expected, rtol=16 * np.finfo(dtype).eps)
