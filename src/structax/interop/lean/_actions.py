@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 
-from ...api import Plan
 from ...backends import by_name
 from ...errors import Unsupported
 from ...ir import Instruction, Program, Value, run
@@ -13,8 +12,8 @@ from ...ir.layout import InputLayout, InputSlot, input_slots
 from ...ir.program import Output
 from ...operators import Dense, Product, Sum
 from ...queries import Apply
-from ...result import Diagnostics, Result
-from ._checked import _CheckedExecution, _ir_contract, _result
+from ._bounds import VerifiedRun
+from ._checked import _CheckedExecution, _ir_contract
 from ._registers import (
     Registers,
     dense_expression,
@@ -206,22 +205,26 @@ def _tuple(parts: list[str]) -> str:
     return "".join(f"  .cons {part} (\n" for part in parts) + "  .nil" + ")" * len(parts)
 
 
-def _source(layout: InputLayout, program: Program) -> str:
+def _queries(layout: InputLayout) -> tuple[tuple[str, str], ...]:
+    """The specification of every action, before reading any instruction."""
     roots = layout.tree if isinstance(layout.tree, tuple) else (layout.tree,)
     slots = input_slots(layout)
+    _require(layout.backend == "numpy" and roots and slots, "a NumPy query with array inputs")
+    dtype = slots[0].dtype
+    _require(dtype in _DTYPES, "floating-point or complex inputs")
+    return tuple(_query(q, slots, dtype) for q in roots)
+
+
+def _source(layout: InputLayout, program: Program) -> str:
+    specs = _queries(layout)
+    slots = input_slots(layout)
     _require(
-        layout.backend == "numpy"
-        and roots
-        and len(roots) == len(program.results)
-        and slots
-        and len(slots) == len(program.inputs),
+        len(specs) == len(program.results) and len(slots) == len(program.inputs),
         "a NumPy program with one result per action and one input per slot",
     )
     dtype = slots[0].dtype
-    _require(dtype in _DTYPES, "floating-point or complex inputs")
     _require(unchanged_inputs(slots, program.inputs, dtype), "unmodified input slots of one dtype")
 
-    specs = [_query(q, slots, dtype) for q in roots]
     lowering = _Lowering(program, dtype)
     outputs = [lowering.output(record) for record in program.results]
     _require(lowering.used == lowering.defs.keys(), "every instruction to be accounted for")
@@ -250,40 +253,35 @@ example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (tests : FiniteTests sco
 
 
 class CheckedActions(_CheckedExecution):
-    """Check and bind a NumPy plan for one dense action or a flat tuple of actions.
+    """Prove every dense action of a frozen program with `Structax.IR.sound`.
 
-    Construct with a trusted built Lean project at `lean_root`. The deadline
-    `timeout` is in seconds. The verifier checks all outputs at once. It
-    supports products, weighted sums, transposes and conjugates of dense
-    matrices with vector or matrix right-hand sides of one common dtype.
-
-    `source` contains the typed query, SSA, output wiring and proof.
-    `Structax.IR.sound` proves exact-arithmetic agreement and the response
-    to each column's finite-result observation. The translation, observation
-    and numerical kernels are trusted. No rounding bound is computed.
-
-    Experimental in v0.4.0: the scope, signature and evidence format may change.
-    The check is exact agreement of the frozen forward program with the query.
+    The source contains the typed query, SSA, output wiring and proof. The
+    theorem covers exact-arithmetic agreement and the response to each column's
+    finite-result observation.
     """
 
     __slots__ = ()
     _primitives = _ARITHMETIC | _BOUNDARY
+    _subject = "dense actions"
+
+    @classmethod
+    def _admits(cls, layout: InputLayout, outputs: tuple[int, ...]) -> None:
+        _queries(layout)
 
     def __init__(
         self,
-        plan: Plan,
+        layout: InputLayout,
+        program: Program,
+        outputs: tuple[int, ...],
         *,
         lean_root: str | Path,
-        timeout: float = 120,
+        timeout: float,
         evidence: str | Path | None = None,
     ):
-        deadline = self._freeze(plan._layout, plan._program, timeout)
+        deadline = self._freeze(layout, program, outputs, timeout)
         source = _source(self._layout, self._program)
         self._certify(_ir_contract(source, _REQUIRED), lean_root, deadline, evidence)
 
-    def results(self, query: Apply | tuple[Apply, ...], /) -> tuple[Result, ...]:
-        """Run the frozen program once. Always return a tuple in query order."""
-        records = run(self._program, self._inputs(query), by_name("numpy"))
-        if len(records) != len(self._program.results):
-            raise ValueError("The checked program did not return every output")
-        return tuple(_result(record.value, record.status, Diagnostics()) for record in records)
+    def run(self, query: Apply | tuple[Apply, ...], /) -> VerifiedRun:
+        """Run the frozen program once. No output of this checker has a bound."""
+        return self._unbounded(run(self._program, self._inputs(query), by_name("numpy")))

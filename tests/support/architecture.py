@@ -57,17 +57,28 @@ def dynamic_import(node, bindings, package, module):
     target = qualified(node.func, bindings)
     if target not in {"importlib.import_module", "__import__", "builtins.__import__"}:
         return None
-    if not node.args or not isinstance(node.args[0], ast.Constant):
+    parameters = (
+        ("name", "package")
+        if target == "importlib.import_module"
+        else ("name", "globals", "locals", "fromlist", "level")
+    )
+    arguments = dict(zip(parameters, node.args, strict=False))
+    arguments.update({keyword.arg: keyword.value for keyword in node.keywords})
+    if None in arguments or any(isinstance(value, ast.Starred) for value in node.args):
+        return "<computed>"  # Unpacked arguments can hide the package.
+    name = getattr(arguments.get("name"), "value", None)
+    level = getattr(arguments.get("level", ast.Constant(0)), "value", None)
+    if not isinstance(name, str) or not isinstance(level, int):
         return "<computed>"
-    name = node.args[0].value
-    if not isinstance(name, str):
-        return "<computed>"
-    if name.startswith(".") and len(node.args) >= 2:
-        base = node.args[1]
-        if isinstance(base, ast.Constant):
+    name = "." * level + name
+    base = arguments.get("package")
+    if name.startswith(".") and base is not None:
+        if isinstance(base, ast.Constant) and isinstance(base.value, str):
             package = base.value
         elif isinstance(base, ast.Name) and base.id == "__name__":
             package = module
+        elif not (isinstance(base, ast.Name) and base.id == "__package__"):
+            return "<computed>"
     return resolve_name(name, package)
 
 

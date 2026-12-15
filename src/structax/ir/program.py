@@ -1,5 +1,6 @@
 """Values, instructions, regions and programs."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -212,7 +213,7 @@ class Output:
     status: Value
     diagnostics: tuple[tuple[str, Value], ...] = ()
 
-    def leaves(self):
+    def leaves(self) -> Iterator[Value]:
         """All SSA values retained at this result boundary."""
         yield from self.value if isinstance(self.value, tuple) else (self.value,)
         yield self.status

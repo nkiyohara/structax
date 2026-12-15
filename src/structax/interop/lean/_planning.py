@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, overload
+from typing import Literal
 
 import numpy as np
 
@@ -15,16 +15,15 @@ from ...planner.differentiate import objective, operands
 from ...planner.structure import separate_inputs
 from ...planner.verification import CheckerUnavailable, VerificationReport, select_verified
 from ...queries import Query
-from ...result import Result
 from ...rules import Rules
 from ...rules.library import select
-from ._bounds import VerifiedRun
 from ._checked import CheckerProtocolError, _CheckedProgram, checked_targets
+from ._dispatch import Issued, admit, requirement
 from ._guarantees import Guarantee
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class VerifiedPlan:
+class VerifiedPlan(Issued):
     """A checked executable and the observations that determined its selection.
 
     Experimental in v0.4.0: the scope, signature and evidence format may change.
@@ -33,45 +32,15 @@ class VerifiedPlan:
     policies tried, their prices and offline checker time. `rational_entries` counts
     the selected program's solve entries and distinct product witnesses.
     Arbitrary-precision verification is separate from numerical kernel costs.
+    The other members follow `Checked`.
     """
 
     _execution: _CheckedProgram = field(repr=False)
     report: VerificationReport
 
     @property
-    def outputs(self) -> tuple[int, ...]:
-        return tuple(t.output for t in self._execution.targets)
-
-    @property
-    def source(self) -> str:
-        return self._execution.source
-
-    @property
-    def fingerprint(self) -> str:
-        return self._execution.fingerprint
-
-    @property
     def rational_entries(self) -> int:
         return self._execution.rational_entries
-
-    def run(self, query: Query | tuple[Query, ...], /) -> VerifiedRun:
-        """Run once, retaining the numerical evidence for every selected output."""
-        return self._execution.run(query)
-
-    @overload
-    def results(self, query: Query, /) -> Result[np.ndarray]: ...
-
-    @overload
-    def results(self, query: tuple[Query, ...], /) -> tuple[Result, ...]: ...
-
-    def results(self, query: Query | tuple[Query, ...], /) -> Result | tuple[Result, ...]:
-        """Run the shared program once and validate the selected results."""
-        answers = self.run(query).results
-        return answers if isinstance(query, tuple) else answers[0]
-
-    @property
-    def guarantees(self) -> tuple[Guarantee, ...]:
-        return self._execution.guarantees
 
     def __repr__(self) -> str:
         return f"VerifiedPlan\n{self.explain()}"
@@ -94,6 +63,7 @@ def plan(
     *,
     lean_root: str | Path,
     outputs: Iterable[int] | None = None,
+    require: Guarantee | Literal["bound", "exact"] = "bound",
     optimize: Literal["forward", "joint"] = "forward",
     arguments: Iterable[object] | None = None,
     wrt: tuple[object, ...] | None = None,
@@ -116,6 +86,11 @@ def plan(
     expands alternatives afresh, ranks feasible final programs and passes
     them to Lean in cost order. A missing proof never enables ordinary execution.
 
+    `require="bound"` needs a conditional error bound for every requested output.
+    `require="exact"` accepts exact agreement alone. A weaker contract is never
+    substituted for the requested one. Every query in the present scope has a bound,
+    so `guarantees` reports it in both cases.
+
     `optimize="joint"` also prices reverse work. Select bound operands with
     `wrt=(b,)`, or omit `wrt` for all differentiable inputs. When supplying
     experimental `arguments` and `derived` edges explicitly, select argument
@@ -133,9 +108,11 @@ def plan(
     arithmetic, and `VerifiedPlan.run` evaluates conditional error bounds on each
     call. Derivatives are not certified.
     """
+    required = requirement(require)
     chosen, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)
     indices = tuple(t.output for t in checked_targets(layout, outputs))
+    admit(_CheckedProgram, indices, required)
     if any(type(x) is not np.ndarray for x in arrays):
         raise Unsupported("Checked execution requires plain NumPy input arrays")
     if arguments is None:

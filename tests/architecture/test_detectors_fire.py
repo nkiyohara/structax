@@ -75,6 +75,30 @@ def test_relative_dynamic_edge_and_parent_initializer():
     assert not inspect_source("import torch", "structax.backends.torch")
 
 
+@pytest.mark.parametrize(
+    ("call", "target"),
+    [
+        ("load('.lean', package='structax.interop')", "structax.interop.lean"),
+        ("load(package='structax.interop', name='.lean')", "structax.interop.lean"),
+        ("load('.rules', package=__package__)", "structax.planner.rules"),
+        ("load('.rules', package=__name__)", "structax.planner.search.rules"),
+        ("__import__('interop.lean', globals(), None, (), 2)", "structax.interop.lean"),
+        ("__import__('rules', level=1)", "structax.planner.rules"),
+        ("__import__('structax.rules', globals())", "structax.rules"),
+        ("load('.lean', package=chosen)", "<computed>"),
+        ("load('.lean', package=None)", "<computed>"),
+        ("load('.lean', **options)", "<computed>"),
+        ("load('.lean', *options)", "<computed>"),
+        ("load(name=chosen)", "<computed>"),
+        ("__import__('rules', level=chosen)", "<computed>"),
+    ],
+)
+def test_dynamic_edges_resolve_every_argument_form(call, target):
+    node = ast.parse(call).body[0].value
+    bindings = {"load": "importlib.import_module"}
+    assert dynamic_import(node, bindings, "structax.planner", "structax.planner.search") == target
+
+
 def test_family_manifest_needs_complete_acyclic_direct_edges():
     observed = {"a": {"b"}, "b": set()}
     assert family_order({"a": ["b"], "b": []}, observed) == ("b", "a")
@@ -124,6 +148,20 @@ def test_family_manifest_needs_complete_acyclic_direct_edges():
             "from .. import functions",
             "structax.functions",
         ),
+        (
+            "planner/search",
+            "from .. import kernels",
+            "from ..interop.lean import _ir",
+            "structax.interop.lean",
+        ),
+        ("interop/scipy", "from .. import backends", "from . import lean", "structax.interop.lean"),
+        (
+            "interop/__init__",
+            "from importlib import import_module\n"
+            "def __getattr__(name): return import_module('.lean', __name__)",
+            "from . import lean",
+            "structax.interop.lean",
+        ),
     ],
 )
 def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
@@ -154,6 +192,8 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
         "integrations/__init__",
         "preconditioning/__init__",
         "interop/__init__",
+        "interop/lean/__init__",
+        "interop/lean/_ir",
         "api/__init__",
         "api/defaults",
     ):
@@ -177,7 +217,8 @@ def test_import_linter_contracts(tmp_path, module, allowed, forbidden, target):
         )
         assert process.returncode == expected, process.stdout + process.stderr
         if expected:
-            assert "structax." + module.replace("/", ".") in process.stdout
+            name = module.removesuffix("/__init__").replace("/", ".")
+            assert "structax." + name in process.stdout
             assert target in process.stdout
 
 

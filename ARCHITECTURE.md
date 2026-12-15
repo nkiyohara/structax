@@ -201,6 +201,13 @@ be inferred. Keep arrays out of layout metadata.
 
 ### Lean verification boundaries
 
+* **One-way dependency.** No module outside `interop.lean` may import it or
+  name it. This includes the other interop adapters, imports inside functions,
+  type-only imports, attributes and strings such as `getattr(interop, "lean")`.
+  The only reference is the lazy entry in `interop/__init__.py`. An
+  import-linter contract rejects the static imports and `test_layers.py` rejects
+  every form, so the package can move to its own distribution without changes to
+  core modules.
 * **Structax.IR** is the sole shared execution-verification core. Put new
   execution syntax and interpreters in `lean/Structax/IR.lean` or
   `lean/Structax/IR/`. Connect them to the shared program semantics in a
@@ -245,13 +252,31 @@ results. A bound request cannot silently accept exact agreement alone.
 `explain()` and `repr` show the assumptions and trust per output. Floating-point
 rounding inside the computation and derivatives remain outside these contracts.
 
+`lean.check` is the public entry point for an existing plan. `_dispatch` chooses
+the checker from the query alone and compares its guarantee and tier with
+`require` before lowering or running Lean. `lean.plan` applies the same
+comparison. Both default to a bound and return the `Checked` interface. A new
+kind of query adds an internal checker to `_dispatch._CHECKERS`, with its
+guarantee, tier and unmet premises. It adds no public class. The classes in
+`_compat` keep the earlier entry points. Each one refuses a query of another kind,
+calls `lean.check` with its own guarantee and takes the accepted execution. They
+emit no deprecation warning.
+
+Keep capability apart from establishment. `guarantees` and `bound_available`
+describe the program. `VerifiedRun.bounds` and `bound_established` describe one
+call and are computed again each time. A failed column has no bound, and no flag
+is attached to `Result`. An `Enclosure` holds an exact value, a lower bound and
+an upper bound apart from the threshold of a test. `ProbabilisticCertificate` is
+reserved for stochastic evidence. Define it together with its first use.
+
 Report the request, exact acceptance, SSA binding, availability of a bound
 obligation and establishment on the observed call separately. Record the
 floating-point profile, bound direction, exactness, probability, assumptions
 and trust. Use `Diagnostic` for unverified evidence, `IndependentlyChecked` for
 independently checked obligations with explicit trust in the runtime checker,
 and reserve `KernelReplayed` for replay of an individual instance in the Lean
-kernel. The current per-call rational checks run in Python.
+kernel. The current per-call rational checks run in Python. Diagnostic evidence
+satisfies no request.
 
 ### Verification requirements for v0.4.0
 
