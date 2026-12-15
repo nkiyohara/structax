@@ -62,6 +62,7 @@ def plan(
     /,
     *,
     lean_root: str | Path,
+    checks: Literal["full", "fast"] = "full",
     outputs: Iterable[int] | None = None,
     require: Guarantee | Literal["bound", "exact"] = "bound",
     optimize: Literal["forward", "joint"] = "forward",
@@ -86,6 +87,8 @@ def plan(
     expands alternatives afresh, ranks feasible final programs and passes
     them to Lean in cost order. A missing proof never enables ordinary execution.
 
+    Only `checks="full"` is supported. Fast checks raise `Unsupported`.
+
     `require="bound"` needs a conditional error bound for every requested output.
     `require="exact"` accepts exact agreement alone. A weaker contract is never
     substituted for the requested one. Every query in the present scope has a bound,
@@ -108,6 +111,8 @@ def plan(
     arithmetic, and `VerifiedPlan.run` evaluates conditional error bounds on each
     call. Derivatives are not certified.
     """
+    if checks != "full":
+        raise Unsupported('Checked execution requires checks="full"')
     required = requirement(require)
     chosen, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)

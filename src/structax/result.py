@@ -4,7 +4,7 @@ By default, failed floating-point and complex values are masked with NaN.
 A failed integer or boolean answer raises `NumericalError`. Use `stx.results(...)`
 to inspect the status array alongside the value. `OK` means:
 
-- for a direct solve `inv(K) @ b`: the backward error ‖b − K x‖ / (‖K‖ ‖x‖ + ‖b‖) is
+- for a fully checked solve `inv(K) @ b`: the backward error ‖b − K x‖ / (‖K‖ ‖x‖ + ‖b‖) is
   at the level of rounding, with K applied by its own definition as you wrote it, not
   through the factors the plan used, and ‖K‖ bounded from its structure; for a map
   known only by its action ‖K x‖ stands in for ‖K‖ ‖x‖, which is stricter;
@@ -26,6 +26,7 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 """
 
 import enum
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from dataclasses import field as dataclass_field
@@ -132,13 +133,37 @@ _remedies = {
 }
 
 
-def _failed_status(code, diagnostics=None, path=None):
-    status = Status(int(code))
-    parts = diagnostics._parts() if diagnostics is not None else ()
-    details = ", ".join((status.name, *parts))
+def _host_array(value):
+    # Concrete diagnostics may live on an accelerator or require gradients.
+    return np.asarray(value.tolist() if hasattr(value, "tolist") else value)
+
+
+def _failure_message(status, diagnostics, path, codes=None, tolerance=None):
+    parts = [status.name]
+    if codes is not None and getattr(codes, "shape", ()):
+        failed = np.argwhere(_host_array(codes) != 0)
+        indices = failed[:8].tolist() if failed.shape[1] > 1 else failed[:8, 0].tolist()
+        parts.append(f"failed columns={len(failed)}, indices={indices}")
+    error = diagnostics.backward_error
+    if error is not None and _is_concrete(error):
+        measured = _host_array(error)
+        finite = measured[np.isfinite(measured)]
+        if finite.size:
+            worst = float(finite.max())
+            detail = f"backward_error={worst:.6g}"
+            if tolerance is not None:
+                comparison = ">" if worst > tolerance else "<="
+                detail += f" {comparison} tol={tolerance:.6g}"
+            parts.append(detail)
+    parts.extend(p for p in diagnostics._parts() if not p.startswith("backward_error="))
     location = f" at {path}" if path else ""
+    return f"Structax result failed{location} with {', '.join(parts)}. {_remedies[status]}"
+
+
+def _failed_status(code, diagnostics, path, codes=None, tolerance=None):
+    status = Status(int(code))
     raise NumericalError(
-        f"Structax result failed{location} with {details}. {_remedies[status]}",
+        _failure_message(status, diagnostics, path, codes, tolerance),
         status=status,
         diagnostics=diagnostics,
     )
@@ -383,7 +408,7 @@ class Result(PyTreeNode, Generic[T]):
         """
         return self._unwrap(mode, path=None)
 
-    def _unwrap(self, mode, path):
+    def _unwrap(self, mode, path, tolerance=None, *, warn=False):
         if mode not in ("auto", "host", "checkify", "assert"):
             raise ValueError("unwrap mode must be 'auto', 'host', 'checkify', or 'assert'")
         message = "Structax result failed"
@@ -416,7 +441,17 @@ class Result(PyTreeNode, Generic[T]):
             return self.value
         code = _concrete_reduction(self.status, lambda s: s.max()) if shape else int(self.status)
         if code:
-            _failed_status(code, self.diagnostics, path)
+            if warn:
+                message = _failure_message(
+                    Status(int(code)), self.diagnostics, path, self.status, tolerance
+                )
+                warnings.warn(
+                    message + " Inspect with stx.results(...) or pass errors='raise'.",
+                    RuntimeWarning,
+                    stacklevel=5,
+                )
+            else:
+                _failed_status(code, self.diagnostics, path, self.status, tolerance)
         return self.value
 
 
@@ -464,7 +499,7 @@ def worst_status(tree, /):
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
 
 
-def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
+def values(results, /, *, errors: Literal["nan", "raise", "warn"] | None = None):
     """The values of a tree of results, with failures handled by `errors`.
 
     `stx.compute(queries)` is `stx.values(stx.results(queries))`.
@@ -474,7 +509,9 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
         errors: By default a failed floating-point or complex value is NaN and a
             failed integer or boolean value raises. ``"raise"`` raises for any
             failure. ``"nan"`` asks for NaN everywhere and rejects a tree with an
-            integer or boolean value.
+            integer or boolean value. ``"warn"`` adds a RuntimeWarning to the
+            default behavior for concrete failures. Traced floating and complex
+            outputs use NaN masking without callbacks.
 
     Returns:
         values (PyTree): Arrays on their original backend, in the shape of `results`.
@@ -489,11 +526,16 @@ def values(results, /, *, errors: Literal["nan", "raise"] | None = None):
         >>> print(answers["x"].status_name, stx.values(answers)["x"])
         OK [0.5  0.25]
     """
-    if errors not in (None, "nan", "raise"):
-        raise ValueError('errors must be "nan" or "raise"')
+    return result_values(results, errors)
+
+
+def result_values(results, errors, tolerances=()):
+    """Apply the value policy with optional host tolerances in plan root order."""
+    if errors not in (None, "nan", "raise", "warn"):
+        raise ValueError('errors must be "nan", "raise" or "warn"')
     if errors == "nan":
         validate_nan_outputs(results)
-    return _map_results(results, errors or "nan")
+    return _map_results(results, errors or "nan", tolerances)
 
 
 def _nan_leaf(value, result, path):
@@ -535,7 +577,8 @@ def validate_nan_outputs(tree):
     _map_results(tree, "validate_nan")
 
 
-def _map_results(tree, errors):
+def _map_results(tree, errors, tolerances=()):
+    cutoffs = iter(tolerances)
     if _runtime.tree is None and _prepare is not None:
         _prepare()
     memo = {}
@@ -550,15 +593,19 @@ def _map_results(tree, errors):
 
     def transform(node, masks, path):
         if isinstance(node, Result):
+            if errors == "warn":
+                tolerance = next(cutoffs, None)
+                if _is_concrete(node.status):
+                    node._unwrap("host", path, tolerance, warn=True)
             if errors == "raise":
                 mode = (
                     "assert" if _runtime.native_backend_of(node.status).is_compiling() else "auto"
                 )
-                return visit(node._unwrap(mode, path), path=path)
+                return visit(node._unwrap(mode, path, next(cutoffs, None)), path=path)
             if errors == "validate_nan":
                 visit(node.value, (*masks, node), path)
                 return node
-            if errors == "nan" and not (
+            if errors in ("nan", "warn") and not (
                 isinstance(node.status, (int, np.integer)) and node.status == 0
             ):
                 masks = (*masks, node)

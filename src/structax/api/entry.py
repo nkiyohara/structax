@@ -10,6 +10,8 @@ from math import prod
 from pathlib import Path
 from typing import Any, Generic, Literal, ParamSpec, overload
 
+import numpy as np
+
 from ..algebra import TensorNetwork
 from ..backends import by_name, capturing_graph, run_captured, storage_backend
 from ..backends.capture import ComputeBoundary
@@ -41,6 +43,7 @@ from .plans import (
     Plan,
     _compile_plan,
     _diagnose_plan,
+    _error_policy,
     _named_paths,
     _partition,
     _requested_plan,
@@ -128,6 +131,20 @@ def batch(
     return _ChunkedBatch(query.layout, query.arrays, query.shape, query.ndims, chunk_size)
 
 
+def _verification(checks, verify_residuals) -> bool:
+    if checks is not None:
+        if verify_residuals is not None:
+            raise ValueError("Pass either checks or verify_residuals, not both")
+        if not isinstance(checks, str) or checks not in ("full", "fast"):
+            raise ValueError('checks must be "full" or "fast"')
+        return checks == "full"
+    if verify_residuals is None:
+        return True
+    if not isinstance(verify_residuals, (bool, np.bool_)):
+        raise TypeError("verify_residuals must be a bool")
+    return bool(verify_residuals)
+
+
 _P = ParamSpec("_P")
 
 
@@ -137,8 +154,8 @@ class _ComputePolicy(Generic[_P]):
 
     _capture: ComputeBoundary
     build_queries: Callable[_P, Any]
-    errors: Literal["nan", "raise"]
-    _values_errors: Literal["nan", "raise"] | None
+    errors: Literal["nan", "raise", "warn"]
+    _values_errors: Literal["nan", "raise", "warn"] | None
     verify_residuals: bool
     rules: Rules
     limits: Limits
@@ -242,6 +259,8 @@ class _ComputePolicy(Generic[_P]):
             return (
                 f"Leading batch shape {query.shape}; one shared scalar plan\n{scalar}\n{cost}\n"
                 + _workspace(planned, query)
+                + "\n"
+                + report.checks_summary(planned._assembled, cost)
             )
         return planned._explain(paths)
 
@@ -306,17 +325,66 @@ class ComputeFunction(_ComputePolicy[_P]):
 
     It keeps the builder's name, signature and documentation, and exposes the
     builder's results, plan, explanation, cost, diagram and program for the same arguments.
+    Use `fn.with_checks("fast")` for a separate callable that skips residual verification.
+    The original callable retains its check level and failure policy.
     In a class it binds to an instance like a function. It copies and pickles
     like one as well: by name where it is defined in a module or class, and
     with its instance when bound.
     """
 
     _method: tuple["ComputeFunction", object] | None
+    _original: "ComputeFunction | None"
 
-    def __init__(self, function, *, _method=None, **options):
-        super().__init__(function, **options)
+    def __init__(
+        self,
+        function,
+        *,
+        checks: Literal["full", "fast"] | None = None,
+        verify_residuals: bool | None = None,
+        errors: Literal["nan", "raise", "warn"] | None = None,
+        rules: Rules = default_rules,
+        limits: Limits = Limits(),
+        optimize: Literal["forward", "joint"] = "forward",
+        argnums=None,
+        _method=None,
+        _original=None,
+    ):
+        super().__init__(
+            function,
+            errors=_error_policy(errors) if errors is not None else None,
+            verify_residuals=_verification(checks, verify_residuals),
+            rules=rules,
+            limits=limits,
+            optimize=optimize,
+            argnums=argnums,
+        )
+        object.__setattr__(self, "_original", _original)
         # A bound compute function keeps its definition and its receiver.
         object.__setattr__(self, "_method", _method)
+
+    @property
+    def checks(self) -> Literal["full", "fast"]:
+        """The static check level used for execution and inspection."""
+        return "full" if self.verify_residuals else "fast"
+
+    def with_checks(self, level: Literal["full", "fast"]) -> "ComputeFunction[_P]":
+        """Return a builder with its own static check level, suitable for separate JITs.
+
+        Fast mode skips residual verification but retains breakdown, promise
+        and finiteness checks and the same failure policy.
+        """
+        if level is None:
+            raise ValueError('checks must be "full" or "fast"')
+        enabled = _verification(level, None)
+        if enabled == self.verify_residuals:
+            return self
+        if self._method is not None:
+            definition, instance = self._method
+            return definition.with_checks(level).__get__(instance)
+        if self._original is not None:
+            return self._original
+        options = dict(self._options, verify_residuals=enabled)
+        return ComputeFunction(self.build_queries, _original=self, **options)
 
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         return self._execute(*args, **kwargs)
@@ -329,9 +397,6 @@ class ComputeFunction(_ComputePolicy[_P]):
 
     def _bound(self, instance, /, *args, **kwargs):
         return run_captured(self._capture, instance, args, kwargs)
-
-    def __set_name__(self, owner, name):
-        object.__setattr__(self, "_attribute", name)
 
     def __get__(self, instance, owner=None):
         if instance is None or self._method is not None:
@@ -358,7 +423,9 @@ class ComputeFunction(_ComputePolicy[_P]):
     def __reduce__(self):
         if self._method is not None:
             definition, instance = self._method
-            return getattr, (instance, getattr(definition, "_attribute", definition.__name__))
+            return definition.__get__, (instance,)
+        if self._original is not None:
+            return self._original.with_checks, (self.checks,)
         found = sys.modules.get(self.__module__)
         for part in self.__qualname__.split("."):
             found = getattr(found, part, None)
@@ -372,8 +439,8 @@ class ComputeFunction(_ComputePolicy[_P]):
     def __deepcopy__(self, memo):
         if self._method is None:
             return self
-        function, (instance, name) = self.__reduce__()
-        return function(deepcopy(instance, memo), name)
+        definition, instance = self._method
+        return definition.__get__(deepcopy(instance, memo))
 
 
 @overload
@@ -386,8 +453,9 @@ def compute(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
-    errors: Literal["nan", "raise"] = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
+    errors: Literal["nan", "raise", "warn"] = ...,
 ) -> Any: ...
 
 
@@ -401,8 +469,9 @@ def compute(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
-    errors: Literal["nan", "raise"] = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
+    errors: Literal["nan", "raise", "warn"] = ...,
 ) -> ComputeFunction[_P]: ...
 
 
@@ -414,8 +483,9 @@ def compute(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
-    errors: Literal["nan", "raise"] = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
+    errors: Literal["nan", "raise", "warn"] = ...,
 ) -> Callable[[Callable[_P, _QueryRoot]], ComputeFunction[_P]]: ...
 
 
@@ -423,8 +493,9 @@ def compute(
     queries=...,
     /,
     *,
-    errors: Literal["nan", "raise"] = ...,  # type: ignore[assignment]
-    verify_residuals: bool = True,
+    errors: Literal["nan", "raise", "warn"] = ...,  # type: ignore[assignment]
+    checks: Literal["full", "fast"] | None = None,
+    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     argnums: int | tuple[int, ...] | None = None,
     wrt: tuple[Any, ...] | None = None,
@@ -452,6 +523,12 @@ def compute(
             ``"raise"`` raises `NumericalError` for any failure. ``"nan"`` asks for
             NaN everywhere, so a query with an integer or boolean value, which
             cannot hold NaN, is rejected with `ValueError` whatever its status.
+            ``"warn"`` keeps the default behavior and emits a `RuntimeWarning`
+            for concrete failures. Traced floating and complex results use
+            pure NaN masking without a host callback.
+        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
+            test while retaining breakdown, promise and finiteness guards.
+            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve against the operator as written.
             For each right-hand-side column the plan evaluates
             η = ‖b − Kx‖₂ / (M ‖x‖₂ + ‖b‖₂), where M ≤ ‖K‖₂ is a lower bound
@@ -518,13 +595,9 @@ def compute(
         >>> print(jax.grad(log_volume)(np.array([1.0, 2.0, 4.0])))
         [1.   0.5  0.25]
     """
+    verify_residuals = _verification(checks, verify_residuals)
     rules, _ = select(library, rules, None, default_rules)
-    if errors is ...:
-        policy = None
-    elif errors in ("nan", "raise"):
-        policy = errors
-    else:
-        raise ValueError('errors must be "nan" or "raise"')
+    policy = _error_policy(errors)
     if queries is ... or _is_builder(queries):
         if wrt is not None:
             raise ValueError("wrt selects bound query operands. Use argnums on a builder")
@@ -567,7 +640,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> Result[Any]: ...
 
 
@@ -581,7 +655,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> tuple[Result[Any], Result[Any]]: ...
 
 
@@ -595,7 +670,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
 
 
@@ -609,7 +685,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
 
 
@@ -623,7 +700,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> tuple[Result[Any], ...]: ...
 
 
@@ -637,7 +715,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> list[Result[Any]]: ...
 
 
@@ -651,7 +730,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> dict[_K, Result[Any]]: ...
 
 
@@ -665,7 +745,8 @@ def results(
     rules: Rules | None = ...,
     library: Library | None = ...,
     limits: Limits = ...,
-    verify_residuals: bool = ...,
+    checks: Literal["full", "fast"] | None = ...,
+    verify_residuals: bool | None = ...,
 ) -> ResultTree: ...
 
 
@@ -673,7 +754,8 @@ def results(
     queries: _QueryRoot,
     /,
     *,
-    verify_residuals: bool = True,
+    checks: Literal["full", "fast"] | None = None,
+    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
@@ -689,6 +771,9 @@ def results(
         queries: A query or a tree of queries (tuple, list or dict), or a
             `stx.batch`. For a function decorated with `@stx.compute`, call its
             `results` method instead.
+        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
+            test while retaining breakdown, promise and finiteness guards.
+            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve's backward error against the
             operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -717,6 +802,7 @@ def results(
         >>> print(answer)
         Result(value=(2,) float32, status=OK, backward_error=0, residual_norm=0, rhs_norm=1.41)
     """
+    verify_residuals = _verification(checks, verify_residuals)
     rules, _ = select(library, rules, None, default_rules)
     if _is_builder(queries):
         raise TypeError("decorate with @stx.compute and call fn.results(...)")
@@ -735,7 +821,8 @@ def plan(
     queries: _QueryRoot[_Tree],
     /,
     *,
-    verify_residuals: bool = True,
+    checks: Literal["full", "fast"] | None = None,
+    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
@@ -755,6 +842,9 @@ def plan(
 
     Args:
         queries: A query, a tree of queries, or a `stx.batch`.
+        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
+            test while retaining breakdown, promise and finiteness guards.
+            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve's backward error against the
             operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -795,6 +885,7 @@ def plan(
         >>> print(plan.results(stx.solve(K2, np.ones(2))).status_name)
         OK
     """
+    verify_residuals = _verification(checks, verify_residuals)
     rules, _ = select(library, rules, None, default_rules)
     if not isinstance(tune, bool):
         raise TypeError("tune must be a bool")
@@ -931,7 +1022,8 @@ def explain(
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     brief: bool = False,
     derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
-    verify_residuals: bool = True,
+    checks: Literal["full", "fast"] | None = None,
+    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
@@ -952,6 +1044,9 @@ def explain(
             promises.
         derivative: Show the ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``
             program, compiled without numerical execution.
+        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
+            test while retaining breakdown, promise and finiteness guards.
+            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve's backward error against the
             operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -985,6 +1080,7 @@ def explain(
     planned = plan(
         queries,
         names=names,
+        checks=checks,
         optimize=optimize,
         wrt=wrt,
         rules=rules,
@@ -996,14 +1092,13 @@ def explain(
         paths = _named_paths(planned._assembled.graph, queries.arrays, names) if names else None
         text = planned._explain(paths, brief=True, derivative=derivative)
         if not brief:
-            text += "\n" + str(
-                _batch_cost(
-                    planned._cost(paths=paths, derivative=derivative, batch=queries),
-                    queries.shape,
-                    queries.layout.backend,
-                )
+            stages = _batch_cost(
+                planned._cost(paths=paths, derivative=derivative, batch=queries),
+                queries.shape,
+                queries.layout.backend,
             )
-            text += "\n" + _workspace(planned, queries)
+            text += f"\n{stages}\n" + _workspace(planned, queries)
+            text += "\n" + report.checks_summary(planned._assembled, stages)
         return f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
     if not names:
         return planned.explain(brief=brief, derivative=derivative)
@@ -1017,7 +1112,8 @@ def cost(
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
-    verify_residuals: bool = True,
+    checks: Literal["full", "fast"] | None = None,
+    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
@@ -1036,6 +1132,9 @@ def cost(
         derivative: Price ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``,
             compiled without execution. Reverse work uses the same three-times
             estimate as forward directional regions.
+        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
+            test while retaining breakdown, promise and finiteness guards.
+            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Count the residual checks of direct solves, as described
             for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -1064,6 +1163,7 @@ def cost(
     planned = plan(
         queries,
         names=names,
+        checks=checks,
         optimize=optimize,
         wrt=wrt,
         rules=rules,

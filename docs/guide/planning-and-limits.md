@@ -275,9 +275,14 @@ plan files from the original queries. Saved operators still use schema 2.
 
 ## Reading `explain`
 
+Use `stx.cost(queries).compute` for the shared factorization and all queries.
+The `total` property adds the checks. Both preserve symbolic sizes.
+The final line of a full explanation compares flops at the given sizes.
+If checks dominate, try `checks="fast"` to see what skipping residuals saves.
+
 [`plan.explain()`](../reference/planning.md) prints the rule tree, then each rule's
 statement and source, then the promises: those the plan verifies as a side effect of
-its own work, and those it relies on unverified. The cost table comes last.
+its own work, and those it relies on unverified. The cost table follows.
 `stx.explain(queries, names={...})` labels operands by your names instead of their
 paths.
 
@@ -321,6 +326,7 @@ factor      | 373335 |          30005 |     7
 solve(K, y) |  51204 |          21507 |    23
 logdet(K)   |    508 |            312 |    13
 checks      |  52167 |          21491 |    93
+checks: full (verify_residuals=True) — compute 425047 flops vs checks 52167 flops
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it

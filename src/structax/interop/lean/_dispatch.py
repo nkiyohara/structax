@@ -177,6 +177,7 @@ def check(
     plan: Plan,
     *,
     lean_root: str | Path,
+    checks: Literal["full", "fast"] = "full",
     outputs: Iterable[int] | None = None,
     require: Guarantee | Literal["bound", "exact"] = "bound",
     evidence: str | Path | None = None,
@@ -188,6 +189,8 @@ def check(
     exact agreement and a conditional error bound. Dense actions, a low-rank
     update solve, that solve with its logdet, and a 2 × 2 block solve have exact
     agreement only.
+
+    Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 
     `require="bound"` needs a bound for every requested output and raises
     `Unsupported` before running Lean if any has none. Pass `require="exact"` to
@@ -207,14 +210,14 @@ def check(
 
     Experimental: the scope, signature and evidence format may change.
     """
+    if checks != "full":
+        raise Unsupported('Checked execution requires checks="full"')
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)
     checker = _select(layout, selected)
     admit(checker, selected, required)
-    # A bound is published only where the execution's own checks passed. The other
-    # checkers match each of those checks while lowering.
-    if checker._guarantee is Guarantee.BOUND and not plan._assembled.graph.verify_residuals:
+    if not plan._assembled.graph.verify_residuals:
         raise Unsupported("Checked execution requires runtime checks")
     return Issued(
         checker(

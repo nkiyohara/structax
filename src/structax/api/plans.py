@@ -49,12 +49,20 @@ from ..planner.structure import (
 )
 from ..properties import Property, hermitian, symmetric
 from ..queries import Query
-from ..result import Diagnostics, Result, validate_nan_outputs, values
+from ..result import Diagnostics, Result, result_values, validate_nan_outputs
 from ..rules import Rule, Rules
 from ._batch_cost import _batch_work
 from ._derivative_diagram import derivative_graph
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .recording import _inspection, _promises_html
+
+
+def _error_policy(errors):
+    if errors is ...:
+        return None
+    if errors not in ("nan", "raise", "warn"):
+        raise ValueError('errors must be "nan", "raise" or "warn"')
+    return errors
 
 
 def clear_plan_caches():
@@ -409,16 +417,21 @@ class Plan:
 
         return restore(records)
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = ...):  # type: ignore[assignment]
-        if errors is ...:
-            policy = None
-        elif errors in ("nan", "raise"):
-            policy = errors
-        else:
-            raise ValueError('errors must be "nan" or "raise"')
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = ...):  # type: ignore[assignment]
+        """Return values using the failure policy of `stx.compute`."""
+        policy = _error_policy(errors)
         if policy == "nan":
             self._validate_nan_outputs(queries)
-        return values(self.results(queries), errors=policy)
+        return self._values(self.results(queries), policy)
+
+    @cached_property
+    def _solve_tolerances(self):
+        return report.solve_tolerances(self._assembled)
+
+    def _values(self, results, policy):
+        describe = policy in ("raise", "warn") and not self.backend.is_compiling()
+        tolerances = self._solve_tolerances if describe else ()
+        return result_values(results, policy, tolerances)
 
     @overload
     def results(self, queries: Query | TensorNetwork, /) -> Result[Any]: ...
@@ -779,6 +792,7 @@ class Plan:
             stage       | flops | stored entries | depth
             solve(K, y) |    27 |             27 |    15
             checks      |   101 |            100 |    74
+            checks: full (verify_residuals=True) — compute 27 flops vs checks 101 flops; ...
         """
         return self._explain(brief=brief, derivative=derivative)
 
@@ -807,6 +821,7 @@ class Plan:
             brief=brief,
             cancellations=self._cancellations,
             extra_relied_on=self.relied_on,
+            summarize=program is None,
         )
         if label := self._objective_label():
             primal = f"{label}\n{primal}"
@@ -829,7 +844,8 @@ class Plan:
         if count := column_loops(program):
             lines.append(f"Warning: {count} derivative column loop(s), potentially O(n^2) work")
         if not brief:
-            lines.append(str(self._cost(labels=names, derivative=derivative)))
+            stages = self._cost(labels=names, derivative=derivative)
+            lines.extend((str(stages), report.checks_summary(self._assembled, stages)))
         return "\n".join(lines)
 
     def _repr_html_(self) -> str:
@@ -1029,16 +1045,12 @@ class CompiledPlan:
     _call: Callable[..., Any]
     _batch_call: Callable[..., Any]
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = ...):  # type: ignore[assignment]
-        if errors is ...:
-            policy = None
-        elif errors in ("nan", "raise"):
-            policy = errors
-        else:
-            raise ValueError('errors must be "nan" or "raise"')
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = ...):  # type: ignore[assignment]
+        """Return values using the failure policy of `stx.compute`."""
+        policy = _error_policy(errors)
         if policy == "nan":
             self.plan._validate_nan_outputs(queries)
-        return values(self.results(queries), errors=policy)
+        return self.plan._values(self.results(queries), policy)
 
     def results(self, queries, /) -> ResultTree:
         """Answer queries of the plan's structure through the compiled program."""
