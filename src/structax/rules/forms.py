@@ -36,11 +36,13 @@ from typing import Literal
 import numpy as np
 
 from ..errors import RuleDefinitionError
+from ..ir.trace import current
 from ..operators import (
     Block,
     BlockDiagonal,
     Dense,
     Diagonal,
+    Factored,
     Identity,
     Inverse,
     Kronecker,
@@ -326,6 +328,15 @@ def stored_design(a):
     return None
 
 
+def unsquared() -> bool:
+    """Only request normal-equation alternatives in the opt-in stability tier."""
+    try:
+        return current().limits.stability == "unsquared"
+    except LookupError:
+        # A standalone form request has the default stability policy.
+        return False
+
+
 def _normal_equation(a):
     if isinstance(a, Product):
         return stored_design(a) is not None
@@ -340,7 +351,7 @@ def _normal_equation(a):
 def stored_matrix(a: Operator) -> tuple[FormRequest, ...]:
     """A request for `a` as a stored matrix. A `Dense` meets it as it is; anything else
     is formed, within `Limits.max_dense_entries`."""
-    if _normal_equation(a):
+    if unsquared() and _normal_equation(a):
         return (normal_matrix.of(a),)
     return entry_request(a)
 
@@ -409,6 +420,8 @@ blockwise = FactoredForm(
 def _isometric(a: Operator) -> tuple[Operator, ...] | None:
     """`(U, C, V)` when `a` is `U C Vᴴ` with orthonormal columns in U and V and C
     triangular or diagonal. A Kronecker product or direct sum combines these parts."""
+    if isinstance(a, Factored) and isinstance(a.operator, Block):
+        return _isometric(a.factorization)
     if isinstance(a, Zero) or not min(map(int, a.shape)):
         m, n = a.shape
         return Zero((m, 0), a.dtype), identity(0, dtype=a.dtype), Zero((n, 0), a.dtype)
@@ -476,7 +489,7 @@ def implied_by(shape: FactoredForm, a: Operator) -> tuple[FactoredForm, ...]:
         return congruence, eigen
     if shape == congruence:
         return (sqrt_factor, eigen) if hermitian in properties_of(a) else (sqrt_factor, diagonal)
-    if shape == sqrt_factor:
+    if shape == sqrt_factor and unsquared():
         # An explicit QR request may check signs at runtime. An automatic
         # factorization must also work for signed updates whose sum is PD.
         if stored_design(a) is not None:

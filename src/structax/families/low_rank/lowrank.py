@@ -4,6 +4,7 @@ from typing import Any
 
 from ... import kernels as k
 from ...calculus.lowrank import PROOF, concat_lowrank, lowrank, thin_parts, thin_requests
+from ...checks import pivot_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require, verify_promise
 from ...ir.trace import current
@@ -13,6 +14,7 @@ from ...operators import (
     Block,
     Dense,
     Diagonal,
+    Factored,
     Identity,
     Inverse,
     Operator,
@@ -149,11 +151,14 @@ def stacked_qr_ridge(a: Block, forms: Any) -> Operator:
     u, values, vh = k.svd(r)
     left = k.matmul(q, u)
     valid = require(k.all(k.isfinite(values)) & k.all(k.isfinite(left)) & k.all(k.isfinite(vh)))
-    return (
+    form = (
         orthonormal(guard(left, valid))
         @ diag(guard(values, valid))
         @ orthonormal(guard(vh.conj().T, valid)).H
     )
+    # The least-squares variation needs the original block layout as well
+    # as the fixed SVD used for the primal and adjoint fits.
+    return Factored(a, form, valid, properties=a.properties)
 
 
 @reduction(
@@ -307,7 +312,14 @@ def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
     r = _stacked_r(upper, diagonal_root)
     pivots = k.diagonal(r)
     magnitude = k.abs(pivots)
-    valid = require(k.all(k.isfinite(r)) & k.all(magnitude > 0))
+    resolved = magnitude > 0
+    if int(r.shape[0]):
+        # A nonzero diagonal penalty supplies an independent row. Where it
+        # vanishes, resolve the pivot against its own column before division.
+        scale = k.max(k.abs(r), axis=0)
+        tolerance = pivot_tolerance(upper.shape[0] + upper.shape[1], magnitude.dtype)
+        resolved = resolved & ((k.abs(diagonal_root) > 0) | (magnitude > tolerance * scale))
+    valid = require(k.all(k.isfinite(r)) & k.all(resolved))
     phase = pivots / k.where(magnitude > 0, magnitude, 1)
     r = guard(k.conj(phase)[:, None] * r, valid)
     factor = triangular(r, lower=False).H

@@ -31,6 +31,7 @@ from ..ir import ask, guard, require, verify_promise
 from ..operators import (
     BlockDiagonal,
     Dense,
+    Diagonal,
     Identity,
     Inverse,
     Kronecker,
@@ -116,7 +117,7 @@ def qr_stored_gram(a: Product) -> Operator:
 
 @factorization(
     factored_forms.eigen,
-    where=lambda a: factored_forms.stored_design(a) is not None,
+    where=lambda a: factored_forms.unsquared() and factored_forms.stored_design(a) is not None,
     proof="Structax.WhiteningQR.gram_svd",
 )
 def eigen_stored_gram(a: Product) -> Operator:
@@ -163,6 +164,10 @@ def separate_repeated(operators: tuple[Operator, ...], forms: Any) -> tuple[Oper
 
 def _pencil_requests(pair):
     first, second = pair
+    if isinstance(first, (Dense, Identity)):
+        # Dense metrics work in a pencil-only library. For an identity pair,
+        # leave the zero-formation route to separate_with_identity.
+        return factored_forms.dense.of(first), *factored_forms.stored_matrix(second)
     prior = inverse_operand(first)
     metric = first if prior is None else prior
     return factored_forms.sqrt_factor.of(metric), *factored_forms.stored_matrix(second)
@@ -172,7 +177,14 @@ def _check_hermitian(entries):
     # A tolerance check can refute a promise, but cannot prove exact symmetry.
     # Nonfinite storage leaves the structural question unresolved.
     finite = kernels.all(kernels.isfinite(entries))
-    consistent = require(checks.hermitian(entries) | ~finite, Status.VIOLATED)
+    magnitude = kernels.component_abs(entries)
+    roots = kernels.sqrt(kernels.abs(kernels.diagonal(entries)))
+    scale = kernels.maximum(
+        kernels.maximum(magnitude, magnitude.T), roots[:, None] * roots[None, :]
+    )
+    skew = kernels.component_abs(entries - entries.conj().T)
+    close = kernels.all(skew <= checks.structure_tolerance(entries.shape[0], entries.dtype) * scale)
+    consistent = require(close | ~finite, Status.VIOLATED)
     return kernels.maximum(consistent, require(finite))
 
 
@@ -210,7 +222,10 @@ def _sandwich(left, matrix):
     reference="Golub & Van Loan, §8.7",
 )
 def pencil(pair: tuple[Operator, Operator], stored: Any) -> tuple[Operator, Operator]:
-    """For A = S Sᴴ and S⁻¹ B S⁻ᴴ = Q Λ Qᴴ, X = S Q gives A = X Xᴴ and B = X Λ Xᴴ."""
+    """For A = S Sᴴ and S⁻¹ B S⁻ᴴ = Q Λ Qᴴ, X = S Q gives A = X Xᴴ and B = X Λ Xᴴ.
+
+    `Structax.Dense.pencil` proves existence for the dense Hermitian pair.
+    """
     first, second = stored
     prior = inverse_operand(pair[0])
     entries = kernels.astype(second.in_orientation(second.matrix), dtype=working_precision(second))
@@ -253,6 +268,14 @@ def _precision_parts(a):
         prior = inverse_operand(term)
         if prior is not None and positive_definite in core.properties_of(prior):
             update = a.terms[1 - i]
+            # Preserve the shared Woodbury core and diagonal-noise covariance
+            # routes. Forming a nearly zero projected covariance separately
+            # can also turn cancellation noise into an apparent skew.
+            if (
+                isinstance(prior, (Dense, Diagonal, Identity))
+                and factored_forms.congruent_product(update) is not None
+            ):
+                continue
             if not literal_one(a.weights[1 - i]):
                 update = update * a.weights[1 - i]
             if hermitian in core.properties_of(update) or hermitian in core.properties_of(a):
@@ -307,6 +330,11 @@ def whiten_precision(a: Sum, forms: Any) -> Operator:
     transform, shifted, statuses = _whiten(a, forms)
     inner = kernels.cholesky(shifted)
     valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(inner)))
+    # Cancellation against I or a previous elimination step can leave a
+    # positive roundoff pivot even for an exactly singular coefficient.
+    pivots = kernels.real(kernels.diagonal(inner))
+    scale = kernels.maximum(kernels.abs(kernels.diagonal(shifted)), 1)
+    statuses.append(require(checks.resolved(pivots * pivots, scale)))
     factor = transform @ triangular(guard(inner, valid, *statuses))
     return factor @ factor.H
 

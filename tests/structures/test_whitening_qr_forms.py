@@ -201,3 +201,97 @@ def test_whiten_rejects_false_sum(backend, bad):
         update[0, 0] = -2.0
     a = stx.assume(stx.inv(prior) + stx.dense(convert(update)), stx.positive_definite)
     assert stx.results(stx.logdet(a)).status != stx.Status.OK
+
+
+def _identity_prior(convert, kind, dtype):
+    axis = np.eye(2, dtype=dtype)
+    if kind == "dense":
+        return stx.dense(convert(np.eye(4, dtype=dtype)), stx.positive_definite)
+    if kind == "diagonal":
+        return stx.diag(convert(np.ones(4, dtype=dtype)), stx.positive_definite)
+    if kind == "kron":
+        factor = stx.dense(convert(axis), stx.positive_definite)
+        return stx.kron(factor, factor)
+    return block_tridiagonal(
+        convert(np.stack([axis, axis])),
+        convert(np.zeros((1, 2, 2), dtype=dtype)),
+        None,
+        stx.positive_definite,
+    )
+
+
+@pytest.mark.parametrize("kind", ["dense", "diagonal", "kron", "block"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_whitening_local_checks(backend, kind, dtype):
+    prior = _identity_prior(backend.array, kind, dtype)
+
+    def query(g):
+        a = stx.assume(stx.inv(prior) + stx.dense(backend.array(g)), stx.positive_definite)
+        return stx.logdet(a)
+
+    g = np.eye(4, dtype=dtype)
+    g[0, 1] = g[1, 0] = 2
+    singular = query(g)
+    plan = stx.plan(singular, limits=stx.Limits(max_dense_entries=0))
+    assert "whiten_precision" in plan.explain()
+    assert plan.results(singular).status != stx.Status.OK
+    g[0, 1], g[1, 0] = 1, -1
+    g[3, 3] = 2 ** (26 if dtype == np.float32 else 56)
+    assert plan.results(query(g)).status == stx.Status.VIOLATED
+    g[1, 0] = 1
+    result = plan.results(query(g))
+    assert result.ok
+    expected = np.linalg.slogdet(g.astype(np.float64) + np.eye(4))[1]
+    np.testing.assert_allclose(to_host_array(result.value), expected, rtol=1e-6)
+
+
+def test_stacked_qr_duplicate_columns(backend):
+    x = np.random.default_rng(0).normal(size=(10, 2))
+    x[:, 1] = x[:, 0]
+    design = stx.dense(backend.array(x), stx.full_column_rank)
+
+    def query(penalty):
+        d = stx.diag(backend.array(np.full(2, penalty)), stx.positive_semidefinite)
+        return stx.logdet(design.H @ design + d)
+
+    singular = query(0.0)
+    plan = stx.plan(singular, limits=stx.Limits(stability="unsquared", max_dense_entries=4))
+    assert "qr_lowrank_sqrt_factor" in plan.explain()
+    assert plan.results(singular).status != stx.Status.OK
+    penalty = 1e-20
+    regularized = plan.results(query(penalty))
+    assert regularized.ok
+    expected = np.log(penalty) + np.log(2 * np.sum(x[:, 0] ** 2) + penalty)
+    np.testing.assert_allclose(to_host_array(regularized.value), expected, atol=1e-8)
+
+
+def test_stacked_ridge_derivatives(backend):
+    if backend.name != "jax":
+        pytest.skip("JAX transformations require the JAX backend")
+    import jax
+    import jax.numpy as jnp
+
+    rng = np.random.default_rng(15)
+    x = jnp.asarray(rng.normal(size=(20, 13)))
+    penalty = jnp.linspace(0.1, 0.5, 13)
+    b = jnp.asarray(rng.normal(size=33))
+    weights = jnp.asarray(rng.normal(size=13))
+    limits = stx.Limits(stability="unsquared", max_dense_entries=169)
+
+    def fit(x, d, b):
+        a = stx.block([[stx.dense(x, stx.full_column_rank)], [stx.diag(d)]])
+        return weights @ stx.compute(stx.lstsq(a, b), limits=limits)
+
+    def reference(x, d, b):
+        design = jnp.concatenate([x, jnp.diag(d)])
+        return weights @ jnp.linalg.lstsq(design, b, rcond=None)[0]
+
+    args = (x, penalty, b)
+    directions = tuple(jnp.asarray(rng.normal(size=p.shape)) for p in args)
+    expected = jax.grad(reference, argnums=(0, 1, 2))(*args)
+    actual = jax.grad(fit, argnums=(0, 1, 2))(*args)
+    for value, target in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(value, target, rtol=1e-10, atol=1e-11)
+    np.testing.assert_allclose(
+        jax.jvp(fit, args, directions), jax.jvp(reference, args, directions), rtol=1e-10, atol=1e-11
+    )
