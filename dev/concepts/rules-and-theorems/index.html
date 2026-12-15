@@ -5026,10 +5026,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 926 default rules. The 6 automatic
+<p>Structax has 930 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 912 cite one of the
-654 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 916 cite one of the
+658 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5066,7 +5066,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>435</td>
+<td>439</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5322,6 +5322,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.Structured</code></td>
 <td>28</td>
+</tr>
+<tr>
+<td><code>Structax.StructuredNorms</code></td>
+<td>4</td>
 </tr>
 <tr>
 <td><code>Structax.SymplecticAngles</code></td>
@@ -10695,6 +10699,12 @@ no new axioms. See
 <td><code>Structax.Closure.logdet_exp</code></td>
 </tr>
 <tr>
+<td><code>logdet_from_slogdet</code></td>
+<td>reduction</td>
+<td>Recover a promised block log determinant from a signed Schur reduction.</td>
+<td><code>Structax.StructuredNorms.logdet_from_slogdet</code></td>
+</tr>
+<tr>
 <td><code>logdet_inverse</code></td>
 <td>reduction</td>
 <td>log det(A⁻¹) = −log det A, for positive definite A⁻¹ and so A.</td>
@@ -11497,6 +11507,12 @@ no new axioms. See
 <td><code>Structax.SelectionLowRank.frobenius_isometry</code></td>
 </tr>
 <tr>
+<td><code>norm_kron_sum_gram</code></td>
+<td>reduction</td>
+<td>Contract pairwise Frobenius products on each axis of a Kronecker sum.</td>
+<td><code>Structax.StructuredNorms.norm_kron_sum_gram</code></td>
+</tr>
+<tr>
 <td><code>norm_kronecker</code></td>
 <td>reduction</td>
 <td>Frobenius norms multiply over a Kronecker product, with binary rescaling.</td>
@@ -11525,6 +11541,18 @@ no new axioms. See
 <td>reduction</td>
 <td>The Frobenius norm sums the squared magnitudes of actual entries with multiplicity.</td>
 <td><code>Structax.SelectionLowRank.frobenius_stored</code></td>
+</tr>
+<tr>
+<td><code>norm_sum_column_lower</code></td>
+<td>reduction</td>
+<td>One column of the original sum lower-bounds its Frobenius norm, even under cancellation.</td>
+<td><code>Structax.StructuredNorms.norm_sum_column_lower</code></td>
+</tr>
+<tr>
+<td><code>norm_unitary_eigen</code></td>
+<td>reduction</td>
+<td>A unitary eigenbasis preserves the scaled Euclidean length of the spectrum.</td>
+<td><code>Structax.StructuredNorms.norm_unitary_eigen</code></td>
 </tr>
 </tbody>
 </table>
