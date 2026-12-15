@@ -364,7 +364,7 @@ for the exact inequalities.
     options:
       heading_level: 3
       show_root_full_path: false
-      members: [forward_squared, enclosures]
+      members: [forward_squared, forward_squared_exact, enclosures]
 
 ::: structax.interop.lean.VerificationReport
     options:

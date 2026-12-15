@@ -233,6 +233,12 @@ be inferred. Keep arrays out of layout metadata.
   identification. The product lowers its term into the IR. A test follows
   each bridge's dependencies to the shared core, with the frozen derivations
   as its failing control.
+* **TightDiagonalBounds.lean** adds consequences of the two frozen contracts
+  and changes neither. Put sharper numerical statements about a checked
+  diagonal output here. The module defines no interpreter. A product term
+  enters through its frozen `read` and `budget`. Each checked output emits and
+  audits its `tight` theorem beside `bounded`. State whether a perturbation
+  applies to the composed coefficient or to one of its shared factors.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments
