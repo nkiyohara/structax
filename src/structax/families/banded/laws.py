@@ -1,11 +1,22 @@
 """Scalar band elimination and Hermitian band spectral rules."""
 
+from dataclasses import replace
 from math import prod
 
 from ... import kernels as k
-from ...calculus.derivatives import eigvals_pullback, logdet_pullback
+from ...calculus.derivatives import (
+    diagonal_pullback,
+    eigvals_pullback,
+    logdet_pullback,
+    trace_pullback,
+)
 from ...calculus.differentials import eigenvalue_separation
-from ...calculus.tangents import eigvals_tangent, logdet_tangent
+from ...calculus.tangents import (
+    diagonal_tangent,
+    eigvals_tangent,
+    logdet_tangent,
+    trace_tangent,
+)
 from ...errors import Unsupported
 from ...ir import ask, guard, require
 from ...kernels.banded_spectral import (
@@ -16,17 +27,41 @@ from ...kernels.banded_spectral import (
     reblock_bands,
     secular_eigh,
 )
-from ...operators import Array, Banded, Dense, Diagonal, Identity, Inverse, Sum, diag, orthonormal
+from ...operators import (
+    Array,
+    Banded,
+    Dense,
+    Diagonal,
+    Identity,
+    Inverse,
+    Sum,
+    diag,
+    orthonormal,
+)
 from ...properties import hermitian, positive_definite
-from ...queries import Apply, Eigenvalues, LogDet, SLogDet, apply, working_precision
+from ...queries import (
+    Apply,
+    DiagonalEntries,
+    Eigenvalues,
+    LogDet,
+    SLogDet,
+    Trace,
+    apply,
+    diagonal,
+    working_precision,
+)
 from ...rules import forms
 from ...rules.core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from . import selected
+from .algebra import banded_expression
+from .direct import inverted_banded_lu, stored_offset
+from .pivoted import band_rows, inverse_band_rows
 
 _CYCLIC = (
     "Buzbee, Golub and Nielson, On Direct Methods for Solving Poisson's Equations, "
     "SIAM J. Numer. Anal. 7 (1970)"
 )
+_SELECTED = "A. M. Erisman and W. F. Tinney, Communications of the ACM 18 (1975)"
 _SPECTRAL = "Golub and Van Loan, Matrix Computations, 4th ed., §8.3"
 
 
@@ -175,6 +210,153 @@ def banded_logdet_tangent(query, value, d, *, original):
     """Contract the band tangent with a fixed selected inverse."""
     variation = banded_logdet_variation(original.operator, query.operator)
     return d(lambda q: variation(q.operator))
+
+
+def _inverse_band_query(query):
+    a = query.operator
+    return (
+        query.method is None
+        and isinstance(a, Inverse)
+        and banded_expression(a.operand)
+        and int(a.shape[0]) > 0
+    )
+
+
+def _plain(a):
+    """A leaf in the coordinates of its storage."""
+    return replace(a, orientation="plain")
+
+
+def _stored_band(a, operator, dtype):
+    """The rows of a band expression, in the storage coordinates of the factor `a`."""
+    if isinstance(operator, Banded):
+        # A query for a stored band would plan factorizations just to read it.
+        bands = scalar_bands(operator, dtype)
+    else:
+        bands = {
+            stored_offset(a, i): k.astype(ask(diagonal(operator, stored_offset(a, i))), dtype=dtype)
+            for i in range(-a.lower, a.upper + 1)
+            if abs(i) < int(a.shape[0])
+        }
+    conjugated = a.orientation in ("conjugate", "adjoint")
+    return band_rows(
+        {stored_offset(a, i): k.conj(band) if conjugated else band for i, band in bands.items()},
+        a.lower,
+        a.upper,
+    )
+
+
+def _moving_bands(original, direction):
+    """The direction of a stored band, where a band without a tangent does not move."""
+    if not isinstance(direction, Banded):
+        raise Unsupported("second derivatives of a band inverse require a stored band")
+    return replace(
+        direction,
+        bands=tuple(
+            k.zeros(band.shape, dtype=band.dtype, like=band) if band is point else band
+            for band, point in zip(direction.bands, original.bands, strict=True)
+        ),
+    )
+
+
+def _inverse_band_pullback(query, cotangent, original, direction):
+    """Contract dA with A⁻¹ D A⁻¹ on the band, where D places the conjugate cotangent.
+
+    The weights are the variation of the inverse along D, so one sweep returns them all.
+    """
+    a = inverted_banded_lu(query)
+    if a is None:
+        return None
+    dtype = working_precision(query.operator)
+    n, offset = int(a.shape[0]), stored_offset(a, getattr(query, "offset", 0))
+    seed = k.astype(cotangent, dtype=dtype)
+    if a.orientation in ("plain", "transpose"):
+        seed = k.conj(seed)
+    if isinstance(query, Trace):
+        seed = seed * k.ones((n,), dtype=dtype, like=seed)
+    directions = [band_rows({-offset: seed}, a.lower, a.upper)]
+    if direction is not None:
+        moving = _moving_bands(original.operator.operand, direction.operator.operand)
+        directions.append(_stored_band(a, moving, dtype))
+    weights = inverse_band_rows(_plain(a), *directions)[-1]
+    return Pullback(
+        {}, lambda operator: k.real(k.sum(weights * _stored_band(a, operator.operand, dtype)))
+    )
+
+
+def _inverse_band_tangent(query, d):
+    """Run elimination and the selected inverse once along dA, with the pivots held."""
+    a = inverted_banded_lu(query)
+    if a is None:
+        return None
+    dtype = working_precision(query.operator)
+    change = d(lambda q: _stored_band(a, q.operator.operand, dtype))
+    n, offset = int(a.shape[0]), stored_offset(a, getattr(query, "offset", 0))
+    _, entries = inverse_band_rows(_plain(a), change)
+    values = entries[max(offset, 0) : n + min(offset, 0), a.lower - offset]
+    return k.conj(values) if a.orientation in ("conjugate", "adjoint") else values
+
+
+@derivative(
+    DiagonalEntries,
+    specializes=diagonal_pullback,
+    where=_inverse_band_query,
+    proof="Structax.BandedTensorTrain.selected_pairing",
+    reference=_SELECTED,
+)
+def banded_inverse_diagonal_pullback(
+    query: DiagonalEntries, value, cotangent, *, original, direction=None
+):
+    """−tr(A⁻¹ D A⁻¹ dA) reads A⁻¹ D A⁻¹ on the band of A alone, in O(n w²)."""
+    result = _inverse_band_pullback(query, cotangent, original, direction)
+    return _general_pullback(diagonal_pullback, query, value, cotangent, result, direction)
+
+
+@derivative(
+    Trace,
+    specializes=trace_pullback,
+    where=_inverse_band_query,
+    proof="Structax.BandedTensorTrain.selected_pairing",
+    reference=_SELECTED,
+)
+def banded_inverse_trace_pullback(query: Trace, value, cotangent, *, original, direction=None):
+    """−tr(A⁻² dA) reads A⁻² on the band of A alone, in O(n w²)."""
+    result = _inverse_band_pullback(query, cotangent, original, direction)
+    return _general_pullback(trace_pullback, query, value, cotangent, result, direction)
+
+
+def _general_pullback(rule, query, value, cotangent, result, direction):
+    if result is not None:
+        return result
+    if direction is not None:
+        raise Unsupported("second derivatives of a band inverse require a saved pivoted band LU")
+    return rule.body(query, value, cotangent)
+
+
+@tangent(
+    DiagonalEntries,
+    specializes=diagonal_tangent,
+    where=_inverse_band_query,
+    proof="Structax.BandedTensorTrain.jet_inverse",
+    reference=_SELECTED,
+)
+def banded_inverse_diagonal_tangent(query: DiagonalEntries, value, d):
+    """diag(−A⁻¹ dA A⁻¹) from one linearized elimination and selected-inverse sweep."""
+    change = _inverse_band_tangent(query, d)
+    return diagonal_tangent.body(query, value, d) if change is None else change
+
+
+@tangent(
+    Trace,
+    specializes=trace_tangent,
+    where=_inverse_band_query,
+    proof="Structax.BandedTensorTrain.jet_inverse",
+    reference=_SELECTED,
+)
+def banded_inverse_trace_tangent(query: Trace, value, d):
+    """tr(−A⁻¹ dA A⁻¹) sums the linearized selected inverse over its diagonal."""
+    change = _inverse_band_tangent(query, d)
+    return trace_tangent.body(query, value, d) if change is None else k.sum(change)
 
 
 def hermitian_bands(a):
@@ -336,6 +518,10 @@ def compact_eigvals_tangent(query, value, d):
 banded_spectral_rules = (
     banded_logdet_pullback,
     banded_logdet_tangent,
+    banded_inverse_diagonal_pullback,
+    banded_inverse_trace_pullback,
+    banded_inverse_diagonal_tangent,
+    banded_inverse_trace_tangent,
     compact_eigvals_pullback,
     compact_eigvals_tangent,
     eigvals_secular,

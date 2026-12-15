@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 948 default rules. The 6 automatic
+Structax has 956 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 934 cite one of the
-683 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 942 cite one of the
+690 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,10 +17,10 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 121 | Computes an equal operator of a named form |
-| `reduction` | 447 | Answers a query from smaller queries |
+| `reduction` | 449 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 95 | Gives the cotangent of a query |
-| `tangent` | 92 | Gives the tangent of a query |
+| `derivative` | 98 | Gives the cotangent of a query |
+| `tangent` | 95 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -30,6 +30,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.AlgebraExtra` | 7 |
 | `Structax.AxisPerm` | 7 |
 | `Structax.BandedSpectral` | 12 |
+| `Structax.BandedTensorTrain` | 7 |
 | `Structax.BlockBanded` | 21 |
 | `Structax.BlockBandedDeriv` | 4 |
 | `Structax.BlockCongruence` | 6 |
@@ -320,6 +321,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `banded_cholesky` | factorization | A = L Lᴴ with L lower triangular and of the same bandwidth. | `Structax.Structured.banded_cholesky` |
 | `banded_lu` | factorization | A banded matrix as its pivoted LU factorization, of bandwidth lower + upper above the diagonal. | `Structax.Structured.banded_lu` |
+| `diagonal_inverse_banded_lu` | reduction | diag(A⁻¹) for a general band A = P₁L₁ ⋯ PₙLₙ U, by Takahashi's recurrence through the row swaps, in O(n w²). | `Structax.BandedTensorTrain.pivoted_takahashi` |
 | `logabsdet_banded_lu` | reduction | log \|det A\| is the sum of the logs of the magnitudes of the diagonal of U. | `Structax.Structured.banded_lu_det` |
 | `logabsdet_banded_triangular` | reduction | The log \|det\| of a banded triangle is the sum of the logs of the magnitudes of its diagonal. | `Structax.Structured.banded_triangular_det` |
 | `selected_inversion` | reduction | diag((L Lᴴ)⁻¹) for a banded lower triangular L, from the entries of the inverse within the band alone, in O(n w²). | `Structax.Structured.selected_inversion` |
@@ -332,6 +334,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `banded_inverse_diagonal_pullback` | derivative | −tr(A⁻¹ D A⁻¹ dA) reads A⁻¹ D A⁻¹ on the band of A alone, in O(n w²). | `Structax.BandedTensorTrain.selected_pairing` |
+| `banded_inverse_trace_pullback` | derivative | −tr(A⁻² dA) reads A⁻² on the band of A alone, in O(n w²). | `Structax.BandedTensorTrain.selected_pairing` |
 | `banded_logdet_pullback` | derivative | Jacobi's trace pairs band directions with selected inverse entries in O(n b²). | `Structax.BandedSpectral.selected_logdet_variation` |
 | `compact_eigvals_pullback` | derivative | Recompute fixed directions and differentiate the spectral equation. | `Structax.BandedSpectral.spectral_variation` |
 | `diagonalize_hermitian_banded` | factorization | Expose the unitary eigenbasis for eigenpairs and spectral equation derivatives. | `Structax.BandedSpectral.banded_eigenbasis` |
@@ -341,6 +345,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_banded_cyclic` | reduction | Sum positive eliminated pivot logarithms. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `slogdet_banded_cyclic` | reduction | The determinant multiplies the independent eliminated block pivots. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `solve_banded_cyclic` | reduction | Group narrow scalar bands and eliminate independent odd block rows. | `Structax.BandedSpectral.scalar_cyclic_solve` |
+| `banded_inverse_diagonal_tangent` | tangent | diag(−A⁻¹ dA A⁻¹) from one linearized elimination and selected-inverse sweep. | `Structax.BandedTensorTrain.jet_inverse` |
+| `banded_inverse_trace_tangent` | tangent | tr(−A⁻¹ dA A⁻¹) sums the linearized selected inverse over its diagonal. | `Structax.BandedTensorTrain.jet_inverse` |
 | `banded_logdet_tangent` | tangent | Contract the band tangent with a fixed selected inverse. | `Structax.BandedSpectral.selected_logdet_variation` |
 | `compact_eigvals_tangent` | tangent | Use qᴴ dA q with the compact solver's eigenvectors held fixed. | `Structax.BandedSpectral.spectral_variation` |
 
@@ -738,6 +744,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `hadamard_train_trace_pullback` | derivative | Differentiate the contraction over the cores, without opening either train. | `Structax.Derivatives.trace_curve` |
 | `norm_star_pullback` | derivative | Differentiate the rank-space norm on its positive, resolved stratum. | `Structax.SelectionLowRank.frobenius_differential` |
 | `rowwise_gram_diagonal_pullback` | derivative | Pair the cotangent with the weighted mode contraction before differentiating. | `Structax.Protocols.entries_pairing` |
 | `stored_tensor_slice` | factorization | Read the matrix at one fixed coordinate for a factorization of that slice. | `Structax.AxisPerm.select_entries` |
@@ -755,6 +762,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `sample_tensor_gram` | reduction | Apply a Gram factor to standard normal draws in its latent coordinates. | `Structax.Algebra.mul_conjTranspose_posSemidef` |
 | `trace_star_gram` | reduction | Evaluate the trace of a star's normal map in the same coordinates as its norm. | `Structax.Hypergraph.network_wire_gram` |
 | `trace_tensor_network` | reduction | Trace identifies each row wire with its matching column wire and sums the joined wires. | `Structax.Hypergraph.spider_trace` |
+| `hadamard_train_trace_tangent` | tangent | Carry the core directions along the bonds with the environments. | `Structax.Derivatives.trace_curve` |
 | `norm_star_tangent` | tangent | Differentiate the same rank-space contraction in the forward direction. | `Structax.SelectionLowRank.frobenius_differential` |
 | `rowwise_gram_diagonal_tangent` | tangent | Differentiate the weighted mode contraction without forming its basis matrix. | `Structax.Derivatives.diag` |
 
@@ -832,6 +840,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `norm_tensor_train` | reduction | Thin QR preserves the Gram at each bond and leaves the Frobenius norm in the final core. | `Structax.SelectionLowRank.qr_root` |
 | `through_tensor_train_closure` | reduction | Contract an exact tensor-train closure when cheaper than its separate actions. | `Structax.Closure.through_a_form` |
 | `trace_tensor_train` | reduction | Sum each core over its mode diagonal, then contract the transfer matrices. | `Structax.TensorTrain.trace` |
+| `trace_tensor_train_hadamard` | reduction | tr(X ∘ Y) = Σᵢ Xᵢᵢ Yᵢᵢ, carrying one bond of each train from core to core. | `Structax.BandedTensorTrain.trace_hadamard` |
 | `trace_tensor_train_product` | reduction | Contract a two-train trace through a two-bond environment without forming product cores. | `Structax.TensorTrain.trace_product` |
 
 ## `structax.families.tiled.boundary`

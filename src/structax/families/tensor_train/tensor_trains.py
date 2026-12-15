@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from ... import kernels
+from ...algebra import TensorNetwork
 from ...backends import arithmetic_dtype, canonical_dtype, register_kinds, working_dtype
 from ...errors import Unsupported
 from ...fields import literal_one
@@ -459,6 +460,57 @@ def trace_tensor_train_product(a: Product) -> Array:
     return kernels.reshape(environment, shape=())
 
 
+def _hadamard_trains(a):
+    """The two trains of X ∘ Y when both have the same square physical modes."""
+    parts = a._entrywise_operands
+    if not parts or not all(isinstance(p, TensorTrain) and _square_modes(p) for p in parts):
+        return None
+    left, right = parts
+    return parts if _train_modes(left) == _train_modes(right) else None
+
+
+@reduction(
+    Trace,
+    where=lambda a: _hadamard_trains(a) is not None,
+    proof="Structax.BandedTensorTrain.trace_hadamard",
+    reference=_REFERENCE,
+)
+def trace_tensor_train_hadamard(a: TensorNetwork) -> Array:
+    """tr(X ∘ Y) = Σᵢ Xᵢᵢ Yᵢᵢ, carrying one bond of each train from core to core.
+
+    An environment E absorbs a mode as E' = Σᵢ X[i, i]ᵀ E Y[i, i], so a mode of size n
+    costs O(n r s (r + s)) for ranks r and s. The bonds are never paired, and no vector
+    of the N diagonal entries is formed. `Structax.BandedTensorTrain.hadamard_environment`
+    equates this step with the transfer matrix on the paired bonds.
+    """
+    x, y = _hadamard_trains(a)
+    dtype = a.dtype
+    if 0 in a.shape:
+        return kernels.zeros((), dtype=dtype, like=x.cores[0])
+    environment = kernels.ones((1, 1), dtype=dtype, like=x.cores[0])
+    for cores in zip(x.cores, y.cores, strict=True):
+        cx, cy = (
+            train._conjugate(_mode_diagonal(_cast(core, dtype)))
+            for train, core in zip((x, y), cores, strict=True)
+        )
+        (xl, m, xr), (yl, _, yr) = cx.shape, cy.shape
+        # Absorb first the core that leaves the smaller intermediate sum.
+        swap = xl * yr * (yl + xr) < yl * xr * (xl + yr)
+        if swap:
+            cx, cy, environment = cy, cx, kernels.transpose(environment)
+            xl, xr, yl, yr = yl, yr, xl, xr
+        carried = kernels.matmul(
+            kernels.transpose(environment), kernels.reshape(cx, shape=(xl, m * xr))
+        )
+        carried = kernels.reshape(carried, shape=(yl * m, xr))
+        environment = kernels.matmul(
+            kernels.transpose(carried), kernels.reshape(cy, shape=(yl * m, yr))
+        )
+        if swap:
+            environment = kernels.transpose(environment)
+    return kernels.reshape(environment, shape=())
+
+
 def _retained_rank(values, budget):
     """The fewest leading singular values whose discarded squares fit the budget."""
     count = values.shape[0]
@@ -558,6 +610,7 @@ rules = (
     combine_tensor_train_terms,
     multiply_tensor_train_terms,
     trace_tensor_train_product,
+    trace_tensor_train_hadamard,
     through_tensor_train_closure,
     norm_tensor_train,
 )

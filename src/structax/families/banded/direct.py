@@ -3,7 +3,7 @@
 from typing import Any
 
 from ... import kernels
-from ...checks import resolved
+from ...checks import pivot_tolerance, resolved
 from ...ir import ask, guard, require, verify_promise
 from ...kernels import structured as structured_kernels
 from ...operators import (
@@ -24,10 +24,12 @@ from ...queries import (
     SLogDet,
     diagonal,
     logabsdet,
+    real_dtype,
     slogdet,
 )
 from ...rules import forms as factored_forms
 from ...rules.core import factorization, reduction
+from .pivoted import inverse_band_rows
 
 Array = Any
 
@@ -197,6 +199,64 @@ def selected_inversion(query: DiagonalEntries) -> Array:
     return guard(kernels.astype(values, dtype=a.dtype), valid)
 
 
+def stored_offset(a, offset):
+    """The diagonal of the stored matrix that an oriented diagonal reads."""
+    return -offset if a.orientation in ("transpose", "adjoint") else offset
+
+
+def inverted_banded_lu(query):
+    """The pivoted factor of A in a query of A⁻¹, when the diagonal it reads is in the band."""
+    inverse = query.operator
+    if not isinstance(inverse, Inverse) or not isinstance(inverse.operand, BandedLU):
+        return None
+    a = inverse.operand
+    offset = stored_offset(a, getattr(query, "offset", 0))
+    return a if int(a.shape[0]) > 0 and -a.upper <= offset <= a.lower else None
+
+
+def _inverse_is_resolved(a, entries):
+    """Whether A is away from a singular matrix by more than the rounding of its factors.
+
+    Small pivots miss an ill-conditioned matrix whose growth is spread over many steps.
+    The band of the inverse and one solve in each direction give lower bounds on ‖A⁻¹‖,
+    which is compared with the backward error of a band factorization relative to ‖U‖.
+    """
+    n, width = int(a.shape[0]), 2 * a.lower + a.upper + 1
+    steps = kernels.astype(kernels.arange(a.pivots, n=n), dtype=real_dtype(a))
+    probe = kernels.astype(kernels.cos(1 + 2.4 * steps), dtype=a.factors.dtype)
+    solve = {"lower": a.lower, "upper": a.upper}
+    image = structured_kernels.banded_lu_solve(a.factors, a.pivots, probe, **solve)
+    size = kernels.max(kernels.abs(image))
+    back = structured_kernels.banded_lu_solve(
+        a.factors, a.pivots, image / size, orientation="adjoint", **solve
+    )
+    inverse = kernels.maximum(size, kernels.max(kernels.abs(back)))
+    inverse = kernels.maximum(inverse, kernels.max(kernels.abs(entries)))
+    scale = kernels.max(kernels.abs(a.factors[: a.lower + a.upper + 1]))
+    return inverse * scale * pivot_tolerance(width, inverse.dtype) < 1
+
+
+@reduction(
+    Query,
+    where=lambda q: inverted_banded_lu(q) is not None,
+    proof="Structax.BandedTensorTrain.pivoted_takahashi",
+    reference="A. M. Erisman and W. F. Tinney, Communications of the ACM 18 (1975)",
+)
+def diagonal_inverse_banded_lu(query: DiagonalEntries) -> Array:
+    """diag(A⁻¹) for a general band A = P₁L₁ ⋯ PₙLₙ U, by Takahashi's recurrence through
+    the row swaps, in O(n w²). Only the entries of A⁻¹ on the transposed band are formed,
+    which gives every diagonal there. A numerically singular A is `UNRESOLVED`."""
+    a = inverted_banded_lu(query)
+    (entries,) = inverse_band_rows(a)
+    offset = stored_offset(a, query.offset)
+    n = int(a.shape[0])
+    values = entries[max(offset, 0) : n + min(offset, 0), a.lower - offset]
+    if a.orientation in ("conjugate", "adjoint"):
+        values = kernels.conj(values)
+    valid = kernels.all(kernels.isfinite(values)) & _inverse_is_resolved(a, entries)
+    return guard(values, require(valid))
+
+
 RULES = (
     banded_cholesky,
     banded_lu,
@@ -207,4 +267,5 @@ RULES = (
     slogdet_banded_triangular,
     logabsdet_banded_triangular,
     selected_inversion,
+    diagonal_inverse_banded_lu,
 )

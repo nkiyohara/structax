@@ -1,0 +1,417 @@
+"""The inverse diagonal of a general band against dense references and adversarial pivots."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.errors import PlanningError
+from structax.ir.program import column_loops
+
+jax.config.update("jax_enable_x64", True)
+
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
+ORIENTATIONS = {
+    "plain": (lambda a: a, lambda a: a),
+    "transpose": (lambda a: a.T, lambda a: a.T),
+    "adjoint": (lambda a: a.H, lambda a: a.conj().T),
+    "conjugate": (lambda a: a.conj(), lambda a: a.conj()),
+}
+SHAPES = ((2, 1, 1), (5, 1, 1), (6, 2, 1), (7, 1, 3), (9, 3, 2), (4, 3, 3))
+
+
+def random_bands(rng, n, lower, upper, complex_values=False, dtype=None):
+    offsets = tuple(range(-lower, upper + 1))
+    bands = []
+    for offset in offsets:
+        values = rng.normal(size=n - abs(offset))
+        if complex_values:
+            values = values + 1j * rng.normal(size=n - abs(offset))
+        bands.append(values if dtype is None else values.astype(dtype))
+    return bands, offsets
+
+
+def assembled(bands, offsets, xp=np):
+    return sum(xp.diag(band, offset) for band, offset in zip(bands, offsets, strict=True))
+
+
+def on_backend(bands, backend):
+    return [jnp.asarray(band) for band in bands] if backend == "jax" else bands
+
+
+def tridiagonal(lower, diagonal, upper, backend):
+    bands = [np.asarray(band, dtype=float) for band in (lower, diagonal, upper)]
+    return stx.banded(on_backend(bands, backend), (-1, 0, 1)), assembled(bands, (-1, 0, 1))
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+@pytest.mark.parametrize("complex_values", [False, True])
+def test_every_diagonal_in_the_band(backend, orientation, complex_values):
+    rng = np.random.default_rng(1)
+    orient, orient_dense = ORIENTATIONS[orientation]
+    with stx.use_backend(backend):
+        for n, lower, upper in SHAPES:
+            bands, offsets = random_bands(rng, n, lower, upper, complex_values)
+            a = orient(stx.banded(on_backend(bands, backend), offsets))
+            inverse = np.linalg.inv(orient_dense(assembled(bands, offsets)))
+            flipped = orientation in ("transpose", "adjoint")
+            for offset in range(-upper, lower + 1):
+                offset = -offset if flipped else offset
+                query = stx.diagonal(stx.inv(a), offset)
+                plan = stx.plan(query, limits=LIMITS)
+                assert "diagonal_inverse_banded_lu" in {rule.name for rule in plan.rules_used}
+                answer = plan.results(query)
+                assert answer.ok
+                np.testing.assert_allclose(
+                    answer.value,
+                    np.diagonal(inverse, offset),
+                    atol=1e-11 * np.abs(inverse).max(),
+                    rtol=0,
+                )
+
+
+def test_a_diagonal_outside_the_band_is_not_selected():
+    bands, offsets = random_bands(np.random.default_rng(2), 8, 1, 1)
+    inner = stx.inv(stx.banded(bands, offsets))
+    with pytest.raises(PlanningError, match="column_loops"):
+        stx.plan(stx.diagonal(inner, 3), limits=LIMITS)
+    plan = stx.plan(stx.diagonal(inner, 3), limits=stx.Limits(max_column_loops=1))
+    assert "diagonal_inverse_banded_lu" not in {rule.name for rule in plan.rules_used}
+    expected = np.diagonal(np.linalg.inv(assembled(bands, offsets)), 3)
+    np.testing.assert_allclose(plan(stx.diagonal(inner, 3)), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+def test_trace_sums_the_selected_diagonal(backend):
+    bands, offsets = random_bands(np.random.default_rng(3), 40, 2, 1)
+    with stx.use_backend(backend):
+        query = stx.trace(stx.inv(stx.banded(on_backend(bands, backend), offsets)))
+        plan = stx.plan(query)
+        names = {rule.name for rule in plan.rules_used}
+        assert {"trace_from_diagonal", "diagonal_inverse_banded_lu"} <= names
+        expected = np.trace(np.linalg.inv(assembled(bands, offsets)))
+        np.testing.assert_allclose(plan(query), expected, rtol=1e-9)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype", [np.float32, np.complex64])
+def test_single_precision(backend, dtype):
+    rng = np.random.default_rng(4)
+    bands, offsets = random_bands(rng, 12, 1, 2, dtype == np.complex64, dtype)
+    with stx.use_backend(backend):
+        a = stx.banded(on_backend(bands, backend), offsets)
+        answer = stx.results(stx.diagonal(stx.inv(a)), limits=LIMITS)
+        assert answer.ok and answer.value.dtype == dtype
+        inverse = np.linalg.inv(assembled(bands, offsets).astype(np.complex128))
+        error = np.abs(np.asarray(answer.value) - np.diagonal(inverse)).max()
+        assert error <= 1e-4 * np.abs(inverse).max()
+
+
+def test_a_zero_diagonal_needs_the_row_swaps():
+    # Every leading pivot is zero, so elimination without swaps divides by zero.
+    n = 10
+    rng = np.random.default_rng(5)
+    lower, upper = rng.normal(size=n - 1), rng.normal(size=n - 1)
+    a, matrix = tridiagonal(lower, np.zeros(n), upper, "numpy")
+    answer = stx.results(stx.diagonal(stx.inv(a), 1), limits=LIMITS)
+    assert answer.ok
+    np.testing.assert_allclose(answer.value, np.diagonal(np.linalg.inv(matrix), 1), rtol=1e-10)
+
+
+def test_the_selected_inverse_shares_the_factor_of_a_solve():
+    bands, offsets = random_bands(np.random.default_rng(6), 30, 1, 1)
+    a = stx.banded(bands, offsets)
+    b = np.ones(30)
+    queries = stx.solve(a, b), stx.diagonal(stx.inv(a)), stx.logabsdet(a)
+    plan = stx.plan(queries)
+    assert sum(ins.op == "banded_lu" for ins in plan._program.body) == 1
+    inverse = np.linalg.inv(assembled(bands, offsets))
+    solved, values, _ = plan(queries)
+    np.testing.assert_allclose(solved, inverse @ b, rtol=1e-9)
+    np.testing.assert_allclose(values, np.diag(inverse), rtol=1e-9)
+
+
+def singular(kind, n=12):
+    ones = np.ones(n - 1)
+    first = (np.arange(n - 1) == 0).astype(float)
+    if kind == "zero matrix":
+        return 0 * ones, np.zeros(n), 0 * ones
+    if kind == "zero row":
+        return 0 * ones, np.where(np.arange(n) == 4, 0.0, 2.0), 0 * ones
+    if kind == "odd hopping":
+        return ones[1:], np.zeros(n - 1), ones[1:]
+    if kind == "dependent rows":
+        return first, np.ones(n), first
+    if kind == "nearly dependent rows":
+        return first, np.ones(n) + 1e-15 * (np.arange(n) == 0), first
+    if kind == "shift by an eigenvalue":
+        return -ones, np.full(n, 2 * np.cos(2 * np.pi / (n + 1))), -ones
+    if kind == "nan":
+        return ones, np.where(np.arange(n) == 4, np.nan, 3.0), ones
+    raise AssertionError(kind)
+
+
+SINGULAR = (
+    "zero matrix",
+    "zero row",
+    "odd hopping",
+    "dependent rows",
+    "nearly dependent rows",
+    "shift by an eigenvalue",
+    "nan",
+)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("kind", SINGULAR)
+def test_a_singular_band_is_unresolved(backend, kind):
+    with stx.use_backend(backend):
+        a, _ = tridiagonal(*singular(kind), backend)
+        queries = stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))
+        for limits in (LIMITS, stx.Limits()):
+            for query in queries:
+                answer = stx.results(query, limits=limits)
+                assert int(answer.status) == stx.Status.UNRESOLVED
+                assert np.isnan(np.asarray(answer.value)).all()
+
+
+def alternating_chain(n=120):
+    """Hoppings 1, 2, 1, 2, …, 1: the smallest singular value is near 2^(−n/2)."""
+    hops = np.where(np.arange(n - 1) % 2 == 0, 1.0, 2.0)
+    return hops, np.zeros(n), hops
+
+
+def hidden_growth(n=120):
+    """Pivots near one hide an inverse that grows geometrically away from the band."""
+    return np.full(n - 1, 1e-3), np.ones(n), np.full(n - 1, 2.0)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize(
+    "build, healthy_pivots", [(alternating_chain, False), (hidden_growth, True)]
+)
+def test_healthy_pivots_do_not_hide_an_ill_conditioned_band(backend, build, healthy_pivots):
+    with stx.use_backend(backend):
+        a, matrix = tridiagonal(*build(), backend)
+        assert np.linalg.cond(matrix) > 1e15
+        # When the determinant accepts the pivots, only the size of the inverse can refuse.
+        assert bool(stx.results(stx.logabsdet(a)).ok) is healthy_pivots
+        answer = stx.results(stx.diagonal(stx.inv(a)), limits=LIMITS)
+        assert int(answer.status) == stx.Status.UNRESOLVED
+        assert np.isnan(np.asarray(answer.value)).all()
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_a_common_scale_does_not_change_the_guard(scale):
+    bands, offsets = random_bands(np.random.default_rng(7), 40, 1, 1)
+    reference = np.diag(np.linalg.inv(assembled(bands, offsets)))
+    answer = stx.results(stx.diagonal(stx.inv(stx.banded([scale * b for b in bands], offsets))))
+    assert answer.ok
+    np.testing.assert_allclose(np.asarray(answer.value) * scale, reference, rtol=1e-9)
+
+
+def test_a_failed_member_of_a_batch_stays_alone():
+    def inverse_diagonal(diagonal):
+        ones = jnp.ones(diagonal.shape[0] - 1)
+        a = stx.banded((ones, diagonal, ones), (-1, 0, 1))
+        return stx.compute(stx.diagonal(stx.inv(a)), errors="nan", limits=LIMITS)
+
+    with stx.use_backend("jax"):
+        diagonals = jnp.stack((jnp.full(7, 3.0), jnp.zeros(7), jnp.full(7, -4.0)))
+        values = jax.jit(jax.vmap(inverse_diagonal))(diagonals)
+        assert np.isnan(values[1]).all()
+        for i in (0, 2):
+            matrix = np.diag(diagonals[i]) + np.eye(7, k=1) + np.eye(7, k=-1)
+            np.testing.assert_allclose(values[i], np.diag(np.linalg.inv(matrix)), rtol=1e-12)
+
+
+def loss_pair(offsets, orientation, read, weights):
+    """The same real loss through Structax and through a dense inverse."""
+    orient, orient_dense = ORIENTATIONS[orientation]
+
+    def value(entries):
+        return jnp.sum(weights[: entries.size] * jnp.real((1 - 0.5j) * entries) ** 2)
+
+    def structured(bands):
+        inverse = stx.inv(orient(stx.banded(bands, offsets)))
+        query = stx.trace(inverse) if read == "trace" else stx.diagonal(inverse, read)
+        return value(jnp.atleast_1d(stx.compute(query, limits=LIMITS)))
+
+    def reference(bands):
+        inverse = jnp.linalg.inv(orient_dense(assembled(bands, offsets, jnp)))
+        entries = jnp.trace(inverse) if read == "trace" else jnp.diagonal(inverse, read)
+        return value(jnp.atleast_1d(entries))
+
+    return structured, reference
+
+
+def assert_trees_close(actual, expected, rtol=1e-8):
+    scale = max(float(jnp.abs(x).max()) for x in jax.tree.leaves(expected))
+    for x, y in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
+        np.testing.assert_allclose(x, y, rtol=0, atol=rtol * scale)
+
+
+@pytest.mark.parametrize("read", [0, 1, "trace"])
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+@pytest.mark.parametrize("complex_values", [False, True])
+def test_derivatives_to_second_order(read, orientation, complex_values):
+    rng = np.random.default_rng(8)
+    bands, offsets = random_bands(rng, 7, 2, 1, complex_values)
+    directions, _ = random_bands(rng, 7, 2, 1, complex_values)
+    bands, directions = on_backend(bands, "jax"), on_backend(directions, "jax")
+    weights = jnp.asarray(rng.normal(size=7))
+    with stx.use_backend("jax"):
+        f, reference = loss_pair(offsets, orientation, read, weights)
+
+        def run(loss):
+            return (
+                jax.grad(loss)(bands),
+                jax.jvp(loss, (bands,), (directions,))[1],
+                jax.jvp(jax.grad(loss), (bands,), (directions,))[1],
+            )
+
+        assert_trees_close(jax.jit(lambda: run(f))(), run(reference))
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_the_derivative_of_a_shifted_band(second):
+    bands, offsets = random_bands(np.random.default_rng(9), 9, 1, 2)
+    bands = on_backend(bands, "jax")
+
+    def f(bands):
+        a = stx.banded(bands, offsets) + 0.5 * stx.identity(9)
+        return jnp.sum(stx.compute(stx.diagonal(stx.inv(a)), limits=LIMITS) ** 2)
+
+    def reference(bands):
+        return jnp.sum(
+            jnp.diag(jnp.linalg.inv(assembled(bands, offsets, jnp) + 0.5 * jnp.eye(9))) ** 2
+        )
+
+    with stx.use_backend("jax"):
+        if second:
+            # The direction of an affine expression is not a band of its tangents.
+            with pytest.raises(stx.Unsupported, match="stored band"):
+                jax.jvp(jax.grad(f), (bands,), (bands,))
+        else:
+            assert_trees_close(jax.grad(f)(bands), jax.grad(reference)(bands))
+            actual = jax.jvp(f, (bands,), (bands,))[1]
+            np.testing.assert_allclose(actual, jax.jvp(reference, (bands,), (bands,))[1], rtol=1e-8)
+
+
+def test_a_fixed_integer_band_has_no_second_direction():
+    n = 8
+    diagonal = jnp.linspace(3.0, 5.0, n)
+    hops = jnp.ones(n - 1, dtype=jnp.int32)
+    direction = jnp.cos(diagonal)
+
+    def f(x):
+        a = stx.banded((hops, x, -hops), (-1, 0, 1))
+        return stx.compute(stx.trace(stx.inv(a)), limits=LIMITS)
+
+    def reference(x):
+        return jnp.trace(jnp.linalg.inv(jnp.diag(x) + jnp.eye(n, k=-1) - jnp.eye(n, k=1)))
+
+    with stx.use_backend("jax"):
+        actual, expected = (
+            jax.jvp(jax.grad(loss), (diagonal,), (direction,))[1] for loss in (f, reference)
+        )
+        np.testing.assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.torch
+def test_torch_values_and_derivatives():
+    torch = pytest.importorskip("torch")
+    bands, offsets = random_bands(np.random.default_rng(10), 9, 2, 1)
+    expected = jax.grad(
+        lambda bands: jnp.sum(jnp.diag(jnp.linalg.inv(assembled(bands, offsets, jnp))) ** 2)
+    )(on_backend(bands, "jax"))
+    with stx.use_backend("torch"):
+        leaves = [torch.tensor(band, requires_grad=True) for band in bands]
+        values = stx.compute(stx.diagonal(stx.inv(stx.banded(leaves, offsets))), limits=LIMITS)
+        gradients = torch.autograd.grad((values**2).sum(), leaves)
+        for actual, reference in zip(gradients, expected, strict=True):
+            np.testing.assert_allclose(actual, reference, rtol=1e-8, atol=1e-8)
+
+
+def inverse_band_programs():
+    offsets = (-2, -1, 0, 1)
+
+    def entries(bands):
+        return stx.compute(stx.diagonal(stx.inv(stx.banded(bands, offsets))), limits=LIMITS)
+
+    def loss(bands):
+        return jnp.sum(entries(bands) ** 2)
+
+    return {
+        "value": entries,
+        "grad": jax.grad(loss),
+        "jvp": lambda bands: jax.jvp(entries, (bands,), (bands,)),
+        "hvp": lambda bands: jax.jvp(jax.grad(loss), (bands,), (bands,)),
+    }
+
+
+@pytest.mark.parametrize("name", ["value", "grad", "jvp", "hvp"])
+def test_work_is_linear_in_the_dimension(name):
+    program = inverse_band_programs()[name]
+    compiled, written, largest = [], [], []
+    with stx.use_backend("jax"):
+        for n in (32, 256):
+            bands, _ = random_bands(np.random.default_rng(11), n, 2, 1)
+            bands = on_backend(bands, "jax")
+            compiled.append(jax.jit(program).lower(bands).compile().cost_analysis()["flops"])
+            jaxpr = jax.make_jaxpr(program)(bands).jaxpr
+            written.append(entries_written(jaxpr))
+            largest.append(
+                max(np.prod(out.aval.shape) for eq in equations(jaxpr) for out in eq.outvars)
+            )
+    for small, large in (compiled, written, largest):
+        assert 4 < large / small < 9
+
+
+def nested(equation):
+    """The programs an equation runs, such as the body of a scan."""
+    for value in jax.tree.leaves(
+        list(equation.params.values()), is_leaf=lambda x: hasattr(x, "eqns") or hasattr(x, "jaxpr")
+    ):
+        if hasattr(value, "eqns") or hasattr(value, "jaxpr"):
+            yield getattr(value, "jaxpr", value)
+
+
+def equations(jaxpr):
+    for equation in jaxpr.eqns:
+        yield equation
+        for inner in nested(equation):
+            yield from equations(inner)
+
+
+def entries_written(jaxpr):
+    """Entries written by every operation, with each scan body repeated over its length.
+
+    XLA's own cost analysis may count the body of a loop once.
+    """
+    total = 0
+    for equation in jaxpr.eqns:
+        inner = sum(entries_written(j) for j in nested(equation))
+        total += inner * equation.params.get("length", 1)
+        total += sum(int(np.prod(out.aval.shape)) for out in equation.outvars)
+    return total
+
+
+def test_the_planned_cost_is_linear_and_free_of_column_loops():
+    flops = {"value": [], "hvp": []}
+    with stx.use_backend("jax"):
+        for n in (64, 512):
+            bands, offsets = random_bands(np.random.default_rng(12), n, 2, 1)
+            a = stx.banded(on_backend(bands, "jax"), offsets)
+            plan = stx.plan(stx.diagonal(stx.inv(a)))
+            assert column_loops(plan._program) == 0
+            assert column_loops(plan._reverse.scalar_program) == 0
+            assert all("lu" not in ins.op for ins in plan._reverse.scalar_program.body)
+            (work,) = plan.cost().queries.values()
+            flops["value"].append(int(work.flops))
+            work = plan.cost(derivative="hvp").queries["HVP sweeps (estimate)"]
+            flops["hvp"].append(int(work.flops))
+    for small, large in flops.values():
+        assert 7 < large / small < 9
