@@ -43,6 +43,7 @@ from ..queries import (
     LogAbsDet,
     LogDet,
     SLogDet,
+    dense_entries,
     diagonal,
     logabsdet,
     logdet,
@@ -414,15 +415,36 @@ def logdet_block_diagonal(a: BlockDiagonal) -> Array:
     return reduce(add, (ask(logdet(part)) for part in a.blocks))
 
 
+def _dense_grid(rows):
+    return all(isinstance(p, Dense) and p.shape == rows[0][0].shape for row in rows for p in row)
+
+
+def _isolated(rows, i):
+    return all(
+        j == i or isinstance(p, Zero) and isinstance(rows[j][i], Zero)
+        for j, p in enumerate(rows[i])
+    )
+
+
+def _direct_grid(a):
+    # Two-row grids retain both factorizations. For larger grids with
+    # a fixed pivot order, expanding every cyclic partition and its forms
+    # repeats the same determinant probes and can exhaust the search budget.
+    return (
+        isinstance(a, Block)
+        and positive_definite in a.promises
+        and len(a.rows) >= 3
+        and all(len(row) == len(a.rows) for row in a.rows)
+        and all(
+            (p := row[i]) is not None and p.shape[0] == p.shape[1] for i, row in enumerate(a.rows)
+        )
+        and (_dense_grid(a.rows) or any(_isolated(a.rows, i) for i in range(len(a.rows))))
+    )
+
+
 @reduction(
     LogDet,
-    # Direct sums must delegate to the guarded block before factoring it.
-    where=lambda a: (
-        not (
-            isinstance(a, BlockDiagonal)
-            and any(isinstance(p, Block) and positive_definite in p.promises for p in a.blocks)
-        )
-    ),
+    where=lambda a: not _direct_grid(a),
     forms=lambda a: (
         (factored_forms.FormRequest(a, factored_forms.congruence),),
         (factored_forms.FormRequest(a, factored_forms.blockwise),),
@@ -443,21 +465,6 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
 def _congruent_logdet(a, forms):
     (form,) = forms
     basis, middle = factored_forms.congruence.parts(form) or factored_forms.blockwise.parts(form)
-    if (
-        isinstance(a, Product)
-        and isinstance(basis, Block)
-        and unit_block(basis) is not None
-        and isinstance(middle, BlockDiagonal)
-        and any(
-            isinstance(p, Sum)
-            and positive_definite in p.promises
-            and not factored_forms.positive_literal_weights(p)
-            for p in middle.blocks
-        )
-    ):
-        # A rewritten LDLᴴ product no longer carries the original block
-        # scales. Read this elimination through the blockwise form instead.
-        raise Unsupported("a promised Schur difference needs its original block scales")
     magnitude = _magnitude_of_part(basis, a)
     if isinstance(middle, Identity):
         return guard(2 * magnitude, _basis_status(a, magnitude))
@@ -505,16 +512,38 @@ def logdet_congruent_product(a: Product) -> Array:
     return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
 
 
+def _dense_grid_determinant(rows, a):
+    # A positive definite grid admits every leading pivot. Choose one order
+    # for the shifted probes instead of searching permutations at every step.
+    # Each Schur entry remains subject to the caller's formation limit.
+    phase, magnitude = determinant_of_part(rows[0][0], a)
+    while len(rows) > 1:
+        pivot = inv(rows[0][0])
+        rows = [
+            [
+                dense(ask(dense_entries(part - row[0] @ pivot @ upper)))
+                for part, upper in zip(row[1:], rows[0][1:], strict=True)
+            ]
+            for row in rows[1:]
+        ]
+        sign, value = determinant_of_part(rows[0][0], a)
+        phase, magnitude = phase * sign, magnitude + value
+    return phase, magnitude
+
+
+def _grid_determinant(rows, a):
+    if len(rows) >= 3 and _dense_grid(rows):
+        return _dense_grid_determinant(rows, a)
+    return determinant_of_part(_probe_grid(rows), a)
+
+
 def _probe_grid(rows):
     # Split off isolated principal blocks before planning the probes. Their
     # order does not affect the determinant (the same permutation on both axes).
     coupled = []
     isolated = []
     for i, row in enumerate(rows):
-        if all(
-            j == i or isinstance(part, Zero) and isinstance(rows[j][i], Zero)
-            for j, part in enumerate(row)
-        ):
+        if _isolated(rows, i):
             isolated.append(row[i])
         else:
             coupled.append(i)
@@ -550,7 +579,10 @@ def logdet_from_slogdet(a: Block) -> Array:
     The phase must be one up to roundoff. This still relies on positive
     definiteness since an even number of negative eigenvalues also passes.
     """
-    phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
+    if _direct_grid(a):
+        phase, magnitude = _grid_determinant(a.rows, a)
+    else:
+        phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
     tolerance = checks.structure_tolerance(a.shape[0], phase.dtype)
     valid = require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED)
     return _guard_block_logdet(a, guard(magnitude, valid))
@@ -572,7 +604,7 @@ def _guard_block_logdet(a: Block, magnitude: Array) -> Array:
         rows = [list(row) for row in a.rows]
         for i, row in enumerate(rows):
             row[i] = _shift_diagonal_block(row[i], amount)
-        sign, value = determinant_of_part(_probe_grid(rows), a)
+        sign, value = _grid_determinant(rows, a)
         return guard(value, require(kernels.abs(sign - 1) <= tolerance))
 
     # For the unit-diagonal scaling of A, each eigenvalue λ contributes

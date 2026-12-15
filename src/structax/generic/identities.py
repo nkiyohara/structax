@@ -456,37 +456,19 @@ def partition_block(a: Block) -> Iterator[Operator]:
                 return assume(part, hermitian)
             return part
 
-        # An isolated coordinate gives a direct sum. Pivoting elsewhere
-        # would enumerate equivalent Schur updates involving only zeros.
-        isolated = next(
-            (
-                i
-                for i, row in enumerate(a.rows)
-                if not isinstance(row[i], Zero)
-                and all(
-                    j == i or (isinstance(p, Zero) and isinstance(a.rows[j][i], Zero))
-                    for j, p in enumerate(row)
-                )
-            ),
-            None,
-        )
         for i, row in enumerate(a.rows):
-            pivot = row[i]
-            if pivot is None or isinstance(pivot, Zero) or (isolated is not None and i != isolated):
+            if isinstance(row[i], Zero):
                 continue
             rest = (*range(i + 1, size), *range(i))
-            remaining = block(tuple(tuple(at(j, k) for k in rest) for j in rest))
-            if isolated is not None:
-                if positive_definite in a.promises:
-                    remaining = assume(remaining, positive_definite)
-                grouped = block_diag(pivot, remaining)
-            else:
-                grouped = block(
+            grouped = block(
+                (
+                    (row[i], block((tuple(at(i, j) for j in rest),))),
                     (
-                        (row[i], block((tuple(at(i, j) for j in rest),))),
-                        (block(tuple((at(j, i),) for j in rest)), remaining),
-                    )
+                        block(tuple((at(j, i),) for j in rest)),
+                        block(tuple(tuple(at(j, k) for k in rest) for j in rest)),
+                    ),
                 )
+            )
             if a.properties:
                 grouped = assume(
                     grouped, *a.properties.intersection((hermitian, positive_definite))

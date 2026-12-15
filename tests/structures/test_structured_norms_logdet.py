@@ -136,3 +136,74 @@ def test_promised_block_congruence(corner):
         else:
             assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
             assert np.isnan(result.value)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("first", [False, True])
+@pytest.mark.parametrize("direction", [0, -1, 1])
+def test_independent_schur_pivots(backend, first, direction):
+    xp, dtype = (np, np.float64) if backend == "numpy" else (jnp, np.float32)
+    pd = stx.positive_definite
+    with jax.enable_x64(False), stx.use_backend(backend):
+        corner = dtype(0.5)
+        if direction:
+            corner = np.nextafter(corner, dtype(direction))
+        x, y = (corner, 2) if first else (2, corner)
+        a, middle, c = (stx.dense(xp.asarray([[v]], dtype=dtype), pd) for v in (x, 3, y))
+        b = stx.dense(xp.ones((1, 1), dtype=dtype))
+        lower = stx.dense(xp.ones((1, 1), dtype=dtype))
+        op = stx.block([[a, None, b], [None, middle, None], [lower, None, c]])
+        query = stx.logdet(stx.assume(op, pd))
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=4))
+        assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+        assert np.isnan(result.value)
+
+
+def _grid_result(matrix, limit, *, shared):
+    pd = stx.positive_definite
+    rows = []
+    for i, strip in enumerate(np.split(matrix, 3)):
+        row = []
+        for j, part in enumerate(np.split(strip, 3, axis=1)):
+            if shared and j < i:
+                row.append(rows[j][i].H)
+            else:
+                row.append(stx.dense(part, pd) if i == j else stx.dense(part))
+        rows.append(row)
+    query = stx.logdet(stx.assume(stx.block(rows), pd))
+    return stx.results(query, limits=stx.Limits(max_dense_entries=limit))
+
+
+@pytest.mark.parametrize("anisotropy", [1.0, 1e6])
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("scale", [1e-60, 1e60])
+def test_scaled_block_search(anisotropy, complex_data, scale):
+    with stx.use_backend("numpy"):
+        rng = np.random.default_rng(32)
+        z = rng.normal(size=(3, 3))
+        if complex_data:
+            z = z + 1j * rng.normal(size=z.shape)
+        d = np.diag(rng.permutation(np.geomspace(1, anisotropy, 3)))
+        matrix = d @ (z @ z.conj().T + 3 * np.eye(3)) @ d * scale
+        matrix = (matrix + matrix.conj().T) / 2
+        result = _grid_result(matrix, 9, shared=False)
+        np.testing.assert_allclose(result.unwrap(), np.linalg.slogdet(matrix)[1])
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("smallest", [0.0, -1e-9, 0.5])
+def test_shared_block_search(smallest, complex_data):
+    with stx.use_backend("numpy"):
+        rng = np.random.default_rng(43)
+        z = rng.normal(size=(6, 6))
+        if complex_data:
+            z = z + 1j * rng.normal(size=z.shape)
+        q, _ = np.linalg.qr(z)
+        matrix = q @ np.diag([smallest, 1, 2, 3, 4, 5]) @ q.conj().T
+        matrix = (matrix + matrix.conj().T) / 2
+        result = _grid_result(matrix, 4, shared=True)
+        if smallest > 0:
+            np.testing.assert_allclose(result.unwrap(), np.linalg.slogdet(matrix)[1])
+        else:
+            assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+            assert np.isnan(result.value)

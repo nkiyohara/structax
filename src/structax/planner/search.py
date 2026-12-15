@@ -38,11 +38,12 @@ from ..methods import (
     PivotedCholesky,
 )
 from ..operators import Operator, inv
-from ..properties import implied, positive_semidefinite
+from ..properties import implied, positive_definite, positive_semidefinite
 from ..queries import (
     Apply,
     DenseEntries,
     LeastSquares,
+    LogDet,
     Norm,
     QuadraticForm,
     Query,
@@ -1475,11 +1476,19 @@ class _Search:
             return
         matrix, route = prepared
         goal, query = route.goal, route.query
-        expressions = (
-            self._expressions(goal, matrix, original=original)
-            if query.method is None
-            else ((op, path, (), False) for op, path in self._equivalents(matrix))
+        # The cancellation check needs the original diagonal scales.
+        # Factor requests and signed probes still explore rewrites.
+        preserve_grid = (
+            isinstance(query, LogDet)
+            and getattr(matrix, "preserve_logdet_operand", False)
+            and positive_definite in matrix.promises
         )
+        if query.method is None and not preserve_grid:
+            expressions = self._expressions(goal, matrix, original=original)
+        elif preserve_grid:
+            expressions = ((matrix, (), (), False),)
+        else:
+            expressions = ((op, path, (), False) for op, path in self._equivalents(matrix))
         for operator, rewrites, prefix, from_saved_form in expressions:
             rewritten, codes = split_guards(replace(query, operator=operator))
             operator = rewritten.operator
