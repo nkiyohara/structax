@@ -12,6 +12,7 @@ from ..algebra import TensorNetwork
 from ..calculus.blocks import diagonal_block_parts
 from ..calculus.closure_parts import Array, checked_reciprocal
 from ..calculus.closure_parts import selected_principal as _selected_principal
+from ..calculus.network_facts import diagonal_network
 from ..checks import resolved
 from ..fields import map_leaves
 from ..ir import ask, guard, require
@@ -735,20 +736,16 @@ def _inverse_form(shape):
     return requests
 
 
-def _diagonal_parts(a: Operator) -> bool:
-    """Whether A is built from diagonal operators only, including a network of them."""
-    if isinstance(a, TensorNetwork):
-        parts = a.operands()
-        return bool(parts) and all(map(_diagonal_parts, parts))
-    return factored_forms.diagonal_expression(a)
-
-
 def _needs_eigenbasis(a: Operator) -> bool:
     """Whether A⁻¹ M has an A whose eigenbasis is not already at hand. For a diagonal A it
     is the identity, so the rule would repeat the sum over the diagonal of A⁻¹ M, once
     for each eigen form of A."""
     parts = _inverse_and_rest(a)
-    return parts is not None and not _diagonal_parts(parts[0])
+    if parts is None:
+        return False
+    if isinstance(parts[0], TensorNetwork):
+        return not diagonal_network(parts[0])
+    return not factored_forms.diagonal_expression(parts[0])
 
 
 @reduction(

@@ -3,11 +3,12 @@
 from dataclasses import dataclass
 
 from ..algebra import TensorNetwork, TensorNode
-from ..algebra.topology import components
+from ..algebra.topology import Partition, components
 from ..backends import canonical_dtype
 from ..fields import static
 from ..operators import Diagonal, Operator, same
 from ..operators.expressions import is_real
+from ..rules.forms import diagonal_expression
 
 
 @dataclass(frozen=True, eq=False)
@@ -56,6 +57,27 @@ def diagonal_wiring(a):
         and a.output_ports == a.input_ports
         and len(set(a.output_ports)) == len(a.output_ports)
     ) or isinstance(getattr(node, "value", None), Diagonal)
+
+
+def diagonal_network(a):
+    """Whether diagonal nodes tie the row wire of every axis to its own column wire.
+
+    An entry of a diagonal node is zero unless its paired indices agree, so every entry
+    of such a network off the diagonal is zero. Any other node only scales the rest. A
+    swapped pair of axes, or a pair joined through a stored array, is not tied."""
+    ties = Partition(len(a.wires))
+    for node in a.nodes:
+        if (
+            isinstance(node.value, Operator)
+            and diagonal_expression(node.value)
+            and node.signature.outputs.shape == node.signature.inputs.shape
+        ):
+            for row, column in zip(node.output_ports, node.input_ports, strict=True):
+                ties.join(row, column)
+    return a.outputs.shape == a.inputs.shape and all(
+        ties.root(row) == ties.root(column)
+        for row, column in zip(a.output_ports, a.input_ports, strict=True)
+    )
 
 
 def single_node(a, *, transpose=False):

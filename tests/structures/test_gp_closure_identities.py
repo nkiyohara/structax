@@ -685,6 +685,30 @@ def test_eigenbasis_trace_leaves_a_network_of_diagonals_alone(monkeypatch):
     assert sizes[0] < 500
 
 
+@pytest.mark.parametrize("wiring", ["swapped", "stored"])
+def test_eigenbasis_trace_reads_a_network_that_is_not_diagonal(wiring):
+    values = np.array([1.0, 2.0])
+    d = stx.diag(jnp.asarray(values), stx.positive_definite)
+    if wiring == "swapped":
+        # Diagonal nodes, with the two column axes exchanged.
+        network = stx.einsum("ij,kl->ik|lj", d, d)
+        dense = np.einsum("ij,kl->iklj", np.diag(values), np.diag(values))
+    else:
+        # An aligned network with a stored array, which is not one of its operands.
+        block = np.array([[2.0, 0.5], [0.5, 3.0]])
+        network = stx.einsum("ij,kl->ik|jl", d, jnp.asarray(block))
+        dense = np.einsum("ij,kl->ikjl", np.diag(values), block)
+    right = np.random.default_rng(39).normal(size=(4, 4))
+    query = stx.trace(stx.inv(stx.assume(network, stx.hermitian)) @ stx.dense(jnp.asarray(right)))
+    # No other rule for a trace, so the plan exists only if this one applies.
+    others = [rule.name for rule in stx.default_rules.reductions_for(Trace)]
+    others.remove("trace_in_eigenbasis")
+    answer = stx.results(query, rules=stx.default_rules.without(*others))
+    assert answer.ok
+    reference = np.trace(np.linalg.solve(dense.reshape(4, 4), right))
+    np.testing.assert_allclose(answer.value, reference, rtol=1e-12)
+
+
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_cholesky_gram_trace(complex_values):
     rng = np.random.default_rng(33)
