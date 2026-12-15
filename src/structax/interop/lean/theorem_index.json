@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "d53e49413e19a6fc07fef3b52ee500a8ea0ca7f941a2fe682e58d883ee60a0e4",
+  "source_sha256": "a33d08c88d1054a83830c6e028a3211939d6cff5d6849b5b8fb02ced339d4268",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -596,6 +596,10 @@
     "Structax.Structured.through_combined_leaf",
     "Structax.Structured.toeplitz_hermitian",
     "Structax.Structured.toeplitz_logdet",
+    "Structax.StructuredNorms.logdet_from_slogdet",
+    "Structax.StructuredNorms.norm_kron_sum_gram",
+    "Structax.StructuredNorms.norm_sum_column_lower",
+    "Structax.StructuredNorms.norm_unitary_eigen",
     "Structax.SymplecticAngles.principal_angles_complement",
     "Structax.SymplecticAngles.principal_angles_variation",
     "Structax.SymplecticAngles.symplectic_det_abs_one",

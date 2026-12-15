@@ -552,6 +552,8 @@ class BlockDiagonal(Operator):
 class Block(Operator):
     """A block matrix given by rows of blocks. `None` is a zero block."""
 
+    # Promised log determinants need the original grid to check pivot cancellation.
+    preserve_logdet_operand: ClassVar[bool] = True
     rows: tuple[tuple[Operator | None, ...], ...]
 
     @property
