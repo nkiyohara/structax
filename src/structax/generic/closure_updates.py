@@ -120,7 +120,9 @@ def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
 
     On the shared diagonal-base LU route, `Structax.IR.Woodbury.Joint.sound`
     checks the reductions and permutation used with the solve. The sign test
-    cannot establish the full positive-definite promise.
+    cannot establish the full positive-definite promise. With
+    `Structax.IR.Woodbury.Joint.shared`, the solve and the determinant read one
+    factorization witness, and `Structax.IR.Woodbury.shared` gives the solve alone.
     """
     base, left, middle, right, weight = weighted_lowrank_parts(a, choice)
     if adjoint_update_bases(left, right) and positive_definite in core.properties_of(base):

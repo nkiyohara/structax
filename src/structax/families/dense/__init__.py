@@ -55,6 +55,8 @@ def cholesky(a: Operator, stored: Any) -> Operator:
 def lu(a: Operator, stored: Any) -> Operator:
     """A = P L U with partial pivoting, for a square matrix.
 
+    One witness P, L, U serves every substitution and the determinant:
+    `Structax.IR.Factorization.solve` and `det_eq` read it separately from each use.
     The solve gathers rows by Pᵀ. `Structax.IR.PivotedSolve.solve` derives
     the unpermuted equation from Pᵀ A = L U and both substitution equations
     for one RHS column, using the same bijection for the matrix and RHS.

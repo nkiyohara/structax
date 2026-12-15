@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 915 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 907 cite one of the 642 theorems in the Structax library under `lean/`, and
+Of these, 907 cite one of the 648 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -17,8 +17,8 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.
 !!! warning "Experimental interfaces"
 
     `lean.plan`, `VerifiedPlan`, `CheckedPlan`, `CheckedDiagonalSolve`,
-    `CheckedActions`, `CheckedWoodburySolve` and `CheckedWoodburyPair`, the typed SSA
-    representation they check and the `structax.lean.evidence` record format are
+    `CheckedActions`, `CheckedWoodburySolve`, `CheckedWoodburyPair` and
+    `CheckedBlockSolve`, the typed SSA representation they check and the `structax.lean.evidence` record format are
     experimental in v0.4.0. Their scope, signatures and formats may change in later
     releases.
 
@@ -35,7 +35,7 @@ the caller.
 | Guarantee | Entry points | Established | Not established |
 |---|---|---|---|
 | Offline audit | `lean.prove(plan)` | Lean source for the supported exact steps of a plan: an end-to-end certificate for each supported query, its premises and the remaining gaps. A certificate is a proof once Lean compiles the source. | No program is executed or bound to an execution. Iterative, randomized and floating-point methods are listed as numerical specifications. |
-| Exact agreement of a frozen SSA program | `CheckedActions`, `CheckedWoodburySolve`, `CheckedWoodburyPair`, and the exact part of `CheckedDiagonalSolve`, `CheckedPlan` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury checkers assume exact kernel equations for the factorization and substitutions on successful columns. |
+| Exact agreement of a frozen SSA program | `CheckedActions`, `CheckedWoodburySolve`, `CheckedWoodburyPair`, `CheckedBlockSolve`, and the exact part of `CheckedDiagonalSolve`, `CheckedPlan` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury and block checkers assume exact kernel equations for the factorizations and substitutions on successful columns. |
 | Conditional runtime error bounds | `CheckedDiagonalSolve.run`, `CheckedPlan.run`, `VerifiedPlan.run` | Lean proves an implication from numerical tests to an error bound before execution. Each call evaluates the tests in exact rational arithmetic on the actual inputs and outputs, and returns a bound for each successful column or product. | Bounds for other operations. A bound applies only to the call that produced it. |
 
 The supported programs in v0.4.0 are narrow.
@@ -47,6 +47,7 @@ The supported programs in v0.4.0 are narrow.
 | `CheckedDiagonalSolve`, `CheckedPlan` | The same operations in an existing plan |
 | `CheckedActions` | NumPy dense actions, including shared intermediate values |
 | `CheckedWoodburySolve`, `CheckedWoodburyPair` | Real NumPy diagonal bases with supported low-rank updates |
+| `CheckedBlockSolve` | Real NumPy 2 × 2 block solves of four plain dense blocks, eliminated through one LU of a diagonal block and one of its Schur complement |
 
 Evidence belongs to one requested output on one path. For example, in the
 [two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py),
@@ -73,6 +74,7 @@ examples separately from extensions to other programs.
 The Lean CI job generates a table with one row for each requested public output and
 each route, for the workloads pinned at `ca243bb`: the inputs used by Comparator, the
 two reference Woodbury pairs and the pivoted Woodbury solve with one failed column.
+It also covers a 4 + 2 block solve with three right-hand side columns.
 
 | Column | Meaning |
 |---|---|
@@ -87,7 +89,10 @@ two reference Woodbury pairs and the pivoted Woodbury solve with one failed colu
 The job publishes the table in its summary and uploads `verification.json` and
 `verification.md` in the `verification-evidence` artifact. The JSON also records
 citations, premises, caller assumptions, diagnostics and trust assumptions for each
-row. To reproduce the table from the repository root with the pinned Lean project
+row. Its `gaps` field separates what Lean proves in exact arithmetic from the
+numerical witnesses it assumes and from the trusted lowering. Each `checked` row also
+records the size of the Lean source with the instructions, distinct operations,
+factorizations and substitutions of the program it covers. To reproduce the table from the repository root with the pinned Lean project
 built, run both commands in the same environment.
 
 ```sh
@@ -117,7 +122,7 @@ Every path relies on components outside the Lean proof.
 | Python translation from operators and the final program to Lean, and the SSA interpreter | Connect the proved statement to the executed program |
 | NumPy kernels and their binding to SSA instructions | Produce the observed values |
 | Python rational arithmetic | Evaluates runtime premises and bounds exactly |
-| `checks.backward_error_metrics` and `checks.solve_tolerance` | Define the residual tests shared by execution and the Woodbury checkers |
+| `checks.backward_error_metrics` and `checks.solve_tolerance` | Define the residual tests shared by execution and the Woodbury and block checkers |
 | Caller promises, such as positive definiteness of the full matrix on the LU route | Remain premises of the theorem |
 
 The comparator check described in [statement comparison](#statement-comparison-with-comparator)
@@ -269,7 +274,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-642
+648
 ```
 
 ### Theorems cited by a plan
@@ -518,6 +523,30 @@ original operands. It uses the same `checks.backward_error_metrics` and
 `checks.solve_tolerance` helpers as execution. The agreement checks the wiring.
 A mistake in a shared helper could affect both paths. The numerical
 definitions and their floating-point evaluation remain trusted.
+
+## Checking a block solve
+
+With `max_dense_entries` below the size of a 2 × 2 block system, a plan
+eliminates one diagonal block, the pivot, and factors the Schur complement of
+the other. `lean.CheckedBlockSolve(plan, lean_root="lean")` checks that program
+for a real NumPy solve of four plain dense blocks with a matrix RHS. Two LU
+factorizations serve five substitutions: the coupling block, the pivot rows
+twice, the remaining rows through the Schur complement and the back
+substitution. Lean receives each factorization as one witness, the rows and
+two triangular factors, apart from every substitution through it. The Schur
+complement and the final elimination are checked against the original block
+equation, by `Structax.IR.Block.Lower.sound` when the lower-right block is the
+pivot and by `Structax.IR.Block.Upper.sound` otherwise.
+
+On a successful column the premises are the two factorizations, nonzero pivots
+of the pivot factor and the triangular equations of each substitution. The
+row blocks of the RHS, the zero padding and the identity enter as start
+registers with their exact values as hypotheses. Python binds each
+substitution to the guarded copy and the row map of its own LU, requires every
+guard to read the checks of the factors it depends on and matches the residual
+to slices of the returned register. The existing Woodbury solve and both pairs
+consume the same factorization contract through `Structax.IR.Woodbury.shared`
+and `Structax.IR.Woodbury.Joint.shared`.
 
 ## Rechecking a saved plan
 

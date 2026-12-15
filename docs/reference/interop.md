@@ -221,6 +221,7 @@ runs that program.
 | [`CheckedActions`](#structax.interop.lean.CheckedActions) | NumPy dense actions and their column masks |
 | [`CheckedWoodburySolve`](#structax.interop.lean.CheckedWoodburySolve) | A NumPy low-rank solve and its residual action across a pivoted LU |
 | [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | A solve and logdet that share one small LU or Cholesky factorization |
+| [`CheckedBlockSolve`](#structax.interop.lean.CheckedBlockSolve) | A NumPy 2 × 2 block solve through the LU factors of one block and its Schur complement |
 
 The following experimental interfaces add conditional runtime error bounds. Lean
 proves an implication before execution, and each call evaluates its premises in exact
@@ -282,6 +283,12 @@ for the exact inequalities.
       show_root_full_path: false
 
 ::: structax.interop.lean.CheckedActions
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [results]
+
+::: structax.interop.lean.CheckedBlockSolve
     options:
       heading_level: 3
       show_root_full_path: false
