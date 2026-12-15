@@ -251,3 +251,56 @@ def test_inverse_offset_normwise_accuracy(jax_x64_disabled, n, rank, sigma, offs
     assert result.status == stx.Status.OK
     expected = np.diag(np.linalg.inv(sigma * np.eye(n) + u.astype(float) @ u.T), offset)
     assert np.linalg.norm(np.asarray(result.value) - expected) <= 1e-6 * np.linalg.norm(expected)
+
+
+@pytest.mark.parametrize("width", [32, 33, 64])
+def test_coordinate_block_width(jax_x64_disabled, width):
+    u = np.eye(200, 64, dtype=np.float32)
+    rhs = u[:, :width].copy()
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u, 1.0), rhs))
+    np.testing.assert_array_equal(result.status, [stx.Status.OK] * width)
+    np.testing.assert_array_equal(result.value, rhs / 2)
+
+
+def test_scaled_block_columns(jax_x64_disabled):
+    u = np.eye(64, 4, dtype=np.float32)
+    rhs = np.ones((64, 8), np.float32)
+    rhs[:, 0] *= 2.0**64
+    rhs[:, 1] *= 2.0**-80
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u, 1.0), rhs))
+    expected = rhs.copy()
+    expected[:4] /= 2
+    np.testing.assert_array_equal(result.status, [stx.Status.OK] * 8)
+    np.testing.assert_array_equal(result.value, expected)
+
+
+def _check_near_span_block(backend, dtype, n, rank, width, mix, minimum, tolerance, seed=7):
+    rng = np.random.default_rng(seed)
+    u = np.linalg.qr(rng.normal(size=(n, rank)))[0].astype(dtype)
+    rhs = (u @ rng.normal(size=(rank, width)) + mix * rng.normal(size=(n, width))).astype(dtype)
+    with stx.use_backend(backend):
+        query = stx.solve(_unit_shifted(u, 1e-3), rhs)
+        plan = stx.plan(query)
+        assert "solve_shifted_thin" in {rule.name for rule in plan.rules_used}
+        result = plan.results(query)
+    assert result.value.dtype == dtype
+    ok = np.asarray(result.status) == stx.Status.OK
+    assert ok.sum() >= minimum
+    expected = np.linalg.solve(1e-3 * np.eye(n) + u.astype(float) @ u.T, rhs[:, ok])
+    error = np.linalg.norm(np.asarray(result.value)[:, ok] - expected, axis=0)
+    assert np.all(error <= tolerance * np.linalg.norm(expected, axis=0))
+
+
+@pytest.mark.parametrize(
+    "n, mix, minimum", [(200, 1e-2, 42), (200, 1e-3, 44), (1000, 1e-2, 63), (1000, 1e-3, 63)]
+)
+def test_near_span_block(jax_x64_disabled, n, mix, minimum):
+    _check_near_span_block("jax", np.float32, n, 10, 64, mix, minimum, 1e-7 / mix)
+
+
+@pytest.mark.parametrize("seed", [7, 25])
+@pytest.mark.parametrize("backend, mix, minimum", [("jax", 1e-2, 9), ("numpy", 1e-5, 3)])
+def test_rank_one_near_span_block(backend, mix, minimum, seed):
+    _check_near_span_block(backend, np.float64, 100, 1, 16, mix, minimum, 1e-12, seed)

@@ -483,51 +483,66 @@ def _resolved_projection(u, leading, complement, scaled, sigma):
     return _exact_lift(leading) | resolved
 
 
-def _block_projection(u, x):
-    """Sum four row panels pairwise to shorten the dot products."""
+def _block_projection(u, x=None):
+    """Sum UᴴX or the diagonal of UᴴU over the same four row panels."""
+
+    def panel(lo, hi):
+        rows = u[lo:hi]
+        return k.sum_squares(rows) if x is None else rows.conj().T @ x[lo:hi]
 
     def half(lo, hi):
         mid = (lo + hi) // 2
-        return u[lo:mid].conj().T @ x[lo:mid] + u[mid:hi].conj().T @ x[mid:hi]
+        return panel(lo, mid) + panel(mid, hi)
 
     n = int(u.shape[0])
     if n < 4:
-        return u.conj().T @ x
+        return panel(0, n)
     return half(0, n // 2) + half(n // 2, n)
 
 
-def _resolved_block(rank, coordinates, residual):
+def _resolved_block(u, coordinates, residual, range_scale=None):
     from ... import checks
 
-    # Bound || |U| |c| ||₂ by ||U||_F ||c||₂ without a second block product.
-    mass = int(rank) ** 0.5 * checks.column_norm(coordinates)
-    scale = k.sqrt(k.sum_squares(residual))
-    return k.isfinite(scale) & _resolved_contraction(rank, mass, scale, coordinates.dtype)
+    # Bound the largest row contraction by max_i ||U_i||₂ ||c||₂.
+    # Only the isometry has bounded entries. Never square unscaled RHS data.
+    if int(u.shape[1]) == 1:
+        mass = k.max(k.abs(u)) * k.abs(coordinates[0])
+    else:
+        mass = k.sqrt(k.max(k.sum_squares(u.T))) * checks.column_norm(coordinates)
+    scale = k.max(k.abs(residual), axis=0)
+    if range_scale is not None:
+        scale = k.maximum(scale, range_scale)
+    # Screen loss of half the significand from rounding the lift, in RHS
+    # units. The solve's independent backward-error check covers accumulation.
+    eps = checks.tolerance(1, coordinates.dtype, c=1)
+    return eps**0.5 * mass <= scale
 
 
 def _block_inverse_action(u, sigma, shifted, vector, unit_shift):
     """Fuse the two lifts of the split inverse for a wide block of columns."""
     rank = u.shape[1]
     if int(rank) == 1:
-        # A single weight lets both terms share one projection.
+        # Reproject the small residual to remove the first projection's
+        # range error before amplifying it by the reciprocal shift.
         coordinates = u.conj().T @ vector
-        projected = u @ coordinates
-        residual = vector - projected
-        resolved = _resolved_projection(u, coordinates, residual, coordinates / shifted, sigma)
-        return guard(residual / sigma + projected / shifted, require(resolved, per_column=True))
+        residual = vector - u @ coordinates
+        scaled = coordinates / shifted
+        correction = u.conj().T @ residual
+        result = residual / sigma + u @ (scaled - correction / sigma)
+        resolved = _resolved_block(u, coordinates, residual, k.abs(sigma * scaled[0]))
+        valid = require(_exact_lift(coordinates) | resolved, per_column=True)
+        return guard(result, valid)
 
     coordinates = _block_projection(u, vector)
     if unit_shift:
         # No amplification by the reciprocal shift. Screen cancellation
         # from large weights in the fused result itself.
         residual = vector - u @ (coordinates - coordinates / shifted[:, None])
-        resolved = _resolved_block(rank, coordinates, residual)
+        resolved = _resolved_block(u, coordinates, residual)
         return guard(residual, require(resolved, per_column=True))
 
-    # Apply the second projection in rank space to suppress the rounded
-    # Gram defect before dividing the complement by the shift.
-    defect = _block_projection(u, u) - k.eye(n=rank, dtype=u.dtype)
-    coordinates = coordinates - defect @ coordinates
+    # Correct the stored column lengths without forming a full Gram matrix.
+    coordinates = coordinates / _block_projection(u)[:, None]
     # For a single power-of-two coordinate keep the range term outside
     # the subtraction. Its lift is exact even at extreme contrast.
     inverse = 1 / shifted[:, None]
@@ -539,7 +554,7 @@ def _block_inverse_action(u, sigma, shifted, vector, unit_shift):
     correction = (inverse - rate) / (1 - sigma * rate)
     projected = u @ (coordinates - sigma * (correction * coordinates))
     residual = vector - projected
-    resolved = _resolved_block(rank, coordinates, residual)
+    resolved = _resolved_block(u, coordinates, residual)
     return guard(residual / sigma + rate * projected, require(exact | resolved, per_column=True))
 
 
@@ -551,8 +566,8 @@ def _split_inverse_action(a, vector):
     if isinstance(basis, (Dense, Orthonormal)):
         u = _projection_precision(basis.in_orientation(basis.matrix))
         vector = _projection_precision(vector)
-        # A shared rank-by-rank Gram matrix saves work once two further
-        # projections cost more. Keep direct reprojection for small blocks.
+        # Fuse the two lifts for wide blocks. Keep direct reprojection
+        # for small blocks where it is inexpensive.
         rank = int(u.shape[1])
         if vector.ndim == 2 and rank and int(vector.shape[1]) > max(2, rank // 2):
             shift = a.weights[0 if isinstance(a.terms[0], Identity) else 1]
