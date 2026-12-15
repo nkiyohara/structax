@@ -214,7 +214,9 @@ def test_malformed_diagonal_status_cannot_reach_lean(kind, monkeypatch):
     assert "theorem checked : Solves entry status" in _source(plan)
     altered = _alter(plan, _mutate(plan._program, kind))
     assert _differs(altered._program, plan._program)
-    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("unbound program reached Lean"))
+    monkeypatch.setattr(
+        _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
+    )
     with pytest.raises(Unsupported):
         lean.CheckedDiagonalSolve(altered, lean_root=LEAN)
 
@@ -223,7 +225,8 @@ def test_woodbury_sites_share_strict_static_matching(monkeypatch):
     base = stx.diag(np.arange(1.0, 9.0))
     u = stx.dense(np.arange(16.0).reshape(8, 2))
     w = stx.dense(np.arange(16.0).reshape(2, 8))
-    plan = stx.plan(stx.solve(base + u @ w, np.ones((8, 3))), limits=stx.Limits(max_dense_entries=4))
+    limits = stx.Limits(max_dense_entries=4)
+    plan = stx.plan(stx.solve(base + u @ w, np.ones((8, 3))), limits=limits)
     signals = _woodbury._source(plan._layout, plan._program).split("def signals")[1]
     assert "if (if s6 = 0 then t.finite else true) then 0 else 2" in signals
     program = plan._program
@@ -271,7 +274,8 @@ theorem reported (ρ : Env (Val ℝ) inputs) (w : Reciprocal 3 ℝ) (tests : Fin
       ⟨0, 0, some (fun i => plan.program.run (initial ρ w) plan.output.value i j)⟩ :=
   observed query plan ρ w tests t (Structax.IR.sound _ _ _ decided _ tests) j ok
 
-theorem divisor : (Reciprocal.guarded (fun _ : Fin 1 => (DIVISOR : ℝ))).Contracts (fun _ => DIVISOR) :=
+theorem divisor :
+    (Reciprocal.guarded (fun _ : Fin 1 => (DIVISOR : ℝ))).Contracts (fun _ => DIVISOR) :=
   Reciprocal.guarded_contracts (fun _ => by norm_num)
 
 example : ¬ ∀ (c : Boundary 1) (y : Fin 1 → ℝ), accepted 0 c.coefficient c.rhs y →
