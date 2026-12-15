@@ -6,7 +6,7 @@ public import Structax.TensorOps
 
 public section
 
-open scoped Matrix
+open scoped Matrix ComplexOrder
 
 variable {n I J T : Type*} [Fintype n] [DecidableEq n]
 
@@ -39,9 +39,16 @@ theorem Structax.StructuredNorms.norm_kron_sum_gram [Fintype I] [Fintype J] [Fin
   ring
 
 /-- The positive determinant has phase one and its log magnitude is the log determinant. -/
-theorem Structax.StructuredNorms.logdet_from_slogdet (A : Matrix n n ℝ) (h : A.PosDef) :
-    A.det / ‖A.det‖ = 1 ∧ Real.log ‖A.det‖ = Real.log A.det :=
-  Prod.mk.inj (Structax.Closure.slogdet_of_posdef A h)
+theorem Structax.StructuredNorms.logdet_from_slogdet {R : Type*} [RCLike R]
+    (A : Matrix n n R) (h : A.PosDef) :
+    A.det / (‖A.det‖ : R) = 1 ∧ Real.log ‖A.det‖ = Real.log (RCLike.re A.det) := by
+  obtain ⟨hp, hi⟩ := RCLike.pos_iff.mp h.det_pos
+  have he : (RCLike.re A.det : R) = A.det := by
+    apply RCLike.ext <;> simp [hi]
+  have hn : ‖A.det‖ = RCLike.re A.det := by
+    exact (congrArg norm he.symm).trans (by rw [RCLike.norm_ofReal, abs_of_pos hp])
+  rw [hn, he, div_self h.det_pos.ne']
+  exact ⟨rfl, rfl⟩
 
 /-- Measuring a column after summing keeps all cancellations and bounds the
 Frobenius norm from below, regardless of the signs of the summands. -/

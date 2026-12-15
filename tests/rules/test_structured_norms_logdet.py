@@ -104,7 +104,18 @@ def test_gram_cancellation(delta):
     assert np.isnan(result.value)
 
 
-@pytest.mark.parametrize("sign", [1, -1, 1j])
+def test_gram_cancellation_cannot_relax_residual():
+    eye = np.eye(2)
+    op = stx.inv(stx.kron(_pd(eye / 5), _pd(eye / 13)))
+    op += (-1 + 3e-7) * stx.kron(_pd(5 * eye), _pd(13 * eye))
+    rhs = np.array([[1.1560058593750164], [0.0], [0.0], [0.0]])
+    query = stx.solve(op, rhs)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4, max_column_loops=4))
+    assert "norm_kron_sum_gram" in plan.explain()
+    assert plan.results(query).status == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("sign", [1, -1, 1j, -1j, 0])
 def test_block_logdet_needs_unit_phase(sign):
     a = np.diag([2.0, 3.0, 4.0])
     off = np.array([[0.25], [0.5], [0.0]])
@@ -120,6 +131,32 @@ def test_block_logdet_needs_unit_phase(sign):
     else:
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value)
+
+
+@pytest.mark.parametrize(
+    ("corner", "det"),
+    [(np.array([[2, 1 + 2j], [1 - 2j, 8]]), 11), (np.diag([-2.0, -3.0]), 6)],
+)
+def test_block_phase_relies_on_positive_definiteness(corner, det):
+    # A Hermitian PD block can have a rounded phase just below one.
+    # Two negative eigenvalues give the same phase, so PD remains a premise.
+    leading = _pd(np.diag([2.0, 3.0, 4.0]))
+    off = stx.dense(np.zeros((3, 2)))
+    op = stx.block([[leading, off], [off.T, stx.dense(corner)]])
+    query = stx.logdet(stx.assume(op, stx.positive_definite))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
+    assert "logdet_from_slogdet" in plan.explain()
+    assert ("K", stx.positive_definite) in plan.relied_on
+    np.testing.assert_allclose(plan.results(query).unwrap(), np.log(24 * det))
+
+
+def test_dense_logdet_keeps_cholesky():
+    query = stx.logdet(_pd(np.array([[2.0, 1.0], [1.0, 3.0]])))
+    plan = stx.plan(query)
+    assert "logdet_from_slogdet" not in plan.explain()
+    factors = [i.op for i in instructions(plan._program.body) if i.op in ("lu", "cholesky")]
+    assert factors == ["cholesky"]
+    np.testing.assert_allclose(plan.results(query).unwrap(), np.log(5))
 
 
 def test_inverse_plus_thin_product_checks_one_column():

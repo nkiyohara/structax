@@ -469,36 +469,21 @@ def logdet_congruent_product(a: Product) -> Array:
     return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
 
 
-def _needs_signed_logdet(a):
-    if positive_definite not in a.promises:
-        return False
-    # A Woodbury capacitance matrix I + Uᴴ A⁻¹ U is itself promised PD.
-    # Recursing through its signed determinant reopens the parent update
-    # at every rank, even when the small core exceeds the formation limit.
-    if isinstance(a, Sum) and len(a.terms) == 2:
-        for unit, update in (a.terms, a.terms[::-1]):
-            if not isinstance(unit, Identity) or not isinstance(update, Product):
-                continue
-            left, *middle, right = update.factors
-            if (
-                left.shape[1] > left.shape[0]
-                and any(isinstance(part, Inverse) for part in middle)
-                and factored_forms.adjoint_pair(left, right)
-            ):
-                return False
-    return True
-
-
 @reduction(
     LogDet,
     when=positive_definite,
-    where=_needs_signed_logdet,
+    where=lambda a: positive_definite in a.promises,
     proof="Structax.StructuredNorms.logdet_from_slogdet",
 )
-def logdet_from_slogdet(a: Operator) -> Array:
-    """A positive determinant has unit phase. This necessary test still relies on positivity."""
+def logdet_from_slogdet(a: Block) -> Array:
+    """Recover a promised block log determinant from a signed Schur reduction.
+
+    The phase must be one up to roundoff. This still relies on positive
+    definiteness since an even number of negative eigenvalues also passes.
+    """
     phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
-    return guard(magnitude, require(kernels.eq(phase, 1), Status.VIOLATED))
+    tolerance = checks.structure_tolerance(a.shape[0], phase.dtype)
+    return guard(magnitude, require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED))
 
 
 @reduction(SLogDet, when=positive_definite, proof="Structax.Closure.slogdet_of_posdef")

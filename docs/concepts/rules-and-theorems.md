@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 921 default rules. The 6 automatic
+Structax has 925 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 907 cite one of the
-648 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 911 cite one of the
+652 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,7 +17,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 113 | Computes an equal operator of a named form |
-| `reduction` | 434 | Answers a query from smaller queries |
+| `reduction` | 438 | Answers a query from smaller queries |
 | `fact` | 135 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
 | `tangent` | 91 | Gives the tangent of a query |
@@ -82,6 +82,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.SpectralDeriv` | 2 |
 | `Structax.SpectralExtra` | 17 |
 | `Structax.Structured` | 28 |
+| `Structax.StructuredNorms` | 4 |
 | `Structax.SymplecticAngles` | 15 |
 | `Structax.TensorCut` | 14 |
 | `Structax.TensorOps` | 12 |
@@ -1188,6 +1189,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_congruent` | reduction | log det(X M Xᴴ) = log det M + 2 log \|det X\| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia. | `Structax.Closure.inertia` |
 | `logdet_congruent_product` | reduction | A square congruence needs only a planned finite log magnitude for its basis. | `Structax.Closure.inertia` |
 | `logdet_exp` | reduction | The log determinant of a Hermitian exponential is its operand's real trace. | `Structax.Closure.logdet_exp` |
+| `logdet_from_slogdet` | reduction | Recover a promised block log determinant from a signed Schur reduction. | `Structax.StructuredNorms.logdet_from_slogdet` |
 | `logdet_inverse` | reduction | log det(A⁻¹) = −log det A, for positive definite A⁻¹ and so A. | `Structax.Closure.logdet_inverse` |
 | `logdet_kron` | reduction | log det(A₁ ⊗ … ⊗ A_k) = Σᵢ (N / nᵢ) log \|det Aᵢ\| when the product, of side N, is positive definite; nᵢ is the side of Aᵢ, and no factor need be positive definite. | `Structax.Closure.logdet_kron` |
 | `logdet_power` | reduction | A real power of a positive matrix scales its log determinant. | `Structax.Closure.logdet_power` |
@@ -1349,11 +1351,14 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `norm_by_actions` | reduction | Evaluate the Frobenius norm by summing column energies on the shorter axis. | `Structax.SelectionLowRank.frobenius_entries` |
 | `norm_fallback` | reduction | Form a matrix within Limits.max_dense_entries, then compute its norm with safe scaling. | `Structax.SelectionLowRank.frobenius_entries` |
 | `norm_isometric` | reduction | The Frobenius norm of a selection is √k and that of a unitary is √n. | `Structax.SelectionLowRank.frobenius_isometry` |
+| `norm_kron_sum_gram` | reduction | Contract pairwise Frobenius products on each axis of a Kronecker sum. | `Structax.StructuredNorms.norm_kron_sum_gram` |
 | `norm_kronecker` | reduction | Frobenius norms multiply over a Kronecker product, with binary rescaling. | `Structax.SelectionLowRank.frobenius_kron` |
 | `norm_scaled` | reduction | The norm of w A is \|w\| times the norm of A. | `Structax.SelectionLowRank.frobenius_scale` |
 | `norm_singular` | reduction | Isometric factors preserve the Frobenius norm; the largest singular value is the 2-norm. | `Structax.SelectionLowRank.frobenius_singular` |
 | `norm_spectral` | reduction | The spectral norm is the largest singular value, zero for an empty operator. | `Structax.SelectionLowRank.spectral_leading` |
 | `norm_stored` | reduction | The Frobenius norm sums the squared magnitudes of actual entries with multiplicity. | `Structax.SelectionLowRank.frobenius_stored` |
+| `norm_sum_column_lower` | reduction | One column of the original sum lower-bounds its Frobenius norm, even under cancellation. | `Structax.StructuredNorms.norm_sum_column_lower` |
+| `norm_unitary_eigen` | reduction | A unitary eigenbasis preserves the scaled Euclidean length of the spectrum. | `Structax.StructuredNorms.norm_unitary_eigen` |
 
 ## `structax.generic.protocols`
 

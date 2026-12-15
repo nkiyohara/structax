@@ -1,6 +1,6 @@
 """Scaled Frobenius and spectral norms and their differentials."""
 
-from math import prod
+from math import prod, sqrt
 from typing import Any
 
 from .. import checks
@@ -217,9 +217,16 @@ def norm_unitary_eigen(a: Operator, forms: Any, ord: str | int) -> Any:
     return _length(ask(diagonal(middle)))
 
 
+def _compact_update(a):
+    # Reserve the looser one-column certificate for updates whose two thin
+    # factors actually save storage. Near full rank, keep the full norm.
+    parts = thin_parts(a)
+    return parts is not None and sum(prod(p.shape) for p in parts) < prod(a.shape)
+
+
 @reduction(
     Norm,
-    where=lambda a: any(thin_parts(t) is not None for t in a.terms),
+    where=lambda a: any(_compact_update(t) for t in a.terms),
     proof="Structax.StructuredNorms.norm_sum_column_lower",
 )
 def norm_sum_column_lower(a: Sum, ord: str | int) -> Any:
@@ -268,7 +275,7 @@ def _scaled_term(weight, matrices, dtype):
 )
 def norm_kron_sum_gram(a: Sum, forms: Any, ord: str | int) -> Any:
     """Contract pairwise Frobenius products on each axis of a Kronecker sum."""
-    if ord != "fro" or 0 in a.shape:
+    if ord not in ("fro", "fro_lower") or 0 in a.shape:
         raise Unsupported("the Gram reduction needs nonempty Frobenius factors")
     dtype = working_precision(a)
     axes = len(forms) // len(a.terms)
@@ -295,16 +302,28 @@ def norm_kron_sum_gram(a: Sum, forms: Any, ord: str | int) -> Any:
     # of the upper bound covers cancellation inside each axis dot too.
     sizes = k.concatenate(tuple(length[None] for length in lengths))
     upper = k.sum(sizes)
-    lower = k.maximum(2 * k.max(sizes) - upper, 0)
     count = len(terms) ** 2 + sum(prod(m.shape) for m in forms[:axes])
-    uncertainty = checks.cancellation_tolerance(count, dtype) * upper * upper
-    resolved = (squared > uncertainty) & (squared + uncertainty >= lower * lower)
-    resolved = resolved & (squared <= upper * upper + uncertainty)
+    roundoff = checks.cancellation_tolerance(count, dtype)
+    uncertainty = roundoff * upper * upper
+    # Resolving just the sign can still inflate a residual denominator.
+    # Retain at least half the significant digits of the accumulation.
+    resolved = (squared > 0) & (uncertainty <= sqrt(roundoff) * squared)
+    if ord == "fro_lower":
+        # Solves can use the lower end of the error interval directly.
+        squared = squared - uncertainty
+        resolved = resolved & (squared <= upper * upper)
+    else:
+        lower = k.maximum(2 * k.max(sizes) - upper, 0)
+        resolved = resolved & (squared + uncertainty >= lower * lower)
+        resolved = resolved & (squared <= upper * upper + uncertainty)
     value = k.ldexp(k.sqrt(k.maximum(squared, 0)), exponent)
     # Clamping only protects sqrt. A cancelled difference, including zero,
     # is not evidence of a zero norm unless all summands vanished separately.
     valid = k.all(~active) | (resolved & (value > 0))
-    return guard(value, require(valid & k.isfinite(upper) & k.isfinite(value)))
+    valid = valid & k.isfinite(upper) & k.isfinite(value)
+    # Optional norm consumers read just the value. An unresolved magnitude
+    # must also fail their numerical check, even without the public status.
+    return guard(k.where(valid, value, float("nan")), require(valid))
 
 
 @reduction(
