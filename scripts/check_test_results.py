@@ -218,9 +218,13 @@ REQUIRED = {
         *(
             (BLOCK, f"test_malformed_block_solve_cannot_reach_checker[{fault}]")
             for fault in (
+                "all_axis_float",
                 "axis_bool",
                 "axis_float",
                 "eye_size",
+                "max_axis_bool",
+                "max_axis_float",
+                "predicate_dtype",
                 "guard_status",
                 "recomputed",
                 "record_status",

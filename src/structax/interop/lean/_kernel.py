@@ -30,7 +30,7 @@ def _exact(x: object, y: object) -> bool:
     return x is y or bool(x == y)
 
 
-def _static(ins: Instruction, attrs: dict) -> bool:
+def _static(ins: Instruction, attrs: dict[str, object]) -> bool:
     """The instruction carries exactly these static arguments, compared by type and value."""
     return len(ins.static) == len(attrs) and _exact(dict(ins.static), attrs)
 
@@ -38,13 +38,16 @@ def _static(ins: Instruction, attrs: dict) -> bool:
 def _same_call(a: Instruction, b: Instruction) -> bool:
     if a.op != b.op or len(a.inputs) != len(b.inputs) or len(a.outputs) != len(b.outputs):
         return False
-    if a.static == b.static:
+    if len(a.static) != len(b.static):
+        return False
+    attrs: dict[str, object] = dict(a.static)
+    if _static(b, attrs):
         return True
     if a.op != "constant":
         return False
-    attrs, other = dict(a.static), dict(b.static)
+    other: dict[str, object] = dict(b.static)
     x, y = attrs.pop("value"), other.pop("value")
-    return attrs == other and type(x) is float and type(y) is float and isnan(x) and isnan(y)
+    return _exact(attrs, other) and type(x) is float and type(y) is float and isnan(x) and isnan(y)
 
 
 class Graph:
