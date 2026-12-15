@@ -70,25 +70,7 @@ def _compile_plan(
     """Include the immutable execution environment in the static cache key."""
     environment = binding or rules.bind(by_name(structure.backend))
     with environment.use():
-        if mask is not None:
-            graph = search(
-                structure,
-                rules,
-                limits,
-                verify_residuals=verify_residuals,
-                default_dtype=default_dtype,
-                alternatives="preserve",
-            )
-            assembled, price = joint(graph, by_name(structure.backend), mask)
-            return Plan(
-                structure,
-                assembled,
-                rules,
-                limits,
-                objective=slot_objective(structure, mask),
-                joint_cost=price,
-            )
-        return _build_plan(structure, rules, limits, verify_residuals, default_dtype)
+        return _build_plan(structure, rules, limits, verify_residuals, default_dtype, mask)
 
 
 @lru_cache(maxsize=128)
@@ -124,12 +106,21 @@ def _diagnose_plan(resolve_names):
             raise report.with_key_options(graph, error) from None
 
 
-def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
+def _build_plan(structure, rules, limits, verify_residuals, default_dtype, mask):
     graph = search(
-        structure, rules, limits, verify_residuals=verify_residuals, default_dtype=default_dtype
+        structure,
+        rules,
+        limits,
+        verify_residuals=verify_residuals,
+        default_dtype=default_dtype,
+        alternatives="preserve" if mask is not None else "defer",
     )
     try:
-        assembled = assemble_feasible(graph, extract(graph))
+        if mask is None:
+            assembled = assemble_feasible(graph, extract(graph))
+            price = None
+        else:
+            assembled, price = joint(graph, by_name(structure.backend), mask)
     except SearchBudgetExceeded:
         raise
     except PlanningError as error:
@@ -142,7 +133,14 @@ def _build_plan(structure, rules, limits, verify_residuals, default_dtype):
             details=error.details(),
             context=_PlanFailure(graph, work),
         ) from None
-    return Plan(structure, assembled, rules, limits)
+    return Plan(
+        structure,
+        assembled,
+        rules,
+        limits,
+        objective=slot_objective(structure, mask),
+        joint_cost=price,
+    )
 
 
 @contextmanager
