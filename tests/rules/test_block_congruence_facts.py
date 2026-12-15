@@ -214,6 +214,41 @@ def test_nonhermitian_schur_product():
     assert np.isnan(result.value)
 
 
+@pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+def test_rectangular_congruence_symmetry(backend):
+    a = stx.dense(backend.array(np.eye(2, 3)), stx.full_row_rank)
+    h = stx.dense(backend.array([[3.0, 1j, 0.0], [1j, 2.0, 0.0], [0.0, 0.0, 1.0]]), PD)
+    query = stx.logdet(a @ h @ a.T)
+    assert stx.plan(query).results(query).status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+@pytest.mark.parametrize("valid", [True, False])
+def test_scaled_schur_product(backend, valid):
+    t = float(2**52)
+    lower = -1j if valid else 1j
+    a = stx.dense(backend.array([[3 * t, 1j], [lower, 2 / t]]), PD)
+    c = stx.dense(backend.array([[3.0, 1.0], [1.0, 2.0]]), PD)
+    query = stx.logdet(stx.multiply(a, c))
+    result = stx.plan(query).results(query)
+    if valid:
+        assert result.ok
+        np.testing.assert_allclose(result.value, np.log(35.0))
+    else:
+        assert result.status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+@pytest.mark.parametrize("cross", [1j, 1.0])
+@pytest.mark.parametrize("cap", [4, 16])
+def test_nonhermitian_schur_inertia(backend, cross, cap):
+    a = stx.dense(backend.array([[3.0, cross], [-np.conj(cross), 2.0]]), PD)
+    c = stx.dense(backend.array([[3.0, 1.0], [1.0, 2.0]]), PD)
+    query = stx.inertia(stx.multiply(a, c))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=cap))
+    assert plan.results(query).status == stx.Status.VIOLATED, plan.explain()
+
+
 def test_roundoff_pivot_in_singular_gram():
     x = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]]), stx.full_column_rank)
     query = stx.solve(x.T @ x, np.ones(2))

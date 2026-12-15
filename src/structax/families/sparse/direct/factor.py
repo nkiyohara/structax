@@ -646,12 +646,18 @@ def inertia_from_congruence(a: Operator, forms: Any, atol: float) -> Array:
     basis, middle = factored_forms.congruence.parts(forms[0])
     # A directly provided congruence can have a singular basis. Asking for its
     # log-magnitude checks invertibility without forming the matrix.
-    basis_status = require(k.isfinite(ask(logabsdet(basis))))
+    valid_basis = k.isfinite(ask(logabsdet(basis)))
+    if isinstance(middle, Identity):
+        # An implicit identity has no factor entries to carry the basis guards.
+        # Derive its positive count from the checked basis instead.
+        positive = k.astype(valid_basis, dtype="index") * int(middle.shape[0])
+        zero = k.constant(value=0, dtype="index")
+        return guard(_stack((positive, zero, zero), positive), require(valid_basis))
     values = ask(diagonal(middle))
     real = k.real(values)
     counts = [k.sum(k.astype(mask, dtype="index")) for mask in (real > 0, real < 0, k.eq(real, 0))]
     status = require(k.all(k.isfinite(values) & k.eq(k.imag(values), 0)))
-    return guard(_stack(counts, values), status, basis_status)
+    return guard(_stack(counts, values), status, require(valid_basis))
 
 
 @dataclass(frozen=True, repr=False, eq=False)
