@@ -185,3 +185,49 @@ def test_indefinite_joint_covariance(promise):
     query = stx.logdet(stx.assume(m, PD) if promise else m)
     result = stx.plan(query, limits=stx.Limits(max_dense_entries=4)).results(query)
     assert not result.ok and np.isnan(result.value)
+
+
+@pytest.mark.parametrize("promise", [PD, stx.hermitian])
+def test_mismatched_cross_blocks(promise):
+    if promise == PD:
+        first, last = stx.identity(2), stx.dense(np.array([[2.0]]), PD)
+        upper, lower = np.array([[0.0], [1.0]]), np.array([[1.0, 0.0]])
+    else:
+        h, lower, d = _blocks()
+        first, last = stx.dense(h, PD), stx.dense(d, PD)
+        upper = lower.T * 2
+    m = stx.assume(stx.block([[first, stx.dense(upper)], [stx.dense(lower), last]]), promise)
+    limits = stx.Limits(max_dense_entries=first.shape[0] ** 2, max_column_loops=0)
+    for query in (stx.diagonal(stx.inv(m)), stx.inertia(m)):
+        plan = stx.plan(query, limits=limits)
+        result = plan.results(query)
+        assert result.status == stx.Status.VIOLATED, plan.explain()
+        assert any(prop == stx.hermitian for _, prop in plan.verified), plan.verified
+
+
+def test_nonhermitian_schur_product():
+    a = stx.dense(np.array([[3.0, 1j], [1j, 2.0]]), PD)
+    c = stx.dense(np.array([[3.0, 1.0], [1.0, 2.0]]), PD)
+    query = stx.logdet(stx.multiply(a, c))
+    result = stx.plan(query).results(query)
+    assert result.status == stx.Status.VIOLATED
+    assert np.isnan(result.value)
+
+
+def test_roundoff_pivot_in_singular_gram():
+    x = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]]), stx.full_column_rank)
+    query = stx.solve(x.T @ x, np.ones(2))
+    result = stx.plan(query).results(query)
+    assert result.status in (stx.Status.UNRESOLVED, stx.Status.VIOLATED)
+    assert np.isnan(result.value).all()
+
+
+def test_single_available_scalar_pivot():
+    a = stx.dense(np.array([[2.0]]), PD)
+    b = stx.dense(np.array([[1.0]]), PD)
+    m = stx.block([[None, b, b], [b, a, None], [b, None, None]])
+    rhs = np.arange(3.0)
+    value, rules = _run(stx.solve(m, rhs), stx.Limits(max_dense_entries=1))
+    assert "partition_block" in rules
+    full = np.array([[0.0, 1.0, 1.0], [1.0, 2.0, 0.0], [1.0, 0.0, 0.0]])
+    np.testing.assert_allclose(value, np.linalg.solve(full, rhs), atol=1e-12)

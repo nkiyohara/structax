@@ -22,7 +22,7 @@ from ..calculus.update_parts import (
 )
 from ..errors import Unsupported
 from ..fields import literal_one
-from ..ir import ask
+from ..ir import ask, verify_promise
 from ..ir.trace import current
 from ..operators import (
     Block,
@@ -38,6 +38,7 @@ from ..operators import (
     Zero,
     block,
     block_diag,
+    guard_operator,
     identity,
     inv,
     inverse_operand,
@@ -49,7 +50,14 @@ from ..operators.builders import permutation_from_bijection
 from ..properties import assume, hermitian, invertible, positive_definite, unitary
 from ..queries import DiagonalEntries, apply, dense_entries, diagonal
 from ..rules.core import properties_of, reduction, rewrite
-from ..rules.forms import FormRequest, blockwise, diagonal_expression, positive_literal, unit_block
+from ..rules.forms import (
+    FormRequest,
+    adjoint_pair,
+    blockwise,
+    diagonal_expression,
+    positive_literal,
+    unit_block,
+)
 
 
 def _combined(a, i, j, replacement):
@@ -248,11 +256,23 @@ def _block_complement(diagonal, lower, pivot, upper):
     return complement
 
 
+def _invertible_pivot(part: Operator) -> bool:
+    if invertible in properties_of(part):
+        return True
+    # A zero diagonal updated by elimination gives −C A⁻¹ B. Its literal
+    # minus sign does not change the invertibility of the product.
+    if isinstance(part, Sum) and len(part.terms) == 1:
+        weight = part.weights[0]
+        if type(weight) is int and weight == -1:
+            return invertible in properties_of(part.terms[0])
+    return False
+
+
 def _known_pivots(a: Block) -> bool:
     # Only lift elimination through arbitrary parent expressions when every
     # candidate pivot is known to be invertible. Otherwise check it in its solve.
     return len(a.rows) == len(a.rows[0]) == 2 and all(
-        isinstance(p, Zero) or invertible in properties_of(p)
+        isinstance(p, Zero) or _invertible_pivot(p)
         for p in (a.rows[0][0], a.rows[1][1])
         if p is not None
     )
@@ -305,26 +325,44 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
     # With a zero opposite diagonal, require an invertibility promise: a full
     # system can be invertible even when its remaining diagonal block is singular.
     props = properties_of(a)
+    pair_status = None
+    congruent = hermitian in props and adjoint_pair(upper, lower)
+    if (
+        not congruent
+        and hermitian in props
+        and isinstance(upper, Dense)
+        and isinstance(lower, Dense)
+        and hermitian in properties_of(first)
+        and hermitian in properties_of(last)
+    ):
+        # A whole-matrix promise need not identify the two storage slots.
+        # Check the pair on every binding before replacing a multiplier by its adjoint.
+        b = upper.in_orientation(upper.matrix)
+        c = lower.in_orientation(lower.matrix)
+        matches = kernels.all(kernels.eq(b, kernels.conj(c).T))
+        pair_status = verify_promise(hermitian, a, matches)
+        congruent = True
+
     for leading in (True, False):
         base, other, left, right, unit, opposite = (
             (first, last, lower, upper, lower_unit, upper_unit)
             if leading
             else (last, first, upper, lower, upper_unit, lower_unit)
         )
-        if isinstance(base, Zero) or (
-            isinstance(other, Zero) and invertible not in properties_of(base)
-        ):
+        if isinstance(base, Zero) or (isinstance(other, Zero) and not _invertible_pivot(base)):
             continue
-        if positive_definite in props:
+        if congruent and positive_definite in props:
             base = assume(base, positive_definite)
         pivot = inv(base)
         basis = unit(left @ pivot)
         complement = _block_complement(other, left, pivot, right)
-        if hermitian in props:
+        if congruent:
             prop = positive_definite if positive_definite in props else hermitian
             complement = assume(complement, prop)
+            if pair_status is not None:
+                complement = guard_operator(complement, pair_status)
         middle = block_diag(base, complement) if leading else block_diag(complement, base)
-        yield basis @ middle @ (basis.H if hermitian in props else opposite(pivot @ right))
+        yield basis @ middle @ (basis.H if congruent else opposite(pivot @ right))
 
 
 @reduction(
@@ -414,7 +452,7 @@ def partition_block(a: Block) -> Iterator[Operator]:
             part = a.rows[j][k]
             # A square zero is its own adjoint. Keep one orientation across
             # the flanks of the grouped matrix and its elimination factors.
-            if isinstance(part, Zero) and part.shape[0] == part.shape[1]:
+            if j != k and isinstance(part, Zero) and part.shape[0] == part.shape[1]:
                 return assume(part, hermitian)
             return part
 

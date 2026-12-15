@@ -40,6 +40,16 @@ def cholesky(a: Operator, stored: Any) -> Operator:
     finite = kernels.all(kernels.isfinite(entries))
     valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(lower)))
     status = kernels.where(finite, valid, int(Status.UNRESOLVED))
+    if isinstance(a, TensorNetwork) and a._entrywise_operands:
+        # Cholesky only reads one triangle. Check the entire Schur product.
+        symmetry = verify_promise(hermitian, a, checks.hermitian(entries) | ~finite)
+        lower = guard(lower, symmetry)
+    if isinstance(a, Product) and factored_forms.congruent_product(a) and int(entries.shape[0]):
+        # A singular Gram matrix can acquire a small positive pivot from
+        # roundoff. Compare squared pivots on the original diagonal scale.
+        pivots = kernels.real(kernels.diagonal(lower))
+        scale = kernels.abs(kernels.diagonal(entries))
+        lower = guard(lower, require(resolved(pivots * pivots, scale)))
     factor = triangular(guard(lower, status))
     return matrix.in_orientation(factor @ factor.H)
 
