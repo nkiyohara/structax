@@ -2,11 +2,12 @@
 
 from ... import kernels
 from ...calculus import derivatives, tangents
+from ...errors import Unsupported
 from ...ir import ask
 from ...queries import LogAbsDet, LogDet, SLogDet
 from ...rules.core import Pullback, derivative, tangent
 from .direct.analysis import StaticSparse, stored_values
-from .direct.selected_inverse import selected_inverse_entries
+from .direct.selected_inverse import selected_inverse_entries, selected_jacobi_change
 
 
 def _sparse(query):
@@ -52,8 +53,18 @@ def _rules():
             (tangent, _tangent, tangents, "tangent"),
         ):
 
-            def contraction(query, value, argument, body=body):
+            def contraction(query, value, argument, body=body, *, original, direction=None):
                 """Contract inverse entries on the transposed sparse support with its variation."""
+                if direction is not None:
+                    if isinstance(query, SLogDet):
+                        raise Unsupported("second derivatives of determinant phases")
+                    delta = selected_jacobi_change(
+                        query.operator, original.operator, direction.operator
+                    )
+                    return Pullback(
+                        {},
+                        lambda op: argument * kernels.real(kernels.sum(delta * stored_values(op))),
+                    )
                 return body(query, value, argument)
 
             contraction.__name__ = f"sparse_{name}_{suffix}"
