@@ -293,6 +293,16 @@ def test_reverse_woodbury_checks_the_kronecker_factors():
     assert np.isnan(answer.value)
 
 
+def test_downdate_log_determinant_checks_the_kronecker_noise():
+    # With R = G ⊗ I₂ the determinant lemma on the factored update is chosen.
+    query = stx.logdet(stx.assume(skew_kronecker_conditioning("noise"), stx.positive_definite))
+    plan = stx.plan(query)
+    assert "logdet_factored_update" in plan.explain()
+    answer = plan.results(query)
+    assert answer.status == stx.Status.VIOLATED
+    assert np.isnan(answer.value)
+
+
 # G12: α I + β K W with W = S Sᴴ
 
 

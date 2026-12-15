@@ -145,7 +145,9 @@ def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
         raise Unsupported("matching adjoints use the Hermitian capacitance matrix")
     phase, magnitude = _factored_update_determinant(a, base, left, middle, right, weight)
     valid = kernels.abs(phase - 1) <= structure_tolerance(a.shape[0], magnitude.dtype)
-    return guard(magnitude, require(valid, Status.VIOLATED))
+    # A positive phase does not show that a stored factor promised Hermitian is.
+    leaves = (_stored_hermitian(leaf, ask(dense_entries(leaf))) for leaf in _hermitian_leaves(a))
+    return guard(magnitude, require(valid, Status.VIOLATED), *leaves)
 
 
 def _require_positive_base(base, basis, right):
