@@ -6,8 +6,8 @@ from array_api_compat import array_namespace
 
 from ..api import results as execute_results
 from ..api.defaults import default_rules
-from ..api.domain_functions import domain_function
-from ..backends import array_dtype, backend_of
+from ..api.domain_functions import implicit_function
+from ..backends import array_dtype, backend_of, implicit_kernel
 from ..errors import PlanningError
 from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits
@@ -215,7 +215,7 @@ def _vector_minimize(
     return Result((answer.value[:n], answer.value[n:]), answer.status, answer.diagnostics)
 
 
-@domain_function
+@implicit_function
 def minimize(
     objective: TreeCallback[Any],
     x0: Any,
@@ -265,6 +265,21 @@ def minimize(
     if inner_method is not None and not isinstance(inner_method, Method):
         raise TypeError("inner_method must be a Method or None")
     require_explicit_parameters(objective)
+    kernel = implicit_kernel(x0, args)
+    if kernel is not None:
+        return kernel(
+            "minimize",
+            objective,
+            x0,
+            args,
+            ndims,
+            in_axes,
+            atol,
+            max_iterations,
+            (hessian, method, inner_method, constraints, limits, rules, derivative_rtol),
+            derivative_method,
+            verify=verify_minimum,
+        )
     options = dict(
         method=method,
         inner_method=inner_method,

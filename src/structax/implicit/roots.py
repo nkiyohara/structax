@@ -1,6 +1,5 @@
 """Damped Newton solves and reusable linearizations at the returned root."""
 
-from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from array_api_compat import array_namespace
@@ -8,9 +7,8 @@ from array_api_compat import array_namespace
 from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
-from ..api.domain_functions import domain_function
-from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
-from ..fields import PyTreeNode
+from ..api.domain_functions import implicit_function
+from ..backends import CachedFactors, array_dtype, backend_of, canonical_dtype, implicit_kernel
 from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits
 from ..methods import Method, resolve_derivative_method
@@ -28,20 +26,6 @@ from ._iteration import (
 from .coordinates import batch_solve, coordinate_solve, require_explicit_parameters
 
 
-@dataclass(frozen=True)
-class _LinearState(PyTreeNode):
-    arrays: tuple
-    structure: object = field(metadata={"static": True})
-    indices: tuple[int, ...] = field(metadata={"static": True})
-
-    @property
-    def operator(self):
-        return self.structure.unflatten([self.arrays[i] for i in self.indices])
-
-
-register_kinds(_LinearState)
-
-
 def _save_linear(operator, method, limits, rules, backend):
     # Newton's last step used the Jacobian at the PREVIOUS point. Factor at the
     # returned point once, in the primal, and retain it for every derivative solve.
@@ -51,16 +35,7 @@ def _save_linear(operator, method, limits, rules, backend):
         if method is None
         else operator
     )
-    arrays, structure = backend.tree_flatten(saved)
-    # AD transforms each pytree leaf independently. Store a shared array only
-    # once so reconstruction preserves Gram and adjoint identities after AD.
-    positions, unique, indices = {}, [], []
-    for array in arrays:
-        if id(array) not in positions:
-            positions[id(array)] = len(unique)
-            unique.append(array)
-        indices.append(positions[id(array)])
-    return _LinearState(tuple(unique), structure, tuple(indices))
+    return CachedFactors.capture(backend, saved)
 
 
 def _root_jacobian(function, x, *params):
@@ -268,7 +243,7 @@ def _vector_root(
             if not n:
                 return xp.zeros_like(x)
             df = backend.jvp(lambda p: residual_value(x, *p), arrays, darrays, like=x)
-            dx = solve(saved.operator, -df, derivative_method)
+            dx = solve(saved.restore(), -df, derivative_method)
             return xp.where(dx.ok, xp.astype(dx.value, x.dtype), float("nan"))
 
         dx = backend.cond(
@@ -294,7 +269,7 @@ def _vector_root(
                 if residual_dtype is not None
                 else bar
             )
-            dual = solve(saved.operator.H, rhs, derivative_method)
+            dual = solve(saved.restore().H, rhs, derivative_method)
 
             def transpose():
                 seed = -dual.value
@@ -318,7 +293,7 @@ def _root_result(x, status, iterations, norm, origin):
     )
 
 
-@domain_function
+@implicit_function
 def find_root(
     residual: TreeCallback[Any],
     x0: Any,
@@ -355,7 +330,12 @@ def find_root(
     one state at a time. Arguments are shared unless ``in_axes=0`` maps every
     argument, or a tuple of None/0 selects mapped arguments. Mapped argument
     leaves share the state batch shape. Status and diagnostics have that shape.
-    JAX maps solves with vmap; PyTorch executes the batch sequentially.
+    JAX maps solves with vmap. Eager PyTorch ndims batches execute sequentially.
+    Native torch.func.vmap and torch.compile use masked dense iterations for
+    float32 or float64 tensor states of 1–256 coordinates with default direct
+    solvers and pure tensor callbacks. For compiled batches, use ndims and
+    in_axes. Compiled reverse mode uses autograd.grad. Apply torch.func
+    transforms to the eager function.
 
     Success requires a finite state and residual norm <= ``atol``. Failures
     return NaN values and first derivatives with the failure status. Derivatives
@@ -391,6 +371,20 @@ def find_root(
     if inner_method is not None and not isinstance(inner_method, Method):
         raise TypeError("inner_method must be a Method or None")
     require_explicit_parameters(residual)
+    kernel = implicit_kernel(x0, args)
+    if kernel is not None:
+        return kernel(
+            "find_root",
+            residual,
+            x0,
+            args,
+            ndims,
+            in_axes,
+            atol,
+            max_iterations,
+            (jacobian, inner_method, limits, rules, derivative_rtol),
+            derivative_method,
+        )
     options = dict(
         method=inner_method,
         limits=limits,

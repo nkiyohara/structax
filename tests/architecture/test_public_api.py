@@ -1064,6 +1064,7 @@ OPTIONAL_MODULES = {
     "structax.backends.torch_capture": "torch",
     "structax.backends.torch": "torch",
     "structax.backends.torch_banded": "torch",
+    "structax.backends.torch_implicit": "torch",
     "structax.backends.torch_lapack": "torch",
     "structax.backends.torch_loops": "torch",
     "structax.interop.equinox": "equinox",

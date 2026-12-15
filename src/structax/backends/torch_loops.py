@@ -294,3 +294,29 @@ def set_at(array, index, value):
     updated = array.clone()
     updated[index] = value
     return updated
+
+
+def mapped(value):
+    """Look through any nested grad or JVP levels for a mapped tensor."""
+    ft = torch._C._functorch
+    for x in tree_flatten(value)[0]:
+        while isinstance(x, torch.Tensor) and ft.is_functorch_wrapped_tensor(x):
+            if ft.is_batchedtensor(x):
+                return True
+            x = ft.get_unwrapped(x)
+    return False
+
+
+def masked_loop(active, body, state):
+    """Run until the last lane stops. The body freezes all inactive lanes."""
+
+    def more(state):
+        live = active(state)
+        if not torch.compiler.is_compiling():
+            # Only the loop predicate crosses the eager vmap boundary.
+            ft = torch._C._functorch
+            while ft.is_functorch_wrapped_tensor(live):
+                live = ft.get_unwrapped(live)
+        return live.any()
+
+    return while_loop(more, body, state)
