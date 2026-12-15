@@ -144,7 +144,12 @@ def hodlr(diagonal_blocks, off_diagonal, *properties: Property) -> HODLR:
 
     For leaves of bounded size and off-diagonal rank r, a positive definite HODLR
     matrix is solved and its log determinant found by a hierarchical Cholesky
-    factorization in O(n r² log² n), never the n³ of a dense one.
+    factorization in O(n r² log² n), never the n³ of a dense one. Any other HODLR
+    matrix is eliminated at the same order by a two-sided Woodbury recursion. It
+    requires every diagonal leaf and every sibling core to be invertible, and
+    reports `UNRESOLVED` otherwise. When `Limits.max_dense_entries` allows the whole
+    matrix to be formed, a pivoted dense LU is used, which needs neither. That route
+    does not estimate conditioning, so only an exactly singular pivot is certain to fail.
 
     The diagonal leaves come first, then the levels in leaf-to-root order. Each
     sibling entry is a pair U_left, V_right for the upper block U_left V_rightᴴ.
@@ -512,6 +517,38 @@ def _hodlr_factor_apply(a, rhs, adjoint, dtype):
     return _root_action(a.tree, rhs, adjoint=adjoint)
 
 
+@dataclass(frozen=True, repr=False, eq=False)
+class HODLRWoodbury(Leaf):
+    """A two-sided Woodbury elimination of a HODLR matrix, from the leaves to the root.
+
+    A leaf of ``tree`` is a pivoted LU. A parent holds its two children, the column
+    bases solved against them, the row bases as stored and the LU of the small core
+    that couples the sibling blocks. ``phase`` and ``magnitude`` give the determinant
+    together with its own checks.
+    """
+
+    _serializable: ClassVar[bool] = True
+
+    original: HODLR
+    tree: tuple
+    phase: Array
+    magnitude: Array
+
+    @property
+    def shape(self):
+        return self.original.shape
+
+    @property
+    def dtype(self):
+        return canonical_dtype(self.tree[-2])
+
+    def matvec(self, x):
+        return self.in_orientation(self.original).matvec(x)
+
+    def norm_bound(self):
+        return self.original.norm_bound()
+
+
 @dataclass(frozen=True)
 class _ULVNode(PyTreeNode):
     # Q rotates the rows, Z rotates the columns. The first local coordinates
@@ -678,7 +715,7 @@ class HSSRoot(Leaf):
 
 
 @is_directly_solvable.register
-def _hierarchical_factor_solve(op: HODLRFactor | HSSULV | HSSRoot) -> bool:
+def _hierarchical_factor_solve(op: HODLRFactor | HODLRWoodbury | HSSULV | HSSRoot) -> bool:
     return True
 
 

@@ -509,6 +509,7 @@ def _bound_cases(large, small):
             semi.SemiseparableQR(ss, m, one, m, 1),
             hier.HODLR((m,), ()),
             hier.HODLRFactor((m,)),
+            hier.HODLRWoodbury(hier.HODLR((m,), ()), (m, i), one[0, 0], x[0]),
             hss,
             hier.HSSULV(hss, (), (), m, i, one[0, 0], x[0]),
             tiled._MaskedKernel(grid, mask),

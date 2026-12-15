@@ -2,9 +2,10 @@
 
 from ... import kernels as k
 from ...backends import array_dtype, canonical_dtype, working_dtype
-from ...checks import resolved, structure_tolerance
+from ...checks import column_norm, pivot_tolerance, resolved, structure_tolerance
 from ...errors import Unsupported
 from ...ir import guard, require, verify_promise
+from ...ir.trace import current
 from ...kernels.declare import composite_kernel, inexact
 from ...kernels.library import Kernels
 from ...operators import Array, Inverse, Operator
@@ -14,6 +15,7 @@ from .operators import (
     HSS,
     HSSULV,
     HODLRFactor,
+    HODLRWoodbury,
     _adjoint,
     _adjointed,
     _carry,
@@ -24,6 +26,7 @@ from .operators import (
     _hss_data,
     _identity,
     _join,
+    _matrix_bound,
     _pairs,
     _ULVNode,
 )
@@ -200,15 +203,19 @@ def _lu(matrix):
         empty = k.arange(matrix, n=0)
         return matrix, empty, k.ones((), dtype=matrix.dtype, like=matrix), k.sum(k.real(matrix))
     lu, pivots = k.lu(matrix)
+    valid = k.all(k.isfinite(lu)) & resolved(k.diagonal(lu), k.max(k.abs(matrix)))
+    status = require(valid)
+    phase, real_log = _pivot_determinant(lu, pivots)
+    return guard(lu, status), pivots, guard(phase, status), guard(real_log, status)
+
+
+def _pivot_determinant(lu, pivots):
     values = k.diagonal(lu)
     absolute = k.abs(values)
-    valid = k.all(k.isfinite(lu)) & resolved(values, k.max(k.abs(matrix)))
-    real_log = k.sum(k.log(absolute))
-    swaps = k.ne(pivots, k.arange(pivots, n=size))
+    swaps = k.ne(pivots, k.arange(pivots, n=lu.shape[0]))
     parity = k.prod(k.where(swaps, -1, 1))
     phase = parity * k.prod(values / k.where(absolute > 0, absolute, 1))
-    status = require(valid)
-    return guard(lu, status), pivots, guard(phase, status), guard(real_log, status)
+    return phase, k.sum(k.log(absolute))
 
 
 def _unitary_phase(q):
@@ -307,6 +314,145 @@ def hss_ulv(a: HSS) -> Operator:
         phase = phase * k.prod(_join(x[None] for x in local_phases))
         magnitude = magnitude + k.sum(_join(x[None] for x in local_logs))
     return HSSULV(a, nodes, interactions, lu, pivots, phase, magnitude)
+
+
+def _woodbury_solve(tree, b, *, adjoint):
+    """Substitute through the children and the interface core, in either orientation."""
+    *node, lu, pivots = tree
+    if not node:
+        return _solve_lu(lu, pivots, b, adjoint)
+    left, right, wl, wr, vl, vr = node
+    near, far = k.split(b, sizes=(wl.shape[0], wr.shape[0]))
+    if adjoint:
+        if int(lu.shape[0]):
+            source = _join((k.matmul(_adjoint(wl), near), k.matmul(_adjoint(wr), far)))
+            upper, lower = k.split(
+                _solve_lu(lu, pivots, source, True), sizes=(wl.shape[1], wr.shape[1])
+            )
+            near, far = near - k.matmul(vl, lower), far - k.matmul(vr, upper)
+        return _join(
+            (_woodbury_solve(left, near, adjoint=True), _woodbury_solve(right, far, adjoint=True))
+        )
+    near = _woodbury_solve(left, near, adjoint=False)
+    far = _woodbury_solve(right, far, adjoint=False)
+    if int(lu.shape[0]):
+        source = _join((k.matmul(_adjoint(vr), far), k.matmul(_adjoint(vl), near)))
+        upper, lower = k.split(
+            _solve_lu(lu, pivots, source, False), sizes=(wl.shape[1], wr.shape[1])
+        )
+        near, far = near - k.matmul(wl, upper), far - k.matmul(wr, lower)
+    return _join((near, far))
+
+
+def _interface_core(left, right, ul, vr, ur, vl, norms):
+    """Factor K = [[I, V₂ᴴ A₂⁻¹ U₂], [V₁ᴴ A₁⁻¹ U₁, I]] and check it independently of the
+    scaling of the stored bases.
+
+    The diagonal of |K⁻¹| E bounds the first-order change of each pivot under an
+    entrywise error E. With E = |K| it detects a singular core. The inverse images of the
+    column and row bases bound the rounding inherited from the two children
+    (`Structax.KktHodlr.interface_error`), which a small pivot amplifies even when
+    the parent is well conditioned. A determinant has no residual to reveal it, so
+    half of the working digits must survive. A solve is refined and then
+    checked against the original matrix.
+    """
+    wl = _woodbury_solve(left, ul, adjoint=False)
+    wr = _woodbury_solve(right, ur, adjoint=False)
+    p, q = int(ul.shape[1]), int(ur.shape[1])
+    core = _join(
+        (
+            _join((_identity(p, ul), k.matmul(_adjoint(vr), wr)), axis=1),
+            _join((k.matmul(_adjoint(vl), wl), _identity(q, ul)), axis=1),
+        )
+    )
+    if not p + q:
+        one = k.ones((), dtype=core.dtype, like=core)
+        return wl, wr, core, k.arange(core, n=0), one, k.sum(k.real(core))
+    lu, pivots = k.lu(core)
+    lu = guard(lu, require(k.all(k.isfinite(lu)) & k.all(k.abs(k.diagonal(lu)) > 0)))
+    inverse = k.abs(_solve_lu(lu, pivots, _identity(p + q, core), False))
+
+    def spread(error):
+        return k.max(k.sum(inverse * k.transpose(error), axis=1))
+
+    phase, magnitude = _pivot_determinant(lu, pivots)
+    status = require(spread(k.abs(core)) * pivot_tolerance(p + q, magnitude.dtype) < 1)
+    lu = guard(lu, status)
+    checks = [status]
+    if p and q:
+        zl = column_norm(_woodbury_solve(left, vl, adjoint=True))
+        zr = column_norm(_woodbury_solve(right, vr, adjoint=True))
+        near = norms[0] * zl[:, None] * column_norm(wl)[None, :]
+        far = norms[1] * zr[:, None] * column_norm(wr)[None, :]
+        inherited = _join(
+            (
+                _join((k.zeros((p, p), dtype=far.dtype, like=far), far), axis=1),
+                _join((near, k.zeros((q, q), dtype=near.dtype, like=near)), axis=1),
+            )
+        )
+        digits = pivot_tolerance(1, magnitude.dtype, c=1.0) ** 0.5
+        checks.append(require(spread(inherited) * digits <= 1))
+    return wl, wr, lu, pivots, guard(phase, *checks), guard(magnitude, *checks)
+
+
+def hodlr_woodbury(a: HODLR) -> Operator:
+    """Eliminate sibling interactions from the leaves to the root through both children."""
+    limit = current().dense_entry_limit
+    if limit is not None and int(a.shape[0]) ** 2 <= limit:
+        # A nonsingular matrix can have a singular leaf or sibling core. When the
+        # whole matrix fits, a pivoted factorization avoids that extra premise.
+        raise Unsupported("a whole-matrix solve avoids the unverified hierarchical pivots")
+    entries = _entries(working_dtype(a.dtype), False)
+    nodes, phases, logs = [], [], []
+    for block in map(entries, a.diagonal_blocks):
+        lu, pivots, phase, magnitude = _lu(block)
+        nodes.append(((lu, pivots), _matrix_bound(block)))
+        phases.append(phase)
+        logs.append(magnitude)
+    for level in a.off_diagonal:
+        parents = []
+        for (upper, lower), ((left, near), (right, far)) in zip(level, _pairs(nodes), strict=True):
+            ul, vr = map(entries, upper)
+            ur, vl = (vr, ul) if lower is None else map(entries, lower)
+            wl, wr, lu, pivots, phase, magnitude = _interface_core(
+                left, right, ul, vr, ur, vl, (near, far)
+            )
+            coupling = k.maximum(
+                _matrix_bound(ul) * _matrix_bound(vr), _matrix_bound(ur) * _matrix_bound(vl)
+            )
+            parents.append(
+                ((left, right, wl, wr, vl, vr, lu, pivots), k.maximum(near, far) + coupling)
+            )
+            phases.append(phase)
+            logs.append(magnitude)
+        nodes = parents + list(_carry(nodes))
+    factor = HODLRWoodbury(
+        HODLR(a.diagonal_blocks, a.off_diagonal),
+        nodes[0][0],
+        k.prod(_join(x[None] for x in phases)),
+        k.sum(_join(x[None] for x in logs)),
+    )
+    return factor.oriented(a.orientation)
+
+
+def solve_hodlr_woodbury(a: Inverse, vector: Array) -> Array:
+    """Substitute through the retained children and cores, with one correction."""
+
+    def action(factor, rhs, adjoint, dtype):
+        return _woodbury_solve(factor.tree, rhs, adjoint=adjoint)
+
+    factor = a.operand
+    x = _cast(vector, working_dtype(factor.dtype, canonical_dtype(vector)))
+    result = _hierarchical_action(factor, x, action)
+    # A child can be less well conditioned than its parent. One correction on the
+    # original matrix removes that growth whenever the factor is still accurate.
+    return result + _hierarchical_action(factor, x - factor.matvec(result), action)
+
+
+def slogdet_hodlr_woodbury(a: HODLRWoodbury) -> tuple[Array, Array]:
+    """Multiply the pivot phases and add the log magnitudes of the leaves and cores."""
+    phase = k.conj(a.phase) if a.orientation in ("adjoint", "conjugate") else a.phase
+    return phase, a.magnitude
 
 
 def _conjugate_data(blocks, u, v, b, r, w):
