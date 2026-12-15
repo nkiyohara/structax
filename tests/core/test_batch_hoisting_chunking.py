@@ -58,6 +58,8 @@ def test_column_layout(autodiff_backend, n, axis):
     result = mapped(answer)(data, codes)
     expected = mapped(lambda x, c: stx.values(answer(x, c)))(data, codes)
     np.testing.assert_equal(to_host_array(stx.values(result)), to_host_array(expected))
+    masked = np.where(to_host_array(codes)[:, None, :] == 0, to_host_array(data), np.nan)
+    np.testing.assert_equal(to_host_array(stx.values(result)), np.moveaxis(masked, 0, axis))
     for field in (result.status, result.diagnostics.iterations):
         np.testing.assert_equal(to_host_array(field), np.moveaxis(to_host_array(codes), 0, axis))
 
@@ -216,3 +218,129 @@ def test_compiled_chunks():
 
     query = stx.batch(solve, jnp.eye(3), jnp.ones((5, 3)), ndims=(0, 1), chunk_size=2)
     np.testing.assert_allclose(stx.plan(query).compile()(query), np.ones((5, 3)))
+
+
+@pytest.mark.parametrize("chunk", [None, 2])
+@pytest.mark.parametrize("transform", ["grad_jit", "jit_jvp", "jacfwd", "grad_vmap"])
+def test_jax_transforms(chunk, transform):
+    import jax.numpy as jnp
+
+    a = 2 * jnp.eye(3)
+    b = jnp.arange(15.0).reshape(5, 3)
+
+    def actual(matrix):
+        q = stx.batch(solve, matrix, b, ndims=(0, 1), chunk_size=chunk)
+        return stx.compute(q).sum()
+
+    def reference(matrix):
+        return jnp.linalg.solve(matrix, b.T).sum()
+
+    def apply(f):
+        if transform == "grad_jit":
+            return jax.grad(jax.jit(f))(a)
+        if transform == "jit_jvp":
+            return jax.jit(lambda x: jax.jvp(f, (x,), (jnp.ones_like(x),)))(a)
+        if transform == "jacfwd":
+            return jax.jacfwd(f)(a)
+        return jax.grad(lambda x: jax.vmap(f)(x).sum())(jnp.stack((a, a * 2)))
+
+    np.testing.assert_allclose(apply(actual), apply(reference), atol=1e-12)
+
+
+@pytest.mark.parametrize("chunk", [None, 2])
+@pytest.mark.parametrize("transform", ["grad", "jvp"])
+def test_torch_transforms(chunk, transform):
+    torch = pytest.importorskip("torch")
+    a = 2 * torch.eye(3, dtype=torch.float64)
+    b = torch.arange(15, dtype=torch.float64).reshape(5, 3)
+
+    def actual(matrix):
+        q = stx.batch(solve, matrix, b, ndims=(0, 1), chunk_size=chunk)
+        return stx.compute(q).sum()
+
+    def reference(matrix):
+        return torch.linalg.solve(matrix, b.T).sum()
+
+    def apply(f):
+        if transform == "grad":
+            return torch.func.grad(f)(a)
+        return torch.func.jvp(f, (a,), (torch.ones_like(a),))
+
+    with stx.use_backend("torch"):
+        torch.testing.assert_close(apply(actual), apply(reference))
+
+
+@pytest.mark.parametrize("operation", [lambda x: x.max(), lambda x: x[..., 0]])
+def test_column_tree_leaves(operation):
+    import jax.numpy as jnp
+
+    result = stx.results(solve(2 * jnp.eye(3), jnp.ones((3, 2))))
+    mapped = jax.tree.map(operation, result)
+    expected = jax.tree.leaves((result.value, result.status, result.diagnostics))
+    assert len(jax.tree.leaves(result)) == len(expected)
+    for x, y in zip(jax.tree.leaves(mapped), expected, strict=True):
+        np.testing.assert_equal(np.asarray(x), np.asarray(operation(y)))
+
+
+def test_zero_column_layout(autodiff_backend):
+    def answer(x, codes):
+        return stx.Result(x, codes, stx.Diagnostics(), status_axes=("column",))
+
+    data = autodiff_backend.array(np.empty((3, 4, 0)))
+    codes = autodiff_backend.array(np.empty((3, 0), dtype=np.int32))
+    if autodiff_backend.name == "jax":
+        mapped = jax.vmap(answer, out_axes=1)
+    else:
+        import torch
+
+        mapped = torch.vmap(answer, out_dims=1)
+    result = mapped(data, codes)
+    assert result.status.shape == (0, 3)
+    assert stx.values(result).shape == (4, 3, 0)
+
+
+@pytest.mark.parametrize("chunk", [None, 2])
+def test_execution_policy(monkeypatch, tmp_path, chunk):
+    from scipy import linalg
+
+    from structax.backends import by_name
+
+    backend = by_name("numpy")
+    kernel = backend.batch_kernel
+    cholesky = linalg.cholesky
+    widths = []
+    calls = []
+
+    def record(name, arrays, shapes, options, count):
+        widths.append(count)
+        return kernel(name, arrays, shapes, options, count)
+
+    def factor(a, **kwargs):
+        calls.append(a.shape)
+        return cholesky(a, **kwargs)
+
+    monkeypatch.setattr(backend, "batch_kernel", record)
+    monkeypatch.setattr(linalg, "cholesky", factor)
+    with stx.use_backend("numpy"):
+        a = 2 * np.eye(3)
+        b = np.arange(15.0).reshape(5, 3)
+        q = stx.batch(solve, a, b, ndims=(0, 1), chunk_size=chunk)
+        plan = stx.plan(q)
+        path = tmp_path / "plan.json"
+        stx.serialization.save_plan(plan, path)
+        loaded = stx.serialization.load_plan(path)
+        for run in (
+            stx.compute,
+            stx.results,
+            plan,
+            plan.results,
+            plan.compile(),
+            loaded,
+            loaded.results,
+            loaded.compile(),
+        ):
+            calls.clear()
+            widths.clear()
+            np.testing.assert_allclose(stx.values(run(q)), b / 2, atol=1e-12)
+            assert calls == [(3, 3)]
+            assert max(widths) == (chunk or 5)

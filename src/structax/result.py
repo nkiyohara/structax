@@ -293,11 +293,12 @@ class Result(PyTreeNode, Generic[T]):
     a scalar otherwise. `status_name` displays the name of a concrete scalar status.
     Independent ``stx.batch`` axes prefix values, statuses and measured diagnostics;
     a multi-RHS solve therefore has status shape ``(*batch_shape, k)``.
-    ``status_axes`` records the roles in status order. External maps should use
-    leading axes. For matrix answers with column status, inserting the mapped
-    axis at position 1 in both outputs is also supported. For other permutations
-    extract `values` inside the mapped function before moving axes.
+    ``status_axes`` records batch dimensions followed by a possible column dimension.
     A `Result` is a pytree of arrays, so it passes through `jit` and `vmap`.
+    External transforms preserve these logical roles but do not expose their
+    output permutation. Use leading axes for the canonical layout. Traced
+    floating and complex column answers are masked before the transform moves
+    axes, so `values` also works with nonleading mapped output axes.
     """
 
     value: T
@@ -305,7 +306,6 @@ class Result(PyTreeNode, Generic[T]):
     diagnostics: Diagnostics
     _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
     status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)
-    _column_layout: Array = dataclass_field(init=False, default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if _runtime.tree is None and _prepare is not None:
@@ -333,24 +333,28 @@ class Result(PyTreeNode, Generic[T]):
             and axes[-1] not in ("batch", "column")
         ):
             raise ValueError("status_axes must label each status axis as batch or a final column")
-        if axes[-1:] == ("column",) and hasattr(self.status, "__getitem__"):
-            # A zero-entry leaf follows the native output permutation. Comparing
-            # it to status identifies the column even when every extent agrees.
-            object.__setattr__(self, "_column_layout", self.status[..., :0])
+
+        # vmap can insert the batch axis at different physical positions in
+        # the value and status. Apply the mask while the column is still known.
+        if (
+            not self._masked
+            and axes[-1:] == ("column",)
+            and (dtype := getattr(self.value, "dtype", None)) is not None
+            and (not _is_concrete(self.status) or not _is_concrete(self.value))
+            and _runtime.array_namespace(self.value).isdtype(
+                dtype, ("real floating", "complex floating")
+            )
+        ):
+            object.__setattr__(self, "value", _nan_leaf(self.value, self, "output"))
+            object.__setattr__(self, "_masked", True)
 
     def _restore_axes(self):
         """Keep the column role when a PyTree transform changes the batch rank."""
         rank = getattr(self.status, "ndim", None)
         if self.status_axes is not None and isinstance(rank, int) and rank != len(self.status_axes):
-            roles = ["batch"] * rank
-            if rank and "column" in self.status_axes:
-                marker = getattr(self._column_layout, "shape", ())
-                column = next(
-                    (i for i, size in enumerate(marker) if size == 0 and self.status.shape[i]),
-                    rank - 1,
-                )
-                roles[column] = "column"
-            object.__setattr__(self, "status_axes", tuple(roles))
+            column = self.status_axes[-1:] == ("column",) and rank > 0
+            roles = ("batch",) * (rank - int(column)) + (("column",) if column else ())
+            object.__setattr__(self, "status_axes", roles)
 
     def __repr__(self):
         parts = [f"value={_summary(self.value)}", f"status={_status_text(self.status)}"]
@@ -515,11 +519,8 @@ def _nan_leaf(value, result, path):
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
         shape = tuple(value.shape)
         padding = (1,) * (len(shape) - ok.ndim)
-        if "column" in result.status_axes:
-            column = result.status_axes.index("column")
-            if column != ok.ndim - 1:
-                ok = xp.moveaxis(ok, column, -1)
-            ok = xp.reshape(ok, (*ok.shape[:column], *padding, *ok.shape[column:]))
+        if result.status_axes[-1:] == ("column",):
+            ok = xp.reshape(ok, (*ok.shape[:-1], *padding, ok.shape[-1]))
         else:
             ok = xp.reshape(ok, (*ok.shape, *padding))
     return xp.where(ok, value, float("nan"))

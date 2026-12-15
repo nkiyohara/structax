@@ -47,7 +47,7 @@ def map_batch(function, arguments, backend, *, sequential=False):
     return output(values)
 
 
-def batch_implicit(backend, value, vjp, jvp, *, validate, empty):
+def batch_implicit(backend, value, vjp, jvp, *, input_count, validate, empty):
     """Put the custom derivative outside the map, retaining the scalar plan's rules.
 
     In particular this does not ask PyTorch to vmap a custom autograd.Function.
@@ -69,14 +69,23 @@ def batch_implicit(backend, value, vjp, jvp, *, validate, empty):
             function, arguments, backend, sequential=backend.name == "torch" and mode == "forward"
         )
 
+    # Extra arguments are retained SSA values, never differentiation slots.
+    # The scalar plan already accounts for the dependence on original inputs.
+    def reverse(args, outputs, bars):
+        grads = derivative(vjp, "reverse", (args[:input_count], outputs, bars))
+        return tuple(grads) + (None,) * (len(args) - input_count)
+
+    def forward(args, directions, outputs):
+        return derivative(jvp, "forward", (args[:input_count], directions[:input_count], outputs))
+
     return backend.implicit(
         lambda *args: empty(*args) if args[0].shape[0] == 0 else map_batch(value, args, backend),
-        vjp=lambda *args: derivative(vjp, "reverse", args),
-        jvp=lambda *args: derivative(jvp, "forward", args),
+        vjp=reverse,
+        jvp=forward,
     )
 
 
-def execute_chunks(backend, function, arrays, ndims, shape, width):
+def execute_chunks(backend, function, arrays, ndims, shape, width, fixed):
     """Slice before expanding inputs. Only finished answer records cross chunks."""
     from math import prod
 
@@ -85,9 +94,12 @@ def execute_chunks(backend, function, arrays, ndims, shape, width):
     count = prod(shape)
     table = backend.kernels
 
-    def chunk(start, size):
+    def chunk(start, size, retained):
         def lanes(a, n):
             core = tuple(a.shape[n:])
+            if size == count:
+                expanded = table["broadcast_to"](a, shape=shape + core)
+                return table["reshape"](expanded, shape=(size, *core))
             if prod(a.shape[:n]) == 1:
                 return table["broadcast_to"](a.reshape(core), shape=(size, *core))
             if n == 1 and tuple(a.shape[:1]) == shape:
@@ -108,26 +120,32 @@ def execute_chunks(backend, function, arrays, ndims, shape, width):
                 tuple(0 if d == 1 else i for i, d in zip(indices[-n:], a.shape[:n], strict=True))
             ]
 
-        return function(*(lanes(a, n) for a, n in zip(arrays, ndims, strict=True)))
+        inputs = tuple(lanes(a, n) for a, n in zip(arrays, ndims, strict=True))
+        held = tuple(table["broadcast_to"](a, shape=(size, *a.shape)) for a in retained)
+        return function(*inputs, *held)
 
     if width >= count:
-        return chunk(0, count)
+        return chunk(0, count, fixed)
     if not backend.supports_implicit_ad:
         from .numpy_batching import collect_chunks
 
         return collect_chunks(
-            ((i, chunk(i, min(width, count - i))) for i in range(0, count, width)), count
+            ((i, chunk(i, min(width, count - i), fixed)) for i in range(0, count, width)), count
         )
     if backend.name == "jax":
         import jax
         import jax.numpy as jnp
 
         groups, tail = divmod(count, width)
-        blocks = jax.lax.map(lambda i: chunk(i * width, width), jnp.arange(groups))
+
+        def step(retained, i):
+            return retained, chunk(i * width, width, retained)
+
+        fixed, blocks = jax.lax.scan(step, fixed, jnp.arange(groups))
         full = jax.tree.map(lambda x: x.reshape(groups * width, *x.shape[2:]), blocks)
         if not tail:
             return full
-        parts = (full, chunk(groups * width, tail))
+        parts = (full, chunk(groups * width, tail, fixed))
     else:
-        parts = tuple(chunk(i, min(width, count - i)) for i in range(0, count, width))
+        parts = tuple(chunk(i, min(width, count - i), fixed) for i in range(0, count, width))
     return backend.tree_map(lambda *xs: table["concatenate"](*xs, axis=0), *parts)
