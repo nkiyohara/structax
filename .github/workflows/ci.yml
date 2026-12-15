@@ -115,7 +115,7 @@ jobs:
             src/structax/api/_objective.py
             src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
             src/structax/interop/lean/{_actions,_certificates,_checked,_diagonal,_guarantees,_operations,_planning}.py
-            src/structax/interop/lean/{_block,_kernel,_logdet,_registers,_solve_gates,_woodbury}.py
+            src/structax/interop/lean/{_block,_kernel,_logdet,_registers,_solve_gates,_status,_woodbury}.py
             src/structax/interop/lean/{_rewrites,_ssa,_symbolic,_tensor}.py
             src/structax/planner/{differentiate,verification}.py
             src/structax/serialization/objectives.py

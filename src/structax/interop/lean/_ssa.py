@@ -2,10 +2,12 @@
 
 from collections.abc import Callable, Mapping
 from functools import cache, partial
-from math import isfinite
+
+import numpy as np
 
 from ...errors import Unsupported
 from ...ir import Value
+from ._kernel import _nan, _static
 from ._operations import T, Terms, interpret
 from ._tensor import (
     _broadcast,
@@ -62,12 +64,17 @@ def _get_item(a, index, shape):
 
 
 def _protected_divisor(ins, instructions):
-    """Recognize a finite, nonzero test of the exact same SSA divisor in either order."""
-    if ins.op != "where":
+    """Recognize a finite, nonzero test of the exact same SSA divisor in either order.
+
+    The fallback is the integer 1 in the divisor's dtype. The where and every
+    literal carry exactly their recorded static arguments, so True never stands
+    for 1 and an extra argument is not ignored.
+    """
+    if ins.op != "where" or not _static(ins, {}):
         return None
     predicate, x, fallback = ins.inputs
     unit = instructions.get(fallback)
-    if unit is None or unit.op != "constant" or dict(unit.static)["value"] != 1:
+    if unit is None or unit.op != "constant" or not _static(unit, {"dtype": x.dtype, "value": 1}):
         return None
     return x if _finite_nonzero(predicate, instructions) is x else None
 
@@ -75,21 +82,21 @@ def _protected_divisor(ins, instructions):
 def _finite_nonzero(predicate, instructions):
     """Return the input whose entries both conjuncts validate."""
     mask = instructions.get(predicate)
-    if mask is None or mask.op != "logical_and":
+    if mask is None or mask.op != "logical_and" or not _static(mask, {}):
         return None
     finite, different = map(instructions.get, mask.inputs)
     if finite is not None and finite.op == "ne":
         finite, different = different, finite
-    if finite is None or finite.op != "isfinite":
+    if finite is None or finite.op != "isfinite" or not _static(finite, {}):
         return None
-    if different is None or different.op != "ne":
+    if different is None or different.op != "ne" or not _static(different, {}):
         return None
     (x,) = finite.inputs
     left, right = different.inputs
     if left is not x and right is not x:
         return None
     zero = instructions.get(right if left is x else left)
-    if zero is None or zero.op != "constant" or dict(zero.static)["value"] != 0:
+    if zero is None or zero.op != "constant" or not _static(zero, {"dtype": x.dtype, "value": 0}):
         return None
     return x
 
@@ -333,23 +340,24 @@ def _successful_value(record, instructions):
     if isinstance(value, tuple):
         return value
     mask = instructions.get(value)
-    if mask is not None and mask.op == "where":
+    # The mask, its test and both literals carry exactly their recorded static
+    # arguments: a NaN of the value's dtype and the int32 success code.
+    if mask is not None and mask.op == "where" and _static(mask, {}):
         valid, good, failed = mask.inputs
         condition, sentinel = instructions.get(valid), instructions.get(failed)
         good_value = instructions.get(good)
         if (
             condition is not None
             and condition.op == "eq"
+            and _static(condition, {})
             and any(v is record.status for v in condition.inputs)
             and good_value is not None
             and good_value.op == "guard"
-            and sentinel is not None
-            and sentinel.op == "constant"
-            and not isfinite(dict(sentinel.static)["value"])
+            and _nan(sentinel, value.dtype)
         ):
             other = next((v for v in condition.inputs if v is not record.status), None)
             ok = instructions.get(other)
-            if ok is not None and ok.op == "constant" and dict(ok.static)["value"] == 0:
+            if ok is not None and _static(ok, {"dtype": np.dtype("int32"), "value": 0}):
                 value = good
     return value
 

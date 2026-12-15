@@ -40,13 +40,14 @@ from ._observations import Observations, steps
 from ._product import ProductInputs, Step, product_slots, product_source
 
 # Keep the required type and dependencies independent of the emitted proof.
-# The frozen specification must also follow from the same contract through
-# the query boundary of Structax.IR.MBridge.
+# The frozen specification must also follow through Structax.IR.MBridge, from
+# the status half of the contract and the reciprocal kernel identification.
 _SOLVE = """
 example : entry = ⟨FACTORS, program.eval⟩ := rfl
 example : Structax.CheckedSolve.Solves entry status := checked
 example : Structax.CheckedSolve.Bounds entry status := bounded
-example : Structax.CheckedSolve.Bounds entry status := Structax.IR.MBridge.solve_bounds checked
+example : Structax.CheckedSolve.Bounds entry status :=
+  Structax.IR.MBridge.solve_bounds (Structax.IR.MBridge.Solve.Accepts.of_solves checked) kernel
 """
 
 _PRODUCT = """
@@ -350,12 +351,14 @@ def _proof(layout: InputLayout, program: Program, targets: tuple[Target, ...]) -
         if isinstance(target.spec, SolveInputs):
             source = solve_source(target.layout, local)
             required = _SOLVE.replace("FACTORS", target.spec.indices)
+            audited: tuple[str, ...] = ("checked", "bounded", "kernel")
         else:
             query = target.spec.query(target.inputs)
             source, step = product_source(query, local, program)
             required = _PRODUCT.replace("FACTORS", query).replace("TERM", step.term())
             products.append((target.output, step))
-        checked = source.removeprefix(IMPORTS) + required + _audit("checked", "bounded")
+            audited = ("checked", "bounded")
+        checked = source.removeprefix(IMPORTS) + required + _audit(*audited)
         if isinstance(layout.tree, tuple):
             name = "Output" + "_".join(str(t.output) for t in group)
             parts.extend((f"namespace {name}", checked, f"end {name}"))

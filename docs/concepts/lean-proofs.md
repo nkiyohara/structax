@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 920 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 912 cite one of the 669 theorems in the Structax library under `lean/`, and
+Of these, 912 cite one of the 666 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -274,7 +274,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-669
+666
 ```
 
 ### Theorems cited by a plan
@@ -703,6 +703,14 @@ equation is a premise only when the divisor check passes. The guarded kernel
 discharges that premise itself. `guarantees_of_check` therefore needs only the
 decided program check, the status and the rational test.
 
+The bridge runs at every size through one plan of `Structax.IR`: the kernel
+register times the RHS, accepted by `Structax.IR.sound`. It takes only the
+status half of the frozen contract (`Solve.Accepts.of_solves`) and the
+emitted `kernel` theorem. That theorem says that the executed value is the
+reciprocal of the coefficient times the RHS on rows that pass the divisor
+test. The solving equation itself comes from `Program.run`, `IR.Agrees` and
+the kernel contract.
+
 The general real and complex perturbation theorems also cover RHS-only
 and matrix-only changes. A relative RHS tolerance of $1/8$ can require
 a relative matrix change of $1/7$ for $A=b=1$ and $y=7/8$.
@@ -766,7 +774,11 @@ A shared square uses the same observation twice in this formula.
 `Structax.IR.MBridge.product_bounds` derives the frozen product statement
 through `compose_product`. The observed transfer holds for any status, and
 `transfer_alone` shows that it says nothing about the query value without
-exact agreement on success.
+exact agreement on success. That agreement comes from the term lowered into
+`Structax.IR`, with one multiplication per product node. The diagonal and
+reciprocal kernel registers of each slot are its inputs. `Structax.IR.sound`
+accepts the lowered term against the factor list of the query. The bridge
+does not use `CheckedProduct.Term.exact_eq_target`.
 The execution checks the returned vector against the observed root.
 Missing or nonfinite evidence invalidates every dependent result. An upper
 bound may be large even when the status is `OK`. The product contract sets

@@ -29,11 +29,17 @@ the returned register. `compose` joins agreement on success with the check.
 `Solve` instantiates the boundary with a program in `Structax.IR`. The reciprocal
 kernel of `Structax.IR.DiagonalKernel` is bound ahead of the inputs. Shared
 execution through `Program.run` and `IR.Agrees` supplies the exact entries, so
-neither the equation nor the returned register is assumed.
+neither the equation nor the returned register is assumed. `Product` lowers a
+diagonal product term to one multiplication per node over diagonal and
+reciprocal kernel registers.
 
 `solve_bounds` and `product_bounds` derive the frozen specifications
-`CheckedSolve.Bounds` and `CheckedProduct.Bounds` through this core, without
-using `bounds_of_solve` or `bounds_of_product`.
+`CheckedSolve.Bounds` and `CheckedProduct.Bounds` through these programs. The
+solve uses only the status half of `CheckedSolve.Solves` and the kernel
+identification of the executed value. The equation comes from `Structax.IR.sound`
+and the kernel contract. The product uses the factor list and the status of
+`CheckedProduct.Implements`. Its exact value comes from `Structax.IR.sound` on
+the lowered term, not from `CheckedProduct.Term.exact_eq_target`.
 -/
 
 namespace Structax.IR.MBridge
@@ -104,31 +110,6 @@ theorem transfer_alone :
   rw [Matrix.l2_opNorm_diagonal] at hb
   have hz := congrFun (norm_le_zero_iff.mp hb) 0
   norm_num at hz
-
-/-- The frozen diagonal solve specification, derived through the boundary. -/
-theorem solve_bounds {k : ℕ} {entry : CheckedSolve.Entry k} {status : CheckedSolve.Status k}
-    (proof : CheckedSolve.Solves entry status) : CheckedSolve.Bounds entry status := by
-  intro n m d b y residual finite j ε a ok he hc
-  obtain ⟨checks, equation⟩ := proof d b residual finite j
-  have hn (i : Fin n) : a i ≠ 0 := by
-    unfold a CheckedSolve.coefficient
-    apply List.prod_ne_zero
-    simpa only [List.mem_map, not_exists, not_and] using
-      (fun s (_ : s ∈ entry.factors) => (checks.mp ok).1 s i)
-  exact compose (c := ⟨a, fun i => b i j, fun i => entry.value (fun s => d s i) (b i j)⟩)
-    (fun h => ⟨hn, equation h⟩) ok he hc
-
-/-- The frozen diagonal product specification, derived through the boundary. -/
-theorem product_bounds {k w : ℕ} {query : List (CheckedProduct.Factor k)}
-    {p : CheckedProduct.Term k w} {status : CheckedProduct.Status k}
-    (proof : CheckedProduct.Implements query p status) : CheckedProduct.Bounds query p status := by
-  intro n d obs finite ok
-  obtain ⟨valid, hfin⟩ := (proof.2 _ _).mp ok
-  have exactValue : p.exact d = CheckedProduct.target query d := by
-    rw [← proof.1, p.exact_eq_target]
-  refine ⟨fun f hf hi => of_decide_eq_true (valid f hf hi), hfin, exactValue, ?_⟩
-  exact compose_product (o := ⟨CheckedProduct.target query d, p.exact d, p.read d obs,
-    p.budget d obs⟩) (fun _ => exactValue) ok (p.sound d obs)
 
 /-! ## A diagonal solve in `Structax.IR` -/
 
@@ -243,6 +224,247 @@ theorem guarantees_of_check {n m : ℕ} (q : Query Γ n m) (p : Plan Γ Δ n m)
   guarantees_of_agrees q p ρ _ tests _ (Structax.IR.sound _ _ _ hq _ tests)
     (fun h => Reciprocal.guarded_contracts (of_decide_eq_true h)) j ok he y hc
 
+/-! ### At every size -/
+
+/-- The original coefficient diagonal and right-hand side of a solve of any size. -/
+abbrev Inputs (n m : ℕ) : List Shape := [⟨n, none⟩, rect n m]
+
+/-- The query reads the coefficient once and the right-hand side. -/
+def query (n m : ℕ) : Query (Inputs n m) n m := ⟨[.here], .prev .here⟩
+
+/-- The kernel register times the right-hand side, with the finite-result check
+on the returned register. -/
+def plan (n m : ℕ) : Plan (Inputs n m) (rect n m :: Start (Inputs n m) n) n m :=
+  ⟨Program.inputs.bind (.mul (n := n) (k := some m) .here (.prev (.prev .here))),
+    ⟨.here, .finite .zero .here 2, .finite .zero .here 2, .finite .zero .here 2⟩⟩
+
+lemma plan_check (n m : ℕ) : check (query n m) (plan n m) = true := by
+  simp [check, Structax.IR.check, plan, query, Query.solution, Program.expand,
+    Op.expand, Env.bind, Expr.normalize, Expr.act, Status.check, Status.initial]
+
+variable {k : ℕ}
+
+/-- The status half of `CheckedSolve.Solves`: success exactly when the divisor,
+residual and finite-result checks pass. -/
+def Accepts (status : CheckedSolve.Status k) : Prop :=
+  ∀ {n m : ℕ} (d : Fin k → Fin n → ℝ) (residual finite : Fin m → Bool) (j : Fin m),
+    status (fun s => decide (∀ i, d s i ≠ 0)) (residual j) (finite j) = 0 ↔
+      (∀ s i, d s i ≠ 0) ∧ residual j = true ∧ finite j = true
+
+/-- The status half follows from the frozen contract. -/
+theorem Accepts.of_solves {entry : CheckedSolve.Entry k} {status : CheckedSolve.Status k}
+    (proof : CheckedSolve.Solves entry status) : Accepts status :=
+  fun d residual finite j => (proof d 0 residual finite j).1
+
+/-- On rows that pass the divisor test, the executed value is the reciprocal of
+the coefficient times the right-hand side. This identifies the reciprocal kernel
+and does not state the solving equation. -/
+def Kernel (entry : CheckedSolve.Entry k) : Prop :=
+  ∀ (d : Fin k → ℝ) (b : ℝ), (∀ s, d s ≠ 0) →
+    entry.value d b = (CheckedSolve.coefficient entry.factors d)⁻¹ * b
+
+lemma coefficient_ne_zero {factors : List (Fin k)} {d : Fin k → ℝ} (hd : ∀ s, d s ≠ 0) :
+    CheckedSolve.coefficient factors d ≠ 0 := by
+  unfold CheckedSolve.coefficient
+  apply List.prod_ne_zero
+  simpa only [List.mem_map, not_exists, not_and] using fun s (_ : s ∈ factors) => hd s
+
+/-- The original inputs of one column at its size, with the coefficient in one slot. -/
+noncomputable def inputs {n m : ℕ} (a : Fin n → ℝ) (b : Mat n m ℝ) : Env (Val ℝ) (Inputs n m) :=
+  Env.bind (Env.bind (fun r => nomatch r) b) (fun i _ => a i)
+
 end Solve
+
+/-! ## A diagonal product in `Structax.IR` -/
+
+namespace Product
+
+open CheckedProduct (Factor)
+
+variable {k w n : ℕ}
+
+/-- The `i`-th of `l` registers of one shape. -/
+def slot {s : Shape} : {l : ℕ} → Fin l → Ref (List.replicate l s) s
+  | _ + 1, ⟨0, _⟩ => .here
+  | _ + 1, ⟨i + 1, h⟩ => .prev (slot ⟨i, Nat.lt_of_succ_lt_succ h⟩)
+
+/-- Bind `l` values of one shape in slot order. -/
+def bindAll {F : Shape → Type} {s : Shape} : {l : ℕ} → (Fin l → F s) → Env F (List.replicate l s)
+  | 0, _ => fun r => nomatch r
+  | _ + 1, f => Env.bind (bindAll fun i => f i.succ) (f 0)
+
+lemma bindAll_slot {F : Shape → Type} {s : Shape} :
+    ∀ {l : ℕ} (f : Fin l → F s) (i : Fin l), bindAll f (slot i) = f i
+  | _ + 1, _, ⟨0, _⟩ => rfl
+  | _ + 1, f, ⟨i + 1, h⟩ => bindAll_slot (fun i => f i.succ) ⟨i, Nat.lt_of_succ_lt_succ h⟩
+
+/-- Each input slot has a diagonal register and a reciprocal kernel register. -/
+abbrev Inputs (k n : ℕ) : List Shape := List.replicate (k + k) (rect n n)
+
+/-- The register of one factor of the query. -/
+def register (f : Factor k) : Ref (Inputs k n) (rect n n) :=
+  slot (if f.inverse then Fin.natAdd k f.slot else Fin.castAdd k f.slot)
+
+/-- One factor as an operator on the registers. -/
+def atom (f : Factor k) : Expr (Inputs k n) (rect n n) := .input (register f)
+
+/-- The query: the product of its factors in order. -/
+def chain : Factor k → List (Factor k) → Expr (Inputs k n) (rect n n)
+  | f, [] => atom f
+  | f, g :: gs => .mul (atom f) (chain g gs)
+
+lemma act_chain (g : Factor k) (gs : List (Factor k)) :
+    ∀ (f : Factor k) (fs : List (Factor k)),
+      (chain (n := n) f fs).act (chain g gs) = chain f (fs ++ g :: gs)
+  | f, [] => by simp [chain, atom, Expr.act]
+  | f, f' :: fs => by simp [chain, atom, Expr.act, act_chain g gs f' fs]
+
+lemma normalize_chain : ∀ (f : Factor k) (fs : List (Factor k)),
+    (chain (n := n) f fs).normalize = chain f fs
+  | f, [] => by simp [chain, atom, Expr.normalize]
+  | f, g :: gs => by simp [chain, atom, Expr.normalize, Expr.act, normalize_chain g gs]
+
+/-- The diagonal of each slot, then the reciprocal kernel of each slot. -/
+noncomputable def registers (d : CheckedProduct.Inputs k n) : Env (Val ℝ) (Inputs k n) :=
+  bindAll (Fin.append (α := Val ℝ (rect n n)) (fun i => Matrix.diagonal (d i))
+    fun i => (Reciprocal.guarded (d i)).matrix)
+
+/-- The value of one factor. -/
+noncomputable def value (d : CheckedProduct.Inputs k n) (f : Factor k) : Fin n → ℝ :=
+  if f.inverse then (d f.slot)⁻¹ else d f.slot
+
+lemma eval_atom {d : CheckedProduct.Inputs k n} {f : Factor k}
+    (hf : f.inverse = true → ∀ i, d f.slot i ≠ 0) :
+    (atom f).eval (registers d) = Matrix.diagonal (value d f) := by
+  simp only [atom, register, registers, value, Expr.eval, bindAll_slot]
+  cases hi : f.inverse
+  · simp [Fin.append_left]
+  · simp only [ite_true, Fin.append_right, Reciprocal.matrix]
+    congr 1
+    funext i
+    exact Reciprocal.guarded_entries (hf hi i)
+
+lemma eval_chain {d : CheckedProduct.Inputs k n} :
+    ∀ (f : Factor k) (fs : List (Factor k)),
+      (∀ g ∈ f :: fs, g.inverse = true → ∀ i, d g.slot i ≠ 0) →
+      (chain f fs).eval (registers d) = Matrix.diagonal (CheckedProduct.target (f :: fs) d)
+  | f, [], h => by
+    show (atom f).eval (registers d) = _
+    rw [eval_atom (h f (by simp))]
+    simp [CheckedProduct.target, value]
+  | f, g :: gs, h => by
+    show (atom f).eval (registers d) * (chain g gs).eval (registers d) = _
+    rw [eval_atom (h f (by simp)), eval_chain g gs (fun x hx => h x (by simp [hx])),
+      Matrix.diagonal_mul_diagonal]
+    congr 1
+
+/-- Every product term lowers to a program in `Structax.IR` that extends a given
+one by a multiplication per product node. The returned register expands to the
+product of the factors of the term in order, and it evaluates to the exact term
+on the diagonal and reciprocal kernel registers. -/
+lemma lowering : ∀ (p : CheckedProduct.Term k w) {Δ : List Shape} (P : Program (Inputs k n) Δ)
+    (e : ∀ {t : Shape}, Ref (Inputs k n) t → Ref Δ t),
+    (∀ {t : Shape} (r : Ref (Inputs k n) t), P.expand (e r) = .input r) →
+    ∃ (Δ' : List Shape) (P' : Program (Inputs k n) Δ') (lift : ∀ {t : Shape}, Ref Δ t → Ref Δ' t)
+      (out : Ref Δ' (rect n n)), (∀ {t : Shape} (r : Ref Δ t), P'.expand (lift r) = P.expand r) ∧
+      ∃ f fs, p.factors = f :: fs ∧ (P'.expand out).normalize = chain f fs ∧
+        ∀ d : CheckedProduct.Inputs k n, (∀ g ∈ p.factors, g.inverse = true → ∀ i, d g.slot i ≠ 0) →
+          (P'.expand out).eval (registers d) = Matrix.diagonal (p.exact d)
+  | .input i, Δ, P, e, he => by
+    refine ⟨Δ, P, fun r => r, e (register ⟨i, false⟩), fun _ => rfl, ⟨i, false⟩, [], rfl,
+      by rw [he]; rfl, fun d _ => ?_⟩
+    rw [he]
+    show (atom _).eval (registers d) = _
+    rw [eval_atom (fun hi => absurd hi (by simp))]
+    simp [value, CheckedProduct.Term.exact]
+  | .reciprocal _ i, Δ, P, e, he => by
+    refine ⟨Δ, P, fun r => r, e (register ⟨i, true⟩), fun _ => rfl, ⟨i, true⟩, [], rfl,
+      by rw [he]; rfl, fun d h => ?_⟩
+    rw [he]
+    show (atom _).eval (registers d) = _
+    rw [eval_atom (h ⟨i, true⟩ (by simp [CheckedProduct.Term.factors]))]
+    simp [value, CheckedProduct.Term.exact]
+  | .mul _ a b, _, P, e, he => by
+    obtain ⟨ΔA, PA, liftA, outA, hA, f, fs, hf, nA, eA⟩ := lowering a P e he
+    obtain ⟨ΔB, PB, liftB, outB, hB, g, gs, hg, nB, eB⟩ :=
+      lowering b PA (fun r => liftA (e r)) (fun r => (hA (e r)).trans (he r))
+    have hx : (PB.bind (.mul (liftB outA) outB)).expand .here =
+        Expr.mul (PA.expand outA) (PB.expand outB) := by
+      show Expr.mul (PB.expand (liftB outA)) (PB.expand outB) = _
+      rw [hB]
+    refine ⟨rect n n :: ΔB, PB.bind (.mul (liftB outA) outB), fun r => .prev (liftB (liftA r)),
+      .here, fun r => (hB (liftA r)).trans (hA r), f, fs ++ g :: gs,
+      by simp [CheckedProduct.Term.factors, hf, hg], ?_, fun d h => ?_⟩
+    · rw [hx]
+      show Expr.act (PA.expand outA).normalize (PB.expand outB).normalize = _
+      rw [nA, nB, act_chain]
+    · rw [hx]
+      show (PA.expand outA).eval (registers d) * (PB.expand outB).eval (registers d) = _
+      rw [eA d (fun g hg => h g (by simp [CheckedProduct.Term.factors, hg])),
+        eB d (fun g hg => h g (by simp [CheckedProduct.Term.factors, hg])),
+        Matrix.diagonal_mul_diagonal]
+      rfl
+
+/-- The executed term equals the query value. Exact agreement comes from the
+decided check of the lowered program and shared execution through `Program.run`. -/
+lemma exact_eq {query : List (Factor k)} {p : CheckedProduct.Term k w} (hq : p.factors = query)
+    {d : CheckedProduct.Inputs k n} (hv : ∀ f ∈ query, f.inverse = true → ∀ i, d f.slot i ≠ 0) :
+    p.exact d = CheckedProduct.target query d := by
+  subst hq
+  obtain ⟨Δ, P, -, out, -, f, fs, hp, hn, he⟩ := lowering (n := n) p .inputs (fun r => r) fun _ => rfl
+  have hc : Structax.IR.check P (.cons (chain f fs) .nil)
+      (.cons (⟨out, .finite .zero out 2, .finite .zero out 2, .finite .zero out 2⟩ :
+        Output Δ (rect n n)) .nil) = true := by
+    simp [Structax.IR.check, Status.check, Status.initial, normalize_chain, hn]
+  obtain ⟨same, -, -⟩ := Structax.IR.sound _ _ _ hc (registers d) (fun _ _ => true)
+  have run : P.run (registers d) out = Matrix.diagonal (p.exact d) :=
+    (congrFun (congrFun (Program.eval_expand P (registers d)) _) out).symm.trans (he d hv)
+  rw [hp] at hv ⊢
+  apply Matrix.diagonal_injective
+  rw [← run, same, eval_chain f fs hv]
+
+end Product
+
+/-- The frozen diagonal solve specification, derived through the generic plan.
+The solving equation comes from `Structax.IR.sound` and the reciprocal kernel
+contract, not from `CheckedSolve.Solves`. -/
+theorem solve_bounds {k : ℕ} {entry : CheckedSolve.Entry k} {status : CheckedSolve.Status k}
+    (accepts : Solve.Accepts status) (kernel : Solve.Kernel entry) :
+    CheckedSolve.Bounds entry status := by
+  intro n m d b y residual finite j ε a ok he hc
+  obtain ⟨valid, res, fin⟩ := (accepts d residual finite j).mp ok
+  have hn (i : Fin n) : a i ≠ 0 := Solve.coefficient_ne_zero fun s => valid s i
+  have hcoef : (Solve.query n m).coefficient (Solve.inputs a b) = a :=
+    funext fun i => mul_one (a i)
+  have g := Solve.guarantees_of_check (Solve.query n m) (Solve.plan n m) (Solve.plan_check n m)
+    (Solve.inputs a b) (fun _ c => if h : c.val < m then finite ⟨c.val, h⟩ else true) (residual j) j
+    (by simp [hcoef, Solve.code, Solve.Tests.code, Solve.plan, Status.eval, hn, res, fin])
+    he (fun i => y i j) (by rw [hcoef]; exact hc)
+  rw [hcoef] at g
+  have hx : (fun i => entry.value (fun s => d s i) (b i j)) = fun i =>
+      (Solve.plan n m).program.run (Solve.initial (Solve.inputs a b) (Reciprocal.guarded a))
+        (Solve.plan n m).output.value i j := by
+    funext i
+    rw [kernel _ _ fun s => valid s i]
+    show (a i)⁻¹ * b i j = (Matrix.diagonal (Reciprocal.guarded a).entries * @id (Mat n m ℝ) b) i j
+    rw [Matrix.diagonal_mul, Reciprocal.guarded_entries (hn i)]
+    rfl
+  rw [hx]
+  exact g
+
+/-- The frozen diagonal product specification. The exact value comes from the
+lowered program through `Structax.IR.sound`, and the observed trace bounds the
+returned vector. -/
+theorem product_bounds {k w : ℕ} {query : List (CheckedProduct.Factor k)}
+    {p : CheckedProduct.Term k w} {status : CheckedProduct.Status k}
+    (proof : CheckedProduct.Implements query p status) : CheckedProduct.Bounds query p status := by
+  intro n d obs finite ok
+  obtain ⟨valid, hfin⟩ := (proof.2 _ _).mp ok
+  have hv : ∀ f ∈ query, f.inverse = true → ∀ i, d f.slot i ≠ 0 :=
+    fun f hf hi => of_decide_eq_true (valid f hf hi)
+  have exactValue := Product.exact_eq proof.1 hv
+  refine ⟨hv, hfin, exactValue, ?_⟩
+  exact compose_product (o := ⟨CheckedProduct.target query d, p.exact d, p.read d obs,
+    p.budget d obs⟩) (fun _ => exactValue) ok (p.sound d obs)
 
 end Structax.IR.MBridge

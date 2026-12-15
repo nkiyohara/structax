@@ -10,7 +10,8 @@ from ...ir import Program, Value
 from ...ir.layout import InputLayout, InputSlot
 from ...operators import Diagonal, Inverse, Product
 from ...queries import DiagonalEntries
-from ._diagonal import IMPORTS, _constant, _fin, _require, _status, _unmask
+from ._diagonal import IMPORTS, _definition, _fin, _require, _status, _unmask
+from ._kernel import _static
 from ._ssa import _finite_nonzero, _ssa_reader
 from ._templates import let_body
 from ._tensor import _shape
@@ -149,7 +150,9 @@ def product_source(
         if ins.op == "div":
             unit, divisor = ins.inputs
             _require(
-                divisor in inputs and unit.dtype == d.dtype and _constant(defs, unit) == 1,
+                divisor in inputs
+                and unit.dtype == d.dtype
+                and _static(_definition(defs, unit, "constant"), {"dtype": d.dtype, "value": 1}),
                 "a reciprocal of the original input",
             )
             reciprocals.add(divisor)

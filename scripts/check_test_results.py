@@ -273,6 +273,12 @@ REQUIRED = {
         ),
         *(
             (MBRIDGE, f"test_bridge_cannot_derive_another_specification[{path}]")
+            for path in ("product", "solve", "solve_without_kernel")
+        ),
+        (MBRIDGE, "test_bridges_route_through_shared_execution"),
+        *(
+            (MBRIDGE, f"test_loose_static_arguments_cannot_reach_lean[{kind}-{path}]")
+            for kind in ("sentinel_dtype", "divisor_zero", "where_axis")
             for path in ("solve", "product")
         ),
         (TYPED_IR, "test_dense_action_example"),

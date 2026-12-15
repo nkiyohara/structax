@@ -217,7 +217,12 @@ be inferred. Keep arrays out of layout metadata.
   evaluator types and follows statement dependencies through definitions.
   There is no exception ledger. `Structax.IR.MBridge` derives both frozen
   bounds through a query boundary in the core. Each checked diagonal output
-  proves its frozen bound directly and through that bridge.
+  proves its frozen bound directly and through that bridge. The bridge runs
+  through `Structax.IR.sound`, `Program.run` and the reciprocal kernel. The
+  solve uses only the status of the frozen contract and an emitted kernel
+  identification. The product lowers its term into the IR. A test follows
+  each bridge's dependencies to the shared core, with the frozen derivations
+  as its failing control.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments

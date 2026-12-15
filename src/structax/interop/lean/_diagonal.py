@@ -1,7 +1,7 @@
 """Checked diagonal solves and shared lowering for guarded diagonal programs."""
 
 from dataclasses import dataclass
-from math import isnan
+from textwrap import indent
 
 import numpy as np
 
@@ -12,7 +12,7 @@ from ...ir.layout import InputLayout, InputSlot
 from ...operators import Diagonal, Inverse, Product
 from ...queries import Apply
 from ...result import Status
-from ._kernel import Graph, _static
+from ._kernel import Graph, _nan, _static
 from ._ssa import _protected_divisor, _ssa_reader, _successful_value
 from ._status import Site, status_lowering
 from ._templates import checked_imports, let_body
@@ -96,9 +96,13 @@ def _definition(defs, value, op) -> Instruction:
 
 
 def _constant(defs, value):
+    """A scalar literal with exactly a dtype and a value, the dtype matched by type."""
     ins = _definition(defs, value, "constant")
-    _require(not value.shape and dict(ins.static)["dtype"] == value.dtype, "a scalar literal")
-    return dict(ins.static)["value"]
+    x = dict(ins.static).get("value")
+    _require(
+        not value.shape and _static(ins, {"dtype": value.dtype, "value": x}), "a scalar literal"
+    )
+    return x
 
 
 def _unmask(record, defs):
@@ -114,7 +118,8 @@ def _unmask(record, defs):
         "a mask on the successful status",
     )
     _require(
-        sentinel.dtype == guarded.dtype and isnan(_constant(defs, sentinel)), "a NaN failure value"
+        sentinel.dtype == guarded.dtype and _nan(defs.get(sentinel), guarded.dtype),
+        "a NaN failure value",
     )
     return guarded
 
@@ -299,6 +304,15 @@ def solve_source(layout: InputLayout, program: Program) -> str:
 
 IMPORTS = checked_imports("IR.MBridge")
 
+# The row equation of the executed term, proved once for the frozen contract and
+# once for the kernel identification consumed by Structax.IR.MBridge.
+_EQUATION = """dsimp only [entry, coefficient, List.map, List.prod_cons, List.prod_nil, mul_one]
+conv => lhs; rhs; arg 1; dsimp only [program, HAdd.hAdd, HSub.hSub, HMul.hMul, HDiv.hDiv]
+dsimp only [Term.eval]
+simp only [ite_eq_left (hd _)]
+field_simp [hd]
+"""
+
 _SOURCE = (
     IMPORTS
     + """
@@ -321,16 +335,19 @@ theorem checked : Solves entry status := by
     grind
   have solves (d : Fin ARITY → ℝ) (b : ℝ) (hd : ∀ s, d s ≠ 0) :
       coefficient entry.factors d * entry.value d b = b := by
-    dsimp only [entry, coefficient, List.map, List.prod_cons, List.prod_nil, mul_one]
-    conv => lhs; rhs; arg 1; dsimp only [program, HAdd.hAdd, HSub.hSub, HMul.hMul, HDiv.hDiv]
-    dsimp only [Term.eval]
-    simp only [ite_eq_left (hd _)]
-    field_simp [hd]
-  intro n m d b residual finite j
+"""
+    + indent(_EQUATION, "    ")
+    + """  intro n m d b residual finite j
   dsimp only
   simp only [accepts, decide_eq_true_eq]
   exact ⟨True.intro, fun h i ↦ solves _ _ (fun s => h.1 s i)⟩
 
 theorem bounded : Bounds entry status := bounds_of_solve checked
+
+-- The executed value is the reciprocal kernel times the right-hand side.
+theorem kernel : Structax.IR.MBridge.Solve.Kernel entry := by
+  intro d b hd
+  rw [eq_inv_mul_iff_mul_eq₀ (Structax.IR.MBridge.Solve.coefficient_ne_zero hd)]
 """
+    + indent(_EQUATION, "  ")
 )

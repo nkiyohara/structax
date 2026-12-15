@@ -6,6 +6,8 @@ specification both directly and through `Structax.IR.MBridge`.
 """
 
 import re
+import subprocess
+from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,6 +24,10 @@ from structax.planner.verification import ProofRejected
 ROOT = Path(__file__).resolve().parents[2]
 LEAN = ROOT / "lean"
 CHALLENGE = ROOT / "scripts/comparator/Challenge.lean"
+SOLVE_BRIDGE = (
+    "Structax.IR.MBridge.solve_bounds (Structax.IR.MBridge.Solve.Accepts.of_solves checked) kernel"
+)
+PRODUCT_BRIDGE = "Structax.IR.MBridge.product_bounds checked"
 
 
 @pytest.fixture(autouse=True)
@@ -75,11 +81,13 @@ def test_each_output_derives_its_specification_through_both_paths():
     assert emitted.startswith(checked_imports("IR.MBridge"))
     solve, product = _namespace(emitted, "Output0"), _namespace(emitted, "Output1")
     assert solve.count("theorem bounded : Bounds entry status := bounds_of_solve checked") == 1
-    bridge = "Structax.CheckedSolve.Bounds entry status := Structax.IR.MBridge.solve_bounds checked"
-    assert solve.count(bridge) == 1 and "product_bounds" not in solve
+    assert solve.count(SOLVE_BRIDGE) == 1 and "product_bounds" not in solve
+    # The bridge consumes the kernel identification, which the audit covers.
+    assert solve.count("theorem kernel : Structax.IR.MBridge.Solve.Kernel entry") == 1
+    assert solve.count("for decl in #[``checked, ``bounded, ``kernel]") == 1
     assert product.count("Bounds query program status := bounds_of_product checked") == 1
-    assert product.count("Structax.IR.MBridge.product_bounds checked") == 1
-    assert "solve_bounds" not in product
+    assert product.count(PRODUCT_BRIDGE) == 1
+    assert "solve_bounds" not in product and "kernel" not in product
 
 
 def test_bound_export_requires_the_bridge_theorem():
@@ -242,6 +250,44 @@ def test_woodbury_sites_share_strict_static_matching(monkeypatch):
             lean.CheckedWoodburySolve(_alter(plan, replace(program, body=body)), lean_root=LEAN)
 
 
+def _product_plan():
+    return stx.plan(_pinned_queries()[1])
+
+
+def _loosen(program, kind):
+    """Replace one exact static argument by an equal value of another type, or add one."""
+    defs = {out: ins for ins in program.body for out in ins.outputs}
+    (record,) = program.results
+    mask = defs[record.value]
+    test = next(ins for ins in program.body if ins.op == "ne")
+    target, change = {
+        "sentinel_dtype": (defs[mask.inputs[2]], lambda ins: _static(ins, dtype=None)),
+        "divisor_zero": (
+            next(defs[v] for v in test.inputs if v in defs and defs[v].op == "constant"),
+            lambda ins: _static(ins, value=False),
+        ),
+        "where_axis": (mask, lambda ins: replace(ins, static=(*ins.static, ("axis", False)))),
+    }[kind]
+    body = tuple(change(ins) if ins is target else ins for ins in program.body)
+    return replace(program, body=body)
+
+
+@pytest.mark.parametrize("path", ["solve", "product"])
+@pytest.mark.parametrize("kind", ["sentinel_dtype", "divisor_zero", "where_axis"])
+def test_loose_static_arguments_cannot_reach_lean(path, kind, monkeypatch):
+    plan = _solve_plan() if path == "solve" else _product_plan()
+    # Positive control: the unaltered program lowers. NumPy treats the loose
+    # values as equal, so only a type-aware comparison can tell them apart.
+    assert "theorem checked" in _source(plan)
+    altered = _alter(plan, _loosen(plan._program, kind))
+    assert _differs(altered._program, plan._program)
+    monkeypatch.setattr(
+        _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
+    )
+    with pytest.raises(Unsupported):
+        lean.CheckedPlan(altered, lean_root=LEAN)
+
+
 # A diagonal solve in Structax.IR. The kernel register R precedes d, b and c.
 IR_SOLVE = """
 open Structax.IR Structax.IR.MBridge Structax.IR.MBridge.Solve Structax.ErrorBounds
@@ -326,25 +372,106 @@ def test_lean_refuses_ir_diagonal_mutations(change, failure, lean_library):
 def test_checked_plan_derives_both_specifications(lean_library):
     queries = _pinned_queries()
     checked = lean.CheckedPlan(stx.plan(queries), lean_root=LEAN)
-    assert checked.source.count("Structax.IR.MBridge.solve_bounds checked") == 1
-    assert checked.source.count("Structax.IR.MBridge.product_bounds checked") == 1
+    assert checked.source.count(SOLVE_BRIDGE) == 1
+    assert checked.source.count(PRODUCT_BRIDGE) == 1
     run = checked.run(queries)
     solve, product = run.bounds
     assert len(solve) == 2 and product is not None
     np.testing.assert_array_equal(run.results[0].status, [0, 0])
 
 
+BRIDGE_MUTATIONS = {
+    "solve": ("_SOLVE", SOLVE_BRIDGE, "Structax.IR.MBridge.product_bounds checked"),
+    "product": ("_PRODUCT", PRODUCT_BRIDGE, "Structax.IR.MBridge.solve_bounds checked"),
+    # The frozen contract alone no longer feeds the solve bridge.
+    "solve_without_kernel": ("_SOLVE", SOLVE_BRIDGE, "Structax.IR.MBridge.solve_bounds checked"),
+}
+
+
 @pytest.mark.slow
-@pytest.mark.parametrize("path", ["solve", "product"])
+@pytest.mark.parametrize("path", sorted(BRIDGE_MUTATIONS))
 def test_bridge_cannot_derive_another_specification(path, lean_library, monkeypatch):
-    template = "_SOLVE" if path == "solve" else "_PRODUCT"
-    other = "product_bounds" if path == "solve" else "solve_bounds"
+    template, bridge, other = BRIDGE_MUTATIONS[path]
     original = getattr(_checked, template)
-    mutated = original.replace(f"MBridge.{path}_bounds checked", f"MBridge.{other} checked")
+    mutated = original.replace(bridge, other)
     assert mutated != original
     monkeypatch.setattr(_checked, template, mutated)
     with pytest.raises(ProofRejected):
         lean.CheckedPlan(stx.plan(_pinned_queries()), lean_root=LEAN)
+
+
+# Print every Structax constant reachable from a root through types and values.
+REACHABLE = """import Structax
+open Lean
+
+partial def reach (env : Environment) : List Name → NameSet → NameSet
+  | [], seen => seen
+  | name :: rest, seen =>
+    if seen.contains name then reach env rest seen else
+      let used := match env.find? name with
+        | some info => info.getUsedConstantsAsSet.toList.filter (`Structax).isPrefixOf
+        | none => []
+      reach env (used ++ rest) (seen.insert name)
+
+run_cmd do
+  let env ← getEnv
+  for root in [ROOTS] do
+    for name in (reach env [root] {}).toList do
+      IO.println s!"{root}\t{name}"
+"""
+
+# Shared execution, the decided checker and the reciprocal kernel.
+SHARED = {
+    "Structax.IR.Program.run",
+    "Structax.IR.Agrees",
+    "Structax.IR.sound",
+    "Structax.IR.check",
+    "Structax.IR.Reciprocal.guarded",
+}
+FROZEN = {
+    "Structax.IR.MBridge.solve_bounds": {
+        "Structax.CheckedSolve.bounds_of_solve",
+        "Structax.CheckedSolve.Solves",
+    },
+    "Structax.IR.MBridge.product_bounds": {
+        "Structax.CheckedProduct.bounds_of_product",
+        "Structax.CheckedProduct.Term.exact_eq_target",
+    },
+}
+
+
+def _reachable(path):
+    roots = [
+        *FROZEN,
+        "Structax.CheckedSolve.bounds_of_solve",
+        "Structax.CheckedProduct.bounds_of_product",
+    ]
+    path.write_text(REACHABLE.replace("ROOTS", ", ".join(f"``{r}" for r in roots)))
+    result = subprocess.run(
+        ["lake", "env", "lean", str(path)], cwd=LEAN, capture_output=True, text=True, timeout=600
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    edges = defaultdict(set)
+    for line in result.stdout.splitlines():
+        root, name = line.split("\t")
+        edges[root].add(name)
+    assert set(edges) == set(roots)
+    return edges
+
+
+@pytest.mark.slow
+def test_bridges_route_through_shared_execution(lean_library, tmp_path):
+    reachable = _reachable(tmp_path / "Reachable.lean")
+    for bridge, frozen in FROZEN.items():
+        assert SHARED <= reachable[bridge], bridge
+        assert not frozen & reachable[bridge], bridge
+    # Failing control: the frozen derivations reach none of the shared core,
+    # so the check above distinguishes a bridge from a renamed frozen proof.
+    for frozen in (
+        "Structax.CheckedSolve.bounds_of_solve",
+        "Structax.CheckedProduct.bounds_of_product",
+    ):
+        assert not SHARED & reachable[frozen], frozen
 
 
 @pytest.mark.slow
