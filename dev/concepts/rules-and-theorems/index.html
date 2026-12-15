@@ -5026,10 +5026,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 921 default rules. The 6 automatic
+<p>Structax has 926 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 907 cite one of the
-648 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 912 cite one of the
+654 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5066,12 +5066,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>434</td>
+<td>435</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
 <td><code>fact</code></td>
-<td>135</td>
+<td>139</td>
 <td>Infers a property</td>
 </tr>
 <tr>
@@ -5118,6 +5118,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.BlockBandedDeriv</code></td>
 <td>4</td>
+</tr>
+<tr>
+<td><code>Structax.BlockCongruence</code></td>
+<td>6</td>
 </tr>
 <tr>
 <td><code>Structax.BlockToeplitz</code></td>
@@ -5573,6 +5577,18 @@ no new axioms. See
 <td><code>Structax.Structured.stack_property</code></td>
 </tr>
 <tr>
+<td><code>full_rank_congruence</code></td>
+<td>fact</td>
+<td>X D Xᴴ is positive definite if D and X Xᴴ are positive definite.</td>
+<td><code>Structax.BlockCongruence.full_rank</code></td>
+</tr>
+<tr>
+<td><code>full_rank_gram</code></td>
+<td>fact</td>
+<td>X Xᴴ is positive definite for full row rank X, equivalently Xᴴ has full column rank.</td>
+<td><code>Structax.BlockCongruence.full_rank_gram</code></td>
+</tr>
+<tr>
 <td><code>full_row_rank_mapped_direct_sum</code></td>
 <td>fact</td>
 <td>A stack of blocks is full row rank when its blocks are.</td>
@@ -5583,6 +5599,12 @@ no new axioms. See
 <td>fact</td>
 <td>X Xᴴ is positive semidefinite.</td>
 <td><code>Structax.Algebra.mul_conjTranspose_posSemidef</code></td>
+</tr>
+<tr>
+<td><code>hermitian_blocks</code></td>
+<td>fact</td>
+<td>Hermitian diagonal blocks and adjoint off-diagonal pairs give a Hermitian matrix.</td>
+<td><code>Structax.BlockCongruence.hermitian_blocks</code></td>
 </tr>
 <tr>
 <td><code>hermitian_congruence</code></td>
@@ -5691,6 +5713,12 @@ no new axioms. See
 <td>fact</td>
 <td>A ⊗ B and A ⊕ B are positive definite when A and B are.</td>
 <td><code>Structax.Algebra.positive_definite_through_products</code></td>
+</tr>
+<tr>
+<td><code>positive_hadamard</code></td>
+<td>fact</td>
+<td>The entrywise product of positive definite matrices is positive definite.</td>
+<td><code>Structax.BlockCongruence.schur_product</code></td>
 </tr>
 <tr>
 <td><code>positive_semidefinite_congruence</code></td>
@@ -11208,9 +11236,15 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>diagonal_inverse_block</code></td>
+<td>reduction</td>
+<td>For multiplier F, add diag(Fᴴ S⁻¹ F) to the inverse pivot diagonal.</td>
+<td><code>Structax.BlockCongruence.inverse_diagonal</code></td>
+</tr>
+<tr>
 <td><code>eliminate_block</code></td>
 <td>rewrite</td>
-<td>[[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]], and the same with the roles of A and D exchanged.</td>
+<td>[[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]], with adjoint multipliers in the Hermitian case (Structax.BlockCongruence.block_ldl), and the same with the roles of A and D exchanged.</td>
 <td><code>Structax.Updates.block_ldu</code></td>
 </tr>
 <tr>
@@ -11240,7 +11274,7 @@ no new axioms. See
 <tr>
 <td><code>partition_block</code></td>
 <td>rewrite</td>
-<td>Partition the first block row and column from a larger square block grid.</td>
+<td>Isolate each diagonal pivot, undoing the cyclic shift on both axes.</td>
 <td><code>Structax.Updates.partition_block</code></td>
 </tr>
 <tr>
