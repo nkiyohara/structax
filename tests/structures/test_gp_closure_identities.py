@@ -506,6 +506,24 @@ def test_laplace_needs_a_semidefinite_weight():
     assert "logabsdet_laplace" not in stx.plan(query, limits=laplace_limits(n)).explain()
 
 
+def test_laplace_leaves_the_core_of_a_low_rank_update_alone():
+    # Nested Woodbury solves meet a core I + Vᴴ B⁻¹ V C for each reading of B.
+    rng = np.random.default_rng(38)
+    base = stx.diag(jnp.asarray(rng.uniform(2, 4, 12)), stx.positive_definite)
+    basis = stx.dense(jnp.asarray(rng.normal(size=(12, 3))))
+    middle = stx.diag(jnp.asarray(rng.uniform(1, 2, 3)), stx.positive_definite)
+
+    def considered(kernel):
+        queries = laplace_queries(stx.identity(3) + kernel @ middle, 3)
+        candidates = stx.plan(queries)._graph.candidates.values()
+        names = {c.rule.name for found in candidates for c in found if c.rule is not None}
+        return {name for name in names if name.endswith("_laplace")}
+
+    assert considered(basis.H @ stx.inv(base) @ basis) == set()
+    expected = {"logabsdet_laplace", "slogdet_laplace", "solve_laplace"}
+    assert considered(basis.H @ base @ basis) == expected
+
+
 def test_laplace_derivatives_with_respect_to_the_weights():
     rng = np.random.default_rng(26)
     factors, kernel = grid(rng)

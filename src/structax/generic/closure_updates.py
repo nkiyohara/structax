@@ -39,6 +39,7 @@ from ..operators import (
     diag,
     identity,
     inv,
+    operators_in,
     same,
 )
 from ..properties import hermitian, positive_definite, positive_semidefinite
@@ -402,7 +403,11 @@ def laplace_parts(a: Operator) -> tuple[Any, Any, Operator, Operator, bool] | No
     """(α, β, K, W, left) when `a` is α I + β K W, or α I + β W K with `left`, for positive
     literal weights and positive semidefinite K and W. When both factors are
     semidefinite either can play W. A stored diagonal is preferred, since its square
-    root is free."""
+    root is free.
+
+    A K that applies an inverse is refused. The capacitance matrix I + Vᴴ B⁻¹ V C of a
+    low-rank update has that form, and the update rules already reach it: reading it
+    again here would search every solve with B once more for each of its readings."""
     if not isinstance(a, Sum) or len(a.terms) != 2:
         return None
     readings = []
@@ -416,6 +421,8 @@ def laplace_parts(a: Operator) -> tuple[Any, Any, Operator, Operator, bool] | No
         for left in (False, True):
             weight = term.factors[0] if left else term.factors[-1]
             kernel = reduce(matmul, term.factors[1:] if left else term.factors[:-1])
+            if any(isinstance(part, Inverse) for part in operators_in(kernel)):
+                continue
             if _semidefinite(weight) and _semidefinite(kernel) and _scale(alpha, beta):
                 readings.append((alpha.real, beta.real, kernel, weight, left))
     return min(readings, key=lambda r: not _stored_diagonal(r[3]), default=None)
