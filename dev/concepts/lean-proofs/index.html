@@ -3436,7 +3436,7 @@
 <h1 id="lean-proofs">Lean proofs<a class="headerlink" href="#lean-proofs" title="Permanent link">&para;</a></h1>
 <p>The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 931 default rules cite <a href="https://lean-lang.org">Lean 4</a> theorems.
-Of these, 923 cite one of the 664 theorems in the Structax library under <code>lean/</code>, and
+Of these, 923 cite one of the 676 theorems in the Structax library under <code>lean/</code>, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no <code>sorry</code> or <code>admit</code> and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -3835,7 +3835,7 @@ checkout to check the proof.</p>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lean</span><span class="o">.</span><span class="n">theorems</span><span class="p">()))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>664
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>676
 </code></pre></div>
 <h3 id="theorems-cited-by-a-plan">Theorems cited by a plan<a class="headerlink" href="#theorems-cited-by-a-plan" title="Permanent link">&para;</a></h3>
 <p><code>plan.rules_used</code> gives each rule of a plan with its theorem and its published source.
@@ -4232,6 +4232,27 @@ to the norm inequality above, including when both sides vanish.</p>
   <span class="arithmatex">\(\|y-x\|_2^2\)</span> by <span class="arithmatex">\(\|D^{-1}\|_2^2\|r\|_2^2\)</span>. Squared values avoid rounding
   a square root. Converting these fractions to floats can lose this property.</li>
 </ul>
+<p><code>Structax.IR.MBridge.solve_bounds</code> derives the same frozen statement from a
+separate query boundary. <code>compose</code> joins two independent facts on one
+column. Exact agreement on success relates the coefficient and the RHS of the
+original inputs to the exact entries of the returned register. The rational
+test on the returned bits supplies the rest. Neither fact implies the other.
+<code>accepted_alone</code> shows that the test without agreement cannot bound the
+distance to an exact value. Every checked solve and product proves its frozen
+bound both directly and through the bridge, so both paths share one
+independent specification. <code>Structax.IR.MBridge.Solve</code> instantiates the
+boundary with a program in <code>Structax.IR</code>. The reciprocal kernel in
+<code>Structax.IR.DiagonalKernel</code> is bound ahead of the inputs, and its exact
+equation is a premise only when the divisor check passes. The guarded kernel
+discharges that premise itself. <code>guarantees_of_check</code> therefore needs only the
+decided program check, the status and the rational test.</p>
+<p>The bridge runs at every size through one plan of <code>Structax.IR</code>: the kernel
+register times the RHS, accepted by <code>Structax.IR.sound</code>. It takes only the
+status half of the frozen contract (<code>Solve.Accepts.of_solves</code>) and the
+emitted <code>kernel</code> theorem. That theorem says that the executed value is the
+reciprocal of the coefficient times the RHS on rows that pass the divisor
+test. The solving equation itself comes from <code>Program.run</code>, <code>IR.Agrees</code> and
+the kernel contract.</p>
 <p>The general real and complex perturbation theorems also cover RHS-only
 and matrix-only changes. A relative RHS tolerance of <span class="arithmatex">\(1/8\)</span> can require
 a relative matrix change of <span class="arithmatex">\(1/7\)</span> for <span class="arithmatex">\(A=b=1\)</span> and <span class="arithmatex">\(y=7/8\)</span>.</p>
@@ -4283,6 +4304,14 @@ the new <code>norm_upper</code> is <span class="arithmatex">\(U_A U_B\)</span> a
 \lVert C-AB\rVert_2 \leq \delta + e_A U_B + U_A e_B + e_A e_B.
 \]</div>
 <p>A shared square uses the same observation twice in this formula.
+<code>Structax.IR.MBridge.product_bounds</code> derives the frozen product statement
+through <code>compose_product</code>. The observed transfer holds for any status, and
+<code>transfer_alone</code> shows that it says nothing about the query value without
+exact agreement on success. That agreement comes from the term lowered into
+<code>Structax.IR</code>, with one multiplication per product node. The diagonal and
+reciprocal kernel registers of each slot are its inputs. <code>Structax.IR.sound</code>
+accepts the lowered term against the factor list of the query. The bridge
+does not use <code>CheckedProduct.Term.exact_eq_target</code>.
 The execution checks the returned vector against the observed root.
 Missing or nonfinite evidence invalidates every dependent result. An upper
 bound may be large even when the status is <code>OK</code>. The product contract sets
