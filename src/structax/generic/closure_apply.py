@@ -263,6 +263,20 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
     times the right-hand side. `Structax.IR.MBridge.compose` joins exact
     agreement with the check, and `Structax.IR.MBridge.accepted_alone` shows
     that the check alone is not enough.
+
+    `Structax.TightDiagonalBounds.of_solve` adds exact values for each column. The
+    error of a row is its residual over its divisor
+    (`Structax.TightDiagonalBounds.row_error`), which gives the squared forward error
+    (`Structax.TightDiagonalBounds.forward_eq`). The bound above is never smaller
+    (`Structax.TightDiagonalBounds.forward_le`) and exceeds it by at most the squared
+    condition number (`Structax.TightDiagonalBounds.forward_gap`). The componentwise
+    backward error is the smallest relative perturbation of each entry
+    (`Structax.TightDiagonalBounds.componentwise_iff`). It perturbs the composed
+    coefficient. Perturbed factors imply a larger tolerance for it
+    (`Structax.TightDiagonalBounds.composed_of_factorwise`), as
+    `Structax.TightDiagonalBounds.factorwise_alone` shows for a repeated factor, and
+    `Structax.TightDiagonalBounds.column_alone` shows that two columns need not
+    share one perturbation.
     """
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values
