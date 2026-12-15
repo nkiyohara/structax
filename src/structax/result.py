@@ -296,9 +296,9 @@ class Result(PyTreeNode, Generic[T]):
     ``status_axes`` records batch dimensions followed by a possible column dimension.
     A `Result` is a pytree of arrays, so it passes through `jit` and `vmap`.
     External transforms preserve these logical roles but do not expose their
-    output permutation. Use leading axes for the canonical layout. Traced
-    floating and complex column answers are masked before the transform moves
-    axes, so `values` also works with nonleading mapped output axes.
+    output permutation. Use leading axes for the canonical layout. Floating
+    and complex arrays with column status are masked at construction, so
+    `values` also works with nonleading mapped output axes.
     """
 
     value: T
@@ -334,13 +334,12 @@ class Result(PyTreeNode, Generic[T]):
         ):
             raise ValueError("status_axes must label each status axis as batch or a final column")
 
-        # vmap can insert the batch axis at different physical positions in
-        # the value and status. Apply the mask while the column is still known.
+        # Mask before vmap can move the axes, even for a prebuilt result.
+        # The static _masked flag must agree across eager and traced branches.
         if (
             not self._masked
             and axes[-1:] == ("column",)
             and (dtype := getattr(self.value, "dtype", None)) is not None
-            and (not _is_concrete(self.status) or not _is_concrete(self.value))
             and _runtime.array_namespace(self.value).isdtype(
                 dtype, ("real floating", "complex floating")
             )

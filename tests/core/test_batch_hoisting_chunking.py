@@ -247,6 +247,7 @@ def test_jax_transforms(chunk, transform):
     np.testing.assert_allclose(apply(actual), apply(reference), atol=1e-12)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("chunk", [None, 2])
 @pytest.mark.parametrize("transform", ["grad", "jvp"])
 def test_torch_transforms(chunk, transform):
@@ -277,9 +278,58 @@ def test_column_tree_leaves(operation):
     result = stx.results(solve(2 * jnp.eye(3), jnp.ones((3, 2))))
     mapped = jax.tree.map(operation, result)
     expected = jax.tree.leaves((result.value, result.status, result.diagnostics))
-    assert len(jax.tree.leaves(result)) == len(expected)
+    assert len(jax.tree.leaves(result)) == len(expected) == 5
     for x, y in zip(jax.tree.leaves(mapped), expected, strict=True):
         np.testing.assert_equal(np.asarray(x), np.asarray(operation(y)))
+
+
+@pytest.mark.parametrize("control", ["scan", "cond"])
+def test_column_result_control_flow(control):
+    import jax.numpy as jnp
+
+    def answer(x, codes):
+        return stx.Result(x, codes, stx.Diagnostics(), status_axes=("column",))
+
+    initial = answer(jnp.ones((3, 2)), jnp.array([0, 0]))
+
+    def increment(r):
+        return answer(r.value + 1, r.status)
+
+    if control == "scan":
+        result, _ = jax.lax.scan(lambda r, _: (increment(r), None), initial, None, length=2)
+        expected = 3
+    else:
+        result = jax.lax.cond(True, increment, lambda r: r, initial)
+        expected = 2
+    assert jax.tree.structure(result) == jax.tree.structure(initial)
+    np.testing.assert_array_equal(stx.values(result), np.full((3, 2), expected))
+    np.testing.assert_array_equal(result.status, initial.status)
+
+
+@pytest.mark.parametrize(
+    "autodiff_backend", ["jax", pytest.param("torch", marks=pytest.mark.torch)], indirect=True
+)
+@pytest.mark.parametrize("shape", [(2, 2, 2), (3, 4, 0)])
+def test_prebuilt_column_result(autodiff_backend, shape):
+    data = np.arange(np.prod(shape), dtype=float).reshape(shape)
+    codes = np.zeros((shape[0], shape[2]), dtype=np.int32)
+    if shape[2]:
+        codes[0, 1] = 1
+    result = stx.Result(
+        autodiff_backend.array(data),
+        autodiff_backend.array(codes),
+        stx.Diagnostics(),
+        status_axes=("batch", "column"),
+    )
+    if autodiff_backend.name == "jax":
+        mapped = jax.vmap(lambda r: r, out_axes=1)(result)
+    else:
+        import torch
+
+        mapped = torch.vmap(lambda r: r, out_dims=1)(result)
+    expected = np.where(codes[:, None, :] == 0, data, np.nan)
+    np.testing.assert_equal(to_host_array(mapped.status), codes.T)
+    np.testing.assert_equal(to_host_array(stx.values(mapped)), np.moveaxis(expected, 0, 1))
 
 
 def test_zero_column_layout(autodiff_backend):
