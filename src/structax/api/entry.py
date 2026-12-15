@@ -374,6 +374,8 @@ class ComputeFunction(_ComputePolicy[_P]):
 
         Fast mode skips residual verification but retains breakdown, promise
         and finiteness checks and the same failure policy.
+        Bind `fast_fn = fn.with_checks("fast")` outside loops to reuse the
+        `jax.jit` compilation cache.
         """
         if level is None:
             raise ValueError('checks must be "full" or "fast"')
@@ -400,6 +402,10 @@ class ComputeFunction(_ComputePolicy[_P]):
     def _bound(self, instance, /, *args, **kwargs):
         return run_captured(self._capture, instance, args, kwargs)
 
+    def __set_name__(self, owner, name):
+        object.__setattr__(self, "_owner", owner)
+        object.__setattr__(self, "_attribute", name)
+
     def __get__(self, instance, owner=None):
         if instance is None or self._method is not None:
             return self
@@ -425,9 +431,18 @@ class ComputeFunction(_ComputePolicy[_P]):
     def __reduce__(self):
         if self._method is not None:
             definition, instance = self._method
+            name = getattr(definition, "_attribute", definition.__name__)
+            if getattr(type(instance), name, None) is definition:
+                return getattr, (instance, name)
+            # A switched variant or a base method hidden by an override must
+            # bind this exact definition, bypassing the receiver's lookup.
             return definition.__get__, (instance,)
         if self._original is not None:
             return self._original.with_checks, (self.checks,)
+        # Aliases and lambdas may only be addressable through their class.
+        owner = getattr(self, "_owner", None)
+        if owner is not None and getattr(owner, self._attribute, None) is self:
+            return getattr, (owner, self._attribute)
         found = sys.modules.get(self.__module__)
         for part in self.__qualname__.split("."):
             found = getattr(found, part, None)

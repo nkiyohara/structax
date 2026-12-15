@@ -164,6 +164,8 @@ answer built from several parts takes the worst status of its parts.
 | `"raise"` | Raises `stx.NumericalError` | Raises `stx.NumericalError` |
 | `"warn"` | NaN with a warning for concrete failures | Warns on concrete failure and raises `stx.NumericalError` |
 
+Domain functions such as `Gaussian.log_prob` accept `errors="nan"` or `errors="raise"`.
+
 Use `errors="warn"` on `stx.compute`, decorated builders, plans, compiled plans
 or `stx.values` to get a `RuntimeWarning` for each concrete failed result.
 A plan can report the solve tolerance alongside a finite backward error.
@@ -341,13 +343,13 @@ solve(K, y)
     apply_product  (K)
       solve_triangular  (the square-root factor of K)
       solve_triangular  (the square-root factor of K, adjoint)
-verified  (('K', positive_definite),)
-relied on (('K', hermitian),)
+verified  (('K', hermitian), ('K', positive_definite))
+relied on ()
 ```
 
-The Cholesky factorization confirms definiteness given that the matrix is Hermitian, so
-`positive_definite` is verified and `hermitian` stays relied on. `stx.explain` prints
-the same two lists below the rule tree, and `stx.record_plans()` collects `relied_on`
+The stored dense Cholesky plan checks Hermitian symmetry and positive definiteness
+at both check levels. `stx.explain` lists the verified promises below the rule
+tree, and `stx.record_plans()` collects `relied_on`
 across every plan run inside its block.
 
 The properties are `hermitian`, `skew_hermitian`, `symmetric`, `normal`, `invertible`,

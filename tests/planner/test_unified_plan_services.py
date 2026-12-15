@@ -117,7 +117,7 @@ def test_unified_plan_reporting_and_derivative_diagrams(kind):
         cost = plan.cost()
         assert str(cost) in primal
         assert "Rules" in primal and "Rules" not in brief
-        assert "verified" in primal and "relied on" in primal
+        assert "verified" in primal and ("relied on" in primal) == ("entries" in question)
         if "solution" in question:
             np.testing.assert_allclose(plan(question)["solution"], [1 / 11, 7 / 11])
             assert any(rule.name == "cholesky" for rule in plan.rules_used)
@@ -141,7 +141,12 @@ def test_unified_plan_reporting_and_derivative_diagrams(kind):
             assert "entries.4 = tensor_entries(W)" in named
 
         assert any(p == stx.positive_definite for _, p in plan.verified)
-        assert any(p in (stx.hermitian, stx.symmetric) for _, p in plan.relied_on)
+        if "solution" in question:
+            assert any(p == stx.hermitian for _, p in plan.verified)
+        if "entries" in question:
+            assert any(p in (stx.hermitian, stx.symmetric) for _, p in plan.relied_on)
+        else:
+            assert plan.relied_on == ()
         labels = tuple("entries.4" if key == "entries" else key for key in question)
         assert tuple(cost.queries) == labels
         assert all(f'"{label}"' in plan.diagram().source for label in labels)

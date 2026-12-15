@@ -138,6 +138,13 @@ class Issued(Checked):
         return f"Checked\n{self.explain()}"
 
 
+def require_full_checks(checks: object) -> None:
+    if not isinstance(checks, str) or checks not in ("full", "fast"):
+        raise ValueError('checks must be "full" or "fast"')
+    if checks == "fast":
+        raise Unsupported('Checked execution requires checks="full"')
+
+
 def requirement(require: object) -> Guarantee:
     """Read the request by type first. Enum lookup alone also accepts any equal object."""
     if isinstance(require, str) and require in tuple(Guarantee):
@@ -210,8 +217,7 @@ def check(
 
     Experimental: the scope, signature and evidence format may change.
     """
-    if checks != "full":
-        raise Unsupported('Checked execution requires checks="full"')
+    require_full_checks(checks)
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)

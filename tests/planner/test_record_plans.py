@@ -46,12 +46,16 @@ def test_records_calls_plans_costs_and_promises(float32_array):
     for call, plan in zip(report.calls, (solve_plan, logdet_plan, solve_plan), strict=True):
         assert call.plan is plan
         assert call.cost == plan.cost()
-        assert call.verified == plan.verified == (("K", stx.positive_definite),)
-        assert call.relied_on == plan.relied_on == (("K", stx.hermitian),)
-    assert report.relied_on == (("K", stx.hermitian),)
+        assert call.verified == plan.verified == (
+            ("K", stx.hermitian),
+            ("K", stx.positive_definite),
+        )
+        assert call.relied_on == plan.relied_on == ()
+    assert report.relied_on == ()
     assert not report.formed_dense_matrix
     summary = str(report)
-    for part in (solve_site, logdet_site, "flops", "stored entries", "K hermitian"):
+    assert "Relied on" not in summary
+    for part in (solve_site, logdet_site, "flops", "stored entries"):
         assert part in summary
 
 

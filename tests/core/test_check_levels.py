@@ -175,3 +175,65 @@ def test_symbolic_totals_and_explanations():
         "checks: fast (verify_residuals=False; residual verification omitted)"
     )
     assert 'pass checks="fast"' not in stx.explain(stx.dense(np.eye(32)) @ np.ones(32))
+
+
+def _solve(self, b):
+    return stx.solve(stx.diag(self.d), b)
+
+
+class AliasedModel(Model):
+    solve = stx.compute(_solve)
+    var = stx.compute(lambda self: stx.trace(stx.diag(self.d)))
+
+
+class Override(AliasedModel):
+    @stx.compute
+    def solve(self, b):
+        return stx.diag(self.d) @ b
+
+
+@pytest.mark.parametrize("level", ["full", "fast"])
+def test_pickle_aliased_and_lambda_methods(level):
+    with stx.use_backend("numpy"):
+        model = AliasedModel(np.array([2.0, 4.0]))
+        for method, args, expected in (
+            (model.solve, (np.ones(2),), [0.5, 0.25]),
+            (model.var, (), 6.0),
+        ):
+            restored = pickle.loads(pickle.dumps(method.with_checks(level)))
+            assert restored.checks == level
+            np.testing.assert_allclose(restored(*args), expected)
+
+
+def test_pickle_hidden_base_definition():
+    with stx.use_backend("numpy"):
+        model = Override(np.array([2.0, 4.0]))
+        base = super(Override, model).solve
+        for method in (base, base.with_checks("fast")):
+            restored = pickle.loads(pickle.dumps(method))
+            assert restored.checks == method.checks
+            np.testing.assert_allclose(restored(np.ones(2)), [0.5, 0.25])
+        np.testing.assert_allclose(model.solve(np.ones(2)), [2.0, 4.0])
+
+
+@pytest.mark.parametrize("level", ["full", "fast"])
+def test_stored_dense_cholesky_checks_both_triangles(level):
+    with stx.use_backend("numpy"):
+        matrix = stx.dense(np.array([[1.0, 2.0], [0.0, 1.0]]), stx.positive_definite)
+        q = stx.solve(matrix, np.ones(2))
+        plan = stx.plan(q, checks=level)
+        assert ("K", stx.hermitian) in plan.verified
+        assert plan.cost().total == plan._program.work
+        result = plan.results(q)
+        assert result.status == stx.Status.VIOLATED
+        assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("invalid", ["bogus", True])
+def test_verified_execution_rejects_invalid_check_levels(tmp_path, invalid):
+    with stx.use_backend("numpy"):
+        q = solve.build_queries(np.ones(2), np.ones((2, 1)))
+        with pytest.raises(ValueError, match="checks"):
+            lean.check(stx.plan(q), checks=invalid, lean_root=tmp_path)
+        with pytest.raises(ValueError, match="checks"):
+            lean.plan(q, checks=invalid, lean_root=tmp_path)

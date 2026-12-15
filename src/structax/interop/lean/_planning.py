@@ -18,7 +18,7 @@ from ...queries import Query
 from ...rules import Rules
 from ...rules.library import select
 from ._checked import CheckerProtocolError, _CheckedProgram, checked_targets
-from ._dispatch import Issued, admit, requirement
+from ._dispatch import Issued, admit, require_full_checks, requirement
 from ._guarantees import Guarantee
 
 
@@ -111,8 +111,7 @@ def plan(
     arithmetic, and `VerifiedPlan.run` evaluates conditional error bounds on each
     call. Derivatives are not certified.
     """
-    if checks != "full":
-        raise Unsupported('Checked execution requires checks="full"')
+    require_full_checks(checks)
     required = requirement(require)
     chosen, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)
