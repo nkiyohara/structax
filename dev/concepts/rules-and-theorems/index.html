@@ -5048,10 +5048,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 940 default rules. The 6 automatic
+<p>Structax has 948 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 926 cite one of the
-676 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 934 cite one of the
+683 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5083,12 +5083,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>factorization</code></td>
-<td>120</td>
+<td>121</td>
 <td>Computes an equal operator of a named form</td>
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>440</td>
+<td>447</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5164,6 +5164,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.Closure</code></td>
 <td>68</td>
+</tr>
+<tr>
+<td><code>Structax.ClosureIdentities</code></td>
+<td>7</td>
 </tr>
 <tr>
 <td><code>Structax.CompatibleQZ</code></td>
@@ -11003,6 +11007,12 @@ no new axioms. See
 <td><code>Structax.Closure.trace_mul_comm</code></td>
 </tr>
 <tr>
+<td><code>trace_cholesky_gram</code></td>
+<td>reduction</td>
+<td>tr(A⁻¹ R Rᴴ) = ‖L⁻¹ R‖²_F for A = L Lᴴ: one triangular solve per column of R, without A⁻¹ or a product of side n × n.</td>
+<td><code>Structax.ClosureIdentities.trace_cholesky_gram</code></td>
+</tr>
+<tr>
 <td><code>trace_distribute</code></td>
 <td>reduction</td>
 <td>tr(A (B + C)) = tr(A B) + tr(A C), for a sum among the factors.</td>
@@ -11019,6 +11029,12 @@ no new axioms. See
 <td>reduction</td>
 <td>Similarity preserves trace, including eigen forms of inverse operators.</td>
 <td><code>Structax.Closure.trace_from_eigen</code></td>
+</tr>
+<tr>
+<td><code>trace_in_eigenbasis</code></td>
+<td>reduction</td>
+<td>tr(A⁻¹ M) = Σᵢ dᵢ⁻¹ (X⁻¹ M X)ᵢᵢ for A = X D X⁻¹.</td>
+<td><code>Structax.ClosureIdentities.trace_in_eigenbasis</code></td>
 </tr>
 <tr>
 <td><code>trace_kron</code></td>
@@ -11107,6 +11123,12 @@ no new axioms. See
 <td><code>Structax.SamplingLsq.sample_from_root</code></td>
 </tr>
 <tr>
+<td><code>sample_pathwise_conditioning</code></td>
+<td>reduction</td>
+<td>f + K Xᴴ (X K Xᴴ + R)⁻¹ (ε − X f) is a draw from N(0, K − K Xᴴ (X K Xᴴ + R)⁻¹ X K) when f and ε are independent draws from N(0, K) and N(0, R).</td>
+<td><code>Structax.ClosureIdentities.matheron_covariance</code></td>
+</tr>
+<tr>
 <td><code>sample_sum</code></td>
 <td>reduction</td>
 <td>Σᵢ √wᵢ yᵢ is a draw from N(0, Σᵢ wᵢ Aᵢ) when the yᵢ are independent draws from N(0, Aᵢ) and the weights are positive.</td>
@@ -11126,10 +11148,22 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>sqrt_factor_semidefinite_diagonal</code></td>
+<td>factorization</td>
+<td>diag(d) = S Sᴴ with S = diag(√d), for finite d ≥ 0.</td>
+<td><code>Structax.Diagonal.root</code></td>
+</tr>
+<tr>
 <td><code>determinant_lemma</code></td>
 <td>reduction</td>
 <td>det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update.</td>
 <td><code>Structax.Updates.matrix_determinant_lemma</code></td>
+</tr>
+<tr>
+<td><code>logabsdet_laplace</code></td>
+<td>reduction</td>
+<td>log |det(α I + β K W)| = n log α + log det(I + Rᴴ K R) for W = S Sᴴ and R = (√β / √α) S, and the same for α I + β W K.</td>
+<td><code>Structax.ClosureIdentities.sylvester_det</code></td>
 </tr>
 <tr>
 <td><code>logdet_factored_update</code></td>
@@ -11144,6 +11178,12 @@ no new axioms. See
 <td><code>Structax.Updates.logdet_update</code></td>
 </tr>
 <tr>
+<td><code>reverse_woodbury</code></td>
+<td>reduction</td>
+<td>K − K Xᴴ (X K Xᴴ + R)⁻¹ X K = (K⁻¹ + Xᴴ R⁻¹ X)⁻¹ for positive definite K and R, so its log determinant is −log det(K⁻¹ + Xᴴ R⁻¹ X), from a Cholesky factor of the precision update without forming the difference.</td>
+<td><code>Structax.ClosureIdentities.reverse_woodbury</code></td>
+</tr>
+<tr>
 <td><code>sample_inverse_whitened_update</code></td>
 <td>reduction</td>
 <td>Replace the sampled inverse-base coordinates along the whitened update by an independent draw from the inverse of the small core.</td>
@@ -11154,6 +11194,18 @@ no new axioms. See
 <td>reduction</td>
 <td>Replace the sampled base coordinates along the whitened update by an independent draw from the small covariance.</td>
 <td><code>Structax.Updates.sample_whitened</code></td>
+</tr>
+<tr>
+<td><code>slogdet_laplace</code></td>
+<td>reduction</td>
+<td>det(α I + β K W) is positive, so its phase is one and its magnitude is the log determinant of the same Hermitian core.</td>
+<td><code>Structax.ClosureIdentities.sylvester_det</code></td>
+</tr>
+<tr>
+<td><code>solve_laplace</code></td>
+<td>reduction</td>
+<td>(α I + β K S Sᴴ)⁻¹ y = (y − K R T⁻¹ Rᴴ y) / α with R = (√β / √α) S and the Hermitian core T = I + Rᴴ K R.</td>
+<td><code>Structax.ClosureIdentities.sylvester_inverse</code></td>
 </tr>
 <tr>
 <td><code>solve_whitened_update</code></td>

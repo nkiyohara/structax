@@ -3476,10 +3476,30 @@ arguments. Its own defaults and closure still have their usual Python lifetime.<
 <tr>
 <td>PyTorch compiled</td>
 <td><code>torch.while_loop</code> for captured data-dependent loops</td>
-<td>The domain function can run outside capture under plain <code>torch.compile</code>. Full-graph and batched implicit loops are tracked in <a href="https://github.com/nkiyohara/structax/issues/10">#10</a>.</td>
+<td>Plain <code>torch.compile</code> runs the solver eagerly. <code>fullgraph=True</code> captures masked <code>torch.while_loop</code> iterations.</td>
 </tr>
 </tbody>
 </table>
+<p>For <code>implicit.find_root</code>, <code>implicit.minimize</code> and <code>implicit.fixed_point</code>, use
+<code>torch.compile(..., fullgraph=True)</code> to capture Newton steps, line search or
+fixed-point iteration with optional Anderson acceleration. Pass a float32 or
+float64 tensor state with 1–256 coordinates per solve, a pure tensor callback
+and the default direct linear solver. Use <code>ndims</code> and <code>in_axes</code> for compiled
+batches and <code>torch.autograd.grad</code> for reverse mode. Each lane keeps its own
+stopping time and status. A failed lane returns NaNs in its value and first
+derivatives. Vectorized and full-graph solves use a conservative pivot check
+that can reject a nearly singular final Jacobian. In that case derivatives
+are NaN even when the primal converged.</p>
+<p>For native <code>torch.func.vmap</code>, apply the transform to the eager solver. It
+supports <code>grad</code>, <code>vjp</code> and <code>jvp</code> on the same dense problems. Only first
+derivatives are supported. Pass differentiable parameters explicitly.</p>
+<p>Plain <code>torch.compile</code> always takes a graph break at the implicit solver
+boundary. The eager path supports nested solves, helper functions with
+tensor-dependent Python branches, PyTree or complex states, custom Jacobians
+or Hessians, explicit limits, iterative linear methods, quasi-Newton methods,
+constraints and wrapping the solve in <code>torch.func.jvp</code> or <code>torch.func.vjp</code>.
+Full-graph capture rejects unsupported calls. Callbacks may use static Python
+branches and fixed-length loops that Dynamo can trace.</p>
 <p>Full-graph tests with <code>aot_eager</code> cover CG, FlexibleCG, MINRES, BiCGSTAB, GMRES
 and LSMR on small dense inputs. Inductor tests compile CG, BiCGSTAB and GMRES
 in sequence. A user callback must itself support the requested transformation.</p>
