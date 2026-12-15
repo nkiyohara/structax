@@ -346,3 +346,32 @@ def test_whitening_rotated_null(backend, dtype, limits):
     result = plan.results(query(g + np.eye(4)))
     assert result.ok
     np.testing.assert_allclose(to_host_array(result.value), np.log(24), rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype,small", [(np.float32, 1e-3), (np.float64, 1e-6)])
+@pytest.mark.parametrize(
+    "limits", [stx.Limits(max_dense_entries=0), stx.Limits()], ids=["zero", "default"]
+)
+def test_whitening_amplified_pivot(backend, dtype, small, limits):
+    t = 1 / 16
+    m = np.array([[2, 2, 0, 0], [2, 2 + t * t, t, 0], [0, t, 1, 0], [0, 0, 0, 1]], dtype=dtype)
+    np.testing.assert_array_equal(m @ [1, -1, t, 0], np.zeros(4))
+    prior = stx.diag(backend.array(np.ones(4, dtype=dtype)), stx.positive_definite)
+    eye = np.eye(4, dtype=dtype)
+
+    def query(matrix):
+        a = stx.inv(prior) + stx.dense(backend.array(matrix - eye))
+        return stx.logdet(stx.assume(a, stx.positive_definite))
+
+    singular = query(m)
+    plan = stx.plan(singular, limits=limits)
+    assert "whiten_precision" in plan.explain()
+    assert plan.results(singular).status != stx.Status.OK
+    for shift in (1.0, small):
+        shifted = m + shift * eye
+        result = plan.results(query(shifted))
+        assert result.ok
+        expected = np.linalg.slogdet(shifted.astype(np.float64))[1]
+        np.testing.assert_allclose(
+            to_host_array(result.value), expected, rtol=1e-5 if dtype == np.float32 else 1e-9
+        )

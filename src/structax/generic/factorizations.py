@@ -334,6 +334,10 @@ def whiten_precision(a: Sum, forms: Any) -> Operator:
     # elimination. Use each row before cancellation with I or earlier rows.
     pivots = kernels.real(kernels.diagonal(inner))
     scale = 1 + kernels.sum(kernels.abs(reduced), axis=1)
+    # A perturbation of Schur pivot j reaches row i multiplied by
+    # |L_ij / L_jj|². The unit diagonal retains row i's own scale.
+    multipliers = kernels.abs(inner) / kernels.where(pivots > 0, pivots, 1)[None, :]
+    scale = kernels.matmul(multipliers * multipliers, scale)
     tolerance = checks.pivot_tolerance(3 * a.shape[0], pivots.dtype)
     statuses.append(require(kernels.all(pivots * pivots > tolerance * scale)))
     factor = transform @ triangular(guard(inner, valid, *statuses))
