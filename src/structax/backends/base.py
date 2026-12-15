@@ -330,11 +330,21 @@ class Backend(Protocol):
         """
         return value(*inputs)
 
-    def implicit(self, value: Callable, *, vjp: Callable, jvp: Callable | None = None) -> Callable:
+    def implicit(
+        self,
+        value: Callable,
+        *,
+        vjp: Callable,
+        jvp: Callable | None = None,
+        second: Callable | None = None,
+    ) -> Callable:
         """A function computed by `value` whose derivatives are given, not traced.
 
         `vjp(arguments, result, cotangent)` returns the cotangents of `arguments`.
         An unseeded real or complex output may receive `None` as its cotangent.
+        `second(arguments, result, cotangent, directions)` gives the directional
+        change of the pullback at fixed cotangent, including all dependence on
+        source arrays represented by saved factors. It is optional.
         `jvp(arguments, tangents, result)` returns the tangent of the result, shaped like
         the result, where a `None` leaf is a zero tangent; a backend without forward mode
         refuses it when it is used, not when it is given. This is

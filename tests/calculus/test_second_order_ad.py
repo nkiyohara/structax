@@ -1,0 +1,260 @@
+"""Second variations of real scalar objectives at the public query boundary."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.families.block_banded import block_tridiagonal
+from structax.ir.program import column_loops
+
+PD = stx.positive_definite
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
+
+
+def _hvp(f, x, v):
+    return jax.jvp(jax.grad(f), (x,), (v,))[1]
+
+
+def _log(d):
+    return stx.logdet(stx.diag(d, PD))
+
+
+@pytest.mark.parametrize("optimize", ["forward", "joint"])
+def test_linear_diagonal(optimize):
+    def f(d):
+        return stx.compute(_log(d), limits=LIMITS, optimize=optimize)
+
+    def run(d, v):
+        return _hvp(f, d, v)
+
+    with stx.use_backend("jax"):
+        measured = []
+        for n in (16, 256):
+            d = jnp.arange(1.0, n + 1.0)
+            v = jnp.sin(d)
+            np.testing.assert_allclose(jax.jit(run)(d, v), -v / d**2, rtol=1e-12)
+            graph = jax.make_jaxpr(run)(d, v).jaxpr
+            assert max(np.prod(out.aval.shape) for eq in graph.eqns for out in eq.outvars) <= n
+            actual = jax.jit(run).lower(d, v).cost_analysis()["flops"]
+            p = stx.plan(_log(d), limits=LIMITS, optimize=optimize)
+            cost = p.cost(derivative="hvp")
+            work = cost.queries["HVP sweeps (estimate)"]
+            measured.append([actual, float(work.flops), float(work.stored_entries)])
+            h = p.cost(derivative="hessian")
+            assert int(h.queries["Hessian output"].stored_entries) == n * n
+            assert h.queries["HVP sweeps (estimate)"].flops == n * work.flops
+            assert "Hessian output" in p.explain(derivative="hessian")
+            assert "HVP" in stx.explain(_log(d), derivative="hvp")
+        ratio = np.divide(*reversed(measured))
+        assert np.all(ratio > 12)
+        assert np.all(ratio < 18)
+
+
+def test_joint_prices_do_not_restrict_mixed_derivatives():
+    def build(d, b):
+        return stx.solve(stx.diag(d), b)
+
+    with stx.use_backend("jax"):
+        x = jnp.arange(2.0, 6.0)
+        v = jnp.cos(x)
+        builder = stx.compute(build, optimize="joint", argnums=1)
+
+        def bound(d, b):
+            return stx.compute(build(d, b), optimize="joint", wrt=(b,))
+
+        for call in (builder, bound):
+
+            def loss(d, call=call):
+                return jnp.sum(call(d, x) ** 2)
+
+            np.testing.assert_allclose(_hvp(loss, x, v), 6 * v / x**2, rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["banded", "block", "sparse"])
+def test_selected_inverse(kind):
+    n = 6
+    with stx.use_backend("jax"):
+        d = jnp.arange(2.0, n + 2.0)
+        e = jnp.full(n - 1, 0.125)
+        v = jnp.sin(d)
+
+        def query(x):
+            if kind == "banded":
+                a = stx.banded((x, e, e), (0, -1, 1), PD)
+            elif kind == "block":
+                blocks = jax.vmap(jnp.diag)(x.reshape(-1, 2))
+                blocks = blocks + jnp.array([[0.0, 0.125], [0.125, 0.0]])
+                off = jnp.tile(jnp.array([[0.0, 0.125], [0.0, 0.0]]), (2, 1, 1))
+                a = block_tridiagonal(blocks, off, None, PD)
+            else:
+                rows = (*range(n), *range(n - 1), *range(1, n))
+                cols = (*range(n), *range(1, n), *range(n - 1))
+                a = stx.sparsity.static_sparse(jnp.concatenate((x, e, e)), rows, cols, (n, n), PD)
+            return stx.logdet(a)
+
+        def f(x):
+            return stx.compute(query(x), limits=LIMITS)
+
+        p = stx.plan(query(d), limits=LIMITS)
+        for program in (p._reverse.scalar_program, p._second.scalar_program):
+            assert column_loops(program) == 0
+            assert all("cholesky" not in i.op for i in program.body)
+        a = np.diag(d) + np.diag(e, 1) + np.diag(e, -1)
+        inverse = np.linalg.inv(a)
+        np.testing.assert_allclose(_hvp(f, d, v), -(inverse**2) @ v, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["woodbury", "kron", "repeated"])
+def test_jacobi(kind):
+    with stx.use_backend("jax"):
+        x = jnp.arange(2.0, 7.0)
+        v = jnp.sin(x)
+
+        def f(d):
+            if kind == "woodbury":
+                u = stx.dense((d * 0.2)[:, None])
+                a = stx.assume(stx.diag(d, PD) + u @ u.T, PD)
+            elif kind == "kron":
+                a = stx.kron(stx.diag(d, PD), stx.diag(d[:2], PD))
+            else:
+                a = stx.dense(jnp.diag(d - x + 3), PD)
+            return stx.compute(stx.logdet(a))
+
+        def ref(d):
+            if kind == "woodbury":
+                a = jnp.diag(d) + jnp.outer(0.2 * d, 0.2 * d)
+            elif kind == "kron":
+                a = jnp.kron(jnp.diag(d), jnp.diag(d[:2]))
+            else:
+                a = jnp.diag(d - x + 3)
+            return jnp.linalg.slogdet(a)[1]
+
+        h = jax.hessian(f)(x)
+        np.testing.assert_allclose(h, jax.hessian(ref)(x), rtol=1e-10, atol=1e-12)
+        delta = 1e-5
+        fd = (jax.grad(ref)(x + delta * v) - jax.grad(ref)(x - delta * v)) / (2 * delta)
+        np.testing.assert_allclose(_hvp(f, x, v), fd, rtol=1e-7, atol=1e-10)
+
+
+def test_failure_isolation():
+    with stx.use_backend("jax"):
+
+        def loss(d):
+            return stx.compute(_log(d), errors="nan")
+
+        x = jnp.array([[1.0, 2.0], [0.0, 2.0], [-1.0, 2.0]])
+        for bad in x[1:]:
+            assert int(stx.results(_log(bad)).status) != 0
+        hv = jax.jit(jax.vmap(lambda d: _hvp(loss, d, jnp.ones_like(d))))(x)
+        np.testing.assert_allclose(hv[0], [-1.0, -0.25])
+        assert jnp.isnan(hv[1:]).all()
+
+
+def test_gauge_sensitive_refusal():
+    with stx.use_backend("jax"):
+
+        def f(x):
+            return stx.compute(stx.eigvals(stx.dense(jnp.diag(x), stx.hermitian)))[0]
+
+        x = jnp.ones(3)
+        with pytest.raises(stx.Unsupported, match="second derivatives"):
+            _hvp(f, x, x)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_torch_scalar_double_backward(compiler):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        x = torch.arange(1.0, 5.0, dtype=torch.float64, requires_grad=True)
+        v = torch.cos(x.detach())
+        p = stx.plan(_log(x))
+        y = p(_log(x))
+        (g,) = torch.autograd.grad(y, x, create_graph=True)
+        (hv,) = torch.autograd.grad(g, x, v)
+        torch.testing.assert_close(hv, -v / x**2)
+        compiled = p.compile(backend=compiler, fullgraph=True)
+        torch.testing.assert_close(torch.autograd.grad(compiled(_log(x)), x)[0], 1 / x)
+        with pytest.raises(stx.Unsupported, match="second derivatives"):
+            torch.autograd.grad(compiled(_log(x)), x, create_graph=True)
+
+
+def test_scalar_mixed_jvp():
+    with stx.use_backend("jax"):
+        d = jnp.arange(1.0, 6.0)
+        v = jnp.cos(d)
+
+        def tangent(x):
+            return jax.jvp(lambda y: stx.compute(_log(y)), (x,), (v,))[1]
+
+        np.testing.assert_allclose(jax.jvp(tangent, (d,), (d,))[1], -jnp.sum(v / d), rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["woodbury", "kron"])
+def test_solve_mixed_action(kind):
+    with stx.use_backend("jax"):
+        x = jnp.arange(1.0, 5.0)
+        b = jnp.sin(x)
+
+        def f(d):
+            if kind == "kron":
+                a = stx.kron(stx.diag(d[:2]), stx.diag(d[2:]))
+            else:
+                a = stx.diag(d, PD) + stx.low_rank((0.2 * d)[:, None])
+            return jnp.sum(stx.compute(stx.solve(a, b)) ** 2)
+
+        def ref(d):
+            if kind == "kron":
+                a = jnp.kron(jnp.diag(d[:2]), jnp.diag(d[2:]))
+            else:
+                a = jnp.diag(d) + jnp.outer(0.2 * d, 0.2 * d)
+            return jnp.sum(jnp.linalg.solve(a, b) ** 2)
+
+        np.testing.assert_allclose(_hvp(f, x, b), _hvp(ref, x, b), rtol=1e-10, atol=1e-12)
+
+
+def test_zero_seed_has_nonzero_change():
+    with stx.use_backend("jax"):
+
+        def loss(d):
+            return stx.compute(_log(d)) ** 2
+
+        x = jnp.ones(3)
+        np.testing.assert_allclose(_hvp(loss, x, x), jnp.full_like(x, 6.0), rtol=1e-12)
+
+
+def test_failed_rhs_isolated_in_hvp():
+    with stx.use_backend("jax"):
+        b = jnp.array([[1.0, jnp.nan], [2.0, 1.0]])
+        d = jnp.array([2.0, 3.0])
+
+        def loss(x):
+            return stx.compute(stx.solve(stx.diag(x), b), errors="nan")[:, 0].sum()
+
+        np.testing.assert_allclose(_hvp(loss, d, d), 2 * b[:, 0] / d**2, rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["woodbury", "kron"])
+def test_structured_hvp_storage(kind):
+    with stx.use_backend("jax"):
+
+        def loss(x):
+            a = stx.diag(x, PD)
+            if kind == "woodbury":
+                a = a + stx.low_rank(jnp.stack((x, jnp.sqrt(x)), axis=1))
+            else:
+                a = stx.kron(a, stx.diag(x + 1, PD))
+            return stx.compute(stx.logdet(a))
+
+        def run(x, v):
+            return _hvp(loss, x, v)
+
+        flops = []
+        for n in (12, 96):
+            x = jnp.arange(1.0, n + 1.0)
+            graph = jax.make_jaxpr(run)(x, x).jaxpr
+            assert max(np.prod(out.aval.shape) for eq in graph.eqns for out in eq.outvars) <= 2 * n
+            flops.append(jax.jit(run).lower(x, x).cost_analysis()["flops"])
+        assert 6 < flops[1] / flops[0] < 10

@@ -101,6 +101,49 @@ with respect to as an array.
 A failed answer stays failed under differentiation. When a result is not `OK`, its
 value is NaN, and so are its tangent and its cotangent.
 
+## Hessian products and materialized Hessians
+
+For a scalar loss `f`, use `jax.jvp(jax.grad(f), (x,), (v,))[1]` for a
+Hessian-vector product (HVP) and `jax.hessian(f)(x)` for all columns.
+For instance, the positive diagonal log determinant has gradient $1/d$
+and product $-v/d^2$. The HVP takes linear work and storage.
+
+The mixed pullback receives the original input direction independently of
+the saved numerical factors. For a solve $Ax=b$ with output seed $c$, it
+solves $A\,dx=db-dA\,x$ and $A^*d\lambda=-dA^*\lambda$ at fixed $c$,
+where $A^*\lambda=c$. A changing seed contributes its own pullback.
+The derivative of a selected inverse comes from $-A^{-1}dA A^{-1}$
+on the required support. No derivative of a pivot decision is needed.
+
+Supported real examples include diagonal and dense solves, positive diagonal
+and dense log determinants (including repeated positive eigenvalues),
+Kronecker products of such factors, and a diagonal plus a thin update
+$UV^T$. Fixed-rank Woodbury contractions use thin solves and row sums.
+Kronecker log determinants sum the individual factor variations with their
+multiplicities. Positive scalar bands in plain orientation and positive block
+tridiagonals use saved Cholesky roots. Static sparse determinants require
+a compatible Hermitian factor and filled pattern. Methods, gauge-dependent
+spectral coordinates, precision conversions and rules without a mixed
+variation raise `stx.Unsupported`. A failed active output contributes NaNs.
+An unseeded output contributes nothing.
+
+Both planning objectives use these derivatives. Builder `argnums` and bound
+`wrt` price the joint objective only. Use `cost` or `explain` with
+`derivative="hvp"` for one scalar contraction over all differentiable
+query slots. The estimate includes a gradient, a tangent, a mixed pullback,
+a pullback of the seed change and their accumulation. Backend fusion and
+zero seeds can reduce this work. For $p$ stored input coordinates,
+`derivative="hessian"` charges $p$ batched sweeps and a separate $p^2$
+output. Costs exclude transformations in the caller outside the query.
+
+| Interface | Second-order protocol |
+|---|---|
+| JAX eager and JIT | Forward over reverse, including `jax.hessian`. A single real scalar tangent with no other floating outputs also supports nested JVP. |
+| PyTorch eager, one real scalar result | Call `torch.autograd.grad(loss, x, create_graph=True)`, then `torch.autograd.grad(gradient, x, grad_outputs=v)`. Use basis directions to obtain individual columns. |
+| PyTorch eager vector results, nested `torch.func`, or building a third graph as in `torch.autograd.functional.hvp` | `stx.Unsupported` at the higher-order boundary. |
+| PyTorch `Plan.compile()` | Ordinary backward only. Graph-building backward and outer `torch.func` transforms raise `stx.Unsupported`. Direct external `torch.compile` capture has no higher-order contract. |
+| NumPy | Symbolic cost inspection only. |
+
 ## Inverses and matrix functions inside an expression
 
 An inverse may sit inside a larger expression, such as $A B^{-1}$. Its derivative uses
@@ -250,8 +293,7 @@ np.testing.assert_allclose(general_gradient, jax.grad(lambda s: dense(s, c).sum(
 ```
 
 The derivative is planned before execution and reuses the saved eigen or Schur form.
-Only first derivatives are available; a second derivative of a plan raises
-`stx.Unsupported`.
+A second derivative of this spectral action raises `stx.Unsupported`.
 
 Least-squares solutions and pseudoinverses are differentiated with the three-term
 formula of [Golub and Pereyra, *The Differentiation of Pseudo-Inverses and Nonlinear

@@ -142,12 +142,20 @@ class Held:
             kind, query, producer=candidate.rule if candidate else None
         )
 
-    def invoke(self, rule, query, fixed, arguments, held, root, path=(), *, rules_used=None):
+    def invoke(
+        self, rule, query, fixed, arguments, held, root, path=(), *, rules_used=None, direction=None
+    ):
         """Run the selected differential with the residuals of this call on these inputs."""
         if rules_used is not None:
             rules_used[root, path] = rule
         parameters = signature(rule.body).parameters
         extra = {}
+        if direction is not None:
+            if "direction" not in parameters or rule.via or query.method is not None:
+                raise Unsupported(
+                    f"second derivatives of a plan require a mixed variation for {rule.name}"
+                )
+            extra["direction"] = direction
         if "original" in parameters:
             # InputLayout-specific differentials need the defining storage even
             # when another root has retained a whole-operator factorization.

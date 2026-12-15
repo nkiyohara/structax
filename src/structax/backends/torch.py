@@ -825,6 +825,57 @@ def _implicit_forward(value, inputs, flat):
         return tree_flatten(value(*tree_unflatten(list(flat), inputs)))
 
 
+class _ScalarPullback(torch.autograd.Function):
+    """One eager reverse-over-reverse step for a scalar plan.
+
+    The saved outputs are residuals. Their mathematical dependence on the
+    inputs is already included by the mixed equation, so return no bars for
+    them. The seed's adjoint is the plan JVP.
+    """
+
+    @staticmethod
+    def forward(ctx, second, tangent, vjp, inputs, outputs, count, *flat):
+        ctx.second, ctx.tangent = second, tangent
+        ctx.inputs, ctx.outputs, ctx.count = inputs, outputs, count
+        ctx.save_for_backward(*flat)
+        return _pullback(vjp, inputs, outputs, count, *flat)
+
+    @staticmethod
+    def backward(ctx, *directions):
+        if torch.is_grad_enabled():
+            raise Unsupported("second derivatives of a Structax plan cannot build a third graph")
+        n = ctx.count
+        end = n + ctx.outputs.num_leaves
+        saved = ctx.saved_tensors
+        arrays = tree_unflatten(list(saved[:n]), ctx.inputs)
+        result = tree_unflatten(list(saved[n:end]), ctx.outputs)
+        seeds = tree_unflatten(list(saved[end:]), ctx.outputs)
+        dx = tree_unflatten(list(directions), ctx.inputs)
+        with DeviceContext(saved[0].device):
+            hvp = ctx.second(arrays, result, seeds, dx)
+            changes = ctx.tangent(arrays, dx, result)
+        return (
+            (None,) * 6
+            + tuple(ctx.inputs.flatten_up_to(hvp))
+            + (None,) * ctx.outputs.num_leaves
+            + tuple(ctx.outputs.flatten_up_to(changes))
+        )
+
+
+class _CompiledOutput(torch.autograd.Function):
+    """Reject graph construction before crossing a detached AOT backward."""
+
+    @staticmethod
+    def forward(ctx, x):
+        return x
+
+    @staticmethod
+    def backward(ctx, bar):
+        if torch.is_grad_enabled():
+            raise Unsupported("second derivatives of a Structax plan require eager execution")
+        return bar
+
+
 class _Implicit(torch.autograd.Function):
     @staticmethod
     def forward(value, vjp, inputs, *flat):
@@ -847,6 +898,15 @@ class _Implicit(torch.autograd.Function):
         if torch.compiler.is_compiling():
             gradients = (g.detach() if g is not None else None for g in _pullback(*args))
             return None, None, None, *gradients
+        if (
+            torch.is_grad_enabled()
+            and not torch._C._are_functorch_transforms_active()
+            and getattr(ctx, "second", None) is not None
+            and bars[0] is not None
+            and bars[0].ndim == 0
+            and all(bar is None for bar in bars[1:])
+        ):
+            return None, None, None, *_ScalarPullback.apply(ctx.second, ctx.tangent, *args)
         return None, None, None, *_FirstDerivative.apply(_pullback, *args)
 
 
@@ -863,7 +923,7 @@ class _EagerImplicit(_Implicit):
 
     @staticmethod
     def setup_context(ctx, args, outputs):
-        value, (vjp, ctx.tangent), inputs, *flat = args
+        value, (vjp, ctx.tangent, ctx.second), inputs, *flat = args
         _Implicit.setup_context(ctx, (value, vjp, inputs, *flat), outputs)
         if forward_ad._current_level >= 0:
             ctx.save_for_forward(*flat, *outputs[1:])
@@ -981,7 +1041,26 @@ class Torch(Backend):
         # Each plan owns its compilation budget even when its Python entry
         # point and all tensor metadata are shared with a different plan.
         options.setdefault("isolate_recompiles", True)
-        return torch.compile(function, **options)
+        compiled = torch.compile(function, **options)
+
+        def call(*args):
+            if torch._C._are_functorch_transforms_active():
+                raise Unsupported(
+                    "compiled Structax plans require eager execution for torch.func transforms"
+                )
+            result = compiled(*args)
+            leaves, tree = tree_flatten(result)
+            return tree_unflatten(
+                [
+                    _CompiledOutput.apply(x)
+                    if isinstance(x, torch.Tensor) and x.requires_grad
+                    else x
+                    for x in leaves
+                ],
+                tree,
+            )
+
+        return call
 
     @staticmethod
     def put_on_device(value, device):
@@ -1255,7 +1334,7 @@ class Torch(Backend):
         operation = _Linearized if torch.compiler.is_compiling() else _EagerLinearized
         return operation.apply(value, tangent, *inputs)
 
-    def implicit(self, value, *, vjp, jvp=None):
+    def implicit(self, value, *, vjp, jvp=None, second=None):
         # The pullback may build its static program on the first call. Trace
         # its tensor operations without asking Dynamo to trace that planning.
         compiled_vjp = _PlanCall(vjp)
@@ -1265,7 +1344,7 @@ class Torch(Backend):
             if torch.compiler.is_compiling():
                 outputs, *results = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
             else:
-                outputs, *results = _EagerImplicit.apply(value, (vjp, jvp), inputs, *leaves)
+                outputs, *results = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)
             return tree_unflatten(results, outputs)
 
         return wrapped

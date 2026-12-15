@@ -83,7 +83,7 @@ from ..queries import (
 from ..rules import forms
 from ..rules.core import Pullback, derivative, properties_of, reduction
 from ..rules.forwarding import as_original
-from . import differentials, spectral
+from . import differentials, second, spectral
 from .factorizations import matrix_action, matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
@@ -550,9 +550,13 @@ def fixed_solve_operator(a):
     where=lambda query: not isinstance(query.operator, (AppliedFunction, NullSpace, Pseudoinverse)),
     proof="Structax.Derivatives.apply_pullback",
 )
-def apply_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
+def apply_pullback(
+    query: Apply, value: Array, cotangent: Array, *, original=None, direction=None
+) -> Pullback:
     """For y = A b: b̄ = Aᴴ ȳ, and the operator's cotangent is the gradient of Re⟨ȳ, A b⟩.
     For A = K⁻¹, with λ = K⁻ᴴ ȳ: b̄ = λ, and the scalar is −Re⟨λ, K y⟩."""
+    if direction is not None:
+        return second.action(query, original, direction, value, cotangent)
     a, b = query.operator, query.vector
     differentials.require_apply(a)
     if isinstance(a, Inverse):
@@ -927,17 +931,25 @@ def slq_quadrature_pullback(query, value, cotangent) -> Pullback:
 @derivative(
     LogDet, where=uses_jacobi, proof="Structax.Derivatives.logdet", reference="Jacobi's formula"
 )
-def logdet_pullback(query: LogDet, value: Array, cotangent: Array) -> Pullback:
+def logdet_pullback(
+    query: LogDet, value: Array, cotangent: Array, *, original=None, direction=None
+) -> Pullback:
     """d log det K = tr(K⁻¹ dK), so the scalar is ℓ̄ · Re tr(K₀⁻¹ K) with K₀ the operator
     at the current values, its factors held fixed."""
+    if direction is not None:
+        return second.determinant(query, original, direction, cotangent)
     return _magnitude_pullback(query, cotangent)
 
 
 @derivative(
     LogAbsDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet", reference="Jacobi's formula"
 )
-def logabsdet_pullback(query: LogAbsDet, value: Array, cotangent: Array) -> Pullback:
+def logabsdet_pullback(
+    query: LogAbsDet, value: Array, cotangent: Array, *, original=None, direction=None
+) -> Pullback:
     """d log |det K| = Re tr(K⁻¹ dK) for nonsingular real or complex K."""
+    if direction is not None:
+        return second.determinant(query, original, direction, cotangent)
     return _magnitude_pullback(query, cotangent)
 
 

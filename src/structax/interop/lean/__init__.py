@@ -38,10 +38,15 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from ...api import Plan
+from ...errors import Unsupported
+from ...ir import format_program
 from ...methods import Method
+from ...operators import Diagonal
+from ...planner.differential import primal_query
 from ...planner.goals import Answer, concrete_method, uses_auto_method
 from ...planner.report import selected_steps
 from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
+from ...queries import Apply
 from ...rules import Rule
 from ._actions import CheckedActions
 from ._block import CheckedBlockSolve
@@ -171,6 +176,53 @@ _DEFINITIONAL = frozenset(
 
 
 @dataclass(frozen=True)
+class DerivativeAudit:
+    """Requested differential and algebraic obligations, before Lean acceptance."""
+
+    mode: str
+    active_slots: tuple[int, ...]
+    priced_slots: tuple[int, ...] | None
+    program: str | None
+    agreement: tuple[str, ...]
+    differentiability: str | None
+    premises: tuple[str, ...]
+
+
+def _derivative_audit(plan, mode, certificates):
+    engine = plan._forward if mode == "forward" else plan._reverse
+    agreement = tuple(c.derivative_declaration for c in certificates if c.derivative_declaration)
+    theorem = None
+    premises = ()
+    roots = plan._assembled.graph.roots
+    if len(roots) == 1 and agreement:
+        query = primal_query(*roots[0])
+        if (
+            isinstance(query, Apply)
+            and isinstance(query.operator, Diagonal)
+            and query.method is None
+            and not query.operator.properties
+            and query.operator.orientation == "plain"
+            and getattr(query.vector, "ndim", None) == 1
+            and len(engine.floating) == 2
+            and all(v.dtype.kind == "f" for v in plan._program.inputs)
+        ):
+            theorem = "Structax.Diagonal.action_derivative"
+            premises = (
+                "Independent real diagonal and vector coordinates of equal length",
+                "Successful value path in exact arithmetic",
+            )
+    return DerivativeAudit(
+        mode,
+        engine.floating,
+        plan.objective.mask,
+        format_program(plan._derivative_program(mode), show_checks=True) if agreement else None,
+        agreement,
+        theorem,
+        premises,
+    )
+
+
+@dataclass(frozen=True)
 class Proof:
     """Lean source and its coverage. Compile the source to check the goals.
 
@@ -208,6 +260,15 @@ class Proof:
     gaps: tuple[CertificateGap, ...] = ()
     bounds: tuple[BoundObligation | ProductObligation, ...] = ()
     bound_gaps: tuple[CertificateGap, ...] = ()
+    derivative: DerivativeAudit | None = None
+
+    def check_derivative(self, lean_root: str | Path) -> DerivativeAudit:
+        """Require both program agreement and a real differentiability theorem."""
+        audit = self.derivative
+        if audit is None or not self.full_plan or audit.differentiability is None:
+            raise Unsupported("no differentiability proof for the requested program")
+        self.check(lean_root)
+        return audit
 
     def check(self, lean_root: str | Path) -> dict[int, str]:
         """Compile trusted source and audit complete root theorems in a built project.
@@ -230,7 +291,12 @@ class Proof:
                 raise ValueError(f"Invalid root declaration {cert.root}: {cert.declaration}")
             seen.add(cert.root)
         declarations = {c.root: c.declaration for c in coverage.end_to_end}
-        audit = _audit(*declarations.values()) if declarations else ""
+        names = list(declarations.values())
+        if self.derivative is not None:
+            names.extend(self.derivative.agreement)
+            if self.derivative.differentiability:
+                names.append(self.derivative.differentiability)
+        audit = _audit(*names) if names else ""
         audit += '\nrun_cmd IO.println "export checked"\n'
         with TemporaryDirectory() as directory:
             path = Path(directory) / "Export.lean"
@@ -351,6 +417,8 @@ def prove(
     bound to an execution of the plan. Its certificates are proofs once Lean compiles
     the source.
     """
+    if derivative in ("hvp", "hessian"):
+        raise Unsupported("second-order derivative proofs are unavailable")
     if derivative not in (None, "forward", "reverse"):
         raise ValueError('derivative must be "reverse", "forward", or None')
     declared = theorems(lean_root) | _MATHLIB_THEOREMS
@@ -402,6 +470,16 @@ def prove(
             "\nopen scoped Matrix\n"
             "\nsection\n" + "".join((*goals, *certificate_sources)) + "\nend\n"
         )
+    audit = _derivative_audit(plan, derivative, certificates) if derivative else None
+    if audit is not None and audit.differentiability:
+        # Ask Lean to check the expected type too. A name alone could refer
+        # to a different statement in a caller-supplied library.
+        source += """
+example (d b : ℝ) :
+    HasFDerivAt (fun p : ℝ × ℝ => p.1 * p.2)
+      (d • ContinuousLinearMap.snd ℝ ℝ ℝ + b • ContinuousLinearMap.fst ℝ ℝ ℝ)
+      (d, b) := Structax.Diagonal.action_derivative d b
+"""
     bounds, bound_gaps = _bound_obligations(plan, declared)
     return Proof(
         tuple(uses),
@@ -416,6 +494,7 @@ def prove(
         gaps=gaps,
         bounds=bounds,
         bound_gaps=bound_gaps,
+        derivative=audit,
     )
 
 

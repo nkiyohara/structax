@@ -568,7 +568,7 @@ class _FilledVariation:
         return k.concatenate((lo, hi))
 
 
-def _filled_variation(query, original):
+def _filled_variation(query, original, *, recover=False):
     """The linear-time differential data of a held Hermitian sparse form, or None.
 
     The direction is read from the stored entries of the original operator, so that
@@ -583,13 +583,18 @@ def _filled_variation(query, original):
     row_order, col_order, lower, middle = parts
     if (
         row_order != col_order
-        or not isinstance(lower, _SelectedSparseTriangular)
+        or (not recover and not isinstance(lower, _SelectedSparseTriangular))
         or not isinstance(middle, (Identity, Diagonal))
     ):
         return None
     values, upper, rows, ptr, options = _selected_operands(lower, middle)
     _, _, _, pattern = _selected_pattern(lower.rows, lower.cols, lower.shape[0])
-    inverse = k.astype(lower.inverse_lower, dtype=values.dtype)
+    selected = (
+        lower.inverse_lower
+        if isinstance(lower, _SelectedSparseTriangular)
+        else _selected_inverse(lower, middle)[0]
+    )
+    inverse = k.astype(selected, dtype=values.dtype)
     return _FilledVariation(row_order, values, upper, inverse, rows, ptr, pattern, options)
 
 
@@ -636,3 +641,17 @@ def selected_inverse_tangent(
     change = filled.run(_sparse_selected_tangent, direction)
     pairs = tuple(zip(query.rows, query.cols, strict=True))
     return as_original(k.gather(change, filled.targets(pairs)), working_precision(query.operator))
+
+
+def selected_jacobi_change(fixed, original, direction):
+    """Vary the selected inverse on the filled pattern of the saved root."""
+    rows, cols = original.rows, original.cols
+    if original.orientation in ("transpose", "adjoint"):
+        rows, cols = cols, rows
+    query = selected_inverse_entries(fixed, cols, rows)
+    source = selected_inverse_entries(original, cols, rows)
+    filled = _filled_variation(query, source, recover=True)
+    if filled is None:
+        raise Unsupported("second derivatives require saved Hermitian sparse factors")
+    delta = filled.run(_sparse_selected_tangent, filled.directions(direction))
+    return k.gather(delta, filled.targets(zip(cols, rows, strict=True)))

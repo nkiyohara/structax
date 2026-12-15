@@ -36,7 +36,10 @@ def _transpose(cotangents, *arguments, residual_count, tangent, transpose, resul
     residuals = arguments[:residual_count]
     # After transposition an outer derivative sees the pullback itself.
     pullback = jax.custom_jvp(transpose)
-    if getattr(transpose, "linearize_pullback", False):
+    rule = getattr(transpose, "linearize_pullback", False)
+    if callable(rule):
+        pullback.defjvp(rule)
+    elif rule:
         pullback.defjvp(lambda primals, directions: jax.jvp(transpose, primals, directions))
     else:
         pullback.defjvp(_second_derivative)
@@ -64,6 +67,14 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
             restored.append(bar)
         return tuple(restored)
 
+    if getattr(transpose, "linearize_pullback", False):
+        # Map the equation rule before reducing broadcast cotangents.
+        single = jax.custom_jvp(transpose)
+        rule = transpose.linearize_pullback
+        single.defjvp(rule if callable(rule) else lambda p, t: jax.jvp(transpose, p, t))
+        mapped_transpose = jax.vmap(single, in_axes=(residual_axes, 0), axis_size=size)
+        batched_transpose.linearize_pullback = True
+
     outputs = linear(
         arguments[:residual_count],
         arguments[residual_count:],
@@ -74,15 +85,28 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
     return outputs, (0,) * len(results)
 
 
+def _linear_jvp(primals, directions, *, residual_count, tangent, transpose, results):
+    """For a scalar tangent contract its mixed gradient with the inner direction."""
+    rule = getattr(tangent, "mixed", None)
+    if rule is None or len(results) != 1 or results[0].shape or results[0].dtype.kind != "f":
+        raise Unsupported("second derivatives of a plan require a scalar mixed variation")
+    residuals, inner = primals[:residual_count], primals[residual_count:]
+    changes = tuple(map(ad.instantiate_zeros, directions))
+    outer, cross = changes[:residual_count], changes[residual_count:]
+    weights = rule(residuals, outer, (jnp.ones((), results[0].dtype),))
+    mixed = sum(jnp.real(jnp.sum(w * v)) for w, v in zip(weights, inner, strict=True))
+    return tangent(residuals, inner), (mixed + tangent(residuals, cross)[0],)
+
+
 def _second_derivative(*args, **options):
-    raise Unsupported("second derivatives of a plan are not available yet")
+    raise Unsupported("second derivatives of a plan require a supported forward-over-reverse rule")
 
 
 _linear.def_impl(_evaluate)
 _linear.def_abstract_eval(lambda *args, results, **options: results)
 mlir.register_lowering(_linear, mlir.lower_fun(_evaluate, multiple_results=True))
 ad.primitive_transposes[_linear] = _transpose
-ad.primitive_jvps[_linear] = _second_derivative
+ad.primitive_jvps[_linear] = _linear_jvp
 batching.primitive_batchers[_linear] = _batch
 
 

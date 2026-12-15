@@ -243,7 +243,11 @@ class Plan:
         object.__setattr__(self, "_rules_used", report.rules_used(self._assembled))
         object.__setattr__(self, "_methods", report.methods_used(self._assembled))
         object.__setattr__(
-            self, "_call", backend.implicit(self._primal, vjp=self._backward, jvp=self._tangent)
+            self,
+            "_call",
+            backend.implicit(
+                self._primal, vjp=self._backward, jvp=self._tangent, second=self._mixed
+            ),
         )
         self._prepare_binding()
 
@@ -686,6 +690,14 @@ class Plan:
             stages.append(StageTelemetry("execute", self._program.work, selected.seconds))
         return tuple(stages)
 
+    @cached_property
+    def _second(self):
+        return Reverse(self._assembled, self.backend, second=True)
+
+    def _mixed(self, *args):
+        with _diagnose_limits(self._assembled.graph):
+            return self._second.mixed(*args)
+
     def _backward(self, *args):
         with _diagnose_limits(self._assembled.graph):
             return self._reverse.backward(*args)
@@ -743,14 +755,17 @@ class Plan:
         )
 
     def explain(
-        self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
+        self,
+        *,
+        brief: bool = False,
+        derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
     ) -> str:
         """The rules chosen, as an indented tree, with the statement and source of
         each rule, the promises relied on, and the cost.
 
         Args:
             brief: Show only the tree.
-            derivative: ``"reverse"`` or ``"forward"`` to add the derivative
+            derivative: Show the ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``
                 program, compiled without executing arrays. Its factors are
                 retained from the primal plan.
 
@@ -773,8 +788,10 @@ class Plan:
         return self._explain(brief=brief, derivative=derivative)
 
     def _derivative_program(self, derivative):
+        if derivative in ("hvp", "hessian"):
+            return self._second.scalar_program
         if derivative not in (None, "reverse", "forward"):
-            raise ValueError('derivative must be "reverse", "forward", or None')
+            raise ValueError('derivative must be "reverse", "forward", "hvp", "hessian", or None')
         with _diagnose_limits(self._assembled.graph):
             if derivative == "reverse":
                 return self._reverse.scalar_program
@@ -805,8 +822,11 @@ class Plan:
             if derivative == "reverse"
             else "Forward mode"
         )
-        lines = ["Primal", primal, "", heading]
         engine = self._reverse if derivative == "reverse" else self._forward
+        if derivative in ("hvp", "hessian"):
+            engine = self._second
+            heading = f"{derivative.upper()} (mixed variation, slots {engine.floating})"
+        lines = ["Primal", primal, "", heading]
         assembled = self._assembled.working or self._assembled
         lines.extend(report.derivative_tree(assembled, program, engine.rules_used, names))
         from ..ir.program import column_loops
@@ -839,11 +859,13 @@ class Plan:
             f"{_promises_html(self.verified, self.relied_on)}</div>"
         )
 
-    def cost(self, *, derivative: Literal["reverse", "forward"] | None = None) -> Cost:
+    def cost(
+        self, *, derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None
+    ) -> Cost:
         """Flops, stored entries and depth per stage; see `stx.cost`.
 
         Args:
-            derivative: ``"reverse"`` or ``"forward"`` to add the derivative stages.
+            derivative: Price ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``.
 
         Examples:
             >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
@@ -858,7 +880,7 @@ class Plan:
         *,
         paths: Mapping[str, str] | None = None,
         labels: Mapping[str, str] | None = None,
-        derivative: Literal["reverse", "forward"] | None = None,
+        derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
     ) -> Cost:
         """The cost as a formula in the input sizes. `paths` gives a letter to the size
         of the operator at a path, as in `{"K.terms[0].factors[0]": "m"}`. A composite's
@@ -871,12 +893,26 @@ class Plan:
         ):
             raise TypeError("To name operands, use stx.cost(queries, names={A: 'm'}).")
         program = self._derivative_program(derivative)
+        stages = {}
+        if derivative in ("hvp", "hessian"):
+            n = sum(prod(self._program.inputs[i].shape) for i in self._second.floating)
+            count = n if derivative == "hessian" else 1
+            # One scalar cotangent contraction. Budget for a varying seed,
+            # including the first pullback of its tangent, even at a zero seed.
+            stages["gradient (estimate)"] = self._reverse.work
+            sweep = self._second.work + self._forward.program.work + self._reverse.work + Work(n, n)
+            stages["HVP sweeps (estimate)"] = Work(
+                count * sweep.flops, count * sweep.stored_entries, sweep.depth
+            )
+            if derivative == "hessian":
+                stages["Hessian output"] = Work(stored_entries=n * n)
         cost = report.cost(
             self._assembled,
             paths,
             labels=labels,
             derivative=program,
             mode=derivative,
+            stages=stages,
             derivative_work=self._reverse.work if derivative == "reverse" else None,
         )
         return replace(cost, joint=self.joint_cost) if self.joint_cost is not None else cost
@@ -1002,7 +1038,10 @@ class CompiledPlan:
         return self.plan._answer_queries(queries, call=self._call, batch_call=self._batch_call)
 
     def explain(
-        self, *, brief: bool = False, derivative: Literal["reverse", "forward"] | None = None
+        self,
+        *,
+        brief: bool = False,
+        derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
     ) -> str:
         """The explanation of the plan this compiled plan runs; see `Plan.explain`."""
         return self.plan.explain(brief=brief, derivative=derivative)

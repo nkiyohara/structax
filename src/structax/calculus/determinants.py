@@ -1,13 +1,22 @@
 """Log-determinant differentials from a family's fixed-operator variation."""
 
 from .. import kernels as k
+from ..errors import Unsupported
 from ..queries import LogAbsDet, LogDet, SLogDet
 from ..rules.core import Pullback, derivative, tangent
 from . import derivatives, tangents
 
 
 def determinant_rules(
-    operator_type, variation_at, *, module, name, statement, logdet_theorem, slogdet_theorem
+    operator_type,
+    variation_at,
+    *,
+    module,
+    name,
+    statement,
+    logdet_theorem,
+    slogdet_theorem,
+    mixed=None,
 ):
     """Specialize Jacobi's formula, preparing the fixed coefficients before applying d."""
 
@@ -15,8 +24,15 @@ def determinant_rules(
         return isinstance(query.operator, operator_type) and query.method is None
 
     def pair(query_type, prefix, reverse, forward, theorem):
-        def pullback(query, value, cotangent, *, original):
-            variation = variation_at(original.operator)
+        def pullback(query, value, cotangent, *, original, direction=None):
+            if direction is not None:
+                if query_type is SLogDet or mixed is None:
+                    raise Unsupported("second derivatives require a mixed determinant variation")
+                variation = mixed(
+                    original.operator, fixed=query.operator, direction=direction.operator
+                )
+            else:
+                variation = variation_at(original.operator)
             if query_type is not SLogDet:
                 return Pullback({}, lambda operator: cotangent * k.real(variation(operator)))
 

@@ -753,7 +753,7 @@ class JAX(Backend):
 
         return wrapped(*inputs)
 
-    def implicit(self, value, *, vjp, jvp=None, linearize_pullback=False):
+    def implicit(self, value, *, vjp, jvp=None, second=None, linearize_pullback=False):
         wrapped = jax.custom_jvp(value)
 
         @wrapped.defjvp
@@ -780,7 +780,24 @@ class JAX(Backend):
                 cotangent = _conjugate_cotangents(codomain.unpack(active))
                 return domain.pack(_conjugate_cotangents(vjp(args, result, cotangent)))
 
-            transpose.linearize_pullback = linearize_pullback
+            def curvature_at(residuals, changes, seeds):
+                args, result = unpack(residuals)
+                dx, _ = unpack(changes)
+                bars = _conjugate_cotangents(codomain.unpack(seeds))
+                return domain.pack(_conjugate_cotangents(second(args, result, bars, dx)))
+
+            def mixed(primals, directions):
+                residuals, seeds = primals
+                changes, dseeds = directions
+                curvature = curvature_at(residuals, changes, seeds)
+                # The incoming cotangent can itself vary, even at a zero seed.
+                propagated = transpose(residuals, dseeds)
+                return transpose(*primals), tuple(
+                    a + b for a, b in zip(curvature, propagated, strict=True)
+                )
+
+            tangent.mixed = curvature_at if second is not None else None
+            transpose.linearize_pullback = mixed if second is not None else linearize_pullback
             active = domain.pack(directions)
             avals = tuple(a for a in codomain.avals if a.dtype != jax.dtypes.float0)
             derivatives = (

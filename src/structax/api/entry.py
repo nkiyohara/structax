@@ -930,7 +930,7 @@ def explain(
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     brief: bool = False,
-    derivative: Literal["reverse", "forward"] | None = None,
+    derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
     verify_residuals: bool = True,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
@@ -950,7 +950,7 @@ def explain(
             `(object, name)` pairs when an object is unhashable.
         brief: Print the rule tree only, without rule statements, sources and
             promises.
-        derivative: ``"reverse"`` or ``"forward"`` to include the derivative
+        derivative: Show the ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``
             program, compiled without numerical execution.
         verify_residuals: Check each direct solve's backward error against the
             operator as written, with the test described for `compute`.
@@ -1016,7 +1016,7 @@ def cost(
     /,
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
-    derivative: Literal["reverse", "forward"] | None = None,
+    derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
     verify_residuals: bool = True,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
@@ -1033,7 +1033,7 @@ def cost(
         queries: A query, a tree of queries, or a `stx.batch`.
         names: Labels for operators and right-hand sides, as a mapping or as pairs,
             as in ``[(A, "m"), (b, "b")]``, when an object is unhashable.
-        derivative: ``"reverse"`` or ``"forward"`` to add the derivative stages,
+        derivative: Price ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``,
             compiled without execution. Reverse work uses the same three-times
             estimate as forward directional regions.
         verify_residuals: Count the residual checks of direct solves, as described
