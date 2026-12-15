@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from math import prod
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -106,7 +106,7 @@ class VerifiedRun:
     An output checked only for exact agreement has no bounds either.
     """
 
-    results: tuple[Result, ...]
+    results: tuple[Result[Any], ...]
     bounds: tuple[tuple[ColumnBounds | ProductBound | None, ...] | None, ...]
     fingerprint: str
 

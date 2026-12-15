@@ -245,7 +245,7 @@ def _bindings(program: Program, primitives: frozenset[str] = _PRIMITIVES):
 
 def _result(
     value: np.ndarray | tuple[np.ndarray, ...], status: np.ndarray, diagnostics: Diagnostics
-) -> Result:
+) -> Result[Any]:
     """Preserve the kernel's own diagnostics and per-column failure mask."""
     return Result(
         value,

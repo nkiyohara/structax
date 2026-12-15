@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, overload, runtime_checkable
+from typing import Any, Literal, Protocol, overload, runtime_checkable
 
 from ...api import Plan
 from ...errors import Unsupported
@@ -77,12 +77,12 @@ class Checked(Protocol):
         ...
 
     @overload
-    def results(self, query: Query, /) -> Result: ...
+    def results(self, query: Query, /) -> Result[Any]: ...
 
     @overload
-    def results(self, query: tuple[Query, ...], /) -> tuple[Result, ...]: ...
+    def results(self, query: tuple[Query, ...], /) -> tuple[Result[Any], ...]: ...
 
-    def results(self, query: Query | tuple[Query, ...], /) -> Result | tuple[Result, ...]:
+    def results(self, query: Query | tuple[Query, ...], /) -> Result[Any] | tuple[Result[Any], ...]:
         """Execute once. Return one result for a query and a tuple for a tuple."""
         answers = self.run(query).results
         return answers if isinstance(query, tuple) else answers[0]

@@ -7,7 +7,7 @@ are added to `lean.check` and get no class here.
 from collections.abc import Iterable
 from dataclasses import fields
 from pathlib import Path
-from typing import overload
+from typing import Any, overload
 
 import numpy as np
 
@@ -84,9 +84,9 @@ class CheckedPlan(_CheckedProgram):
     def results(self, query: Query, /) -> Result[np.ndarray]: ...
 
     @overload
-    def results(self, query: tuple[Query, ...], /) -> tuple[Result, ...]: ...
+    def results(self, query: tuple[Query, ...], /) -> tuple[Result[Any], ...]: ...
 
-    def results(self, query: Query | tuple[Query, ...], /) -> Result | tuple[Result, ...]:
+    def results(self, query: Query | tuple[Query, ...], /) -> Result[Any] | tuple[Result[Any], ...]:
         """Run the checked SSA once. Invalid columns return UNRESOLVED and NaN."""
         answers = self.run(query).results
         return answers if isinstance(query, tuple) else answers[0]
@@ -157,7 +157,7 @@ class CheckedActions(_actions.CheckedActions):
     ):
         _delegate(self, plan, lean_root=lean_root, timeout=timeout, evidence=evidence)
 
-    def results(self, query: Apply | tuple[Apply, ...], /) -> tuple[Result, ...]:
+    def results(self, query: Apply | tuple[Apply, ...], /) -> tuple[Result[Any], ...]:
         """Run the frozen program once. Always return a tuple in query order."""
         return self.run(query).results
 
@@ -220,7 +220,7 @@ class CheckedWoodburyPair(_woodbury.CheckedWoodburyPair):
 
     def results(
         self, queries: tuple[Apply, LogDet] | tuple[LogDet, Apply], /
-    ) -> tuple[Result, Result]:
+    ) -> tuple[Result[Any], Result[Any]]:
         """Run the checked SSA once. Return results and diagnostics in query order."""
         first, second = self.run(queries).results
         return first, second
