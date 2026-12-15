@@ -1,6 +1,8 @@
 """Mixed precision refinement for a stored real SPD coefficient."""
 
 from ... import kernels as k
+from ...calculus.derivatives import apply_pullback
+from ...calculus.tangents import apply_tangent
 from ...checks import within_tolerance
 from ...errors import Unsupported
 from ...ir import guard, require
@@ -10,7 +12,7 @@ from ...operators import Dense
 from ...properties import positive_definite
 from ...queries import Apply, promoted_working_dtype, working_precision
 from ...result import Status
-from ...rules.core import reduction, variation
+from ...rules.core import Pullback, derivative, reduction, tangent
 
 
 def _substitute(lower, rhs):
@@ -22,11 +24,17 @@ def _substitute(lower, rhs):
 _inverse = RetainedInverse(_substitute, ("lower",))
 
 
-def _correct(solve, matrix, rhs, corrections):
+def _checked_solve(solve, matrix, rhs, method):
+    """Check each solve against its own equation, including derivative right-hand sides."""
     result = solve(rhs)
-    for _ in range(corrections):
+    for _ in range(method.corrections):
         result = result + solve(rhs - matrix @ result)
-    return result
+    valid = require(
+        within_tolerance(matrix @ result, rhs, iteration_tolerance(method, rhs.dtype), method.atol),
+        Status.NOT_CONVERGED,
+        per_column=True,
+    )
+    return guard(result, valid)
 
 
 @reduction(
@@ -49,25 +57,45 @@ def refine(a: Dense, vector, method: IterativeRefinement):
     dtype = promoted_working_dtype(working, method.residual_dtype)
     matrix = k.astype(matrix, dtype=dtype)
     rhs = k.astype(vector, dtype=dtype)
-    x = _correct(solve, matrix, rhs, method.corrections)
-    valid = require(
-        within_tolerance(matrix @ x, rhs, iteration_tolerance(method, dtype), method.atol),
-        Status.NOT_CONVERGED,
-        per_column=True,
-    )
-    return guard(k.astype(x, dtype=working), valid)
+    return k.astype(_checked_solve(solve, matrix, rhs, method), dtype=working)
 
 
-@variation(Apply, producers=(refine,), theorem="Structax.Derivatives.apply_variation")
-def refinement_change(query, value, delta, *, held):
+@tangent(
+    Apply,
+    specializes=apply_tangent,
+    producers=(refine,),
+    proof="Structax.Derivatives.apply_variation",
+)
+def refinement_change(query, value, d, *, held):
     """Solve A dx = db - dA x without differentiating rounding or Cholesky."""
     a = query.operator.operand
-    da = delta.operator.operand
     dtype = promoted_working_dtype(value.dtype, query.method.residual_dtype)
     matrix = k.astype(a.in_orientation(a.matrix), dtype=dtype)
-    change = k.astype(da.in_orientation(da.matrix), dtype=dtype)
-    rhs = k.astype(delta.vector, dtype=dtype) - change @ k.astype(value, dtype=dtype)
-    return _correct(_inverse.bind(held), matrix, rhs, query.method.corrections)
+    change = k.astype(a.in_orientation(d.direction(a.matrix)), dtype=dtype)
+    rhs = k.astype(d.direction(query.vector), dtype=dtype) - change @ k.astype(value, dtype=dtype)
+    return _checked_solve(_inverse.bind(held), matrix, rhs, query.method)
 
 
-rules = (refine, refinement_change)
+@derivative(
+    Apply,
+    specializes=apply_pullback,
+    producers=(refine,),
+    proof="Structax.Derivatives.apply_pullback",
+)
+def refinement_pullback(query, value, cotangent, *, held):
+    """Solve the adjoint equation and check convergence for each cotangent column."""
+    a = query.operator.operand
+    dtype = promoted_working_dtype(value.dtype, query.method.residual_dtype)
+    matrix = k.astype(a.in_orientation(a.matrix), dtype=dtype)
+    rhs = k.astype(cotangent, dtype=dtype)
+    dual = _checked_solve(_inverse.bind(held), matrix.T, rhs, query.method)
+
+    def scalar(operator):
+        da = operator.operand
+        change = k.astype(da.in_orientation(da.matrix), dtype=dtype)
+        return -k.sum(dual * (change @ k.astype(value, dtype=dtype)))
+
+    return Pullback({"vector": dual}, scalar)
+
+
+rules = (refine, refinement_change, refinement_pullback)

@@ -152,7 +152,6 @@ def rules_page():
         "fact": "Infers a property",
         "derivative": "Gives the cotangent of a query",
         "tangent": "Gives the tangent of a query",
-        "variation": "Gives a linear variation and its transpose",
     }
     assert kinds.keys() == meaning.keys()
     for kind in meaning:

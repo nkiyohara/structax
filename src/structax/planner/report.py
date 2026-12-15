@@ -1082,7 +1082,7 @@ def precision(assembled: Assembled) -> tuple[Precision, ...]:
             if form in working.requested_forms:
                 positions.update(working.forms[form][1])
         factors = {
-            str(v.dtype)
+            v.dtype
             for j in positions
             for v in components(program.results[j].value)
             if getattr(v.dtype, "kind", None) in ("f", "c")
@@ -1092,13 +1092,14 @@ def precision(assembled: Assembled) -> tuple[Precision, ...]:
         assumptions = []
         if checked or approximate:
             floor = getattr(query.method, "residual_dtype", None)
-            residual = str(promoted_working_dtype(components(result.value)[0].dtype, floor))
+            dtype = promoted_working_dtype(components(result.value)[0].dtype, floor)
+            residual = str(dtype)
             assumptions.append("A residual test alone gives no forward error bound.")
-        if approximate:
-            assumptions.append("A low-precision factor alone gives no bound on the answer.")
+            if approximate and any(f.itemsize < dtype.itemsize for f in factors):
+                assumptions.append("A low-precision factor alone gives no bound on the answer.")
         inventory.append(
             Precision(
-                tuple(sorted(factors)),
+                tuple(sorted(map(str, factors))),
                 dtypes(result.value),
                 residual,
                 dtypes(assembled.program.results[i].value),

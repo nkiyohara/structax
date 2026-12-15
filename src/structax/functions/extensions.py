@@ -150,8 +150,6 @@ PROVIDER = Provider(
     "examples.extensions",
     2,
     (log_pdet_svd, covariance_change, projected_exponential),
-    codecs=Codecs(
-        plan_types=(LogPDet, ExpAction, IntervalIndicator, SCALAR_DESCRIPTOR)
-    ),
+    codecs=Codecs(plan_types=(LogPDet, ExpAction, IntervalIndicator, SCALAR_DESCRIPTOR)),
     requires=(("structax.functions", 1), ("families.dense", 1)),
 )

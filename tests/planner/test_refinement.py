@@ -150,3 +150,62 @@ def test_cached_factors_preserve_aliases(name):
     assert aliases["again"] is a
     np.testing.assert_array_equal(a, 2 * np.eye(2))
     np.testing.assert_array_equal(b, 2 * (np.eye(2) + 1))
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_refinement_derivatives_check_their_own_rhs(verify):
+    with jax.enable_x64(), stx.use_backend("jax"):
+        b = jnp.ones(2)
+        g = jnp.array([1.0, -1.0])
+
+        def solve(a, rhs):
+            return stx.compute(_solve(a, rhs), verify_residuals=verify)
+
+        def gradients(a):
+            return jax.grad(lambda a, rhs: g @ solve(a, rhs), (0, 1))(a, b)
+
+        d = 3e-8
+        hard = jnp.array([[1.0, 1 - d], [1 - d, 1.0]])
+        assert stx.results(_solve(hard, b), verify_residuals=verify).ok
+        da, db = gradients(hard)
+        _, dx = jax.jvp(lambda rhs: solve(hard, rhs), (b,), (g,))
+        assert jnp.isnan(db).all()
+        assert jnp.isnan(da).all()
+        assert jnp.isnan(dx).all()
+
+        easy = jnp.array([[2.0, 0.25], [0.25, 3.0]])
+        da, db = gradients(easy)
+        _, dx = jax.jvp(lambda rhs: solve(easy, rhs), (b,), (g,))
+        dual = jnp.linalg.solve(easy.T, g)
+        np.testing.assert_allclose(db, dual, rtol=1e-10)
+        np.testing.assert_allclose(da, -jnp.outer(dual, jnp.linalg.solve(easy, b)), rtol=1e-10)
+        np.testing.assert_allclose(dx, jnp.linalg.solve(easy, g), rtol=1e-10)
+
+
+def test_refinement_derivative_column_isolation():
+    with jax.enable_x64(), stx.use_backend("jax"):
+        d = 3e-8
+        # The first seed lies entirely in an exactly solvable diagonal block.
+        a = jnp.array([[1.0, 1 - d, 0.0], [1 - d, 1.0, 0.0], [0.0, 0.0, 4.0]])
+        b = jnp.ones((3, 2))
+        seeds = jnp.array([[0.0, 1.0], [0.0, -1.0], [1.0, 0.0]])
+
+        def solve(rhs):
+            return stx.compute(_solve(a, rhs))
+
+        answer, pullback = jax.vjp(solve, b)
+        assert jnp.isfinite(answer).all()
+        (db,) = pullback(seeds)
+        _, dx = jax.jvp(solve, (b,), (seeds,))
+        for change in (db, dx):
+            assert jnp.isnan(change[:, 1]).all()
+            np.testing.assert_array_equal(change[:, 0], [0.0, 0.0, 0.25])
+
+
+def test_equal_precision_factor_evidence():
+    with stx.use_backend("numpy"):
+        plan = stx.plan(_solve(np.eye(2), np.ones(2), factor_dtype="float64"))
+        (entry,) = plan.precision
+        assert entry.factor_dtype == entry.residual_dtype == "float64"
+        assert not any("low-precision factor" in text for text in entry.assumptions)
+        assert any("residual test" in text for text in entry.assumptions)

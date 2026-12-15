@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 939 default rules. The 6 automatic
+Structax has 940 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 925 cite one of the
+Lean 4 theorems. Of these, 926 cite one of the
 676 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -19,9 +19,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `factorization` | 120 | Computes an equal operator of a named form |
 | `reduction` | 440 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 94 | Gives the cotangent of a query |
-| `tangent` | 91 | Gives the tangent of a query |
-| `variation` | 1 | Gives a linear variation and its transpose |
+| `derivative` | 95 | Gives the cotangent of a query |
+| `tangent` | 92 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -425,8 +424,9 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `refinement_pullback` | derivative | Solve the adjoint equation and check convergence for each cotangent column. | `Structax.Derivatives.apply_pullback` |
 | `refine` | reduction | Use widened residuals and one retained Cholesky factor for every correction. | `Structax.KrylovSolvers.chebyshev_residual_identity` |
-| `refinement_change` | variation | Solve A dx = db - dA x without differentiating rounding or Cholesky. | `Structax.Derivatives.apply_variation` |
+| `refinement_change` | tangent | Solve A dx = db - dA x without differentiating rounding or Cholesky. | `Structax.Derivatives.apply_variation` |
 
 ## `structax.families.dense.updates`
 
