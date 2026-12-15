@@ -30,6 +30,7 @@ from ..queries import (
     LeastSquares,
     LogAbsDet,
     LogDet,
+    LogPDet,
     QuadraticForm,
     Sample,
     SingularValues,
@@ -49,6 +50,7 @@ from .derivatives import (
     fixed_solve_operator,
     has_nested_action,
     jacobi_variation,
+    log_pdet_variation,
     matrix_subquery,
     needs_composed_variation,
     operator_variation,
@@ -483,6 +485,13 @@ def svdvals_tangent(query: SingularValues, value: Array, d: Differential, *, hel
     return guard(changes, status)
 
 
+@tangent(LogPDet, proof="Structax.PseudoDet.log_pdet_differential")
+def log_pdet_tangent(query: LogPDet, value: Array, d: Differential) -> Array:
+    """d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held."""
+    variation = log_pdet_variation(query)
+    return d(lambda q: variation(q.operator))
+
+
 @tangent(
     Eigenvalues,
     proof="Structax.Derivatives.eigvals",
@@ -525,6 +534,7 @@ rules = (
     lstsq_tangent,
     pseudoinverse_tangent,
     null_space_tangent,
+    log_pdet_tangent,
     svdvals_tangent,
     eigvals_tangent,
 )

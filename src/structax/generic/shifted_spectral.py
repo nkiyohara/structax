@@ -6,6 +6,7 @@ from .. import checks, kernels
 from ..backends import register_kinds
 from ..calculus.factorizations import separate_with_identity
 from ..calculus.matrix import matrix_array
+from ..calculus.spectral import rank_mask
 from ..calculus.structured import identity_family, shared_basis_forms
 from ..errors import Unsupported
 from ..ir import ask, guard, measure, require
@@ -53,7 +54,6 @@ from ..rules.core import (
     tangent,
 )
 from ..rules.forwarding import as_original
-from . import spectral
 
 _STRANG = "G. Strang, The discrete cosine transform, SIAM Review 41 (1999), 135–147"
 _JEGERLEHNER = "B. Jegerlehner, Krylov space solvers for shifted linear systems, hep-lat/9612014"
@@ -131,7 +131,7 @@ def least_squares_in_eigenbasis(a: Operator, forms, vector: Array, rtol, rank):
     if unitary not in properties_of(basis):
         raise Unsupported("this least-squares reduction needs a unitary eigenbasis")
     values = ask(diagonal(middle))
-    keep, statuses = spectral._rank_mask(a, kernels.abs(values), rtol, rank)
+    keep, statuses = rank_mask(a, kernels.abs(values), rtol, rank)
     safe = kernels.where(keep, values, 1)
     inverse = kernels.where(keep, 1 / safe, 0)
     coordinates = ask(apply(basis.H, vector), per_column=True)

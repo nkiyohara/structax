@@ -18,6 +18,7 @@ from ..operators import (
     Zero,
     dense,
     guard_operator,
+    identity,
     inv,
     null_space,
     pinv,
@@ -37,6 +38,7 @@ from ._common import (
     _vector,
     _worst,
 )
+from ._support import AffineSupport, check_zero_image
 from .geometry import _geometry_root
 
 if TYPE_CHECKING:
@@ -67,7 +69,9 @@ def condition(
         if rank is not None:
             raise ValueError("rank applies only to noiseless conditioning")
         if model._support is not None:
-            raise ValueError("noisy conditioning requires a positive definite prior")
+            return _condition_coordinates(
+                model, model._support, observation, y, noise, noise_precision
+            )
         prior, status = model._checked_prior()
         return _condition_noisy(prior, observation, y, noise, noise_precision, status)
     if status is None:
@@ -121,6 +125,42 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
     if status is not None:
         operator = guard_operator(operator, status, origin="Gaussian conditioning")
     return _replace(model, operator=operator, _parameter=linear, _form="canonical")
+
+
+def _condition_coordinates(
+    model: Gaussian, support: AffineSupport, observation, y, noise, noise_precision
+):
+    """Condition the coordinates z of a singular prior x = μ + B z, then map them back.
+
+    The coordinates are standard normal and are observed through H B, so their
+    posterior precision I + (H B)ᴴ N⁻¹ H B is positive definite even where the prior
+    covariance is not (`Structax.PseudoDet.condition_coordinates`). A posterior draw
+    stays in μ + range(B), and the posterior factor B L⁻ᴴ has exactly r columns.
+    """
+    # Rounding in redundant columns would outweigh the support of a precise posterior.
+    factor, parts = support.reduced(model._compute)
+    mean = model.mean.results()
+    predicted = model._compute(apply(observation, mean.value))
+    observed, predicted_value = _align_outputs(y, predicted.value)
+    residual = observed - predicted_value
+    width, dtype = factor.shape[1], working_precision(factor, residual)
+    coordinates = _replace(
+        model,
+        operator=_positive_operator(identity(width, dtype=dtype)),
+        _parameter=_result(kernels.zeros((width,), dtype=dtype, like=residual)),
+        _form="canonical",
+        _support=None,
+    )
+    innovation = _result(residual, mean, predicted, *parts)
+    posterior = _condition_noisy(
+        coordinates, observation @ factor, innovation.value, noise, noise_precision, None
+    )
+    # Form the r × r precision. Its eigenvalues are at least one, so Cholesky is stable,
+    # while eliminating through a precise observation would cancel.
+    state = posterior.to_dense_precision().factor()
+    updated = pushforward(state, factor, mean.value, rank=support.rank)
+    location = updated._parameter_result()
+    return _replace(updated, _parameter=_result(location.value, location, innovation))
 
 
 def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank):
@@ -195,11 +235,11 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
         prior, empty = _align_outputs(mean.value, observed.value)
         zero = kernels.sum(empty, axis=0)
         location = _result(prior + zero, mean, observed, *root_parts)
-        return model._with_support(basis, location, model.rank)
+        return model._with_support(AffineSupport(basis, model.rank), location)
     buffer = model._compute(dense_entries(design))
     materialized = dense(buffer.value)
     if rank == 0 and basis.shape[1]:
-        root_parts += model._check_zero_image(observation, basis, buffer)
+        root_parts += check_zero_image(model._compute, observation, basis, buffer)
         materialized = Zero(design.shape, design.dtype)
     inverse = pinv(materialized, rank=rank)
     centered = mean.value
@@ -256,7 +296,7 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
         support = basis @ projector
     if model.verify_residuals:
         parts += _verify_exact(model, observation, updated, target, buffer.value, projector, rtol)
-    return model._with_support(support, _result(updated, *parts), remaining)
+    return model._with_support(AffineSupport(support, remaining), _result(updated, *parts))
 
 
 def _verify_exact(model: Gaussian, observation, updated, target, design, projector, rtol):
@@ -325,17 +365,15 @@ def pushforward(
         rank = min(operator.shape[0], model.rank) if rank is None else rank
         if rank > model.rank:
             raise ValueError("image rank cannot exceed the prior rank")
-        image = operator @ basis
-        pinv(image, rank=rank)  # Validate rank even on the zero-column path.
+        support = AffineSupport(operator @ basis, rank)
         if rank == 0:
-            if model.rank and image.shape[0]:
-                parts += model._check_zero_image(
-                    operator, basis, model._compute(dense_entries(image))
-                )
-            image = Zero((operator.shape[0], 0), image.dtype)
+            if model.rank and operator.shape[0]:
+                image = model._compute(dense_entries(support.factor))
+                parts += check_zero_image(model._compute, operator, basis, image)
+            support = AffineSupport(Zero((operator.shape[0], 0), support.factor.dtype), 0)
         else:
-            parts += (model._validate_support(image, rank, location.value),)
-        return model._with_support(image, _result(location.value, location, *parts), rank)
+            parts += (model._compute(support.rank_query(location.value)),)
+        return model._with_support(support, _result(location.value, location, *parts))
     return _replace(
         model,
         operator=_positive_operator(operator @ model._covariance @ operator.H),
@@ -378,7 +416,6 @@ def predict(
         _parameter=_result(location.value, location, status=status),
         _form="covariance",
         _support=None,
-        _rank=None,
     )
 
 

@@ -194,6 +194,7 @@ if TYPE_CHECKING:
         eigvals,
         entries,
         inertia,
+        log_pdet,
         logabsdet,
         logdet,
         lstsq,
@@ -311,7 +312,8 @@ _EXPORTS = {
         (
             lambda: _import_module(".queries", __name__),
             "Query apply solve lstsq shifted_solves quadratic_form dense_entries entries "
-            "diagonal trace norm cond rcond logdet logabsdet slogdet det_polynomial inertia "
+            "diagonal trace norm cond rcond logdet logabsdet slogdet log_pdet "
+            "det_polynomial inertia "
             "sqrt_factor sample eigvals svdvals",
         ),
         (lambda: _import_module(".result", __name__), "Status"),
@@ -451,7 +453,7 @@ __all__ = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (32)
+    # 5. Queries (33)
     "Query",
     "apply",
     "solve",
@@ -469,6 +471,7 @@ __all__ = [
     "logdet",
     "logabsdet",
     "slogdet",
+    "log_pdet",
     "det_polynomial",
     "inertia",
     "sqrt_factor",

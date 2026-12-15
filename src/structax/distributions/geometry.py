@@ -36,6 +36,7 @@ from ..queries import (
     Sample,
     apply,
     dense_entries,
+    log_pdet,
     logdet,
     quadratic_form,
     sample,
@@ -60,6 +61,7 @@ from ._common import (
     _unmeasured,
     _worst,
 )
+from ._support import AffineSupport, equal_supports, squared_length
 
 if TYPE_CHECKING:
     from .gaussian import Gaussian
@@ -235,7 +237,7 @@ def _geometry_diagonal(model: Gaussian, like, *, scalar_dtype=None):
 
 def _geometry_root(model: Gaussian, like):
     if model._support is not None:
-        return model._support, ()
+        return model._support.factor, ()
     diagonal = _geometry_diagonal(model, like)
     if diagonal is not None:
         value = kernels.where(diagonal.ok, diagonal.value, 1)
@@ -359,6 +361,8 @@ def kl_divergence(model: Gaussian, other: Gaussian, *, key=None) -> Any:
     first, second = model.mean.results(), other.mean.results()
     first_mean, second_mean = _align_outputs(first.value, second.value)
     difference = second_mean - first_mean
+    if model._support is not None or other._support is not None:
+        return _support_divergence(model, other, first, second, difference)
     tr, quadratic, ld1 = model._compute(
         (
             trace(other._precision @ model._covariance),
@@ -380,6 +384,51 @@ def kl_divergence(model: Gaussian, other: Gaussian, *, key=None) -> Any:
             answer.diagnostics,
             standard_error=error if _unmeasured(error) else scale * error,
         ),
+    )
+
+
+def _support_divergence(model: Gaussian, other: Gaussian, first, second, difference):
+    """KL on a common affine support, from the two covariance factors.
+
+    It is ½ (‖B₂⁺ B₁‖² + ‖B₂⁺ (μ₂ − μ₁)‖² − r + log pdet Σ₂ − log pdet Σ₁), with the
+    Frobenius norm. Laws on different supports have infinite divergence.
+    """
+    if model.rank != other.rank:
+        raise ValueError(
+            "KL requires equal affine supports, but the covariance ranks are "
+            f"{model.rank} and {other.rank}; the divergence is infinite"
+        )
+    rank = model.rank
+    left, left_parts = _geometry_root(model, first.value)
+    right, right_parts = _geometry_root(other, second.value)
+    source, target = AffineSupport(left, rank), AffineSupport(right, rank)
+    queries = target.density_queries(difference)
+    if rank:
+        queries += (
+            log_pdet(source.factor, rank=rank),
+            dense_entries(target.inverse @ source.factor),
+        )
+    answers = model._compute(queries)
+    coordinates, outside = answers[:2]
+    member = target.membership(
+        coordinates,
+        outside,
+        kernels.maximum(column_norm(first.value), column_norm(second.value)),
+        origin="mean in the affine support",
+    )
+    quadratic = squared_length(coordinates.value, axis=0)
+    value = quadratic
+    if rank:
+        second_volume, first_volume, ratio = answers[2:]
+        spread = squared_length(ratio.value)
+        value = spread + quadratic - rank + second_volume.value - first_volume.value
+    parts = (
+        replace(part, status=_worst(part.status), status_axes=())
+        for part in (*answers[2:], *equal_supports(model._compute, source, target))
+    )
+    return _result(
+        value * (1 if model._complex() else 0.5),
+        *(first, second, *left_parts, *right_parts, coordinates, outside, member, *parts),
     )
 
 

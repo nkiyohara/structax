@@ -2,10 +2,9 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from functools import reduce
 from math import log, pi
 from numbers import Real
-from operator import index, matmul
+from operator import index
 from typing import Any, Literal, Self
 
 import numpy as np
@@ -16,8 +15,8 @@ from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..backends import canonical_dtype, register_kinds
-from ..checks import relation_tolerance
+from ..backends import register_kinds
+from ..checks import column_norm
 from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
@@ -28,16 +27,13 @@ from ..operators import (
     Diagonal,
     Factored,
     Inverse,
-    NullSpace,
     Operator,
-    Product,
     dense,
     diag,
     guard_operator,
     identity,
     inv,
     operators_in,
-    pinv,
 )
 from ..operators.positive_scalars import PositiveScalar
 from ..properties import assume, positive_definite, positive_semidefinite
@@ -72,7 +68,6 @@ from ._common import (
     _place_events,
     _positive_operator,
     _replace,
-    _residual_result,
     _result,
     _sample_axis,
     _shift_columns,
@@ -80,6 +75,7 @@ from ._common import (
     _vector,
     _worst,
 )
+from ._support import AffineSupport, squared_length
 
 _STOCHASTIC = (SLQ, Hutchinson, HutchPP, XTrace, XDiag)
 
@@ -111,7 +107,8 @@ class Gaussian(PyTreeNode):
     """A Gaussian with positive definite covariance or an explicit affine support.
 
     `from_covariance` and `from_precision` promise positive definiteness.
-    `from_low_rank` specifies a covariance factor and its static rank.
+    `from_low_rank` gives a covariance factor B and its exact rank r. The law then
+    lives on the affine support μ + range(B), and needs O(n r) storage.
     Events occupy axis 0 by default. Use `event_axis=-1` for row-oriented inputs.
     Samples hold their events on the same axis, so `log_prob(sample(...))` reads
     each draw as one event.
@@ -143,8 +140,7 @@ class Gaussian(PyTreeNode):
     verify_residuals: bool = static(default=True)
     method: Method | Mapping[type[Query], Method] | None = None
     event_axis: int = static(default=0)
-    _support: Operator | None = None
-    _rank: int | None = static(default=None)
+    _support: AffineSupport | None = None
 
     def __init__(self):
         raise TypeError(
@@ -185,7 +181,6 @@ class Gaussian(PyTreeNode):
             "method": method,
             "event_axis": index(event_axis),
             "_support": None,
-            "_rank": None,
         }.items():
             object.__setattr__(result, name, value)
         return result
@@ -260,9 +255,9 @@ class Gaussian(PyTreeNode):
     @classmethod
     def from_low_rank(
         cls,
-        mean,
         factor,
         *,
+        mean=None,
         rank: int | None = None,
         limits: Limits = Limits(),
         errors="nan",
@@ -271,19 +266,42 @@ class Gaussian(PyTreeNode):
         event_axis: int = 0,
         rules=None,
     ) -> "Gaussian":
-        """Construct the law of `mean + factor @ z` for standard normal `z`.
+        """The law of μ + B z for a standard normal z, which may be singular.
 
-        The factor can be an array or an operator. `rank` promises its exact
-        rank and defaults to the smaller factor dimension. An empty factor
-        represents a point mass. `mean=None` uses the zero vector.
+        Its covariance B Bᴴ is never formed or regularized. `log_prob` is the density
+        on the affine support μ + range(B), and is `VIOLATED` at an event outside it.
+
+        Args:
+            factor: The n × k factor B, an array or an operator. Its columns may be
+                redundant. An empty factor gives a point mass.
+            mean: The mean μ, of length n. Defaults to zero.
+            rank: The exact rank of B. Defaults to min(n, k). A factor of any other
+                numerical rank is `VIOLATED`, or `UNRESOLVED` when rounding hides it.
+            limits: Resource limits for the plans of this law.
+            errors: ``"nan"`` or ``"raise"``.
+            verify_residuals: Whether to measure residuals.
+            working_dtype: A working dtype for the plans.
+            event_axis: The axis that holds each event.
+            rules: A rule library. Defaults to the built-in one.
+
+        Returns:
+            The `Gaussian`.
+
+        Examples:
+            >>> from structax.distributions import Gaussian
+            >>> law = Gaussian.from_low_rank(np.array([[3.0], [4.0]]))
+            >>> print(f"{float(law.log_prob(np.array([3.0, 4.0]))):.4f}")
+            -3.0284
+            >>> print(law.log_prob.results(np.array([4.0, -3.0])).status_name)
+            VIOLATED
         """
         basis = factor if isinstance(factor, Operator) else dense(_array(factor))
         if working_dtype is not None:
             limits = replace(limits, working_dtype=working_dtype)
-        parameter = None if mean is None else _vector(mean, basis.shape[0])
+        support = AffineSupport(basis, min(basis.shape) if rank is None else rank)
         model = cls._create(
-            basis @ basis.H,
-            parameter,
+            support.covariance,
+            None if mean is None else _vector(mean, basis.shape[0]),
             "covariance",
             limits,
             errors=errors,
@@ -291,20 +309,19 @@ class Gaussian(PyTreeNode):
             event_axis=event_axis,
             rules=rules,
         )
-        rank = min(basis.shape) if rank is None else rank
-        parameter = model._parameter_result()
-        validation = model._validate_support(basis, rank, parameter.value)
-        return model._with_support(basis, _result(parameter.value, parameter, validation), rank)
+        location = model._parameter_result()
+        validation = model._compute(support.rank_query(location.value))
+        return model._with_support(support, _result(location.value, location, validation))
 
     @property
     def rank(self) -> int:
         """Covariance rank, fixed across transformed evaluations."""
-        return self.operator.shape[0] if self._rank is None else self._rank
+        return self.operator.shape[0] if self._support is None else self._support.rank
 
     @property
     def support_factor(self) -> Operator | None:
         """The explicit affine-support factor, when the law was built in that form."""
-        return self._support
+        return None if self._support is None else self._support.factor
 
     @property
     def status(self):
@@ -319,19 +336,13 @@ class Gaussian(PyTreeNode):
             return cov
         return guard_operator(cov, _worst(self.status), origin="Gaussian affine support")
 
-    def _validate_support(self, basis, rank, like):
-        inverse = pinv(basis, rank=rank)
-        zero = kernels.zeros((basis.shape[0],), dtype=like.dtype, like=like)
-        return self._compute(apply(inverse, zero))
-
-    def _with_support(self, basis, location, rank):
+    def _with_support(self, support, location):
         return _replace(
             self,
-            operator=assume(basis @ basis.H, positive_semidefinite),
+            operator=support.covariance,
             _parameter=location,
             _form="covariance",
-            _support=basis,
-            _rank=int(rank),
+            _support=support,
             method=None,
         )
 
@@ -484,7 +495,7 @@ class Gaussian(PyTreeNode):
         location = linear @ self._covariance if self._form == "canonical" else linear
         spread = quadratic @ linear @ self._covariance @ linear.H
         if self._support is not None:
-            image = linear @ self._support
+            image = linear @ self._support.factor
             spread = image.H @ quadratic @ image
         queries = (
             apply(location, parameter.value),
@@ -513,6 +524,8 @@ class Gaussian(PyTreeNode):
         return _result(value, *parts)
 
     def _density_queries(self, x, parameter, batch):
+        if self._support is not None:
+            return self._support.density_queries(x - _shift_columns(parameter.value, x, batch))
         determinant = logdet(self.operator)
         if self._form == "canonical":
             return self._mean_query(parameter), apply(self.operator, x), determinant
@@ -520,7 +533,12 @@ class Gaussian(PyTreeNode):
         return quadratic_form(self._precision, centered), determinant
 
     def log_prob_terms(self, x, *, event_axis: int | None = None, key=None) -> tuple[Query, ...]:
-        """Queries for column events; an explicit event axis overrides the default."""
+        """The queries of `log_prob`, for column events, to plan with others.
+
+        They are a quadratic form and a log determinant. On an affine support B they
+        are B⁺ c, the part of c outside range(B), and log pdet(B Bᴴ), where c is the
+        event less the mean. An explicit event axis overrides the default.
+        """
         x, batch = _columns(
             x, self.operator.shape[0], self.event_axis if event_axis is None else event_axis
         )
@@ -533,7 +551,19 @@ class Gaussian(PyTreeNode):
         parameter = self._parameter_result()
         queries = self._density_queries(x, parameter, batch)
         answers = self._compute(queries, key=key)
-        if self._form == "canonical":
+        if self._support is not None:
+            coordinates, outside = answers[:2]
+            determinant = self._support.log_volume(answers)
+            location = _shift_columns(parameter.value, x, batch)
+            member = self._support.membership(
+                coordinates,
+                outside,
+                kernels.maximum(column_norm(x), column_norm(location)),
+                origin="affine support membership",
+            )
+            quadratic = squared_length(coordinates.value, axis=0)
+            answers = coordinates, outside, member, determinant
+        elif self._form == "canonical":
             mean, action, determinant = answers
             centered = x - _shift_columns(mean.value, x, batch)
             residual = action.value - _shift_columns(parameter.value, x, batch)
@@ -553,6 +583,12 @@ class Gaussian(PyTreeNode):
     ) -> Result[Any]:
         """The log density of each event: real, or circularly symmetric complex.
 
+        On an affine support of rank r the density is taken with respect to Lebesgue
+        measure on the support:
+        −½ (‖B⁺ (x − μ)‖² + log pdet(B Bᴴ) + r log 2π). An event outside the support
+        has density zero. Its value is NaN with status `VIOLATED`, or `UNRESOLVED`
+        when rounding leaves the membership undecided.
+
         Args:
             x: Events of length n on `event_axis`, with any other axes as batch
                 axes, such as ``(n,)``, ``(n, k)`` or, with ``event_axis=-1``,
@@ -568,7 +604,7 @@ class Gaussian(PyTreeNode):
         quadratic, magnitude, parts, batch = self._density_terms(x, event_axis, key=key)
         complex_ = self._complex(x)
         value = -(1 if complex_ else 0.5) * (
-            quadratic + magnitude + self.operator.shape[0] * log(pi if complex_ else 2 * pi)
+            quadratic + magnitude + self.rank * log(pi if complex_ else 2 * pi)
         )
         return _density_result(value, parts, batch, 1 if complex_ else 0.5)
 
@@ -605,37 +641,6 @@ class Gaussian(PyTreeNode):
             if status is not None:
                 return _replace(self, operator=operator), status
         return self, None
-
-    def _check_zero_image(self, observation, basis, image):
-        observed_bound, basis_bound = observation.norm_bound(), basis.norm_bound()
-        dtype = image.value.dtype
-        values = image.value
-        parts = (image,)
-        if observed_bound is not None and basis_bound is not None:
-            reference = basis_bound * kernels.ones((1, basis.shape[1]), dtype=dtype, like=values)
-        elif isinstance(basis, Product) and isinstance(basis.factors[-1], NullSpace):
-            # For a solved root the coefficient may not give a norm bound.
-            # The unprojected design still gives a scale for this contraction.
-            root = reduce(matmul, basis.factors[:-1])
-            unprojected = self._compute(dense_entries(observation @ root))
-            parts += (unprojected,)
-            values, reference = values.reshape(-1), unprojected.value.reshape(-1)
-            observed_bound = 1
-        else:
-            # With no norm bound the zero-rank promise requires a resolved zero.
-            reference = values
-            observed_bound = 0
-        residual = _residual_result(
-            values,
-            reference,
-            None,
-            observed_bound,
-            relation_tolerance(max(1, *image.value.shape), canonical_dtype(image.value)),
-            origin="zero-rank image",
-            outside=Status.VIOLATED,
-            whole=True,
-        )
-        return (*parts, residual)
 
     def _noise(self, rows, like, noise, noise_precision):
         if (noise is None) == (noise_precision is None):
@@ -711,12 +716,12 @@ class Gaussian(PyTreeNode):
                 raise ValueError("affine-support sampling uses the covariance factor directly")
             if num_samples is not None and num_samples < 0:
                 raise ValueError("num_samples must be nonnegative")
-            width = self._support.shape[1]
+            width = self._support.factor.shape[1]
             shape = (width,) if draws is None else (width, draws)
             noise = kernels.normal(
                 key, shape=shape, dtype=working_precision(self.operator, parameter.value)
             )
-            draw = self._compute(apply(self._support, noise))
+            draw = self._compute(apply(self._support.factor, noise))
             return parameter.value, draw, (parameter,)
         covariance = self._covariance
         # A complex mean on a real covariance still denotes a circular complex law.
@@ -775,7 +780,7 @@ class Gaussian(PyTreeNode):
     ) -> Self:
         """Condition on a linear observation y = H x + ε.
 
-        With noise, the prior must be positive definite and the posterior is too.
+        With noise, the posterior keeps the rank and the support of the prior.
         With neither `noise` nor `noise_precision`, the observation is exact: the
         posterior lies on the affine support H x = y. That path forms the
         rectangular observation design within the model's limits and checks

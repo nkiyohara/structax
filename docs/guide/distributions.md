@@ -209,6 +209,76 @@ print(np.round(np.asarray(draws.sum(axis=0)), 12), np.round(float(posterior.mean
 [1. 1. 1. 1.] 1.0
 ```
 
+## Singular covariances
+
+`Gaussian.from_low_rank(B, mean=mu, rank=r)` is the law of $\mu + B z$ for a standard
+normal $z$. Its covariance $B B^{\mathsf H}$ has rank $r$, which may be less than the
+dimension $n$, and the law lives on the affine support $\mu + \operatorname{range}(B)$.
+Structax adds no jitter. The density is taken on the support:
+
+$$
+\log p(x) = -\tfrac12 \left( \lVert B^{+}(x - \mu) \rVert^2
+  + \log \operatorname{pdet}(B B^{\mathsf H}) + r \log 2\pi \right).
+$$
+
+The pseudoinverse, the log pseudo-determinant and the membership test share one thin
+SVD of $B$, so neither the $n \times n$ covariance nor $B^{\mathsf H} B$ is formed. The
+columns of $B$ may be redundant and its singular values may repeat. `rank` is a promise
+that `B` has exactly that rank, and it defaults to the smaller dimension of `B`.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+from structax.distributions import Gaussian
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(7)
+n, r = 100, 3
+B = jnp.asarray(rng.standard_normal((n, r)) @ rng.standard_normal((r, 5)))  # 5 columns, rank 3
+law = Gaussian.from_low_rank(B, mean=jnp.ones(n), rank=r)
+
+x = law.sample(jax.random.key(0))
+inside, outside = law.log_prob.results(x), law.log_prob.results(x.at[0].add(1e-3))
+print(inside.status_name, outside.status_name, outside.value)
+
+H = stx.dense(jnp.asarray(rng.standard_normal((4, n))))
+posterior = law.condition(H, jnp.zeros(4), noise=0.1)
+print(posterior.rank, posterior.support_factor.shape)
+```
+
+```text
+OK VIOLATED nan
+3 (100, 3)
+```
+
+??? success "Checked against the density in support coordinates"
+
+    ```python
+    U = np.linalg.svd(np.asarray(B))[0][:, :r]
+    c, S = U.T @ (np.asarray(x) - 1), U.T @ np.asarray(B @ B.T) @ U
+    reference = -0.5 * (c @ np.linalg.solve(S, c) + np.linalg.slogdet(S)[1] + r * np.log(2 * np.pi))
+    np.testing.assert_allclose(inside.value, reference, rtol=1e-10)
+    ```
+
+A point outside the support has density zero. Its log density is not a finite number, so
+the value is NaN with status `VIOLATED`. Rounding can leave the question open when $B$ is
+ill conditioned; the status is then `UNRESOLVED`. Other events of the same batch are not
+affected.
+
+`condition`, `marginal`, `pushforward` and `sample` work on singular laws.
+Conditioning with noise keeps the rank and the support. `kl_divergence` needs
+two laws on the same support, since it is infinite otherwise. Different ranks raise
+`ValueError`. Supports of equal rank that differ are `VIOLATED`, and supports too ill
+conditioned to compare at the working precision are `UNRESOLVED`. `whiten` and
+`wasserstein2_squared` need a positive definite covariance.
+
+Derivatives hold the rank fixed. The volume term has the differential
+$2 \operatorname{Re} \operatorname{tr}(B^{+}\, dB)$, which is finite at repeated singular
+values. Second derivatives of these densities raise `Unsupported`.
+
 ## Draws
 
 `sample(key, num_samples=m)` returns $m$ draws as columns, or as rows for a model
