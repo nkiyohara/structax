@@ -30,63 +30,67 @@ def in_core(module):
     return module == "Structax.IR" or module.startswith("Structax.IR.")
 
 
-def independent(inventory, frozen):
-    """A core extension must participate in a theorem about the shared execution."""
-    syntax = {}
-    evaluators = defaultdict(set)
-    dependencies = defaultdict(set)
-    statements = set()
-    for kind, module, *fields in inventory:
-        if kind == "syntax":
-            syntax[fields[0]] = module
-        elif kind in {"def", "theorem"}:
-            name, ref, in_type = fields
-            dependencies[name].add(ref)
-            if kind == "theorem" and in_core(module):
-                statements.add(name)
-            if (
-                kind == "def"
-                and in_type == "true"
-                and name.split(".")[-1].lower()
-                in {
-                    "eval",
-                    "evaluate",
-                    "semantics",
-                    "denote",
-                    "interpret",
-                    "run",
-                    "exact",
-                    "read",
-                    "execute",
-                    "denotation",
-                    "meaning",
-                    "sem",
-                    "interp",
-                }
-            ):
-                evaluators[module, name].add(ref)
+def closure(edges, roots):
+    seen = set()
+    pending = list(roots)
+    while pending:
+        ref = pending.pop()
+        if ref not in seen:
+            seen.add(ref)
+            pending.extend(edges[ref] - seen)
+    return seen
 
-    connected = set()
-    for theorem in statements:
-        seen = set()
-        todo = [theorem]
-        while todo:
-            name = todo.pop()
-            if name not in seen:
-                seen.add(name)
-                todo.extend(dependencies[name] - seen)
-        if "Structax.IR.Program.run" in seen:
+
+def independent(inventory, frozen):
+    """Require a definitional or equational path to shared execution."""
+    syntax = {}
+    consumers = []
+    uses = defaultdict(set)
+    contracts = defaultdict(set)
+    equations = []
+    for kind, *fields in inventory:
+        if kind == "syntax":
+            module, name = fields
+            syntax[name] = module
+        elif kind == "consumes":
+            consumers.append(fields)
+        elif kind == "uses":
+            uses[fields[0]].add(fields[1])
+        elif kind == "contract":
+            contracts[fields[0]].add(fields[1])
+        elif kind == "equation":
+            equations.append(fields)
+
+    # The pinned checker and its specification both belong to the contract.
+    # Candidate proofs cannot add dependencies to these immutable roots.
+    run = "Structax.IR.Program.run"
+    connected = {run}
+    for refs in contracts.values():
+        seen = closure(uses, refs)
+        if run in seen:
             connected.update(seen)
 
+    # Definitions flow from callee to caller. Equations are symmetric,
+    # but only the heads on opposite sides of one equality are linked.
+    callers = defaultdict(set)
+    for caller, dependencies in uses.items():
+        for dependency in dependencies:
+            callers[dependency].add(caller)
+    for left, right in equations:
+        callers[left].add(right)
+        callers[right].add(left)
+    connected.update(closure(callers, [run]))
+
     problems = set()
-    for (module, name), refs in evaluators.items():
-        for term in refs & syntax.keys():
-            owners = {syntax[term], module}
-            if all(map(in_core, owners)) and name in connected:
-                continue
-            if owners <= frozen and not any(map(in_core, owners)):
-                continue
-            problems.add((syntax[term], term, module, name))
+    for module, name, term in consumers:
+        if term not in syntax:
+            continue
+        owners = {syntax[term], module}
+        if all(map(in_core, owners)) and name in connected:
+            continue
+        if owners <= frozen and not any(map(in_core, owners)):
+            continue
+        problems.add((syntax[term], term, module, name))
     return problems
 
 
@@ -116,12 +120,32 @@ def test_execution_semantics(lean_library, tmp_path):
         path = tmp_path.joinpath(*module.split(".")).with_suffix(".lean")
         assert module not in modules
         path.parent.mkdir(parents=True, exist_ok=True)
+        shared = (
+            """
+noncomputable def replay (p : Program Γ Δ) (ρ : Env (Val K) Γ) {s : Shape} (r : Ref Δ s) :=
+  p.run ρ r
+theorem replay_eq (p : Program Γ Δ) (ρ : Env (Val K) Γ) {s : Shape} (r : Ref Δ s) :
+    replay p ρ r = p.run ρ r := rfl
+"""
+            if in_core(module)
+            else ""
+        )
         path.write_text(f"""import Structax.IR
 namespace {term}Test
 inductive Tag where | ok
 inductive {term} where | lit (n : Nat)
 def eval : {term} → Nat
   | .lit x => x
+open Structax.IR
+variable {{Γ Δ : List Shape}} {{K : Type}} [RCLike K]
+
+def evalNat : {term} → Nat
+  | .lit x => x + 1
+def decode {{s : Shape}} (_ : Expr Γ s) : Nat := 0
+
+theorem unrelated (t : {term}) (p : Program Γ Δ) (ρ : Env (Val K) Γ) {{s : Shape}} (r : Ref Δ s) :
+    eval t = eval t ∧ p.run ρ r = p.run ρ r := ⟨rfl, rfl⟩
+{shared}
 end {term}Test
 """)
         subprocess.run(
@@ -150,9 +174,22 @@ end {term}Test
     assert modules <= {r[1] for r in records if r[0] == "module"}
     frozen = {r[1] for r in records if r[0] == "frozen"}
     frozen_diff(ROOT, PIN, frozen)
-    assert independent(records, frozen) == {
-        (mod, f"{term}Test.{term}", mod, f"{term}Test.eval") for mod, term in controls.items()
+    replay = {
+        ("equation", "TreeTest.replay", "Structax.IR.Program.run"),
+        ("consumes", "Structax.IR.Detached", "TreeTest.replay", "Structax.IR.Program"),
     }
+    assert replay.intersection(map(tuple, records)) == replay
+    violations = independent(records, frozen)
+    expected = {
+        (mod, f"{term}Test.{term}", mod, f"{term}Test.{name}")
+        for mod, term in controls.items()
+        for name in ("eval", "evalNat")
+    }
+    expected.update(
+        ("Structax.IR", "Structax.IR.Expr", mod, f"{term}Test.decode")
+        for mod, term in controls.items()
+    )
+    assert violations == expected
     assert any("CheckedSolve" in name for _, _, _, name in independent(records, set()))
 
 
@@ -187,8 +224,25 @@ def spelling(node):
     return ""
 
 
+def reachable_nodes(function, helpers):
+    """Inspect query/decoder helpers transitively, including recursive helpers."""
+    stack = [function]
+    seen = set()
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for node in ast.walk(current):
+            yield node
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id in helpers:
+                    stack.append(helpers[node.func.id])
+
+
 def lowering(module, source):
     tree = ast.parse(source)
+    helpers = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
     for node in ast.walk(tree):
         if isinstance(node, (ast.Constant, ast.JoinedStr)):
             literal = (
@@ -206,7 +260,9 @@ def lowering(module, source):
                 yield node.lineno, "inline register"
         if not isinstance(node, ast.FunctionDef):
             continue
-        names = {spelling(n) for n in ast.walk(node)}
+        reachable = list(reachable_nodes(node, helpers))
+        names = {spelling(n) for n in reachable}
+        attrs = {n.attr for n in reachable if isinstance(n, ast.Attribute)}
         if node.name in {
             "_query",
             "_system",
@@ -216,19 +272,46 @@ def lowering(module, source):
             "query",
             "_query_entries",
         }:
-            if names & {"Program", "Instruction", "_program", "program", "body", "results", "defs"}:
+            if names & {"Program", "Instruction", "_program", "program"} or attrs & {
+                "body",
+                "results",
+                "defs",
+                "op",
+                "static",
+                "inputs",
+                "outputs",
+                "instructions",
+            }:
                 yield node.lineno, "query reads SSA"
         if node.name == "_term_reader" and not {"interpret", "_ssa_reader"} <= names:
             yield node.lineno, "bypassed decoder"
-        receivers = {
-            n.attr
-            for n in ast.walk(node)
-            if isinstance(n, ast.Attribute) and spelling(n.value) == "terms"
+        # Pair instruction access with the Terms protocol, regardless of
+        # the receiver spelling or which helper performs the dispatch.
+        renderers = {
+            n.func.attr
+            for n in reachable
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            # Terms.diagonal takes an output, operand, dimensions and offset.
+            and (n.func.attr != "diagonal" or len(n.args) + len(n.keywords) >= 4)
         }
         if (
             module != "_operations"
-            and "op" in names
-            and receivers & {"binary", "unary", "permute", "reshape", "reduce", "diagonal", "cast"}
+            and "op" in attrs
+            and renderers
+            & {
+                "binary",
+                "unary",
+                "permute",
+                "reshape",
+                "reduce",
+                "diagonal",
+                "cast",
+                "product",
+                "identity",
+                "expand",
+                "extension",
+            }
         ):
             yield node.lineno, "duplicate decoder"
 
@@ -237,6 +320,16 @@ def test_shared_lowering():
     assert not [
         (p, error) for p in PACKAGE.rglob("*.py") for error in lowering(p.stem, p.read_text())
     ]
+    assert not list(
+        lowering(
+            "_new",
+            """
+def read(x): return x.tree
+def _query(layout): return read(layout)
+def diagnostic(i): return i.op
+""",
+        )
+    )
     for source in (
         'text = "import Structax.IR"',
         'text = f"  let {name} : ℕ := {term}"',
@@ -245,34 +338,54 @@ def test_shared_lowering():
         "def _query(layout): return layout._program.results",
         "def _term_reader(terms): return custom(terms)",
         "def lower(ins): return terms.binary(ins.op)",
+        "def lower(ins, t): return t.binary(ins.op)",
+        "def _query(layout, prog): return inspect(prog)\ndef inspect(p): return p.results[0]",
+        "def _query(layout, prog): return read(prog)\ndef read(x): return x.body[0].op",
+        "def lower(i, t): return emit(t, i.op)\ndef emit(obj, code): return obj.binary(code)",
     ):
         assert list(lowering("_new", source)), source
 
 
+def scoped_nodes(node, scope=""):
+    """Assign each expression to its containing class and function exactly once."""
+    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        scope = f"{scope}.{node.name}" if scope else node.name
+    yield scope, node
+    for child in ast.iter_child_nodes(node):
+        yield from scoped_nodes(child, scope)
+
+
 def emission_paths(sources):
-    for path, source in sources.items():
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.ClassDef) and "_CheckedExecution" in map(spelling, node.bases):
-                yield path, node.name
-            if isinstance(node, ast.Assign):
+    modules = {path: ast.parse(source) for path, source in sources.items()}
+    bases = [
+        (cls.name, {spelling(base) for base in cls.bases})
+        for tree in modules.values()
+        for cls in ast.walk(tree)
+        if isinstance(cls, ast.ClassDef)
+    ]
+    checkers = {"_CheckedExecution"}
+    while new := {name for name, parents in bases if parents & checkers} - checkers:
+        checkers.update(new)
+    for path, tree in modules.items():
+        for scope, node in scoped_nodes(tree):
+            if isinstance(node, ast.ClassDef) and any(spelling(b) in checkers for b in node.bases):
+                yield path, scope
+            if isinstance(node, ast.Assign) and not scope:
                 for part in ast.walk(node.value):
                     if isinstance(part, ast.Constant) and "theorem checked" in str(part.value):
                         yield path, spelling(node.targets[0]), "checked"
-            if isinstance(node, ast.FunctionDef):
-                for part in ast.walk(node):
-                    if isinstance(part, ast.Call) and spelling(part.func) in {
-                        "_certify",
-                        "_check",
-                        "_ir_contract",
-                        "_ssa_reader",
-                        "_term_reader",
-                        "status_reader",
-                        "arithmetic",
-                    }:
-                        yield path, node.name, spelling(part.func)
-                    if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                        if "theorem checked" in part.value:
-                            yield path, node.name, "checked"
+            if isinstance(node, ast.Call) and spelling(node.func) in {
+                "_certify",
+                "_check",
+                "_ir_contract",
+                "_ssa_reader",
+                "_term_reader",
+                "status_reader",
+                "arithmetic",
+            }:
+                yield path, scope, spelling(node.func)
+            if scope and isinstance(node, ast.Constant) and "theorem checked" in str(node.value):
+                yield path, scope, "checked"
 
 
 def test_reviewed_emission_paths():
@@ -281,22 +394,28 @@ def test_reviewed_emission_paths():
         ("_woodbury", "CheckedWoodburySolve"),
         ("_woodbury", "CheckedWoodburyPair"),
         ("_checked", "_CheckedProgram"),
-        ("_checked", "_certify", "_check"),
-        ("_checked", "__init__", "_certify"),
+        ("_checked", "CheckedPlan"),
+        ("_checked", "CheckedDiagonalSolve"),
+        ("_checked", "_CheckedExecution._certify", "_check"),
+        ("_checked", "_CheckedProgram.__init__", "_certify"),
         ("_ssa", "_term_reader", "_ssa_reader"),
         ("_ssa", "_program_terms", "_term_reader"),
-        ("_symbolic", "program", "_term_reader"),
+        ("_symbolic", "_SymbolicMatrices.program", "_term_reader"),
         ("_diagonal", "_status", "status_reader"),
         ("_solve_gates", "_signals", "status_reader"),
         ("_diagonal", "_SOURCE", "checked"),
         ("_product", "_SOURCE", "checked"),
         ("_diagonal", "_entry", "_ssa_reader"),
         ("_product", "product_source", "_ssa_reader"),
-        ("_actions", "__init__", "arithmetic"),
-        ("_woodbury", "read", "arithmetic"),
+        ("_actions", "_Lowering.__init__", "arithmetic"),
+        ("_woodbury", "_Arithmetic.read", "arithmetic"),
         *(
-            (m, "__init__", call)
-            for m in ("_actions", "_woodbury")
+            (m, f"{checker}.__init__", call)
+            for m, checker in (
+                ("_actions", "CheckedActions"),
+                ("_woodbury", "CheckedWoodburySolve"),
+                ("_woodbury", "CheckedWoodburyPair"),
+            )
             for call in ("_certify", "_ir_contract")
         ),
         *((m, "_source", "checked") for m in ("_actions", "_woodbury")),
@@ -305,45 +424,96 @@ def test_reviewed_emission_paths():
         str(p.relative_to(PACKAGE).with_suffix("")): p.read_text() for p in PACKAGE.rglob("*.py")
     }
     assert set(emission_paths(sources)) == expected
+    duplicate = dict(sources)
+    duplicate["_actions"] += """
+class OtherActions(CheckedActions):
+    def __init__(self, source):
+        self._certify(source)
+
+    def issue(self, source):
+        self._certify(source)
+"""
+    additions = set(emission_paths(duplicate)) - expected
+    assert ("_actions", "OtherActions.__init__", "_certify") in additions
+    assert ("_actions", "OtherActions.issue", "_certify") in additions
     sources["_extra"] = "def issue(): return engine._certify(source)"
     assert set(emission_paths(sources)) - expected == {("_extra", "issue", "_certify")}
 
 
+def references(expr):
+    names = set()
+    for part in ast.walk(expr):
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            names.update(re.findall(r"\w+", part.value))
+        elif name := spelling(part):
+            names.add(name)
+    return names
+
+
+Binding = tuple[str, str]
+
+
 def certificate_violations(source):
-    """Follow local aliases into deterministic records, including quoted annotations."""
-    tree = ast.parse(source)
+    """Trace constructor inputs back through assignments, annotations and helper returns."""
     probabilistic = {"ProbabilisticCertificate"}
     thresholds = {"solve_tolerance", "eps", "epsilon", "ε"}
     deterministic = {"SolveCertificate", "VerifiedRun", "ColumnBounds", "ProductBound"}
     claims = {"certified_bound", "error_bound", "certified_error", "guaranteed_error"}
+    if not any(name in source for name in deterministic | claims):
+        return
+    tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, ast.alias) and node.asname:
             for group in (probabilistic, thresholds, deterministic):
                 if node.name in group:
                     group.add(node.asname)
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+
+    # A return flows to the helper's name in its enclosing scope. Parameter
+    # provenance stays local, even when another function uses the same spelling.
+    edges: dict[Binding, set[Binding]] = defaultdict(set)
+    sinks: list[tuple[int, set[Binding], bool]] = []
+    for scope, node in scoped_nodes(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            assigned = {spelling(t) for t in targets} - {""}
-            for group in (probabilistic, thresholds):
-                if any(spelling(n) in group for n in ast.walk(node.value)):
-                    group.update(assigned)
-                    if group is thresholds and assigned & claims:
-                        yield node.lineno, "heuristic bound"
-        if isinstance(node, ast.keyword) and node.arg in claims:
-            if any(spelling(n) in thresholds for n in ast.walk(node.value)):
-                yield node.lineno, "heuristic bound"
-        if isinstance(node, (ast.ClassDef, ast.Call)):
+            for target in targets:
+                key = scope, spelling(target)
+                if node.value is not None:
+                    edges[key].update((scope, n) for n in references(node.value))
+                if isinstance(node, ast.AnnAssign):
+                    edges[key].update((scope, n) for n in references(node.annotation))
+                if key[1] in claims:
+                    sinks.append((node.lineno, {key}, False))
+        elif isinstance(node, ast.arg):
+            parameter = edges[scope, node.arg]
+            if node.annotation:
+                parameter.update((scope, n) for n in references(node.annotation))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns:
+            parent, _, function = scope.rpartition(".")
+            edges[parent, function].update((scope, n) for n in references(node.returns))
+        elif isinstance(node, ast.Return) and node.value:
+            parent, _, function = scope.rpartition(".")
+            edges[parent, function].update((scope, n) for n in references(node.value))
+        elif isinstance(node, ast.keyword) and node.arg in claims:
+            sinks.append((node.lineno, {(scope, n) for n in references(node.value)}, False))
+        elif isinstance(node, (ast.ClassDef, ast.Call)):
             name = node.name if isinstance(node, ast.ClassDef) else spelling(node.func)
             if name in deterministic:
-                names = {spelling(n) for n in ast.walk(node)}
-                for part in ast.walk(node):
-                    if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                        names.update(re.findall(r"\w+", part.value))
-                if probabilistic & names:
-                    yield node.lineno, "probabilistic evidence"
-                if thresholds & names:
-                    yield node.lineno, "heuristic bound"
+                sinks.append((node.lineno, {(scope, n) for n in references(node)}, True))
+
+    for lineno, pending, certificate in sinks:
+        seen = set()
+        while pending:
+            scope, name = pending.pop()
+            seen.add((scope, name))
+            if (scope, name) in edges:
+                pending.update(edges[scope, name] - seen)
+            elif scope:
+                pending.update({(scope.rpartition(".")[0], name)} - seen)
+        names = {name for _, name in seen}
+        if certificate and probabilistic & names:
+            yield lineno, "probabilistic evidence"
+        if thresholds & names:
+            yield lineno, "heuristic bound"
 
 
 def test_certificate_separation():
@@ -369,3 +539,37 @@ sample = ProbabilisticCertificate(probability=0.9)
         "from mod import ProbabilisticCertificate as P\nx = P()\nVerifiedRun(bounds=x)",
     ):
         assert list(certificate_violations(source))
+
+    hidden_tolerance = """
+def tolerance(n, dtype):
+    return solve_tolerance(n, dtype)
+
+def certify(n, dtype):
+    return ColumnBounds((0,), 1, 0, tolerance(n, dtype), 0, 1)
+"""
+    typed_probability = """
+def certify(results, fingerprint, p: ProbabilisticCertificate):
+    return VerifiedRun(results, ((p,),), fingerprint)
+"""
+    assert list(certificate_violations(hidden_tolerance)) == [(6, "heuristic bound")]
+    assert list(certificate_violations(typed_probability)) == [(3, "probabilistic evidence")]
+
+    assert not list(
+        certificate_violations("""
+def sample(p: ProbabilisticCertificate):
+    return p
+def independent(results, fingerprint, p):
+    return VerifiedRun(results, ((p,),), fingerprint)
+""")
+    )
+    assert list(
+        certificate_violations("""
+def certify(x):
+    return ColumnBounds((0,), 1, 0, indirect(x), 0, 1)
+def indirect(x):
+    return wrapper(x)
+def wrapper(x):
+    value = 4 * x * eps
+    return value
+""")
+    ) == [(3, "heuristic bound")]
