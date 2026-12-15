@@ -316,16 +316,54 @@ PYTHON_MUTATIONS = {
 }
 
 
-@pytest.mark.parametrize("fault", sorted(PYTHON_MUTATIONS))
+def _static(ins, **changes):
+    return tuple((k, changes.get(k, v)) for k, v in ins.static)
+
+
+def _eye_size(p):
+    """Execute a 3 × 3 identity where the registers declare 2 × 2."""
+    (eye,) = (i for i in p.body if i.op == "eye")
+    return _edit(p, eye, static=_static(eye, n=3))
+
+
+def _zeros_shape(p):
+    """Execute a 3 × 3 zero block where the registers declare 2 × 3."""
+    zeros = next(i for i in p.body if i.op == "zeros")
+    return _edit(p, zeros, static=_static(zeros, shape=(3, 3)))
+
+
+def _slice_float(p):
+    """Start the first RHS row block at 0.5 instead of 0."""
+    rows = next(i for i in p.body if i.op == "getitem" and i.inputs == (p.inputs[-1],))
+    ((kind, _, stop, step),) = dict(rows.static)["index"]
+    return _edit(p, rows, static=_static(rows, index=((kind, 0.5, stop, step),)))
+
+
+# Static arguments decide what the kernels execute. Declared shapes alone cannot.
+STATIC_MUTATIONS = {
+    "eye_size": _eye_size,
+    "zeros_shape": _zeros_shape,
+    "slice_float": _slice_float,
+}
+
+
+@pytest.mark.parametrize("fault", sorted(PYTHON_MUTATIONS) + sorted(STATIC_MUTATIONS))
 def test_malformed_block_solve_cannot_reach_checker(fault, monkeypatch):
-    plan = _plan(3, 3)
-    bad = PYTHON_MUTATIONS[fault](plan._program)
+    # Equal 2 + 2 blocks keep every mutated static argument well typed for 3 columns.
+    plan = _plan(2, 2) if fault in STATIC_MUTATIONS else _plan(3, 3)
+    assert "theorem checked" in _block._source(plan._layout, plan._program)
+    bad = {**PYTHON_MUTATIONS, **STATIC_MUTATIONS}[fault](plan._program)
 
     def unexpected(*args):
         pytest.fail("a broken kernel binding reached Lean")
 
     monkeypatch.setattr(_checked, "_check", unexpected)
-    match = "reads the returned register" if fault == "recomputed" else None
+    match = {
+        "recomputed": "reads the returned register",
+        "eye_size": "integer static size|identity of the remaining block",
+        "zeros_shape": "conforming zero blocks",
+        "slice_float": "integer static size",
+    }.get(fault)
     with pytest.raises((Unsupported, ValueError), match=match):
         lean.CheckedBlockSolve(_alter(plan, bad), lean_root=ROOT)
 

@@ -49,9 +49,18 @@ def test_per_output_evidence(rows, tmp_path):
     assert block["certificate"]["substitutions"] == 5
     assert block["gaps"]["numerical_witnesses"] == block["premises"]
     assert any("lowering" in item for item in block["gaps"]["trusted_lowering"])
-    for route in ("lean.plan", "lean.prove"):
-        other = row(rows, "block", 0, route)
-        assert other["accepted"] or other["gaps"]["open"]
+    # Neither generic route covers the block solve yet. Each publishes its own gap.
+    selected = row(rows, "block", 0, "lean.plan")
+    assert not selected["accepted"] and not selected["generated"]
+    assert selected["gaps"]["open"] == (
+        "Unsupported (whole request): Output 0 has no checked diagonal solve contract. "
+        "Expected a plain NumPy diagonal solve"
+    )
+    exported = row(rows, "block", 0, "lean.prove")
+    assert not exported["accepted"] and exported["declaration"] is None
+    assert exported["gaps"]["open"] == (
+        "no exact matrix semantics for Inverse. no exact semantics for multi-output kernel lu"
+    )
     for case in ("LU", "Cholesky", "Comparator LU", "Comparator Cholesky"):
         solve, logdet = (row(rows, case, i, "checked") for i in range(2))
         assert solve["executed_binding"] == logdet["executed_binding"]

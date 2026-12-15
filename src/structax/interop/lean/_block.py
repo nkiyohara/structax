@@ -14,6 +14,7 @@ from ...backends import by_name
 from ...errors import Unsupported
 from ...ir import Builder, Instruction, Output, Program, Value, run
 from ...ir.layout import InputLayout, InputSlot, input_slots
+from ...kernels import Poly
 from ...operators import Block, Dense, Inverse
 from ...queries import Apply
 from ...result import Diagnostics, Result
@@ -132,6 +133,15 @@ class _Use:
     solution: Value
 
 
+def _size(x: object) -> int:
+    """An executable static size: an integer or a symbolic size with an integer value."""
+    if type(x) is int:
+        return x
+    if type(x) is Poly and type(x.value) is int:
+        return x.value
+    raise Unsupported("Expected an integer static size in the checked solve")
+
+
 class _Lowering:
     """Bind kernel results to start slots and every matrix instruction to one register."""
 
@@ -243,7 +253,7 @@ class _Lowering:
             "a static row slice",
         )
         _, start, stop, _ = index[0]
-        rows = (int(start), int(stop))
+        rows = (_size(start), _size(stop))
         require(
             0 <= rows[0] < rows[1] <= _shape(whole)[0]
             and _shape(v) == (rows[1] - rows[0], *_shape(whole)[1:]),
@@ -470,16 +480,26 @@ def _source(layout: InputLayout, program: Program) -> str:
     eyes = [i for i in graph.body if i.op == "eye"]
     require(len(eyes) == 1, "one identity of the remaining block")
     (eye,) = eyes[0].outputs
-    graph.read(eye, "eye", 0, dtype=None, n=dict(eyes[0].static)["n"])
+    size = dict(eyes[0].static).get("n")
+    graph.read(eye, "eye", 0, dtype=None, n=size)
+    # The executed size, not only the declared register type, must match Lean's identity.
     require(
-        _shape(eye) == (rest, rest) and eye.dtype == dtype, "an identity of the remaining block"
+        _size(size) == rest and _shape(eye) == (rest, rest) and eye.dtype == dtype,
+        "an identity of the remaining block",
     )
     zeros = []
     for ins in graph.body:
         if ins.op == "zeros":
             (z,) = ins.outputs
-            graph.read(z, "zeros", 0, dtype=None, shape=dict(ins.static)["shape"])
-            require(_shape(z) in ((n, m), (rest, m)) and z.dtype == dtype, "conforming zero blocks")
+            shape = dict(ins.static).get("shape")
+            graph.read(z, "zeros", 0, dtype=None, shape=shape)
+            require(
+                type(shape) is tuple
+                and tuple(map(_size, shape)) == _shape(z)
+                and _shape(z) in ((n, m), (rest, m))
+                and z.dtype == dtype,
+                "conforming zero blocks",
+            )
             zeros.append(z)
     slices = (rows_other, rows_pivot)
     kernel = [u.raw for u in uses]

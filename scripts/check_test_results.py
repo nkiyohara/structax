@@ -218,13 +218,16 @@ REQUIRED = {
         *(
             (BLOCK, f"test_malformed_block_solve_cannot_reach_checker[{fault}]")
             for fault in (
+                "eye_size",
                 "guard_status",
                 "recomputed",
                 "record_status",
                 "record_value",
+                "slice_float",
                 "stale",
                 "swapped_factor",
                 "wrong_rows",
+                "zeros_shape",
             )
         ),
         (TYPED_IR, "test_dense_action_example"),
