@@ -155,6 +155,8 @@ def structured_block_bidiagonal(a):
 def _solvable(a: Operator) -> tuple[Operator, ...] | None:
     if _square(a) and unitary in implied(a.properties):
         return (a,)
+    if isinstance(a, Block) and unit_block(a) is not None:
+        return (a,)
     if is_directly_solvable(a):
         return (a,)
     if isinstance(a, MappedDirectSum) and _solvable(a.bind_block()):
