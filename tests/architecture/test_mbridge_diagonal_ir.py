@@ -389,7 +389,7 @@ BRIDGE_MUTATIONS = {
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("path", sorted(BRIDGE_MUTATIONS))
+@pytest.mark.parametrize("path", ["solve", "product", "solve_without_kernel"])
 def test_bridge_cannot_derive_another_specification(path, lean_library, monkeypatch):
     template, bridge, other = BRIDGE_MUTATIONS[path]
     original = getattr(_checked, template)
