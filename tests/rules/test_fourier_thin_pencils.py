@@ -112,10 +112,10 @@ def test_partial_pencil_checks_structured_unselected_block():
     assert stx.results(query).status == stx.Status.VIOLATED
 
 
-def _unit_shifted(u):
+def _unit_shifted(u, sigma=2.0**-26):
     basis = stx.orthonormal(u)
     weights = stx.diag(np.ones(u.shape[1], np.float32), stx.positive_definite)
-    return 2.0**-26 * stx.identity(u.shape[0], dtype=u.dtype) + basis @ weights @ basis.H
+    return sigma * stx.identity(u.shape[0], dtype=u.dtype) + basis @ weights @ basis.H
 
 
 def test_near_span_rounded_product(jax_x64_disabled):
@@ -123,12 +123,8 @@ def test_near_span_rounded_product(jax_x64_disabled):
     b = np.float32(0.7) * u
     with stx.use_backend("jax"):
         result = stx.results(stx.solve(_unit_shifted(u[:, None]), b))
-    exact = np.linalg.solve(np.eye(8) * 2.0**-26 + np.outer(u.astype(float), u), b)
-    if result.status == stx.Status.OK:
-        np.testing.assert_allclose(result.value, exact, rtol=1e-6, atol=1e-6)
-    else:
-        assert result.status == stx.Status.UNRESOLVED
-        assert np.isnan(result.value).all()
+    assert result.status == stx.Status.UNRESOLVED
+    assert np.isnan(result.value).all()
 
 
 @pytest.mark.parametrize("offset", [-1, 1])
@@ -137,11 +133,8 @@ def test_householder_inverse_offset(jax_x64_disabled, offset):
     u = np.pad(np.eye(5, dtype=np.float32) - 2 * np.outer(v, v), ((0, 6), (0, 0)))
     with stx.use_backend("jax"):
         result = stx.results(stx.diagonal(stx.inv(_unit_shifted(u)), offset))
-    if result.status == stx.Status.OK:
-        np.testing.assert_allclose(result.value, 0, atol=1e-6)
-    else:
-        assert result.status == stx.Status.UNRESOLVED
-        assert np.isnan(result.value).all()
+    assert result.status == stx.Status.UNRESOLVED
+    assert np.isnan(result.value).all()
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
@@ -169,3 +162,37 @@ def test_resolved_inverse_offset(jax_x64_disabled):
         result = stx.results(stx.diagonal(stx.inv(_unit_shifted(u)), 1))
     assert result.status == stx.Status.OK
     np.testing.assert_allclose(result.value, [0.48 * (1 - 2**26), 0, 0], rtol=1e-6)
+
+
+def test_coordinate_projection_resolves_all_columns(jax_x64_disabled):
+    u = np.eye(64, 32, dtype=np.float32)
+    rhs = np.column_stack((u[:, 0], u.sum(axis=1), np.ones(64, np.float32)))
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u, 1.0), rhs))
+    expected = rhs.copy()
+    expected[:32] /= 2
+    np.testing.assert_array_equal(result.status, [stx.Status.OK] * 3)
+    np.testing.assert_array_equal(result.value, expected)
+
+
+def test_mixed_projection_with_moderate_shift(jax_x64_disabled):
+    rng = np.random.default_rng(12)
+    u = np.linalg.qr(rng.normal(size=(200, 10)))[0].astype(np.float32)
+    rhs = (u @ rng.normal(size=10) + 0.1 * rng.normal(size=200)).astype(np.float32)
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u, 1e-3), rhs))
+    assert result.status == stx.Status.OK
+    expected = np.linalg.solve(1e-3 * np.eye(200) + u.astype(float) @ u.T, rhs)
+    assert np.linalg.norm(np.asarray(result.value) - expected) <= 1e-6 * np.linalg.norm(expected)
+
+
+@pytest.mark.parametrize("n, rank, sigma", [(1000, 5, 1e-3), (1000, 20, 1e-3), (50, 5, 2.0**-26)])
+@pytest.mark.parametrize("offset", [1, -3])
+def test_inverse_offset_normwise_accuracy(jax_x64_disabled, n, rank, sigma, offset):
+    rng = np.random.default_rng(0)
+    u = np.linalg.qr(rng.normal(size=(n, rank)))[0].astype(np.float32)
+    with stx.use_backend("jax"):
+        result = stx.results(stx.diagonal(stx.inv(_unit_shifted(u, sigma)), offset))
+    assert result.status == stx.Status.OK
+    expected = np.diag(np.linalg.inv(sigma * np.eye(n) + u.astype(float) @ u.T), offset)
+    assert np.linalg.norm(np.asarray(result.value) - expected) <= 1e-6 * np.linalg.norm(expected)

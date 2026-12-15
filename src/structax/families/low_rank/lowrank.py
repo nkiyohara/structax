@@ -456,7 +456,7 @@ def _resolved_contraction(terms, mass, scale, dtype):
     return error <= checks.tolerance(1, dtype, c=1) ** 0.5 * scale
 
 
-def _resolved_projection(leading, complement, scaled, sigma):
+def _resolved_projection(u, leading, complement, scaled, sigma):
     """Screen the error in U @ leading before amplifying it by 1 / sigma."""
 
     # Multiplying a single column by a signed power of two requires no
@@ -466,8 +466,11 @@ def _resolved_projection(leading, complement, scaled, sigma):
     fraction, _ = k.frexp(peak)
     mass = k.sum(k.abs(leading.real) + k.abs(leading.imag), axis=0)
     exact = k.eq(fraction, 0.5) & k.eq(mass, peak)
-    # Otherwise allow for dot-product roundoff even if the backward error
-    # is zero. Compare in RHS units to avoid overflow for small shifts.
+    # Bound the largest row contraction separately for each RHS. For an
+    # implicit isometry retain the bound from |U_ij| <= 1 without forming U.
+    if u is not None:
+        mass = k.max(k.abs(u) @ k.abs(leading), axis=0)
+    # Compare in RHS units to avoid overflow for small shifts.
     scale = k.maximum(k.max(k.abs(complement), axis=0), k.abs(sigma) * k.max(k.abs(scaled), axis=0))
     return exact | _resolved_contraction(leading.shape[0], mass, scale, leading.dtype)
 
@@ -512,7 +515,7 @@ def _split_inverse_action(basis, sigma, shifted, vector):
     complement = residual - lift(project(residual))
     result = lift(scaled) + complement / sigma
     if not wide and int(basis.shape[1]):
-        resolved = _resolved_projection(leading, complement, scaled, sigma)
+        resolved = _resolved_projection(u, leading, complement, scaled, sigma)
         result = guard(result, require(resolved, per_column=True))
     return result
 
@@ -579,12 +582,13 @@ def diagonal_shifted_thin_inverse(a: Inverse, offset: int):
         values = k.sum(weighted, axis=1)
         if offset:
             complement = -k.sum(products, axis=1)
-            # Near-orthogonal rows can have a rounded inner product larger
-            # than the entire inverse entry after division by the shift.
-            mass = k.sum(k.abs(products), axis=1)
-            scale = k.abs(complement) + k.abs(sigma) * k.sum(k.abs(weighted), axis=1)
-            resolved = _resolved_contraction(u.shape[1], mass, scale, shifted.dtype)
-            complement = guard(complement, require(k.all(resolved)))
+            # The requested diagonal has one status. Compare infinity norms
+            # so one near-zero entry need not resolve relative to itself.
+            if int(count):
+                mass = k.max(k.sum(k.abs(products), axis=1))
+                scale = k.max(k.abs(complement) + k.abs(sigma) * k.sum(k.abs(weighted), axis=1))
+                resolved = _resolved_contraction(u.shape[1], mass, scale, shifted.dtype)
+                complement = guard(complement, require(resolved))
         else:
             complement = _complement_diagonal(u)
     else:
