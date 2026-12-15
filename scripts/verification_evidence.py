@@ -17,6 +17,7 @@ from structax.queries import Apply, DiagonalEntries, LogDet
 
 LEAN = Path(__file__).resolve().parents[1] / "lean"
 LIMIT = stx.Limits(max_dense_entries=4)
+BLOCK_LIMIT = stx.Limits(max_dense_entries=16)
 ROUTES = ("lean.plan", "checked", "lean.prove")
 
 # Independent minimum, including public output order. A new proof can close a gap.
@@ -29,6 +30,7 @@ BASELINE = {
     "LU": ("solve", "logdet"),
     "Cholesky": ("solve", "logdet"),
     "pivoted": ("solve",),
+    "block": ("solve",),
 }
 
 
@@ -174,6 +176,30 @@ def cases():
         LIMIT,
     )
 
+    # tests/architecture/test_block_factorization_ir.py, 4 + 2 rows, three columns
+    yield Case(
+        "block",
+        "A=4I+arange(16).reshape(4,4)/16, B=ones(4,2)/2, C=arange(8).reshape(2,4)/8, D=3I, "
+        "R=arange(18).reshape(6,3)",
+        block_query(*block_arrays()),
+        lean.CheckedBlockSolve,
+        BLOCK_LIMIT,
+    )
+
+
+def block_arrays():
+    """A 4 + 2 system whose plan factors the lower-right block and its Schur complement."""
+    a = 4 * np.eye(4) + np.arange(16.0).reshape(4, 4) / 16
+    b = np.ones((4, 2)) / 2
+    c = np.arange(8.0).reshape(2, 4) / 8
+    d = 3 * np.eye(2)
+    return a, b, c, d, np.arange(18.0).reshape(6, 3)
+
+
+def block_query(a, b, c, d, rhs):
+    blocks = ((stx.dense(a), stx.dense(b)), (stx.dense(c), stx.dense(d)))
+    return stx.solve(stx.block(blocks), rhs)
+
 
 def observations(result, bounds):
     status = np.asarray(result.status)
@@ -227,6 +253,9 @@ def execute(checked, case):
         trust.append("Python extraction of returned bits and Fraction arithmetic")
     if isinstance(checked, (lean.CheckedWoodburySolve, lean.CheckedWoodburyPair)):
         trust.append("Residual metrics and tolerance share the execution implementation")
+    if isinstance(checked, lean.CheckedBlockSolve):
+        trust.append("Residual metrics and tolerance share the execution implementation")
+        trust.append("Trusted lowering: RHS row blocks, zero padding and identity as start slots")
     if isinstance(checked, lean.CheckedWoodburyPair):
         method = ".lu" if case.name.endswith("LU") else ".chol"
         if f"def method : Method := {method}" not in checked.source:
@@ -248,6 +277,14 @@ def execute(checked, case):
             source = source.partition(f"namespace Output{i}\n")[2].partition(f"end Output{i}")[0]
         elif isinstance(checked, lean.CheckedActions):
             citation = "Structax.IR.sound"
+        elif isinstance(checked, lean.CheckedBlockSolve):
+            side = "Lower" if "Lower.sound query plan" in source else "Upper"
+            citation = f"Structax.IR.Block.{side}.sound"
+            premises = [
+                "On success, exact LU of the pivot block with nonzero pivots",
+                "On success, exact LU of the Schur complement",
+                "Exact triangular equations for each of five substitutions per successful column",
+            ]
         else:
             pair = isinstance(checked, lean.CheckedWoodburyPair)
             citation = "Structax.IR.Woodbury." + ("Joint." if pair else "") + "sound"
@@ -376,6 +413,28 @@ AXES = (
 )
 
 
+def certificate(plan, checked):
+    """Proof size against the distinct work and the kernel uses it covers."""
+    body = plan._program.body
+    return dict(
+        source_bytes=len(checked.source.encode()),
+        instructions=len(body),
+        distinct_operations=len({str(ins.op) for ins in body}),
+        factorizations=sum(ins.op in ("lu", "cholesky") for ins in body),
+        substitutions=sum(ins.op == "solve_triangular" for ins in body) // 2,
+    )
+
+
+def gaps(record):
+    """Separate what Lean proves exactly from numerical premises and trusted translation."""
+    return dict(
+        exact_arithmetic=record["citation"] if record["accepted"] else [],
+        numerical_witnesses=record["premises"],
+        trusted_lowering=record["trust"],
+        open=record["reason"],
+    )
+
+
 def measure():
     rows = []
     with stx.use_backend("numpy"):
@@ -391,6 +450,9 @@ def measure():
             for route, evidence in routes.items():
                 for i, (output, record) in enumerate(zip(outputs, evidence, strict=True)):
                     record["caller_assumptions"] = case.assumptions
+                    record["gaps"] = gaps(record)
+                    if route == "checked":
+                        record["certificate"] = certificate(plan, checked)
                     rows.append(
                         dict(
                             case=case.name,
@@ -432,6 +494,7 @@ ROW_FIELDS = {
     "premises",
     "arithmetic",
     "reason",
+    "gaps",
 }
 EXPORT_FIELDS = {
     "declaration",
@@ -448,6 +511,8 @@ def validate_fields(row):
         expected.update(EXPORT_FIELDS)
     elif row["accepted"]:
         expected.add("source_sha256")
+        if row["route"] == "checked":
+            expected.add("certificate")
         if row["route"] == "lean.plan":
             expected.add("attempts")
     if set(row) != expected:
@@ -506,6 +571,8 @@ def validate(rows):
             checker = "CheckedPlan"
         elif case == "actions":
             checker = "CheckedActions"
+        elif case == "block":
+            checker = "CheckedBlockSolve"
         else:
             checker = "CheckedWoodburyPair" if len(BASELINE[case]) == 2 else "CheckedWoodburySolve"
         if row["checker"] != checker:
@@ -520,6 +587,12 @@ def validate(rows):
         if bool(row["executed_binding"]) != executed or (row["runtime"] is not None) != executed:
             raise ValueError(f"Wrong execution route {key}")
         validate_fields(row)
+        if route == "checked" and accepted:
+            size = row["certificate"]
+            if not 0 < size["distinct_operations"] <= size["instructions"] < size["source_bytes"]:
+                raise ValueError(f"Wrong certificate size {key}")
+            if case == "block" and (size["factorizations"], size["substitutions"]) != (2, 5):
+                raise ValueError(f"Block solve must share two factorizations {key}")
         if route == "lean.prove":
             if row["declaration"] != (f"plan_certificate_{i}" if accepted else None):
                 raise ValueError(f"Wrong root declaration {key}")
@@ -561,6 +634,8 @@ def validate(rows):
                 raise ValueError(f"Inconsistent {field} for {key}")
         if accepted and not row["trust"]:
             raise ValueError(f"Missing trust for {key}")
+        if row["gaps"] != gaps(row):
+            raise ValueError(f"Inconsistent gaps {key}")
         if executed and row["requested_guarantee"] == "bound" and not row["bound_established"]:
             raise ValueError(f"Unfulfilled bound request for {key}")
     if expected:
@@ -620,9 +695,10 @@ def markdown(rows):
             "",
             "## Inputs and caller assumptions",
             "",
-            "Solve uses DX=B or (D+UW)X=B. The inverse product is diag((DE)⁻¹). "
+            "Solve uses DX=B, (D+UW)X=B or [[A,B],[C,D]]X=R. The inverse product is diag((DE)⁻¹). "
             "Each pair shares its coefficient and has max_dense_entries=4, "
-            "as do both standalone Woodbury solves.",
+            "as do both standalone Woodbury solves. The block solve has "
+            "max_dense_entries=16.",
             "",
         ]
     )
@@ -637,10 +713,13 @@ def markdown(rows):
         [
             "",
             "The JSON records citations, exact rational bounds, premises, diagnostics "
-            "and trust assumptions per row. Generic plan references are scoped to the "
+            "and trust assumptions per row. Its gaps separate exact arithmetic, numerical "
+            "witnesses and trusted lowering. Checked rows record the certificate size with "
+            "the instructions, factorizations and substitutions it covers. "
+            "Generic plan references are scoped to the "
             "whole export. A bound obligation alone supplies no runtime bound. "
-            "Woodbury assumes exact kernel equations on success. Floating residuals "
-            "give no rounding proof.",
+            "Woodbury and block solves assume exact kernel equations on success. "
+            "Floating residuals give no rounding proof.",
             "",
         ]
     )

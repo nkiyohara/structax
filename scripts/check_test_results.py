@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
+BLOCK = "tests.architecture.test_block_factorization_ir"
 LEAN = "tests.architecture.test_lean"
 BOUNDARIES = "tests.architecture.test_lean_boundaries"
 EVIDENCE = "tests.architecture.test_verification_evidence"
@@ -198,6 +199,41 @@ REQUIRED = {
                 "residual_input",
                 "recomputed",
                 "columns",
+            )
+        ),
+        *(
+            (BLOCK, f"test_lowering_names_the_eliminated_block[{case}]")
+            for case in ("4-2-Lower", "3-3-Upper", "2-2-Upper")
+        ),
+        *(
+            (BLOCK, f"test_block_solve_shares_two_factorizations[{case}]")
+            for case in ("4-2", "3-3")
+        ),
+        (BLOCK, "test_lean_refuses_well_typed_block_mutations"),
+        (BLOCK, "test_kernel_equations_imply_the_original_block_equation"),
+        *(
+            (BLOCK, f"test_woodbury_consumes_the_shared_factorization[{case}]")
+            for case in ("solve", "pair")
+        ),
+        *(
+            (BLOCK, f"test_malformed_block_solve_cannot_reach_checker[{fault}]")
+            for fault in (
+                "all_axis_float",
+                "axis_bool",
+                "axis_float",
+                "eye_size",
+                "max_axis_bool",
+                "max_axis_float",
+                "predicate_dtype",
+                "guard_status",
+                "recomputed",
+                "record_status",
+                "record_value",
+                "slice_float",
+                "stale",
+                "swapped_factor",
+                "wrong_rows",
+                "zeros_shape",
             )
         ),
         (TYPED_IR, "test_dense_action_example"),

@@ -49,13 +49,20 @@ from .analysis import (
     stored_values,
 )
 from .factor import (
+    _assemble_values,
+    _can_assemble,
     _elimination_work,
     _has_sparse_parts,
     _inverse_storage,
     _rows_of_triangle,
     _sparse_permutation,
 )
-from .kernels import _indices, _sparse_selected
+from .kernels import (
+    _indices,
+    _sparse_selected,
+    _sparse_selected_adjoint,
+    _sparse_selected_tangent,
+)
 
 _SELINV = "L. Lin et al., SelInv, ACM Trans. Math. Softw. 37 (2011)"
 
@@ -88,7 +95,8 @@ def _selected_pattern(rows, cols, n):
     return rows, tuple(slots), tuple(ptr), mapping
 
 
-def _selected_inverse(lower, middle):
+def _selected_operands(lower, middle):
+    """Factor values in filled column order, the middle factor and the recurrence kind."""
     rows, slots, ptr, _ = _selected_pattern(lower.rows, lower.cols, lower.shape[0])
     values = k.gather(lower.values, _indices(slots, lower.values))
     if isinstance(middle, Identity):
@@ -101,17 +109,19 @@ def _selected_inverse(lower, middle):
         upper = k.gather(middle.values, _indices(slots, middle.values))
         kind = "lu"
     dtype = inexact(values, upper)
-    values, upper = k.astype(values, dtype=dtype), k.astype(upper, dtype=dtype)
-    depth = max((b - a for a, b in zip(ptr, ptr[1:])), default=0).bit_length()
+    options = {
+        "kind": kind,
+        "unit": lower.unit,
+        "work": _elimination_work(ptr),
+        "depth": max((b - a for a, b in zip(ptr, ptr[1:])), default=0).bit_length(),
+    }
+    return k.astype(values, dtype=dtype), k.astype(upper, dtype=dtype), rows, ptr, options
+
+
+def _selected_inverse(lower, middle):
+    values, upper, rows, ptr, options = _selected_operands(lower, middle)
     lo, hi = _sparse_selected(
-        values,
-        upper,
-        _indices(rows, values),
-        _indices(ptr, values),
-        kind=kind,
-        unit=lower.unit,
-        work=_elimination_work(ptr),
-        depth=depth,
+        values, upper, _indices(rows, values), _indices(ptr, values), **options
     )
     valid = k.all(k.isfinite(lo)) & k.all(k.isfinite(hi))
     status = require(valid)
@@ -500,9 +510,108 @@ def _selected_variation(query, varied):
     return k.map(entry, (rows, cols), count=len(query.rows))
 
 
+def _filled_targets(order, pattern, size, pairs):
+    """Map original coordinates to the two triangles of the filled pattern.
+
+    Entry (i, j) of the permuted matrix with i ≥ j occupies slot p of `pattern`;
+    its mirror (j, i) occupies slot `size + p`.
+    """
+    position = _inverse_order(order)
+    targets = []
+    for r, c in pairs:
+        i, j = position[r], position[c]
+        slot = pattern.get((max(i, j), min(i, j)))
+        if slot is None:
+            raise Unsupported(f"entry ({r}, {c}) is outside the filled factor pattern")
+        targets.append(slot if i >= j else size + slot)
+    return tuple(targets)
+
+
+@dataclass(frozen=True)
+class _FilledVariation:
+    """The fixed Hermitian factor, selected inverse and pattern of a held sparse form."""
+
+    order: tuple[int, ...]
+    values: Array
+    upper: Array
+    inverse: Array
+    rows: tuple[int, ...]
+    ptr: tuple[int, ...]
+    pattern: dict
+    options: dict
+
+    @property
+    def size(self):
+        return len(self.rows)
+
+    def targets(self, pairs):
+        return _indices(_filled_targets(self.order, self.pattern, self.size, pairs), self.values)
+
+    def directions(self, operator):
+        """Both triangles of the permuted entries of `operator` on the filled pattern."""
+        dtype = self.values.dtype
+        entries, pairs = _assemble_values(operator, dtype, self.values)
+        return k.scatter_add(k.astype(entries, dtype=dtype), self.targets(pairs), n=2 * self.size)
+
+    def pairing(self, weights, operator):
+        dtype = self.values.dtype
+        entries, pairs = _assemble_values(operator, dtype, self.values)
+        selected = k.gather(weights, self.targets(pairs))
+        return k.real(k.sum(k.conj(selected) * k.astype(entries, dtype=dtype)))
+
+    def run(self, kernel, combined):
+        below, above = combined[: self.size], combined[self.size :]
+        rows, ptr = _indices(self.rows, self.values), _indices(self.ptr, self.values)
+        lo, hi = kernel(
+            self.values, self.upper, self.inverse, below, above, rows, ptr, **self.options
+        )
+        return k.concatenate((lo, hi))
+
+
+def _filled_variation(query, original):
+    """The linear-time differential data of a held Hermitian sparse form, or None.
+
+    The direction is read from the stored entries of the original operator, so that
+    operator must assemble on a static pattern. Supplied factors such as L Lᴴ and
+    pivoted LU, which has no Hermitian recurrence, keep the column route.
+    """
+    if not query.rows or not _can_assemble(original.operator):
+        return None
+    parts = _inverse_storage(query.operator)
+    if parts is None:
+        return None
+    row_order, col_order, lower, middle = parts
+    if (
+        row_order != col_order
+        or not isinstance(lower, _SelectedSparseTriangular)
+        or not isinstance(middle, (Identity, Diagonal))
+    ):
+        return None
+    values, upper, rows, ptr, options = _selected_operands(lower, middle)
+    _, _, _, pattern = _selected_pattern(lower.rows, lower.cols, lower.shape[0])
+    inverse = k.astype(lower.inverse_lower, dtype=values.dtype)
+    return _FilledVariation(row_order, values, upper, inverse, rows, ptr, pattern, options)
+
+
 @derivative(SelectedInverseEntries, proof="Structax.Sparse.selected_inverse_derivative")
-def selected_inverse_pullback(query: SelectedInverseEntries, value: Array, cotangent: Array):
-    """Pair the cotangent with the selected entries of −A⁻¹ dA A⁻¹."""
+def selected_inverse_pullback(
+    query: SelectedInverseEntries, value: Array, cotangent: Array, *, original
+):
+    """Pair the cotangent with the selected entries of −A⁻¹ dA A⁻¹.
+
+    For a Hermitian factor the transposed elimination and selected-inverse sweeps on
+    the filled graph cost O(Σ (1 + dᵢ)²). Otherwise each pair uses two solves.
+    """
+    filled = _filled_variation(query, original)
+    if filled is not None:
+        pairs = tuple(zip(query.rows, query.cols, strict=True))
+        seeds = k.scatter_add(
+            k.astype(cotangent, dtype=filled.values.dtype),
+            filled.targets(pairs),
+            n=2 * filled.size,
+        )
+        weights = filled.run(_sparse_selected_adjoint, seeds)
+        return Pullback({}, lambda operator: filled.pairing(weights, operator))
 
     def scalar(operator):
         variation = _selected_variation(query, operator)
@@ -512,6 +621,18 @@ def selected_inverse_pullback(query: SelectedInverseEntries, value: Array, cotan
 
 
 @tangent(SelectedInverseEntries, proof="Structax.Sparse.selected_inverse_derivative")
-def selected_inverse_tangent(query: SelectedInverseEntries, value: Array, d: Any) -> Array:
-    """Read the selected entries of −A⁻¹ dA A⁻¹, with both factors held."""
-    return d(lambda varied: _selected_variation(query, varied.operator))
+def selected_inverse_tangent(
+    query: SelectedInverseEntries, value: Array, d: Any, *, original
+) -> Array:
+    """Read the selected entries of −A⁻¹ dA A⁻¹, with both factors held.
+
+    For a Hermitian factor this linearizes elimination and the selected-inverse
+    recurrence on the filled graph. Otherwise each pair uses two solves.
+    """
+    filled = _filled_variation(query, original)
+    if filled is None:
+        return d(lambda varied: _selected_variation(query, varied.operator))
+    direction = d(lambda varied: filled.directions(varied.operator))
+    change = filled.run(_sparse_selected_tangent, direction)
+    pairs = tuple(zip(query.rows, query.cols, strict=True))
+    return as_original(k.gather(change, filled.targets(pairs)), working_precision(query.operator))

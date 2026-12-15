@@ -32,6 +32,8 @@ public import Structax.HierarchicalSelected
 public import Structax.Hypergraph
 public import Structax.InverseCancellation
 public import Structax.IR
+public import Structax.IR.Block
+public import Structax.IR.Factor
 public import Structax.IR.Joint
 public import Structax.Kron
 public import Structax.KronBlock
@@ -92,6 +94,8 @@ The modules group theorems by subject.
 * `Structax.IR`           scoped registers, dense actions and per-column validation
 * `Structax.IR.Woodbury`  pivoted core solves and low-rank corrections
 * `Structax.IR.LogDet`, `Structax.IR.Joint`  shared factors for a solve and log determinant
+* `Structax.IR.Factor`   one factorization witness separated from each substitution
+* `Structax.IR.Block`    2 × 2 block elimination through two shared factorizations
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
 * `Structax.Spectral`     eigendecompositions and isometric forms

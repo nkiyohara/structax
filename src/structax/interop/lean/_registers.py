@@ -117,9 +117,20 @@ class Registers:
             term = f".{name} " + " ".join(map(self.ref, ins.inputs))
         self.bind(v, term)
 
-    def region(self, name: str, scope: str) -> str:
-        """Declare the output scope and the program that constructs it together."""
+    def region(self, name: str, scope: str, *, typed: bool = False) -> str:
+        """Declare the output scope and the program that constructs it together.
+
+        A typed region states every intermediate scope. Elaboration then never
+        unifies an unreduced shape of one register with that of another.
+        """
         shapes = ", ".join(reversed(self.types))
+        lines = self.lines
+        if typed:
+            lines = [lines[0]]
+            for n, line in enumerate(self.lines[1:], start=1):
+                bound = " :: ".join(reversed(self.types[:n]))
+                head, term = line.split(" := ", 1)
+                lines.append(f"{head} : Program {self.scope} ({bound} :: {self.scope}) := {term}")
         return f"""def {scope} : List Shape := [{shapes}] ++ {self.scope}
 def {name} : Program {self.scope} {scope} :=
-{let_body(self.lines, f"p{len(self.types)}")}"""
+{let_body(lines, f"p{len(self.types)}")}"""
