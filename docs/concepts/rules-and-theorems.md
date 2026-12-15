@@ -354,7 +354,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `inverse_blocks_pullback` | derivative | Transpose the selected inverse equation using adjoint block solves. | `Structax.BandedSpectral.selected_variation` |
+| `inverse_blocks_pullback` | derivative | Transpose the selected inverse variation. | `Structax.BandedSpectral.selected_variation` |
 | `logabsdet_block_banded_pullback` | derivative | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |
 | `logdet_block_banded_pullback` | derivative | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_logdet` |
 | `slogdet_block_banded_pullback` | derivative | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |
@@ -393,7 +393,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `trace_bidiagonal_inverse_product` | reduction | The trace of A⁻¹ B uses only their matching triangular diagonal blocks. | `Structax.BlockBanded.triangular_inverse_trace` |
 | `trace_block_bidiagonal` | reduction | The trace of a block triangle sums the traces of its diagonal blocks. | `Structax.BlockBanded.bidiagonal_trace` |
 | `empty_block_banded` | rewrite | The empty square map is the identity. | `Structax.Semiseparable.empty_eq_identity` |
-| `inverse_blocks_tangent` | tangent | Differentiate A X = E on each requested block column. | `Structax.BandedSpectral.selected_variation` |
+| `inverse_blocks_tangent` | tangent | Differentiate the selected blocks of A⁻¹ along dA. | `Structax.BandedSpectral.selected_variation` |
 | `logabsdet_block_banded_tangent` | tangent | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |
 | `logdet_block_banded_tangent` | tangent | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_logdet` |
 | `slogdet_block_banded_tangent` | tangent | Contract the determinant variation on the stored band support. | `Structax.BlockBandedDeriv.band_slogdet` |

@@ -233,6 +233,263 @@ def _run_selected(lower, upper, rows, ptr, *, kind, unit, work, depth, dtype_of,
     return fori(0, n, column, (entries, other))
 
 
+def _hermitian_factor(lower, upper, ptr, *, kind, unit, xp):
+    """Read the unit lower factor L and pivots D of A = L D Lᴴ from stored factors."""
+
+    def scale(j):
+        return 1 if unit else lower[ptr[j]]
+
+    def pivot(j):
+        if unit:
+            return upper[j]
+        size = lower[ptr[j]]
+        magnitude = xp.real(size * xp.conj(size))
+        return magnitude if kind == "cholesky" else upper[j] * magnitude
+
+    return scale, pivot
+
+
+def _run_selected_tangent(
+    lower,
+    upper,
+    inverse,
+    below,
+    above,
+    rows,
+    ptr,
+    *,
+    kind,
+    unit,
+    work,
+    depth,
+    dtype_of,
+    xp,
+    fori,
+    put,
+):
+    """Linearize unpivoted elimination and the selected-inverse recurrence.
+
+    The base point is Hermitian, A = L D Lᴴ with U = Lᴴ, but the direction E is not:
+    `below[p]` holds Eᵢⱼ and `above[p]` holds Eⱼᵢ for the filled slot p = (i, j), i ≥ j.
+    The first sweep differentiates the Schur updates Sᵢⱼ −= Lᵢₖ Dₖ Uₖⱼ column by column.
+    The second differentiates Zᵢⱼ = −Σ Zᵢₖ Lₖⱼ, Zⱼᵢ = −Σ Uⱼₖ Zₖᵢ and
+    Zⱼⱼ = 1/Dⱼ − Σ Uⱼₖ Zₖⱼ in reverse column order, and returns both triangles of dZ.
+    """
+    del work, dtype_of
+    n = ptr.shape[0] - 1
+    if not n:
+        return xp.zeros_like(below), xp.zeros_like(above)
+    scale, pivot = _hermitian_factor(lower, upper, ptr, kind=kind, unit=unit, xp=xp)
+    zero = xp.zeros((), dtype=lower.dtype, device=getattr(lower, "device", None))
+
+    def slot(i, r):
+        return _find_slot(
+            rows, ptr, xp.minimum(i, r), xp.maximum(i, r), fori=fori, depth=depth, xp=xp
+        )
+
+    def eliminate(k, state):
+        start, stop = ptr[k], ptr[k + 1]
+        d_pivot = state[0][start]
+
+        def outer(p, state):
+            i = rows[p]
+            l_ik = lower[p] / scale(k)
+            # Read column k from the carry. A read from the enclosing loop's buffer
+            # keeps it alive across the updates, so XLA copies it on every column.
+            s_ik, s_ki = state[0][p], state[1][p]
+
+            def inner(q, state):
+                lo, up = state
+                r = rows[q]
+                l_rk = lower[q] / scale(k)
+                dest = slot(i, r)
+                # (r, i): dSᵣᵢ −= dSᵣₖ Uₖᵢ + Lᵣₖ dSₖᵢ − Lᵣₖ Uₖᵢ dDₖ, with Uₖᵢ = conj Lᵢₖ.
+                change = lo[q] * xp.conj(l_ik) + l_rk * s_ki - l_rk * xp.conj(l_ik) * d_pivot
+                lo = put(lo, dest, lo[dest] - change)
+                # (i, r), r > i: dSᵢᵣ −= dSᵢₖ Uₖᵣ + Lᵢₖ dSₖᵣ − Lᵢₖ Uₖᵣ dDₖ.
+                mirror = s_ik * xp.conj(l_rk) + l_ik * up[q] - l_ik * xp.conj(l_rk) * d_pivot
+                up = put(up, dest, up[dest] - xp.where(r > i, mirror, zero))
+                return lo, up
+
+            return fori(p, stop, inner, state)
+
+        return fori(start + 1, stop, outer, state)
+
+    lo, up = fori(0, n, eliminate, (xp.asarray(below, copy=True), xp.asarray(above, copy=True)))
+
+    def select(step, state):
+        z_lo, z_up = state
+        j = n - step - 1
+        start, stop = ptr[j], ptr[j + 1]
+        d_j, d_pivot = pivot(j), lo[start]
+
+        def factor(q):
+            l_rj = lower[q] / scale(j)
+            # dLᵣⱼ and dUⱼᵣ from the final Schur entries of column j.
+            return l_rj, (lo[q] - l_rj * d_pivot) / d_j, (up[q] - xp.conj(l_rj) * d_pivot) / d_j
+
+        def off_diagonal(p, state):
+            z_lo, z_up = state
+            i = rows[p]
+
+            def accumulate(q, pair):
+                r = rows[q]
+                l_rj, dl_rj, du_jr = factor(q)
+                position = slot(i, r)
+                base = inverse[position]
+                z_ir = xp.where(i >= r, base, xp.conj(base))
+                dz_ir = xp.where(i >= r, z_lo[position], z_up[position])
+                dz_ri = xp.where(r >= i, z_lo[position], z_up[position])
+                return (
+                    pair[0] - dz_ir * l_rj - z_ir * dl_rj,
+                    pair[1] - du_jr * xp.conj(z_ir) - xp.conj(l_rj) * dz_ri,
+                )
+
+            below_value, above_value = fori(start + 1, stop, accumulate, (zero, zero))
+            return put(z_lo, p, below_value), put(z_up, p, above_value)
+
+        z_lo, z_up = fori(start + 1, stop, off_diagonal, (z_lo, z_up))
+
+        def diagonal(q, total):
+            l_rj, _, du_jr = factor(q)
+            return total - du_jr * inverse[q] - xp.conj(l_rj) * z_lo[q]
+
+        total = fori(start + 1, stop, diagonal, -(d_pivot / d_j) / d_j)
+        return put(z_lo, start, total), z_up
+
+    return fori(0, n, select, (xp.zeros_like(below), xp.zeros_like(above)))
+
+
+def _run_selected_adjoint(
+    lower,
+    upper,
+    inverse,
+    seed_below,
+    seed_above,
+    rows,
+    ptr,
+    *,
+    kind,
+    unit,
+    work,
+    depth,
+    dtype_of,
+    xp,
+    fori,
+    put,
+):
+    """Transpose `_run_selected_tangent` under the real pairing Re⟨x̄, x⟩.
+
+    The transposed selected-inverse sweep runs in increasing column order and the
+    transposed elimination sweep in decreasing order. The recurrences are complex
+    linear in E, so every coefficient enters conjugated.
+    """
+    del work, dtype_of
+    n = ptr.shape[0] - 1
+    if not n:
+        return xp.zeros_like(seed_below), xp.zeros_like(seed_above)
+    scale, pivot = _hermitian_factor(lower, upper, ptr, kind=kind, unit=unit, xp=xp)
+    device = getattr(lower, "device", None)
+    zero = xp.zeros((), dtype=lower.dtype, device=device)
+
+    def slot(i, r):
+        return _find_slot(
+            rows, ptr, xp.minimum(i, r), xp.maximum(i, r), fori=fori, depth=depth, xp=xp
+        )
+
+    def select(j, state):
+        z_lo, z_up, s_lo, s_up = state
+        start, stop = ptr[j], ptr[j + 1]
+        d_j = pivot(j)
+
+        def diagonal(q, z_lo):
+            return put(z_lo, q, z_lo[q] - (lower[q] / scale(j)) * z_lo[start])
+
+        z_lo = fori(start + 1, stop, diagonal, z_lo)
+
+        def column(q, state):
+            z_lo, z_up, s_lo, s_up, d_bar = state
+            r = rows[q]
+            l_rj = lower[q] / scale(j)
+
+            def pairs(p, state):
+                # Slot p of column j is never the target (i, r), so every read below
+                # comes from the latest buffer. Reading a buffer from before an update
+                # makes XLA copy it whole on each iteration.
+                z_lo, z_up, bar_l, bar_u = state
+                i = rows[p]
+                position = slot(i, r)
+                base = inverse[position]
+                z_ir = xp.where(i >= r, base, xp.conj(base))
+                # dZᵢⱼ reads dZᵢᵣ and dLᵣⱼ; dZⱼᵢ reads dUⱼᵣ and dZᵣᵢ.
+                to_ir = -xp.conj(l_rj) * z_lo[p]
+                to_ri = -l_rj * z_up[p]
+                lower_part = xp.where(i >= r, to_ir, zero) + xp.where(r >= i, to_ri, zero)
+                z_lo = put(z_lo, position, z_lo[position] + lower_part)
+                to_ir = -xp.conj(l_rj) * z_lo[p]
+                upper_part = xp.where(i < r, to_ir, zero) + xp.where(r < i, to_ri, zero)
+                z_up = put(z_up, position, z_up[position] + upper_part)
+                bar_l = bar_l - xp.conj(z_ir) * z_lo[p]
+                return z_lo, z_up, bar_l, bar_u - z_ir * z_up[p]
+
+            u_seed = -xp.conj(inverse[q]) * z_lo[start]
+            z_lo, z_up, bar_l, bar_u = fori(start + 1, stop, pairs, (z_lo, z_up, zero, u_seed))
+            # dLᵣⱼ = (dSᵣⱼ − Lᵣⱼ dDⱼ) / Dⱼ and dUⱼᵣ = (dSⱼᵣ − Uⱼᵣ dDⱼ) / Dⱼ.
+            s_lo = put(s_lo, q, bar_l / d_j)
+            s_up = put(s_up, q, bar_u / d_j)
+            d_bar = d_bar - (xp.conj(l_rj) * bar_l + l_rj * bar_u) / d_j
+            return z_lo, z_up, s_lo, s_up, d_bar
+
+        # The diagonal seed is never a target, so it is read from the latest buffer.
+        state = (z_lo, z_up, s_lo, s_up, -(z_lo[start] / d_j) / d_j)
+        z_lo, z_up, s_lo, s_up, d_bar = fori(start + 1, stop, column, state)
+        return z_lo, z_up, put(s_lo, start, d_bar), s_up
+
+    initial = (
+        xp.asarray(seed_below, copy=True),
+        xp.asarray(seed_above, copy=True),
+        xp.zeros_like(seed_below),
+        xp.zeros_like(seed_above),
+    )
+    _, _, s_lo, s_up = fori(0, n, select, initial)
+
+    def eliminate(step, state):
+        k = n - step - 1
+        start, stop = ptr[k], ptr[k + 1]
+
+        def outer(p, state):
+            i = rows[p]
+            l_ik = lower[p] / scale(k)
+
+            def inner(q, state):
+                # The target (i, r) lies in a later column than p, q and the pivot,
+                # so it is read again from each updated buffer, never from before.
+                lo, up, to_lower, to_upper, to_pivot = state
+                r = rows[q]
+                l_rk = lower[q] / scale(k)
+                dest = slot(i, r)
+                lo = put(lo, q, lo[q] - l_ik * lo[dest])
+                up = put(up, q, up[q] - xp.conj(l_ik) * xp.where(r > i, up[dest], zero))
+                h, u = lo[dest], xp.where(r > i, up[dest], zero)
+                to_lower = to_lower - l_rk * u
+                to_upper = to_upper - xp.conj(l_rk) * h
+                to_pivot = to_pivot + xp.conj(l_rk) * l_ik * h + xp.conj(l_ik) * l_rk * u
+                return lo, up, to_lower, to_upper, to_pivot
+
+            lo, up, pivot_sum = state
+            sums = fori(p, stop, inner, (lo, up, zero, zero, pivot_sum))
+            lo, up, to_lower, to_upper, pivot_sum = sums
+            # With q = p the inner loop also updates slot p, so add the sums last.
+            # One write per buffer and iteration keeps XLA updating them in place.
+            return put(lo, p, lo[p] + to_lower), put(up, p, up[p] + to_upper), pivot_sum
+
+        lo, up = state
+        lo, up, pivot_sum = fori(start + 1, stop, outer, (lo, up, zero))
+        return put(lo, start, lo[start] + pivot_sum), up
+
+    return fori(0, n, eliminate, (s_lo, s_up))
+
+
 def _run_update(values, w, alpha, rows, ptr, touched, *, entries, dtype_of, xp, fori, put):
     device = getattr(values, "device", None)
     good = xp.isfinite(alpha)
@@ -320,6 +577,8 @@ def register_sparse(backend):
             ("lower", "unit"),
         ),
         ("_sparse_selected", _run_selected, ("kind", "unit", "work", "depth")),
+        ("_sparse_selected_tangent", _run_selected_tangent, ("kind", "unit", "work", "depth")),
+        ("_sparse_selected_adjoint", _run_selected_adjoint, ("kind", "unit", "work", "depth")),
         ("_sparse_update", _run_update, ("entries",)),
         ("_sparse_qr_factor", _run_qr_factor, ("analysis",)),
         ("_sparse_qr_apply", _run_qr_apply, ("analysis", "adjoint")),

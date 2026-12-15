@@ -31,7 +31,7 @@ specs = default_rules.kernels.specs
 tables = [default_rules.bind(b).table for b in backends]
 helpers = {{"dtype_of", "scan", "solve_checked", "matrix_exp", "bicgstab",
            "chebyshev", "flexible_cg"}}
-assert len(specs) == 174
+assert len(specs) == 176
 assert "prefix_sum" in specs
 for b, table, original in zip(backends, tables, native):
     assert dict(b.kernels) == original
@@ -42,7 +42,7 @@ for b, table, original in zip(backends, tables, native):
         assert (cap.kind == "region") == (spec.declaration.regions is not _no_regions)
         assert (cap.kind == "composite") == (spec.body is not None)
     assert table is default_rules.bind(b).table
-    assert len([name for name in table if name.startswith("_sparse_")]) == 7
+    assert len([name for name in table if name.startswith("_sparse_")]) == 9
     assert table.keys() == table.capabilities.keys()
     assert all(callable(routine) for routine in table.values())
     for mapping in (specs, b.kernels, table, table.capabilities):
