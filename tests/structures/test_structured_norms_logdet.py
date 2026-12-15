@@ -53,3 +53,43 @@ def test_three_block_scaled_logdet(backend, dtype, complex_data):
         np.testing.assert_allclose(
             result.unwrap(), np.linalg.slogdet(matrix)[1], rtol=32 * np.finfo(dtype).eps
         )
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("case", ["well_conditioned", "singular", "near_singular"])
+def test_large_three_block_logdet(backend, dtype, case):
+    xp = jnp if backend == "jax" else np
+    pd = stx.positive_definite
+    with jax.enable_x64(dtype == np.float64), stx.use_backend(backend):
+        a = stx.diag(xp.ones(1024, dtype=dtype), pd)
+        middle = stx.dense(xp.ones((1, 1), dtype=dtype), pd)
+        c = stx.dense(xp.ones((1, 1), dtype=dtype), pd)
+        coupling = dtype(0.25 if case == "well_conditioned" else 1)
+        if case == "near_singular":
+            coupling = np.nextafter(coupling, dtype(0))
+        b = stx.dense(coupling * xp.eye(1024, 1, dtype=dtype))
+        op = stx.block([[a, None, b], [None, middle, None], [b.H, None, c]])
+        query = stx.logdet(stx.assume(op, pd))
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=4))
+        if case != "well_conditioned":
+            assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+            assert np.isnan(result.value)
+        else:
+            np.testing.assert_allclose(
+                result.unwrap(), np.log(15 / 16), rtol=0, atol=8 * np.finfo(dtype).eps
+            )
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+def test_balanced_large_blocks(backend):
+    xp = jnp if backend == "jax" else np
+    pd = stx.positive_definite
+    with jax.enable_x64(False), stx.use_backend(backend):
+        n = 1024
+        a, middle, c = (stx.diag(xp.ones(n, dtype=np.float32), pd) for _ in range(3))
+        b = stx.diag(xp.full(n, 0.25, dtype=np.float32))
+        op = stx.block([[a, None, b], [None, middle, None], [b.H, None, c]])
+        query = stx.logdet(stx.assume(op, pd))
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=4))
+        np.testing.assert_allclose(result.unwrap(), n * np.log(15 / 16), rtol=2e-6)

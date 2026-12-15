@@ -1,7 +1,7 @@
 """Determinants and log magnitudes through products, sums and congruences."""
 
 from functools import reduce
-from math import log, prod
+from math import log, log1p, prod
 from operator import add, mul
 from typing import Any, cast
 
@@ -505,16 +505,23 @@ def logdet_from_slogdet(a: Block) -> Array:
     valid = require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED)
     if len(a.rows) < 2 or any(len(row) != len(a.rows) for row in a.rows):
         raise Unsupported("the determinant probe needs a square block grid")
-    # For PD A, det(A + E) / det(A) = ∏(1 + λᵢ(A⁻¹/² E A⁻¹/²)).
-    # A single unresolved direction doubles the ratio. Shift every principal
-    # block in its own coordinate scales, independently of elimination order.
-    floor = checks.cancellation_tolerance(a.shape[0], phase.dtype)
+    # Bound the total perturbation for large grids, keeping the step
+    # representable even when 1/n is below the working precision.
+    n = int(a.shape[0])
+    cap = max(1 / max(1, n), checks.cancellation_tolerance(1, phase.dtype))
+    floor = min(checks.cancellation_tolerance(n, phase.dtype), cap)
     rows = [list(row) for row in a.rows]
     for i, row in enumerate(rows):
         row[i] = _shift_diagonal_block(row[i], floor)
     probe_phase, shifted = determinant_of_part(block(rows), a)
-    change = kernels.abs(shifted - magnitude)
-    resolved = (kernels.abs(probe_phase - 1) <= tolerance) & (change < log(2))
+    # After scaling A to unit diagonal, its eigenvalues have mean one.
+    # Each contributes f(x) = log(1 + floor/x) to the change. Remove the
+    # identity baseline and retain a margin for one cancelled direction.
+    # If x ≤ floor, f(x) ≥ log 2 and the tangent at 1 bounds the remaining
+    # terms below by (n-1) f(1) - floor/(1+floor) ≥ (n-2) f(1).
+    baseline = log1p(floor)
+    excess = kernels.abs(shifted - magnitude - n * baseline)
+    resolved = (kernels.abs(probe_phase - 1) <= tolerance) & (excess < log(2) - 2 * baseline)
     return guard(magnitude, valid, require(resolved))
 
 
