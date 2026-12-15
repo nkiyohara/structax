@@ -13,6 +13,7 @@ import pytest
 import structax as stx
 from structax import kernels as k
 from structax.backends import by_name
+from structax.egraph import saturate_operators
 from structax.errors import RuleDefinitionError, Unsupported
 from structax.generic import closure
 from structax.ir.runtime import requested_mode, validate_target
@@ -513,3 +514,36 @@ def test_refused_rewrite_never_shadows_a_permitted_path(order):
         assert all(step.rule is not marked_unwrap for step in plan.rewrite_steps)
         # Allowed: the default tier may still use it.
         assert stx.plan(query, rules=rules)(query) == 5
+
+
+def _proof_to_block(graph, root):
+    """Rule names on each proof path from the root to its dense block."""
+    return {
+        tuple(step.rule.name for step in path)
+        for other, path in graph.equivalents(root)
+        if isinstance(other, Dense)
+    }
+
+
+@pytest.mark.parametrize("reuse", ["saturate", "fork", "lookup_index"])
+def test_narrower_tier_rebuilds_a_reused_egraph(reuse):
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.array([[2.0]]))
+        root = Product((BlockDiagonal((a,)),))
+        rules = stx.Rules((marked_unwrap, single_factor, single_block, scalar_blocks))
+        unsquared = stx.Limits(stability="unsquared")
+        permissive = saturate_operators(root, rules, stx.Limits())
+        # Allowed: the default tier proves the block through the marked rewrite.
+        assert _proof_to_block(permissive, root) == {("marked_unwrap",)}
+        fresh = _proof_to_block(saturate_operators(root, rules, unsquared), root)
+        assert fresh == {("single_factor", "single_block")}
+        graph = {
+            "saturate": lambda: permissive,
+            "fork": permissive.fork,
+            "lookup_index": permissive.lookup_index,
+        }[reuse]()
+        # Control: narrowing the tier forgets the union, as a fresh graph does.
+        graph.saturate(rules, unsquared)
+        assert _proof_to_block(graph, root) == fresh
+        if reuse != "saturate":
+            assert _proof_to_block(permissive, root) == {("marked_unwrap",)}

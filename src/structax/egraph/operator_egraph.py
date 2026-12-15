@@ -144,6 +144,9 @@ class OperatorEGraph:
         self._memo: dict = {}
         self._rewrites: Rules | None = None
         self._limits: Limits | None = None
+        # Callers' operators and every union, to rebuild without refused rules.
+        self._seeds: dict[Operator, None] = {}
+        self._unions: list[tuple[Operator, Operator, RewriteStep | None]] = []
         self._pending: OrderedDict[int, None] = OrderedDict()
         self._tried: set[tuple[int, Rule]] = set()
         self._structural: set[tuple[int, Rule]] = set()
@@ -163,6 +166,8 @@ class OperatorEGraph:
         witnesses and storage identities are immutable and remain shared.
         """
         other = type(self)(self.rules, backend=self.backend)
+        other._seeds = self._seeds.copy()
+        other._unions = self._unions.copy()
         other._terms = self._terms.copy()
         other._parent = self._parent.copy()
         other._members = {key: ids.copy() for key, ids in self._members.items()}
@@ -399,6 +404,10 @@ class OperatorEGraph:
     def add(self, op: Operator) -> int:
         if not isinstance(op, Operator):
             raise TypeError("OperatorEGraph.add expects an Operator")
+        self._seeds.setdefault(op)
+        return self._added(op)
+
+    def _added(self, op: Operator) -> int:
         i = self._intern(op)
         self.rebuild()
         return self.find(i)
@@ -626,6 +635,7 @@ class OperatorEGraph:
             if self.find(source) != self.find(a) or self.find(result) != self.find(b):
                 raise ValueError("rewrite endpoints must belong to the supplied classes")
             a, b = source, result
+        self._unions.append((self._terms[a].operator, self._terms[b].operator, step))
         self._join(a, b, (step,) if step else ())
         self.rebuild()
         return self.find(a)
@@ -1032,7 +1042,7 @@ class OperatorEGraph:
                 if result is None:
                     structural = False
                 else:
-                    other = self.add(result.result)
+                    other = self._added(result.result)
                     if rule.kind == "rewrite":
                         self._directed.add((i, rule))
                     self.union(i, other, result)
@@ -1063,7 +1073,13 @@ class OperatorEGraph:
             self._running = None
 
     def saturate(self, rules: Rules, limits: Limits) -> None:
-        """Start or continue saturation, sharing the budget with subsequent lookups."""
+        """Start or continue saturation, sharing the budget with subsequent lookups.
+
+        Limits that refuse a rule behind an existing union rebuild the graph from
+        the callers' operators first. Class ids from before a rebuild are stale.
+        """
+        if any(step is not None and not limits.admits(step.rule) for *_, step in self._unions):
+            self._rebuild(limits)
         if self._rewrites != rules or (
             self._limits is not None and self._limits.stability != limits.stability
         ):
@@ -1101,6 +1117,23 @@ class OperatorEGraph:
             self._facts.update(dict.fromkeys(range(len(self._terms))))
         self.rebuild()
         self._drain()
+
+    def _rebuild(self, limits: Limits) -> None:
+        """Forget every equality, replaying only the seeds and admitted unions.
+
+        A union-find cannot split a class, so a refused rule's union would keep
+        shadowing permitted proof paths. Saturation then starts over.
+        """
+        if self._running is not None:
+            raise RuntimeError("Cannot change the stability tier of a suspended saturation")
+        fresh = type(self)(self.rules, backend=self.backend)
+        for op in self._seeds:
+            fresh.add(op)
+        for left, right, step in self._unions:
+            if step is None or limits.admits(step.rule):
+                fresh.union(fresh._added(left), fresh._added(right), step)
+        vars(self).clear()
+        vars(self).update(vars(fresh))
 
 
 class EGraph(OperatorEGraph):
