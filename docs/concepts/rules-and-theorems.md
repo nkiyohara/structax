@@ -53,7 +53,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Hierarchical` | 6 |
 | `Structax.HierarchicalSelected` | 11 |
 | `Structax.Hypergraph` | 13 |
-| `Structax.IR` | 11 |
+| `Structax.IR` | 26 |
 | `Structax.InverseCancellation` | 2 |
 | `Structax.Kron` | 1 |
 | `Structax.KronBlock` | 3 |
