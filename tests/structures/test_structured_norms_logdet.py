@@ -207,3 +207,23 @@ def test_shared_block_search(smallest, complex_data):
         else:
             assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
             assert np.isnan(result.value)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("corner", [0.5, 2.0])
+def test_promised_block_in_direct_sum(reverse, corner):
+    with stx.use_backend("numpy"):
+        pd = stx.positive_definite
+        a = stx.dense(np.array([[2.0]]), pd)
+        b = stx.dense(np.array([[1.0]]))
+        c = stx.dense(np.array([[corner]]), pd)
+        pair = stx.assume(stx.block([[a, b], [b.H, c]]), pd)
+        single = stx.dense(np.array([[3.0]]), pd)
+        parts = (single, pair) if reverse else (pair, single)
+        query = stx.logdet(stx.block_diag(*parts))
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=4))
+        if corner == 0.5:
+            assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+            assert np.isnan(result.value)
+        else:
+            np.testing.assert_allclose(result.unwrap(), np.log(9))

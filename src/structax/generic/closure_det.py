@@ -444,7 +444,14 @@ def _direct_grid(a):
 
 @reduction(
     LogDet,
-    where=lambda a: not _direct_grid(a),
+    # Delegate direct sums before a factorization can hide a promised grid.
+    where=lambda a: (
+        not _direct_grid(a)
+        and not (
+            isinstance(a, BlockDiagonal)
+            and any(isinstance(p, Block) and positive_definite in p.promises for p in a.blocks)
+        )
+    ),
     forms=lambda a: (
         (factored_forms.FormRequest(a, factored_forms.congruence),),
         (factored_forms.FormRequest(a, factored_forms.blockwise),),
