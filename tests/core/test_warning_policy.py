@@ -131,3 +131,22 @@ def test_exact_query_warns_then_raises():
         q = stx.inertia(stx.dense(np.diag([np.nan, 1.0]), stx.hermitian))
         with pytest.warns(RuntimeWarning, match="UNRESOLVED"), pytest.raises(stx.NumericalError):
             stx.compute(q, errors="warn")
+
+
+@pytest.mark.torch
+def test_graph_replay_stays_silent_on_concrete_tensors():
+    torch = pytest.importorskip("torch")
+
+    @stx.compute(errors="warn")
+    def solve(d, b):
+        return stx.solve(stx.diag(d), b)
+
+    d, b = torch.tensor([0.0, 1.0]), torch.ones(2)
+    for fn in (solve, solve.with_checks("fast")):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            compiled = torch.compile(fn, fullgraph=True, backend="eager", isolate_recompiles=True)
+            assert compiled(d, b).isnan().all()
+            assert compiled(b, b).isfinite().all()
+        with pytest.warns(RuntimeWarning, match="UNRESOLVED"):
+            assert fn(d, b).isnan().all()

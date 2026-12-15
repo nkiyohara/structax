@@ -173,7 +173,9 @@ class _ComputePolicy(Generic[_P]):
         def execute(build, args, kwargs):
             query, layout, arrays, objective = build_request(build, args, kwargs, optimize, argnums)
             planned = _choose(query, layout, arrays, objective, rules, limits, verify_residuals)
-            return planned(query, errors=... if errors is None else errors)
+            # A captured graph can replay this boundary on concrete tensors.
+            # Keep its failure path identical to the default even on replay.
+            return planned(query, errors=... if errors in (None, "warn") else errors)
 
         for name, value in (
             ("_capture", ComputeBoundary(function, bind_factory, execute)),
