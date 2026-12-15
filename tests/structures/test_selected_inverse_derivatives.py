@@ -6,13 +6,17 @@ linear in the chain length or graph size, and must agree with dense
 differentiation in arbitrary, including non-Hermitian, directions.
 """
 
+import re
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 import structax as stx
+from structax.backends import by_name
 from structax.families.block_banded import block_tridiagonal, inverse_blocks
+from structax.families.sparse.direct import SparseTriangular
 from structax.ir import Region
 from structax.sparsity import selected_inverse_entries, static_sparse
 
@@ -333,6 +337,122 @@ def test_sparse_selected_inverse_failure_reaches_the_derivatives():
 
     assert np.isnan(jax.grad(loss)(indefinite)).any()
     assert np.isfinite(jax.grad(loss)(values)).all()
+
+
+@pytest.mark.parametrize("definite", [True, False], ids=["cholesky", "ldlt"])
+@pytest.mark.parametrize(
+    ("dtype", "scale"),
+    [("float64", 1e200), ("float64", 1e-200), ("float32", 1e22), ("float32", 1e-22)],
+)
+def test_sparse_selected_inverse_derivatives_keep_extreme_pivots(dtype, scale, definite):
+    # d(1/v) = -dv / v² is representable although v² is not, so the pivot square
+    # must never be formed.
+    values = jnp.asarray(np.array([scale, scale if definite else -scale], dtype=dtype))
+    properties = (stx.hermitian, stx.positive_definite) if definite else (stx.hermitian,)
+
+    def query(v):
+        a = static_sparse(v, (0, 1), (0, 1), (2, 2), *properties)
+        return selected_inverse_entries(a, (0, 1), (0, 1))
+
+    planned = stx.plan(query(values), limits=LIMITS)
+    pullback, tangent = _derivative_programs(planned)
+    assert _executed(pullback.body)[1].get("_sparse_selected_adjoint") == 1
+    assert _executed(tangent.body)[1].get("_sparse_selected_tangent") == 1
+    function = jax.jit(lambda v: planned(query(v)))
+    expected = -1 / np.asarray(values)
+    _, change = jax.jvp(function, (values,), (values,))
+    _, pull = jax.vjp(function, values)
+    for result in (change, pull(values)[0]):
+        np.testing.assert_allclose(np.asarray(result), expected, rtol=1e-5)
+
+
+@pytest.mark.parametrize("unit", [False, True])
+def test_supplied_sparse_factor_derivatives_keep_the_column_route(unit):
+    # L Lᴴ from a supplied triangle has no stored entries to vary along, so its
+    # derivatives keep two solves per pair.
+    picks = ((0, 1, 1, 0), (1, 0, 1, 1))
+    values = jnp.array([2.0, 0.4, 3.0])
+
+    def query(v):
+        factor = SparseTriangular(v, (0, 1, 1), (0, 0, 1), (2, 2), unit=unit)
+        return selected_inverse_entries(factor @ factor.H, *picks)
+
+    def reference(v):
+        factor = jnp.zeros((2, 2)).at[jnp.array([0, 1, 1]), jnp.array([0, 0, 1])].set(v)
+        if unit:
+            factor = factor.at[jnp.diag_indices(2)].set(1.0)
+        return jnp.linalg.inv(factor @ factor.T)[jnp.array(picks[0]), jnp.array(picks[1])]
+
+    planned = stx.plan(query(values), limits=LIMITS)
+    rng = np.random.default_rng(43)
+    _check_derivatives(lambda v: planned(query(v)), reference, (values,), "float64", rng)
+
+
+def _loop_copies(function, *arguments):
+    """Full copies of the first argument's buffer inside compiled loop bodies.
+
+    One such copy per iteration makes a linear sweep quadratic.
+    """
+    hlo = jax.jit(function).lower(*arguments).compile().as_text()
+    size = arguments[0].shape[0]
+    copies = 0
+    for computation in hlo.split("\n\n"):
+        if not computation.startswith("ENTRY"):
+            copies += len(re.findall(rf"f64\[{size}\]\{{0\}} copy\(", computation))
+    return copies
+
+
+def _path_pattern(n):
+    rows = np.asarray([i for j in range(n) for i in ((j, j + 1) if j < n - 1 else (j,))])
+    ptr = np.r_[0, np.cumsum([2] * (n - 1) + [1])]
+    return jnp.asarray(rows, dtype=jnp.int32), jnp.asarray(ptr, dtype=jnp.int32)
+
+
+@pytest.mark.parametrize("kernel", ["_sparse_selected_tangent", "_sparse_selected_adjoint"])
+def test_sparse_selected_variation_updates_its_buffers_in_place_under_xla(kernel):
+    n = 256
+    rows, ptr = _path_pattern(n)
+    zeros = jnp.zeros(2 * n - 1)
+    run = by_name("jax").kernels[kernel]
+
+    def function(below, values, upper, inverse, above):
+        return run(
+            values,
+            upper,
+            inverse,
+            below,
+            above,
+            rows,
+            ptr,
+            kind="cholesky",
+            unit=False,
+            work=n,
+            depth=2,
+        )
+
+    assert _loop_copies(function, zeros, zeros + 1, jnp.zeros(0), zeros, zeros) == 0
+
+
+def test_buffer_copy_detector_flags_a_read_from_before_an_update():
+    # The adjoint once read slot p of both buffers, updated one and then reused the
+    # value it had read: XLA kept the old buffer alive with a full copy per step.
+    n = 256
+    zeros = jnp.zeros(n)
+
+    def stale(first, second):
+        def outer(j, state):
+            def inner(p, state):
+                first, second = state
+                a, c = first[p], second[p]
+                first = first.at[(p + 1) % n].add(a * c)
+                second = second.at[(p + 1) % n].add(a + c)
+                return first, second
+
+            return jax.lax.fori_loop(j, n - 1, inner, state)
+
+        return jax.lax.fori_loop(0, n, outer, (first, second))
+
+    assert _loop_copies(stale, zeros, zeros) > 0
 
 
 @pytest.mark.torch

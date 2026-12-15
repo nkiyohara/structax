@@ -288,14 +288,15 @@ def _run_selected_tangent(
         )
 
     def eliminate(k, state):
-        lo, up = state
         start, stop = ptr[k], ptr[k + 1]
-        d_pivot = lo[start]
+        d_pivot = state[0][start]
 
         def outer(p, state):
             i = rows[p]
             l_ik = lower[p] / scale(k)
-            s_ik, s_ki = lo[p], up[p]
+            # Read column k from the carry. A read from the enclosing loop's buffer
+            # keeps it alive across the updates, so XLA copies it on every column.
+            s_ik, s_ki = state[0][p], state[1][p]
 
             def inner(q, state):
                 lo, up = state
@@ -312,7 +313,7 @@ def _run_selected_tangent(
 
             return fori(p, stop, inner, state)
 
-        return fori(start + 1, stop, outer, (lo, up))
+        return fori(start + 1, stop, outer, state)
 
     lo, up = fori(0, n, eliminate, (xp.asarray(below, copy=True), xp.asarray(above, copy=True)))
 
@@ -353,7 +354,7 @@ def _run_selected_tangent(
             l_rj, _, du_jr = factor(q)
             return total - du_jr * inverse[q] - xp.conj(l_rj) * z_lo[q]
 
-        total = fori(start + 1, stop, diagonal, -d_pivot / (d_j * d_j))
+        total = fori(start + 1, stop, diagonal, -(d_pivot / d_j) / d_j)
         return put(z_lo, start, total), z_up
 
     return fori(0, n, select, (xp.zeros_like(below), xp.zeros_like(above)))
@@ -400,10 +401,9 @@ def _run_selected_adjoint(
         z_lo, z_up, s_lo, s_up = state
         start, stop = ptr[j], ptr[j + 1]
         d_j = pivot(j)
-        seed = z_lo[start]
 
         def diagonal(q, z_lo):
-            return put(z_lo, q, z_lo[q] - (lower[q] / scale(j)) * seed)
+            return put(z_lo, q, z_lo[q] - (lower[q] / scale(j)) * z_lo[start])
 
         z_lo = fori(start + 1, stop, diagonal, z_lo)
 
@@ -413,22 +413,26 @@ def _run_selected_adjoint(
             l_rj = lower[q] / scale(j)
 
             def pairs(p, state):
+                # Slot p of column j is never the target (i, r), so every read below
+                # comes from the latest buffer. Reading a buffer from before an update
+                # makes XLA copy it whole on each iteration.
                 z_lo, z_up, bar_l, bar_u = state
                 i = rows[p]
-                a, c = z_lo[p], z_up[p]
                 position = slot(i, r)
                 base = inverse[position]
                 z_ir = xp.where(i >= r, base, xp.conj(base))
                 # dZᵢⱼ reads dZᵢᵣ and dLᵣⱼ; dZⱼᵢ reads dUⱼᵣ and dZᵣᵢ.
-                to_ir = -xp.conj(l_rj) * a
-                to_ri = -l_rj * c
+                to_ir = -xp.conj(l_rj) * z_lo[p]
+                to_ri = -l_rj * z_up[p]
                 lower_part = xp.where(i >= r, to_ir, zero) + xp.where(r >= i, to_ri, zero)
-                upper_part = xp.where(i < r, to_ir, zero) + xp.where(r < i, to_ri, zero)
                 z_lo = put(z_lo, position, z_lo[position] + lower_part)
+                to_ir = -xp.conj(l_rj) * z_lo[p]
+                upper_part = xp.where(i < r, to_ir, zero) + xp.where(r < i, to_ri, zero)
                 z_up = put(z_up, position, z_up[position] + upper_part)
-                return z_lo, z_up, bar_l - xp.conj(z_ir) * a, bar_u - z_ir * c
+                bar_l = bar_l - xp.conj(z_ir) * z_lo[p]
+                return z_lo, z_up, bar_l, bar_u - z_ir * z_up[p]
 
-            u_seed = -xp.conj(inverse[q]) * seed
+            u_seed = -xp.conj(inverse[q]) * z_lo[start]
             z_lo, z_up, bar_l, bar_u = fori(start + 1, stop, pairs, (z_lo, z_up, zero, u_seed))
             # dLᵣⱼ = (dSᵣⱼ − Lᵣⱼ dDⱼ) / Dⱼ and dUⱼᵣ = (dSⱼᵣ − Uⱼᵣ dDⱼ) / Dⱼ.
             s_lo = put(s_lo, q, bar_l / d_j)
@@ -436,7 +440,8 @@ def _run_selected_adjoint(
             d_bar = d_bar - (xp.conj(l_rj) * bar_l + l_rj * bar_u) / d_j
             return z_lo, z_up, s_lo, s_up, d_bar
 
-        state = (z_lo, z_up, s_lo, s_up, -seed / (d_j * d_j))
+        # The diagonal seed is never a target, so it is read from the latest buffer.
+        state = (z_lo, z_up, s_lo, s_up, -(z_lo[start] / d_j) / d_j)
         z_lo, z_up, s_lo, s_up, d_bar = fori(start + 1, stop, column, state)
         return z_lo, z_up, put(s_lo, start, d_bar), s_up
 
@@ -457,22 +462,30 @@ def _run_selected_adjoint(
             l_ik = lower[p] / scale(k)
 
             def inner(q, state):
-                lo, up = state
+                # The target (i, r) lies in a later column than p, q and the pivot,
+                # so it is read again from each updated buffer, never from before.
+                lo, up, to_lower, to_upper, to_pivot = state
                 r = rows[q]
                 l_rk = lower[q] / scale(k)
                 dest = slot(i, r)
-                h = lo[dest]
-                u = xp.where(r > i, up[dest], zero)
-                lo = put(lo, q, lo[q] - l_ik * h)
-                up = put(up, p, up[p] - xp.conj(l_rk) * h)
-                lo = put(lo, p, lo[p] - l_rk * u)
-                up = put(up, q, up[q] - xp.conj(l_ik) * u)
-                d_bar = xp.conj(l_rk) * l_ik * h + xp.conj(l_ik) * l_rk * u
-                return put(lo, start, lo[start] + d_bar), up
+                lo = put(lo, q, lo[q] - l_ik * lo[dest])
+                up = put(up, q, up[q] - xp.conj(l_ik) * xp.where(r > i, up[dest], zero))
+                h, u = lo[dest], xp.where(r > i, up[dest], zero)
+                to_lower = to_lower - l_rk * u
+                to_upper = to_upper - xp.conj(l_rk) * h
+                to_pivot = to_pivot + xp.conj(l_rk) * l_ik * h + xp.conj(l_ik) * l_rk * u
+                return lo, up, to_lower, to_upper, to_pivot
 
-            return fori(p, stop, inner, state)
+            lo, up, pivot_sum = state
+            sums = fori(p, stop, inner, (lo, up, zero, zero, pivot_sum))
+            lo, up, to_lower, to_upper, pivot_sum = sums
+            # With q = p the inner loop also updates slot p, so add the sums last.
+            # One write per buffer and iteration keeps XLA updating them in place.
+            return put(lo, p, lo[p] + to_lower), put(up, p, up[p] + to_upper), pivot_sum
 
-        return fori(start + 1, stop, outer, state)
+        lo, up = state
+        lo, up, pivot_sum = fori(start + 1, stop, outer, (lo, up, zero))
+        return put(lo, start, lo[start] + pivot_sum), up
 
     return fori(0, n, eliminate, (s_lo, s_up))
 

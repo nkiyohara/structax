@@ -50,6 +50,7 @@ from .analysis import (
 )
 from .factor import (
     _assemble_values,
+    _can_assemble,
     _elimination_work,
     _has_sparse_parts,
     _inverse_storage,
@@ -567,12 +568,16 @@ class _FilledVariation:
         return k.concatenate((lo, hi))
 
 
-def _filled_variation(operator):
+def _filled_variation(query, original):
     """The linear-time differential data of a held Hermitian sparse form, or None.
 
-    Pivoted LU has no Hermitian recurrence. Its derivative keeps the column route.
+    The direction is read from the stored entries of the original operator, so that
+    operator must assemble on a static pattern. Supplied factors such as L Lᴴ and
+    pivoted LU, which has no Hermitian recurrence, keep the column route.
     """
-    parts = _inverse_storage(operator)
+    if not query.rows or not _can_assemble(original.operator):
+        return None
+    parts = _inverse_storage(query.operator)
     if parts is None:
         return None
     row_order, col_order, lower, middle = parts
@@ -589,13 +594,15 @@ def _filled_variation(operator):
 
 
 @derivative(SelectedInverseEntries, proof="Structax.Sparse.selected_inverse_derivative")
-def selected_inverse_pullback(query: SelectedInverseEntries, value: Array, cotangent: Array):
+def selected_inverse_pullback(
+    query: SelectedInverseEntries, value: Array, cotangent: Array, *, original
+):
     """Pair the cotangent with the selected entries of −A⁻¹ dA A⁻¹.
 
     For a Hermitian factor the transposed elimination and selected-inverse sweeps on
     the filled graph cost O(Σ (1 + dᵢ)²). Otherwise each pair uses two solves.
     """
-    filled = _filled_variation(query.operator) if query.rows else None
+    filled = _filled_variation(query, original)
     if filled is not None:
         pairs = tuple(zip(query.rows, query.cols, strict=True))
         seeds = k.scatter_add(
@@ -614,13 +621,15 @@ def selected_inverse_pullback(query: SelectedInverseEntries, value: Array, cotan
 
 
 @tangent(SelectedInverseEntries, proof="Structax.Sparse.selected_inverse_derivative")
-def selected_inverse_tangent(query: SelectedInverseEntries, value: Array, d: Any) -> Array:
+def selected_inverse_tangent(
+    query: SelectedInverseEntries, value: Array, d: Any, *, original
+) -> Array:
     """Read the selected entries of −A⁻¹ dA A⁻¹, with both factors held.
 
     For a Hermitian factor this linearizes elimination and the selected-inverse
     recurrence on the filled graph. Otherwise each pair uses two solves.
     """
-    filled = _filled_variation(query.operator) if query.rows else None
+    filled = _filled_variation(query, original)
     if filled is None:
         return d(lambda varied: _selected_variation(query, varied.operator))
     direction = d(lambda varied: filled.directions(varied.operator))
