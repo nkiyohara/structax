@@ -353,11 +353,10 @@ class Plan:
     def _validate_batched_target(self):
         """A plan searched for a mode tuple with "batched" keeps that target when mapped.
 
-        Other plans map through the backend's own transforms, as before. Success is
-        remembered per plan. A refusal repeats on every batched call. Never replans.
+        Other plans map through the backend's own transforms, as before. Check on
+        every batched call: available precision, such as JAX x64, can change between
+        calls. Never replans.
         """
-        if vars(self).get("_batched_target_valid"):
-            return
         modes = self.rules.mode if isinstance(self.rules.mode, tuple) else (self.rules.mode,)
         if "batched" in modes:
             validate_target(
@@ -365,7 +364,6 @@ class Plan:
                 self.rules.bind(self.backend),
                 mode=requested_mode(self.rules.mode, "batched"),
             )
-        vars(self)["_batched_target_valid"] = True
 
     def _batch_records(self, queries, arrays):
         # Batch layout belongs to this binding, not the cached scalar plan or

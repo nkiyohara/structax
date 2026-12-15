@@ -600,3 +600,44 @@ def test_batched_queries_keep_the_planned_batched_target():
         frozen = replace(eager, rules=ROUTES.with_kernels(LIBRARY, mode=COMBINED))
         with pytest.raises(Unsupported, match=r"nested_outer is unverified.*ordered combination"):
             frozen.results(batch)
+
+
+def test_batched_target_rechecks_precision_on_every_call():
+    jax = _jax()
+    import jax.numpy as jnp
+
+    def scale(d, x):
+        return stx.diag(d) @ x
+
+    enabled = jax.config.jax_enable_x64
+    try:
+        jax.config.update("jax_enable_x64", True)
+        with stx.use_backend("jax"):
+            fine = 1 + 2.0**-40
+            d = jnp.asarray([[fine, 1.0], [1.0, fine]], dtype=jnp.float64)
+            x = jnp.ones((2, 2), dtype=jnp.float64)
+            batch = stx.batch(scale, d, x, ndims=(1, 1))
+            query = stx.diag(d[0]) @ x[0]
+            plan = stx.plan(query, rules=ROUTES.with_kernels(LIBRARY, mode=COMBINED))
+            # Allowed: the warm call keeps float64.
+            np.testing.assert_array_equal(plan.results(batch).unwrap(), [[fine, 1], [1, fine]])
+            jax.config.update("jax_enable_x64", False)
+            # Control: the repeated call cannot reuse the earlier check.
+            with pytest.raises(Unsupported, match=r"float64.*jax_enable_x64"):
+                plan.results(batch)
+    finally:
+        jax.config.update("jax_enable_x64", enabled)
+
+
+def test_rejected_union_is_not_replayed_by_a_rebuild():
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.array([[2.0]]))
+        root = Product((BlockDiagonal((a,)),))
+        rules = stx.Rules((marked_unwrap, single_factor, single_block, scalar_blocks))
+        graph = saturate_operators(root, rules, stx.Limits())
+        wide = graph.add(stx.dense(np.ones((1, 2))))
+        with pytest.raises(ValueError, match="different matrix shapes"):
+            graph.union(graph.add(root), wide)
+        # Control: narrowing rebuilds from the accepted state only.
+        graph.saturate(rules, stx.Limits(stability="unsquared"))
+        assert _proof_to_block(graph, root) == {("single_factor", "single_block")}

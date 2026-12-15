@@ -627,8 +627,11 @@ class OperatorEGraph:
 
     def union(self, a: int, b: int, step: RewriteStep | None = None) -> int:
         """Equate two classes on the caller's authority, kept across a rebuild."""
-        self._unions.append((self._terms[a].operator, self._terms[b].operator, step))
-        return self._union(a, b, step)
+        left, right = self._terms[a].operator, self._terms[b].operator
+        root = self._union(a, b, step)
+        # Record only a union that passed validation, so a rebuild never replays a refusal.
+        self._unions.append((left, right, step))
+        return root
 
     def _union(self, a: int, b: int, step: RewriteStep | None = None) -> int:
         if self._terms[a].operator.shape != self._terms[b].operator.shape:
