@@ -20,7 +20,7 @@ from ..fields import map_container
 from ..ir import Diagram, Output, Program, ProgramText, Value, format_program, run
 from ..ir.layout import input_slots
 from ..ir.program import dependencies, live
-from ..ir.runtime import run_batch, validate_execution
+from ..ir.runtime import requested_mode, run_batch, validate_target
 from ..kernels.cost import Cost, JointCost, Work
 from ..limits import Limits
 from ..methods import Method
@@ -292,14 +292,21 @@ class Plan:
 
         Keywords go to `jax.jit` or `torch.compile`. NumPy has no compiler; its
         compiled plan runs this plan, behind the same interface. On compiler
-        backends the selected instructions must support compilation. An
-        unsupported choice raises Unsupported before tracing. To search for
-        alternatives, plan with rules.with_kernels(rules.kernels, mode="compiled").
+        backends the existing choices must support the requested target: compiled
+        execution, or the plan's ordered mode combination that includes it, on its
+        device and TF32 setting, at the precision the backend provides now. An
+        unsupported choice raises Unsupported before tracing and names the
+        instruction. Compilation never searches again: to search for alternatives,
+        plan with rules.with_kernels(rules.kernels, mode="compiled").
         """
         compile_call = self.backend.compiler
         if compile_call is None:
             return CompiledPlan(self, self._call, self._batch_records)
-        validate_execution(self._program, self.rules.bind(self.backend), mode="compiled")
+        validate_target(
+            self._program,
+            self.rules.bind(self.backend),
+            mode=requested_mode(self.rules.mode, "compiled"),
+        )
         return CompiledPlan(
             self,
             compile_call(self._call, **kwargs),

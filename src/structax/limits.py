@@ -125,6 +125,10 @@ class HardwareProfile:
         )
 
 
+STABILITY_TIERS = ("any", "unsquared")
+"""Numerical stability tiers, from the most permissive. See `Limits.stability`."""
+
+
 @dataclass(frozen=True)
 class Limits:
     """The resources a plan may use. A plan that needs more is not a candidate.
@@ -151,6 +155,10 @@ class Limits:
     `search_budget` bounds operator saturation, goal expansion, fusion proposals, extraction
     assignments and candidate policies tried against work limits. Exhaustion raises
     `SearchBudgetExceeded`.
+    `stability` is an opt-in numerical tier from `STABILITY_TIERS`. The default `"any"`
+    admits every route. `"unsquared"` refuses rules declared with `squares_condition`,
+    such as normal equations, whose forward error grows with κ(A)² rather than κ(A).
+    A tier selects among admissible routes. It never adjusts their estimated cost.
 
     Examples:
         The Woodbury solve of ``I + u uᵀ`` forms only a 1 × 1 matrix, so it plans
@@ -177,6 +185,7 @@ class Limits:
     search_budget: int = 10_000
     cost_model: CostModel | None = None
     working_dtype: str | np.dtype | type | None = None
+    stability: str = "any"
 
     def __repr__(self):
         options = (
@@ -208,6 +217,8 @@ class Limits:
                     "Limits.working_dtype must be a supported floating or complex dtype"
                 )
             object.__setattr__(self, "working_dtype", dtype.name)
+        if not isinstance(self.stability, str) or self.stability not in STABILITY_TIERS:
+            raise ValueError(f"Limits.stability must be one of {STABILITY_TIERS}")
         for name in (
             "max_dense_entries",
             "max_stored_entries",

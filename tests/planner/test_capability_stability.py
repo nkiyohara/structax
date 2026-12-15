@@ -1,0 +1,326 @@
+"""Search-time capability admissibility, frozen-plan targets and the stability tier.
+
+Each detector has an allowed example and a control it must reject: an unverified
+nested mode combination, a refused device or TF32 request, unavailable precision
+for a frozen plan, and a route that squares the condition number.
+"""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+import structax as stx
+from structax import kernels as k
+from structax.backends import by_name
+from structax.errors import RuleDefinitionError, Unsupported
+from structax.ir.runtime import requested_mode, validate_target
+from structax.limits import STABILITY_TIERS
+from structax.operators import Diagonal
+from structax.queries import Apply
+from structax.rules import reduction
+
+ALL = ("eager", "compiled", "batched", "differentiated")
+COMBINED = ("compiled", "batched", "differentiated")
+
+
+def _kernel(requires, *, flops, combinations=()):
+    return k.composite_kernel(
+        kernel_id=None,
+        result=lambda x: (x.shape, x.dtype),
+        flops=lambda x: flops * x.shape[0],
+        requires=requires,
+        modes=ALL,
+        combinations=combinations,
+    )
+
+
+# Each mode is supported separately, but the combination is not certified.
+@_kernel(("mul",), flops=1)
+def separate_inner(x):
+    return x * 2
+
+
+# Certifies the combination, but depends on a kernel that does not.
+@_kernel(("separate_inner",), flops=1, combinations=(COMBINED,))
+def nested_outer(x):
+    return separate_inner(x)
+
+
+@_kernel(("mul",), flops=3, combinations=(COMBINED,))
+def certified_inner(x):
+    return x * 2
+
+
+@_kernel(("certified_inner",), flops=3, combinations=(COMBINED,))
+def certified_outer(x):
+    return certified_inner(x)
+
+
+@k.composite_kernel(
+    kernel_id="v041.eager_scale",
+    result=lambda x: (x.shape, x.dtype),
+    flops=lambda x: x.shape[0],
+    requires=("mul",),
+    modes=("eager",),
+)
+def eager_scale(x):
+    return x * 2
+
+
+LIBRARY = k.Kernels.compose(
+    k.CORE, k.Kernels(separate_inner, nested_outer, certified_inner, certified_outer, eager_scale)
+)
+
+
+@reduction(Apply)
+def cheap_nested(a: Diagonal, vector):
+    return nested_outer(vector) * (a.values * 0.5)
+
+
+@reduction(Apply)
+def dear_certified(a: Diagonal, vector):
+    return certified_outer(vector) * (a.values * 0.5)
+
+
+@reduction(Apply)
+def cheap_eager(a: Diagonal, vector):
+    return eager_scale(vector) * (a.values * 0.5)
+
+
+ROUTES = stx.Rules((cheap_nested, dear_certified))
+
+
+def _jax():
+    return pytest.importorskip("jax")
+
+
+def _diagonal_query(xp):
+    return stx.diag(xp.asarray([2.0, 4.0])) @ xp.asarray([1.0, 2.0])
+
+
+def test_nested_combination_needs_certification_at_every_level():
+    _jax()
+    binding = LIBRARY.bind(by_name("jax"))
+    table = binding.table
+    # Allowed: every level certifies the ordered combination.
+    assert binding.supports("certified_outer", mode=COMBINED) is True
+    assert table.refusal("certified_outer", mode=COMBINED) is None
+    # Separate support for each mode is not enough, also one dependency down.
+    for mode in COMBINED:
+        assert binding.supports("separate_inner", mode=mode) is True
+        assert binding.supports("nested_outer", mode=mode) is True
+    assert binding.supports("separate_inner", mode=COMBINED) is None
+    assert binding.supports("nested_outer", mode=COMBINED) is None
+    why = table.refusal("nested_outer", mode=COMBINED)
+    assert why.startswith("nested_outer -> separate_inner")
+    assert "ordered combination" in why
+    # The order of a combination is part of the request.
+    reordered = ("batched", "compiled", "differentiated")
+    assert binding.supports("certified_outer", mode=reordered) is None
+    assert "ordered combination" in table.refusal("certified_outer", mode=reordered)
+    # A refused mode anywhere in the dependency chain wins over an unverified one.
+    assert binding.supports("eager_scale", mode=COMBINED) is False
+    assert "eager_scale does not support compiled" in table.refusal("eager_scale", mode=COMBINED)
+
+
+def test_device_dtype_and_tf32_refusals_name_their_axis():
+    table = k.Kernels.compose(k.CORE, k.Kernels(eager_scale)).bind(by_name("numpy")).table
+    assert table.supports("eager_scale", device="cpu") is True
+    assert table.supports("eager_scale", device="cuda") is False
+    assert "device 'cuda'" in table.refusal("eager_scale", device="cuda")
+    assert table.supports("eager_scale", tf32=True) is False
+    assert "TF32" in table.refusal("eager_scale", tf32=True)
+    assert table.supports("cholesky", dtypes=(np.dtype("float16"),)) is False
+    assert "float16" in table.refusal("cholesky", dtypes=(np.dtype("float16"),))
+    assert table.refusal("cholesky", dtypes=(np.dtype("float32"),)) is None
+    # Unverified device support propagates from the native dependency.
+    _jax()
+    jax_table = LIBRARY.bind(by_name("jax")).table
+    assert jax_table.supports("certified_outer", device="cuda") is None
+    assert "device 'cuda'" in jax_table.refusal("certified_outer", device="cuda")
+
+
+def test_search_filters_unverified_combination_before_selection():
+    _jax()
+    import jax.numpy as jnp
+
+    with stx.use_backend("jax"):
+        query = _diagonal_query(jnp)
+        # Allowed: eager ranking keeps the cheaper route.
+        eager = stx.plan(query, rules=ROUTES.with_kernels(LIBRARY))
+        assert cheap_nested in eager.rules_used
+        # The certified alternative wins the combined request without a late failure.
+        combined = stx.plan(query, rules=ROUTES.with_kernels(LIBRARY, mode=COMBINED))
+        assert dear_certified in combined.rules_used
+        assert cheap_nested not in combined.rules_used
+        np.testing.assert_array_equal(combined(query), [2.0, 8.0])
+        np.testing.assert_array_equal(combined.compile()(query), [2.0, 8.0])
+        # Control: without the certified route the request is refused during search.
+        only_nested = ROUTES.without("dear_certified").with_kernels(LIBRARY, mode=COMBINED)
+        with pytest.raises(stx.PlanningError, match="cheap_nested.*nested_outer"):
+            stx.plan(query, rules=only_nested)
+
+
+def test_compile_validates_frozen_choices_without_replanning():
+    _jax()
+    import jax.numpy as jnp
+
+    with stx.use_backend("jax"):
+        query = _diagonal_query(jnp)
+        alternatives = stx.Rules((cheap_eager, dear_certified)).with_kernels(LIBRARY)
+        eager = stx.plan(query, rules=alternatives)
+        assert cheap_eager in eager.rules_used
+        before = (eager.rules_used, str(eager.cost()), eager._program)
+        with pytest.raises(
+            Unsupported,
+            match=(
+                r"eager_scale is unsupported for compiled execution: eager_scale does not "
+                r"support compiled execution\. .*replan with "
+                r"rules\.with_kernels\(rules\.kernels, mode='compiled'\)"
+            ),
+        ):
+            eager.compile()
+        # A refused compile keeps the frozen choices, costs and eager execution.
+        assert (eager.rules_used, str(eager.cost()), eager._program) == before
+        np.testing.assert_array_equal(eager(query), [2.0, 8.0])
+
+        # Allowed: an eager plan whose choices support compilation keeps them.
+        supported = stx.plan(query, rules=ROUTES.without("cheap_nested").with_kernels(LIBRARY))
+        chosen = (supported.rules_used, str(supported.cost()))
+        compiled = supported.compile()
+        assert (compiled.rules_used, str(compiled.cost())) == chosen
+        np.testing.assert_array_equal(compiled(query), [2.0, 8.0])
+
+
+def test_compile_checks_the_plan_target_including_its_combination():
+    _jax()
+    import jax.numpy as jnp
+
+    assert requested_mode("eager", "compiled") == "compiled"
+    assert requested_mode("batched", "compiled") == "compiled"
+    assert requested_mode(COMBINED, "compiled") == COMBINED
+    assert requested_mode(("batched", "differentiated"), "compiled") == "compiled"
+    with stx.use_backend("jax"):
+        query = _diagonal_query(jnp)
+        eager = stx.plan(query, rules=ROUTES.with_kernels(LIBRARY))
+        assert cheap_nested in eager.rules_used
+        eager.compile()  # Allowed: each instruction supports compilation alone.
+        # Control: the same frozen choices under a combined target are refused.
+        # No search runs: the refusal names the existing instruction.
+        frozen = replace(eager, rules=ROUTES.with_kernels(LIBRARY, mode=COMBINED))
+        with pytest.raises(
+            Unsupported,
+            match=r"nested_outer is unverified for compiled then batched then differentiated"
+            r".*separate_inner.*ordered combination.*mode=\('compiled', 'batched'",
+        ):
+            frozen.compile()
+        assert frozen.rules_used == eager.rules_used
+
+
+def test_frozen_target_refuses_device_and_tf32():
+    _jax()
+    import jax.numpy as jnp
+
+    with stx.use_backend("jax"):
+        query = _diagonal_query(jnp)
+        plan = stx.plan(query, rules=ROUTES.with_kernels(LIBRARY, device="cpu"))
+        validate_target(plan._program, plan.rules.bind(plan.backend), mode="compiled")
+        for target, pattern in (
+            ({"device": "cuda"}, r"on device 'cuda'.*device='cuda'"),
+            ({"tf32": True}, r"with TF32.*TF32.*tf32=True"),
+        ):
+            binding = ROUTES.with_kernels(LIBRARY, **target).bind(plan.backend)
+            with pytest.raises(Unsupported, match=pattern):
+                validate_target(plan._program, binding, mode="compiled")
+
+
+def test_compile_refuses_precision_the_target_cannot_provide():
+    jax = _jax()
+    import jax.numpy as jnp
+
+    enabled = jax.config.jax_enable_x64
+    try:
+        jax.config.update("jax_enable_x64", True)
+        with stx.use_backend("jax"):
+            d = jnp.asarray([2.0, 4.0], dtype=jnp.float32)
+            query = stx.solve(stx.diag(d, stx.positive_definite), jnp.ones(2, jnp.float32))
+            plan = stx.plan(query, limits=stx.Limits(working_dtype="float64"))
+            plan.compile()  # Allowed: the precision is available.
+            jax.config.update("jax_enable_x64", False)
+            # Control: JAX would silently narrow float64 to float32.
+            with pytest.raises(Unsupported, match=r"float64.*jax_enable_x64"):
+                plan.compile()
+    finally:
+        jax.config.update("jax_enable_x64", enabled)
+
+
+def test_numpy_compile_keeps_its_eager_wrapper():
+    with stx.use_backend("numpy"):
+        query = _diagonal_query(np)
+        rules = stx.Rules((cheap_eager,)).with_kernels(LIBRARY)
+        plan = stx.plan(query, rules=rules)
+        np.testing.assert_array_equal(plan.compile()(query), [2.0, 8.0])
+
+
+@reduction(Apply, squares_condition=True)
+def squaring_route(a: Diagonal, vector):
+    return vector * a.values
+
+
+@reduction(Apply)
+def unsquared_route(a: Diagonal, vector):
+    return (vector * 2) * (a.values * 0.5)
+
+
+def test_stability_tier_is_opt_in_and_validated():
+    assert STABILITY_TIERS[0] == "any"
+    assert stx.Limits().stability == "any"
+    assert "stability" not in repr(stx.Limits())
+    assert repr(stx.Limits(stability="unsquared")) == "Limits(stability='unsquared')"
+    for invalid in ("UNSQUARED", None, 2):
+        with pytest.raises(ValueError, match="stability"):
+            stx.Limits(stability=invalid)
+    assert squaring_route.squares_condition and not unsquared_route.squares_condition
+    with pytest.raises(RuleDefinitionError, match="squares_condition"):
+        replace(unsquared_route, squares_condition=1)
+
+
+def test_unsquared_tier_refuses_kappa_squared_routes_during_search():
+    rules = stx.Rules((squaring_route, unsquared_route)).with_kernels(k.CORE)
+    with stx.use_backend("numpy"):
+        query = _diagonal_query(np)
+        # Allowed: the default tier ranks by cost alone, with no stability penalty.
+        default = stx.plan(query, rules=rules)
+        assert squaring_route in default.rules_used
+        alone = stx.plan(query, rules=rules.without("unsquared_route"))
+        assert str(default.cost()) == str(alone.cost())
+        stable = stx.plan(query, rules=rules, limits=stx.Limits(stability="unsquared"))
+        assert squaring_route not in stable.rules_used
+        assert unsquared_route in stable.rules_used
+        np.testing.assert_array_equal(stable(query), default(query))
+        # Control: with no other route, the tier refuses during search and says why.
+        with pytest.raises(stx.PlanningError, match=r"squaring_route squares.*κ²") as error:
+            stx.plan(
+                query,
+                rules=rules.without("unsquared_route"),
+                limits=stx.Limits(stability="unsquared"),
+            )
+        assert "stability='any'" in str(error.value)
+
+
+def test_unsquared_tier_reaches_factorizations():
+    with stx.use_backend("numpy"):
+        a = np.array([[4.0, 1.0], [1.0, 3.0]])
+        query = stx.solve(stx.assume(stx.dense(a), stx.positive_definite), np.ones(2))
+        rules = stx.default_rules
+        cholesky = next(rule for rule in rules if rule.name == "cholesky")
+        assert not cholesky.squares_condition
+        marked = replace(cholesky, squares_condition=True)
+        squared = stx.Rules(tuple(marked if r is cholesky else r for r in rules)).with_kernels(
+            rules.kernels
+        )
+        assert marked in stx.plan(query, rules=squared).rules_used
+        stable = stx.plan(query, rules=squared, limits=stx.Limits(stability="unsquared"))
+        assert marked not in stable.rules_used
+        np.testing.assert_allclose(stable(query), np.linalg.solve(a, np.ones(2)))
