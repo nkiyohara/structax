@@ -8,7 +8,7 @@ from types import FunctionType, MethodType
 
 from array_api_compat import array_namespace
 
-from ..backends import array_dtype, native_backend_of, tree_backend
+from ..backends import array_dtype, capturing_graph, native_backend_of, tree_backend
 from ..result import Result
 
 _CLOSED_OVER = (
@@ -25,6 +25,9 @@ def require_explicit_parameters(function):
     ``functools.partial`` bindings are searched, through tuples, lists, dicts
     and captured functions.
     """
+    if capturing_graph():
+        # The captured kernel checks the residual with every explicit input detached.
+        return
     pending, seen = [function], set()
     while pending:
         value = pending.pop()

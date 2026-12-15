@@ -5,7 +5,7 @@ from functools import update_wrapper
 from inspect import Parameter, signature
 from typing import Any, Literal, get_args, get_origin
 
-from ..backends import run_domain
+from ..backends import capturing_graph, run_domain
 from ..result import Result, values
 
 
@@ -104,3 +104,19 @@ class DomainFunction:
 def domain_function(function):
     """Decorate a function that returns a status-bearing answer."""
     return DomainFunction(function)
+
+
+class _ImplicitFunction(DomainFunction):
+    """Implicit solvers provide their own capture path and already mask failures."""
+
+    def __call__(self, /, *args, **kwargs):
+        if capturing_graph():
+            errors = kwargs.pop("errors", "nan")
+            if errors != "nan":
+                raise ValueError("compiled implicit solvers require errors='nan' or .results")
+            return self.results(*args, **kwargs).value
+        return super().__call__(*args, **kwargs)
+
+
+def implicit_function(function):
+    return _ImplicitFunction(function)

@@ -460,3 +460,19 @@ install_result_runtime(
 )
 register_kinds(Result, Diagnostics, CachedFactors)
 jax_registration.when_imported(_install_jax_trees)
+
+
+def implicit_kernel(initial, args):
+    """Select a tensor-only iteration when the native transform needs one."""
+    if capturing_graph():
+        from .torch_implicit import solve
+
+        return solve
+    if "torch" in modules and modules["torch"]._C._are_functorch_transforms_active():
+        from .torch_implicit import solve
+        from .torch_loops import mapped
+
+        if mapped((initial, args)):
+            by_name("torch")
+            return solve
+    return None
