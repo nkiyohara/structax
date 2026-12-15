@@ -114,7 +114,7 @@ def test_partial_pencil_checks_structured_unselected_block():
 
 def _unit_shifted(u, sigma=2.0**-26):
     basis = stx.orthonormal(u)
-    weights = stx.diag(np.ones(u.shape[1], np.float32), stx.positive_definite)
+    weights = stx.diag(np.ones(u.shape[1], u.dtype), stx.positive_definite)
     return sigma * stx.identity(u.shape[0], dtype=u.dtype) + basis @ weights @ basis.H
 
 
@@ -146,14 +146,18 @@ def test_nonfinite_partial_pencil_is_unresolved(bad):
         assert stx.results(query).status == stx.Status.UNRESOLVED
 
 
-def test_projection_failure_is_per_column(jax_x64_disabled):
+@pytest.mark.parametrize("copies", [1, 4])
+def test_projection_failure_is_per_column(jax_x64_disabled, copies):
     u = np.array([61, 19, 3, 2, 1, 0, 0, 0], np.float32) / 64
-    rhs = np.column_stack((u, np.float32(0.7) * u))
+    rhs = np.column_stack((u, np.float32(0.7) * u) * copies)
     with stx.use_backend("jax"):
-        result = stx.results(stx.solve(_unit_shifted(u[:, None]), rhs))
-    np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED])
-    np.testing.assert_array_equal(result.value[:, 0], u)
-    assert np.isnan(result.value[:, 1]).all()
+        query = stx.solve(_unit_shifted(u[:, None]), rhs)
+        plan = stx.plan(query)
+        assert "solve_shifted_thin" in {rule.name for rule in plan.rules_used}
+        result = plan.results(query)
+    np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED] * copies)
+    np.testing.assert_array_equal(result.value[:, ::2], rhs[:, ::2])
+    assert np.isnan(result.value[:, 1::2]).all()
 
 
 def test_resolved_inverse_offset(jax_x64_disabled):
@@ -184,6 +188,57 @@ def test_mixed_projection_with_moderate_shift(jax_x64_disabled):
     assert result.status == stx.Status.OK
     expected = np.linalg.solve(1e-3 * np.eye(200) + u.astype(float) @ u.T, rhs)
     assert np.linalg.norm(np.asarray(result.value) - expected) <= 1e-6 * np.linalg.norm(expected)
+
+
+def _mixed_block(n, rank, width, dtype):
+    rng = np.random.default_rng(3)
+    u = np.linalg.qr(rng.normal(size=(n, rank)))[0].astype(dtype)
+    rhs = u @ rng.normal(size=(rank, width)) + 0.1 * rng.normal(size=(n, width))
+    return u, rhs.astype(dtype)
+
+
+@pytest.mark.parametrize("backend, dtype", [("numpy", np.float64), ("jax", np.float32)])
+@pytest.mark.parametrize("n, rank, width", [(200, 10, 64), (64, 4, 8)])
+@pytest.mark.parametrize("sigma", [1e-3, 1.0])
+def test_shifted_thin_block_route(jax_x64_disabled, backend, dtype, n, rank, width, sigma):
+    u, rhs = _mixed_block(n, rank, width, dtype)
+    with stx.use_backend(backend):
+        query = stx.solve(_unit_shifted(u, sigma), rhs)
+        plan = stx.plan(query)
+        assert "solve_shifted_thin" in {rule.name for rule in plan.rules_used}
+        if sigma == 1.0:
+            actual = plan(query, errors="raise")
+            expected = np.linalg.solve(np.eye(n) + u.astype(float) @ u.T, rhs)
+            np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+
+
+def test_mixed_block_with_moderate_shift(jax_x64_disabled):
+    u, rhs = _mixed_block(200, 10, 64, np.float32)
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u, 1e-3), rhs))
+    ok = np.asarray(result.status) == stx.Status.OK
+    assert ok.sum() >= 50
+    expected = np.linalg.solve(1e-3 * np.eye(200) + u.astype(float) @ u.T, rhs[:, ok])
+    error = np.linalg.norm(np.asarray(result.value)[:, ok] - expected, axis=0)
+    assert np.all(error <= 1e-6 * np.linalg.norm(expected, axis=0))
+
+
+def test_shifted_thin_block_preserves_small_complements(jax_x64_disabled):
+    u = np.zeros((64, 4), np.float32)
+    u[:5, 0] = np.array([61, 19, 3, 2, 1], np.float32) / 64
+    u[5:8, 1:] = np.eye(3)
+    rhs = np.tile(u, (1, 2))
+    rhs[-1, 3] = 2.0**-26
+    rhs[:, 4] *= np.float32(0.7)
+    with stx.use_backend("jax"):
+        result = stx.results(stx.solve(_unit_shifted(u), rhs))
+    expected = np.tile(u, (1, 2))
+    expected[-1, 3] = 1
+    expected[:, 4] = np.nan
+    statuses = [stx.Status.OK] * 8
+    statuses[4] = stx.Status.UNRESOLVED
+    np.testing.assert_array_equal(result.status, statuses)
+    np.testing.assert_array_equal(result.value, expected)
 
 
 @pytest.mark.parametrize("n, rank, sigma", [(1000, 5, 1e-3), (1000, 20, 1e-3), (50, 5, 2.0**-26)])

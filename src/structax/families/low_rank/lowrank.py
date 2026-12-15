@@ -456,30 +456,107 @@ def _resolved_contraction(terms, mass, scale, dtype):
     return error <= checks.tolerance(1, dtype, c=1) ** 0.5 * scale
 
 
+def _exact_lift(coordinates):
+    """A single signed power of two requires no rounding or accumulation."""
+    magnitude = k.component_abs(coordinates)
+    fraction, _ = k.frexp(k.max(magnitude, axis=0))
+    count = k.sum(k.astype(k.ne(magnitude, 0), dtype=magnitude.dtype), axis=0)
+    exact = k.eq(fraction, 0.5) & k.eq(count, 1)
+    if coordinates.dtype.kind == "c":
+        exact = exact & k.all(k.eq(coordinates.real, 0) | k.eq(coordinates.imag, 0), axis=0)
+    return exact
+
+
 def _resolved_projection(u, leading, complement, scaled, sigma):
     """Screen the error in U @ leading before amplifying it by 1 / sigma."""
-
-    # Multiplying a single column by a signed power of two requires no
-    # rounding or accumulation. This includes the basis-column RHS case.
-    magnitude = k.component_abs(leading)
-    peak = k.max(magnitude, axis=0)
-    fraction, _ = k.frexp(peak)
-    mass = k.sum(k.abs(leading.real) + k.abs(leading.imag), axis=0)
-    exact = k.eq(fraction, 0.5) & k.eq(mass, peak)
     # Bound the largest row contraction separately for each RHS. For an
     # implicit isometry retain the bound from |U_ij| <= 1 without forming U.
-    if u is not None:
+    if u is not None and int(u.shape[1]) == 1:
+        mass = k.max(k.abs(u)) * k.abs(leading[0])
+    elif u is not None:
         mass = k.max(k.abs(u) @ k.abs(leading), axis=0)
+    else:
+        mass = k.sum(k.abs(leading.real) + k.abs(leading.imag), axis=0)
     # Compare in RHS units to avoid overflow for small shifts.
     scale = k.maximum(k.max(k.abs(complement), axis=0), k.abs(sigma) * k.max(k.abs(scaled), axis=0))
-    return exact | _resolved_contraction(leading.shape[0], mass, scale, leading.dtype)
+    resolved = _resolved_contraction(leading.shape[0], mass, scale, leading.dtype)
+    return _exact_lift(leading) | resolved
 
 
-def _split_inverse_action(basis, sigma, shifted, vector):
+def _block_projection(u, x):
+    """Sum four row panels pairwise to shorten the dot products."""
+
+    def half(lo, hi):
+        mid = (lo + hi) // 2
+        return u[lo:mid].conj().T @ x[lo:mid] + u[mid:hi].conj().T @ x[mid:hi]
+
+    n = int(u.shape[0])
+    if n < 4:
+        return u.conj().T @ x
+    return half(0, n // 2) + half(n // 2, n)
+
+
+def _resolved_block(rank, coordinates, residual):
+    from ... import checks
+
+    # Bound || |U| |c| ||₂ by ||U||_F ||c||₂ without a second block product.
+    mass = int(rank) ** 0.5 * checks.column_norm(coordinates)
+    scale = k.sqrt(k.sum_squares(residual))
+    return k.isfinite(scale) & _resolved_contraction(rank, mass, scale, coordinates.dtype)
+
+
+def _block_inverse_action(u, sigma, shifted, vector, unit_shift):
+    """Fuse the two lifts of the split inverse for a wide block of columns."""
+    rank = u.shape[1]
+    if int(rank) == 1:
+        # A single weight lets both terms share one projection.
+        coordinates = u.conj().T @ vector
+        projected = u @ coordinates
+        residual = vector - projected
+        resolved = _resolved_projection(u, coordinates, residual, coordinates / shifted, sigma)
+        return guard(residual / sigma + projected / shifted, require(resolved, per_column=True))
+
+    coordinates = _block_projection(u, vector)
+    if unit_shift:
+        # No amplification by the reciprocal shift. Screen cancellation
+        # from large weights in the fused result itself.
+        residual = vector - u @ (coordinates - coordinates / shifted[:, None])
+        resolved = _resolved_block(rank, coordinates, residual)
+        return guard(residual, require(resolved, per_column=True))
+
+    # Apply the second projection in rank space to suppress the rounded
+    # Gram defect before dividing the complement by the shift.
+    defect = _block_projection(u, u) - k.eye(n=rank, dtype=u.dtype)
+    coordinates = coordinates - defect @ coordinates
+    # For a single power-of-two coordinate keep the range term outside
+    # the subtraction. Its lift is exact even at extreme contrast.
+    inverse = 1 / shifted[:, None]
+    rate = k.sum(k.where(k.ne(coordinates, 0), inverse, 0), axis=0)
+    exact = _exact_lift(coordinates) & (k.abs(sigma * rate) <= 0.5)
+    rate = k.where(exact, rate, 0)
+    # For any rate a, P = U (1 - sigma / shifted) c / (1 - sigma a)
+    # gives (B - P) / sigma + a P. Keep the denominator away from zero.
+    correction = (inverse - rate) / (1 - sigma * rate)
+    projected = u @ (coordinates - sigma * (correction * coordinates))
+    residual = vector - projected
+    resolved = _resolved_block(rank, coordinates, residual)
+    return guard(residual / sigma + rate * projected, require(exact | resolved, per_column=True))
+
+
+def _split_inverse_action(a, vector):
+    from ...fields import literal_one
+
+    basis, sigma, shifted = _shifted_thin_data(a)
     u = None
     if isinstance(basis, (Dense, Orthonormal)):
         u = _projection_precision(basis.in_orientation(basis.matrix))
         vector = _projection_precision(vector)
+        # A shared rank-by-rank Gram matrix saves work once two further
+        # projections cost more. Keep direct reprojection for small blocks.
+        rank = int(u.shape[1])
+        if vector.ndim == 2 and rank and int(vector.shape[1]) > max(2, rank // 2):
+            shift = a.weights[0 if isinstance(a.terms[0], Identity) else 1]
+            return _block_inverse_action(u, sigma, shifted, vector, literal_one(shift))
 
     def project(x) -> Any:
         return u.conj().T @ x if u is not None else ask(apply(basis.H, x), per_column=True)
@@ -544,9 +621,8 @@ def solve_shifted_thin(a: Inverse, vector):
 
     Expanding the complement gives `Structax.PushThrough.shifted_inverse`.
     """
-    basis, sigma, shifted = _shifted_thin_data(a.operand)
     return as_original(
-        _split_inverse_action(basis, sigma, shifted, vector),
+        _split_inverse_action(a.operand, vector),
         apply(a, vector).output_spec(frozenset())[1],
     )
 
