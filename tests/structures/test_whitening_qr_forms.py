@@ -1,0 +1,203 @@
+"""Whitened precision forms and QR alternatives to normal equations."""
+
+import numpy as np
+import pytest
+from support.arrays import to_host_array
+
+import structax as stx
+from structax.families.block_banded import block_tridiagonal
+from structax.families.low_rank.lowrank import lstsq_ridge
+from structax.generic.factorizations import normal_equations
+
+pytestmark = pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+
+
+def _prior(convert, kind, first):
+    second = np.array([[1.6, 0.2], [0.2, 1.4]])
+    if kind == "kron":
+        return stx.kron(
+            stx.dense(convert(first), stx.positive_definite),
+            stx.dense(convert(second), stx.positive_definite),
+        ), np.kron(first, second)
+    off = np.array([[0.0, 0.0], [0.0, 0.1]])
+    return block_tridiagonal(
+        convert(np.stack((first, second))), convert(off[None]), None, stx.positive_definite
+    ), np.block([[first, off], [off, second]])
+
+
+@pytest.mark.parametrize("kind", ["kron", "block"])
+def test_whiten_precision(backend, kind):
+    convert = backend.array
+    prior, matrix = _prior(convert, kind, np.array([[2.0, 0.3], [0.3, 1.5]]))
+    g = np.eye(4) + 0.2 * np.ones((4, 4))
+    coefficient = stx.inv(prior) + stx.dense(convert(g), stx.positive_definite)
+    b = np.arange(1.0, 5.0)
+    query = stx.solve(coefficient, convert(b)), stx.logdet(coefficient)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    text = plan.explain()
+    assert "whiten_precision" in text, text
+    assert "materialize_dense" not in text
+    assert "precision_entries" not in text
+    fit, logdet = plan.results(query)
+    assert fit.ok
+    assert logdet.ok
+    reference = np.linalg.inv(matrix) + g
+    np.testing.assert_allclose(to_host_array(fit.value), np.linalg.solve(reference, b), rtol=1e-12)
+    np.testing.assert_allclose(
+        to_host_array(logdet.value), np.linalg.slogdet(reference)[1], rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("kind", ["kron", "block"])
+@pytest.mark.parametrize(
+    "bad", [[[0.0, 0.0], [0.0, 1.0]], [[-1.0, 0.0], [0.0, 1.0]], [[1.0, 0.7], [0.0, 1.0]]]
+)
+def test_false_prior_promise(backend, kind, bad):
+    prior, _ = _prior(backend.array, kind, np.array(bad))
+    # A large positive update can hide an indefinite inverse in the sum.
+    g = stx.dense(backend.array(5 * np.eye(4)), stx.positive_definite)
+    a = stx.inv(prior) + g
+    results = stx.results((stx.solve(a, backend.array(np.ones(4))), stx.logdet(a)))
+    for result in results:
+        assert result.status != stx.Status.OK
+
+
+@pytest.mark.parametrize("inverse", [False, True])
+def test_pencil_uses_metric_root(backend, inverse):
+    convert = backend.array
+    d = np.array([1.0, 2.0, 3.0])
+    metric = stx.diag(convert(d), stx.positive_definite)
+    if inverse:
+        metric = stx.inv(metric)
+        d = 1 / d
+    b = np.array([[2.0, 0.1j, 0.0], [-0.1j, 1.0, 0.3], [0.0, 0.3, 1.2]])
+    update = stx.dense(convert(b), stx.positive_definite)
+    a = stx.kron(metric, metric) + stx.kron(update, update)
+    query = stx.solve(a, convert(np.arange(9.0)))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    assert "pencil" in plan.explain()
+    assert "materialize_dense" not in plan.explain()
+    assert "cholesky" not in {step.op for step in plan._program.body}
+    result = plan.results(query)
+    assert result.ok
+    reference = np.diag(np.kron(d, d)) + np.kron(b, b)
+    np.testing.assert_allclose(
+        to_host_array(result.value), np.linalg.solve(reference, np.arange(9.0)), atol=2e-12
+    )
+
+
+def _design():
+    rng = np.random.default_rng(73)
+    q = np.linalg.qr(rng.normal(size=(40, 3)))[0]
+    v = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+    return q @ np.diag([1.0, 0.25, 2e-7]) @ v.T
+
+
+def test_unsquared_ridge_route(backend):
+    x = _design()
+    penalty = np.full(3, 1e-10)
+    design = stx.block(
+        [[stx.dense(backend.array(x), stx.full_column_rank)], [stx.diag(backend.array(penalty))]]
+    )
+    exact = np.array([2.0, -3.0, 1.0])
+    rhs = np.vstack((x, np.diag(penalty))) @ exact
+    query = stx.lstsq(design, backend.array(rhs))
+    default = stx.plan(query, limits=stx.Limits(stability="any", max_dense_entries=9))
+    limits = stx.Limits(stability="unsquared", max_dense_entries=9)
+    stable = stx.plan(query, limits=limits)
+    with pytest.raises(stx.PlanningError):
+        stx.plan(query, rules=stx.default_rules.without("stacked_qr_ridge"), limits=limits)
+    assert lstsq_ridge.squares_condition
+    assert "lstsq_ridge" in default.explain()
+    assert "lstsq_ridge" not in stable.explain()
+    assert "stacked_qr_ridge" in stable.explain()
+    normal = default.results(query)
+    qr = stable.results(query)
+    assert normal.ok
+    assert qr.ok
+    error = np.linalg.norm(to_host_array(qr.value) - exact)
+    assert error < 1e-8
+    assert np.linalg.norm(to_host_array(normal.value) - exact) > 1000 * error
+
+
+def test_rank_deficient_ridge(backend):
+    x = _design()
+    x[:, 2] = x[:, 1]
+    design = stx.block([[stx.dense(backend.array(x))], [stx.diag(backend.array(np.zeros(3)))]])
+    b = np.arange(43.0)
+    query = stx.lstsq(design, backend.array(b), rtol=1e-12)
+    plan = stx.plan(query, limits=stx.Limits(stability="unsquared", max_dense_entries=9))
+    assert "stacked_qr_ridge" in plan.explain()
+    result = plan.results(query)
+    assert result.ok
+    np.testing.assert_allclose(
+        to_host_array(result.value), np.linalg.lstsq(x, b[:40], rcond=1e-12)[0], rtol=1e-11
+    )
+
+
+@pytest.mark.parametrize("penalized", [True, False])
+def test_unsquared_gram_solve(backend, penalized):
+    x = _design()
+    design = stx.dense(backend.array(x), stx.full_column_rank)
+    a = design.H @ design
+    if penalized:
+        a = a + stx.diag(backend.array(np.full(3, 1e-18)), stx.positive_definite)
+    query = stx.solve(a, backend.array(np.ones(3)))
+    plan = stx.plan(query, limits=stx.Limits(stability="unsquared"))
+    assert normal_equations.squares_condition
+    route = "qr_lowrank_sqrt_factor" if penalized else "qr_stored_gram"
+    assert route in plan.explain(), plan.explain()
+    assert "normal_equations" not in plan.explain()
+    assert plan.results(query).ok
+
+
+def test_condition_from_design(backend):
+    x = _design()
+    design = stx.dense(backend.array(x))
+    query = stx.cond(design.H @ design)
+    plan = stx.plan(query, limits=stx.Limits(stability="unsquared"))
+    assert "eigen_stored_gram" in plan.explain()
+    result = plan.results(query)
+    assert result.ok
+    np.testing.assert_allclose(to_host_array(result.value), np.linalg.cond(x) ** 2, rtol=1e-8)
+
+
+def test_no_identity_for_thin_update(backend):
+    u = backend.array(np.arange(48.0).reshape(24, 2) / 24)
+    a = stx.identity(24) + stx.low_rank(u)
+    query = stx.sqrt_factor(a, method=stx.QRCholesky())
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=576))
+    assert {"eye", "diag"}.isdisjoint(step.op for step in plan._program.body)
+    result = plan.results(query)
+    assert result.ok
+    root = to_host_array(result.value)
+    np.testing.assert_allclose(root @ root.T, np.eye(24) + to_host_array(u @ u.T), atol=1e-13)
+
+
+def test_whiten_hermitian_update(backend):
+    convert = backend.array
+    prior, matrix = _prior(convert, "kron", np.array([[2.0, 0.3], [0.3, 1.5]]))
+    update = np.diag([-2.0, 0.5, 0.75, 1.0])
+    a = stx.inv(prior) + stx.dense(convert(update), stx.hermitian)
+    b = np.arange(1.0, 5.0)
+    query = stx.solve(a, convert(b))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    assert "whiten_hermitian" in plan.explain()
+    result = plan.results(query)
+    assert result.ok
+    np.testing.assert_allclose(
+        to_host_array(result.value), np.linalg.solve(np.linalg.inv(matrix) + update, b), rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("bad", ["skew", "indefinite"])
+def test_whiten_rejects_false_sum(backend, bad):
+    convert = backend.array
+    prior, _ = _prior(convert, "kron", np.array([[2.0, 0.3], [0.3, 1.5]]))
+    update = np.eye(4)
+    if bad == "skew":
+        update[0, 2] = 0.5
+    else:
+        update[0, 0] = -2.0
+    a = stx.assume(stx.inv(prior) + stx.dense(convert(update)), stx.positive_definite)
+    assert stx.results(stx.logdet(a)).status != stx.Status.OK

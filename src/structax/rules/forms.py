@@ -47,6 +47,7 @@ from ..operators import (
     Leaf,
     MappedDirectSum,
     Operator,
+    PositiveScalar,
     Product,
     Sum,
     Zero,
@@ -61,6 +62,7 @@ from ..properties import (
     Property,
     hermitian,
     implied,
+    positive_semidefinite,
     unitary,
 )
 from .core import properties_of
@@ -313,9 +315,38 @@ working_dense = FactoredForm(
 )
 
 
+normal_matrix = FactoredForm("normal matrix", _dense, part_names=dense.part_names)
+
+
+def stored_design(a):
+    """The tall stored X in Xᴴ X, including square designs."""
+    factor = gram_factor(a)
+    if isinstance(factor, Dense) and int(factor.shape[1]) >= int(factor.shape[0]):
+        return factor.H
+    return None
+
+
+def _normal_equation(a):
+    if isinstance(a, Product):
+        return stored_design(a) is not None
+    if isinstance(a, Sum) and len(a.terms) == 2:
+        return any(
+            stored_design(t) is not None and diagonal_expression(a.terms[1 - i])
+            for i, t in enumerate(a.terms)
+        )
+    return False
+
+
 def stored_matrix(a: Operator) -> tuple[FormRequest, ...]:
     """A request for `a` as a stored matrix. A `Dense` meets it as it is; anything else
     is formed, within `Limits.max_dense_entries`."""
+    if _normal_equation(a):
+        return (normal_matrix.of(a),)
+    return entry_request(a)
+
+
+def entry_request(a: Operator) -> tuple[FormRequest, ...]:
+    """Request entries with integer inputs promoted before contraction."""
     dtype = a.dtype
     shape = (
         working_dense
@@ -424,6 +455,19 @@ isometric = FactoredForm(
 )
 
 
+def positive_diagonal_update(a):
+    """Signs sufficient to try a diagonal-plus-Gram QR without an explicit method."""
+    return (
+        isinstance(a, Sum)
+        and len(a.terms) == 2
+        and all(isinstance(w, PositiveScalar) or positive_literal(w) for w in a.weights)
+        and any(
+            isinstance(t, (Diagonal, Identity)) and positive_semidefinite in properties_of(t)
+            for t in a.terms
+        )
+    )
+
+
 def implied_by(shape: FactoredForm, a: Operator) -> tuple[FactoredForm, ...]:
     """The forms of `a` that are also of form `shape`: for `solvable`, a `congruence`
     or an `eigen` form; for `congruence`, a `sqrt_factor`, and an `eigen` form when `a` is
@@ -432,6 +476,13 @@ def implied_by(shape: FactoredForm, a: Operator) -> tuple[FactoredForm, ...]:
         return congruence, eigen
     if shape == congruence:
         return (sqrt_factor, eigen) if hermitian in properties_of(a) else (sqrt_factor, diagonal)
+    if shape == sqrt_factor:
+        # An explicit QR request may check signs at runtime. An automatic
+        # factorization must also work for signed updates whose sum is PD.
+        if stored_design(a) is not None:
+            return (qr_sqrt_factor,)
+        if positive_diagonal_update(a):
+            return (qr_sqrt_factor,)
     if shape == eigen:
         return (diagonal,)
     return ()
@@ -488,6 +539,7 @@ def _sandwiches(a):
 CHECKPOINT_FORMS = (
     dense,
     working_dense,
+    normal_matrix,
     diagonal,
     leaf,
     solvable,

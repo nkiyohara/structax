@@ -54,6 +54,7 @@ public import Structax.RandNLA
 public import Structax.SamplingLsq
 public import Structax.Schur
 public import Structax.SelectionLowRank
+public import Structax.WhiteningQR
 public import Structax.Semiseparable
 public import Structax.SemiseparableMIMO
 public import Structax.Separable
