@@ -60,7 +60,8 @@ class Reverse:
 
     `backward(arrays, output, cotangent)` is the backend's `vjp` for the plan."""
 
-    def __init__(self, assembled, backend, *, wrt=None):
+    def __init__(self, assembled, backend, *, wrt=None, second=False):
+        self.second = second
         self.boundary = assembled if assembled.working is not None else None
         assembled = assembled.working or assembled
         self.program = assembled.program
@@ -77,6 +78,9 @@ class Reverse:
         self.saved = Held(assembled)
         # Keep the bounded caches per plan without retaining their owner.
         self._partition = lru_cache(maxsize=16)(partial(type(self)._split_fixed, proxy(self)))
+        self._directional_status = lru_cache(maxsize=16)(
+            partial(type(self)._status_dependencies, proxy(self))
+        )
         self._project = lru_cache(maxsize=16)(partial(type(self)._build_contributions, proxy(self)))
 
     def _checked(self, program, varied, permissions, rewrite):
@@ -121,7 +125,16 @@ class Reverse:
         primals = tuple(_fresh(r.value) for r in self.program.results[: self.count])
         bars = tuple(_fresh(r.value) for r in self.program.results[: self.count])
         masks = tuple(Value(r.status.shape, bool) for r in self.program.results[: self.count])
-        inputs = original + held + _flat(primals) + _flat(bars) + masks + varied
+        # A saved numerical form supplies solves, never its own variation.
+        # Independent source directions enter the fixed prefix. The backend
+        # transposes only the last group of slots, as in a first pullback.
+        directions = tuple(map(_fresh, varied)) if self.second else ()
+        along = (
+            dict(zip((original[i] for i in self.floating), directions, strict=True))
+            if self.second
+            else {}
+        )
+        inputs = original + held + _flat(primals) + _flat(bars) + masks + directions + varied
         moving = {original[i]: point for i, point in zip(self.floating, varied, strict=True)}
         primal_slots = {point: v for v, point in moving.items()}
         builder = Builder(
@@ -145,6 +158,19 @@ class Reverse:
                 rule = self.saved.differential("derivative", query, index)
                 variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
                 variable = linearize_nested(variable, primal_slots, self.graph.rules)
+                direction = None
+                if self.second:
+                    if rule.kind == "variation" or self.boundary is not None:
+                        raise Unsupported(
+                            f"second derivatives of a plan unavailable for {rule.name}"
+                        )
+                    direction = varied_query(goal, tuple(along.get(v, v) for v in actuals))
+                    if isinstance(getattr(direction, "vector", None), Operator):
+                        raise Unsupported("second derivatives require array right-hand sides")
+                    if hasattr(direction, "vector"):
+                        direction = replace(
+                            direction, vector=kernels.where(masks[index], direction.vector, 0)
+                        )
                 if rule.kind == "variation":
                     # The direction slots are independent variables here. Taking
                     # the gradient of this real scalar transposes the one linear map.
@@ -169,7 +195,7 @@ class Reverse:
                     permissions.append((rule, ()))
                     continue
                 recomputed = ()
-                if rule.differentiates_forms:
+                if rule.differentiates_forms and not self.second:
                     fixed = query
                     n = len(goal.operator.values)
                     args = (*[moving.get(v, v) for v in actuals[:n]], *actuals[n:])
@@ -180,7 +206,14 @@ class Reverse:
                     rhs = mask_rhs_columns(fixed.vector, masks[index])
                     fixed = replace(fixed, vector=kernels.where(masks[index], rhs_entries(rhs), 0))
                 pullback = self.saved.invoke(
-                    rule, query, fixed, (result, bar), held, index, rules_used=rules_used
+                    rule,
+                    query,
+                    fixed,
+                    (result, bar),
+                    held,
+                    index,
+                    rules_used=rules_used,
+                    direction=direction,
                 )
                 terms = []
                 if pullback.scalar is not None and (
@@ -267,6 +300,13 @@ class Reverse:
     def _contributions(self):
         return self._project((True,) * self.count)
 
+    def _status_dependencies(self, seeded):
+        """Check whether transposing a mixed map would require a tangent as a predicate."""
+        prefix, program, start = self._partition(seeded)
+        directions = program.inputs[start - len(self.floating) : start]
+        moving, _ = variation((*prefix.body, *program.body), directions)
+        return tuple(result.status in moving for result in program.results)
+
     def _split_fixed(self, seeded):
         """Execute fixed contractions once, shared by every root's pullback."""
         program = self.scalar_program if all(seeded) else self._program_for(seeded)
@@ -320,6 +360,13 @@ class Reverse:
             groups.append((part, indices, varied, rhs))
         return groups
 
+    def mixed(self, arrays, output, cotangent, directions):
+        if self.boundary is not None:
+            raise Unsupported("second derivatives of a plan with precision conversion")
+        return self._backward(
+            arrays, output, cotangent, tuple(directions[i] for i in self.floating)
+        )
+
     def backward(self, arrays, output, cotangent):
         if self.boundary is None:
             return self._backward(arrays, output, cotangent)
@@ -347,7 +394,7 @@ class Reverse:
             for g, slot in zip(gradients, originals, strict=True)
         )
 
-    def _backward(self, arrays, output, cotangent):
+    def _backward(self, arrays, output, cotangent, directions=()):
         records, held = output
         bars, _ = cotangent
         table = self.backend.kernels
@@ -384,13 +431,14 @@ class Reverse:
                 else where(mask, seed, 0)
                 for v, seed in zip(parts, seeds, strict=True)
             )
-        fixed = (*arrays, *held, *primals, *weights, *masks)
+        fixed = (*arrays, *held, *primals, *weights, *masks, *directions)
         totals = [None] * len(arrays)
         seeded = tuple(mask is not None for mask in active)
         prelude, _, _ = self._partition(seeded)
         shared = tuple(r.value for r in run(prelude, fixed, self.backend))
         points = tuple(arrays[i] for i in self.floating)
         groups = self._project(seeded)
+        directional_status = self._directional_status(seeded) if directions else ()
         for i, (program, positions, depends, rhs) in enumerate(groups):
             if active[i] is None:
                 continue
@@ -404,13 +452,22 @@ class Reverse:
             gradients, status = self.backend.vjp(scalar, points, one, has_aux=True)
             valid = (status == 0) & (records[i][1] == 0)
             failed = active[i] & ~valid
-            for j, g in zip(self.floating, gradients, strict=True):
+            for slot, (j, g) in enumerate(zip(self.floating, gradients, strict=True)):
                 if j not in depends or g is None:
                     if totals[j] is None:
                         totals[j] = g
                     continue
                 seeded = active[i] if j == rhs else ~table["all"](~active[i])
                 invalid = failed if j == rhs else ~table["all"](~failed)
-                contribution = where(invalid, float("nan"), where(seeded, g, 0))
+                value = where(seeded, g, 0)
+                if directions and getattr(records[i][0], "ndim", None) == 0:
+                    contribution = self.backend.mixed_guard(
+                        value,
+                        directions[slot],
+                        invalid,
+                        directional_status=directional_status[i],
+                    )
+                else:
+                    contribution = where(invalid, float("nan"), value)
                 totals[j] = contribution if totals[j] is None else totals[j] + contribution
         return tuple(totals)

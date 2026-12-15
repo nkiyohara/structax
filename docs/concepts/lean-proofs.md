@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 931 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 923 cite one of the 663 theorems in the Structax library under `lean/`, and
+Of these, 923 cite one of the 664 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -228,9 +228,25 @@ compile the generated declarations with warnings promoted to errors.
 | `trusted` | What the result still rests on |
 | `source` | The Lean source |
 
-With `derivative="forward"` or `"reverse"`, `prove` also certifies the tangent or
-reverse program against the derivative of the query, and each certificate carries a
-`derivative_declaration`.
+With `derivative="forward"` or `"reverse"`, `prove` exports an algebraic
+comparison of the tangent or reverse scalar program against a formula
+derived independently from the query. Each supported certificate carries
+a `derivative_declaration`. The `proof.derivative` record separates the
+mode, active input slots, joint pricing mask, differentiated SSA, agreement
+declarations and differentiability theorem. An export still requires Lean
+acceptance.
+
+For the real vector action `stx.diag(d) @ b` on two independent slots
+with no promises, `proof.check_derivative(lean_root)` checks the program
+equalities and audits `Structax.Diagonal.action_derivative`. This
+`HasFDerivAt` theorem gives the coordinate map
+$(d_i,b_i) \mapsto d_i b_i$ the differential
+$d_i\,\delta b_i+b_i\,\delta d_i$ for all real inputs, including zeros.
+The correspondence assumes exact arithmetic on successful value paths
+and the Python translation of the operand layout and operations. There is
+no floating-point guarantee. A forward-only audit, other query classes
+and requests for second-order proofs cannot establish this claim and
+raise `Unsupported` when a differentiability proof is required.
 
 ### Bound obligations
 
@@ -274,7 +290,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-663
+664
 ```
 
 ### Theorems cited by a plan

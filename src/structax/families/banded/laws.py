@@ -21,6 +21,7 @@ from ...properties import hermitian, positive_definite
 from ...queries import Apply, Eigenvalues, LogDet, SLogDet, apply, working_precision
 from ...rules import forms
 from ...rules.core import Pullback, derivative, factorization, properties_of, reduction, tangent
+from . import selected
 
 _CYCLIC = (
     "Buzbee, Golub and Nielson, On Direct Methods for Solving Poisson's Equations, "
@@ -111,14 +112,33 @@ def banded_logdet_query(query):
     )
 
 
-def banded_logdet_variation(a):
+def banded_logdet_variation(a, fixed, direction=None):
     """Hold the selected inverse and pair only the three reblocked bands.
 
-    The differentials request original leaves rather than the primal's Cholesky
-    form. Only the direction below depends on varied inputs; elimination is fixed.
+    A saved Cholesky root supplies the Schur pivots. The mixed variation
+    follows the covariance equations using a separate source direction.
     """
     dtype = working_precision(a)
-    diagonal, lower, upper, valid = block_cyclic_selected(*reblocked(a, dtype), positive=True)
+    parts = forms.sqrt_factor.parts(fixed)
+    if parts is not None and isinstance(parts[0], Banded) and a.orientation == "plain":
+        below, pivots, _ = reblocked(parts[0], dtype)
+        diagonal, upper = selected.selected_covariances(pivots, below)
+        lower = k.conj(k.moveaxis(upper, source=-1, destination=-2))
+        if direction is not None:
+            dl, dd, du = reblocked(direction.operator, dtype)
+            # Padding represents isolated identities in the primal only.
+            width = int(dd.shape[-1])
+            if int(a.shape[0]) % width:
+                active = k.arange(dd, n=int(dd.shape[0]) * width) < int(a.shape[0])
+                dd = dd * k.reshape(active, shape=(dd.shape[0], width, 1))
+            diagonal, upper, lower = selected.selected_covariance_tangent(
+                pivots, below, diagonal, k.concatenate((dl, dd, du))
+            )
+        valid = k.all(k.isfinite(diagonal))
+    elif direction is None:
+        diagonal, lower, upper, valid = block_cyclic_selected(*reblocked(a, dtype), positive=True)
+    else:
+        raise Unsupported("second derivatives require a saved banded Cholesky root")
 
     def variation(operator):
         dl, dd, du = reblocked(operator, dtype)
@@ -135,13 +155,12 @@ def banded_logdet_variation(a):
     LogDet,
     specializes=logdet_pullback,
     where=banded_logdet_query,
-    differentiates_forms=True,
     proof="Structax.BandedSpectral.selected_logdet_variation",
     reference=_CYCLIC,
 )
-def banded_logdet_pullback(query, value, cotangent):
+def banded_logdet_pullback(query, value, cotangent, *, original, direction=None):
     """Jacobi's trace pairs band directions with selected inverse entries in O(n b²)."""
-    variation = banded_logdet_variation(query.operator)
+    variation = banded_logdet_variation(original.operator, query.operator, direction)
     return Pullback({}, lambda operator: cotangent * variation(operator))
 
 
@@ -149,13 +168,12 @@ def banded_logdet_pullback(query, value, cotangent):
     LogDet,
     specializes=logdet_tangent,
     where=banded_logdet_query,
-    differentiates_forms=True,
     proof="Structax.BandedSpectral.selected_logdet_variation",
     reference=_CYCLIC,
 )
-def banded_logdet_tangent(query, value, d):
+def banded_logdet_tangent(query, value, d, *, original):
     """Contract the band tangent with a fixed selected inverse."""
-    variation = banded_logdet_variation(query.operator)
+    variation = banded_logdet_variation(original.operator, query.operator)
     return d(lambda q: variation(q.operator))
 
 

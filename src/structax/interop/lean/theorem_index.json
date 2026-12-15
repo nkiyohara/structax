@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "49eef03660d34a69be98097fa6549922827de2f18cdd82cd48f8883bd6ec72ea",
+  "source_sha256": "d67f6da3a9ba6f793cc469b4ba4a5d56b137653210be581e36e72cb8a857136a",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -241,6 +241,7 @@
     "Structax.Derivatives.trace_curve",
     "Structax.Derivatives.trace_cyclic_function_product",
     "Structax.Derivatives.trace_from_actions",
+    "Structax.Diagonal.action_derivative",
     "Structax.Diagonal.root",
     "Structax.Displacement.cauchy_entry",
     "Structax.Displacement.cauchy_trace",

@@ -309,17 +309,17 @@ def slq_quadrature_tangent(query, value, d: Differential):
 @tangent(
     LogDet, where=uses_jacobi, proof="Structax.Derivatives.logdet", reference="Jacobi's formula"
 )
-def logdet_tangent(query: LogDet, value: Array, d: Differential) -> Array:
+def logdet_tangent(query: LogDet, value: Array, d: Differential, *, original=None) -> Array:
     """d log det K = tr(K₀⁻¹ dK), with K₀'s factors held."""
-    return kernels.real(d(lambda q: jacobi_variation(query, q.operator)))
+    return kernels.real(d(lambda q: jacobi_variation(query, q.operator, original)))
 
 
 @tangent(
     LogAbsDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet", reference="Jacobi's formula"
 )
-def logabsdet_tangent(query: LogAbsDet, value: Array, d: Differential) -> Array:
+def logabsdet_tangent(query: LogAbsDet, value: Array, d: Differential, *, original=None) -> Array:
     """d log |det K| = Re tr(K₀⁻¹ dK)."""
-    return kernels.real(d(lambda q: jacobi_variation(query, q.operator)))
+    return kernels.real(d(lambda q: jacobi_variation(query, q.operator, original)))
 
 
 @tangent(SLogDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet")

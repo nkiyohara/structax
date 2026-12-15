@@ -968,6 +968,7 @@ def cost(
     derivative=None,
     mode=None,
     derivative_work=None,
+    stages=None,
 ) -> Cost:
     """The plan's cost in the named sizes: the work shared by the queries once, then
     each query's own. `names` gives operator sizes and right-hand-side labels."""
@@ -1030,5 +1031,8 @@ def cost(
         amount = derivative.work if derivative_work is None else derivative_work
         label = "reverse derivative (estimate)" if mode == "reverse" else "forward derivative"
         quantities = {f"primal: {label}": value for label, value in quantities.items()}
-        quantities[label] = amount.substitute(axes)
+        if stages:
+            quantities.update({name: work.substitute(axes) for name, work in stages.items()})
+        else:
+            quantities[label] = amount.substitute(axes)
     return Cost(work(factor), quantities, work(checks), sizes)
