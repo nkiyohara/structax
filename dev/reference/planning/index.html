@@ -7930,7 +7930,8 @@ integer or boolean value.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">/</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="n">arrays</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">ndims</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Batch
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">chunk_size</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Batch
 
 
   
@@ -7951,9 +7952,13 @@ The result works with <code>plan</code> and <code>compute</code> and is not a di
 warning before scalar fallback for missing batching rules; forward mode always
 uses warned scalar execution. NumPy lifts supported kernels and otherwise
 executes scalar slices. Checks and diagnostics stay local to each element.
-Mapping is not chunked, and shared coefficients are factored per element.
-<code>cost</code> and <code>explain</code> aggregate the scalar plan's work over the batch;
-they do not choose a different algorithm or promise a speedup for batching.</p>
+A positive <code>chunk_size</code> limits the number of independent problems mapped
+at once, in row-major order. Coefficients shared over all batch axes are
+factored once across chunks. Empty batches execute no instructions.
+Each call reads the batch policy from the supplied queries, including
+calls to compiled or restored plans. Work limits and <code>cost</code> charge the scalar
+program per lane. <code>explain</code> also estimates peak live register storage and
+reports the retained outputs separately.</p>
 
 
 <p><span class="doc-section-title">Examples:</span></p>
@@ -12043,7 +12048,11 @@ a scalar otherwise. <code>status_name</code> displays the name of a concrete sca
 Independent <code>stx.batch</code> axes prefix values, statuses and measured diagnostics;
 a multi-RHS solve therefore has status shape <code>(*batch_shape, k)</code>.
 <code>status_axes</code> records batch dimensions followed by a possible column dimension.
-A <code>Result</code> is a pytree of arrays, so it passes through <code>jit</code> and <code>vmap</code>.</p>
+A <code>Result</code> is a pytree of arrays, so it passes through <code>jit</code> and <code>vmap</code>.
+External transforms preserve these logical roles but do not expose their
+output permutation. Use leading axes for the canonical layout. Floating
+and complex arrays with column status are masked at construction, so
+<code>values</code> also works with nonleading mapped output axes.</p>
 
 
 
