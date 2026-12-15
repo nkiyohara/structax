@@ -65,7 +65,8 @@ def test_inverse_kronecker_residual(case):
         assert "norm_unitary_eigen" in rules
     if case == "pencil":
         assert "norm_kron_sum_gram" in rules
-        assert calls["cholesky"] == 4
+        # G1 pencil_from_root shares one Cholesky per axis between solve and residual.
+        assert calls["cholesky"] == 2
 
 
 @pytest.mark.parametrize("scale", [1e-200, 1e200])
